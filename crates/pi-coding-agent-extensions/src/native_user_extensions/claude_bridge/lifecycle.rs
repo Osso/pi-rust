@@ -61,9 +61,7 @@ pub(super) fn register(pi: &ExtensionApi, bridge: BridgeProvider) -> Result<(), 
         },
     )
     .map_err(HandlerError::new)?;
-    // Source registers this on `session_before_compact` (index.ts:3011), whose result
-    // the pinned host reduces to `cancel`; the `compaction` event honors the takeover
-    // (user decision 2026-10-26).
+    // The pinned source registers this takeover on `compaction`; this is the typed native hook.
     let takeover_bridge = bridge.clone();
     pi.on_compaction(
         move |event: CompactionEvent,
@@ -173,7 +171,7 @@ async fn take_over_compaction(
         .map_err(|e| HandlerError::new(e.message.clone()))?
         .clone();
     logs.debug(format!(
-        "session_before_compact: takeover reason={} willRetry={} isSplitTurn={} messages={} turnPrefix={}",
+        "compaction: takeover reason={} willRetry={} isSplitTurn={} messages={} turnPrefix={}",
         reason_name(event.reason),
         event.will_retry,
         event.preparation.is_split_turn,
@@ -206,7 +204,7 @@ async fn take_over_compaction(
     match result {
         Ok(compaction) => {
             logs.debug(format!(
-                "session_before_compact: takeover complete summaryLen={}",
+                "compaction: takeover complete summaryLen={}",
                 compaction.summary.len()
             ))?;
             Ok(Some(CompactionEventResult {
@@ -216,7 +214,7 @@ async fn take_over_compaction(
         }
         Err(error) => {
             logs.debug_error(
-                "session_before_compact: takeover failed; cancelling to avoid native compact fallback",
+                "compaction: takeover failed; cancelling to avoid native compact fallback",
                 &error,
             )?;
             ctx.ui()?.notify(
