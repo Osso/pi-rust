@@ -623,7 +623,7 @@ async fn stream_assistant_response(
                 AssistantStreamOutcome::ProviderResult => await_with_abort(response.result(), signal)
                     .await?
                     .map_err(|failure| AgentError::new(failure.message()))?,
-                AssistantStreamOutcome::Interrupted(message) => message,
+                AssistantStreamOutcome::Interrupted(message) => *message,
             };
             finish_assistant_message(context, signal, emit, message, streamed.added_partial).await
         }
@@ -654,7 +654,7 @@ async fn close_assistant_iterator(
 
 enum AssistantStreamOutcome {
     ProviderResult,
-    Interrupted(AssistantMessage),
+    Interrupted(Box<AssistantMessage>),
 }
 
 struct StreamedAssistant {
@@ -775,7 +775,7 @@ async fn consume_assistant_stream(
                         .push(AssistantContent::Text(TextContent::new(STEERING_INTERRUPTION_NOTE)));
                     interrupted.stop_reason = StopReason::Stop;
                     return Ok(StreamedAssistant {
-                        outcome: AssistantStreamOutcome::Interrupted(interrupted),
+                        outcome: AssistantStreamOutcome::Interrupted(Box::new(interrupted)),
                         added_partial,
                     });
                 }
