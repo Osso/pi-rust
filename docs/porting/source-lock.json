@@ -1,17 +1,17 @@
 {
-  "worktree": "/home/osso/.worktrees/pi-rust-source-258073c32",
-  "commit": "258073c32c31095f6c887f64585f3820893aa130",
+  "worktree": "/home/osso/.worktrees/pi-rust-source-e731bb033",
+  "commit": "e731bb033bb709a44d51aba6241411ad1123424e",
   "sourcePackage": "@earendil-works/pi-coding-agent",
   "sourceVersion": "1.0.0",
-  "lockedOn": "2026-11-22",
+  "lockedOn": "2026-11-26",
   "modelCatalog": {
     "path": "packages/ai/src/models.generated.ts",
     "origin": "Tracked in the pinned TypeScript Git tree; no network generation or supplements. Rust provider JSON is regenerated from the pinned literal export through the native catalog materializer and proved by exact entry/order/provenance tests."
   },
   "typecheckReference": {
     "status": "unmodified",
-    "baseCommit": "258073c32c31095f6c887f64585f3820893aa130",
+    "baseCommit": "e731bb033bb709a44d51aba6241411ad1123424e",
     "note": "Unmodified source; type and runtime proofs use the worktree above."
   },
-  "note": "Re-pinned 2026-11-22 from 4f9e6f8a4 (user decision): origin/master df4a747ef plus three local agent-server commits. Later master commits are tracked as explicit deltas."
+  "note": "Re-pinned 2026-11-26 from 258073c32 (catch-up batch, user decision): agent-server ~/Repos/pi local master e731bb033. Later master commits are tracked as explicit deltas."
 }

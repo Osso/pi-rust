@@ -10,13 +10,13 @@ Exclude directories named `test`, `tests`, `__tests__`, filenames containing `.t
 
 Line count = LF bytes plus one for a nonempty unterminated final line. Other tracked files are metadata/configuration/data/docs or binary assets, not text-source rows: `.md`, `.json` outside `src/`, `.jsonl`, `.service`, extensionless dotfiles, `.png`, `.node`, `.wasm`. Validator reports these categories and rejects unknown extensions. Binary assets remain outside source totals; parity is not established by this inventory.
 
-## Re-pin reconciliation (verified: 2026-11-22)
+## Re-pin reconciliation (verified: 2026-11-26)
 
-User-approved target (2026-11-22): `258073c32c31095f6c887f64585f3820893aa130`, agent-server `~/Repos/pi` master = origin `df4a747ef` plus three local commits. Previous matrix: `0c2c8de3e` at pin `4f9e6f8a4` (686 rows / 186,679 lines, 660 done / 26 gap).
+User-approved catch-up target (2026-11-26): `e731bb033bb709a44d51aba6241411ad1123424e`, agent-server `~/Repos/pi` local master (364 commits after `258073c32`). Previous matrix: `58a0f51fe` at pin `258073c32` (846 rows / 202,480 lines, 816 done / 30 gap).
 
-Active matrix: **846 unique files / 202,480 lines**. Current status after the main, package-manager, orchestrator storage/RPC-process, CLI, protocol, IPC client/server, print/RPC mode, and runtime-diagnostics re-pins, **VERIFIED** on 2026-11-25 against [coverage.md](coverage.md) with `python3 scripts/source-inventory.py`: `done` 776, `gap` 26, `partial` 15, `todo` 29. On regeneration, byte-identical rows keep status and proof. Modified or renamed rows reset to `todo` pending re-review and retain prior mappings in notes; new rows start as `todo`. Removed rows join the appendix (217 total), outside active totals.
+Active matrix at regeneration: **866 unique files / 205,667 lines**: `done` 635, `gap` 26, `todo` 205. Byte-identical rows keep status and proof. Modified rows reset to `todo` and keep prior mappings in notes; new rows start as `todo`. Removed rows join the appendix, outside active totals.
 
-[Recorded classification](repin-classification.json) is `git diff --name-status -M50% 4f9e6f8a4 258073c32 -- packages` (tests included; selection rules filter them). Earlier re-pin history (`532f7d12` → `4f9e6f8a4`) lives in Git history of this file.
+[Recorded classification](repin-classification.json) is `git diff --name-status -M50% 258073c32 e731bb033 -- packages` (404 M, 87 A; tests included, selection rules filter them). Earlier re-pin history (`532f7d12` → `4f9e6f8a4` → `258073c32`) lives in Git history of this file.
 
 ## Repeatable validation
 

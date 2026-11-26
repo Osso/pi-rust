@@ -11,7 +11,7 @@ SOURCE_EXTENSIONS = {".ts", ".js", ".mjs", ".cjs", ".c", ".sh", ".sql", ".css", 
 OTHER_EXTENSIONS = {".md", ".json", ".jsonl", ".service", "", ".png", ".node", ".wasm"}
 STATUSES = {"todo", "partial", "done", "gap"}
 REMOVED = "## Removed by re-pin (old pin only)"
-REPIN_BASE = "0c2c8de3e66347b4361b16a5e4e46aa26f814c98"  # matrix at 4f9e6f8a4 before the 258073c32 re-pin
+REPIN_BASE = "58a0f51feb24e5555240bd617553a6b15ce219fc"  # matrix at 258073c32 before the e731bb033 catch-up
 
 
 def git(root, *args):
@@ -95,7 +95,7 @@ def render(rows, removed, removed_rust_sources=()):
     text = ["# Port coverage matrix", "",
             f"Source: `packages/` at [source-lock.json](source-lock.json): **{len(rows):,} unique files, {total:,} lines**.",
             "Selection and validation: [inventory](inventory.md). Status counts: " + ", ".join(f"`{s}` {counts[s]}" for s in sorted(STATUSES)) + ".", "",
-            "Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; old approvals remain pending revalidation.", "",
+            "Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; prior approvals carry forward only where the change does not alter their applicability.", "",
             "Level is the old import-graph depth where available, not recomputed for changed modules."]
     for package in sorted({row[0].split("/")[0] for row in rows}):
         group = [row for row in rows if row[0].startswith(package + "/")]
