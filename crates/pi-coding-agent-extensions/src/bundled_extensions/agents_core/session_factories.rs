@@ -627,16 +627,7 @@ fn resolve_child_agent_profile(agent: &AgentSnapshot, ctx: &ExtensionContext) ->
         }
         None => None,
     };
-    if agent.origin == Some(AgentOrigin::Attached)
-        && let Some(model) = agent.model.as_ref()
-        && configured_model.is_none()
-    {
-        return Err(js_format!(
-            "Recorded session model is unavailable: {}/{}",
-            model.provider_id,
-            model.model_id
-        ));
-    }
+    reject_unavailable_recorded_attached_model(agent, configured_model.as_ref())?;
     let thinking_level = agent
         .model
         .as_ref()
@@ -659,6 +650,23 @@ fn resolve_child_agent_profile(agent: &AgentSnapshot, ctx: &ExtensionContext) ->
         tools,
         implement_as,
     })
+}
+
+fn reject_unavailable_recorded_attached_model(
+    agent: &AgentSnapshot,
+    configured_model: Option<&pi_ai::types::Model>,
+) -> Result<(), JsString> {
+    if agent.origin != Some(AgentOrigin::Attached) || configured_model.is_some() {
+        return Ok(());
+    }
+    let Some(model) = agent.model.as_ref() else {
+        return Ok(());
+    };
+    Err(js_format!(
+        "Recorded session model is unavailable: {}/{}",
+        model.provider_id,
+        model.model_id
+    ))
 }
 
 fn create_child_settings_manager(

@@ -487,17 +487,23 @@ async fn construct_child_session(
         })
         .await;
     drop(abort_subscription);
+    finish_child_construction(input, spawn, construction).await
+}
+
+async fn finish_child_construction(
+    input: &ValidSpawnInput,
+    spawn: PreparedSpawn,
+    construction: Result<Arc<dyn ChildAgentSession>, JsString>,
+) -> Result<SpawnConstruction, HandlerError> {
     let child_session = match construction {
-        Ok(child_session) => {
-            if input.signal.as_ref().is_some_and(AbortSignal::aborted) {
-                let error = match child_session.dispose().await {
-                    Ok(()) => SPAWN_ABORTED_DURING_CHILD_CONSTRUCTION.into(),
-                    Err(error) => error,
-                };
-                return commit_failed_spawn_construction(input, &spawn, error);
-            }
-            child_session
+        Ok(child_session) if input.signal.as_ref().is_some_and(AbortSignal::aborted) => {
+            let error = match child_session.dispose().await {
+                Ok(()) => SPAWN_ABORTED_DURING_CHILD_CONSTRUCTION.into(),
+                Err(error) => error,
+            };
+            return commit_failed_spawn_construction(input, &spawn, error);
         }
+        Ok(child_session) => child_session,
         Err(error) => return commit_failed_spawn_construction(input, &spawn, error),
     };
     let mut prepared = spawn.prepared.clone();
