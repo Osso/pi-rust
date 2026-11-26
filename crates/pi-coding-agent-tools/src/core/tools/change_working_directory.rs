@@ -20,6 +20,7 @@ use super::resume_session::{find_session_file_by_id, resolve_session_path};
 use crate::core::extensions::types::{
     ExtensionContext, HandlerError, ToolDefinition, ToolRenderContext, ToolRenderResultOptions,
 };
+use crate::core::session_control_db::read_session_metadata;
 use crate::core::session_manager::read_session_header;
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 use crate::utils::paths::{PathInputOptions, resolve_path};
@@ -195,32 +196,49 @@ fn load_target_cwd(
                 session_id: None,
             })
         }
-        ChangeWorkingDirectoryTarget::Id(id) => {
-            let session_path = find_session_file_by_id(id, session, control_db_path)?;
-            if let Some(current_session_file) = session.get_session_file()
-                && resolve_session_path(&current_session_file)? == resolve_session_path(&session_path)?
-            {
-                return Err(ToolError::new(
-                    "current session id cannot be used as a working directory target",
-                ));
-            }
-            let cwd = read_session_header(&session_path)
-                .and_then(|header| header.cwd().cloned())
-                .filter(|cwd| !cwd.is_empty())
-                .ok_or_else(|| {
-                    ToolError::new(js_format!(
-                        "Session does not record a working directory: {}",
-                        session_path
-                    ))
-                })?;
-            assert_existing_directory(&cwd)?;
-            Ok(ResolvedTarget {
-                cwd,
-                source: "session",
-                session_id: Some(id.clone()),
-            })
-        }
+        ChangeWorkingDirectoryTarget::Id(id) => load_session_target(id, session, control_db_path),
     }
+}
+
+fn load_session_target(
+    id: &JsString,
+    session: &crate::core::readonly_session_manager::ReadonlySessionManager,
+    control_db_path: Option<&JsString>,
+) -> Result<ResolvedTarget, ToolError> {
+    let session_path = find_session_file_by_id(id, session, control_db_path)?;
+    if let Some(current_session_file) = session.get_session_file()
+        && resolve_session_path(&current_session_file)? == resolve_session_path(&session_path)?
+    {
+        return Err(ToolError::new(
+            "current session id cannot be used as a working directory target",
+        ));
+    }
+    let cwd = load_session_cwd(&session_path, control_db_path)?;
+    assert_existing_directory(&cwd)?;
+    Ok(ResolvedTarget {
+        cwd,
+        source: "session",
+        session_id: Some(id.clone()),
+    })
+}
+
+fn load_session_cwd(session_path: &JsString, control_db_path: Option<&JsString>) -> Result<JsString, ToolError> {
+    let metadata_cwd = match control_db_path.filter(|path| !path.is_empty()) {
+        Some(control_db_path) => read_session_metadata(control_db_path.clone(), session_path.clone())
+            .map_err(|error| ToolError::new(error.message().clone()))?
+            .map(|metadata| metadata.cwd),
+        None => None,
+    };
+    metadata_cwd
+        .filter(|cwd| !cwd.is_empty())
+        .or_else(|| read_session_header(session_path).and_then(|header| header.cwd().cloned()))
+        .filter(|cwd| !cwd.is_empty())
+        .ok_or_else(|| {
+            ToolError::new(js_format!(
+                "Session does not record a working directory: {}",
+                session_path
+            ))
+        })
 }
 
 impl ContextTool<Option<ExtensionContext>> for ChangeWorkingDirectoryTool {

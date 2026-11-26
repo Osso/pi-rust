@@ -2,9 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use pi_agent_core::agent::{AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolError};
 use pi_ai::request::BoxFuture;
-use pi_ai::types::{TextContent, TextOrImageContent};
+use pi_ai::types::{ImageContent, TextContent, TextOrImageContent};
+use pi_coding_agent::core::extensions::types::ToolDefinition;
 use pi_coding_agent::core::tools::tool_definition_wrapper::{
-    ToolOutputSpill, cap_tool_result_output, create_tool_definition_from_agent_tool, wrap_agent_tool,
+    ToolOutputSpill, cap_tool_result_output, create_tool_definition_from_agent_tool, wrap_agent_tool, wrap_definition,
 };
 use pi_coding_agent::core::tools::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, truncate_tail};
 use pi_js_compat::abort::AbortSignal;
@@ -53,6 +54,43 @@ impl AgentTool for StubTool {
             (on_update)(result.clone())?;
             Ok(result)
         })
+    }
+}
+
+struct RetainedUpdateTool {
+    parameters: Value,
+    result: AgentToolResult,
+    callback: Arc<Mutex<Option<AgentToolUpdateCallback>>>,
+}
+
+impl AgentTool for RetainedUpdateTool {
+    fn name(&self) -> &str {
+        "retained_update"
+    }
+
+    fn description(&self) -> JsString {
+        "retained update".into()
+    }
+
+    fn parameters(&self) -> &Value {
+        &self.parameters
+    }
+
+    fn label(&self) -> JsString {
+        "retained update".into()
+    }
+
+    fn execute(
+        &self,
+        _tool_call_id: String,
+        _params: JsValue,
+        _signal: Option<AbortSignal>,
+        on_update: AgentToolUpdateCallback,
+        _execution: Option<pi_agent_core::harness::types::AgentToolExecutionContext>,
+    ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
+        *self.callback.lock().expect("callback lock") = Some(on_update);
+        let result = self.result.clone();
+        Box::pin(async move { Ok(result) })
     }
 }
 
@@ -184,6 +222,141 @@ fn oversized_results_spill_the_full_text_and_keep_the_tail() {
 }
 
 #[test]
+fn capped_results_preserve_non_text_content_and_non_object_details() {
+    let image = TextOrImageContent::Image(ImageContent::new("AQID", "image/png"));
+    let mut result = text_result("x".repeat(12_000));
+    result.content.push(image.clone());
+    let mut spill = ToolOutputSpill::default();
+    let capped = cap_tool_result_output(result, &mut spill).expect("cap mixed result");
+    assert_eq!(capped.content.len(), 2);
+    assert_eq!(capped.content[1], image);
+    let spill_path = spill.full_output_path.clone().expect("spill path");
+    std::fs::remove_file(encode_node_utf8(&spill_path)).expect("remove spill");
+
+    for details in [
+        JsValue::Array(vec![JsValue::String("alpha".into()), JsValue::String("omega".into())]),
+        JsValue::Number(42.0),
+        JsValue::Bool(true),
+    ] {
+        let mut result = text_result("y".repeat(12_000));
+        result.details = Some(details.clone());
+        let mut spill = ToolOutputSpill::default();
+        let capped = cap_tool_result_output(result, &mut spill).expect("cap non-object details");
+        assert_eq!(capped.details, Some(details));
+        let path = spill.full_output_path.expect("spill path");
+        std::fs::remove_file(encode_node_utf8(&path)).expect("remove spill");
+    }
+}
+
+#[tokio::test]
+async fn ignores_progress_updates_after_the_tool_returns() {
+    let callback = Arc::new(Mutex::new(None));
+    let inner = Arc::new(RetainedUpdateTool {
+        parameters: serde_json::json!({"type": "object"}),
+        result: text_result(format!("{}final", "x".repeat(12_000))),
+        callback: Arc::clone(&callback),
+    });
+    let tool = wrap_agent_tool(inner);
+    let forwarded = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&forwarded);
+    let on_update: AgentToolUpdateCallback = Arc::new(move |result| {
+        captured.lock().expect("forwarded updates").push(result);
+        Ok(())
+    });
+    let result = tool
+        .execute("late-update".into(), json!({}), None, on_update, None)
+        .await
+        .expect("wrapped result");
+    let spill_path = result.details.as_ref().expect("details")["fullOutputPath"]
+        .as_string()
+        .expect("path")
+        .clone();
+    let full_output = format!("{}final", "x".repeat(12_000));
+    assert_eq!(
+        std::fs::read_to_string(encode_node_utf8(&spill_path)).unwrap(),
+        full_output
+    );
+
+    callback
+        .lock()
+        .expect("callback lock")
+        .as_ref()
+        .expect("saved callback")(text_result(format!("{}late", "y".repeat(12_000))))
+    .expect("ignored callback succeeds");
+
+    assert!(forwarded.lock().expect("forwarded updates").is_empty());
+    assert_eq!(
+        std::fs::read_to_string(encode_node_utf8(&spill_path)).unwrap(),
+        full_output
+    );
+    std::fs::remove_file(encode_node_utf8(&spill_path)).expect("remove spill");
+}
+
+#[tokio::test]
+async fn definition_wrapper_ignores_updates_after_the_tool_returns() {
+    let retained = Arc::new(Mutex::new(None));
+    let retained_for_definition = Arc::clone(&retained);
+    let result = text_result(format!("{}final", "x".repeat(12_000)));
+    let definition = ToolDefinition {
+        name: "late_definition".to_owned(),
+        label: "late definition".into(),
+        description: "retains its update callback".into(),
+        prompt_snippet: None,
+        prompt_guidelines: None,
+        approval_required: None,
+        approval_kind: None,
+        parameters: serde_json::json!({"type": "object"}),
+        render_shell: None,
+        prepare_arguments: None,
+        prepare_execution: None,
+        execution_mode: None,
+        execute: Arc::new(move |_, _, _, on_update, _| {
+            if let Some(on_update) = on_update {
+                *retained_for_definition.lock().expect("retained callback") = Some(on_update);
+            }
+            let result = result.clone();
+            Box::pin(async move { Ok(result) })
+        }),
+        render_call: None,
+        render_result: None,
+    };
+    let tool = wrap_definition(definition, None);
+    let forwarded = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&forwarded);
+    let on_update: AgentToolUpdateCallback = Arc::new(move |result| {
+        capture.lock().expect("forwarded updates").push(result);
+        Ok(())
+    });
+    let final_result = tool
+        .execute("late-definition".into(), json!({}), None, on_update, None)
+        .await
+        .expect("definition result");
+    let spill_path = final_result.details.as_ref().expect("details")["fullOutputPath"]
+        .as_string()
+        .expect("spill path")
+        .clone();
+    let full_output = format!("{}final", "x".repeat(12_000));
+    assert_eq!(
+        std::fs::read_to_string(encode_node_utf8(&spill_path)).unwrap(),
+        full_output
+    );
+
+    retained
+        .lock()
+        .expect("retained callback")
+        .as_ref()
+        .expect("saved update callback")(text_result(format!("{}late", "y".repeat(12_000))))
+    .expect("ignored callback succeeds");
+
+    assert!(forwarded.lock().expect("forwarded updates").is_empty());
+    assert_eq!(
+        std::fs::read_to_string(encode_node_utf8(&spill_path)).unwrap(),
+        full_output
+    );
+    std::fs::remove_file(encode_node_utf8(&spill_path)).expect("remove spill");
+}
+
+#[test]
 fn existing_output_details_are_never_recapped() {
     let lines = (0..2500).map(|index| format!("line {index}")).collect::<Vec<_>>();
     let mut result = text_result(lines.join("\n"));
@@ -235,6 +408,7 @@ fn spill_write_failure_returns_the_node_error() {
         .join("spill.log");
     let mut spill = ToolOutputSpill {
         full_output_path: Some(path.to_str().expect("utf-8 test path").to_owned().into()),
+        ..Default::default()
     };
     let error =
         cap_tool_result_output(text_result(lines.join("\n")), &mut spill).expect_err("unwritable spill path must fail");

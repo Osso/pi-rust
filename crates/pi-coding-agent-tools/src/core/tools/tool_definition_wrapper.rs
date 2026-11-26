@@ -8,20 +8,21 @@
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use std::sync::{Arc, Mutex};
 
-use pi_agent_core::agent::{AgentTool, AgentToolResult, ToolError};
+use pi_agent_core::agent::{AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolError};
 use pi_agent_core::{AgentToolExecutionContext, is_tool_result_text_too_large};
 use pi_ai::request::BoxFuture;
 use pi_ai::types::{TextContent, TextOrImageContent};
 use serde_json::Value;
 
 use super::node_fs::node_fs_error;
-use super::truncate::{TruncationOptions, format_size, truncate_tail};
+use super::truncate::{TruncationOptions, TruncationResult, format_size, truncate_tail};
 use crate::core::extensions::types::{ExtensionContext, HandlerError, ToolDefinition};
 
 /// Shared spill state for one tool call: the temp file is created at most once.
 #[derive(Debug, Default)]
 pub struct ToolOutputSpill {
     pub full_output_path: Option<JsString>,
+    pub settled: bool,
 }
 
 /// `capToolResultOutput`: spill truncated text and replace the result with its tail.
@@ -44,13 +45,41 @@ pub fn cap_tool_result_output(
     if !is_tool_result_text_too_large(&full_text) {
         return Ok(result);
     }
-    let truncation = truncate_tail(&full_text, TruncationOptions::default());
+    let retained_content = retained_non_text_content(&result.content);
+    let (truncation, full_output_path, footer) = spill_full_tool_output(&full_text, spill)?;
+    result.content = std::iter::once(TextOrImageContent::Text(TextContent::new(
+        truncation.content.clone() + "\n\n" + footer,
+    )))
+    .chain(retained_content)
+    .collect();
+    result.details = Some(merge_output_details(result.details, &truncation, &full_output_path));
+    Ok(result)
+}
 
-    if spill.full_output_path.is_none() {
-        spill.full_output_path = Some(create_full_output_path()?);
-    }
-    let full_output_path = spill.full_output_path.as_ref().expect("spill path initialized").clone();
-    std::fs::write(encode_node_utf8(&full_output_path), encode_node_utf8(&full_text))
+fn retained_non_text_content(content: &[TextOrImageContent]) -> Vec<TextOrImageContent> {
+    content
+        .iter()
+        .filter_map(|entry| match entry {
+            TextOrImageContent::Text(_) => None,
+            content => Some(content.clone()),
+        })
+        .collect()
+}
+
+fn spill_full_tool_output(
+    full_text: &JsString,
+    spill: &mut ToolOutputSpill,
+) -> Result<(TruncationResult, JsString, JsString), ToolError> {
+    let truncation = truncate_tail(full_text, TruncationOptions::default());
+    let full_output_path = match spill.full_output_path.as_ref() {
+        Some(path) => path.clone(),
+        None => {
+            let path = create_full_output_path()?;
+            spill.full_output_path = Some(path.clone());
+            path
+        }
+    };
+    std::fs::write(encode_node_utf8(&full_output_path), encode_node_utf8(full_text))
         .map_err(|error| ToolError::new(node_fs_error(&error, "open", &full_output_path)))?;
     let footer = pi_js_compat::js_format!(
         "[Showing last {} of {}. Full output: {}]",
@@ -58,11 +87,23 @@ pub fn cap_tool_result_output(
         format_size(truncation.total_bytes as f64),
         full_output_path
     );
-    result.content = vec![TextOrImageContent::Text(TextContent::new(
-        truncation.content.clone() + "\n\n" + footer,
-    ))];
-    result.details = Some(merge_output_details(result.details, &truncation, &full_output_path));
-    Ok(result)
+    Ok((truncation, full_output_path, footer))
+}
+
+fn cap_update_until_settled(
+    spill: Arc<Mutex<ToolOutputSpill>>,
+    on_update: AgentToolUpdateCallback,
+) -> AgentToolUpdateCallback {
+    Arc::new(move |partial| {
+        let capped = {
+            let mut spill = spill.lock().expect("tool output spill lock");
+            if spill.settled {
+                return Ok(());
+            }
+            cap_tool_result_output(partial, &mut spill)?
+        };
+        (on_update)(capped)
+    })
 }
 
 /// `createToolDefinitionFromAgentTool`: synthesize a minimal definition from an [`AgentTool`].
@@ -190,16 +231,13 @@ impl AgentTool for DefinitionTool {
         let definition = self.definition.clone();
         let context = create_tool_execution_context(self.context_factory.as_ref(), execution.as_ref());
         let spill = Arc::new(Mutex::new(ToolOutputSpill::default()));
-        let update_spill = Arc::clone(&spill);
-        let capped_update: pi_agent_core::agent::AgentToolUpdateCallback = Arc::new(move |partial| {
-            let capped = cap_tool_result_output(partial, &mut update_spill.lock().expect("tool output spill lock"))?;
-            (on_update)(capped)
-        });
+        let capped_update = cap_update_until_settled(Arc::clone(&spill), on_update);
         Box::pin(async move {
             let result = (definition.execute)(tool_call_id, params, signal, Some(capped_update), context)
                 .await
                 .map_err(|error| project_callback_tool_error(error.into()))?;
             let mut spill = spill.lock().expect("tool output spill lock");
+            spill.settled = true;
             cap_tool_result_output(result, &mut spill)
         })
     }
@@ -269,17 +307,14 @@ impl AgentTool for CappedTool {
         execution: Option<pi_agent_core::harness::types::AgentToolExecutionContext>,
     ) -> BoxFuture<'static, Result<AgentToolResult, pi_agent_core::agent::ToolError>> {
         let spill = Arc::new(Mutex::new(ToolOutputSpill::default()));
-        let update_spill = Arc::clone(&spill);
-        let capped_update: pi_agent_core::agent::AgentToolUpdateCallback = Arc::new(move |partial| {
-            let capped = cap_tool_result_output(partial, &mut update_spill.lock().expect("tool output spill lock"))?;
-            (on_update)(capped)
-        });
+        let capped_update = cap_update_until_settled(Arc::clone(&spill), on_update);
         let result = self
             .inner
             .execute(tool_call_id, params, signal, capped_update, execution);
         Box::pin(async move {
             let result = result.await?;
             let mut spill = spill.lock().expect("tool output spill lock");
+            spill.settled = true;
             cap_tool_result_output(result, &mut spill)
         })
     }
@@ -304,12 +339,8 @@ fn merge_output_details(
 ) -> JsValue {
     let mut merged = match details {
         Some(JsValue::Object(details)) => details,
-        Some(JsValue::Array(details)) => details
-            .into_iter()
-            .enumerate()
-            .map(|(index, value)| (index.to_string().into(), value))
-            .collect(),
-        _ => JsObject::new(),
+        None | Some(JsValue::Null) => JsObject::new(),
+        Some(details) => return details,
     };
     merged.insert(
         "truncation".into(),

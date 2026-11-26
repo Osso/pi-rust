@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use pi_agent_core::agent::{AgentTool, AgentToolResult};
 use pi_ai::request::BoxFuture;
 use pi_ai::types::TextOrImageContent;
-use pi_coding_agent::core::tools::read::{ReadOperations, ReadRange, ReadTool, ReadToolOptions};
+use pi_coding_agent::core::tools::read::{
+    ReadOperations, ReadRange, ReadStream, ReadStreamReader, ReadTool, ReadToolOptions,
+};
 use pi_coding_agent::core::tools::truncate::DEFAULT_MAX_BYTES;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue};
@@ -229,6 +231,193 @@ impl ReadOperations for RangeOperations {
     fn access<'a>(&'a self, _absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<()>> {
         Box::pin(async { Ok(()) })
     }
+}
+
+struct TestStreamReader {
+    inner: tokio::io::BufReader<std::io::Cursor<Vec<u8>>>,
+    close_count: Arc<AtomicUsize>,
+}
+
+impl tokio::io::AsyncRead for TestStreamReader {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+        buffer: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        tokio::io::AsyncRead::poll_read(std::pin::Pin::new(&mut self.get_mut().inner), context, buffer)
+    }
+}
+
+impl ReadStreamReader for TestStreamReader {
+    fn close<'a>(self: Box<Self>) -> BoxFuture<'a, std::io::Result<()>>
+    where
+        Self: 'a,
+    {
+        self.close_count.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct StreamOperations {
+    bytes: Vec<u8>,
+    full_reads: AtomicUsize,
+    stream_reads: AtomicUsize,
+    close_count: Arc<AtomicUsize>,
+}
+
+impl ReadOperations for StreamOperations {
+    fn read_file<'a>(&'a self, _absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<Vec<u8>>> {
+        self.full_reads.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Err(std::io::Error::other("full read should not be used")) })
+    }
+
+    fn create_read_stream<'a>(
+        &'a self,
+        _absolute_path: &'a JsString,
+        _signal: Option<pi_js_compat::abort::AbortSignal>,
+    ) -> Option<ReadStream<'a>> {
+        let bytes = self.bytes.clone();
+        let stream_reads = &self.stream_reads;
+        let close_count = Arc::clone(&self.close_count);
+        Some(Box::pin(async move {
+            stream_reads.fetch_add(1, Ordering::SeqCst);
+            let reader = TestStreamReader {
+                inner: tokio::io::BufReader::with_capacity(1, std::io::Cursor::new(bytes)),
+                close_count,
+            };
+            Ok(Box::new(reader) as Box<dyn ReadStreamReader>)
+        }))
+    }
+
+    fn stat<'a>(&'a self, _absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<Option<f64>>> {
+        Box::pin(async move { Ok(Some(self.bytes.len() as f64)) })
+    }
+
+    fn access<'a>(&'a self, _absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[test]
+fn streams_oversized_pages_with_split_utf8_without_full_reads() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let lines = (0..1500)
+        .map(|index| format!("Line {} é🙂", index + 1))
+        .collect::<Vec<_>>();
+    let operations = Arc::new(StreamOperations {
+        bytes: lines.join("\n").into_bytes(),
+        full_reads: AtomicUsize::new(0),
+        stream_reads: AtomicUsize::new(0),
+        close_count: Arc::new(AtomicUsize::new(0)),
+    });
+    let tool = ReadTool::with_options(
+        temp.path().to_str().expect("utf-8 test path"),
+        ReadToolOptions {
+            auto_resize_images: None,
+            operations: Some(operations.clone()),
+        },
+    );
+
+    let result = execute(&tool, json!({"path": "large.txt", "offset": 1200, "limit": 2})).expect("stream page");
+
+    assert_eq!(
+        text(&result),
+        format!(
+            "{}\n{}\n\n[299 more lines in file. Use offset=1202 to continue.]",
+            lines[1199], lines[1200]
+        )
+    );
+    assert_eq!(operations.stream_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(operations.full_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(operations.close_count.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn local_reads_use_streaming_for_oversized_offset_pages() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let file = temp.path().join("large-local.txt");
+    let lines = (0..1500)
+        .map(|index| format!("Line {} é🙂", index + 1))
+        .collect::<Vec<_>>();
+    std::fs::write(&file, lines.join("\n")).expect("fixture");
+    let tool = ReadTool::new(temp.path().to_str().expect("utf-8 test path"));
+
+    let result = execute(
+        &tool,
+        json!({"path": file.to_str().expect("utf-8 test path"), "offset": 1200, "limit": 2}),
+    )
+    .expect("read streamed local page");
+
+    assert_eq!(
+        text(&result),
+        format!(
+            "{}\n{}\n\n[299 more lines in file. Use offset=1202 to continue.]",
+            lines[1199], lines[1200]
+        )
+    );
+}
+
+#[test]
+fn streams_later_pages_of_sparse_multi_gigabyte_files() {
+    const FILE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
+    const PREFIX: &[u8] = b"alpha\nbeta\ngamma\n";
+    let temp = tempfile::tempdir().expect("temp dir");
+    let file = temp.path().join("sparse.txt");
+    std::fs::write(&file, PREFIX).expect("prefix");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .expect("open sparse file")
+        .set_len(FILE_SIZE)
+        .expect("extend sparse file");
+
+    let result = execute(
+        &ReadTool::new(temp.path().to_str().expect("utf-8 test path")),
+        json!({"path": file.to_str().expect("utf-8 test path"), "offset": 4}),
+    )
+    .expect("read sparse page");
+    let output = text(&result).to_utf8_lossy();
+    let truncation = &result.details.as_ref().expect("details")["truncation"];
+
+    assert!(output.starts_with("[Line 4 is "), "{output:?}");
+    assert!(output.contains("exceeds"), "{output:?}");
+    assert_eq!(truncation["truncated"], json!(true));
+    assert_eq!(truncation["truncatedBy"], json!("bytes"));
+    assert_eq!(truncation["firstLineExceedsLimit"], json!(true));
+    assert_eq!(truncation["totalBytes"], json!(FILE_SIZE as f64 - PREFIX.len() as f64));
+    assert_eq!(truncation["outputBytes"], json!(0));
+}
+
+#[test]
+fn caps_streamed_reads_at_the_default_line_limit() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let lines = vec!["xxxx"; 2500];
+    let operations = Arc::new(StreamOperations {
+        bytes: lines.join("\n").into_bytes(),
+        full_reads: AtomicUsize::new(0),
+        stream_reads: AtomicUsize::new(0),
+        close_count: Arc::new(AtomicUsize::new(0)),
+    });
+    let tool = ReadTool::with_options(
+        temp.path().to_str().expect("utf-8 test path"),
+        ReadToolOptions {
+            auto_resize_images: None,
+            operations: Some(operations.clone()),
+        },
+    );
+
+    let result = execute(&tool, json!({"path": "large.txt"})).expect("stream bounded output");
+
+    let output = text(&result).to_utf8_lossy();
+    assert_eq!(output.lines().filter(|line| *line == "xxxx").count(), 2000);
+    assert!(output.contains("[Showing lines 1-2000 of 2500. Use offset=2001 to continue.]"));
+    assert_eq!(
+        result.details.as_ref().expect("truncation details")["truncation"]["totalLines"],
+        json!(2500)
+    );
+    assert_eq!(operations.stream_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(operations.full_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(operations.close_count.load(Ordering::SeqCst), 1);
 }
 
 #[test]

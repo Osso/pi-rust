@@ -24,6 +24,7 @@ pub use pi_coding_agent_tool_support::core::tools::node_fs;
 pub use pi_coding_agent_tool_support::core::tools::output_accumulator;
 pub use pi_coding_agent_tool_support::core::tools::path_utils;
 pub mod read;
+mod read_stream;
 pub mod render_utils;
 pub use pi_coding_agent_tool_support::core::tools::result;
 pub mod resume_session;
