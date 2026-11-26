@@ -537,15 +537,15 @@ async fn wait_for_detached_bash_exit(
         if identity.is_none() {
             identity = read_detached_bash_activation(&manifest.data.activation_path)?;
         }
-        if let Some(payload_exit) = exit {
-            if kill_at.is_none() || !is_payload_group_alive(payload_pid)? {
-                return Ok(ControlledExit {
-                    cancel_reason,
-                    exit: payload_exit,
-                    identity,
-                    timed_out,
-                });
-            }
+        if let Some(payload_exit) = exit
+            && (kill_at.is_none() || !is_payload_group_alive(payload_pid)?)
+        {
+            return Ok(ControlledExit {
+                cancel_reason,
+                exit: payload_exit,
+                identity,
+                timed_out,
+            });
         }
         if cancel_reason.is_none() {
             cancel_reason = cancel_foreground_bash_payload(payload_pid, foreground_cancellation_path)?;
