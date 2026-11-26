@@ -611,12 +611,14 @@ fn signal_payload_group(pid: u32, signal: Signal) -> Result<(), DetachedBashRunn
 
 fn is_payload_group_alive(pid: u32) -> Result<bool, DetachedBashRunnerError> {
     let pid = i32::try_from(pid)
-        .map_err(|_| DetachedBashRunnerError::new(js_format!("Invalid Bash payload process group ID {pid}")))?;
+        .map_err(|_| DetachedBashRunnerError::new(js_format!("Invalid Bash payload process group ID {}", pid)))?;
     match nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), None) {
         Ok(()) => Ok(true),
         Err(nix::errno::Errno::ESRCH) => Ok(false),
         Err(error) => Err(DetachedBashRunnerError::new(js_format!(
-            "Could not inspect Bash payload process group {pid}: {error}"
+            "Could not inspect Bash payload process group {}: {}",
+            pid,
+            error
         ))),
     }
 }
