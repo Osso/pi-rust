@@ -17,7 +17,10 @@ fn source_all_sync_failures_after_rotation_reject_and_retain_rotated_memory() {
         out["error"],
         json!({
             "name": "Error",
-            "message": "Authentication failed for \"phase1-rotation\": sync denied. Run '/login phase1-rotation' to re-authenticate."
+            "message": concat!(
+                "Authentication failed for \"phase1-rotation\": sync denied. ",
+                "Run '/login phase1-rotation' to re-authenticate."
+            )
         })
     );
     assert_eq!(out["memory"]["phase1-rotation"]["refresh"], "B");

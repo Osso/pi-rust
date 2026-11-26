@@ -72,8 +72,12 @@ fn event_values(path: JsValue, text: JsValue) -> JsValue {
 const LIMIT_STOP_STDERR_DELAY_MS: u64 = 1_000;
 
 fn limit_with_stderr_case() -> JsValue {
+    let matching_events: Vec<_> = (0..5)
+        .map(|line| event("/repo/search/a.txt".into(), line as f64 + 1.0, Some("needle\n".into())))
+        .collect();
+    let stdout = wire(&matching_events, "\n");
     json!({
-        "stdout":wire(&(0..5).map(|line|event("/repo/search/a.txt".into(),line as f64+1.0,Some("needle\n".into()))).collect::<Vec<_>>(),"\n"),
+        "stdout":stdout,
         "stderr":"rg: /repo/search/locked: Permission denied (os error 13)\n",
         "code":2,
         "limit":1,

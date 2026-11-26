@@ -516,8 +516,9 @@ const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) 
 		globalThis.clearInterval = ((id: number) => { timers.delete(id); }) as typeof clearInterval;
 		try {
 			const ui = { requestRender: () => { requests++; }, requestComponentRender: () => { requests++; return false; } };
+			const retryCount = `${Number(request.attempt)}/${Number(request.maxAttempts)}`;
 			const retryMessage = (seconds: number) =>
-				`Retrying (${Number(request.attempt)}/${Number(request.maxAttempts)}) in ${seconds}s... (${request.cancelHint} to cancel)`;
+				`Retrying (${retryCount}) in ${seconds}s... (${request.cancelHint} to cancel)`;
 			const loader = new tuiApi.Loader(
 				ui,
 				(spinner: string) => `<${spinner}>`,

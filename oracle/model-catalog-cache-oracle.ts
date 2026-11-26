@@ -83,7 +83,15 @@ async function main(): Promise<void> {
 					finite: Number.isFinite(inspectedModel.autoCompactionThreshold),
 				}
 				: undefined;
-			return { result, calls, memoized: api.getOpenRouterCatalogModels(), modelWire, optionalNumberState, ...signalSnapshot(), ...retrySnapshot() };
+			return {
+				result,
+				calls,
+				memoized: api.getOpenRouterCatalogModels(),
+				modelWire,
+				optionalNumberState,
+				...signalSnapshot(),
+				...retrySnapshot(),
+			};
 		} catch (error) {
 			if (!request.inspectError) throw error;
 			return { error: snapshotThrownValue(error), calls, ...signalSnapshot(), ...retrySnapshot() };

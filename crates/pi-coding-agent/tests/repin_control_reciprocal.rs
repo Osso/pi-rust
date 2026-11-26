@@ -165,8 +165,20 @@ fn fresh_rust_supervisor_request_remains_cancelled_after_peer_takeover() {
     let (_t, db) = temp();
     let deadline =
         pi_coding_agent::utils::iso_time::format_iso_millis(pi_js_compat::date::js_now_millis() as i64 + 3_600_000);
-    let reply_to = json!({"sessionId":"sender","agentId":null,"requestId":"fixture-request"});
-    let input:PostSupervisorRequestInput=js_json::from_value(&json!({"senderSessionId":"sender","projectId":"p","kind":"supervisor_advisory","payload":{"question":"fixture"},"replyTo":reply_to.clone(),"deadlineAt":deadline})).unwrap();
+    let reply_to = json!({
+        "sessionId": "sender",
+        "agentId": null,
+        "requestId": "fixture-request",
+    });
+    let input: PostSupervisorRequestInput = js_json::from_value(&json!({
+        "senderSessionId": "sender",
+        "projectId": "p",
+        "kind": "supervisor_advisory",
+        "payload": {"question": "fixture"},
+        "replyTo": reply_to.clone(),
+        "deadlineAt": deadline,
+    }))
+    .unwrap();
     let id = post_supervisor_request(&db, &input).unwrap();
     let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     assert_eq!(
