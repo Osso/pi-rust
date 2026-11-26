@@ -5,6 +5,7 @@ use std::sync::Arc;
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
+use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 use crate::core::extensions::types::{ExtensionContext, ExtensionUiContext, NotifyType};
@@ -21,24 +22,41 @@ use super::ask_questions::{PanelResult, QuestionRace};
 const NO_DEADLINE: &str = "9999-12-31T23:59:59.999Z";
 const WITHDRAWN_REASON: &str = "The user answered the questions locally";
 
+#[derive(Clone)]
 pub(super) struct SupervisorQuestionHandle {
+    state: Arc<Mutex<SupervisorQuestionState>>,
+}
+
+struct SupervisorQuestionState {
     control_db_path: JsString,
     supervisor: SupervisorAddress,
     route: SupervisorReplyRoute,
     watcher_task: Option<JoinHandle<()>>,
+    completion: Option<Result<(), CallbackError>>,
 }
 
 impl SupervisorQuestionHandle {
-    pub(super) async fn finish(mut self, result: Option<&PanelResult>) -> Result<(), CallbackError> {
+    pub(super) async fn finish(&self, result: Option<&PanelResult>) -> Result<(), CallbackError> {
+        self.state.lock().await.finish(result).await
+    }
+}
+
+impl SupervisorQuestionState {
+    async fn finish(&mut self, result: Option<&PanelResult>) -> Result<(), CallbackError> {
+        if let Some(completion) = &self.completion {
+            return completion.clone();
+        }
         let answered_remotely = result
             .and_then(|result| result.answered_by.as_ref())
             .is_some_and(|answerer| !answerer.is_empty());
-        if answered_remotely {
-            return self.stop_watcher().await;
-        }
-
-        let local_answers = local_question_answers(result)?;
-        self.withdraw(local_answers.as_ref()).await
+        let outcome = if answered_remotely {
+            self.stop_watcher().await
+        } else {
+            let local_answers = local_question_answers(result)?;
+            self.withdraw(local_answers.as_ref()).await
+        };
+        self.completion = Some(outcome.clone());
+        outcome
     }
 
     async fn withdraw(&mut self, local_answers: Option<&JsObject>) -> Result<(), CallbackError> {
@@ -91,7 +109,7 @@ fn local_question_answers(result: Option<&PanelResult>) -> Result<Option<JsObjec
     }
 }
 
-impl Drop for SupervisorQuestionHandle {
+impl Drop for SupervisorQuestionState {
     fn drop(&mut self) {
         if let Some(task) = self.watcher_task.take() {
             task.abort();
@@ -128,10 +146,13 @@ pub(super) fn ask_supervisor_questions(
 
     let watcher_task = tokio::spawn(watch_question_replies(watcher, race, ui));
     Ok(Some(SupervisorQuestionHandle {
-        control_db_path: target.control_db_path,
-        supervisor: target.supervisor,
-        route: target.route,
-        watcher_task: Some(watcher_task),
+        state: Arc::new(Mutex::new(SupervisorQuestionState {
+            control_db_path: target.control_db_path,
+            supervisor: target.supervisor,
+            route: target.route,
+            watcher_task: Some(watcher_task),
+            completion: None,
+        })),
     }))
 }
 
