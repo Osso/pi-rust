@@ -2372,7 +2372,7 @@ async fn current_pin_codex_session_headers_and_cache_key_use_clamped_id() {
             "rawPayload": payload.clone(),
             "maxRetries": 0
         }));
-        assert_eq!(expected["ok"], JsValue::Bool(true), "{expected}");
+        assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
 
         let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&payload])]);
         let mut opts = options(fetch.clone(), Transport::Sse, None, None);
