@@ -150,6 +150,7 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     manager
         .bind_message_identity(&trigger_entry_id, identity.clone())
         .expect("trigger identity");
+    drop(manager);
 
     let compaction_ends = Arc::new(Mutex::new(Vec::new()));
     let captured_ends = Arc::clone(&compaction_ends);
