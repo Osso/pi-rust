@@ -197,7 +197,25 @@ mod tests {
     #[test]
     fn question_retention_includes_the_exact_three_day_cutoff() {
         let db = Connection::open_in_memory().unwrap();
-        super::super::schema::initialize_schema(&db, None).unwrap();
+        db.execute_batch(
+            "CREATE TABLE multi_agent_mailbox_messages (data TEXT);
+             CREATE TABLE shared_channel_messages (created_at TEXT);
+             CREATE TABLE supervisor_requests (kind TEXT, status TEXT, completed_at TEXT, created_at TEXT);
+             CREATE TABLE multi_agent_agents (session_path TEXT, agent_id TEXT, data TEXT, updated_at TEXT);
+             CREATE TABLE multi_agent_terminal_outbox (session_path TEXT, agent_id TEXT, delivered_at TEXT, updated_at TEXT);
+             CREATE TABLE user_questions (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 target_host TEXT,
+                 target_session_id TEXT NOT NULL,
+                 question TEXT NOT NULL,
+                 status TEXT NOT NULL CHECK (status IN ('open', 'answered')),
+                 answer TEXT,
+                 created_at TEXT NOT NULL,
+                 answered_at TEXT,
+                 parent_id INTEGER
+             );",
+        )
+        .unwrap();
         let now_ms = pi_js_compat::date::js_now_millis() as i64;
         let cutoff = crate::utils::iso_time::format_iso_millis(now_ms - QUESTION_RETENTION_MS);
         let newer = crate::utils::iso_time::format_iso_millis(now_ms - QUESTION_RETENTION_MS + 1);
