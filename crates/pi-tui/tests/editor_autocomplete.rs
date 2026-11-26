@@ -782,7 +782,7 @@ async fn slash_path_completion_does_not_submit_the_command() {
         }))
     })));
     editor.set_text("/open /tm");
-    editor.begin_autocomplete_request();
+    send(&mut editor, "\t");
     flush_with_debounce(&mut editor).await;
     assert!(editor.is_showing_autocomplete());
 
@@ -815,7 +815,7 @@ async fn refreshes_picker_after_page_scroll_before_tab() {
         .join("\n");
     editor.set_text(text.as_str());
     rendered(&mut editor);
-    editor.begin_autocomplete_request();
+    send(&mut editor, "\t");
     flush_with_debounce(&mut editor).await;
     assert!(editor.is_showing_autocomplete());
 

@@ -35,19 +35,6 @@ fn items() -> Vec<SettingItem> {
     }]
 }
 
-fn list(changes: Rc<RefCell<Vec<(JsString, JsString)>>>, enable_search: bool) -> SettingsList {
-    SettingsList::new(
-        items(),
-        10,
-        SettingsListTheme::plain("> "),
-        Rc::new(move |id: &JsString, value: &JsString| {
-            changes.borrow_mut().push((id.into(), value.into()));
-        }),
-        Rc::new(|| {}),
-        SettingsListOptions { enable_search },
-    )
-}
-
 #[test]
 fn preserves_spaces_in_search_and_activates_space_before_a_query() {
     let _lock = lock_keybindings();
