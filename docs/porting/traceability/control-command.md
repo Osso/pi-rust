@@ -12,9 +12,9 @@ Frozen: `packages/coding-agent/src/cli/control-command.ts` at `258073c32`. Re-pi
 | `last`: optional last record, exact content plus newline | Native real DB `prints_the_last_assistant_reply`; empty branch has no output by inspection |
 | `path`: state-root DB path plus newline | Native injected-state-root fixture |
 | `printControlHelp`: exact multiline output | All 17 differential scenarios compare full writes |
-| Default `process.kill`: syscall error text | `signaling_an_exited_process_preserves_node_error_text`: actual frozen send against reaped child returns `kill ESRCH`; RED `/tmp/settings-models-control-signal-red.log` showed Rust OS prose |
+| Default `process.kill`: syscall error text | `signaling_pid_above_linux_pid_max_preserves_node_error_text` compares the Rust signal effect with direct pinned-Node `process.kill` on a PID above `/proc/sys/kernel/pid_max`, avoiding CLI liveness/session preflight and PID reuse; exact test passes 1/1 at `/tmp/pi-rust-repin2/triage-tools/isolated/12_control_command_pid_above_max-after-1b77e61c2.log` |
 
-The default Rust signal effect maps errno through the shared Node code authority, producing `kill <code>`. Known runtime/fault/numeric-extreme shapes remain outside the current parity bar; no additional carrier is introduced for out-of-range JavaScript pids. POSIX signal behavior is covered; Windows remains the approved platform gap. **UNVERIFIED-host:** TS oracle tests were not run because this host has Node v26.13.0 and they require v26.11.1.
+The default Rust signal effect maps errno through the shared Node code authority, producing `kill <code>`. Known runtime/fault/numeric-extreme shapes remain outside the current parity bar; no additional carrier is introduced for out-of-range JavaScript pids. POSIX signal behavior is covered; Windows remains the approved platform gap. **VERIFIED:** the exact signal-error comparison ran with pinned Node v26.11.1 via `PI_TEST_NODE_DIR`.
 
 Post-commit GREEN, warning-mode clippy and changed-line readability results are recorded in `/tmp/settings-models-proof-ledger.md`.
 
