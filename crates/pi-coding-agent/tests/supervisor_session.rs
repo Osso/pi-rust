@@ -26,8 +26,8 @@ use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind,
     RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, SupervisorRequest, SupervisorRequestKind,
-    SupervisorRequestStatus, get_control_db_path, list_runtime_mailbox_messages, post_supervisor_request,
-    read_supervisor_request,
+    SupervisorRequestStatus, claim_next_supervisor_request, complete_supervisor_request, get_control_db_path,
+    list_runtime_mailbox_messages, post_supervisor_request, read_supervisor_request,
 };
 use pi_coding_agent::core::session_manager::SharedSessionManager;
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
@@ -44,6 +44,7 @@ const DUE_TASK_JSON: &str = r#"[{"id":"lt-7ccc","title":"Review pool order","des
 struct TestUi {
     notifications: Arc<Mutex<Vec<JsString>>>,
     question_panels: Arc<AtomicUsize>,
+    question_panel_response: Arc<Mutex<Option<JsValue>>>,
 }
 
 impl ExtensionUiContext for TestUi {
@@ -53,12 +54,13 @@ impl ExtensionUiContext for TestUi {
         _options: Option<ExtensionUiCustomOptions>,
     ) -> BoxFuture<'a, Result<Option<JsValue>, pi_js_compat::callback_error::CallbackError>> {
         self.question_panels.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async {
-            Ok(Some(JsValue::object([
+        let response = self.question_panel_response.lock().unwrap().clone().unwrap_or_else(|| {
+            JsValue::object([
                 ("answers", JsValue::Object(JsObject::new())),
                 ("cancelled", JsValue::Bool(true)),
-            ])))
-        })
+            ])
+        });
+        Box::pin(async move { Ok(Some(response)) })
     }
 
     fn notify(
@@ -80,6 +82,7 @@ struct Harness {
     message_receiver: mpsc::UnboundedReceiver<CustomMessagePayload>,
     notifications: Arc<Mutex<Vec<JsString>>>,
     question_panels: Arc<AtomicUsize>,
+    question_panel_response: Arc<Mutex<Option<JsValue>>>,
     abort_count: Arc<AtomicUsize>,
     idle: Arc<AtomicBool>,
     persist_reminders: Arc<AtomicBool>,
@@ -193,6 +196,7 @@ async fn build_harness(supervisor: bool, tasks_url: Option<JsString>, due_task_o
     .await;
     let notifications = Arc::new(Mutex::new(Vec::new()));
     let question_panels = Arc::new(AtomicUsize::new(0));
+    let question_panel_response = Arc::new(Mutex::new(None));
     let messages = Arc::new(Mutex::new(Vec::new()));
     let (message_sender, message_receiver) = mpsc::unbounded_channel();
     let abort_count = Arc::new(AtomicUsize::new(0));
@@ -210,6 +214,7 @@ async fn build_harness(supervisor: bool, tasks_url: Option<JsString>, due_task_o
         Some(Arc::new(TestUi {
             notifications: Arc::clone(&notifications),
             question_panels: Arc::clone(&question_panels),
+            question_panel_response: Arc::clone(&question_panel_response),
         })),
         ExtensionMode::Tui,
     );
@@ -256,6 +261,7 @@ async fn build_harness(supervisor: bool, tasks_url: Option<JsString>, due_task_o
         message_receiver,
         notifications,
         question_panels,
+        question_panel_response,
         abort_count,
         idle,
         persist_reminders,
@@ -324,11 +330,15 @@ fn incoming_supervisor_request_mail(recipient_session_id: JsString) -> RuntimeMa
     }
 }
 
-async fn wait_for_completed_request(db: &JsString, request_id: i64) -> SupervisorRequest {
+async fn wait_for_request_status(
+    db: &JsString,
+    request_id: i64,
+    expected_status: SupervisorRequestStatus,
+) -> SupervisorRequest {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if let Some(request) = read_supervisor_request(db.clone(), request_id).unwrap()
-                && request.status == SupervisorRequestStatus::Completed
+                && request.status == expected_status
             {
                 return request;
             }
@@ -336,7 +346,37 @@ async fn wait_for_completed_request(db: &JsString, request_id: i64) -> Superviso
         }
     })
     .await
-    .expect("Supervisor request completes")
+    .expect("Supervisor request reaches its expected status")
+}
+
+async fn wait_for_completed_request(db: &JsString, request_id: i64) -> SupervisorRequest {
+    wait_for_request_status(db, request_id, SupervisorRequestStatus::Completed).await
+}
+
+fn post_path_question_request(db: &JsString, request_id: &str) -> i64 {
+    let payload = pi_js_compat::js_json::parse_lossless(
+        r#"{"questions":[{"question":"Which path should I use?","header":"Path","options":[{"label":"Local"},{"label":"Remote"}]}]}"#,
+    )
+    .unwrap()
+    .as_object()
+    .unwrap()
+    .clone();
+    post_supervisor_request(
+        db.clone(),
+        &PostSupervisorRequestInput {
+            sender_session_id: "asking-session".into(),
+            project_id: "pi".into(),
+            kind: SupervisorRequestKind::Question,
+            payload,
+            reply_to: Some(JsValue::object([
+                ("sessionId", JsValue::String("asking-session".into())),
+                ("agentId", JsValue::Null),
+                ("requestId", JsValue::String(request_id.into())),
+            ])),
+            deadline_at: "2099-01-01T00:00:00.000Z".to_owned(),
+        },
+    )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -743,7 +783,15 @@ async fn escalated_question_opens_tui_panel_and_cancel_sends_no_reply() {
     let _request_message = harness.receive_message("supervisor_request").await;
     harness.append_text_response("I cannot decide without user input.");
     harness.settle().await;
-    wait_for_completed_request(&harness.control_db_path, id).await;
+    let escalated = wait_for_request_status(&harness.control_db_path, id, SupervisorRequestStatus::Escalated).await;
+    assert_eq!(
+        escalated
+            .response
+            .as_ref()
+            .and_then(|response| response.get("kind"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("error"))
+    );
     tokio::time::timeout(Duration::from_secs(3), async {
         while harness.question_panels.load(Ordering::SeqCst) == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -771,6 +819,141 @@ async fn escalated_question_opens_tui_panel_and_cancel_sends_no_reply() {
         })
         .count();
     assert_eq!(user_answer_replies, 0);
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn reopens_only_persisted_escalated_questions_at_startup() {
+    let harness = build_harness(true, None, DueTaskOptions::default()).await;
+    let escalated_id = post_path_question_request(&harness.control_db_path, "restart-escalated");
+    let escalated_claim = claim_next_supervisor_request(&harness.control_db_path, &"escalated-claim".into())
+        .unwrap()
+        .unwrap();
+    complete_supervisor_request(
+        harness.control_db_path.clone(),
+        escalated_claim.id,
+        &"escalated-claim".into(),
+        &JsValue::object([
+            ("kind", JsValue::String("escalate".into())),
+            ("reason", JsValue::String("The user must choose.".into())),
+        ]),
+    )
+    .unwrap();
+
+    let completed_id = post_path_question_request(&harness.control_db_path, "restart-completed");
+    let completed_claim = claim_next_supervisor_request(&harness.control_db_path, &"completed-claim".into())
+        .unwrap()
+        .unwrap();
+    complete_supervisor_request(
+        harness.control_db_path.clone(),
+        completed_claim.id,
+        &"completed-claim".into(),
+        &JsValue::object([
+            ("kind", JsValue::String("answer".into())),
+            (
+                "answers",
+                JsValue::object([(
+                    "Which path should I use?",
+                    JsValue::object([
+                        ("answer", JsValue::String("Local".into())),
+                        ("reason", JsValue::String("The repo is local.".into())),
+                    ]),
+                )]),
+            ),
+            ("answeredBy", JsValue::String("supervisor".into())),
+        ]),
+    )
+    .unwrap();
+
+    harness.start().await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while harness.question_panels.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("persisted escalation reopens a question panel");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(harness.question_panels.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        read_supervisor_request(harness.control_db_path.clone(), escalated_id)
+            .unwrap()
+            .unwrap()
+            .status,
+        SupervisorRequestStatus::Escalated
+    );
+    assert_eq!(
+        read_supervisor_request(harness.control_db_path.clone(), completed_id)
+            .unwrap()
+            .unwrap()
+            .status,
+        SupervisorRequestStatus::Completed
+    );
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn user_answer_completes_escalation_and_reaches_the_asking_mailbox() {
+    let mut harness = build_harness(true, None, DueTaskOptions::default()).await;
+    *harness.question_panel_response.lock().unwrap() = Some(JsValue::object([
+        (
+            "answers",
+            JsValue::object([("Which path should I use?", JsValue::String("Local".into()))]),
+        ),
+        ("cancelled", JsValue::Bool(false)),
+    ]));
+    harness.start().await;
+    let id = post_path_question_request(&harness.control_db_path, "answer-escalated");
+    notify_supervisor_request(&harness.control_db_path);
+    let _request_message = harness.receive_message("supervisor_request").await;
+    harness.append_text_response("I cannot decide without user input.");
+    harness.settle().await;
+
+    let answered = wait_for_completed_request(&harness.control_db_path, id).await;
+    assert_eq!(harness.question_panels.load(Ordering::SeqCst), 1);
+    let stored_response = answered.response.expect("user answer is stored");
+    assert_eq!(
+        stored_response.get("kind").and_then(JsValue::as_string),
+        Some(&JsString::from("answer"))
+    );
+    assert_eq!(
+        stored_response.get("answeredBy").and_then(JsValue::as_string),
+        Some(&JsString::from("user"))
+    );
+    assert_eq!(
+        stored_response
+            .get("answers")
+            .and_then(|answers| answers.get("Which path should I use?"))
+            .and_then(|answer| answer.get("answer"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("Local"))
+    );
+
+    let answer_replies: Vec<_> = list_runtime_mailbox_messages(harness.control_db_path.clone())
+        .unwrap()
+        .into_iter()
+        .filter(|message| message.kind == RuntimeMailboxMessageKind::Reply)
+        .filter(|message| message.recipient.session_id == "asking-session")
+        .filter_map(|message| pi_js_compat::js_json::parse_lossless(&message.body).ok())
+        .filter(|body| {
+            body.get("response")
+                .and_then(|response| response.get("kind"))
+                .and_then(JsValue::as_string)
+                .is_some_and(|kind| kind == "answer")
+        })
+        .collect();
+    assert_eq!(answer_replies.len(), 1);
+    assert_eq!(
+        answer_replies[0].get("answeredBy").and_then(JsValue::as_string),
+        Some(&JsString::from("user"))
+    );
+    assert_eq!(
+        answer_replies[0]
+            .get("response")
+            .and_then(|response| response.get("answeredBy"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("user"))
+    );
     harness.shutdown().await;
 }
 

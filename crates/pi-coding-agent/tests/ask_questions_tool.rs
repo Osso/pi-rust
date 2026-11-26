@@ -661,8 +661,10 @@ async fn local_answer_withdraws_the_supervisor_question_request() {
         json!("first preview")
     );
     let response = request.response.expect("withdrawal response");
-    assert_eq!(response["kind"], json!("error"));
-    assert_eq!(response["reason"], json!("The user answered the questions locally"));
+    assert_eq!(response["kind"], json!("answer"));
+    assert_eq!(response["answers"]["Question?"]["answer"], json!("One"));
+    assert_eq!(response["answers"]["Question?"]["reason"], json!(""));
+    assert_eq!(response["answeredBy"], json!("local"));
 }
 
 #[tokio::test]

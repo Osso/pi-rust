@@ -410,12 +410,15 @@ pub async fn evaluate_and_complete_supervisor_request(
     let Some(completed) = read_supervisor_request(control_db_path, request.id)? else {
         return Ok(());
     };
-    if completed.status != SupervisorRequestStatus::Completed {
-        return Ok(());
-    }
     let (Some(response), Some(reply_to)) = (completed.response, completed.reply_to) else {
         return Ok(());
     };
+    if !matches!(
+        completed.status,
+        SupervisorRequestStatus::Completed | SupervisorRequestStatus::Escalated
+    ) {
+        return Ok(());
+    }
     let route = js_json::from_value::<SupervisorReplyRoute>(&reply_to)
         .map_err(|error| ControlDbError::new(error.to_string()))?;
     let request_kind = js_json::to_value(&completed.kind).map_err(|error| ControlDbError::new(error.to_string()))?;

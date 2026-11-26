@@ -323,7 +323,7 @@ async fn compare_completion_case(
         .unwrap()
         .expect("request must be claimed");
     if cancel_before_evaluation {
-        cancel_supervisor_request_by_route(&control_db_path, &route, &"fixture cancellation".into()).unwrap();
+        cancel_supervisor_request_by_route(&control_db_path, &route, &"fixture cancellation".into(), None).unwrap();
     }
     let evaluate: SupervisorEvaluator = Arc::new(move |_, signal| {
         let response = response.clone();

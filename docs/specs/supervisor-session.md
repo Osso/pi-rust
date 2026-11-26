@@ -9,6 +9,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - [x] Serve durable requests between chat turns, allow `supervisor_response` only during a request turn, and resume a chat interrupted by a pending approval.
 - [x] Map each escalated-question answer to the original requester.
 - [x] Send escalated questions to the configured TUI panel and suppress the answer reply after cancellation (`escalated_question_opens_tui_panel_and_cancel_sends_no_reply`).
+- [ ] Open and reopen panels only for recent question rows with `escalated` status; store the user's answer before sending its reply.
 - [x] Ingest Supervisor request mail in the configured session and deliver other Supervisor mail through the runtime mailbox handler.
 - [x] Register `inspect_session` for local read-only session inspection.
 - [x] Route remote `inspect_session` calls through the relay and propagate cancellation (`inspect_session_tool_dispatches_remote_host_requests_through_the_relay`).

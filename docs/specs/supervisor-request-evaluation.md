@@ -17,7 +17,8 @@ This contract covers `packages/coding-agent/src/supervisor/request-evaluation.ts
 - [x] Propagate abort and feedback-send failures. Do not retry the review.
 
 ### Completion and reply
-- [x] Store evaluator failures as typed error responses. Send a reply only for a completed request with both a response and a reply route.
+- [ ] Store evaluator failures as typed error responses. Send a reply only for a completed or escalated request with both a response and a reply route.
+- [ ] Mark model-produced question answers with `answeredBy: "supervisor"`.
 - [x] Do not send a reply for cancelled, preempted, or otherwise incomplete requests; verify the cancellation boundary against the current TypeScript module.
 
 ## How it works

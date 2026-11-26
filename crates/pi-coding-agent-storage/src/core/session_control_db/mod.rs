@@ -97,11 +97,11 @@ pub use mailbox::{
 pub use requests::{
     ArchitectRequest, ArchitectRequestStatus, PostArchitectRequestInput, PostSupervisorRequestInput,
     SupervisorQuestionAnswer, SupervisorReplyRoute, SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus,
-    SupervisorResponse, cancel_supervisor_request, cancel_supervisor_request_by_route, claim_next_supervisor_request,
-    claim_pending_architect_requests, complete_architect_request, complete_supervisor_request,
-    has_pending_supervisor_approval_request, list_pending_architect_requests, post_architect_request,
-    post_supervisor_request, read_supervisor_request, recover_supervisor_requests, renew_architect_request_claims,
-    requeue_supervisor_request,
+    SupervisorResponse, answer_escalated_question, cancel_supervisor_request, cancel_supervisor_request_by_route,
+    claim_next_supervisor_request, claim_pending_architect_requests, complete_architect_request,
+    complete_supervisor_request, has_pending_supervisor_approval_request, list_pending_architect_requests,
+    list_question_requests, post_architect_request, post_supervisor_request, read_supervisor_request,
+    recover_supervisor_requests, renew_architect_request_claims, requeue_supervisor_request,
 };
 pub use sessions::{
     EmptyMainSessionCandidate, LastControlMessage, ResumeSessionMetadataOptions, SessionMetadata, SessionNameState,

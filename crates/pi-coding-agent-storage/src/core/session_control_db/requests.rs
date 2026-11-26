@@ -83,6 +83,7 @@ impl SupervisorRequestKind {
 pub enum SupervisorRequestStatus {
     Pending,
     Claimed,
+    Escalated,
     Completed,
     Cancelled,
 }
@@ -124,6 +125,7 @@ pub enum SupervisorResponse {
     },
     Answer {
         answers: IndexMap<JsString, SupervisorQuestionAnswer>,
+        answered_by: Option<JsString>,
     },
     Escalate {
         reason: JsString,
@@ -178,6 +180,7 @@ impl<'de> Deserialize<'de> for SupervisorResponse {
                         .ok_or_else(|| serde::de::Error::custom("expected supervisor response object answers"))?,
                 )
                 .map_err(serde::de::Error::custom)?,
+                answered_by: value.get("answeredBy").and_then(JsValue::as_string).cloned(),
             },
             "escalate" => Self::Escalate {
                 reason: text("reason")?,
@@ -198,6 +201,24 @@ fn question_answers_value(
         values.insert(question.clone(), js_json::to_value(answer)?);
     }
     Ok(JsValue::Object(values))
+}
+
+fn question_answer_response_json(answers: &JsObject, answered_by: &str) -> String {
+    let mut stored_answers = JsObject::new();
+    for (question, answer) in js_json::object_entries_lossless(answers) {
+        stored_answers.insert(
+            question.clone(),
+            JsValue::object([
+                ("answer", answer.clone()),
+                ("reason", JsValue::String(JsString::default())),
+            ]),
+        );
+    }
+    js_json::stringify_lossless(&JsValue::object([
+        ("kind", JsValue::String("answer".into())),
+        ("answers", JsValue::Object(stored_answers)),
+        ("answeredBy", JsValue::String(answered_by.into())),
+    ]))
 }
 
 impl Serialize for SupervisorResponse {
@@ -244,10 +265,13 @@ impl Serialize for SupervisorResponse {
                 map.serialize_entry("answer", answer)?;
                 map.serialize_entry("kind", "advisory")?;
             }
-            Self::Answer { answers } => {
+            Self::Answer { answers, answered_by } => {
                 map.serialize_entry("kind", "answer")?;
                 let answer_values = question_answers_value(answers).map_err(serde::ser::Error::custom)?;
                 map.serialize_entry("answers", &answer_values)?;
+                if let Some(answered_by) = answered_by {
+                    map.serialize_entry("answeredBy", answered_by)?;
+                }
             }
             Self::Escalate { reason } => {
                 map.serialize_entry("kind", "escalate")?;
@@ -669,24 +693,25 @@ pub fn cancel_supervisor_request(
     })
 }
 
-/// `cancelSupervisorRequest`: cancel by the persisted reply route, including completed questions.
+/// `cancelSupervisorRequest`: cancel a pending, claimed, or escalated request by its reply route.
 pub fn cancel_supervisor_request_by_route(
     control_db_path: impl Into<JsString>,
     route: &SupervisorReplyRoute,
     reason: &JsString,
+    local_answers: Option<&JsObject>,
 ) -> Result<bool, ControlDbError> {
     let control_db_path = control_db_path.into();
-    let response = js_json::stringify_lossless(&pi_js_compat::js_json!({
-        "kind": "error",
-        "reason": reason.clone()
-    }));
+    let response = local_answers.map_or_else(
+        || js_json::stringify_lossless(&pi_js_compat::js_json!({"kind":"error","reason":reason.clone()})),
+        |answers| question_answer_response_json(answers, "local"),
+    );
     with_control_db(&control_db_path, |db| {
         with_immediate_transaction(db, |db| {
             Ok(db.execute(
                 "UPDATE supervisor_requests
                  SET status = 'cancelled', completed_at = ?, claim_token = NULL, response_json = ?
                  WHERE sender_session_id = ? AND json_extract(reply_to_json, '$.requestId') = ?
-                   AND (status IN ('pending', 'claimed') OR (kind = 'question' AND status = 'completed'))",
+                   AND status IN ('pending', 'claimed', 'escalated')",
                 params![
                     crate::utils::iso_time::now_iso_string(),
                     response,
@@ -702,6 +727,7 @@ fn parse_supervisor_status(value: &str) -> SupervisorRequestStatus {
     match value {
         "pending" => SupervisorRequestStatus::Pending,
         "claimed" => SupervisorRequestStatus::Claimed,
+        "escalated" => SupervisorRequestStatus::Escalated,
         "cancelled" => SupervisorRequestStatus::Cancelled,
         _ => SupervisorRequestStatus::Completed,
     }
@@ -765,6 +791,49 @@ pub fn read_supervisor_request(
             .query_row(
                 &format!("SELECT {SUPERVISOR_REQUEST_COLUMNS} FROM supervisor_requests WHERE id = ?"),
                 params![request_id],
+                query_supervisor_request_row,
+            )
+            .optional()?;
+        row.map(supervisor_request_from_row).transpose()
+    })
+}
+
+/// `listQuestionRequests`: recent question rows, newest first.
+pub fn list_question_requests(control_db_path: impl Into<JsString>) -> Result<Vec<SupervisorRequest>, ControlDbError> {
+    let control_db_path = control_db_path.into();
+    let cutoff = crate::utils::iso_time::format_iso_millis(
+        pi_js_compat::date::js_now_millis() as i64 - super::retention::QUESTION_RETENTION_MS,
+    );
+    with_control_db(&control_db_path, |db| {
+        let mut statement = db.prepare(&format!(
+            "SELECT {SUPERVISOR_REQUEST_COLUMNS} FROM supervisor_requests
+             WHERE kind = 'question' AND created_at > ? ORDER BY id DESC"
+        ))?;
+        let rows = statement.query_map(params![cutoff], query_supervisor_request_row)?;
+        rows.collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .map(supervisor_request_from_row)
+            .collect()
+    })
+}
+
+/// `answerEscalatedQuestion`: the first user answer completes an escalated question.
+pub fn answer_escalated_question(
+    control_db_path: impl Into<JsString>,
+    request_id: i64,
+    answers: &JsObject,
+) -> Result<Option<SupervisorRequest>, ControlDbError> {
+    let control_db_path = control_db_path.into();
+    let response = question_answer_response_json(answers, "user");
+    with_control_db(&control_db_path, |db| {
+        let row = db
+            .query_row(
+                &format!(
+                    "UPDATE supervisor_requests SET status = 'completed', completed_at = ?, response_json = ?
+                     WHERE id = ? AND kind = 'question' AND status = 'escalated'
+                     RETURNING {SUPERVISOR_REQUEST_COLUMNS}"
+                ),
+                params![crate::utils::iso_time::now_iso_string(), response, request_id],
                 query_supervisor_request_row,
             )
             .optional()?;
@@ -979,17 +1048,15 @@ pub fn complete_supervisor_request(
                 request_kind.as_str()
             )));
         }
+        let escalated = request_kind == SupervisorRequestKind::Question && response_kind != "answer";
+        let status = if escalated { "escalated" } else { "completed" };
+        let completed_at = (!escalated).then(crate::utils::iso_time::now_iso_string);
         let response_json = js_json::stringify_lossless(response);
         let changed = db.execute(
             "UPDATE supervisor_requests
-				 SET status = 'completed', completed_at = ?, response_json = ?
+				 SET status = ?, completed_at = ?, response_json = ?
 				 WHERE id = ? AND status = 'claimed' AND claim_token = ?",
-            params![
-                crate::utils::iso_time::now_iso_string(),
-                response_json,
-                request_id,
-                claim_token
-            ],
+            params![status, completed_at, response_json, request_id, claim_token],
         )?;
         if changed != 1 {
             return Err(ControlDbError::new(format!(
