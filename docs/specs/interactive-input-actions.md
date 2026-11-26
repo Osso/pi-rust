@@ -17,7 +17,7 @@ The frozen mode stores Output padding but omits that argument when constructing 
 
 ## Bash and manual compaction
 
-Bash input invokes `user_bash` interception before execution. Replacement results render and record through the session authority; custom operations reach normal execution. Output streams into the active component. Idle executions appear in chat; streaming executions remain pending until normal input flushes them to chat. Completion keeps queued-message previews intact and refreshes the footer only when idle and included in context.
+Bash input invokes `user_bash` interception before execution. Replacement results render and record through the session authority; custom operations reach normal execution. While a command runs, its cancel hint names the configured `app.interrupt` key. Output streams into the active component. Idle executions appear in chat; streaming executions remain pending until normal input flushes them to chat. Completion keeps queued-message previews intact and refreshes the footer only when idle and included in context.
 
 Manual compaction clears the old working status and relies on compaction events for its normal display. Only an error after a saved compaction is reported again by the command handler. Global interrupt respects focused dialog cancellation and key releases, and cancels a Supervisor review even when the editor does not handle Escape itself.
 

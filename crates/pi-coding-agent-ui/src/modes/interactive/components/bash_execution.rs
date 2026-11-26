@@ -84,7 +84,7 @@ impl BashExecutionComponent {
             Rc::clone(&request_render),
             Rc::new(move |text: &JsString| with_theme(|theme| theme.fg(color_key, text))),
             Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
-            js_format!("Running... ({} to cancel)", key_text("tui.select.cancel")),
+            js_format!("Running... ({} to cancel)", key_text("app.interrupt")),
             Some(LoaderIndicatorOptions {
                 frames: Some(Vec::new()),
                 interval_ms: None,
@@ -277,7 +277,7 @@ impl BashExecutionComponent {
                 loader.set_message(js_format!(
                     "{} ({} to cancel)",
                     running_prefix,
-                    key_text("tui.select.cancel")
+                    key_text("app.interrupt")
                 ));
             }
             children.push(Rc::clone(&self.loader));
