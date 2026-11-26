@@ -2455,7 +2455,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
             })
             .await;
         interactive_agent_view_user_owned.store(false, std::sync::atomic::Ordering::SeqCst);
-        return Ok(run_result?);
+        return run_result;
     }
 
     print_timings();
