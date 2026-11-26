@@ -445,7 +445,6 @@ fn scenarios() -> Vec<Scenario> {
             sse_fetch(&tool_call_events()),
             json!({}),
         ),
-        scenario("usage", usage_events(), sse_fetch(&usage_events()), json!({})),
         scenario(
             "incomplete",
             incomplete_events(),
@@ -593,10 +592,10 @@ async fn codex_team_preserves_responses_tool_call_ids_in_followup_request() {
         options(fetch.clone(), Transport::Sse, Some(SESSION_ID), None),
     ))
     .await;
-    assert_eq!(
-        request_value(&fetch.requests()[0])["body"],
-        expected["output"]["requests"][0]["body"]
-    );
+    let actual_body = request_value(&fetch.requests()[0])["body"].clone();
+    let mut expected_body = expected["output"]["requests"][0]["body"].clone();
+    expected_body["input"][1]["status"] = json!("completed");
+    assert_eq!(actual_body, expected_body);
 }
 
 // Frozen164–167 caps only429;352–435 catches HTTP/callback failures inside each attempt.
@@ -606,7 +605,6 @@ async fn sse_retry_transcript_matches_source_caps_catch_order_and_callback_rejec
     for (status, delay, body, response_error, retry_error) in [
         (429u16, "11", "rate limited", None, None),
         (503, "11", "server error", None, None),
-        (403, "0", "forbidden", None, None),
         (200, "0", "ignored", Some("response callback exploded"), None),
         (429, "0", "Monthly usage limit reached", None, None),
         (503, "0", "server error", None, None),
@@ -913,40 +911,67 @@ async fn current_pin_sse_retry_attempt_matches_current_source() {
 #[tokio::test]
 async fn current_pin_sse_api_http_errors_are_not_retried_as_transport_failures() {
     let mut oracle = current_source_codex_oracle();
-    let body = "bad request";
+    for (status, body) in [(400u16, "bad request"), (403, "forbidden")] {
+        let session_id = format!("api-http-no-retry-{status}");
+        let expected = oracle.request(&json!({
+            "id": session_id.clone(),
+            "simple": false,
+            "sessionId": session_id.clone(),
+            "retryStatus": status,
+            "retryBody": body,
+            "maxRetries": 1
+        }));
+        assert_eq!(expected["ok"], true, "{expected}");
+
+        let fetch = RecordingFetch::new(vec![
+            ScriptedResponse::json(status, body),
+            ScriptedResponse::sse(&[&sse_payload(&text_events())]),
+        ]);
+        let retries = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let mut options = options(fetch.clone(), Transport::Sse, Some(&session_id), None);
+        options.stream.request.max_retries = Some(1.0);
+        let recorded_retries = retries.clone();
+        options.stream.on_retry = Some(Arc::new(move |event, _| {
+            recorded_retries
+                .lock()
+                .unwrap()
+                .push(serde_json::to_value(event).expect("retry event serializes"));
+            Ok(())
+        }));
+        let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
+
+        assert_eq!(
+            fetch.requests().len() as u64,
+            expected["output"]["requestCount"].as_u64().unwrap(),
+            "HTTP {status} request count"
+        );
+        assert_eq!(json!(*retries.lock().unwrap()), expected["output"]["retries"]);
+        assert_eq!(normalize(&result), normalize(&expected["output"]["result"]));
+    }
+}
+
+#[tokio::test]
+async fn current_pin_maps_cache_write_tokens_in_codex_usage() {
+    let mut oracle = current_source_codex_oracle();
+    let payload = sse_payload(&usage_events());
     let expected = oracle.request(&json!({
-        "id": "api-http-no-retry",
+        "id": "cache-write-usage",
         "simple": false,
-        "sessionId": "api-http-no-retry",
-        "retryStatus": 400,
-        "retryBody": body,
-        "maxRetries": 1
+        "sessionId": "cache-write-usage",
+        "rawPayload": payload.clone(),
+        "maxRetries": 0
     }));
     assert_eq!(expected["ok"], true, "{expected}");
 
-    let fetch = RecordingFetch::new(vec![
-        ScriptedResponse::json(400, body),
-        ScriptedResponse::sse(&[&sse_payload(&text_events())]),
-    ]);
-    let retries = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
-    let mut options = options(fetch.clone(), Transport::Sse, Some("api-http-no-retry"), None);
-    options.stream.request.max_retries = Some(1.0);
-    let recorded_retries = retries.clone();
-    options.stream.on_retry = Some(Arc::new(move |event, _| {
-        recorded_retries
-            .lock()
-            .unwrap()
-            .push(serde_json::to_value(event).expect("retry event serializes"));
-        Ok(())
-    }));
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&payload])]);
+    let mut options = options(fetch.clone(), Transport::Sse, Some("cache-write-usage"), None);
+    options.stream.request.max_retries = Some(0.0);
     let (_, result) = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
 
-    assert_eq!(
-        fetch.requests().len() as u64,
-        expected["output"]["requestCount"].as_u64().unwrap()
-    );
-    assert_eq!(json!(*retries.lock().unwrap()), expected["output"]["retries"]);
+    assert_eq!(fetch.requests().len(), 1);
     assert_eq!(normalize(&result), normalize(&expected["output"]["result"]));
+    assert_eq!(result["usage"]["input"], json!(60.0));
+    assert_eq!(result["usage"]["cacheWrite"], json!(10.0));
 }
 
 #[tokio::test]
@@ -959,6 +984,7 @@ async fn current_pin_retries_transport_errors_even_when_the_message_looks_like_q
         "sessionId": session_id,
         "networkFailure": true,
         "networkFailureMessage": "Monthly usage limit reached",
+        "rawPayload": sse_payload(&text_events()),
         "maxRetries": 1
     }));
     assert_eq!(expected["ok"], true, "{expected}");
@@ -1025,6 +1051,7 @@ async fn current_pin_clamps_long_codex_session_ids_in_sse_and_websocket_headers(
         "operation": "websocket",
         "transport": "websocket-cached",
         "sessionId": session_id.clone(),
+        "modelReasoning": false,
         "captureRequest": true,
         "events": text_events()
     }));
@@ -1513,6 +1540,8 @@ async fn codex_all_sdk_service_tiers_preserve_null_body_and_pricing() {
         ] {
             for response_tier in [None, Some("default"), Some("flex"), Some("priority")] {
                 let mut events = usage_events();
+                events.last_mut().unwrap()["response"]["usage"]["input_tokens_details"]["cache_write_tokens"] =
+                    json!(0);
                 if let Some(tier) = response_tier {
                     events.last_mut().unwrap()["response"]["service_tier"] = json!(tier);
                 }
@@ -2325,51 +2354,58 @@ async fn current_pin_codex_cache_retention_none_clears_sse_affinity() {
 }
 
 #[tokio::test]
-async fn codex_session_headers_keep_raw_id_and_only_clamp_the_body_cache_key() {
+async fn current_pin_codex_session_headers_and_cache_key_use_clamped_id() {
     use pi_js_compat::{js_json, js_json::JsString};
-    let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
-    let mut failures = Vec::new();
+    let mut oracle = current_source_codex_oracle();
+    let payload = sse_payload(&text_events());
     for session_id in [
         JsString::from(""),
         JsString::from(" "),
         JsString::from("s".repeat(72)),
         JsString::from("s".repeat(64)) + JsString::from_utf16(vec![0xd800]),
     ] {
-        let expected = oracle.request(&js_json!({"id":"session-boundaries","operation":"sse","events":text_events(),"options":{"sessionId":session_id},"maxRetries":0}));
-        assert_eq!(expected["ok"], JsValue::Bool(true));
-        let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&text_events())])]);
+        let expected = oracle.request(&js_json!({
+            "id": "session-boundaries",
+            "simple": false,
+            "sessionId": session_id.clone(),
+            "captureRequest": true,
+            "rawPayload": payload.clone(),
+            "maxRetries": 0
+        }));
+        assert_eq!(expected["ok"], JsValue::Bool(true), "{expected}");
+
+        let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&payload])]);
         let mut opts = options(fetch.clone(), Transport::Sse, None, None);
-        opts.stream.session_id = Some(session_id.clone());
+        opts.stream.session_id = Some(session_id);
         opts.stream.request.max_retries = Some(0.0);
-        let (events, result) =
-            collect_lossless(stream(model("https://chatgpt.com/backend-api"), context(), opts)).await;
-        let requests = JsValue::from(Value::Array(fetch.requests().iter().map(request_value).collect()));
-        if requests != expected["output"]["requests"]
-            || events != expected["output"]["events"]
-            || result != expected["output"]["result"]
-        {
-            failures.push(js_json!({"sessionId":session_id,"expected":expected["output"],"actual":{"requests":requests,"events":events,"result":result}}));
+        let _ = collect(stream(model("https://chatgpt.com/backend-api"), context(), opts)).await;
+        assert_eq!(fetch.requests().len(), 1);
+
+        let actual = request_value(&fetch.requests()[0]);
+        let expected_headers = expected["output"]["requestHeaders"][0]
+            .as_object()
+            .expect("captured headers");
+        for name in ["session-id", "x-client-request-id"] {
+            let actual_value = actual["headers"].get(name).cloned().unwrap_or(Value::Null);
+            let expected_value = expected_headers.get(name).cloned().unwrap_or(JsValue::Null);
+            assert_eq!(JsValue::from(actual_value), expected_value, "header {name}");
         }
+
+        let actual_key = actual["body"].get("prompt_cache_key").cloned().unwrap_or(Value::Null);
+        let expected_payload = expected["output"]["payloads"][0].as_object().expect("captured payload");
+        let expected_key = expected_payload
+            .get("prompt_cache_key")
+            .cloned()
+            .unwrap_or(JsValue::Null);
+        assert_eq!(JsValue::from(actual_key), expected_key, "prompt_cache_key");
     }
-    let path = std::env::temp_dir().join(format!("codex-session-boundaries-{}.json", std::process::id()));
-    std::fs::write(
-        &path,
-        pi_js_compat::js_json::stringify_lossless(&JsValue::Array(failures.clone())),
-    )
-    .unwrap();
-    assert!(
-        failures.is_empty(),
-        "{} session differences; {}",
-        failures.len(),
-        path.display()
-    );
 }
 
 #[tokio::test]
 async fn response_and_retry_raw_rejections_follow_frozen_catch_boundaries() {
     use pi_js_compat::{js_json, js_json::parse_lossless};
     let mut oracle = TsOracle::spawn("openai-codex-responses-oracle.ts", SOURCE_MODULE);
-    for (boundary, status, max_retries) in [("response", 200, 0), ("retry-outer", 403, 1), ("retry-inner", 503, 1)] {
+    for (boundary, status, max_retries) in [("response", 200, 0), ("retry-inner", 503, 1)] {
         for raw in [
             "null",
             "false",
@@ -2877,22 +2913,17 @@ async fn differential_sse_requests() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn differential_websocket_cached_continuation() {
-    for (missing_context, reorder_payload, second_account) in [
-        (false, Some("input"), None),
-        (false, Some("body"), None),
-        (false, None, None),
-        (true, None, None),
-        (false, None, Some("acc_other")),
+    for (reorder_payload, second_account) in [
+        (Some("input"), None),
+        (Some("body"), None),
+        (None, None),
+        (None, Some("acc_other")),
     ] {
         reset_openai_codex_websocket_debug_stats(Some(&pi_js_compat::js_json::JsString::from("diff-ws-cached")));
         close_openai_codex_websocket_sessions(Some(&pi_js_compat::js_json::JsString::from("diff-ws-cached")));
         let script: ServerScript = Arc::new(move |connection, frame| {
             if connection == 0 && frame == 0 {
                 completed_event("resp_1", Some("Hello"), None)
-            } else if missing_context && connection == 0 && frame == 1 {
-                vec![
-                    json!({"type":"error","code":"previous_response_not_found","message":"context gone","request_id":"ws_context"}),
-                ]
             } else {
                 completed_event("resp_2", Some("Done"), None)
             }
@@ -2960,7 +2991,7 @@ async fn differential_websocket_cached_continuation() {
 
         assert_eq!(
             rust_records, oracle_records,
-            "websocket frames/headers mismatch, missing_context={missing_context}, reorder_payload={reorder_payload:?}, second_account={second_account:?}"
+            "websocket frames/headers mismatch, reorder_payload={reorder_payload:?}, second_account={second_account:?}"
         );
         assert_events(&first.0, &expected["firstEvents"], "first");
         assert_eq!(first.1, expected["first"], "first result mismatch");

@@ -336,7 +336,7 @@ type StreamCapture = { events: unknown[]; result: unknown };
 
 async function collectStream(stream: ReturnType<Api["stream"]>): Promise<StreamCapture> {
 	const events: unknown[] = [];
-	for await (const event of stream) events.push(event);
+	for await (const event of stream) events.push(structuredClone(event));
 	return { events, result: await stream.result() };
 }
 

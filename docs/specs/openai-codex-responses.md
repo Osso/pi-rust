@@ -64,7 +64,9 @@ Direct `streamSimple` setup throws are native Result errors. Only the lazy adapt
 - `crates/pi-ai/tests/openai_codex-responses.rs::websocket_retries_missing_cached_continuation_with_full_context_once`
 - `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_sse_api_http_errors_are_not_retried_as_transport_failures`
 - `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_retries_transport_errors_even_when_the_message_looks_like_quota`
+- `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_maps_cache_write_tokens_in_codex_usage`
 - `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_clamps_long_codex_session_ids_in_sse_and_websocket_headers`
+- `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_codex_session_headers_and_cache_key_use_clamped_id`
 - `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_missing_cached_continuation_retries_with_full_context`
 - `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_websocket_missing_context_preserves_liveness_diagnostic`
 - `crates/pi-ai/tests/types.rs` (public event-type witness).
