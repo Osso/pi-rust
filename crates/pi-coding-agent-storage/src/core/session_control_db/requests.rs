@@ -288,7 +288,7 @@ fn question_answer_response_json(
         revised_at,
     };
     let value = js_json::to_value(&response).map_err(|error| ControlDbError::new(error.to_string()))?;
-    Ok(js_json::stringify_lossless(&value))
+    Ok(js_json::stringify_lossless(&value).into())
 }
 
 impl Serialize for SupervisorResponse {
@@ -783,7 +783,8 @@ pub fn cancel_supervisor_request_by_route(
         None => js_json::stringify_lossless(&pi_js_compat::js_json!({
             "kind": "error",
             "reason": reason.clone()
-        })),
+        }))
+        .into(),
     };
     with_control_db(&control_db_path, |db| {
         with_immediate_transaction(db, |db| {
