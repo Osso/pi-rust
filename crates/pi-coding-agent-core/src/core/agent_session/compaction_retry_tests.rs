@@ -6,13 +6,33 @@ use crate::core::sdk::{CreateAgentSessionOptions, NoTools, create_agent_session}
 use crate::core::settings_manager::SettingsManagerCreateOptions;
 use pi_agent_core::agent::types::{AgentError, StreamFn};
 use pi_ai::providers::faux::{
-    FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions,
-    faux_assistant_message, faux_provider,
+    FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, FauxResponseStep,
+    RegisterFauxProviderOptions, faux_assistant_message, faux_provider,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 const RETRY_EXPIRY_WAIT: Duration = Duration::from_millis(1_100);
+
+fn response_step_with_context_trace(
+    label: &'static str,
+    response: pi_ai::AssistantMessage,
+    trace: Arc<Mutex<Vec<(u64, &'static str, String)>>>,
+) -> FauxResponseStep {
+    FauxResponseStep::Factory(Arc::new(move |context, _, state, _| {
+        let response = response.clone();
+        let trace = Arc::clone(&trace);
+        let context = format!("system={:?}; messages={:?}", context.system_prompt, context.messages);
+        let call_count = state.call_count;
+        Box::pin(async move {
+            trace
+                .lock()
+                .expect("provider request trace")
+                .push((call_count, label, context));
+            Ok(response)
+        })
+    }))
+}
 
 mod scripted_registry {
     use crate as pi_coding_agent;
@@ -200,27 +220,47 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
             ));
         }
     }));
+    let request_trace = Arc::new(Mutex::new(Vec::new()));
     faux.set_responses(vec![
-        faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::types::StopReason::Error),
-                error_message: Some("429 Too Many Requests: rate limit reached for requests".into()),
-                ..Default::default()
-            },
-        )
-        .into(),
-        faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::types::StopReason::Error),
-                error_message: Some("Error: exceeded request buffer limit while retrying upstream".into()),
-                ..Default::default()
-            },
-        )
-        .into(),
-        faux_assistant_message("foreground compaction summary", Default::default()).into(),
-        faux_assistant_message(RETRY_ANSWER, Default::default()).into(),
+        response_step_with_context_trace(
+            "background rate limit",
+            faux_assistant_message(
+                "",
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(pi_ai::types::StopReason::Error),
+                    error_message: Some("429 Too Many Requests: rate limit reached for requests".into()),
+                    ..Default::default()
+                },
+            ),
+            Arc::clone(&request_trace),
+        ),
+        response_step_with_context_trace(
+            "foreground overflow",
+            faux_assistant_message(
+                "",
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(pi_ai::types::StopReason::Error),
+                    error_message: Some("Error: exceeded request buffer limit while retrying upstream".into()),
+                    ..Default::default()
+                },
+            ),
+            Arc::clone(&request_trace),
+        ),
+        response_step_with_context_trace(
+            "foreground summary",
+            faux_assistant_message("foreground compaction summary", Default::default()),
+            Arc::clone(&request_trace),
+        ),
+        response_step_with_context_trace(
+            "overflow retry",
+            faux_assistant_message(RETRY_ANSWER, Default::default()),
+            Arc::clone(&request_trace),
+        ),
+        response_step_with_context_trace(
+            "fifth request sentinel",
+            faux_assistant_message("fifth provider request", Default::default()),
+            Arc::clone(&request_trace),
+        ),
     ]);
 
     let continued = session
@@ -237,7 +277,7 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     assert!(session.background_compaction_retry_active(pi_js_compat::date::js_now_millis()));
     assert!(!session.compaction_retry_cooldown_active());
     assert_eq!(faux.state().lock().expect("provider state").call_count, 1);
-    assert_eq!(faux.get_pending_response_count(), 3);
+    assert_eq!(faux.get_pending_response_count(), 4);
 
     session
         .prompt("next question", Default::default())
@@ -254,7 +294,12 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     let provider_calls = faux.state().lock().expect("provider state").call_count;
     let pending_responses = faux.get_pending_response_count();
     let messages = session.messages();
-    assert_eq!(provider_calls, 4, "pending_responses={pending_responses}");
+    assert_eq!(
+        provider_calls,
+        4,
+        "pending_responses={pending_responses}, requests={:#?}",
+        *request_trace.lock().expect("provider request trace")
+    );
     assert_eq!(pending_responses, 0);
     assert!(
         messages.iter().any(|message| matches!(
