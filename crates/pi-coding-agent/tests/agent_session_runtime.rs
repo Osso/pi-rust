@@ -15,7 +15,7 @@ use pi_ai::providers::faux::{
     faux_assistant_message, faux_provider, faux_tool_call,
 };
 use pi_ai::request::SimpleStreamOptions;
-use pi_ai::types::{Context, Message, Model, StopReason, UserContent};
+use pi_ai::types::{Context, Message, Model, StopReason, TextOrImageContent, UserContent};
 use pi_coding_agent::core::agent_session::{
     AgentSession, AgentSessionConfig, PromptOptions, ToolDefinition, WorkingDirectoryRecoveryHandlers,
 };
@@ -1336,7 +1336,12 @@ async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
         messages
             .iter()
             .filter(|message| match message {
-                Message::User(user) => matches!(&user.content, UserContent::Text(content) if content == text),
+                Message::User(user) => match &user.content {
+                    UserContent::Text(content) => content == text,
+                    UserContent::Blocks(blocks) => blocks
+                        .iter()
+                        .any(|block| matches!(block, TextOrImageContent::Text(content) if content.text == text)),
+                },
                 Message::Assistant(_) | Message::ToolResult(_) => false,
             })
             .count()
