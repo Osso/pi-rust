@@ -32,6 +32,12 @@ type Api = {
 		options: unknown,
 	): Promise<Result>;
 };
+type SnapshotOptions = {
+	expectFile: boolean | undefined;
+	discoverUnreturnedFile: boolean;
+	fileBytesAtCompletion: number;
+	caseIndex: number;
+};
 const environmentKeys = ["TMPDIR", "TMP", "TEMP", "PI_BASH_SPILL_FAIL"];
 const describe = (text: string) => ({
 	length: text.length,
@@ -55,17 +61,17 @@ async function snapshotSpill(
 	result: unknown,
 	chunks: string[],
 	before: Set<string>,
-	expectFile: boolean | undefined,
-	discoverUnreturnedFile: boolean,
-	fileBytesAtCompletion: number,
-	caseIndex: number,
+	options: SnapshotOptions,
 ): Promise<unknown> {
 	let names = spillNames(tmpdir()).filter((name) => !before.has(name));
-	if (expectFile) {
+	if (options.expectFile) {
 		const deadline = Date.now() + 3000;
 		while (names.length !== 1) {
-			if (Date.now() >= deadline)
-				throw new Error(`case ${caseIndex}: expected spill file was not created in ${tmpdir()}; found ${names.join(",")}`);
+			if (Date.now() >= deadline) {
+				throw new Error(
+					`case ${options.caseIndex}: expected spill file was not created in ${tmpdir()}; found ${names.join(",")}`,
+				);
+			}
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			names = spillNames(tmpdir()).filter((name) => !before.has(name));
 		}
@@ -73,10 +79,10 @@ async function snapshotSpill(
 	const valueResult = result as { value?: { fullOutputPath?: string } };
 	const path =
 		valueResult.value?.fullOutputPath ??
-		(discoverUnreturnedFile && names.length === 1 ? join(tmpdir(), names[0]) : undefined);
+		(options.discoverUnreturnedFile && names.length === 1 ? join(tmpdir(), names[0]) : undefined);
 	let fullFile: unknown;
 	if (path) {
-		await waitForFile(path, fileBytesAtCompletion);
+		await waitForFile(path, options.fileBytesAtCompletion);
 		const bytes = readFileSync(path);
 		fullFile = {
 			size: bytes.length,
@@ -135,15 +141,12 @@ async function runCase(api: Api, input: Input, caseIndex: number): Promise<unkno
 		}
 		const fileBytesAtCompletion = Buffer.byteLength(chunks.join(""));
 		if (input.late) onData(Buffer.from("late"));
-		return await snapshotSpill(
-			result,
-			chunks,
-			before,
-			input.expectFile,
-			input.fault === undefined,
+		return await snapshotSpill(result, chunks, before, {
+			expectFile: input.expectFile,
+			discoverUnreturnedFile: input.fault === undefined,
 			fileBytesAtCompletion,
 			caseIndex,
-		);
+		});
 	} finally {
 		delete process.env.PI_BASH_SPILL_FAIL;
 		for (const name of spillNames(tmpdir()).filter((name) => !before.has(name)))
