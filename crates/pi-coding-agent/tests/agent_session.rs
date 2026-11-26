@@ -64,6 +64,15 @@ use serde_json::json;
 // SIGUSR2 is process-wide; mailbox delivery can wake unrelated sessions in this parallel test binary.
 static RUNTIME_MAILBOX_SIGNAL_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+const WAIT_FOR_IDLE_RETRY_DELAY_MS: u64 = 1_000;
+const WAIT_FOR_IDLE_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn wait_for_idle_test_event(event: &tokio::sync::Notify) {
+    tokio::time::timeout(WAIT_FOR_IDLE_TEST_TIMEOUT, event.notified())
+        .await
+        .expect("timed out waiting for session test event");
+}
+
 struct Fixture {
     session: AgentSession,
     faux: FauxProviderHandle,
@@ -654,6 +663,145 @@ async fn repin_settings_retry_delay_grows_with_attempt() {
     assert_eq!(delays.len(), 2, "two session retries must occur");
     assert!((8.0..=12.0).contains(&delays[0]), "first delay: {}", delays[0]);
     assert!((16.0..=24.0).contains(&delays[1]), "second delay: {}", delays[1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn wait_for_idle_spans_retry_backoff_and_queued_continuation() {
+    let settings = serde_json::from_value(json!({
+        "retry": {
+            "enabled": true,
+            "maxRetries": 1,
+            "baseDelayMs": WAIT_FOR_IDLE_RETRY_DELAY_MS,
+            "maxBackoffMs": WAIT_FOR_IDLE_RETRY_DELAY_MS,
+            "provider": {"maxRetries": 0}
+        },
+        "compaction": {"enabled": false}
+    }))
+    .unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let first_started = Arc::new(tokio::sync::Notify::new());
+    let first_release = Arc::new(tokio::sync::Notify::new());
+    let retry_started = Arc::new(tokio::sync::Notify::new());
+    let retry_request_started = Arc::new(tokio::sync::Notify::new());
+    let queued_started = Arc::new(tokio::sync::Notify::new());
+    let queued_release = Arc::new(tokio::sync::Notify::new());
+    let retry_started_listener = Arc::clone(&retry_started);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if matches!(event, AgentSessionEvent::AutoRetryStart(_)) {
+            retry_started_listener.notify_one();
+        }
+    }));
+
+    let first_started_factory = Arc::clone(&first_started);
+    let first_release_factory = Arc::clone(&first_release);
+    let retry_request_started_factory = Arc::clone(&retry_request_started);
+    let queued_started_factory = Arc::clone(&queued_started);
+    let queued_release_factory = Arc::clone(&queued_release);
+    let response_calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let first_response_calls = Arc::clone(&response_calls);
+    let retry_response_calls = Arc::clone(&response_calls);
+    let queued_response_calls = Arc::clone(&response_calls);
+    let retry_error = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::StopReason::Error),
+            error_message: Some("overloaded_error".into()),
+            ..Default::default()
+        },
+    );
+    fixture.faux.set_responses(vec![
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, snapshot, _| {
+            first_response_calls
+                .lock()
+                .unwrap()
+                .push(("initial", snapshot.call_count));
+            let started = Arc::clone(&first_started_factory);
+            let release = Arc::clone(&first_release_factory);
+            let response = retry_error.clone();
+            Box::pin(async move {
+                started.notify_one();
+                release.notified().await;
+                Ok(response)
+            })
+        })),
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, snapshot, _| {
+            retry_response_calls
+                .lock()
+                .unwrap()
+                .push(("retry", snapshot.call_count));
+            let started = Arc::clone(&retry_request_started_factory);
+            Box::pin(async move {
+                started.notify_one();
+                Ok(retry_completion_response())
+            })
+        })),
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, snapshot, _| {
+            queued_response_calls
+                .lock()
+                .unwrap()
+                .push(("queued", snapshot.call_count));
+            let started = Arc::clone(&queued_started_factory);
+            let release = Arc::clone(&queued_release_factory);
+            Box::pin(async move {
+                started.notify_one();
+                release.notified().await;
+                Ok(retry_completion_response())
+            })
+        })),
+    ]);
+
+    let prompt_session = fixture.session.clone();
+    let prompt_task = tokio::spawn(async move { prompt_session.prompt("initial", PromptOptions::default()).await });
+    wait_for_idle_test_event(&first_started).await;
+    fixture
+        .session
+        .follow_up("queued continuation", &[])
+        .await
+        .expect("queue follow-up during the initial request");
+
+    let idle_session = fixture.session.clone();
+    let mut idle_task = tokio::spawn(async move { idle_session.wait_for_idle().await });
+    first_release.notify_one();
+    wait_for_idle_test_event(&retry_started).await;
+
+    tokio::time::advance(std::time::Duration::from_millis(WAIT_FOR_IDLE_RETRY_DELAY_MS / 2)).await;
+    tokio::task::yield_now().await;
+    assert!(
+        !idle_task.is_finished(),
+        "idle wait must remain pending during retry backoff"
+    );
+    assert_eq!(
+        fixture.faux.state().lock().unwrap().call_count,
+        1,
+        "retry stays in backoff"
+    );
+
+    tokio::time::advance(std::time::Duration::from_millis(WAIT_FOR_IDLE_RETRY_DELAY_MS / 2)).await;
+    wait_for_idle_test_event(&retry_request_started).await;
+    wait_for_idle_test_event(&queued_started).await;
+    assert!(
+        !idle_task.is_finished(),
+        "idle wait must include the queued continuation"
+    );
+
+    queued_release.notify_one();
+    tokio::time::timeout(WAIT_FOR_IDLE_TEST_TIMEOUT, prompt_task)
+        .await
+        .expect("prompt dispatch settles")
+        .expect("prompt task joins")
+        .expect("prompt succeeds");
+    tokio::time::timeout(WAIT_FOR_IDLE_TEST_TIMEOUT, &mut idle_task)
+        .await
+        .expect("session idle wait settles")
+        .expect("idle task joins");
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 3);
+    assert_eq!(
+        *response_calls.lock().unwrap(),
+        [("initial", 1), ("retry", 2), ("queued", 3)],
+        "one initial request, one retry, and one queued continuation"
+    );
+    assert!(fixture.session.get_follow_up_messages().is_empty());
+    fixture.session.dispose();
 }
 
 #[tokio::test]

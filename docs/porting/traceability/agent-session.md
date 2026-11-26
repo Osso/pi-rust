@@ -77,6 +77,12 @@ Provider human errors, auto-retry start/end error fields, compaction errors and 
 
 Actual first RED `compact-callback-success-red.log` proves the prior TODO dropped completion. After callback API representation, `compact-callback-histories-red-2.log` runs all3source/native histories and shows only native producer events instead of completion/error/uncaught events. The intermediate API RED and one missing-import build probe are not runtime mismatch evidence. Native proof uses real SDK/extension context and a real compaction override hook, with an explicit private child for escape; source invokes actual `_bindExtensionCore` on the actual prototype with only its compaction producer controlled. TypedError/code and rawD800/DFFF fields are compared. Final GREEN/checkpoint artifacts pending in `/tmp/pi-rust-repin-core-tools/ledger.md`.
 
+## Re-pin session-level idle wait (e731bb033)
+
+`AgentSession.waitForIdle()` first waits for the core agent, then waits for `agent_settled` while the session dispatch remains active. The dispatch covers retry backoff and queued continuations. Rust uses `thinking_timeout_dispatch` as the active-state marker, subscribes to the public settled event, rechecks the marker after subscription to avoid a lost event, and waits for the agent again after settlement. Print/RPC and interactive command-context callbacks use `AgentSession::wait_for_idle` instead of `Agent::wait_for_idle`.
+
+`tests/agent_session.rs::wait_for_idle_spans_retry_backoff_and_queued_continuation` gates an initial error, a session retry, and its queued follow-up. It proves the wait stays pending during backoff and while the queued continuation is active, then returns after the three provider requests finish.
+
 ## Exported symbols
 
 | TS | Rust | Tests |

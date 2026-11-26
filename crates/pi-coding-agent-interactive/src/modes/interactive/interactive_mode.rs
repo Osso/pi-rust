@@ -7583,9 +7583,9 @@ impl InteractiveMode {
             wait_for_idle: {
                 let session = session.clone();
                 Arc::new(move || {
-                    let agent = session.agent().clone();
+                    let session = session.clone();
                     Box::pin(async move {
-                        agent.wait_for_idle().await;
+                        session.wait_for_idle().await;
                     })
                 })
             },

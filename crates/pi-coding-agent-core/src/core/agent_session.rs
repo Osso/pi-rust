@@ -5451,6 +5451,34 @@ impl AgentSession {
         result
     }
 
+    /// Waits for the agent and all session-level retry or queued continuation work to settle.
+    pub async fn wait_for_idle(&self) {
+        self.inner.agent.wait_for_idle().await;
+        loop {
+            if lock(&self.inner.thinking_timeout_dispatch).is_none() {
+                return;
+            }
+
+            let settled = Arc::new(tokio::sync::Notify::new());
+            let notify = Arc::clone(&settled);
+            let listener = Arc::new(move |event: &AgentSessionEvent| {
+                if matches!(event, AgentSessionEvent::AgentSettled(_)) {
+                    notify.notify_one();
+                }
+            });
+            let listener_id = self.subscribe(listener);
+
+            if lock(&self.inner.thinking_timeout_dispatch).is_none() {
+                self.unsubscribe(listener_id);
+                return;
+            }
+
+            settled.notified().await;
+            self.unsubscribe(listener_id);
+            self.inner.agent.wait_for_idle().await;
+        }
+    }
+
     /// Aborts the current operation and waits for the agent to become idle.
     pub async fn abort(&self) -> Result<(), AgentSessionError> {
         self.abort_codex_restriction_advice();
