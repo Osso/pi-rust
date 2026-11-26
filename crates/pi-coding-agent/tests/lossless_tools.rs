@@ -107,7 +107,7 @@ fn tool_spill_keeps_raw_tail_and_detail_keys_but_encodes_file_bytes_like_node() 
     let TextOrImageContent::Text(text_result) = &capped.content[0] else {
         panic!("text result");
     };
-    assert!(text_result.text.contains(&JsString::from("�")));
+    assert!(text_result.text.contains(JsString::from("�")));
     assert!(!text_result.text.contains(&raw));
     let path = spill.full_output_path.unwrap();
     assert_eq!(
