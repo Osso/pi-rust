@@ -12,7 +12,7 @@ Frozen commit `425174585` keeps the current session path stable while `change_wo
 
 ## Re-pin e731bb033: queued input across cwd relocation (2026-11-26)
 
-VERIFIED (pinned source): `activateRelocation` removes steering and follow-up messages from the outgoing Agent before session replacement, then restores each queue to the replacement Agent before the replacement callback. The source regression `change-working-directory-follow-up.test.ts` runs a relocated turn and checks that its queued follow-up appears once. Rust now returns the separate message vectors from `Agent::clear_steering_queue` and `clear_follow_up_queue`, then requeues them into the replacement Agent. `relocation_preserves_queued_steering_and_follow_up_messages` has been added; it checks message identity/content and queue kind after replacement, but does not yet run a provider request.
+VERIFIED (pinned source): `activateRelocation` removes steering and follow-up messages from the outgoing Agent before session replacement, then restores each queue to the replacement Agent before the replacement callback. The source regression `change-working-directory-follow-up.test.ts` runs a relocated turn and checks that its queued follow-up appears once. Rust now returns the separate message vectors from `Agent::clear_steering_queue` and `clear_follow_up_queue`, then requeues them into the replacement Agent. VERIFIED (2026-11-26): `relocation_preserves_queued_steering_and_follow_up_messages` passes 1/1 at `/tmp/pi-rust-repin3/core-modes/relocation-queued-input-4fe9f8fbe.log`. It asserts exact messages in the matching queues after replacement; it does not run a provider request or prove exactly-once delivery.
 
 ## Pinned fork results (2026-11-23)
 

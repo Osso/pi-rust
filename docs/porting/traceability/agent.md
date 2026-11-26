@@ -58,4 +58,4 @@ The focused `agent::` suite passes 39 tests. See [Agent core API contract additi
 
 ## Re-pin e731bb033: separate queue drains for relocation
 
-VERIFIED (pinned source): `Agent.clearSteeringQueue()` and `clearFollowUpQueue()` return their own queued messages. Rust's clear methods now return those messages separately, and runtime relocation restores them to their original queue. The runtime regression is added but its execution is pending; see [runtime relocation proof](agent-session-runtime.md#re-pin-e731bb033-queued-input-across-cwd-relocation-2026-11-26).
+VERIFIED (pinned source): `Agent.clearSteeringQueue()` and `clearFollowUpQueue()` return their own queued messages. Rust's clear methods now return those messages separately, and runtime relocation restores them to their original queue. VERIFIED (2026-11-26): `relocation_preserves_queued_steering_and_follow_up_messages` passes 1/1; see [runtime relocation proof](agent-session-runtime.md#re-pin-e731bb033-queued-input-across-cwd-relocation-2026-11-26).

@@ -9,7 +9,7 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 - [x] When an extension cancels a before-fork of a user message, return that message's selected text and keep the current session.
 - [x] Fork a persisted session with the live runtime cwd, even when its transcript header records the previous cwd.
 - [x] Keep the transcript at its current path between cwd-relocation preparation and post-batch activation; move it and its control data only during activation.
-- [ ] Preserve queued steering and follow-up messages across cwd relocation, keeping each message in its original queue (regression added; execution pending).
+- [x] Preserve queued steering and follow-up messages across cwd relocation, keeping each message in its original queue. `relocation_preserves_queued_steering_and_follow_up_messages` passes 1/1 (2026-11-26).
 - [x] Missing import paths retain `SessionImportFileNotFoundError` name, message and `filePath` through the existing callback carrier. Interactive recovery checks the retained error type, not its message prefix; a later ordinary factory failure with similar text remains fatal.
 - [x] Import basename collisions preserve the existing session file and write the imported session to the next free `-N` filename.
 - [x] Serialize all lifecycle transitions in frozen FIFO order, release after failure, and release prepared relocation before continuing the replacement session.
