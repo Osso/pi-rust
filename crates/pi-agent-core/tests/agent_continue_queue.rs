@@ -135,7 +135,10 @@ async fn clear_all_queues_returns_steering_then_follow_up_messages() {
     assert!(!agent.has_queued_messages());
 }
 
-fn restored_echo_agent() -> (Agent, Arc<Mutex<Vec<pi_ai::types::Context>>>, Arc<Mutex<Vec<String>>>) {
+type CapturedAgentRequests = Arc<Mutex<Vec<pi_ai::types::Context>>>;
+type ExecutedToolValues = Arc<Mutex<Vec<String>>>;
+
+fn restored_echo_agent() -> (Agent, CapturedAgentRequests, ExecutedToolValues) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let requests_hook = Arc::clone(&requests);
     let executed = Arc::new(Mutex::new(Vec::<String>::new()));
