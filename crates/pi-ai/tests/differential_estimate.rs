@@ -87,6 +87,9 @@ fn requests() -> Vec<Value> {
                 "type": "number", "minimum": 1e-6, "maximum": 1e6, "default": 0.000001
             }}}
         }]}}),
+        json!({"id": 12, "messages": [
+            {"role": "user", "content": "x".repeat(3_500), "timestamp": 1}
+        ]}),
         json!({"id": 9, "messages": [
             {"role": "user", "content": "a".repeat(4_001), "timestamp": 1}
         ]}),

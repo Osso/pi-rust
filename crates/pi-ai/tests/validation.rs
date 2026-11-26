@@ -433,6 +433,21 @@ fn validation_error_exposes_its_message() {
 }
 
 #[test]
+fn string_enum_keeps_an_empty_string_default() {
+    let schema = string_enum(
+        &["", ".txt"],
+        StringEnumOptions {
+            default: Some(String::new()),
+            ..StringEnumOptions::default()
+        },
+    );
+    assert_eq!(
+        schema.value(),
+        &json!({"type": "string", "enum": ["", ".txt"], "default": ""})
+    );
+}
+
+#[test]
 fn string_enum_builds_a_google_compatible_string_schema() {
     let mut values = ["add", "subtract"];
     let schema = string_enum(

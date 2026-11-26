@@ -28,11 +28,11 @@ pub fn string_enum(values: &[&str], options: StringEnumOptions) -> TypeBoxSchema
         Value::Array(values.iter().map(|value| json!(value)).collect()),
     );
     // TypeScript spreads `...(options?.description && { description })`, so
-    // empty strings are omitted.
+    // empty descriptions are omitted.
     if let Some(description) = options.description.filter(|value| !value.is_empty()) {
         schema.insert("description".to_owned(), Value::String(description));
     }
-    if let Some(default) = options.default.filter(|value| !value.is_empty()) {
+    if let Some(default) = options.default {
         schema.insert("default".to_owned(), Value::String(default));
     }
     TypeBoxSchema::new(Value::Object(schema))

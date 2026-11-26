@@ -33,3 +33,7 @@ VERIFIED (2026-11-25): `cargo test -p pi-ai --lib api::simple_options::` passed 
 
 ## Gaps
 - `undefined` versus absent is represented as `None`; both are omitted from request bodies. This also means Rust cannot distinguish an explicit JavaScript `undefined` budget field from an omitted field.
+
+## Re-pin delta (e731bb033)
+
+`clampMaxTokensToContext` uses `max(4,096, ceil(input × 0.15))` as its margin. If that margin leaves less than 32,768 output tokens, it falls back to at most 32,768 tokens after the fixed 4,096-token reserve, then clamps at a minimum of one. Native tests cover the seven frozen clamp cases and the 3.5-character estimator interaction; the base-options differential compares the updated result with the pinned source.

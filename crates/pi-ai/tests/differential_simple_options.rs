@@ -77,6 +77,26 @@ fn base_options_match_frozen_field_selection_context_clamps_and_key_precedence()
             }
         }
     }
+
+    let mut model = model();
+    model["maxTokens"] = json!(8000);
+    let context = json!({"messages": [
+        {"role": "user", "content": "prompt", "timestamp": 100},
+        {"role": "assistant", "content": [{"type": "text", "text": "ok"}],
+         "api": "openai-completions", "provider": "openai", "model": "test",
+         "usage": {"input": 2000, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 2000,
+                   "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}},
+         "stopReason": "stop", "timestamp": 200},
+        {"role": "user", "content": "x".repeat(3500), "timestamp": 300}
+    ]});
+    let options = json!({});
+    let request =
+        json!({"operation":"base", "model":model.clone(), "context":context.clone(), "options":options.clone()});
+    json_compare::assert_json_eq_ordered(
+        &observe_base(&model, &context, &options, None),
+        &oracle.request(&request),
+        &request.to_string(),
+    );
 }
 
 #[test]

@@ -132,3 +132,5 @@ pub mod error_body;
 pub mod estimate;
 #[path = "event_stream.rs"]
 pub mod event_stream;
+#[path = "simple_options.rs"]
+pub mod simple_options;
