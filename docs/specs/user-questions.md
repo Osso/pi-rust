@@ -16,7 +16,7 @@ User questions let a person send durable questions to a running main Pi session 
 - [ ] Exclude `answer_user_question` from child-agent tool sets.
 
 ### Other consumers
-- [ ] Agent questions passed to the user remain available until answered, revised, or withdrawn. Preserve answer source and revision time.
+- [ ] Agent questions passed to the user remain available until answered, revised, or withdrawn. Preserve answer source and revision time. Rust status, answer, and revision storage is implemented; UI/CLI consumption remains with cli-ext.
 - [ ] CLI question consumers read and update the same durable store. Their detailed interface contract is tracked by the CLI/questions-center lane.
 
 ## How it works
@@ -37,8 +37,8 @@ User questions let a person send durable questions to a running main Pi session 
 
 ## Known gaps (current cycle)
 
-- [ ] Answer tool, Supervisor-question escalation, remote answer delivery, and child-tool restriction.
-- [ ] CLI question list, command, and Supervisor consumers.
+- [ ] `answer_user_question`, remote user-answer delivery, and child-tool restriction.
+- [ ] CLI question list and Supervisor question consumers; cli-ext owns these consumers, the escalated-reply dispatcher, and Supervisor answer attribution.
 
 ## Out of scope
 

@@ -475,14 +475,16 @@ fn supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways() 
     let typed: SupervisorResponse = js_json::from_value(&response).unwrap();
     assert_eq!(typed.kind_name(), "answer");
     let source_route: SupervisorReplyRoute = js_json::from_value(&source_route).unwrap();
-    assert!(cancel_supervisor_request_by_route(path, &source_route, &"withdrawn after completion".into()).unwrap());
+    assert!(
+        !cancel_supervisor_request_by_route(path, &source_route, &"withdrawn after completion".into(), None).unwrap()
+    );
     assert_eq!(
         call(&mut source, "readSupervisorRequest", json!([path, source_id]))["status"],
-        json!("cancelled")
+        json!("completed")
     );
     assert_eq!(
         call(&mut source, "readSupervisorRequest", json!([path, source_id]))["response"],
-        json!({"kind":"error","reason":"withdrawn after completion"})
+        response.to_serde().unwrap()
     );
 
     for response in [

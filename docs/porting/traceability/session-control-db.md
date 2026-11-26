@@ -437,13 +437,19 @@ Reciprocal tests `repin_control_requests::supervisor_ts_completion_preserves_res
 
 ## Reply routes and question requests (258073c32)
 
-VERIFIED: the pinned `session-control-db/supervisor.ts` writes `replyTo` to the existing `reply_to_json` column, exposes it on `SupervisorRequest`, and cancels by `senderSessionId` plus `replyTo.requestId`. Rust carries the public route as raw `JsValue` to retain unknown properties and JSON order, and allows cancellation of pending/claimed requests plus completed `question` requests. The schema migration was already present.
+VERIFIED: the pinned `session-control-db/supervisor.ts` writes `replyTo` to the existing `reply_to_json` column, exposes it on `SupervisorRequest`, and cancels by `senderSessionId` plus `replyTo.requestId`. Rust carries the public route as raw `JsValue` to retain unknown properties and JSON order, and at that pin allowed cancellation of pending/claimed requests plus completed `question` requests; the e731bb033 re-pin below narrows this to pending, claimed, and escalated requests. The schema migration was already present.
 
 VERIFIED: `question` is a request kind, with `answer`/`escalate` response kinds and `{answer, reason}` answer entries. Rust stores response JSON losslessly, exposes the question-answer type, and the Supervisor service validates exact question coverage and nonblank answers/reasons.
 
 VERIFIED: the reciprocal route test compares TypeScript/native public request JSON (including an unknown nested route property) and exact `reply_to_json` bytes, then exercises source-to-Rust and Rust-to-source cancellation (`/tmp/pi-rust-repin2/storage2/test-routes-final1.log`). Mailbox request/reply and parser proofs are listed in [Supervisor mail](supervisor-mail.md).
 
 Earlier route/question proof at `fccdbaba0446ad132e22ca940edef6d22410e962`: supervisor differentials 24/24, client tests 6/6, service/main tests 19/19 (two child helpers intentionally ignored), control DB tests 60/60 and reciprocal flows 8/8. Logs: `/tmp/accept-supervisor-order-{service,client,supervisor,control,reciprocal}.log`. Strict Clippy passes for storage/tools all targets and coding-agent lib/bins plus the five affected test targets (`/tmp/accept-supervisor-order-clippy-{storage-tools,consumers}.log`). Targeted lib/bin cargo check, pre-commit format check and source inventory pass; inventory remains 686 rows/186679 lines with zero mismatches. Manual changed-line Rust readability audit found no introduced issue; optional metrics executable is unavailable. Exact commands/scope/results: `/tmp/accept-supervisor-order-proof-ledger.md`. No whole-workspace or independent verification claim.
+
+## Supervisor question escalation, answers, and revisions (e731bb033)
+
+PARTIAL: pinned `supervisor.ts` adds newest-first question listing, an `escalated` state without `completedAt`, atomic first-user-answer completion, local-answer storage on withdrawal, and answer revision for completed or cancelled questions. `types.ts` adds answer source and revision time. Rust maps these APIs in `requests.rs` and carries optional `localAnswers` through local and remote cancellation mail. Bidirectional frozen proofs are written in `repin_control_question_requests` and `supervisor_mail`; run results are pending.
+
+CROSS-LANE GAP: frozen `supervisor/request-evaluation.ts` sends replies for both `completed` and `escalated` question rows, and the Supervisor-session extension opens panels for `escalated` rows. Rust `request_evaluation.rs` still sends only `completed` rows, and `supervisor_session/server.rs` still requires `Completed`; frozen `supervisor/service.ts` also tags model answers with `answeredBy: supervisor`, which Rust `service.rs` does not yet set. cli-ext owns these integrations.
 
 ## Supervisor queue order and persisted-row validation
 

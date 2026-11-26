@@ -172,6 +172,7 @@ fn remote_mail_producer_bodies_match_frozen_source() {
         native_message_body(&native_path, &request_id)
     );
     let cancel_reason = JsString::from("request withdrawn");
+    let local_answers = js_json::from_value(&json!({"Which runner?":"vitest"})).unwrap();
     oracle_call(
         &mut source,
         "mail",
@@ -181,7 +182,8 @@ fn remote_mail_producer_bodies_match_frozen_source() {
             source_path,
             supervisor_value,
             js_json::to_value(&route).unwrap(),
-            cancel_reason
+            cancel_reason,
+            {"Which runner?":"vitest"}
         ]),
     );
     cancel_submitted_supervisor_request(
@@ -189,6 +191,7 @@ fn remote_mail_producer_bodies_match_frozen_source() {
         &supervisor,
         &route,
         &"request withdrawn".into(),
+        Some(&local_answers),
     )
     .unwrap();
     let cancel_id = JsString::from(format!("supervisor_cancel:{}", route_key_text(&route)));
@@ -343,6 +346,7 @@ fn local_submit_and_cancellation_match_frozen_storage() {
         &supervisor,
         &route,
         &"cancelled locally".into(),
+        None,
     )
     .unwrap();
     let source_request = read_supervisor_request(&source_path, 1).unwrap().unwrap();
@@ -438,7 +442,8 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
             source_outbox,
             js_json::to_value(&supervisor).unwrap(),
             js_json::to_value(&route).unwrap(),
-            source_cancel_reason
+            source_cancel_reason,
+            {"Which runner?":"source-answer"}
         ]),
     );
     let source_cancel = supervisor_cancel_message(&source_outbox);
@@ -453,15 +458,21 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
     assert_eq!(rust_row.status, SupervisorRequestStatus::Cancelled);
     assert_eq!(
         rust_row.response,
-        Some(json!({"kind":"error","reason":"source canceled the native request"}))
+        Some(json!({
+            "kind":"answer",
+            "answers":{"Which runner?":{"answer":"source-answer","reason":""}},
+            "answeredBy":"local"
+        }))
     );
 
     let native_cancel_reason = JsString::from("native canceled the source request");
+    let native_local_answers = js_json::from_value(&json!({"Which runner?":"native-answer"})).unwrap();
     cancel_submitted_supervisor_request(
         &native_outbox.as_str().into(),
         &supervisor,
         &route,
         &native_cancel_reason,
+        Some(&native_local_answers),
     )
     .unwrap();
     let native_cancel = supervisor_cancel_message(&native_outbox);
@@ -488,7 +499,11 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
     assert_eq!(source_row["status"], json!("cancelled"));
     assert_eq!(
         source_row["response"],
-        json!({"kind":"error","reason":"native canceled the source request"})
+        json!({
+            "kind":"answer",
+            "answers":{"Which runner?":{"answer":"native-answer","reason":""}},
+            "answeredBy":"local"
+        })
     );
 }
 

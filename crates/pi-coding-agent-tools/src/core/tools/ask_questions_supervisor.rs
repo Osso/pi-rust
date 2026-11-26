@@ -37,12 +37,13 @@ impl SupervisorQuestionHandle {
             return self.stop_watcher().await;
         }
 
-        self.withdraw(result.is_some_and(|result| !result.cancelled)).await
+        let local_answers = local_question_answers(result)?;
+        self.withdraw(local_answers.as_ref()).await
     }
 
-    async fn withdraw(&mut self, answered_locally: bool) -> Result<(), CallbackError> {
+    async fn withdraw(&mut self, local_answers: Option<&JsObject>) -> Result<(), CallbackError> {
         let watcher_result = self.stop_watcher().await;
-        if answered_locally {
+        if local_answers.is_some() {
             mark_supervisor_question_answered_locally(&self.route);
         }
         let cancellation_result = cancel_submitted_supervisor_request(
@@ -50,6 +51,7 @@ impl SupervisorQuestionHandle {
             &self.supervisor,
             &self.route,
             &WITHDRAWN_REASON.into(),
+            local_answers,
         )
         .map_err(|error| CallbackError::new(error.message().clone()));
         match (watcher_result, cancellation_result) {
@@ -76,6 +78,16 @@ impl SupervisorQuestionHandle {
                 error.to_string()
             ))),
         }
+    }
+}
+
+fn local_question_answers(result: Option<&PanelResult>) -> Result<Option<JsObject>, CallbackError> {
+    let Some(result) = result.filter(|result| !result.cancelled) else {
+        return Ok(None);
+    };
+    match js_json::to_value(&result.answers).map_err(|error| CallbackError::new(error.to_string().into()))? {
+        JsValue::Object(answers) => Ok(Some(answers)),
+        _ => Err(CallbackError::new("Expected question answers object".into())),
     }
 }
 

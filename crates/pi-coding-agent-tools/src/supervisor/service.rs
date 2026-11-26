@@ -287,7 +287,11 @@ fn parse_question_answers(response: &JsObject, payload: &JsObject) -> Option<Sup
         }
         answers.insert(question, SupervisorQuestionAnswer { answer, reason });
     }
-    Some(SupervisorResponse::Answer { answers })
+    Some(SupervisorResponse::Answer {
+        answers,
+        answered_by: None,
+        revised_at: None,
+    })
 }
 
 fn read_question_texts(payload: &JsObject) -> Vec<JsString> {

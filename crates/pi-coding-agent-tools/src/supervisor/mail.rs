@@ -121,12 +121,20 @@ pub fn send_remote_supervisor_cancel(
     supervisor: &SupervisorAddress,
     route: &SupervisorReplyRoute,
     reason: &JsString,
+    local_answers: Option<&JsObject>,
 ) -> Result<i64, ControlDbError> {
     let host = supervisor
         .host
         .as_ref()
         .ok_or_else(|| ControlDbError::new("Remote Supervisor address is missing a host"))?;
-    store::queue_remote_supervisor_cancel(control_db_path, &supervisor.session_id, host, route, reason)
+    store::queue_remote_supervisor_cancel(
+        control_db_path,
+        &supervisor.session_id,
+        host,
+        route,
+        reason,
+        local_answers,
+    )
 }
 
 /// Queues a request for the Supervisor, locally or through the relay to another host.
@@ -161,12 +169,13 @@ pub fn cancel_submitted_supervisor_request(
     supervisor: &SupervisorAddress,
     route: &SupervisorReplyRoute,
     reason: &JsString,
+    local_answers: Option<&JsObject>,
 ) -> Result<(), ControlDbError> {
     if is_remote_host(supervisor.host.as_ref()) {
-        send_remote_supervisor_cancel(control_db_path, supervisor, route, reason)?;
+        send_remote_supervisor_cancel(control_db_path, supervisor, route, reason, local_answers)?;
         return Ok(());
     }
-    if cancel_supervisor_request_by_route(control_db_path, route, reason)? {
+    if cancel_supervisor_request_by_route(control_db_path, route, reason, local_answers)? {
         notify_supervisor_request(control_db_path);
     }
     Ok(())
@@ -229,7 +238,8 @@ fn ingest_supervisor_cancel_mail(
     let body = parse_mail_body(message)?;
     let route = read_route(body.get("replyTo"), message_id)?;
     let reason = required_string(&body, "reason").map_err(|_| malformed_mail(message_id))?;
-    if cancel_supervisor_request_by_route(control_db_path, &route, &reason)? {
+    let local_answers = read_local_answers(&body, message_id)?;
+    if cancel_supervisor_request_by_route(control_db_path, &route, &reason, local_answers.as_ref())? {
         notify_supervisor_request(control_db_path);
     }
     Ok(true)
@@ -276,6 +286,14 @@ fn parse_supervisor_request_mail(
         reply_to: Some(JsValue::Object(reply_to)),
         deadline_at,
     })
+}
+
+fn read_local_answers(body: &JsObject, message_id: &JsString) -> Result<Option<JsObject>, ControlDbError> {
+    match body.get("localAnswers") {
+        None => Ok(None),
+        Some(JsValue::Object(answers)) => Ok(Some(answers.clone())),
+        Some(_) => Err(malformed_mail(message_id)),
+    }
 }
 
 fn required_string(object: &JsObject, field: &str) -> Result<JsString, ControlDbError> {
