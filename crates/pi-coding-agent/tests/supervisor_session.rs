@@ -616,29 +616,31 @@ async fn failed_reminder_ack_does_not_block_other_acks_or_due_polls() {
 
     harness.settle().await;
     stub.wait_for_acknowledgement_path("/tasks/lt-c/delivered").await;
-    let requests = stub.requests.lock().unwrap();
-    assert!(
-        requests
-            .iter()
-            .filter(|request| request.contains("GET /tasks/due "))
-            .count()
-            >= 2
-    );
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.contains("POST /tasks/lt-a/delivered "))
-    );
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.contains("POST /tasks/lt-b/delivered "))
-    );
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.contains("POST /tasks/lt-c/delivered "))
-    );
+    {
+        let requests = stub.requests.lock().unwrap();
+        assert!(
+            requests
+                .iter()
+                .filter(|request| request.contains("GET /tasks/due "))
+                .count()
+                >= 2
+        );
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains("POST /tasks/lt-a/delivered "))
+        );
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains("POST /tasks/lt-b/delivered "))
+        );
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains("POST /tasks/lt-c/delivered "))
+        );
+    }
     assert!(
         harness
             .notifications
@@ -647,7 +649,6 @@ async fn failed_reminder_ack_does_not_block_other_acks_or_due_polls() {
             .iter()
             .any(|notice| notice.contains("Acknowledging reminder lt-a returned 503"))
     );
-    drop(requests);
     harness.shutdown().await;
     stub.stop();
 }
