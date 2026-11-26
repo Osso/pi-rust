@@ -14,7 +14,7 @@ Tests: unit tests in that module (`launches_index_file_detached_and_logs_the_sta
 | `reportLaunchFailure` (message + fallback console.error) | `report_launch_failure` | spawn-failure test |
 | `launchIndex` cache path (`XDG_CACHE_HOME` or `~/.cache`) | `launch_index` via `pi_js_compat::process_env` | implementation |
 | open log, write start line, detached spawn, ignore spawn error | `launch_index_with` | unit tests with injected executable |
-| `session_shutdown` unpersisted-session skip | handler | integration test |
+| `session_shutdown` skips absent paths and transcript files that do not exist | handler, `launch_index_if_transcript_exists` | `claude_memory_session_end_skips_ephemeral_sessions`, `skips_missing_transcripts_and_launches_for_existing_files` |
 | `PI_CLAUDE_MEMORY_SESSION_END_HOOK` legacy env | unused in source | source ignores it (test sets it) |
 
 Gaps / discrepancies:
@@ -28,3 +28,7 @@ Gaps / discrepancies:
 ## Re-pin 258073c32 audit
 
 The TS now checks `child.pid` immediately after `spawn()` and logs a failure if no process started. Rust `Command::spawn()` returns `Err` synchronously on launch failure, which `launch_index_with` logs before returning; successful spawn returns a child process. Existing success and missing-executable tests cover those native outcomes. No separate no-PID state exists in this Rust API.
+
+## Re-pin `e731bb033` audit (2026-11-26)
+
+**VERIFIED (frozen source diff):** session shutdown now returns when `getSessionFile()` is absent or `existsSync(sessionFile)` is false. Rust now checks the transcript path before it calls the indexer. The focused missing-file proof is pending.
