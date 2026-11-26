@@ -313,6 +313,9 @@ fn codex_line_to_message(line: &JsValue) -> Result<Vec<ImportedMessage>, Session
 }
 
 fn claude_line_to_message(line: &JsValue) -> Result<Vec<ImportedMessage>, SessionManagerError> {
+    if matches!(read_property(line, "isSidechain")?, Some(&JsValue::Bool(true))) {
+        return Ok(Vec::new());
+    }
     let Some(message) = read_property(line, "message")?.filter(|message| is_record(message)) else {
         return Ok(Vec::new());
     };
@@ -466,19 +469,35 @@ fn is_codex_file_name_unit(unit: u16) -> bool {
     u8::try_from(unit).is_ok_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-/// `/(<uuid>|[A-Za-z0-9._-]+)\.jsonl$/.exec(basename(path))?.[1]`.
-///
-/// UUID characters are a subset of the second alternative, so the leftmost match is
-/// the longest allowed run that ends at the `.jsonl` suffix.
+/// Prefer a trailing lowercase UUID, then the final allowed filename run.
 fn find_id_in_codex_file_name(path: &JsString) -> Option<JsString> {
     let name = node_basename(path);
     let stem = name.strip_suffix(".jsonl")?;
+    if let Some(uuid) = find_trailing_codex_uuid(&stem) {
+        return Some(uuid);
+    }
     let start = stem
         .units()
         .iter()
         .rposition(|unit| !is_codex_file_name_unit(*unit))
         .map_or(0, |index| index + 1);
     (start < stem.len()).then(|| stem.slice(start, stem.len()))
+}
+
+const CODEX_UUID_LENGTH: usize = 36;
+const CODEX_UUID_HYPHEN_OFFSETS: [usize; 4] = [8, 13, 18, 23];
+
+fn find_trailing_codex_uuid(stem: &JsString) -> Option<JsString> {
+    let start = stem.len().checked_sub(CODEX_UUID_LENGTH)?;
+    let suffix = &stem.units()[start..];
+    let is_uuid = suffix.iter().enumerate().all(|(index, unit)| {
+        if CODEX_UUID_HYPHEN_OFFSETS.contains(&index) {
+            *unit == u16::from(b'-')
+        } else {
+            u8::try_from(*unit).is_ok_and(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        }
+    });
+    is_uuid.then(|| stem.slice(start, stem.len()))
 }
 
 /// `value.replace(/[^A-Za-z0-9._-]/g, "-")`, applied per UTF-16 code unit.

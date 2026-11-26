@@ -68,6 +68,57 @@ fn claude_import_preserves_lone_surrogates_in_cwd_and_text() {
 }
 
 #[test]
+fn claude_import_omits_sidechain_records() {
+    let home = TempDir::new().expect("home");
+    let sessions = TempDir::new().expect("sessions");
+    let session_id = "22222222-2222-4333-8444-555555555555";
+    let record = |uuid: &str, role: &str, text: &str, is_sidechain: bool| {
+        json!({
+            "type": role,
+            "uuid": uuid,
+            "isSidechain": is_sidechain,
+            "sessionId": session_id,
+            "message": {"role": role, "content": [{"type": "text", "text": text}]},
+        })
+        .to_string()
+    };
+    let records = [
+        record("u1", "user", "main prompt", false),
+        record("s1", "user", "subagent task", true),
+        record("s2", "assistant", "sidechain draft", true),
+        record("a1", "assistant", "main answer", false),
+    ];
+    let lines = records.iter().map(String::as_str).collect::<Vec<_>>();
+    let relative = format!(".claude/projects/-tmp-project/{session_id}.jsonl");
+    write_source(home.path(), &relative, &lines);
+
+    let alias = JsString::from(format!("claude/{session_id}"));
+    let imported = import_external_session_alias(&alias, &options(&home, &sessions))
+        .expect("import")
+        .expect("found");
+    let contents = String::from_utf8(read_session_transcript_bytes(imported.path).expect("read import"))
+        .expect("transcript UTF-8");
+    let mut texts = Vec::new();
+    for line in contents.lines() {
+        let entry: serde_json::Value = serde_json::from_str(line).expect("transcript JSON");
+        let Some(blocks) = entry
+            .get("message")
+            .and_then(|message| message.get("content"))
+            .and_then(serde_json::Value::as_array)
+        else {
+            continue;
+        };
+        texts.extend(
+            blocks
+                .iter()
+                .filter_map(|block| block.get("text").and_then(serde_json::Value::as_str).map(str::to_owned)),
+        );
+    }
+
+    assert_eq!(texts, vec!["main prompt".to_owned(), "main answer".to_owned()]);
+}
+
+#[test]
 fn codex_file_name_id_is_the_allowed_run_before_the_suffix() {
     let home = TempDir::new().expect("home");
     let sessions = TempDir::new().expect("sessions");
@@ -82,6 +133,34 @@ fn codex_file_name_id_is_the_allowed_run_before_the_suffix() {
         .expect("found");
 
     assert_eq!(imported.id, "codex-x1-0193");
+    assert_eq!(imported.cwd, "/fallback");
+}
+
+#[test]
+fn codex_rollout_filename_prefers_its_trailing_uuid_without_metadata_id() {
+    let home = TempDir::new().expect("home");
+    let sessions = TempDir::new().expect("sessions");
+    let session_id = "a1b2c3d4-2222-4333-8444-555555555555";
+    let relative = format!(".codex/sessions/2026/04/30/rollout-2026-04-30T22-46-58-{session_id}.jsonl");
+    write_source(
+        home.path(),
+        &relative,
+        &[
+            r#"{"type":"session_meta","payload":{}}"#,
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":"hello"}}"#,
+        ],
+    );
+
+    let alias = JsString::from(format!("codex/{session_id}"));
+    let imported = import_external_session_alias(&alias, &options(&home, &sessions))
+        .expect("import")
+        .expect("found");
+
+    assert_eq!(imported.id, JsString::from(format!("codex-{session_id}")));
+    assert_eq!(
+        imported.path,
+        raw(&sessions.path().join(format!("codex-{session_id}.jsonl")))
+    );
     assert_eq!(imported.cwd, "/fallback");
 }
 
