@@ -1191,6 +1191,10 @@ name = "agent_session"
 path = "tests/agent_session.rs"
 
 [[test]]
+name = "agent_session_codex_pool_deadline"
+path = "tests/agent_session_codex_pool_deadline.rs"
+
+[[test]]
 name = "agent_session_mutation_target"
 path = "tests/agent_session_mutation_target.rs"
 

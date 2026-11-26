@@ -6081,49 +6081,6 @@ async fn idle_compaction_accepts_response_from_configured_pool_member() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn idle_compaction_uses_a_codex_pool_members_cache_deadline() {
-    let fixture = idle_pool_fixture_for("openai-codex-responses", "openai-codex", "cache-writer", "codex-pool").await;
-    let pool_model = fixture
-        .session
-        .model_registry()
-        .find("pool", "codex-pool")
-        .expect("configured pool model");
-    fixture.session.set_model(pool_model).await.expect("set pool model");
-    let reasons = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let sink = reasons.clone();
-    fixture.session.subscribe(Arc::new(move |event| {
-        if let AgentSessionEvent::CompactionEnd(event) = event {
-            sink.lock().unwrap().push((event.reason.clone(), event.aborted));
-        }
-    }));
-    idle_conversation(&fixture, true).await;
-
-    let messages = fixture.session.messages();
-    let response = messages
-        .iter()
-        .rev()
-        .find_map(|message| match message {
-            AgentMessage::Assistant(message) => Some(message.as_ref()),
-            _ => None,
-        })
-        .expect("pool member response");
-    assert_eq!(response.provider, "openai-codex");
-    assert_eq!(response.model, "cache-writer");
-    let due_at = pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(response)
-        .expect("member response must have enough context for an idle deadline");
-    assert_eq!(due_at, response.timestamp + CODEX_IDLE_DUE_MS as f64);
-
-    tokio::time::advance(std::time::Duration::from_millis(CODEX_IDLE_DUE_MS - 1_000)).await;
-    tokio::task::yield_now().await;
-    assert_eq!(idle_compaction_count(&fixture), 0);
-    tokio::time::advance(std::time::Duration::from_secs(2)).await;
-    wait_for_idle_compaction(&fixture).await;
-    assert_eq!(idle_compaction_count(&fixture), 1);
-    assert_eq!(*reasons.lock().unwrap(), vec![("idle".to_owned(), false)]);
-    fixture.session.dispose();
-}
-
-#[tokio::test(start_paused = true)]
 async fn idle_compaction_skips_ineligible_context_and_changed_reference() {
     for (api, settings, large, replace) in [
         ("openai-codex-responses", json!({}), false, false),
