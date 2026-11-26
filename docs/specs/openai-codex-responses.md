@@ -6,14 +6,14 @@ Port `packages/ai/src/api/openai-codex-responses.ts` at the [source lock](../por
 
 - [x] Stream SSE and WebSocket text/reasoning/tool output, usage, errors and stop reasons; preserve immutable per-event partial snapshots under the approved owned-event contract.
 - [x] Retain session/account-scoped WebSocket continuation, retry/discard paths, cleanup, request IDs, and source no-SSE-fallback behavior. Prove real idle/age/concurrent-busy lifetimes.
-- [ ] Retry a missing cached continuation once on a new WebSocket with full context. Do not emit the failed attempt as an error or duplicate the start event.
+- [x] Retry a missing cached continuation once on a new WebSocket with full context. Do not emit the failed attempt as an error or duplicate the start event.
 - [x] Build the exact frozen request: source-present options only, fixed `tool_choice: "auto"`, null strict tools, Team Responses call IDs and the full SDK service-tier domain including scale/null.
 - [x] Emit metadata-only diagnostics for failed attempts. Keep timestamps within the invocation bounds and elapsed values non-negative. Compare non-time fields exactly except for the approved omission of V8 stack text.
 - [x] Map the whole-module SSE/WebSocket/helper/error branches to actual-source/runtime proofs or explicit native-runtime boundaries.
 - [x] Expose typed provider-attempt diagnostics through `StreamOptions.onDiagnostic` and forward the callback through `streamSimple`.
 - [x] Use the shared retry/quota and Retry-After rules. Report `onRetry.attempt` as the next 1-based attempt number, including `2` for the first retry.
-- [ ] Clamp nonempty session IDs to 64 code points for `prompt_cache_key`, SSE affinity headers, and WebSocket request/session headers. Keep raw IDs for WebSocket cache identity and debug stats.
-- [ ] Treat parsed HTTP errors as API errors, not network failures. Retry network errors by source error class rather than quota-message text.
+- [x] Clamp nonempty session IDs to 64 code points for `prompt_cache_key`, SSE affinity headers, and WebSocket request/session headers. Keep raw IDs for WebSocket cache identity and debug stats.
+- [x] Treat parsed HTTP errors as API errors, not network failures. Retry network errors by source error class rather than quota-message text.
 - [x] Clear the session ID for `cacheRetention: "none"`: omit SSE cache affinity and keep one-shot WebSocket requests outside the reusable session continuation.
 - [x] Keep WebSocket failure statistics keyed by the original session ID after cache clearing.
 - [x] Key reusable WebSockets by session, account and hosted tools.
@@ -73,9 +73,7 @@ Direct `streamSimple` setup throws are native Result errors. Only the lazy adapt
 
 ## Known gaps (current cycle)
 
-- [ ] Verify the e731bb033 session-ID clamp, missing-continuation retry, and HTTP error classification against the direct-current source.
-
-Approved input-shape, timer-overflow, native/owned/scalar, stack, and Node-runtime boundaries are recorded in [traceability](../porting/traceability/openai-codex-responses.md). No SSE fallback is added.
+No assigned e731bb033 re-pin gaps remain. Approved input-shape, timer-overflow, native/owned/scalar, stack, and Node-runtime boundaries are recorded in [traceability](../porting/traceability/openai-codex-responses.md). No SSE fallback is added.
 
 ## Out of scope
 
