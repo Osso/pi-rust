@@ -1,24 +1,66 @@
 # Host relay
 
-Reference: pinned `258073c32` `core/host-relay{,-client,-resident,-store}.ts`, re-pinned from `4f9e6f8a4`.
+Host relay moves runtime-mailbox and shared-channel records between Pi hosts over a JSONL protocol. This contract covers the pinned `host-relay{,-client,-resident,-store}.ts` modules, including the `258073c32` → `e731bb033` re-pin. See the [system notes](../wiki/systems/host-relay.md) for design details.
 
-## Contract
+## What it must do
 
-- `pi relay serve` runs the bidirectional JSONL protocol on stdin/stdout before settings/provider/session startup. `pi relay connect` loads only global relay settings and maintains its SSH connection; absent settings succeeds without spawning.
-- Each endpoint sends one hello, rejects missing/duplicate/self hello, validates positive safe-integer IDs, required nonblank strings and nullable fields. Frame parse and handler failures identify the failed operation with `relay frame parse`, `relay <type> frame`, or `relay <kind> ack`; periodic scan failures use `relay scan`. Mailboxes must target this host and agree with their relay sequence; channels must originate at the peer. UTF-16 peer identity and canonical senderHost are exact; only SQLite TEXT bindings replace lone surrogates. Higher-sequence retries compare original UTF-16 routing addresses and literal kind. Input EOF resolves without waiting for output drain; already queued writes retain independent progress. CR, LF and CRLF delimit frames; stream decoding uses Node-compatible UTF-8 replacement.
-- Outbound canonical remote mailbox rows remain pending during outages. Assign persistent increasing per-peer sequences atomically; retry the smallest assigned sequence until matching ACK or creation-age expiry. ACK deletes only the matching original serialized payload, host and sequence. Import strips outbound routing, adds senderHost, enqueues and advances its inbound high-water mark atomically, then notifies the recipient. Replayed/deleted inbound messages never resurrect.
-- Drop expired inbound mail without enqueue or notification, but advance its inbound high-water mark so the peer can continue. Inspection requests bypass expiry: commit the high-water mark first, then queue the session description reply without storing or waking the inspected session. For other non-system, non-reply mail, queue a not-running notice to the sender when no live listener matches the recipient; system and reply mail do not create notices.
-- New peers initialize their channel cursor at the current tail. Export only local-origin rows. Persist monotonically increasing ACK cursors. Import preserves origin identity, deduplicates `(origin_host, origin_id)`, rejects expired retries, and wakes only main-session listeners.
-- Store schemas, cursor names and compact JSON bytes interoperate with frozen TypeScript. Mailbox unknown fields, UTF-16 strings/keys, key order and binary64 formatting survive without a serde projection at the persistence/wire boundary. A nonblank wire `kind` is preserved literally even outside the global Rust enum (for example `"custom"`), matching the frozen unchecked cast; the private validation adapter must never replace the stored kind.
-- SSH argv is `-o BatchMode=yes -o ServerAliveInterval=15 <peer> <remoteCommand-or-pi relay serve>`. Reject blank/option peers. Retain 4096 UTF-16 stderr units. Prefix each non-cancelled connection-close or failure log with an ISO-8601 UTC timestamp at millisecond precision and `[relay:<peer>]`. Reconnect with frozen half-to-full exponential jitter (1–30s base), reset failure count after a 30s connection and terminate/reap the child on cancellation/protocol failure. Output queues do not block incoming frame processing; scans respect output backpressure.
-- One resident per control DB uses frozen proper-lockfile paths/timing, atomic mode-0600 `.relay.json` identity, append-only `.relay.log`, private parent directories, and SIGTERM/SIGINT cleanup. Startup asynchronously reuses a same-version relay only while its executable is present; on Linux it replaces a same-version relay whose `/proc/<pid>/exe` ends in ` (deleted)`. It replaces only a verified Pi process. `isRelayRunning` reports a live local relay process identity; it does not prove the SSH link is up. No relay starts for standalone workers.
+### Startup and protocol
 
-## Boundaries
+- [x] `pi relay serve` runs the bidirectional JSONL protocol on stdin/stdout before settings, provider, or session startup. `pi relay connect` loads only global relay settings; absent settings return successfully without starting SSH.
+- [x] Each endpoint sends one hello and rejects a missing, duplicate, or self hello. It validates positive safe-integer IDs, required nonblank strings, nullable fields, mailbox destination/sequence, and channel origin.
+- [x] Frame errors identify the failing parse, frame, ACK, or scan operation. CR, LF, and CRLF delimit frames. Output backpressure does not block incoming-frame processing; EOF does not wait for output drain.
 
-Native binaries use the frozen compiled-binary launch branch. Linux `setsid` supplies Node's detached-session semantics without unsafe pre-exec code. Tests use private databases, streams and executable SSH fakes, never real SSH or hosts. No new Rust dependencies. The identity's version is the active runtime's package version, not a relay-local constant. Global package metadata re-pin remains separate; see the bounded [config version checkpoint](../porting/traceability/config.md#frozen-version-checkpoint). `PI_PACKAGE_DIR` overrides still supply their own runtime package version.
+### Mailbox store
 
-The CLI flag/diagnostics and early standalone rejection are included. Broader standalone orchestration/restart-handoff suppression remains the pre-existing main/CLI slice Q14 gap; this relay slice does not claim full `--no-supervisor` parity. [Main traceability](../porting/traceability/main.md).
+- [x] Outbound canonical mailbox rows remain pending during outages. Per-peer sequence assignment is persistent and atomic. Retry selects the smallest assigned sequence until a matching ACK or creation-age expiry. ACK deletes only the matching serialized payload, host, and sequence.
+- [x] Inbound mail strips relay routing fields, adds the peer as `senderHost`, and commits the mailbox row and high-water mark atomically. Replays and deleted messages do not resurrect. Expired mail advances the cursor without enqueue or notification.
+- [ ] Inspection requests advance the cursor before replying and never enter or wake the inspected session's runtime mailbox. Fresh requests receive the bounded description; expired requests receive no reply.
+- [ ] `supervisor_inspect_names:` requests resolve only the requested session names and return a names-only inspection reply from `pi-session-name-lookup`. The reply uses system mail and the `supervisor_inspect_names_reply:` message-ID prefix.
+- [ ] `user_question_answer:` messages update the matching stored question, advance the inbound cursor, and do not enter the runtime mailbox. Replays do not replace the saved answer. An answer for an unknown question is logged and dropped while the cursor advances.
+- [x] For other non-system, non-reply mail, a missing live recipient listener causes a not-running system notice to the sender. System and reply mail do not create notices; the excerpt uses the first 120 UTF-16 units.
+- [ ] A not-running notice's store reference includes both the peer and the incoming mailbox session path, so equal message IDs from different sender sessions remain distinct.
 
-## Proof
+### Shared channels
 
-Five focused test targets: `host_relay`, `host_relay_store`, `host_relay_protocol`, `host_relay_resident`, and `supervisor_inspect_session`. Store and protocol use the immutable modules through `oracle/host-relay-oracle.ts`; production subprocess/resident tests run only under the mandatory Cargo sandbox. Traceability is per [store](../porting/traceability/host-relay-store.md), [protocol](../porting/traceability/host-relay.md), [client](../porting/traceability/host-relay-client.md), and [resident](../porting/traceability/host-relay-resident.md).
+- [x] New peers start at the current shared-channel tail. Export includes only local-origin rows. ACK cursors are monotonic. Import preserves origin identity, deduplicates `(origin_host, origin_id)`, rejects expired retries, and wakes only main-session listeners.
+
+### Connection and resident
+
+- [x] SSH uses `-o BatchMode=yes -o ServerAliveInterval=15 <peer> <remoteCommand-or-pi relay serve>` and rejects blank or option-prefixed peers. Stderr retains 4096 UTF-16 units. Non-cancelled close/failure logs include a millisecond UTC timestamp and peer.
+- [x] Reconnect uses half-to-full exponential jitter with a 1–30 second base, resets failure count after a 30-second connection, and terminates/reaps the child on cancellation or protocol failure.
+- [x] One resident runs per control DB with private identity/log files and signal cleanup. Startup reuses a same-version relay only while its executable exists; Linux replaces a same-version process whose executable was deleted. Replacement requires a verified Pi process. `isRelayRunning` reports local process identity, not SSH-link health. Standalone workers do not start a relay.
+
+## How it works
+
+- [Host relay system notes](../wiki/systems/host-relay.md)
+- [Protocol traceability](../porting/traceability/host-relay.md)
+- [Store traceability](../porting/traceability/host-relay-store.md)
+- [Client traceability](../porting/traceability/host-relay-client.md)
+- [Resident traceability](../porting/traceability/host-relay-resident.md)
+
+## Implementation inventory
+
+- `crates/pi-coding-agent-storage/src/core/host_relay.rs` — JSONL protocol and frame routing.
+- `crates/pi-coding-agent-storage/src/core/host_relay_store.rs` — mailbox/channel queues, cursors, imports, and notices.
+- `crates/pi-coding-agent-storage/src/core/session_inspection.rs` — bounded descriptions and requested-name lookup.
+- `crates/pi-coding-agent-storage/src/core/supervisor_mail.rs` — persisted Supervisor requests and replies.
+- `crates/pi-coding-agent-tools/src/supervisor/mail.rs` — Supervisor mail routing and inspection caller.
+- `crates/pi-coding-agent-storage/src/core/host_relay_client.rs` — SSH client and reconnect loop.
+- `crates/pi-coding-agent-tools/src/core/host_relay_resident.rs` — resident process lifecycle.
+
+## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/host_relay_store.rs` — storage, expiry, inspection, name lookup, question-answer import, notices, and lossless payloads.
+- `crates/pi-coding-agent/tests/host_relay_protocol.rs` — protocol frames, ACKs, and live relay behavior.
+- `crates/pi-coding-agent/tests/host_relay.rs` — SSH launch and reconnect behavior.
+- `crates/pi-coding-agent/tests/host_relay_resident.rs` — resident identity and lifecycle.
+- `crates/pi-coding-agent/tests/supervisor_inspect_session.rs` — remote inspection request and reply handling.
+
+## Known gaps (current cycle)
+
+- [ ] Finish and verify the `e731bb033` store delta: expired inspection handling, names-only inspection replies, remote question-answer import, and sender-specific not-running notice references.
+
+## Out of scope
+
+- Broader standalone orchestration and restart-handoff suppression remain the main/CLI Q14 gap; this relay contract does not claim full `--no-supervisor` parity. See [main traceability](../porting/traceability/main.md).
+- No real SSH hosts are used by tests. Native binaries use the frozen compiled-binary launch branch. No new Rust dependencies are required.

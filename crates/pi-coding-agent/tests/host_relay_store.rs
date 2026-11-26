@@ -3,8 +3,9 @@ use crate::shared_oracle as oracle;
 use pi_coding_agent::core::host_relay::{RelayFrame, parse_frame};
 use pi_coding_agent::core::host_relay_store::*;
 use pi_coding_agent::core::session_control_db::*;
+use pi_coding_agent::core::supervisor_mail::queue_session_inspection_answer;
 use pi_js_compat::js_json::JsString;
-use pi_js_compat::js_json::{self, JsValue};
+use pi_js_compat::js_json::{self, JsObject, JsValue};
 use serde_json::{Value, json};
 fn call(ts: &mut oracle::TsOracle, op: &str, name: &str, args: Value) -> String {
     let r = ts.request(&json!({"op":op,"fn":name,"args":args.to_string()}));
@@ -985,6 +986,56 @@ fn same_message_ids_from_different_senders_keep_separate_notices() {
         );
         ack_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"), &native_mail).unwrap();
     }
+}
+
+#[test]
+fn session_names_answer_uses_the_fixture_lookup_callback() {
+    let (_directory, path) = temp();
+    let control_db_path = JsString::from(path);
+    let peer = JsString::from("origin");
+    let recipient_session_id = JsString::from("name-lookup-fixture-1");
+    let request_body = JsString::from(
+        json!({
+            "type":"supervisor_inspect_names",
+            "replyTo":{"sessionId":"inspector","agentId":null,"requestId":"fixture-1"},
+            "sessionIds":["fixture-session","missing-session"]
+        })
+        .to_string(),
+    );
+    let expected_ids = [JsString::from("fixture-session"), JsString::from("missing-session")];
+
+    queue_session_inspection_answer(
+        &control_db_path,
+        &peer,
+        &recipient_session_id,
+        &request_body,
+        |_| {
+            Err(ControlDbError::new(
+                "Name-only inspection must not describe a transcript",
+            ))
+        },
+        |session_ids| {
+            assert_eq!(session_ids, expected_ids.as_slice());
+            let mut names = JsObject::new();
+            names.insert("fixture-session".into(), JsValue::String("Fixture worker".into()));
+            Ok(names)
+        },
+    )
+    .unwrap();
+
+    let reply = next_relay_mailbox(&control_db_path, &peer).unwrap().unwrap();
+    assert_eq!(
+        reply.message_id,
+        "supervisor_inspect_names_reply:inspector:main:fixture-1:inspection"
+    );
+    assert_eq!(reply.data.get("kind").and_then(JsValue::as_string).unwrap(), "system");
+    let body = reply.data.get("body").and_then(JsValue::as_string).unwrap();
+    let reply: Value = serde_json::from_str(&body.to_utf8_lossy()).unwrap();
+    assert_eq!(reply["response"]["text"], "");
+    assert_eq!(
+        reply["response"]["sessionNames"],
+        json!({"fixture-session":"Fixture worker"})
+    );
 }
 
 #[test]

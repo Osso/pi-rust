@@ -13,6 +13,21 @@ use super::session_control_db::{ControlDbError, list_session_metadata};
 const TAIL_ENTRIES: usize = 30;
 const TEXT_LIMIT: usize = 600;
 
+/// Return names for requested sessions, matching source `lookupSessionNames`.
+pub fn lookup_session_names(control_db_path: &JsString, session_ids: &[JsString]) -> Result<JsObject, ControlDbError> {
+    let mut names = JsObject::new();
+    for metadata in list_session_metadata(control_db_path)? {
+        if !session_ids.iter().any(|session_id| session_id == &metadata.id) {
+            continue;
+        }
+        let Some(name) = metadata.name.filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        names.insert(metadata.id, JsValue::String(name));
+    }
+    Ok(names)
+}
+
 /// Return the source `describeSession` text for a local session.
 pub fn describe_session(control_db_path: &JsString, session_id: &JsString) -> Result<JsString, ControlDbError> {
     let metadata = list_session_metadata(control_db_path)?
