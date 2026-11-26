@@ -531,7 +531,7 @@ async fn claude_bridge_short_unowned_caller_preserves_the_longer_native_session(
         .await
         .unwrap();
     assert_eq!(short.stop_reason, StopReason::Stop, "{:?}", short.error_message);
-    crate::executable_script::write_executable_script(&dir.path().join("claude"), &script);
+    crate::executable_script::write_executable_script(&dir.path().join("claude"), script);
     history.messages.extend(context("assert-preserved-native").messages);
     let resumed = bridge
         .stream(model(&config), history, Some(opts))
