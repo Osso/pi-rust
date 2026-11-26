@@ -1174,7 +1174,7 @@ async fn current_pin_missing_cached_continuation_retries_with_full_context() {
     };
     assert_eq!(
         normalize_events(&first_events),
-        normalize_events(&expected["output"]["first"]["events"].as_array().unwrap())
+        normalize_events(expected["output"]["first"]["events"].as_array().unwrap())
     );
     assert_eq!(
         normalize(&first_result),
