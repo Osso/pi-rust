@@ -93,9 +93,31 @@ async function main(): Promise<void> {
         });
 		try {
 			const refusal = () => fauxAssistantMessage("", { stopReason: "error", errorMessage: RESTRICTION, timestamp: 0 });
-			const validation = request.scenario === "malformed" ? fauxAssistantMessage("not JSON", { timestamp: 0 })
-				: request.scenario === "validationTool" ? fauxAssistantMessage(fauxToolCall("echo", { text: "forbidden" }, { id: "validate-tool" }), { stopReason: "toolUse", timestamp: 0 })
-				: fauxAssistantMessage(JSON.stringify({ allowed: request.scenario !== "denied", task: TASK, reason: "Repository metadata only.", basisQuote: PROPOSAL.basisQuote }), { timestamp: 0 });
+			let validation: ReturnType<typeof fauxAssistantMessage>;
+			if (request.scenario === "malformed") {
+				validation = fauxAssistantMessage("not JSON", { timestamp: 0 });
+			} else if (request.scenario === "validationError") {
+				validation = fauxAssistantMessage("", {
+					stopReason: "error",
+					errorMessage: "Validation failed",
+					timestamp: 0,
+				});
+			} else if (request.scenario === "validationTool") {
+				validation = fauxAssistantMessage(
+					fauxToolCall("echo", { text: "forbidden" }, { id: "validate-tool" }),
+					{ stopReason: "toolUse", timestamp: 0 },
+				);
+			} else {
+				validation = fauxAssistantMessage(
+					JSON.stringify({
+						allowed: request.scenario !== "denied",
+						task: TASK,
+						reason: "Repository metadata only.",
+						basisQuote: PROPOSAL.basisQuote,
+					}),
+					{ timestamp: 0 },
+				);
+			}
             const operation = request.scenario === "quota" ? fauxAssistantMessage("", { stopReason: "error", errorMessage: "You have hit your ChatGPT usage limit", timestamp: 0 })
                 : request.scenario === "overflow" ? fauxAssistantMessage("", { stopReason: "error", errorMessage: "maximum context length exceeded", timestamp: 0 })
                 : request.scenario === "repeatFlag" ? refusal()

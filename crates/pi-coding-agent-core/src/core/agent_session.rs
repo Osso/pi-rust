@@ -1073,9 +1073,17 @@ struct CompactionRequestAuth {
     env: Option<pi_ai::types::ProviderEnv>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ThinkingTimeoutRecovery {
+    #[default]
+    None,
+    Retry,
+    Validation,
+}
+
 #[derive(Default)]
 struct ThinkingTimeoutDispatch {
-    recovery_used: bool,
+    recovery_used: ThinkingTimeoutRecovery,
     cancelled: bool,
 }
 
@@ -4558,7 +4566,7 @@ impl AgentSession {
             .as_ref()
             .is_some_and(|dispatch| {
                 let dispatch = lock(dispatch);
-                !dispatch.recovery_used && !dispatch.cancelled
+                dispatch.recovery_used == ThinkingTimeoutRecovery::None && !dispatch.cancelled
             });
         if lock(&self.inner.thinking_phase_timeout_error).is_some() && recovery_available {
             return Ok(true);
@@ -4651,10 +4659,10 @@ impl AgentSession {
         }
         {
             let mut state = lock(dispatch);
-            if state.recovery_used {
+            if state.recovery_used != ThinkingTimeoutRecovery::None {
                 return Err(timeout_error);
             }
-            state.recovery_used = true;
+            state.recovery_used = ThinkingTimeoutRecovery::Retry;
         }
         self.emit(AgentSessionEvent::AutoRetryStart(AutoRetryStartEvent {
             event_type: "auto_retry_start",
@@ -4708,7 +4716,7 @@ impl AgentSession {
             let state = lock(dispatch);
             (state.recovery_used, state.cancelled)
         };
-        if recovery_used {
+        if recovery_used == ThinkingTimeoutRecovery::Retry {
             let reported_error = if cancelled {
                 Some(JsString::from("Retry cancelled"))
             } else {
@@ -5804,7 +5812,7 @@ impl AgentSession {
         };
         {
             let mut dispatch = lock(&dispatch);
-            if !dispatch.recovery_used {
+            if dispatch.recovery_used == ThinkingTimeoutRecovery::None {
                 return;
             }
             dispatch.cancelled = true;
@@ -5828,7 +5836,7 @@ impl AgentSession {
                 .as_ref()
                 .is_some_and(|dispatch| {
                     let dispatch = lock(dispatch);
-                    dispatch.recovery_used && !dispatch.cancelled
+                    dispatch.recovery_used != ThinkingTimeoutRecovery::None && !dispatch.cancelled
                 })
     }
 

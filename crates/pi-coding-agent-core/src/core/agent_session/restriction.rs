@@ -224,7 +224,7 @@ impl AgentSession {
 
     async fn display_blocked_codex_restriction(&self, reason: &JsString) -> Result<bool, AgentSessionError> {
         let content = pi_js_compat::js_format!(
-            "No validated narrower scope: {}\nNo automatic task execution; original request remains pending.",
+            "No validated narrower scope: {}\nNo automatic task execution; original request remains pending. Send a new request to continue.",
             reason
         );
         self.send_custom_message(
@@ -259,7 +259,7 @@ impl AgentSession {
         let original_tools = self.inner.agent.tools();
         self.inner.agent.set_tools(Vec::new());
         if let Some(dispatch) = lock(&self.inner.thinking_timeout_dispatch).as_ref() {
-            lock(dispatch).recovery_used = true;
+            lock(dispatch).recovery_used = ThinkingTimeoutRecovery::Validation;
         }
         let content = format_codex_restriction_validation(&context.user_request, failure, &proposal);
         *lock(&self.inner.codex_restriction_validation) = Some(CodexRestrictionValidation {
@@ -355,9 +355,7 @@ impl AgentSession {
             .map_err(|failure| error(failure.message().clone()))?
         {
             return self
-                .display_blocked_codex_restriction(
-                    &"Recovery was already used for this request; send a new request".into(),
-                )
+                .display_blocked_codex_restriction(&"Recovery was already used for this request".into())
                 .await;
         }
         let snapshot = CodexRestrictionSnapshot {

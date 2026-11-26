@@ -7002,6 +7002,7 @@ async fn restriction_execution_matches_frozen_session_scenarios() {
         "approved",
         "denied",
         "malformed",
+        "validationError",
         "blocked",
         "validationTool",
         "transient",
@@ -7127,6 +7128,15 @@ async fn restriction_execution_matches_frozen_session_scenarios() {
         }
         let validation = if scenario == "malformed" {
             faux_assistant_message("not JSON", Default::default())
+        } else if scenario == "validationError" {
+            faux_assistant_message(
+                "",
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(pi_ai::StopReason::Error),
+                    error_message: Some("Validation failed".into()),
+                    ..Default::default()
+                },
+            )
         } else if scenario == "validationTool" {
             let pi_ai::providers::faux::FauxResponseStep::Message(message) =
                 tool_call_response("echo", json!({"text":"forbidden"}), "validate-tool")
