@@ -20,8 +20,6 @@ pub mod standalone_worker_factories;
 pub mod standalone_worker_main_process;
 #[path = "standalone_worker_runtime.rs"]
 pub mod standalone_worker_runtime;
-#[path = "status_indicator_api.rs"]
-pub mod status_indicator_api;
 #[path = "summary_stream_acquisition.rs"]
 pub mod summary_stream_acquisition;
 #[path = "system_prompt.rs"]

@@ -632,15 +632,16 @@ fn check_rg_exit(
     match_count: f64,
 ) -> Result<Vec<JsString>, ToolError> {
     let code = status.code();
-    let search_errors = if (code == Some(2) || killed_due_to_limit) && match_count > 0.0 {
-        let trimmed = stderr.trim_matches(pi_js_compat::string::is_js_whitespace_char);
-        if trimmed.is_empty() {
-            Vec::new()
-        } else {
-            trimmed.split('\n').map(JsString::from).collect()
+    let search_errors = match code {
+        Some(2) if !killed_due_to_limit && match_count > 0.0 => {
+            let trimmed = stderr.trim_matches(pi_js_compat::string::is_js_whitespace_char);
+            if trimmed.is_empty() {
+                Vec::new()
+            } else {
+                trimmed.split('\n').map(JsString::from).collect()
+            }
         }
-    } else {
-        Vec::new()
+        _ => Vec::new(),
     };
     if !killed_due_to_limit && code != Some(0) && code != Some(1) && search_errors.is_empty() {
         let message = stderr.trim_matches(pi_js_compat::string::is_js_whitespace_char);

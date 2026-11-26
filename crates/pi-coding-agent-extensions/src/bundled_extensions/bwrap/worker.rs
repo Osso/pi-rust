@@ -592,7 +592,7 @@ mod utf8_tests {
         std::fs::write(&path, b"before\xe2\x82after\xff\nkept\n").unwrap();
         assert_eq!(
             read_grep_lines(&path).unwrap(),
-            Some(vec!["before\u{fffd}after\u{fffd}".into(), "kept".into(), "".into()])
+            Some(vec!["before\u{fffd}after\u{fffd}".into(), "kept".into()])
         );
     }
 

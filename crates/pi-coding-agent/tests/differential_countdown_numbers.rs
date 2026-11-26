@@ -1,8 +1,9 @@
 use crate::shared_oracle as oracle;
-use pi_coding_agent::modes::interactive::components::{
-    countdown_timer::CountdownTimer, status_indicator::RetryStatusIndicator,
-};
+use pi_coding_agent::modes::interactive::components::countdown_timer::CountdownTimer;
+use pi_js_compat::js_format;
+use pi_js_compat::js_json::JsString;
 use pi_tui::Component;
+use pi_tui::components::loader::{Loader, LoaderIndicatorOptions};
 use serde_json::json;
 use std::{
     cell::{Cell, RefCell},
@@ -11,7 +12,6 @@ use std::{
 
 #[test]
 fn countdown_and_retry_preserve_all_javascript_number_values() {
-    pi_coding_agent::modes::interactive::theme::init_theme(Some(&"dark".into()), false).unwrap();
     let mut oracle = oracle::TsOracle::spawn("interactive-components-oracle.ts", "packages/coding-agent/src");
     for (delay, attempt, max_attempts) in [
         ("2500", "1", "3"),
@@ -24,8 +24,22 @@ fn countdown_and_retry_preserve_all_javascript_number_values() {
         ("-Infinity", "-1e21", "-1e-7"),
         ("9007199254740992000", "9007199254740992", "9007199254740991"),
     ] {
-        let expected=oracle.request(&json!({"id":1,"module":"modes/interactive/components/status-indicator.ts","operation":"numericCountdown","delay":delay,"attempt":attempt,"maxAttempts":max_attempts,"width":100}));
+        let delay_ms = delay.parse::<f64>().unwrap();
+        let attempt_number = attempt.parse::<f64>().unwrap();
+        let max_attempts_number = max_attempts.parse::<f64>().unwrap();
+        let cancel_hint = JsString::from("esc");
+        let expected = oracle.request(&json!({
+            "id": 1,
+            "module": "modes/interactive/components/countdown-timer.ts",
+            "operation": "numericCountdown",
+            "delay": delay,
+            "attempt": attempt,
+            "maxAttempts": max_attempts,
+            "cancelHint": cancel_hint,
+            "width": 100,
+        }));
         assert_eq!(expected["ok"], true, "{expected}");
+
         let ticks = Rc::new(RefCell::new(Vec::new()));
         let tick_values = ticks.clone();
         let expired = Rc::new(Cell::new(0));
@@ -33,9 +47,33 @@ fn countdown_and_retry_preserve_all_javascript_number_values() {
         let requests = Rc::new(Cell::new(0));
         let count = requests.clone();
         let render: Rc<dyn Fn()> = Rc::new(move || count.set(count.get() + 1));
+        let retry_message = {
+            let cancel_hint = cancel_hint.clone();
+            Rc::new(move |seconds: f64| {
+                js_format!(
+                    "Retrying ({}/{}) in {}s... ({} to cancel)",
+                    pi_js_compat::number::js_number_to_string(attempt_number),
+                    pi_js_compat::number::js_number_to_string(max_attempts_number),
+                    pi_js_compat::number::js_number_to_string(seconds),
+                    cancel_hint
+                )
+            })
+        };
+        let loader = Rc::new(RefCell::new(Loader::new(
+            render.clone(),
+            Rc::new(|text: &JsString| JsString::from("<") + text + ">"),
+            Rc::new(|text: &JsString| JsString::from("[") + text + "]"),
+            retry_message((delay_ms / 1000.0).ceil()),
+            Some(LoaderIndicatorOptions {
+                frames: Some(Vec::new()),
+                interval_ms: None,
+            }),
+        )));
+        let tick_loader = loader.clone();
+        let tick_message = retry_message.clone();
         let mut timer = CountdownTimer::new(
-            delay.parse::<f64>().unwrap(),
-            Some(render.clone()),
+            delay_ms,
+            Some(render),
             Rc::new(move |seconds: f64| {
                 tick_values
                     .borrow_mut()
@@ -43,38 +81,37 @@ fn countdown_and_retry_preserve_all_javascript_number_values() {
                         "-0".to_owned()
                     } else {
                         pi_js_compat::number::js_number_to_string(seconds)
-                    })
+                    });
+                tick_loader.borrow_mut().set_message(tick_message(seconds));
             }),
             Rc::new(move || expirations.set(expirations.get() + 1)),
         );
-        let mut retry = RetryStatusIndicator::new(
-            render,
-            attempt.parse::<f64>().unwrap(),
-            max_attempts.parse::<f64>().unwrap(),
-            delay.parse::<f64>().unwrap(),
-        );
-        let mut frames = vec![retry.render(100)];
+        let mut frames = vec![loader.borrow_mut().render(100)];
         let mut active =
-            vec![usize::from(timer.next_deadline().is_some()) + usize::from(retry.next_countdown_deadline().is_some())];
+            vec![usize::from(timer.next_deadline().is_some()) + usize::from(loader.borrow().next_deadline().is_some())];
         for _ in 0..3 {
             if let Some(deadline) = timer.next_deadline() {
                 timer.poll(deadline);
             }
-            if let Some(deadline) = retry.next_countdown_deadline() {
-                retry.poll_countdown(deadline);
-            }
-            frames.push(retry.render(100));
+            frames.push(loader.borrow_mut().render(100));
             active.push(
-                usize::from(timer.next_deadline().is_some()) + usize::from(retry.next_countdown_deadline().is_some()),
+                usize::from(timer.next_deadline().is_some()) + usize::from(loader.borrow().next_deadline().is_some()),
             );
         }
         timer.dispose();
-        retry.dispose();
+        loader.borrow_mut().stop();
         let retired =
-            usize::from(timer.next_deadline().is_some()) + usize::from(retry.next_countdown_deadline().is_some());
+            usize::from(timer.next_deadline().is_some()) + usize::from(loader.borrow().next_deadline().is_some());
+        let actual = json!({
+            "ticks": *ticks.borrow(),
+            "expired": expired.get(),
+            "requests": requests.get(),
+            "frames": frames,
+            "active": active,
+            "retired": retired,
+        });
         assert_eq!(
-            json!({"ticks":*ticks.borrow(),"expired":expired.get(),"requests":requests.get(),"frames":frames,"active":active,"retired":retired}),
-            expected["output"],
+            actual, expected["output"],
             "delay={delay} attempt={attempt} maxAttempts={max_attempts}"
         );
     }

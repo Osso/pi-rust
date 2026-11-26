@@ -21,8 +21,8 @@ use pi_coding_agent::core::provider_display_names::BUILT_IN_PROVIDER_DISPLAY_NAM
 use pi_coding_agent::core::runtime_process::command_line_is_pi_runtime;
 use pi_coding_agent::core::session_errors::SessionImportFileNotFoundError;
 use pi_coding_agent::core::session_health::{
-    SessionCheckStatus, SessionHealthRecord, SessionLiveStatus, advance_generation_for_pid, derive_live_status,
-    empty_session_health, end_session_health, is_session_eligible_to_receive, is_sticky_dead, parse_goal_objective,
+    SessionCheckStatus, SessionHealthRecord, SessionLiveStatus, derive_live_status, empty_session_health,
+    end_session_health, is_session_eligible_to_receive, is_sticky_dead, parse_goal_objective,
 };
 use pi_coding_agent::core::tool_capabilities::{
     CHILD_DISABLED_AGENT_TOOL_NAMES, STANDALONE_DISABLED_TOOL_NAMES, SUPERVISOR_ONLY_TOOL_NAMES,
@@ -536,17 +536,6 @@ fn session_health_matches_typescript() {
             json!(derive_live_status(&health, last_active, NOW_MS, STALE_MS))
         })
         .collect();
-    let first = advance_generation_for_pid(&base, 42, NOW_ISO);
-    let same = advance_generation_for_pid(&first, 42, NOW_ISO);
-    let changed = advance_generation_for_pid(&same, 43, NOW_ISO);
-    let zero = advance_generation_for_pid(
-        &SessionHealthRecord {
-            pid: Some(7),
-            ..base.clone()
-        },
-        7,
-        NOW_ISO,
-    );
     let actual = json!({
         "empty": base,
         "sticky": [
@@ -575,7 +564,6 @@ fn session_health_matches_typescript() {
             }),
         ],
         "ended": end_session_health(&live, NOW_ISO),
-        "generations": [first, same, changed, zero],
         "goals": goals
             .iter()
             .map(|value| {

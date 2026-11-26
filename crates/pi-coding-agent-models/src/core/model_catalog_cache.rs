@@ -364,9 +364,7 @@ async fn fetch_catalog(
     if !(200..300).contains(&response.status) {
         return Err(parse_catalog_http_failure(&response, now));
     }
-    let body = read_body_text(response.body)
-        .await
-        .map_err(|error| CatalogRequestError::terminal(error.thrown_value()))?;
+    let body = read_body_text(response.body).await.map_err(wrap_catalog_body_failure)?;
     parse_catalog_payload(&body)
 }
 
@@ -378,6 +376,19 @@ fn wrap_catalog_transport_failure(error: CallbackError) -> CatalogRequestError {
     );
     CatalogRequestError::new(
         catalog_error("OpenRouter model catalog request failed").with_cause(reason),
+        retryable,
+        0.0,
+    )
+}
+
+fn wrap_catalog_body_failure(error: CallbackError) -> CatalogRequestError {
+    let reason = error.thrown_value();
+    let retryable = matches!(&reason,
+        AbortReason::Error(error) | AbortReason::DomException(error)
+        if error.is_instance_of(NativeErrorClass::TypeError)
+    );
+    CatalogRequestError::new(
+        catalog_error("OpenRouter model catalog response failed").with_cause(reason),
         retryable,
         0.0,
     )

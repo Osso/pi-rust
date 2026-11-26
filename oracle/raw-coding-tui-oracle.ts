@@ -3,26 +3,28 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 
 async function captureStatus(source: string, units: number[]): Promise<unknown> {
-	const module = await import(pathToFileURL(path.join(source, "modes/interactive/components/status-indicator.ts")).href);
+	const module = await import(pathToFileURL(path.join(source, "../../tui/src/components/loader.ts")).href);
 	const raw = String.fromCharCode(...units);
 	let requests = 0;
 	const callbacks: string[] = [];
 	const ui = {
-		requestRender: () => requests++,
-		requestComponentRender: () => requests++,
+		requestComponentRender: () => {
+			requests++;
+			return false;
+		},
 	};
 	const colorMessage = (text: string): string => {
 		callbacks.push(text);
 		return `[${text}]`;
 	};
-	const status = new module.StatusIndicator("working", ui, (text: string) => `<${text}>`, colorMessage, raw);
+	const loader = new module.Loader(ui, (text: string) => `<${text}>`, colorMessage, raw, { frames: [] });
 	const snapshots: string[][] = [];
 	for (const width of [1, 4, 12]) {
-		snapshots.push(status.render(width));
-		status.setMessage(`${raw}updated`);
-		snapshots.push(status.render(width));
+		snapshots.push(loader.render(width));
+		loader.setMessage(`${raw}updated`);
+		snapshots.push(loader.render(width));
 	}
-	status.dispose();
+	loader.stop();
 	return [snapshots, callbacks, requests];
 }
 

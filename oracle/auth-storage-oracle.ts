@@ -215,12 +215,21 @@ async function main(): Promise<void> {
 				},
 			};
 			const storage = api.AuthStorage.fromStorage(backend);
-			const result = await storage.getApiKey("phase1-rotation", {
-				throwOnRefreshFailure: true,
-			});
+			let result: unknown;
+			let error: { name: string; message: string } | null = null;
+			try {
+				result = await storage.getApiKey("phase1-rotation", {
+					throwOnRefreshFailure: true,
+				});
+			} catch (failure) {
+				error = failure instanceof Error
+					? { name: failure.name, message: failure.message }
+					: { name: "Unknown", message: String(failure) };
+			}
 			oauth.unregisterOAuthProvider("phase1-rotation");
 			return {
-				result,
+				result: result ?? null,
+				error,
 				calls,
 				errors: storage.drainErrors().map((error: Error) => error.message),
 				memory: storage.getAll(),

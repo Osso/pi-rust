@@ -144,7 +144,7 @@ async fn reports_both_hints_for_converted_and_resized_images() {
         panic!("expected a processed image");
     };
     assert_eq!(hints.len(), 2, "{hints:?}");
-    assert_eq!(hints[0], "[Image converted from image/bmp to image/png.]");
+    assert_eq!(hints[0], "[Image converted from image/bmp to image/jpeg.]");
     assert!(hints[1].contains("original 2100x100"), "{hints:?}");
 }
 

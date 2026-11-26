@@ -637,7 +637,7 @@ static LIBUV_ERRORS: &[(i32, &str, &str)] = &[
     (3002, "EAI_BADFLAGS", "bad ai_flags value"),
     (3001, "EAI_AGAIN", "temporary failure"),
     (3000, "EAI_ADDRFAMILY", "address family not supported"),
-    (134, "EFTYPE", "inappropriate file type or format"),
+    (4028, "EFTYPE", "inappropriate file type or format"),
     (125, "ECANCELED", "operation canceled"),
     (121, "EREMOTEIO", "remote I/O error"),
     (114, "EALREADY", "connection already in progress"),

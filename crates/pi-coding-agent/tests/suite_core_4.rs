@@ -62,8 +62,8 @@ pub mod raw_error_consumer_components;
 pub mod raw_leaf_components;
 #[path = "raw_resource_diagnostics.rs"]
 pub mod raw_resource_diagnostics;
-#[path = "raw_status_indicator.rs"]
-pub mod raw_status_indicator;
+#[path = "raw_status_loader.rs"]
+pub mod raw_status_loader;
 #[path = "raw_summary_components.rs"]
 pub mod raw_summary_components;
 #[path = "repin_control_agents.rs"]

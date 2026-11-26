@@ -11,7 +11,7 @@ Match `coding-agent/src/core/tools/grep.ts` at pin `258073c32`. [Module trace](.
 - Use ripgrep's `match` and `context` events for output. Decode `text` fields before base64 `bytes` fields. Read a file only when ripgrep omits a line or supplies no text. Cache those reads per execution.
 - Print each line once. A match inside the last allowed match's trailing context is context output. Show the match-limit notice only when the limit cut off later matches.
 - Preserve ripgrep line numbers for CRLF and bare-CR content. Normalize line text as the source does, truncate long lines, and keep the result within the shared byte cap.
-- If ripgrep exits with code 2, keep matches and report unsearchable paths. When the search stops at the match limit, include any path errors in the notice. Show only the final 160 UTF-16 units of a long first error line and count later lines.
+- If ripgrep exits with code 2 without a match-limit stop, keep matches and report unsearchable paths. When the search stops at the match limit, suppress stderr notices, including errors buffered before the stop. This is an approved re-pin rule. VERIFIED: the pinned TypeScript can retain already-buffered stderr after a limit stop, so this rule is stricter than the oracle for that timing window. Show only the final 160 UTF-16 units of a long first error line and count later lines.
 - Keep missing-tool, invalid-pattern process, abort, and renderer behavior at the source boundary. Render errors only; preserve the existing warning details and expansion hint.
 
 ## Implementation and tests

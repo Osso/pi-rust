@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -215,7 +215,9 @@ async function main(): Promise<void> {
 		});
 		await loader.reload();
 		writeSkill("second");
-		mkdirSync(join(request.root, "rules", "bad.md"), { recursive: true });
+		const rulesDir = join(request.root, "rules");
+		mkdirSync(rulesDir, { recursive: true });
+		symlinkSync("bad.md", join(rulesDir, "bad.md"));
 		let error: string | null = null;
 		try {
 			await loader.reload();

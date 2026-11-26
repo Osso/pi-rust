@@ -46,6 +46,12 @@ async function createAuthStorage(provider: string, token: string | null, input: 
 	return storage;
 }
 
+async function createModelRegistry(authStorage: unknown): Promise<unknown> {
+	const modelRegistryPath = resolve(dirname(process.argv[2] as string), "../../../src/core/model-registry.ts");
+	const { ModelRegistry } = (await import(pathToFileURL(modelRegistryPath).href)) as AnyRecord;
+	return ModelRegistry.inMemory(authStorage);
+}
+
 void runOracle(async (api, request) => {
 	const cases = (request.cases as AnyRecord[]) ?? [];
 	const results: AnyRecord[] = [];
@@ -109,13 +115,12 @@ void runOracle(async (api, request) => {
 				},
 			});
 			const token = input.token === null ? null : tokenWithClaims(input.token);
+			const authStorage = await createAuthStorage(input.model?.provider ?? "openai-codex", token, input);
 			const ctx = {
 				model: input.model ?? undefined,
 				// The Rust harness session is idle between turns.
 				isIdle: () => true,
-				modelRegistry: {
-					authStorage: await createAuthStorage(input.model?.provider ?? "openai-codex", token, input),
-				},
+				modelRegistry: await createModelRegistry(authStorage),
 				ui: {
 					notify(message: string, type?: string) {
 						notifications.push([message, type ?? null]);

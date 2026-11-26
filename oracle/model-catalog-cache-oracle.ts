@@ -8,7 +8,6 @@ import { materializeThrownValue, snapshotThrownValue, type ThrownValueSpec } fro
 type CatalogApi = {
 	loadOpenRouterCatalogAtStartup(options: { now: () => Date }): Promise<unknown>;
 	ensureModelCatalogFresh(options: { force?: boolean; now: () => Date; fetchImpl: typeof fetch }): Promise<unknown>;
-	fetchOpenRouterCatalog(signal?: AbortSignal): Promise<unknown>;
 	getOpenRouterCatalogModels(): unknown;
 };
 
@@ -51,7 +50,6 @@ async function main(): Promise<void> {
 				});
 			}
 			if (typeof request.delayMs === "number") await new Promise((resolve) => setTimeout(resolve, request.delayMs as number));
-			if (request.rejectSignalReason) throw init?.signal?.reason;
 			if (request.failureSpec) throw materializeThrownValue(request.failureSpec as ThrownValueSpec);
 			if (request.bodyFailureSpec) {
 				return new Response(new ReadableStream({ start(controller) {
@@ -70,25 +68,11 @@ async function main(): Promise<void> {
 		};
 		globalThis.fetch = scriptedFetch;
 		const now = () => new Date(Number(request.now));
-		const caller = request.operation === "fetch" && (request.abortDefault || request.abortSpec) ? new AbortController() : undefined;
-		if (caller) {
-			if (request.abortDefault) caller.abort();
-			else caller.abort(materializeThrownValue(request.abortSpec as ThrownValueSpec));
-		}
 		const invoke = () => request.operation === "startup"
 			? api.loadOpenRouterCatalogAtStartup({ now })
-			: request.operation === "fetch"
-				? api.fetchOpenRouterCatalog(caller?.signal)
-				: api.ensureModelCatalogFresh({ now, force: request.force as boolean | undefined, fetchImpl: scriptedFetch });
+			: api.ensureModelCatalogFresh({ now, force: request.force as boolean | undefined, fetchImpl: scriptedFetch });
 		try {
 			const result = await invoke();
-			const numericStates = request.inspectNumbers && Array.isArray(result)
-				? result.map((model: { cost: { input: number } }) => ({
-					type: typeof model.cost.input,
-					finite: Number.isFinite(model.cost.input),
-					negativeZero: Object.is(model.cost.input, -0),
-				}))
-				: undefined;
 			const models = (result as { models?: Array<{ id: string; autoCompactionThreshold?: number }> }).models;
 			const inspectedModel = models?.find((model) => model.id === request.inspectId);
 			const modelWire = typeof request.inspectId === "string" ? JSON.stringify(inspectedModel) : undefined;
@@ -99,7 +83,15 @@ async function main(): Promise<void> {
 					finite: Number.isFinite(inspectedModel.autoCompactionThreshold),
 				}
 				: undefined;
-			return { result, calls, memoized: api.getOpenRouterCatalogModels(), numericStates, modelWire, optionalNumberState, ...signalSnapshot(), ...retrySnapshot() };
+			return {
+				result,
+				calls,
+				memoized: api.getOpenRouterCatalogModels(),
+				modelWire,
+				optionalNumberState,
+				...signalSnapshot(),
+				...retrySnapshot(),
+			};
 		} catch (error) {
 			if (!request.inspectError) throw error;
 			return { error: snapshotThrownValue(error), calls, ...signalSnapshot(), ...retrySnapshot() };

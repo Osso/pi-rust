@@ -1,4 +1,28 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { pathToFileURL } from "node:url";
+
+const BAD_FILE_DESCRIPTOR_ERRNO = -9;
+const PROC_FD_DIRECTORY = "/proc/self/fd";
+
+function injectWriteStreamCloseFailure(targetPath: string): void {
+	const originalClose = fs.close;
+	fs.close = (descriptor, callback) => {
+		const descriptorPath = fs.readlinkSync(`${PROC_FD_DIRECTORY}/${descriptor}`);
+		if (!descriptorPath.includes(targetPath)) return originalClose(descriptor, callback);
+
+		originalClose(descriptor, (error) => {
+			if (error) return callback(error);
+			const closeError = Object.assign(new Error("EBADF: bad file descriptor, close"), {
+				code: "EBADF",
+				errno: BAD_FILE_DESCRIPTOR_ERRNO,
+				syscall: "close",
+			});
+			callback(closeError);
+		});
+	};
+	syncBuiltinESMExports();
+}
 
 function emit(event: string, error?: unknown): void {
 	const system =
@@ -21,6 +45,11 @@ process.once("uncaughtException", (error) => {
 	process.exitCode = 1;
 });
 
+const fault = process.env.PI_ACC_FAULT ?? "open";
+if (fault === "close") {
+	injectWriteStreamCloseFailure(process.env.PI_BASH_SPILL_PATH ?? "/pi-acc");
+}
+
 const source = (await import(pathToFileURL(process.argv[2]).href)) as {
 	OutputAccumulator: new (options: {
 		maxBytes: number;
@@ -30,7 +59,6 @@ const source = (await import(pathToFileURL(process.argv[2]).href)) as {
 		closeTempFile(): Promise<void>;
 	};
 };
-const fault = process.env.PI_ACC_FAULT ?? "open";
 const accumulator = new source.OutputAccumulator({
 	maxBytes: fault === "replay-write" ? 4 : 1,
 	tempFilePrefix: fault === "open" ? "blocked/pi-acc" : "pi-acc",

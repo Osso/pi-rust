@@ -153,19 +153,3 @@ pub fn end_session_health(health: &SessionHealthRecord, now_iso: &str) -> Sessio
         ..health.clone()
     }
 }
-
-pub fn advance_generation_for_pid(health: &SessionHealthRecord, pid: u32, now_iso: &str) -> SessionHealthRecord {
-    let same_process = health.pid == Some(pid) && health.agent_generation > 0;
-    SessionHealthRecord {
-        pid: Some(pid),
-        agent_generation: if same_process {
-            health.agent_generation
-        } else {
-            health.agent_generation + 1
-        },
-        last_active_at: Some(now_iso.to_owned()),
-        // A new generation invalidates sticky death via the checkedGeneration mismatch.
-        updated_at: now_iso.to_owned(),
-        ..health.clone()
-    }
-}

@@ -363,10 +363,6 @@ name = "differential_bash_core"
 path = "tests/differential_bash_core.rs"
 
 [[test]]
-name = "differential_bash_descriptor"
-path = "tests/differential_bash_descriptor.rs"
-
-[[test]]
 name = "differential_bash_environment"
 path = "tests/differential_bash_environment.rs"
 

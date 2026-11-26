@@ -44,15 +44,15 @@ async fn reload_publishes_resources_in_frozen_order_and_keeps_updates_before_rul
     use pi_coding_agent::core::settings_manager::SettingsManager;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
-    let source_root = tempfile::tempdir().unwrap();
-    let native_root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
     let mut oracle = oracle::TsOracle::spawn(
         "resource-loader-lifecycle-oracle.ts",
         "packages/coding-agent/src/core/resource-loader.ts",
     );
-    let expected = oracle.request(&json!({"id":2,"root":source_root.path()}));
-    let skill = native_root.path().join("skill");
-    std::fs::create_dir(&skill).unwrap();
+    let expected = oracle.request(&json!({"id":2,"root":root.path()}));
+    std::fs::remove_file(root.path().join("rules/bad.md")).unwrap();
+    let skill = root.path().join("skill");
+    std::fs::create_dir_all(&skill).unwrap();
     let write_skill = |name: &str| {
         std::fs::write(
             skill.join("SKILL.md"),
@@ -67,8 +67,8 @@ async fn reload_publishes_resources_in_frozen_order_and_keeps_updates_before_rul
     let seen_override = Arc::clone(&seen);
     let loader = Arc::new(
         DefaultResourceLoader::new(DefaultResourceLoaderOptions {
-            cwd: native_root.path().to_str().unwrap().into(),
-            agent_dir: native_root.path().to_str().unwrap().into(),
+            cwd: root.path().to_str().unwrap().into(),
+            agent_dir: root.path().to_str().unwrap().into(),
             settings_manager: Some(Arc::new(Mutex::new(SettingsManager::in_memory(
                 Default::default(),
                 Default::default(),
@@ -98,9 +98,9 @@ async fn reload_publishes_resources_in_frozen_order_and_keeps_updates_before_rul
     *loader_ref.lock().unwrap() = Some(Arc::clone(&loader));
     loader.reload().await.unwrap();
     write_skill("second");
-    std::fs::create_dir_all(native_root.path().join("rules/bad.md")).unwrap();
+    std::os::unix::fs::symlink("bad.md", root.path().join("rules/bad.md")).unwrap();
     let error = loader.reload().await.unwrap_err();
-    let extra = native_root.path().join("extra.md");
+    let extra = root.path().join("extra.md");
     std::fs::write(&extra, "extra prompt").unwrap();
     let extending = Arc::clone(&loader);
     let (completed, receive) = std::sync::mpsc::channel();

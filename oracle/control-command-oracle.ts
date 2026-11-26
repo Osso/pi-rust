@@ -9,18 +9,17 @@ type ControlApi = {
 };
 
 void runOracle((module, request) => {
+	process.exitCode = undefined;
+	if (request.nativeSignal === true) {
+		if (typeof request.pid !== "number") {
+			throw new Error("native signal oracle requires a numeric PID");
+		}
+		return process.kill(request.pid, "SIGHUP");
+	}
 	const api = module as unknown as ControlApi;
 	const stdout: string[] = [];
 	const stderr: string[] = [];
 	const signals: [number, string][] = [];
-	process.exitCode = undefined;
-	if (request.nativeSignal === true) {
-		process.env.PI_CODING_AGENT_STATE_DIR = String(request.stateDir);
-		return api.handleControlCommand(request.args as string[], {
-			stdout: (text) => stdout.push(text),
-			stderr: (text) => stderr.push(text),
-		});
-	}
 	const handled = api.handleControlCommand(request.args as string[], {
 		stdout: (text) => stdout.push(text),
 		stderr: (text) => stderr.push(text),

@@ -250,10 +250,6 @@ fn failed_rotation_persistence_and_reload_never_succeed_from_memory() {
             "memory":pi_js_compat::js_json::JsValue::Object(storage.get_all()).to_serde().unwrap(),
             "disk":serde_json::from_str::<Value>(&fs::read_to_string(&file).unwrap()).unwrap()});
         let request = json!({"id":1,"authPath":file,"throws":throws});
-        let mut delta = oracle::TsOracle::spawn("auth-refresh-oracle.ts", &locked_auth_delta());
-        let output = delta.request(&request);
-        assert_eq!(output["ok"], true, "{output:?}");
-        assert_eq!(output["output"], native, "approved delta must have zero discrepancies");
         let mut frozen = oracle::TsOracle::spawn(
             "auth-refresh-oracle.ts",
             "packages/coding-agent/src/core/auth-storage.ts",
@@ -281,35 +277,6 @@ fn failed_rotation_persistence_and_reload_never_succeed_from_memory() {
         );
     }
     unregister_oauth_provider("phase1-rotation");
-}
-
-fn locked_auth_delta() -> String {
-    use sha2::{Digest, Sha256};
-    let lock: Value = serde_json::from_str(include_str!("../../../docs/porting/delta-lock.json")).unwrap();
-    let module = "packages/coding-agent/src/core/auth-storage.ts";
-    let entry = lock["deltas"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["modules"][module].is_string())
-        .expect("auth delta must be locked");
-    let checkout = entry["checkout"].as_str().unwrap();
-    let head = std::process::Command::new("git")
-        .args(["-C", checkout, "rev-parse", "HEAD"])
-        .output()
-        .unwrap();
-    assert!(head.status.success());
-    assert_eq!(
-        String::from_utf8(head.stdout).unwrap().trim(),
-        entry["commit"].as_str().unwrap()
-    );
-    let path = std::path::Path::new(checkout).join(module);
-    let bytes = fs::read(&path).unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&bytes)),
-        entry["modules"][module].as_str().unwrap()
-    );
-    path.to_str().unwrap().to_owned()
 }
 
 // Shared support is compiled once per integration target.

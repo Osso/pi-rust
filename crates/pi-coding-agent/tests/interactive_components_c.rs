@@ -47,9 +47,6 @@ use pi_coding_agent::modes::interactive::components::footer::{FooterComponent, f
 use pi_coding_agent::modes::interactive::components::session_selector::{
     SessionList, SessionListLoader, SessionSelectorComponent,
 };
-use pi_coding_agent::modes::interactive::components::status_indicator::{
-    CompactionStatusIndicator, CompactionStatusReason, IdleStatus, RetryStatusIndicator, WorkingStatusIndicator,
-};
 use pi_coding_agent::modes::interactive::components::tree_selector::{FilterMode, TreeSelectorComponent};
 use pi_coding_agent::modes::interactive::components::user_message::UserMessageComponent;
 use pi_coding_agent::modes::interactive::theme::{ColorMode, ColorValue, REQUIRED_COLORS, Theme, set_theme_instance};
@@ -514,73 +511,6 @@ fn bordered_loader_cancels_on_cancel_key() {
     assert!(aborted.get());
     assert!(loader.signal().aborted());
     loader.dispose();
-}
-
-#[test]
-fn idle_status_keeps_two_blank_lines() {
-    let mut idle = IdleStatus;
-    assert_eq!(idle.render(20), vec![" ".repeat(20), " ".repeat(20)]);
-}
-
-#[test]
-fn working_status_keeps_configured_frames_static() {
-    use std::cell::Cell;
-
-    theme();
-    let renders = std::rc::Rc::new(Cell::new(0));
-    let counter = renders.clone();
-    let mut indicator = WorkingStatusIndicator::new(
-        std::rc::Rc::new(move || counter.set(counter.get() + 1)),
-        "Working...",
-        Some(
-            pi_coding_agent::modes::interactive::components::status_indicator::WorkingIndicatorOptions {
-                frames: Some(vec![JsString::from("a"), JsString::from("b")]),
-                interval_ms: Some(250),
-            },
-        ),
-    );
-    let calls_after_construction = renders.get();
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!(renders.get(), calls_after_construction);
-    assert!(plain(&indicator.render(40)).contains("Working..."));
-    indicator.dispose();
-}
-
-#[test]
-fn retry_status_formats_countdown_and_disposes() {
-    use std::cell::Cell;
-
-    theme();
-    let renders = std::rc::Rc::new(Cell::new(0));
-    let counter = renders.clone();
-    let mut indicator = RetryStatusIndicator::new(
-        std::rc::Rc::new(move || counter.set(counter.get() + 1)),
-        1.0,
-        3.0,
-        2500.0,
-    );
-    let rendered = plain(&indicator.render(80));
-    assert!(rendered.contains("Retrying (1/3) in 3s..."), "{rendered:?}");
-    let calls_before_dispose = renders.get();
-    indicator.dispose();
-    let deadline = indicator.next_countdown_deadline();
-    assert!(deadline.is_none());
-    assert_eq!(renders.get(), calls_before_dispose);
-}
-
-#[test]
-fn compaction_status_uses_reason_label() {
-    theme();
-    let mut manual = CompactionStatusIndicator::new(std::rc::Rc::new(|| {}), CompactionStatusReason::Manual);
-    assert!(plain(&manual.render(100)).contains("Compacting context..."));
-    let mut overflow = CompactionStatusIndicator::new(std::rc::Rc::new(|| {}), CompactionStatusReason::Overflow);
-    let rendered = plain(&overflow.render(100));
-    assert!(
-        rendered.contains("Context overflow detected, Auto-compacting..."),
-        "{rendered:?}"
-    );
-    manual.dispose();
-    overflow.dispose();
 }
 
 #[test]
