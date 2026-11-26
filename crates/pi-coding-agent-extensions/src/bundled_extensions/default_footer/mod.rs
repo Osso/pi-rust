@@ -349,6 +349,7 @@ fn selected_agent_slot_index(store: &MultiAgentStore, selected_agent: &AgentSnap
     store
         .list_agents()
         .iter()
+        .filter(|agent| is_active_lifecycle(agent.lifecycle))
         .position(|agent| agent.id == selected_agent.id)
         .map(|index| index as i64 + 1)
 }

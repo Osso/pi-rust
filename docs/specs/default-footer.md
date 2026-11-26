@@ -12,6 +12,10 @@ The `default-footer` extension renders the session path, branch, pull request, s
 - [x] If the line does not fit, remove the provider prefix before truncating the left-side stats.
 - [x] Sum assistant costs across the session. Keep totals current after appends and branch moves, including replies on other branches.
 
+### Multi-agent selection
+
+- [ ] Number an unpinned selected agent by active-agent order, so completed agents do not occupy a slot. Preserve explicit pinned slot indices.
+
 ### Pull request display
 
 - [x] Show a validated GitHub pull request between the branch and session name. Do not show it for no branch, detached HEAD, or an overridden session.

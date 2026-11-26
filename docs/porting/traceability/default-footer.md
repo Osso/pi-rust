@@ -10,7 +10,7 @@ Source: `packages/coding-agent/extensions/default-footer/src/index.ts`. Rust:
 | TypeScript symbol / branch | Rust item | Proof |
 |---|---|---|
 | `default` factory (`session_start` → `ui.setDefaultFooter`) | `default_footer_extension`, `register_small_extensions` | `default_footer_extension.rs::extension_registers_default_footer_factory_on_session_start` |
-| `DefaultFooterExtensionOptions.multiAgentStore` | `DefaultFooterExtensionOptions.multi_agent_store` | same registration test; selected-agent test |
+| `DefaultFooterExtensionOptions.multiAgentStore` | `DefaultFooterExtensionOptions.multi_agent_store` | `default_footer_factory_numbers_unpinned_agents_by_active_order`; selected-agent test |
 | `DefaultFooterAgentLifecycleCounts` | `DefaultFooterAgentLifecycleCounts` | behavioral count test |
 | `DefaultFooterComponentInput` | `DefaultFooterComponentInput` | behavioral and differential cases |
 | `DefaultFooterSelectedAgent` | `DefaultFooterSelectedAgent` | behavioral selected-agent test; differential `selected_agent` |
@@ -30,7 +30,7 @@ Source: `packages/coding-agent/extensions/default-footer/src/index.ts`. Rust:
 | `formatRightSide` (model id, effort suffix, provider prefix when >1 provider) | `format_right_side` | differential `provider_count`, `selected_agent`; behavioral effort test |
 | `formatStatsLine` (drop provider prefix before truncating left stats) | `format_stats_line` | differential `narrow`; `drops_provider_prefix_before_truncating_the_left_stats_line` |
 | `formatPwdLine` (override suppresses branch; pull request between branch and session name) | `format_pwd_line` | differential `full_stats`, `child_override`; pull-request footer tests |
-| `selectedAgentForFooter` / `selectedAgentSlotIndex` | `selected_agent_for_footer`, `selected_agent_slot_index` | behavioral selected-agent test; factory wires both |
+| `selectedAgentForFooter` / `selectedAgentSlotIndex` | `selected_agent_for_footer`, `selected_agent_slot_index` | `default_footer_factory_numbers_unpinned_agents_by_active_order`; regression pending |
 | `extensionStatusLines` | `extension_status_lines` | differential `full_stats`; behavioral status grouping test |
 | `dispose` unsubscribes branch listener and stops pull-request polling | `DefaultFooterComponent::dispose`, `PullRequestStatus::dispose` | subscription and polling disposal tests |
 | `getExecutableName` present/absent | `FooterDataProvider::get_executable_name` formatting branch | behavioral `shows_configured_executable_name` (child process with `PI_EXECUTABLE_NAME`) |
@@ -71,3 +71,9 @@ Gap: pathological inputs, OS/runtime faults, numeric extremes and platform-speci
 | `index.ts::sessionUsage` cache | `SessionUsageCache`, `usage_since_leaf` | Cost stays current after appends and branch moves; cached and fresh renders match when replies append without an intermediate frame; 100 renders remain below the pinned 100 ms bound on the large-session fixture. `cached_cost_matches_a_fresh_render_without_intermediate_frames`, `cached_cost_tracks_appends_and_branch_moves_in_a_large_session` |
 
 VERIFIED (pinned source diff): `index.ts` removes input/output token totals and adds reply speed, pull-request rendering, the provider-prefix retry, and incremental session-cost caching. Rust behavioral tests cover these changes; the GitHub CLI boundary uses a temporary fake executable. UNVERIFIED-host: frozen TypeScript tests for rendering and the CLI contract require Node 26.11.1; this host has Node 26.13.0. INFERRED (AGENTS.md lighter-proof rule): these rows change no persistence, IPC, or provider-wire format, so source audit plus targeted native behavior tests closes them. No live GitHub call is claimed.
+
+## Re-pin `81bc05660`: active selected-agent order
+
+**VERIFIED:** Frozen source commit `81bc05660` filters `listAgents()` to active lifecycle states before `findIndex` for an unpinned selected agent. A pinned `slot.index` remains unchanged. Its regression completes First, selects Second through active slot 1, and expects `selected #1 Second waiting for input`.
+
+**UNVERIFIED:** Rust now filters `MultiAgentStore::list_agents()` with `is_active_lifecycle` before finding the selected ID. `default_footer_factory_numbers_unpinned_agents_by_active_order` renders the registered footer after First completes and should show `selected #1 Second waiting for input`; the focused test and checks are pending.
