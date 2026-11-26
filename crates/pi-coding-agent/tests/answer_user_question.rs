@@ -309,9 +309,7 @@ fn normalized_mailbox_rows(rows: Vec<RawMailboxRow>) -> Vec<(String, String, Str
                 }
             }
             row.message_id = "<message-id>".to_owned();
-            let data = js_json::stringify_lossless(&payload)
-                .to_utf8()
-                .expect("mailbox wire data is scalar");
+            let data = js_json::stringify_lossless(&payload);
             (row.session_path, row.message_id, data)
         })
         .collect()
