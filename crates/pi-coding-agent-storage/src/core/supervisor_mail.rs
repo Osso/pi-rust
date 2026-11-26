@@ -13,6 +13,8 @@ const REPLY_PREFIX: &str = "supervisor_response:";
 const REQUEST_PREFIX: &str = "supervisor_request:";
 const CANCEL_PREFIX: &str = "supervisor_cancel:";
 const INSPECT_PREFIX: &str = "supervisor_inspect:";
+const INSPECT_NAMES_PREFIX: &str = "supervisor_inspect_names:";
+const INSPECT_NAMES_REPLY_PREFIX: &str = "supervisor_inspect_names_reply:";
 
 /// Returns the source `routeKey` encoding used in persisted Supervisor mail IDs.
 pub fn supervisor_route_key(route: &SupervisorReplyRoute) -> JsString {
@@ -22,7 +24,7 @@ pub fn supervisor_route_key(route: &SupervisorReplyRoute) -> JsString {
 
 /// Whether this relay mailbox ID carries a session-inspection request.
 pub fn is_session_inspection_request(message_id: &JsString) -> bool {
-    message_id.starts_with(INSPECT_PREFIX)
+    message_id.starts_with(INSPECT_PREFIX) || message_id.starts_with(INSPECT_NAMES_PREFIX)
 }
 
 /// Queues a response for the asking runtime, with the route encoded in the store reference.
@@ -32,13 +34,21 @@ pub fn queue_supervisor_reply(
     route: &SupervisorReplyRoute,
     reply: &JsObject,
 ) -> Result<i64, ControlDbError> {
-    let response_kind = reply
+    let response = reply
         .get("response")
         .and_then(JsValue::as_object)
-        .and_then(|response| response.get("kind"))
+        .ok_or_else(|| ControlDbError::new("Invalid Supervisor response mail: expected response.kind"))?;
+    let response_kind = response
+        .get("kind")
         .and_then(JsValue::as_string)
         .cloned()
         .ok_or_else(|| ControlDbError::new("Invalid Supervisor response mail: expected response.kind"))?;
+    let names_only = response_kind == "inspection" && response.get("sessionNames").is_some();
+    let (message_kind, message_id_prefix) = if names_only {
+        (RuntimeMailboxMessageKind::System, INSPECT_NAMES_REPLY_PREFIX)
+    } else {
+        (RuntimeMailboxMessageKind::Reply, REPLY_PREFIX)
+    };
     let mut body = JsObject::new();
     body.insert("type".into(), JsValue::String("supervisor_response".into()));
     body.insert("requestId".into(), JsValue::String(route.request_id.clone()));
@@ -47,8 +57,8 @@ pub fn queue_supervisor_reply(
     }
     enqueue_mail(
         control_db_path,
-        RuntimeMailboxMessageKind::Reply,
-        js_format!("{}{}:{}", REPLY_PREFIX, supervisor_route_key(route), response_kind),
+        message_kind,
+        js_format!("{}{}:{}", message_id_prefix, supervisor_route_key(route), response_kind),
         JsValue::Object(body),
         RuntimeMailboxAddress {
             session_id: supervisor_session_id.clone(),
@@ -164,7 +174,8 @@ pub fn queue_session_inspection_answer(
     peer: &JsString,
     recipient_session_id: &JsString,
     request_body: &JsString,
-    description: &JsString,
+    describe_session: impl FnOnce(&JsString) -> Result<JsString, ControlDbError>,
+    lookup_session_names: impl FnOnce(&[JsString]) -> Result<JsObject, ControlDbError>,
 ) -> Result<i64, ControlDbError> {
     let body = js_json::parse_lossless(request_body).map_err(|error| ControlDbError::new(error.to_string()))?;
     let route_value = body
@@ -174,13 +185,37 @@ pub fn queue_session_inspection_answer(
         js_json::from_value(route_value).map_err(|error| ControlDbError::new(error.to_string()))?;
     route.host = Some(peer.clone());
 
+    let names_only = body
+        .get("type")
+        .and_then(JsValue::as_string)
+        .is_some_and(|kind| kind == "supervisor_inspect_names");
     let mut response = JsObject::new();
     response.insert("kind".into(), JsValue::String("inspection".into()));
-    response.insert("text".into(), JsValue::String(description.clone()));
+    let supervisor_session_id = if names_only {
+        let session_ids = session_inspection_ids(body.get("sessionIds"));
+        let session_names = lookup_session_names(&session_ids)?;
+        response.insert("text".into(), JsValue::String(JsString::default()));
+        response.insert("sessionNames".into(), JsValue::Object(session_names));
+        JsString::from("pi-session-name-lookup")
+    } else {
+        response.insert("text".into(), JsValue::String(describe_session(recipient_session_id)?));
+        recipient_session_id.clone()
+    };
+
     let mut reply = JsObject::new();
     reply.insert("requestKind".into(), JsValue::String("supervisor_advisory".into()));
     reply.insert("response".into(), JsValue::Object(response));
-    queue_supervisor_reply(control_db_path, recipient_session_id, &route, &reply)
+    queue_supervisor_reply(control_db_path, &supervisor_session_id, &route, &reply)
+}
+
+fn session_inspection_ids(value: Option<&JsValue>) -> Vec<JsString> {
+    let Some(values) = value.and_then(JsValue::as_array) else {
+        return Vec::new();
+    };
+    if values.iter().any(|value| value.as_string().is_none()) {
+        return Vec::new();
+    }
+    values.iter().filter_map(JsValue::as_string).cloned().collect()
 }
 
 fn read_reply_route(value: Option<&JsValue>) -> Result<SupervisorReplyRoute, ControlDbError> {

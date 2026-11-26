@@ -197,16 +197,17 @@ pub fn answer_session_inspection_request(
     peer: &JsString,
     data: &JsObject,
     describe: impl FnOnce(&JsString) -> JsString,
+    lookup_session_names: impl FnOnce(&[JsString]) -> Result<JsObject, ControlDbError>,
 ) -> Result<i64, ControlDbError> {
     let recipient_session_id = required_string(data, "recipientSessionId")?;
     let request_body = required_string(data, "body")?;
-    let description = describe(&recipient_session_id);
     store::queue_session_inspection_answer(
         control_db_path,
         peer,
         &recipient_session_id,
         &request_body,
-        &description,
+        |session_id| Ok(describe(session_id)),
+        lookup_session_names,
     )
 }
 
