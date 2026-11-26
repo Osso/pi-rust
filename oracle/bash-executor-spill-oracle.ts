@@ -58,13 +58,14 @@ async function snapshotSpill(
 	expectFile: boolean | undefined,
 	discoverUnreturnedFile: boolean,
 	fileBytesAtCompletion: number,
+	caseIndex: number,
 ): Promise<unknown> {
 	let names = spillNames(tmpdir()).filter((name) => !before.has(name));
 	if (expectFile) {
 		const deadline = Date.now() + 3000;
 		while (names.length !== 1) {
 			if (Date.now() >= deadline)
-				throw new Error("expected spill file was not created");
+				throw new Error(`case ${caseIndex}: expected spill file was not created in ${tmpdir()}; found ${names.join(",")}`);
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			names = spillNames(tmpdir()).filter((name) => !before.has(name));
 		}
@@ -87,7 +88,7 @@ async function snapshotSpill(
 	}
 	return { result, chunks: chunks.map(describe), fullFile };
 }
-async function runCase(api: Api, input: Input): Promise<unknown> {
+async function runCase(api: Api, input: Input, caseIndex: number): Promise<unknown> {
 	const before = new Set(spillNames(tmpdir()));
 	const chunks: string[] = [];
 	let onData: (data: Buffer) => void = () => {
@@ -141,6 +142,7 @@ async function runCase(api: Api, input: Input): Promise<unknown> {
 			input.expectFile,
 			input.fault === undefined,
 			fileBytesAtCompletion,
+			caseIndex,
 		);
 	} finally {
 		delete process.env.PI_BASH_SPILL_FAIL;
@@ -150,7 +152,7 @@ async function runCase(api: Api, input: Input): Promise<unknown> {
 }
 void runOracle(async (module, request) => {
 	const output = [];
-	for (const value of requireCases(request)) {
+	for (const [index, value] of requireCases(request).entries()) {
 		const input = value as Input;
 		const previous = environmentKeys.map((key) => process.env[key]);
 		try {
@@ -160,7 +162,7 @@ void runOracle(async (module, request) => {
 			}
 			if (input.fault && input.fault !== "open")
 				process.env.PI_BASH_SPILL_FAIL = input.fault;
-			output.push(await runCase(module as Api, input));
+			output.push(await runCase(module as Api, input, index));
 		} finally {
 			for (const [index, key] of environmentKeys.entries()) {
 				if (previous[index] === undefined) delete process.env[key];
