@@ -16,7 +16,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ### Rule files
 
-- [x] Load only regular `.md` files, follow symlinks to regular files, skip directories and dangling symlinks, sort names by UTF-16 code units, trim contents, and omit empty files.
+- [x] Load only regular `.md` files, follow symlinks to regular files, skip directories, dangling symlinks, and self-referential symlinks, sort names by UTF-16 code units, trim contents, and omit empty files.
 
 ### Skills
 
@@ -62,7 +62,6 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## Known gaps (current cycle)
 
-- [ ] Verify that rule-directory symlink loops are skipped before stat, matching frozen `existsSync` behavior.
 - [ ] Run the parent integration gate; event-bus 12/12 and resource-loader 35/35 focused tests pass, and formatting passed. Current Clippy and source inventory remain unverified.
 
 ## Out of scope

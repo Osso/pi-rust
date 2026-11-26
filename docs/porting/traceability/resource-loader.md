@@ -23,7 +23,7 @@ Common-pin whole-module audit closed 2026-10-25. The `258073c32` re-pin delta is
 | --- | --- | --- |
 | Context candidates are statted and only regular files are read; ENOENT/ENOTDIR stay silent, other stat/read/realpath errors warn. | `load_context_files_from_dir`, `read_context_file` | `startup_skips_directory_context_candidates_without_warning` and `startup_warns_when_context_candidate_stat_is_denied` added. |
 | A project memory path that canonicalizes to global memory is skipped before reading. | `append_project_context_files` | `startup_does_not_read_global_memory_through_a_project_symlink` added; existing context fixtures assert output and ordering. |
-| Rule discovery filters `.md` entries to regular files and sorts by JavaScript UTF-16 code units instead of locale collation. | `read_rule_file_names` | `rule_files_use_code_unit_order_and_skip_non_files` added, including a file symlink, directory, and broken symlink. |
+| Rule discovery filters `.md` entries to regular files and sorts by JavaScript UTF-16 code units instead of locale collation. | `read_rule_file_names` | `rule_files_use_code_unit_order_and_skip_non_files` covers a file symlink, directory, dangling symlink, and self-referential symlink. |
 | Rules use `RULES_SCOPE_DIRECTORIES` for global and trusted-project scope directories. | `load_rule_scope_files` | Existing shared/Main/SubAgent/Supervisor fixtures. |
 | Resolved package metadata remains on loader state for later `extendResources` updates. | `ResourceLoaderState::resource_metadata_by_path` | Existing `extend_resources_loads_skills_and_prompts_with_metadata` behavior. |
 | Package paths named `pi-claude-bridge` are filtered only when an explicit `<first-party:claude-bridge>` inline factory is active. | `filter_bundled_bridge_package_paths` in both normal and project-trust loading | `bundled_claude_bridge_filters_package_and_direct_paths_in_both_load_phases` added. Rust's native bridge is registered as hidden `<native:pi-claude-bridge>`; without the first-party inline path, configured package paths continue to select that native port (`native_settings_packages_resolve_manifest_entries_to_native_identity`). |
@@ -37,14 +37,14 @@ Common-pin whole-module audit closed 2026-10-25. The `258073c32` re-pin delta is
 - VERIFIED (prior proof): `cargo test -p pi-coding-agent --test suite_core_4 resource_loader::` passed 32/32; log: `/tmp/pi-rust-repin2/session-rt5/resource-loader-suite-core-4.log`.
 - VERIFIED (prior proof): `cargo test -p pi-coding-agent-tools --lib native_identity_tests::native_settings_packages_resolve_manifest_entries_to_native_identity` passed 1/1; log: `/tmp/pi-rust-repin2/session-rt5/native-bridge-identity-targeted.log`.
 
-## e731bb033 re-pin delta (partial, 2026-11-26)
+## e731bb033 re-pin delta (2026-11-26)
 
 | Source change | Rust mapping | Proof / remaining work |
 |---|---|---|
 | `createReloadableEventBus` tracks listeners added through the loader by generation; `reload` removes the prior extension set after the new set loads. | `ReloadableEventBus`, `create_reloadable_event_bus`, and `DefaultResourceLoader::reload_with`. | VERIFIED: `suite_core_2 event_bus::` 12/12 and `suite_core_4 resource_loader::` 35/35. Logs: `/tmp/pi-rust-repin3/core-modes/event_bus-reload-9999d33b6.log`, `/tmp/pi-rust-repin3/core-modes/resource_loader-reload-9999d33b6.log`. The real loader history checks two reloads, one delivery to the current extension, and survival of the direct host listener. |
-| `loadRulesFilesFromDir` checks `existsSync` before `stat`; frozen source notes that this also skips looping symlinks. | `read_rule_file_names` currently calls `fs::metadata` and skips only missing/non-directory errors. | VERIFIED (source diff and Rust branch): the paths differ. INFERRED: a looping symlink that reports `ELOOP` reaches the Rust stat-error path. This slice has not added the loop-symlink behavior test or fix; the resource-loader row remains partial. |
+| `loadRulesFilesFromDir` checks `existsSync` before `stat`; this skips dangling and self-referential symlinks. | `read_rule_file_names` calls `Path::exists` before `fs::metadata`, then keeps the existing stat-error behavior for races and other errors. | VERIFIED: `rule_files_use_code_unit_order_and_skip_non_files` now includes dangling and self-referential symlinks; the loader returns only the valid rules. The complete `suite_core_4 resource_loader::` target passes 35/35; log: `/tmp/pi-rust-repin3/core-modes/resource-loader-loop-0e6f62f2b.log`. |
 
-Current Clippy, source inventory, and parent integration gate remain pending. `rust-code-analysis-cli` is unavailable; manual review of the changed Rust found simple generation ownership and no warning suppressions.
+Current Clippy, source inventory, and parent integration gate remain pending. `rust-code-analysis-cli` is unavailable; manual review of the changed Rust found a simple existence guard, simple generation ownership, and no warning suppressions.
 
 ## Branch audit
 
