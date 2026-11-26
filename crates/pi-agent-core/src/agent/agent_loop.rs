@@ -607,7 +607,7 @@ async fn stream_assistant_response(
     let streamed = consume_assistant_stream(
         &mut response,
         context,
-        &request_signal,
+        signal,
         &request_controller,
         &config.should_interrupt_after_block,
         emit,
@@ -615,7 +615,7 @@ async fn stream_assistant_response(
     )
     .await;
     if should_close {
-        close_assistant_iterator(&response, &request_signal).await?;
+        close_assistant_iterator(&response, signal).await?;
     }
     match streamed {
         Ok(streamed) => {
