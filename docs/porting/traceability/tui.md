@@ -62,7 +62,7 @@ Other observable deltas are covered: same-size resize events repaint only the li
 
 ## Re-pin e731bb033 (2026-11-26)
 
-`RootCompositor.children` exposes flow entries followed by bottom entries. `isComponentMounted` traverses both `Container` and `RootCompositor` descendants, so focus movement between mounted compositor children does not restore focus to an overlay. Rust uses the existing component downcast hook and returns the compositor's entry handles. `tui_focus::root_compositor_children_remain_mounted_during_focus_changes` mirrors the pinned root-compositor focus regression. Verification is pending.
+`RootCompositor.children` exposes flow entries followed by bottom entries. `isComponentMounted` traverses both `Container` and `RootCompositor` descendants, so focus movement between mounted compositor children does not restore focus to an overlay. Rust uses the existing component downcast hook and returns the compositor's entry handles. `tui_focus::root_compositor_children_remain_mounted_during_focus_changes` mirrors the pinned root-compositor focus regression. Proof: the filtered `suite_interactive` test passes; `pi-tui` check and Clippy (`--all-targets -- -D warnings`), fmt check, `git diff --check`, and source inventory pass.
 
 The pin adds an `exit` listener that calls `restoreOnExit`. Rust covers Pi-controlled stop and restore paths, but direct native `std::process::exit` bypasses Rust destructors and has no equivalent hook. This is the approved runtime gap; no unsafe hook or new dependency is added. Added TypeScript missing-index errors cover sparse or malformed array shapes that Rust's typed TUI API does not represent, within the approved typed-input gap.
 

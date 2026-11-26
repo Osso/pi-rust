@@ -26,10 +26,10 @@ Real terminal lifetimes preserve partial UTF8 across OS reads, reclaim the old s
 
 - [x] Strip complete ECMA-48 CSI controls from text and HTML while preserving SGR styling and ordinary text.
 - [x] Include an APC cursor marker at the first column of an extracted after-segment, even before visible after-text starts.
-- [ ] Treat flow and bottom `RootCompositor` entries as mounted children during focus restoration.
-- [ ] Align the old viewport with the next render by matching visible text rows; ignore blank rows, prefer the length shift on ties, and keep the old top when most visible rows changed.
+- [x] Treat flow and bottom `RootCompositor` entries as mounted children during focus restoration.
+- [x] Align the old viewport with the next render by matching visible text rows; ignore blank rows, prefer the length shift on ties, and keep the old top when most visible rows changed.
 
-Tests: `crates/pi-tui/tests/markdown.rs`, `differential_markdown.rs`, and `suite_core` filtered to `extract_segments_` (proof recorded above); root-compositor focus and scrollback proofs are in [TUI traceability](../porting/traceability/tui.md) and [scrollback traceability](../porting/traceability/scrollback.md).
+Tests: Markdown 93 native + 2 differential; utility 5 filtered `suite_core` tests; root-compositor mounted-focus 1 test; scrollback 4 unit + 1 TUI render integration test. Crate check/Clippy, format, and inventory proof is recorded in the linked [TUI traceability](../porting/traceability/tui.md), [scrollback traceability](../porting/traceability/scrollback.md), and leaf traces.
 
 ## Core identity and failure contracts
 
