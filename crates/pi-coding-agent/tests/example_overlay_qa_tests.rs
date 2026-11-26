@@ -1,5 +1,4 @@
 use crate::shared_executable_script as executable_script;
-use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 #[path = "../examples/extensions/overlay_qa_tests.rs"]
 mod overlay_qa_tests;
