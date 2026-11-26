@@ -30,8 +30,6 @@ use crate::types::{
 use crate::utils::event_stream::AssistantMessageEventSender;
 use crate::utils::headers::provider_headers_to_record;
 use crate::utils::provider_env::get_provider_env_value;
-use crate::utils::provider_retry::ProviderErrorHeaders;
-use crate::utils::retry_after::get_error_retry_after_ms;
 
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const JWT_LIFETIME_SECONDS: i64 = 3600;
@@ -591,10 +589,6 @@ fn check_chunk_error(text: &str) -> Result<(), GoogleRequestError> {
 
 async fn read_http_error(response: HttpResponse) -> GoogleRequestError {
     let status = response.status;
-    let mut error_headers = ProviderErrorHeaders::new();
-    for (name, value) in &response.headers {
-        error_headers.insert(name.clone(), value.clone());
-    }
     let is_json = response
         .headers
         .iter()
@@ -611,9 +605,7 @@ async fn read_http_error(response: HttpResponse) -> GoogleRequestError {
             "error": {"message": text, "code": status, "status": response.status_text}
         }))
     };
-    let message_for_retry = JsString::from(message.as_str());
-    let retry_after_ms = get_error_retry_after_ms(Some(&error_headers), Some(&message_for_retry));
-    GoogleRequestError::new(message, Some(f64::from(status))).with_retry_after_ms(retry_after_ms)
+    GoogleRequestError::new(message, Some(f64::from(status)))
 }
 
 async fn read_body_text(mut body: Box<dyn HttpBody>) -> String {

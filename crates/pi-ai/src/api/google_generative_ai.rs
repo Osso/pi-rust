@@ -207,24 +207,16 @@ async fn run(
 ) -> Result<(), pi_js_compat::js_json::JsString> {
     let client = resolve_client(model, options)?;
     let params = prepare_params(model, context, options).await?;
-    let mut google_stream = match open_generate_stream(&client, &params, &options.stream.request).await {
-        Ok(stream) => stream,
-        Err(error) => {
-            output.retry_after_ms = error.retry_after_ms();
-            return Err(error.message);
-        }
-    };
+    let mut google_stream = open_generate_stream(&client, &params, &options.stream.request)
+        .await
+        .map_err(|error| error.message)?;
 
     sender.push(AssistantMessageEvent::Start {
         partial: output.clone(),
     });
-    let finished = match pump_stream(&mut google_stream, output, sender, model).await {
-        Ok(finished) => finished,
-        Err(error) => {
-            output.retry_after_ms = error.retry_after_ms();
-            return Err(error.message);
-        }
-    };
+    let finished = pump_stream(&mut google_stream, output, sender, model)
+        .await
+        .map_err(|error| error.message)?;
 
     let reason = completed_reason(output, signal)?;
     if !finished {

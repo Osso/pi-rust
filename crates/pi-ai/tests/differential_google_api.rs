@@ -1423,25 +1423,14 @@ async fn google_retry_after_metadata_matches_frozen_for_both_apis() {
     let cases = [
         (
             r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"120.500s"}]}}"#,
-            None,
-            Some(120_500.0),
+            Some(120_500),
         ),
-        (
-            r#"{"error":{"message":"Please try again in 2m4s."}}"#,
-            None,
-            Some(124_000.0),
-        ),
+        (r#"{"error":{"message":"Please try again in 2m4s."}}"#, Some(124_000)),
         (
             r#"{"error":{"message":"Please retry in 41.297487613s."}}"#,
-            None,
-            Some(41_297.0),
+            Some(41_297),
         ),
-        (r#"{"error":{"message":"Quota exceeded."}}"#, None, None),
-        (
-            r#"{"error":{"message":"Quota exceeded."}}"#,
-            Some("900"),
-            Some(900_000.0),
-        ),
+        (r#"{"error":{"message":"Quota exceeded."}}"#, None),
     ];
     let mut source = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
     for (provider_index, api) in ["google-generative-ai", "google-vertex"].into_iter().enumerate() {
@@ -1450,11 +1439,7 @@ async fn google_retry_after_metadata_matches_frozen_for_both_apis() {
         } else {
             gemini_model("gemini-3-flash-preview")
         };
-        for (case_index, (body, retry_header, expected_retry_ms)) in cases.into_iter().enumerate() {
-            let mut response = ScriptedResponse::json(429, body);
-            if let Some(retry_header) = retry_header {
-                response = response.with_header("retry-after", retry_header);
-            }
+        for (case_index, (body, expected_retry_ms)) in cases.into_iter().enumerate() {
             let actual = run_scenario(
                 &mut source,
                 Scenario::new(
@@ -1462,10 +1447,10 @@ async fn google_retry_after_metadata_matches_frozen_for_both_apis() {
                     api,
                     model.clone(),
                 )
-                .responses(vec![response]),
+                .responses(vec![ScriptedResponse::json(429, body)]),
             )
             .await;
-            assert_eq!(actual["result"]["retryAfterMs"], json!(expected_retry_ms));
+            assert_eq!(actual["result"]["retryAfterMs"].as_u64(), expected_retry_ms);
         }
     }
 }

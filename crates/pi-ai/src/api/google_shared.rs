@@ -655,7 +655,6 @@ pub(crate) fn build_generate_content_params(
 pub struct GoogleRequestError {
     pub message: pi_js_compat::js_json::JsString,
     pub status: Option<f64>,
-    retry_after_ms: Option<f64>,
 }
 
 impl GoogleRequestError {
@@ -663,17 +662,7 @@ impl GoogleRequestError {
         Self {
             message: message.into(),
             status,
-            retry_after_ms: None,
         }
-    }
-
-    pub(crate) fn retry_after_ms(&self) -> Option<f64> {
-        self.retry_after_ms
-    }
-
-    pub(crate) fn with_retry_after_ms(mut self, retry_after_ms: Option<f64>) -> Self {
-        self.retry_after_ms = retry_after_ms;
-        self
     }
 }
 

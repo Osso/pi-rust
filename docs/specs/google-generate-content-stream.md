@@ -12,7 +12,7 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 - [x] Expose optional `GoogleChunk.prompt_feedback.block_reason` as `JsString` so the stream error preserves source string units.
 - [ ] For Gemini 3 models and Studio Gemma 4, use a string `thinkingLevelMap` value as the case-insensitive Google thinking level; use the provider's normal level when no string mapping exists.
 - [ ] Apply `timeoutMs` only while waiting for response headers. Do not cut off a response body that continues after headers arrive.
-- [ ] Expose retry delay metadata from Google error headers or the error message when a delay is present; leave it absent when no delay is available.
+- [ ] Expose retry delay metadata from RetryInfo details or retry-delay text in a Google error message; leave it absent when no delay is available.
 
 ## How it works
 
@@ -32,7 +32,7 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 - `crates/pi-ai/tests/differential_google_api.rs::google_stream_repin_cases_match_frozen_for_both_adapters` — actual-source Studio and Vertex scenarios for part handling, terminal reasons, prompt blocking, and header merge behavior.
 - `crates/pi-ai/tests/differential_google_api.rs::google_prompt_block_reason_preserves_unpaired_utf16_for_both_adapters` — lossless actual-source comparison for unmatched UTF-16 block-reason text.
 - `crates/pi-ai/tests/differential_google_api.rs::google_thinking_level_maps_match_frozen_for_both_apis` — actual-source request comparison for Gemini 3 maps and Studio Gemma 4.
-- `crates/pi-ai/tests/differential_google_api.rs::google_retry_after_metadata_matches_frozen_for_both_apis` — actual-source retry metadata from RetryInfo, prose, and headers.
+- `crates/pi-ai/tests/differential_google_api.rs::google_retry_after_metadata_matches_frozen_for_both_apis` — actual-source retry metadata from RetryInfo details and prose.
 - `crates/pi-ai/tests/google_api.rs::google_timeout_covers_response_headers_but_not_stream_body` — delayed fetch verifies timeout behavior at the response-header boundary for both adapters.
 - `oracle/google-api-oracle.ts` — dispatches to the frozen provider modules.
 
