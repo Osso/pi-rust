@@ -12,7 +12,7 @@ use pi_agent_core::agent::{Agent, AgentInitialState, AgentOptions};
 use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::providers::faux::{
     FauxAssistantMessageOptions, FauxModelDefinition, FauxResponseStep, RegisterFauxProviderOptions,
-    faux_assistant_message, faux_provider, faux_tool_call,
+    faux_assistant_message, faux_provider, faux_text, faux_tool_call,
 };
 use pi_ai::request::SimpleStreamOptions;
 use pi_ai::types::{Context, Message, Model, StopReason, TextOrImageContent, UserContent};
@@ -1282,6 +1282,10 @@ async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
     }));
     let tool_arguments = pi_js_compat::js_json::from_value::<pi_js_compat::js_json::JsObject>(&tool_arguments_value)
         .expect("relocation arguments");
+    let relocated_end_turn_arguments =
+        pi_js_compat::js_json::JsObject::from([("reason".into(), JsValue::from("Relocated turn complete"))]);
+    let follow_up_end_turn_arguments =
+        pi_js_compat::js_json::JsObject::from([("reason".into(), JsValue::from("Follow-up complete"))]);
     let request_started = Arc::new(tokio::sync::Notify::new());
     let release_request = Arc::new(tokio::sync::Notify::new());
     let observed_contexts = Arc::new(Mutex::new(Vec::<Vec<Message>>::new()));
@@ -1312,19 +1316,33 @@ async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
         })),
         FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
             second_contexts.lock().unwrap().push(context.messages);
-            Box::pin(async {
+            let arguments = relocated_end_turn_arguments.clone();
+            Box::pin(async move {
                 Ok(faux_assistant_message(
-                    "Relocated turn complete",
-                    FauxAssistantMessageOptions::default(),
+                    vec![
+                        faux_text("Done."),
+                        faux_tool_call("end_turn", arguments, Some("relocated-turn-end".into())),
+                    ],
+                    FauxAssistantMessageOptions {
+                        stop_reason: Some(StopReason::ToolUse),
+                        ..Default::default()
+                    },
                 ))
             })
         })),
         FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
             third_contexts.lock().unwrap().push(context.messages);
-            Box::pin(async {
+            let arguments = follow_up_end_turn_arguments.clone();
+            Box::pin(async move {
                 Ok(faux_assistant_message(
-                    "Follow-up complete",
-                    FauxAssistantMessageOptions::default(),
+                    vec![
+                        faux_text("Done."),
+                        faux_tool_call("end_turn", arguments, Some("follow-up-end".into())),
+                    ],
+                    FauxAssistantMessageOptions {
+                        stop_reason: Some(StopReason::ToolUse),
+                        ..Default::default()
+                    },
                 ))
             })
         })),
