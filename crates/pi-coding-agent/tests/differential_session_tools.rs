@@ -398,11 +398,6 @@ async fn end_turn_tool_differential() {
     use pi_coding_agent::core::extensions::types::ContextTool;
     use pi_coding_agent::core::tools::end_turn::EndTurnTool;
 
-    let context = tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "session"))
-        .build()
-        .await
-        .1;
-
     let mut oracle = Oracle::new();
     for params in [
         json!({ "reason": "Finished requested work" }),
@@ -418,18 +413,11 @@ async fn end_turn_tool_differential() {
             "core/tools/end-turn.ts",
             "createEndTurnToolDefinition",
             params.clone(),
-            json!({ "cwd": "/repo" }),
+            json!({ "cwd": "/repo", "withoutContext": true }),
         ));
         let rust = rust_tool_result(
             EndTurnTool::new()
-                .execute(
-                    "tool-call".to_owned(),
-                    json!(params),
-                    None,
-                    None,
-                    Some(context.clone()),
-                    None,
-                )
+                .execute("tool-call".to_owned(), json!(params), None, None, None, None)
                 .await,
         );
         assert_eq!(response["output"], rust);

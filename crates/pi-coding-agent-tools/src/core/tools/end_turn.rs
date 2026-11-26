@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::result::terminating_text_result;
+use crate::core::end_turn_public_text::{find_messages_after_latest_user_prompt, has_public_assistant_text};
 use crate::core::extensions::types::ExtensionContext;
 
 pub const NAME: &str = "end_turn";
@@ -20,6 +21,7 @@ pub const LABEL: &str = "end_turn";
 pub const DESCRIPTION: &str =
     "End the current model turn. Provide a concise reason explaining why the turn is finished.";
 pub const PROMPT_SNIPPET: &str = "End the current model turn with a required reason";
+pub const MISSING_VISIBLE_REPLY_ERROR: &str = "Cannot end the main turn without a visible reply to the latest user prompt. Thinking is never shown; write the reply as assistant text, then call end_turn again.";
 pub const PROMPT_GUIDELINES: [&str; 3] = [
     "Call end_turn only when the task is complete, progress requires user input, or the user explicitly asks you to stop. If work remains and progress is possible, continue working instead of calling end_turn. Assistant text alone does not finish the turn.",
     "Provide one concise, non-empty reason.",
@@ -32,12 +34,25 @@ struct EndTurnParams {
 }
 
 /// `createEndTurnToolDefinition()`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum EndTurnScope {
+    #[default]
+    Main,
+    Child,
+}
+
 #[derive(Debug, Default, Clone, Copy)]
-pub struct EndTurnTool;
+pub struct EndTurnTool {
+    scope: EndTurnScope,
+}
 
 impl EndTurnTool {
     pub fn new() -> Self {
-        Self
+        Self::with_scope(EndTurnScope::Main)
+    }
+
+    pub const fn with_scope(scope: EndTurnScope) -> Self {
+        Self { scope }
     }
 }
 
@@ -84,14 +99,28 @@ impl ContextTool<Option<ExtensionContext>> for EndTurnTool {
         params: JsValue,
         _signal: Option<AbortSignal>,
         _on_update: Option<AgentToolUpdateCallback>,
-        _context: Option<ExtensionContext>,
+        context: Option<ExtensionContext>,
         _execution: Option<AgentToolExecutionContext>,
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
+        let scope = self.scope;
         Box::pin(async move {
             let params: EndTurnParams =
                 pi_js_compat::js_json::from_value(&params).map_err(|error| ToolError::new(error.to_string()))?;
             if params.reason.trim().is_empty() {
                 return Err(ToolError::new("end_turn reason must be a non-empty string"));
+            }
+            if scope == EndTurnScope::Main
+                && let Some(context) = context
+            {
+                let branch = context
+                    .session_manager()
+                    .map_err(|error| ToolError::new(error.message))?
+                    .get_branch(None);
+                if let Some(messages) = find_messages_after_latest_user_prompt(&branch)
+                    && !has_public_assistant_text(messages.iter())
+                {
+                    return Err(ToolError::new(MISSING_VISIBLE_REPLY_ERROR));
+                }
             }
             Ok(terminating_text_result(
                 pi_js_compat::js_format!("Turn ended: {}", params.reason),
@@ -103,8 +132,14 @@ impl ContextTool<Option<ExtensionContext>> for EndTurnTool {
 
 /// `createEndTurnToolDefinition()`.
 pub fn create_end_turn_tool_definition() -> crate::core::extensions::types::ToolDefinition {
+    create_end_turn_tool_definition_for_scope(EndTurnScope::Main)
+}
+
+pub fn create_end_turn_tool_definition_for_scope(
+    scope: EndTurnScope,
+) -> crate::core::extensions::types::ToolDefinition {
     let mut definition =
-        crate::core::extensions::wrapper::context_tool_definition(std::sync::Arc::new(EndTurnTool::new()));
+        crate::core::extensions::wrapper::context_tool_definition(std::sync::Arc::new(EndTurnTool::with_scope(scope)));
     definition.prompt_snippet = Some(PROMPT_SNIPPET.into());
     definition.prompt_guidelines = Some(PROMPT_GUIDELINES.iter().map(|line| (*line).into()).collect());
     definition

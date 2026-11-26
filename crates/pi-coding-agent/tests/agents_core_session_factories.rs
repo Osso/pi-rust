@@ -880,6 +880,54 @@ async fn child_end_turn_requires_a_current_task_report_then_uses_the_core_tool()
 }
 
 #[tokio::test]
+async fn child_end_turn_accepts_successful_parent_delivery_without_assistant_text() {
+    let env = test_env().await;
+    let definition = create_child_end_turn_tool_definition();
+    append_user(&env.session_manager, "Current task");
+
+    let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux-1", "faux", 2.0);
+    let arguments = json!({"body":"Current child report"})
+        .as_object()
+        .expect("tool call arguments")
+        .clone();
+    assistant
+        .content
+        .push(pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+            "parent-report",
+            "contact_parent",
+            arguments,
+        )));
+    assistant.stop_reason = StopReason::ToolUse;
+    lock_session_manager(&env.session_manager)
+        .append_message(AgentMessage::Assistant(Box::new(assistant)))
+        .expect("append parent report call");
+    let result: AgentMessage = pi_js_compat::js_json::from_value(&json!({
+        "role":"toolResult",
+        "toolCallId":"parent-report",
+        "toolName":"contact_parent",
+        "content":[{"type":"text","text":"Contacted parent."}],
+        "details":{"message":{"id":"message-1","status":"pending"}},
+        "isError":false,
+        "timestamp":3
+    }))
+    .expect("parent delivery result");
+    lock_session_manager(&env.session_manager)
+        .append_message(result)
+        .expect("append parent delivery result");
+
+    let completed = (definition.execute)(
+        "end-after-parent-report".to_owned(),
+        json!({"reason":"Done"}),
+        None,
+        None,
+        Some(env.session.extension_runner().create_context()),
+    )
+    .await
+    .expect("a successful contact_parent report is sufficient for a child");
+    assert_eq!(completed.terminate, Some(true));
+}
+
+#[tokio::test]
 async fn browser_factory_reads_only_the_configured_root_like_frozen() {
     let mut ts = oracle::TsOracle::spawn(
         "agents-core-repin-oracle.ts",
