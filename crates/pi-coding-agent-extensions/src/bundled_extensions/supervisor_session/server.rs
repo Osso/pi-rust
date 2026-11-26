@@ -637,6 +637,7 @@ fn send_escalated_question_answer(
             .map_err(|error| JsString::from(error.to_string()))?;
         let reply = question_answer_reply(answers);
         send_supervisor_reply(control_db_path, supervisor_session_id, &route, &reply)
+            .map(|_| ())
             .map_err(|error| error.message().clone())
     })();
     if let Err(error) = result {
