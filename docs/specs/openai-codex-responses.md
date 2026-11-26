@@ -59,7 +59,9 @@ Direct `streamSimple` setup throws are native Result errors. Only the lazy adapt
 
 - `crates/pi-ai/src/api/openai_codex_diagnostics.rs` (metadata unit tests).
 - `crates/pi-ai/tests/openai_codex_responses.rs::session_headers_use_clamped_id_and_retention_none_omits_affinity`
-- `crates/pi-ai/tests/openai_codex_responses.rs::websocket_retries_missing_cached_continuation_with_full_context_once`
+- `crates/pi-ai/tests/openai_codex_responses.rs::maps_usage_and_reasoning_tokens`
+- `crates/pi-ai/tests/openai_codex_responses.rs::does_not_keep_retry_after_from_recovered_sse_failure`
+- `crates/pi-ai/tests/openai_codex-responses.rs::websocket_retries_missing_cached_continuation_with_full_context_once`
 - `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_sse_api_http_errors_are_not_retried_as_transport_failures`
 - `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_retries_transport_errors_even_when_the_message_looks_like_quota`
 - `crates/pi-ai/tests/differential_openai_codex_responses.rs::current_pin_clamps_long_codex_session_ids_in_sse_and_websocket_headers`

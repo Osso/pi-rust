@@ -1005,8 +1005,8 @@ async fn current_pin_clamps_long_codex_session_ids_in_sse_and_websocket_headers(
     assert_eq!(expected_sse["ok"], true, "{expected_sse}");
 
     let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&sse_payload(&text_events())])]);
-    let options = options(fetch.clone(), Transport::Sse, Some(&session_id), None);
-    let _ = collect(stream(model("https://chatgpt.com/backend-api"), context(), options)).await;
+    let sse_options = options(fetch.clone(), Transport::Sse, Some(&session_id), None);
+    let _ = collect(stream(model("https://chatgpt.com/backend-api"), context(), sse_options)).await;
     let request = request_value(&fetch.requests()[0]);
     let expected_headers = &expected_sse["output"]["requestHeaders"][0];
     assert_eq!(request["headers"]["session-id"], expected_headers["session-id"]);
@@ -1031,13 +1031,13 @@ async fn current_pin_clamps_long_codex_session_ids_in_sse_and_websocket_headers(
     assert_eq!(expected_ws["ok"], true, "{expected_ws}");
     let events = text_events();
     let server = start_ws_server(Arc::new(move |_, _| events.clone())).await;
-    let options = options(
+    let websocket_options = options(
         RecordingFetch::new(Vec::new()),
         Transport::WebsocketCached,
         Some(&session_id),
         None,
     );
-    let _ = collect(stream(model(&server.url), context(), options)).await;
+    let _ = collect(stream(model(&server.url), context(), websocket_options)).await;
     let connections = server.records.connections.lock().unwrap();
     let expected_headers = &expected_ws["output"]["websocketHeaders"][0];
     for name in ["session-id", "x-client-request-id"] {

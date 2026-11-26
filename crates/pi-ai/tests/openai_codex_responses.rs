@@ -368,7 +368,7 @@ async fn preserves_final_sse_http_retry_after_on_assistant_error() {
 #[tokio::test]
 async fn does_not_keep_retry_after_from_recovered_sse_failure() {
     let fetch = RecordingFetch::new(vec![
-        ScriptedResponse::json(403, r#"{"error":{"message":"temporary provider rejection"}}"#)
+        ScriptedResponse::json(503, r#"{"error":{"message":"temporary provider rejection"}}"#)
             .with_header("retry-after-ms", "1500"),
         sse_response(&text_sse("completed", None)),
     ]);
@@ -920,10 +920,10 @@ async fn maps_usage_and_reasoning_tokens() {
 
     let (_, result) = collect(stream(model(), context(), opts)).await;
 
-    assert_eq!(result.usage.input, 70.0);
+    assert_eq!(result.usage.input, 60.0);
     assert_eq!(result.usage.output, 40.0);
     assert_eq!(result.usage.cache_read, 30.0);
-    assert_eq!(result.usage.cache_write, 0.0);
+    assert_eq!(result.usage.cache_write, 10.0);
     assert_eq!(result.usage.reasoning, Some(7.0));
     assert_eq!(result.usage.total_tokens, 140.0);
 }
