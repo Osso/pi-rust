@@ -504,7 +504,7 @@ fn parser_preserves_lossless_nested_payload_wire() {
 }
 
 #[test]
-fn inbound_expiry_and_inspection_bypass_match_frozen_cursor_and_reply_state() {
+fn expired_inspection_advances_cursor_without_reply_and_fresh_inspection_is_answered() {
     let (_frozen_dir, frozen_path) = temp();
     let (_native_dir, native_path) = temp();
     let mut ts = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
@@ -595,6 +595,58 @@ fn inbound_expiry_and_inspection_bypass_match_frozen_cursor_and_reply_state() {
             .is_empty()
     );
 
+    assert!(matches!(
+        frozen_next(&mut ts, &frozen_inspect_path, "origin"),
+        JsValue::Null
+    ));
+    assert!(
+        next_relay_mailbox(&JsString::from(&native_inspect_path), &JsString::from("origin"))
+            .unwrap()
+            .is_none()
+    );
+
+    let fresh_id = "supervisor_inspect:supervisor-session:main:inspection-2";
+    let fresh_body = json!({
+        "type":"supervisor_inspect",
+        "replyTo":{"sessionId":"supervisor-session","agentId":null,"requestId":"inspection-2"}
+    })
+    .to_string();
+    let mut fresh_inspection = relay_mailbox(
+        fresh_id,
+        json!({
+            "id":fresh_id,
+            "kind":"message",
+            "status":"pending",
+            "fromAgentId":"main",
+            "toAgentId":"main",
+            "body":fresh_body,
+            "createdAt":pi_coding_agent::utils::iso_time::now_iso_string(),
+            "recipientHost":"fixture-local",
+            "recipientSessionId":"worker-session",
+            "recipientAgentId":null,
+            "senderSessionId":"supervisor-session",
+            "senderAgentId":null,
+            "relaySeq":2
+        }),
+    );
+    fresh_inspection.seq = 2;
+    frozen_import(
+        &mut ts,
+        &frozen_inspect_path,
+        "origin",
+        "fixture-local",
+        &fresh_inspection,
+    );
+    import_relay_mailbox(
+        &JsString::from(&native_inspect_path),
+        &JsString::from("origin"),
+        &fresh_inspection,
+        &JsString::from("fixture-local"),
+    )
+    .unwrap();
+    assert_eq!(frozen_counter(&mut ts, &frozen_inspect_path, "relay-in:origin"), 2);
+    assert_eq!(counter(&native_inspect_path, "relay-in:origin"), 2);
+
     let mut frozen_reply = frozen_next(&mut ts, &frozen_inspect_path, "origin");
     let native_reply = next_relay_mailbox(&JsString::from(&native_inspect_path), &JsString::from("origin"))
         .unwrap()
@@ -626,6 +678,261 @@ fn inbound_expiry_and_inspection_bypass_match_frozen_cursor_and_reply_state() {
             .unwrap()
             .starts_with("No session worker-session on host ")
     );
+}
+
+#[test]
+fn inspection_names_request_returns_names_only_system_reply() {
+    let (_frozen_dir, frozen_path) = temp();
+    let (_native_dir, native_path) = temp();
+    let mut ts = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
+    let metadata = json!({
+        "sessionPath":"/fixture/named-session.jsonl",
+        "id":"named-session",
+        "cwd":"/fixture",
+        "name":"Build coordinator",
+        "createdAt":"2026-10-01T00:00:00.000Z",
+        "modifiedAt":"2026-10-01T00:00:00.000Z",
+        "messageCount":0,
+        "firstMessage":""
+    });
+    call(&mut ts, "db", "writeSessionMetadata", json!([frozen_path, metadata]));
+    let message_id = "supervisor_inspect_names:supervisor-session:main:names-1";
+    let message = relay_mailbox(
+        message_id,
+        json!({
+            "id":message_id,
+            "kind":"system",
+            "status":"pending",
+            "fromAgentId":"main",
+            "toAgentId":"main",
+            "body":json!({
+                "type":"supervisor_inspect_names",
+                "replyTo":{"sessionId":"supervisor-session","agentId":null,"requestId":"names-1"},
+                "sessionIds":["named-session","missing-session"]
+            }).to_string(),
+            "createdAt":pi_coding_agent::utils::iso_time::now_iso_string(),
+            "recipientHost":"fixture-local",
+            "recipientSessionId":"name-lookup-names-1",
+            "recipientAgentId":null,
+            "senderSessionId":"supervisor-session",
+            "senderAgentId":null,
+            "relaySeq":1
+        }),
+    );
+    frozen_import(&mut ts, &frozen_path, "origin", "fixture-local", &message);
+    import_relay_mailbox(
+        &JsString::from(&native_path),
+        &JsString::from("origin"),
+        &message,
+        &JsString::from("fixture-local"),
+    )
+    .unwrap();
+    assert_eq!(frozen_counter(&mut ts, &frozen_path, "relay-in:origin"), 1);
+    assert_eq!(counter(&native_path, "relay-in:origin"), 1);
+    assert_eq!(
+        call(&mut ts, "db", "listRuntimeMailboxMessages", json!([frozen_path])),
+        "[]"
+    );
+    assert!(list_runtime_mailbox_messages(&native_path).unwrap().is_empty());
+
+    let mut frozen_reply = frozen_next(&mut ts, &frozen_path, "origin");
+    assert!(
+        frozen_reply
+            .get("messageId")
+            .and_then(JsValue::as_string)
+            .unwrap()
+            .starts_with("supervisor_inspect_names_reply:")
+    );
+    let native_reply = next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"))
+        .unwrap()
+        .unwrap();
+    let mut native_reply = js_json::parse_lossless(RelayFrame::Mailbox(native_reply).to_wire()).unwrap();
+    normalize_created_at(&mut frozen_reply);
+    normalize_created_at(&mut native_reply);
+    assert_eq!(
+        js_json::stringify_lossless(&frozen_reply),
+        js_json::stringify_lossless(&native_reply)
+    );
+    let response_body = frozen_reply
+        .get("data")
+        .and_then(|data| data.get("body"))
+        .and_then(JsValue::as_string)
+        .unwrap();
+    let response: Value = serde_json::from_str(&response_body.to_utf8_lossy()).unwrap();
+    assert_eq!(response["response"]["kind"], "inspection");
+    assert_eq!(response["response"]["text"], "");
+    assert_eq!(
+        response["response"]["sessionNames"],
+        json!({"named-session":"Build coordinator"})
+    );
+}
+
+#[test]
+fn remote_user_question_answer_updates_store_once_without_runtime_mail() {
+    let (_frozen_dir, frozen_path) = temp();
+    let (_native_dir, native_path) = temp();
+    let mut ts = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
+    let question_input = json!({
+        "targetHost":"origin",
+        "targetSessionId":"worker-session",
+        "question":"What changed?"
+    });
+    let frozen_id: i64 = serde_json::from_str(&call(
+        &mut ts,
+        "db",
+        "postUserQuestion",
+        json!([frozen_path, question_input.clone()]),
+    ))
+    .unwrap();
+    let native_id = post_user_question(
+        JsString::from(&native_path),
+        &PostUserQuestionInput {
+            target_host: Some("origin".into()),
+            target_session_id: "worker-session".into(),
+            question: "What changed?".into(),
+            parent_id: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(native_id, frozen_id);
+
+    let message_id = "user_question_answer:origin:question-1";
+    let make_answer = |answer: &str| {
+        relay_mailbox(
+            message_id,
+            json!({
+                "id":message_id,
+                "kind":"system",
+                "status":"pending",
+                "fromAgentId":"main",
+                "toAgentId":"main",
+                "body":json!({"id":native_id,"answer":answer}).to_string(),
+                "createdAt":pi_coding_agent::utils::iso_time::now_iso_string(),
+                "recipientHost":"fixture-local",
+                "recipientSessionId":"user-questions",
+                "recipientAgentId":null,
+                "senderSessionId":"supervisor-session",
+                "senderAgentId":null,
+                "relaySeq":1
+            }),
+        )
+    };
+    let message = make_answer("The store now records the answer.");
+    frozen_import(&mut ts, &frozen_path, "origin", "fixture-local", &message);
+    import_relay_mailbox(
+        &JsString::from(&native_path),
+        &JsString::from("origin"),
+        &message,
+        &JsString::from("fixture-local"),
+    )
+    .unwrap();
+    assert_eq!(frozen_counter(&mut ts, &frozen_path, "relay-in:origin"), 1);
+    assert_eq!(counter(&native_path, "relay-in:origin"), 1);
+    let frozen_question: Value = serde_json::from_str(&call(
+        &mut ts,
+        "db",
+        "readUserQuestion",
+        json!([frozen_path, native_id]),
+    ))
+    .unwrap();
+    assert_eq!(frozen_question["answer"], "The store now records the answer.");
+    let native_question = read_user_question(&JsString::from(&native_path), native_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(native_question.status, UserQuestionStatus::Answered);
+    assert_eq!(native_question.answer, Some("The store now records the answer.".into()));
+    assert_eq!(
+        call(&mut ts, "db", "listRuntimeMailboxMessages", json!([frozen_path])),
+        "[]"
+    );
+    assert!(list_runtime_mailbox_messages(&native_path).unwrap().is_empty());
+    assert!(matches!(frozen_next(&mut ts, &frozen_path, "origin"), JsValue::Null));
+    assert!(
+        next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"))
+            .unwrap()
+            .is_none()
+    );
+
+    let replay = make_answer("A stale replay must not replace the saved answer.");
+    frozen_import(&mut ts, &frozen_path, "origin", "fixture-local", &replay);
+    import_relay_mailbox(
+        &JsString::from(&native_path),
+        &JsString::from("origin"),
+        &replay,
+        &JsString::from("fixture-local"),
+    )
+    .unwrap();
+    let replayed = read_user_question(&JsString::from(&native_path), native_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(replayed.answer, Some("The store now records the answer.".into()));
+}
+
+#[test]
+fn same_message_ids_from_different_senders_keep_separate_notices() {
+    let (_frozen_dir, frozen_path) = temp();
+    let (_native_dir, native_path) = temp();
+    let mut ts = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
+    let senders = [
+        ("sender-one", "/laptop/one.jsonl", "Check the first report"),
+        ("sender-two", "/laptop/two.jsonl", "Check the second report"),
+    ];
+    for (index, (sender, session_path, body)) in senders.into_iter().enumerate() {
+        let mut message = relay_mailbox(
+            "message_1",
+            json!({
+                "id":"message_1",
+                "kind":"message",
+                "status":"pending",
+                "fromAgentId":"main",
+                "toAgentId":"main",
+                "body":body,
+                "createdAt":pi_coding_agent::utils::iso_time::now_iso_string(),
+                "recipientHost":"fixture-local",
+                "recipientSessionId":"stopped-session",
+                "recipientAgentId":null,
+                "senderSessionId":sender,
+                "senderAgentId":null,
+                "relaySeq":index + 1
+            }),
+        );
+        message.seq = index as i64 + 1;
+        message.session_path = session_path.into();
+        frozen_import(&mut ts, &frozen_path, "origin", "fixture-local", &message);
+        import_relay_mailbox(
+            &JsString::from(&native_path),
+            &JsString::from("origin"),
+            &message,
+            &JsString::from("fixture-local"),
+        )
+        .unwrap();
+    }
+
+    for (sender, session_path, _) in senders {
+        let frozen_wire = call(&mut ts, "store", "nextRelayMailbox", json!([frozen_path, "origin"]));
+        let frozen_mail: Value = serde_json::from_str(&frozen_wire).unwrap();
+        let native_mail = next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(frozen_mail["sessionPath"], format!("relay:origin:{session_path}"));
+        assert_eq!(native_mail.session_path, format!("relay:origin:{session_path}"));
+        assert_eq!(frozen_mail["data"]["recipientSessionId"], sender);
+        let mut native_wire = js_json::parse_lossless(RelayFrame::Mailbox(native_mail.clone()).to_wire()).unwrap();
+        let mut frozen_wire = js_json::parse_lossless(&frozen_wire).unwrap();
+        normalize_created_at(&mut frozen_wire);
+        normalize_created_at(&mut native_wire);
+        assert_eq!(
+            js_json::stringify_lossless(&frozen_wire),
+            js_json::stringify_lossless(&native_wire)
+        );
+        call(
+            &mut ts,
+            "store",
+            "ackRelayMailbox",
+            json!([frozen_path, "origin", frozen_mail]),
+        );
+        ack_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"), &native_mail).unwrap();
+    }
 }
 
 #[test]
