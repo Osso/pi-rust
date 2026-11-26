@@ -65,6 +65,7 @@ pub(super) fn stream(
             }
             Err(failure) => {
                 let SummaryFailure { error, retry_after_ms } = failure;
+                let error = *error;
                 let aborted = signal.aborted();
                 output.stop_reason = if aborted {
                     StopReason::Aborted
@@ -172,14 +173,14 @@ struct Attempt {
 }
 
 struct SummaryFailure {
-    error: CallbackError,
+    error: Box<CallbackError>,
     retry_after_ms: Option<f64>,
 }
 
 impl From<CallbackError> for SummaryFailure {
     fn from(error: CallbackError) -> Self {
         Self {
-            error,
+            error: Box::new(error),
             retry_after_ms: None,
         }
     }
@@ -426,7 +427,7 @@ async fn run_summary(
                 .map_err(|e| e.clone())?
                 .debug(pi_js_compat::js_format!("compact summary: error {}", error))?;
             return Err(SummaryFailure {
-                error: CallbackError::new(error),
+                error: Box::new(CallbackError::new(error)),
                 retry_after_ms: attempt.retry_after_ms,
             });
         }
