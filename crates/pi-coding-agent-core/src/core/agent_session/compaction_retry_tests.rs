@@ -174,12 +174,12 @@ fn seed_compactable_session(manager: &mut SessionManager) {
 }
 
 #[tokio::test]
-async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
+async fn background_rate_limit_allows_foreground_overflow_retry_request() {
     const BACKGROUND_START_TOKENS: f64 = 40.0;
     const FOREGROUND_THRESHOLD_TOKENS: f64 = 70_000.0;
     const FAILURE_WAIT_ATTEMPTS: usize = 100;
     const FAILURE_POLL_INTERVAL: Duration = Duration::from_millis(10);
-    const RETRY_ANSWER: &str = "answered after overflow recovery";
+    const TURN_PREFIX_SUMMARY_RESPONSE: &str = "answered after overflow recovery";
 
     let (session, faux, _directory) = create_session_with_compaction_settings(
         serde_json::json!({
@@ -223,23 +223,6 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     trigger.usage.total_tokens = BACKGROUND_START_TOKENS;
     let identity = append_message_to_session_and_agent(&session, AgentMessage::Assistant(Box::new(trigger.clone())));
 
-    let message_trace = Arc::new(Mutex::new(Vec::new()));
-    let captured_messages = Arc::clone(&message_trace);
-    session.subscribe(Arc::new(move |event| {
-        let AgentSessionEvent::Message(message_event) = event else {
-            return;
-        };
-        let (phase, message) = match &message_event.event {
-            pi_agent_core::agent::types::AgentEvent::MessageStart { message } => ("start", message),
-            pi_agent_core::agent::types::AgentEvent::MessageEnd { message } => ("end", message),
-            _ => return,
-        };
-        let message = serde_json::to_string(message).expect("serialize agent message");
-        captured_messages
-            .lock()
-            .expect("agent message trace")
-            .push(format!("{phase}: {message}"));
-    }));
     let compaction_ends = Arc::new(Mutex::new(Vec::new()));
     let captured_ends = Arc::clone(&compaction_ends);
     session.subscribe(Arc::new(move |event| {
@@ -252,6 +235,7 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
         }
     }));
     let request_trace = Arc::new(Mutex::new(Vec::new()));
+    // The frozen retryAnswer factory is consumed by turn-prefix summarization; the next request is the retry.
     faux.set_responses(vec![
         response_step_with_context_trace(
             "background rate limit",
@@ -278,23 +262,25 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
             Arc::clone(&request_trace),
         ),
         response_step_with_context_trace(
-            "foreground summary",
+            "foreground history summary",
             faux_assistant_message("foreground compaction summary", Default::default()),
             Arc::clone(&request_trace),
         ),
         response_step_with_context_trace(
-            "overflow retry",
-            faux_assistant_message(RETRY_ANSWER, Default::default()),
+            "turn-prefix summary",
+            faux_assistant_message(TURN_PREFIX_SUMMARY_RESPONSE, Default::default()),
             Arc::clone(&request_trace),
         ),
         response_step_with_context_trace(
-            "fifth request sentinel",
-            faux_assistant_message("fifth provider request", Default::default()),
-            Arc::clone(&request_trace),
-        ),
-        response_step_with_context_trace(
-            "sixth request sentinel",
-            faux_assistant_message("sixth provider request", Default::default()),
+            "foreground retry default error",
+            faux_assistant_message(
+                "",
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(pi_ai::types::StopReason::Error),
+                    error_message: Some("No more faux responses queued".into()),
+                    ..Default::default()
+                },
+            ),
             Arc::clone(&request_trace),
         ),
     ]);
@@ -313,7 +299,7 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     assert!(session.background_compaction_retry_active(pi_js_compat::date::js_now_millis()));
     assert!(!session.compaction_retry_cooldown_active());
     assert_eq!(faux.state().lock().expect("provider state").call_count, 1);
-    assert_eq!(faux.get_pending_response_count(), 5);
+    assert_eq!(faux.get_pending_response_count(), 4);
 
     session
         .prompt("next question", Default::default())
@@ -329,26 +315,32 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     );
     let provider_calls = faux.state().lock().expect("provider state").call_count;
     let pending_responses = faux.get_pending_response_count();
-    let messages = session.messages();
-    assert_eq!(
-        provider_calls,
-        4,
-        "pending_responses={pending_responses}, requests={:#?}, messages={:#?}",
-        *request_trace.lock().expect("provider request trace"),
-        *message_trace.lock().expect("agent message trace")
-    );
+    let requests = request_trace.lock().expect("provider request trace").clone();
+    assert_eq!(provider_calls, 5);
     assert_eq!(pending_responses, 0);
-    assert!(
-        messages.iter().any(|message| matches!(
-            message,
-            AgentMessage::Assistant(assistant)
-                if assistant.content.iter().any(|content| matches!(
-                    content,
-                    pi_ai::types::AssistantContent::Text(text) if text.text == RETRY_ANSWER
-                ))
-        )),
-        "provider_calls={provider_calls}, pending_responses={pending_responses}, messages={messages:?}"
+    assert_eq!(
+        requests.iter().map(|(_, label, _)| *label).collect::<Vec<_>>(),
+        [
+            "background rate limit",
+            "foreground overflow",
+            "foreground history summary",
+            "turn-prefix summary",
+            "foreground retry default error"
+        ]
     );
+    assert_eq!(
+        requests.iter().map(|(call, _, _)| *call).collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5]
+    );
+    assert!(requests[1].2.contains("next question"));
+    assert!(requests[2].2.contains("background trigger"));
+    assert!(requests[3].2.contains("This is the PREFIX of a turn"));
+    assert!(
+        requests[4]
+            .2
+            .contains("The conversation history before this point was compacted into the following summary")
+    );
+    assert!(requests[4].2.contains("foreground compaction summary"));
     assert_eq!(
         session
             .session_manager()
