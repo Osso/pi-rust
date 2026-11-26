@@ -30,6 +30,11 @@ use pi_coding_agent::core::settings_manager::{Settings, SettingsManager, Setting
 use serde_json::json;
 
 const DISABLED_MESSAGE: &str = "Built-in compaction is disabled; enable compaction or configure a compaction extension";
+const BACKGROUND_END_POLL_ATTEMPTS: usize = 100;
+const BACKGROUND_END_POLL_INTERVAL_MS: u64 = 10;
+const BACKGROUND_START_TOKENS: f64 = 40.0;
+const FOREGROUND_THRESHOLD_TOKENS: f64 = 70_000.0;
+const HIGH_CONTEXT_USAGE_TOKENS: f64 = 80_000.0;
 
 fn faux_model() -> FauxModelDefinition {
     FauxModelDefinition {
@@ -1525,6 +1530,127 @@ async fn background_compaction_uses_configured_start_tokens() {
         ["background_compaction_start", "background_compaction_end"]
     );
     assert_eq!(captured.compaction.len(), 1);
+}
+
+async fn wait_for_background_compaction_end(captured: &Arc<Mutex<Captured>>) {
+    for _ in 0..BACKGROUND_END_POLL_ATTEMPTS {
+        if captured.lock().unwrap().background.last() == Some(&"background_compaction_end") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(BACKGROUND_END_POLL_INTERVAL_MS)).await;
+    }
+}
+
+#[tokio::test]
+async fn background_start_abort_skips_compaction_hook_and_still_emits_end() {
+    let env = env_with(
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 0}),
+        None,
+        Some(Arc::new(|_| {
+            Some(CompactionEventResult {
+                cancel: Some(true),
+                compaction: None,
+            })
+        })),
+    )
+    .await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    env.captured.lock().unwrap().background_start_gate = Some(Arc::clone(&gate));
+    append_usage_anchor(&env.session, HIGH_CONTEXT_USAGE_TOKENS);
+    env.faux.set_responses(vec![background_tool_use_response().into()]);
+
+    env.session.prompt("first", Default::default()).await.expect("prompt");
+    assert_eq!(env.captured.lock().unwrap().background, ["background_compaction_start"]);
+    env.session.abort_compaction();
+    gate.notify_one();
+    wait_for_background_compaction_end(&env.captured).await;
+
+    let captured = env.captured.lock().unwrap();
+    assert_eq!(
+        captured.background,
+        ["background_compaction_start", "background_compaction_end"]
+    );
+    assert!(
+        captured.compaction.is_empty(),
+        "aborted start must skip the compaction hook"
+    );
+}
+
+#[tokio::test]
+async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
+    let env = env_with(
+        json!({
+            "enabled": true,
+            "keepRecentMessages": 1,
+            "reserveTokens": 0,
+            "backgroundStartTokens": BACKGROUND_START_TOKENS,
+            "thresholdTokens": FOREGROUND_THRESHOLD_TOKENS
+        }),
+        None,
+        None,
+    )
+    .await;
+    let mut trigger = background_tool_use_response();
+    trigger.usage.input = BACKGROUND_START_TOKENS;
+    trigger.usage.total_tokens = BACKGROUND_START_TOKENS;
+    env.faux.set_responses(vec![
+        trigger.into(),
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some("429 Too Many Requests: rate limit reached for requests".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some("Error: exceeded request buffer limit while retrying upstream".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("foreground compaction summary", Default::default()).into(),
+        faux_assistant_message("answered after overflow recovery", Default::default()).into(),
+    ]);
+
+    env.session
+        .prompt("first", Default::default())
+        .await
+        .expect("initial prompt");
+    wait_for_background_compaction_end(&env.captured).await;
+    assert_eq!(
+        env.captured.lock().unwrap().background,
+        ["background_compaction_start", "background_compaction_end"]
+    );
+
+    env.session
+        .prompt("next question", Default::default())
+        .await
+        .expect("foreground overflow recovery");
+
+    assert!(env.events.lock().unwrap().iter().any(|event| matches!(
+        event,
+        AgentSessionEvent::CompactionEnd(end)
+            if end.reason == "overflow" && end.will_retry && !end.aborted
+    )));
+    assert_eq!(
+        env.session.get_last_assistant_text(),
+        Some(JsString::from("answered after overflow recovery"))
+    );
+    assert_eq!(env.faux.get_pending_response_count(), 0);
+    assert_eq!(
+        env.session
+            .session_manager()
+            .get_entries()
+            .iter()
+            .filter(|entry| entry.entry_type() == "compaction")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]

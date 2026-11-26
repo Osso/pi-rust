@@ -13,7 +13,8 @@ Frozen `packages/coding-agent/src/core/agent-session-background-compaction.ts` s
 - [x] Generate with built-in compaction or a registered compaction handler. Emit background start before generation and background end after success, failure, abort, or extension cancellation.
 - [x] Reuse a ready cache only when its session, model, thinking level, system prompt, extension runner, settings, and branch snapshot still match. A snapshot may be an ancestor of the current branch.
 - [x] Abort and await pending generation before clearing its cache. Do not install a stale or cancelled result.
-- [x] After a retryable generation failure, clear the cache and block another background request for 60 seconds. Apply the shared compaction cooldown when it lasts longer. Keep non-retryable failures in the failed state.
+- [ ] After a retryable background generation failure, clear the cache and block another background request for 60 seconds. Do not update the shared foreground compaction cooldown. Keep non-retryable failures in the failed state.
+- [ ] If a `background_compaction_start` handler aborts compaction, skip the compaction hook and provider request but still emit `background_compaction_end`.
 
 ## How it works
 
@@ -35,6 +36,7 @@ Frozen `packages/coding-agent/src/core/agent-session-background-compaction.ts` s
 
 ## Known gaps (current cycle)
 
+- [ ] Port and verify the e731 background abort and foreground-cooldown isolation behavior.
 - [ ] Independent lane acceptance remains open; parent owns the integrated acceptance gate.
 
 ## Out of scope

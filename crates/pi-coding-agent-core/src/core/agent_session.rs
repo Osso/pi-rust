@@ -4151,7 +4151,10 @@ impl AgentSession {
         let model = self.inner.agent.model();
         let runner = cache.runner.clone();
         Self::emit_background_compaction_start(&runner, start_dispatched).await;
-        self.generate_background_compaction_inner(cache, model).await;
+        // The start handler can abort before the compaction hook or provider request begins.
+        if !cache.abort.signal().aborted() {
+            self.generate_background_compaction_inner(cache, model).await;
+        }
         let mut end =
             ExtensionEvent::BackgroundCompactionEnd(crate::core::extensions::types::BackgroundCompactionEndEvent {});
         runner.emit(&mut end).await;
@@ -4225,7 +4228,6 @@ impl AgentSession {
                 self.schedule_background_compaction_install(token);
             }
             Err(error) => {
-                self.record_compaction_failure(error.message());
                 eprintln!("Background compaction cache generation failed: {error}");
                 let retryable = pi_ai::utils::retry::classify_provider_error_text(error.message(), None).retryable;
                 if retryable {
