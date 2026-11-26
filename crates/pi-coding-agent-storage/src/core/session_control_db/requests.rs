@@ -144,16 +144,7 @@ pub enum SupervisorResponse {
     },
 }
 
-fn parse_question_answer_response<E: serde::de::Error>(
-    value: &JsValue,
-) -> Result<
-    (
-        IndexMap<JsString, SupervisorQuestionAnswer>,
-        Option<QuestionAnswerSource>,
-        Option<JsString>,
-    ),
-    E,
-> {
+fn parse_question_answer_response<E: serde::de::Error>(value: &JsValue) -> Result<SupervisorResponse, E> {
     let answers = js_json::from_value(
         value
             .get("answers")
@@ -186,7 +177,11 @@ fn parse_question_answer_response<E: serde::de::Error>(
             ));
         }
     };
-    Ok((answers, answered_by, revised_at))
+    Ok(SupervisorResponse::Answer {
+        answers,
+        answered_by,
+        revised_at,
+    })
 }
 
 impl<'de> Deserialize<'de> for SupervisorResponse {
@@ -227,14 +222,7 @@ impl<'de> Deserialize<'de> for SupervisorResponse {
             "advisory" => Self::Advisory {
                 answer: text("answer")?,
             },
-            "answer" => {
-                let (answers, answered_by, revised_at) = parse_question_answer_response(&value)?;
-                Self::Answer {
-                    answers,
-                    answered_by,
-                    revised_at,
-                }
-            }
+            "answer" => parse_question_answer_response(&value)?,
             "escalate" => Self::Escalate {
                 reason: text("reason")?,
             },
