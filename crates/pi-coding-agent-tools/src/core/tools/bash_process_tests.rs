@@ -96,11 +96,10 @@ async fn failed_detach_activation_returns_before_reading_completion() {
     child.wait().unwrap();
 
     writer_result.expect("completion fixture writer completes");
-    let error_message = result
-        .expect_err("failed detached activation must be reported before the next completion poll")
-        .message
-        .to_utf8()
-        .unwrap();
+    let error_message = match result {
+        Err(error) => error.message.to_utf8().unwrap(),
+        Ok(_) => panic!("failed detached activation must be reported before the next completion poll"),
+    };
     assert!(error_message.contains("Not a directory"), "{error_message}");
     assert_eq!(
         std::fs::read(&completion_path).unwrap(),
