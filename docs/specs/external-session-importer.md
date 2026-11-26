@@ -4,8 +4,8 @@ Import Codex and Claude transcripts through `codex/<id>` and `claude/<id>` alias
 
 ## What it must do
 
-- [ ] Skip Claude JSONL records whose `isSidechain` value is exactly `true`; keep main-conversation records.
-- [ ] When Codex `session_meta` has no ID, prefer a trailing lowercase UUID in the rollout filename over the generic filename-stem fallback.
+- [x] Skip Claude JSONL records whose `isSidechain` value is exactly `true`; keep main-conversation records.
+- [x] When Codex `session_meta` has no usable ID, prefer a trailing lowercase UUID in the rollout filename over the generic filename-stem fallback.
 - [x] Reuse an existing plain or archived `.jsonl.zst` destination without replacing Pi-only transcript entries.
 
 ## How it works
@@ -27,7 +27,7 @@ Import Codex and Claude transcripts through `codex/<id>` and `claude/<id>` alias
 
 ## Known gaps (current cycle)
 
-- [ ] Verify the two `e731bb033` re-pin behaviors in the focused importer test target.
+None for the `e731bb033` importer delta.
 
 ## Out of scope
 
