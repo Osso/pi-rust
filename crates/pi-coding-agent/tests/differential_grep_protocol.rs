@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-static FAKE_RG_ENV_LOCK: Mutex<()> = Mutex::new(());
+static FAKE_RG_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct FakeRgEnvironment {
     path: Option<String>,
@@ -239,7 +239,7 @@ fn observe_native_execution(result: Result<Result<AgentToolResult, ToolError>, t
 }
 #[tokio::test]
 async fn grep_raw_protocol_counting_decoding_and_cached_read_failures_match_frozen() {
-    let _environment_lock = FAKE_RG_ENV_LOCK.lock().unwrap();
+    let _environment_lock = FAKE_RG_ENV_LOCK.lock().await;
     let root = tempfile::tempdir().unwrap();
     let path = fake_rg(root.path());
     let cases = cases();
@@ -281,7 +281,7 @@ async fn grep_raw_protocol_counting_decoding_and_cached_read_failures_match_froz
 
 #[tokio::test]
 async fn limit_stop_suppresses_buffered_stderr_but_plain_exit_two_keeps_it() {
-    let _environment_lock = FAKE_RG_ENV_LOCK.lock().unwrap();
+    let _environment_lock = FAKE_RG_ENV_LOCK.lock().await;
     let root = tempfile::tempdir().unwrap();
     let path = fake_rg(root.path());
     let _environment = FakeRgEnvironment::install(&path);
