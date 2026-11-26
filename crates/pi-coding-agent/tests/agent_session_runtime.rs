@@ -1259,13 +1259,14 @@ async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
     std::fs::create_dir(&target_cwd).expect("target directory");
     let initial_prompt = "Move to the next project";
     let follow_up = "Review the follow-up marker 7421";
-    let tool_arguments = pi_js_compat::js_json::from_value(&json!({
+    let tool_arguments_value = JsValue::from(json!({
         "path": target_cwd.display().to_string(),
-    }))
-    .expect("relocation arguments")
-    .as_object()
-    .expect("object arguments")
-    .clone();
+    }));
+    let tool_arguments = pi_js_compat::js_json::from_value(&tool_arguments_value)
+        .expect("relocation arguments")
+        .as_object()
+        .expect("object arguments")
+        .clone();
     let request_started = Arc::new(tokio::sync::Notify::new());
     let release_request = Arc::new(tokio::sync::Notify::new());
     let observed_contexts = Arc::new(Mutex::new(Vec::<Vec<Message>>::new()));
