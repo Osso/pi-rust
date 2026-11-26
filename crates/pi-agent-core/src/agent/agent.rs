@@ -280,6 +280,8 @@ struct AgentStorage {
     message_tokens: Vec<AgentMessageIdentity>,
     block_open: bool,
     interrupt_after_block: bool,
+    response_ended: bool,
+    pending_model_request_end: bool,
     turn_open: bool,
 }
 impl AgentStorage {
@@ -295,6 +297,8 @@ impl AgentStorage {
             message_tokens,
             block_open: false,
             interrupt_after_block: false,
+            response_ended: false,
+            pending_model_request_end: false,
             turn_open: false,
         }
     }
@@ -808,7 +812,7 @@ impl Agent {
         self.queue_lock(&self.inner.steering_queue).enqueue(message);
         let should_abort_request = {
             let mut storage = self.state_lock();
-            if !storage.is_model_request_active {
+            if !storage.is_model_request_active || storage.response_ended {
                 return;
             }
             if storage.block_open && !has_tool_call(storage.streaming_message.as_ref()) {
@@ -1228,11 +1232,43 @@ impl Agent {
     }
 
     async fn process_events(&self, event: AgentEvent) -> Result<(), AgentError> {
+        let request_end_is_aborted =
+            matches!(&event, AgentEvent::ModelRequestEnd) && self.signal().is_some_and(|signal| signal.aborted());
+        if request_end_is_aborted {
+            let mut state = self.state_lock();
+            if !state.response_ended {
+                state.pending_model_request_end = true;
+                return Ok(());
+            }
+        }
+
+        let flush_pending_request_end = matches!(
+            &event,
+            AgentEvent::MessageEnd { message }
+                if message.as_assistant().is_some_and(|assistant| assistant.stop_reason == StopReason::Aborted)
+        );
+        self.dispatch_event(event).await?;
+        if flush_pending_request_end {
+            let pending_request_end = {
+                let mut state = self.state_lock();
+                std::mem::take(&mut state.pending_model_request_end)
+            };
+            if pending_request_end {
+                self.dispatch_event(AgentEvent::ModelRequestEnd).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn dispatch_event(&self, event: AgentEvent) -> Result<(), AgentError> {
         let message_identity = {
             let mut state = self.state_lock();
             let mut message_identity = None;
             match &event {
-                AgentEvent::ModelRequestStart => state.is_model_request_active = true,
+                AgentEvent::ModelRequestStart => {
+                    state.is_model_request_active = true;
+                    state.response_ended = false;
+                }
                 AgentEvent::ModelRequestEnd => {
                     state.is_model_request_active = false;
                     state.block_open = false;
@@ -1249,6 +1285,9 @@ impl Agent {
                 AgentEvent::MessageEnd { message } => {
                     state.streaming_message = None;
                     message_identity = Some(state.append_message(message.clone()));
+                    if message.as_assistant().is_some() {
+                        state.response_ended = true;
+                    }
                 }
                 AgentEvent::ToolExecutionStart { tool_call_id, .. } => {
                     state.pending_tool_calls.insert(tool_call_id.clone());

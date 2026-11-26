@@ -69,9 +69,24 @@ async fn preserves_streamed_partial_on_abort_without_duplicate_start() {
     let failure = messages.last().unwrap().as_assistant().unwrap();
     assert_eq!(failure.content, partial.content);
     assert_eq!(failure.stop_reason, StopReason::Aborted);
-    let starts = events
-        .lock()
-        .unwrap()
+    let recorded_events = events.lock().unwrap();
+    let aborted_message_end = recorded_events
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                AgentEvent::MessageEnd {
+                    message: AgentMessage::Assistant(message),
+                } if message.stop_reason == StopReason::Aborted
+            )
+        })
+        .expect("aborted assistant message end");
+    let model_request_end = recorded_events
+        .iter()
+        .position(|event| matches!(event, AgentEvent::ModelRequestEnd))
+        .expect("model request end");
+    assert!(aborted_message_end < model_request_end);
+    let starts = recorded_events
         .iter()
         .filter(|event| {
             matches!(
@@ -83,6 +98,62 @@ async fn preserves_streamed_partial_on_abort_without_duplicate_start() {
         })
         .count();
     assert_eq!(starts, 1);
+}
+
+#[tokio::test]
+async fn steering_after_response_end_does_not_abort_the_completed_request() {
+    let requests = Arc::new(Mutex::new(Vec::<(pi_ai::types::Context, Option<AbortSignal>)>::new()));
+    let requests_hook = Arc::clone(&requests);
+    let request_count = Arc::new(AtomicUsize::new(0));
+    let request_count_hook = Arc::clone(&request_count);
+    let agent = Agent::new(AgentOptions {
+        stream_fn: Some(Arc::new(move |_model, context, options: SimpleStreamOptions| {
+            let request = request_count_hook.fetch_add(1, Ordering::SeqCst) + 1;
+            requests_hook
+                .lock()
+                .unwrap()
+                .push((context, options.stream.request.signal.clone()));
+            Box::pin(async move {
+                let (sender, stream) = create_assistant_message_event_stream();
+                sender.push(AssistantMessageEvent::Done {
+                    reason: pi_ai::types::DoneReason::Stop,
+                    message: text_assistant(if request == 1 { "first answer" } else { "done" }),
+                });
+                Ok(stream)
+            })
+        })),
+        ..Default::default()
+    })
+    .unwrap();
+    let steer_agent = agent.clone();
+    let request_count_listener = Arc::clone(&request_count);
+    agent.subscribe(Arc::new(move |event, _| {
+        if matches!(
+            event,
+            AgentEvent::MessageEnd {
+                message: AgentMessage::Assistant(assistant),
+            } if assistant.stop_reason == StopReason::Stop
+                && request_count_listener.load(Ordering::SeqCst) == 1
+        ) {
+            steer_agent.steer(user_message("change course"));
+        }
+        Box::pin(async { Ok(()) })
+    }));
+
+    agent.prompt("hello").await.unwrap();
+
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[0].1.as_ref().unwrap().aborted());
+    let second_messages = serde_json::to_value(&requests[1].0.messages).unwrap();
+    assert_eq!(second_messages[2]["content"][0]["text"], "change course");
+    let assistant_reasons: Vec<_> = agent
+        .messages()
+        .iter()
+        .filter_map(AgentMessage::as_assistant)
+        .map(|message| message.stop_reason)
+        .collect();
+    assert_eq!(assistant_reasons, vec![StopReason::Stop, StopReason::Stop]);
 }
 
 #[tokio::test]
