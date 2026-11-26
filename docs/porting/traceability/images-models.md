@@ -8,14 +8,14 @@ Q15 deleted the provider-ID/status helper and get_auth_for_model alias. Auth/ref
 
 Source: `packages/ai/src/images-models.ts`.
 Rust: `crates/pi-ai/src/images_models.rs`.
-Tests: `crates/pi-ai/tests/images_models.rs` (8 behavioral, ports the TS suite), `crates/pi-ai/tests/differential_images_models.rs` (registry reads, unknown provider, auth/env/header merge, baseUrl, explicit-option precedence vs pinned TS).
+Tests: `crates/pi-ai/tests/images_models.rs` (10 behavioral after the re-pin tests), `crates/pi-ai/tests/differential_images_models.rs` (registry reads, unknown provider, auth/env/header merge, baseUrl, explicit-option precedence vs pinned TS).
 
 ## Representation
 - `ImagesProvider` → trait with `id/name/auth/get_models/supports_refresh_models/refresh_models/generate_images`. `refreshModels` method presence is `supports_refresh_models`.
 - `ImagesModels` / `MutableImagesModels` → traits; `createImagesModels` → `create_images_models(CreateModelsOptions) -> ImagesModelsCollection`.
 - Providers are stored in a `Vec<(id, Arc<dyn ImagesProvider>)>`; replacing an existing id keeps its original position, matching `Map.set`.
 - `getModel` returns `Option<ImagesModel>` (owned clone) because TypeScript may return `undefined`.
-- `generateImages` returns `BoxFuture<'static, Result<AssistantImages, CallbackError>>`; auth/authenticated-provider failures become `stopReason: "error"` results; no-auth async rejection propagates through Result, matching the frozen bug.
+- `generateImages` returns `BoxFuture<'static, Result<AssistantImages, CallbackError>>`; auth and authenticated-provider failures become `stopReason: "error"` results. The e731bb033 source now also catches a rejected no-auth provider call; Rust proof is listed below.
 - `ImagesOptions.request` is the image-specific `ImagesRequestOptions`, because TypeScript parameterizes `ProviderRequestOptions` over `ImagesModel` and the chat `ProviderRequestOptions` carries chat-model callbacks.
 - Dynamic refresh uses a shared `RefreshState` (`Notify` + outcome) so concurrent calls await one in-flight fetch; all-provider refresh uses a `JoinSet` and ignores failures.
 - `refresh(Some(id))` returns ModelsError with code ModelSource, exact `Model refresh failed for {id}` message and separate original cause.
@@ -31,7 +31,8 @@ Tests: `crates/pi-ai/tests/images_models.rs` (8 behavioral, ports the TS suite),
 | `getAuth(model)` | `get_auth(&ImagesModel)` | `resolves_auth_and_merges_it_into_requests_with_explicit_options_winning`, differential |
 | auth failure → error result | `generate_images` error branch | `returns_error_results_for_unknown_providers_and_still_dispatches_unconfigured_auth` |
 | unknown provider → `ModelsError("provider")` | `ModelsErrorCode::Provider` | same, differential `unknown` |
-| unconfigured auth still dispatches | `resolution` `None` branch | same |
+| unconfigured auth still dispatches | `resolution` `None` branch | `returns_error_results_for_unknown_providers_and_still_dispatches_unconfigured_auth` |
+| unconfigured provider rejection → image error result | awaited no-auth generation branch | `returns_an_error_result_when_an_unconfigured_provider_rejects` (pending re-pin proof) |
 | auth `baseUrl` replaces the request model base URL | `request_model.base_url` | `applies_auth_base_url_and_headers_to_the_request_model`, differential |
 | explicit api key wins; auth key otherwise | `.or(auth.api_key)` | `resolves_auth...`, differential |
 | header merge per key, explicit wins, `null` retained | `merge_headers` | `applies_auth_base_url_and_headers...`, differential |
@@ -39,23 +40,29 @@ Tests: `crates/pi-ai/tests/images_models.rs` (8 behavioral, ports the TS suite),
 | other options preserved (`metadata`, extra, callbacks, fetch, signal, timeouts) | `options.clone()` + overrides | `options_metadata_and_extra_are_forwarded`, differential |
 | `createImagesProvider` name default / auth / models / api | `create_images_provider` | `create_images_provider_defaults_name_to_id_and_keeps_auth` |
 | `refreshModels` in-flight dedupe | `RefreshState` | `refreshes_dynamic_providers_with_in_flight_dedupe` |
-| refresh failure keeps last-known models, later call retries | refresh `Err` branch | same (failure path asserted via error code/message) |
+| refresh failure keeps last-known models, later call retries | refresh error branch | `refreshes_dynamic_providers_with_in_flight_dedupe`; the e731bb033 synchronous-throw regression test is listed below |
 | `refresh(provider)` failure → `ModelsError("model_source")` | `ModelsError` | same |
 | `refresh()` all providers best-effort | `refresh_all` + `JoinSet` | same |
 | unknown/static provider refresh is a no-op | early returns | same |
 
 ## Common-pin closure (2026-10-25)
 
-Whole-module source audit covers both exported factories, all collection operations, default credentials/context, provider order, requested-model auth, explicit-option precedence, optional refresh, in-flight dedupe, retained catalog and failure retry. Current12tests GREEN, `/tmp/ai3-images-green.log`. Empty baseUrl and no-auth rejection reproduced against the actual frozen import before repairs (`/tmp/ai3-images-baseurl-red.log`, `/tmp/ai3-images-reject-red-actual.log`); the earlier wrong-suite zero-test command and absent-target command are not proof. Existing ModelsError preservation reproduced RED (`/tmp/ai3-images-refresh-red.log`) then fixed through the same callback-original authority as chat model refresh. Mechanical cross-row change: make `models::wrap_refresh_error` crate-visible; no algorithm change. All collection callers are AI tests; no production consumer migration was needed.
+Whole-module source audit covers both exported factories, all collection operations, default credentials/context, provider order, requested-model auth, explicit-option precedence, optional refresh, in-flight dedupe, retained catalog and failure retry. Current12tests GREEN, `/tmp/ai3-images-green.log`. Empty baseUrl and the then-current no-auth rejection discrepancy were reproduced against the actual frozen import before repairs (`/tmp/ai3-images-baseurl-red.log`, `/tmp/ai3-images-reject-red-actual.log`); the earlier wrong-suite zero-test command and absent-target command are not proof. Existing ModelsError preservation reproduced RED (`/tmp/ai3-images-refresh-red.log`) then fixed through the same callback-original authority as chat model refresh. Mechanical cross-row change: make `models::wrap_refresh_error` crate-visible; no algorithm change. All collection callers are AI tests; no production consumer migration was needed.
 
 | Classification | Boundary |
 |---|---|
-| DISCREPANCY, ported literally | Frozen says “Never rejects” but its no-auth `return provider.generateImages(...)` is not awaited in try/catch. Async rejection escapes; native Result now does the same. Authenticated await stays caught. |
+| Historical discrepancy, superseded by re-pin | Before e731bb033, the no-auth `return provider.generateImages(...)` was not awaited in try/catch, so async rejection escaped. The re-pinned source awaits it and returns an image error result; see the audit below. |
 | No consumer path | Frozen and native codex-image-generation use compat.streamSimple with a hosted image tool, not ImagesModels.generateImages. This repair does not change that tool’s user-visible catch path. |
 | Approved native callback/runtime domain | A malicious native get_models implementation cannot throw a JavaScript exception through its infallible Vec trait; builtin image providers use snapshot reads. Browser readiness, dropped futures and exotic callback faults follow standing runtime gaps. |
 | Owned-value approval | Catalog returns are owned; mutable JS reference identity is not reproduced. |
 
 No pending whole-module feature. `builtinImagesModels` aggregation is already ported under providers/all; that separate row owns its implementation. [Contract](../../specs/images-models.md).
+
+## Re-pin audit (2026-11-26) — provider rejection and synchronous refresh throw
+
+VERIFIED — source pin `e731bb033` awaits generation when auth is unconfigured, so a rejected provider call reaches the catch and becomes an image error result. It schedules `refreshModels` through `Promise.resolve().then(...)`, so a synchronous throw rejects the in-flight promise only after assignment; `finally` clears the promise and a later refresh can retry. Source regressions: `packages/ai/test/images-models.test.ts` covers both boundaries.
+
+Rust implementation and tests are drafted in `crates/pi-ai/src/images_models.rs` and `crates/pi-ai/tests/images_models.rs`: `returns_an_error_result_when_an_unconfigured_provider_rejects` and `retries_after_refresh_callback_panics_synchronously`. Proof is pending.
 
 ## Q18 provider request integration (2026-10-22)
 
