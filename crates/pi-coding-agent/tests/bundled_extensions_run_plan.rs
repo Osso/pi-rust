@@ -253,6 +253,36 @@ async fn run_plan_advances_only_after_the_retry_attempt_settles() {
 }
 
 #[tokio::test]
+async fn run_plan_persists_cleared_state_when_reused_command_finds_no_items() {
+    let _env_guard = PLAN_ENV_LOCK.lock().await;
+    process_env::clear();
+    let temp = TempDir::new().expect("temp dir");
+    let cwd = temp.path().to_str().expect("utf-8 test path");
+    let plan_path = temp.path().join("PLAN.md");
+    fs::write(&plan_path, "- [ ] First task\n").unwrap();
+    let session_manager = SessionManager::in_memory(Some(&JsString::from(cwd)), None).unwrap();
+    let harness = load_run_plan_harness(cwd, session_manager).await;
+    emit_session_start(&harness).await;
+
+    harness.run_command("run-plan", "").await.unwrap();
+    assert_eq!(
+        calls_json(&harness.take_calls())["sendUserMessage"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    fs::write(&plan_path, "- [x] First task\n").unwrap();
+    harness.run_command("run-plan", "").await.unwrap();
+    let cleared = calls_json(&harness.take_calls());
+    assert_eq!(cleared["notify"], json!([["No unchecked items in PLAN.md", "info"]]));
+    assert_eq!(cleared["appendEntry"], json!([["run-plan:active", null]]));
+    assert!(cleared["sendUserMessage"].as_array().unwrap().is_empty());
+    process_env::clear();
+}
+
+#[tokio::test]
 async fn run_plan_stops_when_the_active_file_is_deleted() {
     let _env_guard = PLAN_ENV_LOCK.lock().await;
     process_env::clear();
