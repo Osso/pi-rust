@@ -217,7 +217,10 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
     let provider_calls = faux.state().lock().expect("provider state").call_count;
     let pending_responses = faux.get_pending_response_count();
     let messages = session.messages();
-    assert_eq!(provider_calls, 4);
+    assert_eq!(
+        provider_calls, 4,
+        "pending_responses={pending_responses}, messages={messages:#?}"
+    );
     assert_eq!(pending_responses, 0);
     assert!(
         messages.iter().any(|message| matches!(
