@@ -23,3 +23,7 @@ The obsolete 15s/SIGKILL-only/Node-spawn-abort gaps are removed. Runtime is nati
 ## Re-pin 258073c32 audit
 
 The TS delta changes type-import ordering and block formatting only; output chunks still append in order. No runtime change invalidates the existing native tests.
+
+## Re-pin e731bb033 delta
+
+**VERIFIED (pinned source diff + AGENTS.md parity bar):** e731bb033 adds a child-stdin error listener to record `EPIPE`; OS/runtime pipe failures remain an approved gap, so this edge is not ported.
