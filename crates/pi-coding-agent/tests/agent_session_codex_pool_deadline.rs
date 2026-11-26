@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use pi_ai::providers::faux::{
     FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, FauxResponseStep,
@@ -17,6 +18,10 @@ use tokio::sync::Notify;
 mod scripted_registry;
 
 const CODEX_IDLE_DUE_MS: u64 = 38_880_000;
+const IDLE_COMPACTION_TIMEOUT: Duration = Duration::from_secs(30);
+const LARGE_PROMPT_CHARACTERS: usize = 410_000;
+const BEFORE_DEADLINE_MARGIN: Duration = Duration::from_secs(1);
+const AFTER_DEADLINE_ADVANCE: Duration = Duration::from_secs(2);
 
 struct Fixture {
     session: AgentSession,
@@ -38,15 +43,17 @@ fn create_codex_faux_provider() -> FauxProviderHandle {
     })
 }
 
-fn create_codex_pool_registry(temp_dir: &tempfile::TempDir, faux: &FauxProviderHandle) -> ModelRegistry {
+fn write_codex_pool_config(temp_dir: &tempfile::TempDir) -> JsString {
     let models_path = temp_dir.path().join("models.json");
     let config = json!({"providers": {}, "pools": {"codex-pool": ["openai-codex/cache-writer"]}});
     std::fs::write(&models_path, serde_json::to_vec(&config).unwrap()).expect("write pool config");
-    let registry = ModelRegistry::create(
-        AuthStorage::in_memory(serde_json::Map::new()),
-        Some(JsString::from(models_path.to_string_lossy().as_ref())),
-    )
-    .expect("model registry");
+    JsString::from(models_path.to_string_lossy().as_ref())
+}
+
+fn register_codex_pool_provider(temp_dir: &tempfile::TempDir, faux: &FauxProviderHandle) -> ModelRegistry {
+    let models_path = write_codex_pool_config(temp_dir);
+    let registry = ModelRegistry::create(AuthStorage::in_memory(serde_json::Map::new()), Some(models_path))
+        .expect("model registry");
     scripted_registry::register_scripted_provider(&registry, Arc::clone(&faux.provider));
     registry
 }
@@ -89,7 +96,7 @@ async fn create_idle_pool_session(
 async fn fixture() -> Fixture {
     let temp_dir = tempfile::tempdir().expect("temp dir");
     let faux = create_codex_faux_provider();
-    let registry = create_codex_pool_registry(&temp_dir, &faux);
+    let registry = register_codex_pool_provider(&temp_dir, &faux);
     let model = faux.get_model(None).expect("configured member model");
     let session = create_idle_pool_session(&temp_dir, registry, model).await;
     Fixture {
@@ -129,7 +136,7 @@ async fn idle_conversation(fixture: &Fixture) {
     ]);
     fixture
         .session
-        .prompt("x".repeat(410_000), PromptOptions::default())
+        .prompt("x".repeat(LARGE_PROMPT_CHARACTERS), PromptOptions::default())
         .await
         .expect("large prompt");
     fixture
@@ -143,7 +150,7 @@ async fn wait_for_idle_compaction(fixture: &Fixture, completed: &Notify) {
     if idle_compaction_count(fixture) > 0 {
         return;
     }
-    tokio::time::timeout(std::time::Duration::from_secs(30), completed.notified())
+    tokio::time::timeout(IDLE_COMPACTION_TIMEOUT, completed.notified())
         .await
         .expect("idle compaction settles");
 }
@@ -186,10 +193,10 @@ async fn idle_compaction_uses_a_codex_pool_members_cache_deadline() {
         .expect("member response must have enough context for an idle deadline");
     assert_eq!(due_at, response.timestamp + CODEX_IDLE_DUE_MS as f64);
 
-    tokio::time::advance(std::time::Duration::from_millis(CODEX_IDLE_DUE_MS - 1_000)).await;
+    tokio::time::advance(Duration::from_millis(CODEX_IDLE_DUE_MS) - BEFORE_DEADLINE_MARGIN).await;
     tokio::task::yield_now().await;
     assert_eq!(idle_compaction_count(&fixture), 0);
-    tokio::time::advance(std::time::Duration::from_secs(2)).await;
+    tokio::time::advance(AFTER_DEADLINE_ADVANCE).await;
     wait_for_idle_compaction(&fixture, &completed).await;
     assert_eq!(idle_compaction_count(&fixture), 1);
     assert_eq!(*reasons.lock().unwrap(), vec![("idle".to_owned(), false)]);
