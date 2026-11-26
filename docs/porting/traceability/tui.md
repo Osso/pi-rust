@@ -60,6 +60,10 @@ The new `scrollback.ts` helper and its `tui.ts` call site are ported. When a cha
 
 Other observable deltas are covered: same-size resize events repaint only the live viewport, including reserved Kitty-image rows; stale cursor markers are all removed after the first marker selects the hardware-cursor position; overlays default their maximum height to available space and hide the highest-focus-order overlay; and cursor hiding is skipped after stop. Focus reports do not enable terminal reporting, defer normal renders, or block fixed-cell/render-region updates. Region-line assignment and Rust's splice are equivalent for valid regions because rendering must return exactly `rect.height` rows and placement is bounded by the existing frame.
 
+## Re-pin e731bb033 (2026-11-26)
+
+`RootCompositor.children` exposes flow entries followed by bottom entries. `isComponentMounted` traverses both `Container` and `RootCompositor` descendants, so focus movement between mounted compositor children does not restore focus to an overlay. Rust uses the existing component downcast hook and returns the compositor's entry handles. `tui_focus::root_compositor_children_remain_mounted_during_focus_changes` mirrors the pinned root-compositor focus regression. Verification is pending.
+
 The pin adds an `exit` listener that calls `restoreOnExit`. Rust covers Pi-controlled stop and restore paths, but direct native `std::process::exit` bypasses Rust destructors and has no equivalent hook. This is the approved runtime gap; no unsafe hook or new dependency is added. Added TypeScript missing-index errors cover sparse or malformed array shapes that Rust's typed TUI API does not represent, within the approved typed-input gap.
 
 Behavioral proof: `differential_tui` 7/7; `tui_focus` 6/6; `overlay_options` 26/26; focus-order hide regression 1/1; fixed-cell and render-region focus-report regressions 1/1 each; and `tui_render` includes same-size viewport and multi-row Kitty-image repaint cases.
