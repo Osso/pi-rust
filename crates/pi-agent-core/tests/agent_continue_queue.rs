@@ -173,7 +173,7 @@ fn restored_echo_messages() -> Vec<AgentMessage> {
         AgentMessage::Assistant(Box::new(tool_use(vec![AssistantContent::ToolCall(tool_call(
             "call-1",
             "echo",
-            pi_js_compat::js_json::json!({"value": "restored"}),
+            pi_js_compat::js_json!({"value": "restored"}),
         ))]))),
     ]
 }
@@ -280,7 +280,7 @@ async fn removes_start_message_batch_when_restored_tool_terminates() {
         AgentMessage::Assistant(Box::new(tool_use(vec![AssistantContent::ToolCall(tool_call(
             "end-call",
             "end_turn",
-            pi_js_compat::js_json::json!({"value": "finish"}),
+            pi_js_compat::js_json!({"value": "finish"}),
         ))]))),
     ]);
 
