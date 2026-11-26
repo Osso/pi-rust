@@ -856,20 +856,31 @@ struct TasksStub {
 
 impl TasksStub {
     async fn start(due_tasks: &str, ack_status: u16) -> Self {
-        Self::start_with_plan(
+        Self::start_with_responses(
             vec![due_tasks.to_owned()],
             std::collections::HashMap::from([("*".to_owned(), ack_status)]),
+            Some(due_tasks.to_owned()),
         )
         .await
     }
 
     async fn start_with_plan(due_responses: Vec<String>, ack_statuses: std::collections::HashMap<String, u16>) -> Self {
+        Self::start_with_responses(due_responses, ack_statuses, None).await
+    }
+
+    async fn start_with_responses(
+        due_responses: Vec<String>,
+        ack_statuses: std::collections::HashMap<String, u16>,
+        repeat_due_until_ack: Option<String>,
+    ) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&requests);
         let response_queue = Arc::new(Mutex::new(std::collections::VecDeque::from(due_responses)));
         let queued_responses = Arc::clone(&response_queue);
+        let delivered = Arc::new(AtomicBool::new(false));
+        let delivered_state = Arc::clone(&delivered);
         let server = tokio::spawn(async move {
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else {
@@ -883,9 +894,16 @@ impl TasksStub {
                         .lock()
                         .unwrap()
                         .pop_front()
+                        .or_else(|| {
+                            repeat_due_until_ack
+                                .as_ref()
+                                .filter(|_| !delivered_state.load(Ordering::SeqCst))
+                                .cloned()
+                        })
                         .unwrap_or_else(|| "[]".to_owned());
                     http_response(200, "OK", &body)
                 } else {
+                    delivered_state.store(true, Ordering::SeqCst);
                     let path = request.split_whitespace().nth(1).unwrap_or_default();
                     let status = ack_statuses
                         .get(path)
