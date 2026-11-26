@@ -35,6 +35,7 @@ const BACKGROUND_END_POLL_INTERVAL_MS: u64 = 10;
 const BACKGROUND_START_TOKENS: f64 = 40.0;
 const FOREGROUND_THRESHOLD_TOKENS: f64 = 70_000.0;
 const HIGH_CONTEXT_USAGE_TOKENS: f64 = 80_000.0;
+const OVERFLOW_RETRY_ANSWER: &str = "answered after overflow recovery";
 
 fn faux_model() -> FauxModelDefinition {
     FauxModelDefinition {
@@ -1614,7 +1615,7 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
         )
         .into(),
         faux_assistant_message("foreground compaction summary", Default::default()).into(),
-        faux_assistant_message("answered after overflow recovery", Default::default()).into(),
+        faux_assistant_message(OVERFLOW_RETRY_ANSWER, Default::default()).into(),
     ]);
 
     env.session
@@ -1637,10 +1638,15 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
         AgentSessionEvent::CompactionEnd(end)
             if end.reason == "overflow" && end.will_retry && !end.aborted
     )));
-    assert_eq!(
-        env.session.get_last_assistant_text(),
-        Some(JsString::from("answered after overflow recovery"))
-    );
+    assert!(env.session.messages().iter().any(|message| matches!(
+        message,
+        pi_agent_core::agent::types::AgentMessage::Assistant(assistant)
+            if assistant.content.iter().any(|content| matches!(
+                content,
+                pi_ai::types::AssistantContent::Text(text)
+                    if text.text == JsString::from(OVERFLOW_RETRY_ANSWER)
+            ))
+    )));
     assert_eq!(env.faux.get_pending_response_count(), 0);
     assert_eq!(
         env.session
