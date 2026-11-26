@@ -14,46 +14,42 @@ use std::time::Duration;
 
 const RETRY_EXPIRY_WAIT: Duration = Duration::from_millis(1_100);
 
-fn response_step_with_context_trace(
-    label: &'static str,
-    response: pi_ai::AssistantMessage,
-    trace: Arc<Mutex<Vec<(u64, &'static str, String)>>>,
-) -> FauxResponseStep {
-    FauxResponseStep::Factory(Arc::new(move |context, _, state, _| {
-        let response = response.clone();
-        let trace = Arc::clone(&trace);
-        let has_system_prompt = context.system_prompt.is_some();
-        let message_count = context.messages.len();
-        let last_message = context
-            .messages
-            .last()
-            .map(|message| {
-                serde_json::to_value(message)
-                    .expect("serialize provider request message")
-                    .to_string()
-            })
-            .unwrap_or_default();
-        let last_message_preview = last_message.chars().take(240).collect::<String>();
-        let context = format!(
-            "has_system_prompt={has_system_prompt}; message_count={message_count}; last_message={last_message_preview:?}"
-        );
-        let call_count = state.call_count;
-        Box::pin(async move {
-            trace
-                .lock()
-                .expect("provider request trace")
-                .push((call_count, label, context));
-            Ok(response)
-        })
-    }))
-}
-
 mod scripted_registry {
     use crate as pi_coding_agent;
+    use std::sync::Arc;
     include!(concat!(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"),
         "/tests/support/scripted_registry.rs"
     ));
+
+    pub fn register_scripted_provider_with_request_trace(
+        registry: &pi_coding_agent::core::model_registry::ModelRegistry,
+        provider: Arc<dyn pi_ai::models::Provider>,
+        request_trace: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    ) {
+        use pi_coding_agent::core::model_registry::ProviderConfigInput;
+        let models = provider.get_models().expect("scripted provider models");
+        let first = models.first().expect("scripted provider model");
+        let id = provider.id().to_owned();
+        let config = ProviderConfigInput {
+            name: Some(provider.name().into()),
+            api: Some(first.api.clone()),
+            base_url: Some(first.base_url.clone()),
+            api_key: Some("fixture".into()),
+            models: Some(models.into_iter().map(Into::into).collect()),
+            stream_simple: Some(Arc::new(move |model, context, options| {
+                request_trace
+                    .lock()
+                    .expect("provider request trace")
+                    .push(serde_json::to_value(&context.messages).expect("serialize provider request messages"));
+                provider.stream_simple(model, context, options.unwrap_or_default())
+            })),
+            ..Default::default()
+        };
+        registry
+            .register_provider(&id, config)
+            .expect("scripted provider registration");
+    }
 }
 
 async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) {
@@ -64,6 +60,8 @@ async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) 
             "reserveTokens": 5_000
         }),
         true,
+        4096.0,
+        None,
     )
     .await;
     (session, directory)
@@ -72,6 +70,8 @@ async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) 
 async fn create_session_with_compaction_settings(
     compaction_settings: serde_json::Value,
     seed_history: bool,
+    max_tokens: f64,
+    request_trace: Option<Arc<Mutex<Vec<serde_json::Value>>>>,
 ) -> (AgentSession, FauxProviderHandle, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("temporary session directory");
     let cwd = JsString::from(directory.path().to_string_lossy().to_string());
@@ -84,7 +84,7 @@ async fn create_session_with_compaction_settings(
             input: None,
             cost: None,
             context_window: Some(100_000.0),
-            max_tokens: Some(4096.0),
+            max_tokens: Some(max_tokens),
         }]),
         ..Default::default()
     });
@@ -94,7 +94,15 @@ async fn create_session_with_compaction_settings(
         serde_json::json!({"type": "api_key", "key": "faux-key"}),
     );
     let model_registry = ModelRegistry::in_memory(AuthStorage::in_memory(auth_data)).expect("model registry");
-    scripted_registry::register_scripted_provider(&model_registry, Arc::clone(&faux.provider));
+    if let Some(request_trace) = request_trace {
+        scripted_registry::register_scripted_provider_with_request_trace(
+            &model_registry,
+            Arc::clone(&faux.provider),
+            request_trace,
+        );
+    } else {
+        scripted_registry::register_scripted_provider(&model_registry, Arc::clone(&faux.provider));
+    }
 
     let mut manager = SessionManager::in_memory(Some(&cwd), None).expect("session manager");
     if seed_history {
@@ -181,18 +189,19 @@ async fn background_rate_limit_allows_foreground_overflow_retry_request() {
     const FAILURE_POLL_INTERVAL: Duration = Duration::from_millis(10);
     const TURN_PREFIX_SUMMARY_RESPONSE: &str = "answered after overflow recovery";
 
+    let request_trace = Arc::new(Mutex::new(Vec::new()));
     let (session, faux, _directory) = create_session_with_compaction_settings(
         serde_json::json!({
             "enabled": true,
             "keepRecentMessages": 1,
-            "reserveTokens": 0,
             "backgroundStartTokens": BACKGROUND_START_TOKENS,
             "thresholdTokens": FOREGROUND_THRESHOLD_TOKENS
         }),
         false,
+        100.0,
+        Some(Arc::clone(&request_trace)),
     )
     .await;
-    session.set_auto_retry_enabled(false);
 
     append_message_to_session_and_agent(
         &session,
@@ -234,55 +243,41 @@ async fn background_rate_limit_allows_foreground_overflow_retry_request() {
             ));
         }
     }));
-    let request_trace = Arc::new(Mutex::new(Vec::new()));
-    // The frozen retryAnswer factory is consumed by turn-prefix summarization; the next request is the retry.
+    let mut turn_prefix_summary_response = faux_assistant_message(TURN_PREFIX_SUMMARY_RESPONSE, Default::default());
+    turn_prefix_summary_response.usage.input = 1.0;
+    turn_prefix_summary_response.usage.total_tokens = 1.0;
+    let turn_prefix_summary_calls = Arc::new(AtomicUsize::new(0));
+    let captured_turn_prefix_summary_calls = Arc::clone(&turn_prefix_summary_calls);
+    let turn_prefix_summary_step = FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+        let calls = Arc::clone(&captured_turn_prefix_summary_calls);
+        let response = turn_prefix_summary_response.clone();
+        Box::pin(async move {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(response)
+        })
+    }));
+    // Match the frozen response script: four replies; the fifth request gets Faux's default error.
     faux.set_responses(vec![
-        response_step_with_context_trace(
-            "background rate limit",
-            faux_assistant_message(
-                "",
-                FauxAssistantMessageOptions {
-                    stop_reason: Some(pi_ai::types::StopReason::Error),
-                    error_message: Some("429 Too Many Requests: rate limit reached for requests".into()),
-                    ..Default::default()
-                },
-            ),
-            Arc::clone(&request_trace),
-        ),
-        response_step_with_context_trace(
-            "foreground overflow",
-            faux_assistant_message(
-                "",
-                FauxAssistantMessageOptions {
-                    stop_reason: Some(pi_ai::types::StopReason::Error),
-                    error_message: Some("Error: exceeded request buffer limit while retrying upstream".into()),
-                    ..Default::default()
-                },
-            ),
-            Arc::clone(&request_trace),
-        ),
-        response_step_with_context_trace(
-            "foreground history summary",
-            faux_assistant_message("foreground compaction summary", Default::default()),
-            Arc::clone(&request_trace),
-        ),
-        response_step_with_context_trace(
-            "turn-prefix summary",
-            faux_assistant_message(TURN_PREFIX_SUMMARY_RESPONSE, Default::default()),
-            Arc::clone(&request_trace),
-        ),
-        response_step_with_context_trace(
-            "foreground retry default error",
-            faux_assistant_message(
-                "",
-                FauxAssistantMessageOptions {
-                    stop_reason: Some(pi_ai::types::StopReason::Error),
-                    error_message: Some("No more faux responses queued".into()),
-                    ..Default::default()
-                },
-            ),
-            Arc::clone(&request_trace),
-        ),
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some("429 Too Many Requests: rate limit reached for requests".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some("Error: exceeded request buffer limit while retrying upstream".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("foreground compaction summary", Default::default()).into(),
+        turn_prefix_summary_step,
     ]);
 
     let continued = session
@@ -299,7 +294,7 @@ async fn background_rate_limit_allows_foreground_overflow_retry_request() {
     assert!(session.background_compaction_retry_active(pi_js_compat::date::js_now_millis()));
     assert!(!session.compaction_retry_cooldown_active());
     assert_eq!(faux.state().lock().expect("provider state").call_count, 1);
-    assert_eq!(faux.get_pending_response_count(), 4);
+    assert_eq!(faux.get_pending_response_count(), 3);
 
     session
         .prompt("next question", Default::default())
@@ -318,29 +313,46 @@ async fn background_rate_limit_allows_foreground_overflow_retry_request() {
     let requests = request_trace.lock().expect("provider request trace").clone();
     assert_eq!(provider_calls, 5);
     assert_eq!(pending_responses, 0);
+    assert_eq!(requests.len(), 5);
+    assert_eq!(turn_prefix_summary_calls.load(Ordering::SeqCst), 1);
+    let request_roles = requests
+        .iter()
+        .map(|messages| {
+            messages
+                .as_array()
+                .expect("provider request messages")
+                .iter()
+                .map(|message| message["role"].as_str().expect("provider message role").to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
     assert_eq!(
-        requests.iter().map(|(_, label, _)| *label).collect::<Vec<_>>(),
+        request_roles,
         [
-            "background rate limit",
-            "foreground overflow",
-            "foreground history summary",
-            "turn-prefix summary",
-            "foreground retry default error"
+            vec!["user".to_owned()],
+            vec![
+                "user".to_owned(),
+                "assistant".to_owned(),
+                "user".to_owned(),
+                "assistant".to_owned(),
+                "user".to_owned()
+            ],
+            vec!["user".to_owned()],
+            vec!["user".to_owned()],
+            vec!["user".to_owned()]
         ]
     );
-    assert_eq!(
-        requests.iter().map(|(call, _, _)| *call).collect::<Vec<_>>(),
-        [1, 2, 3, 4, 5]
-    );
-    assert!(requests[1].2.contains("next question"));
-    assert!(requests[2].2.contains("background trigger"));
-    assert!(requests[3].2.contains("This is the PREFIX of a turn"));
+    let request_text = requests.iter().map(serde_json::Value::to_string).collect::<Vec<_>>();
+    assert!(request_text[0].contains("Create a structured context checkpoint summary"));
+    assert!(request_text[1].contains("next question"));
+    assert!(request_text[2].contains("background trigger"));
+    assert!(request_text[2].contains("Create a structured context checkpoint summary"));
+    assert!(request_text[3].contains("This is the PREFIX of a turn"));
     assert!(
-        requests[4]
-            .2
-            .contains("The conversation history before this point was compacted into the following summary")
+        request_text[4].contains("conversation history before this point was compacted into the following summary")
     );
-    assert!(requests[4].2.contains("foreground compaction summary"));
+    assert!(request_text[4].contains("foreground compaction summary"));
+    assert!(request_text[4].contains("answered after overflow recovery"));
     assert_eq!(
         session
             .session_manager()
