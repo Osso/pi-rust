@@ -1,9 +1,9 @@
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
-#[test]
-fn failed_activation_does_not_mask_a_subsequent_completion_read_error() {
-    use super::{BashDetachOptions, ForegroundBashObservation, RunnerOwnedOptions};
+#[tokio::test(flavor = "current_thread")]
+async fn failed_detach_activation_returns_before_reading_completion() {
+    use super::{BashDetachOptions, RunnerOwnedOptions, observe_foreground_bash_runner};
     use crate::core::detached_job_runner::{
         DetachedJobArtifacts, DetachedJobLifecycleController, DetachedJobLifecycleControllerOptions,
         LaunchedDetachedBashJob,
@@ -11,11 +11,21 @@ fn failed_activation_does_not_mask_a_subsequent_completion_read_error() {
     use crate::core::lifecycle_coordinator::{LifecycleCoordinator, LifecycleCoordinatorOptions};
     use crate::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
     use crate::core::runtime_process::read_process_identity;
-    use pi_agent_core::agent::ToolError;
+    use pi_js_compat::abort::AbortController;
     use pi_js_compat::js_json::JsString;
     use std::sync::Arc;
+    use std::time::Duration;
+
     let root = tempfile::tempdir().unwrap();
     let cwd = JsString::from(root.path().to_str().unwrap());
+    const DETACH_AFTER_INITIAL_COMPLETION_POLL: Duration = Duration::from_millis(30);
+
+    let runner_directory = root.path().join("runner");
+    std::fs::create_dir(&runner_directory).unwrap();
+    let completion_path = runner_directory.join("completion.json");
+    let artifact_root_file = root.path().join("artifact-root-file");
+    std::fs::write(&artifact_root_file, b"not a directory").unwrap();
+
     let mut child = Command::new("/usr/bin/sleep")
         .arg("10")
         .process_group(0)
@@ -33,7 +43,7 @@ fn failed_activation_does_not_mask_a_subsequent_completion_read_error() {
     }));
     let lifecycle = Arc::new(DetachedJobLifecycleController::new(
         DetachedJobLifecycleControllerOptions {
-            artifact_root: cwd.clone(),
+            artifact_root: JsString::from(artifact_root_file.to_str().unwrap()),
             control_db_path,
             session_path,
             coordinator,
@@ -43,16 +53,16 @@ fn failed_activation_does_not_mask_a_subsequent_completion_read_error() {
             write_bash_launch_manifest: None,
         },
     ));
+    let detach = AbortController::new();
     let runner = LaunchedDetachedBashJob {
-        activation_path: cwd.clone() + "/activation.json",
+        activation_path: JsString::from(runner_directory.join("activation.json").to_str().unwrap()),
         artifacts: DetachedJobArtifacts {
-            directory: cwd.clone(),
-            output_path: cwd.clone() + "/output.log",
+            directory: JsString::from(runner_directory.to_str().unwrap()),
+            output_path: JsString::from(runner_directory.join("output.log").to_str().unwrap()),
         },
-        // A real directory produces the source readFileSync EISDIR boundary.
-        foreground_completion_path: cwd.clone(),
+        foreground_completion_path: JsString::from(completion_path.to_str().unwrap()),
         job_id: "job".into(),
-        manifest_path: cwd.clone() + "/launch.json",
+        manifest_path: JsString::from(runner_directory.join("launch.json").to_str().unwrap()),
         process_identity: child_identity,
         runner_pid: child.id(),
     };
@@ -60,7 +70,7 @@ fn failed_activation_does_not_mask_a_subsequent_completion_read_error() {
         detach: BashDetachOptions {
             artifacts: None,
             job_id: None,
-            signal: Default::default(),
+            signal: detach.signal(),
             adopt: None,
         },
         env: Default::default(),
@@ -72,13 +82,28 @@ fn failed_activation_does_not_mask_a_subsequent_completion_read_error() {
         timeout: None,
         tool_call_id: "probe".into(),
     };
-    let observation = ForegroundBashObservation::default();
-    *observation.activation.lock().unwrap() = Some(Err(ToolError::new("prior activation failed")));
-    let outcome = crate::utils::uncaught::catch_panics(|| observation.activate_on_detach(&runner, &cwd, &options));
+    let detach_after_completion = detach.clone();
+    let completion_for_task = completion_path.clone();
+    let completion_writer = tokio::spawn(async move {
+        tokio::time::sleep(DETACH_AFTER_INITIAL_COMPLETION_POLL).await;
+        std::fs::write(completion_for_task, br#"{"timedOut":false,"exitCode":0,"signal":null}"#).unwrap();
+        detach_after_completion.abort(None);
+    });
+
+    let result = observe_foreground_bash_runner(runner, &cwd, &options).await;
+    let writer_result = completion_writer.await;
     child.kill().unwrap();
     child.wait().unwrap();
-    let payload = outcome
-        .expect_err("a retained activation error is not a successful activation and cannot suppress the next read");
-    let error = payload.downcast::<pi_js_compat::node_error::NativeNodeError>().unwrap();
-    assert_eq!(error.message, "EISDIR: illegal operation on a directory, read");
+
+    writer_result.expect("completion fixture writer completes");
+    let error_message = result
+        .expect_err("failed detached activation must be reported before the next completion poll")
+        .message
+        .to_utf8()
+        .unwrap();
+    assert!(error_message.contains("Not a directory"), "{error_message}");
+    assert_eq!(
+        std::fs::read(&completion_path).unwrap(),
+        br#"{"timedOut":false,"exitCode":0,"signal":null}"#
+    );
 }
