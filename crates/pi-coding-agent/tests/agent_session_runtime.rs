@@ -117,11 +117,11 @@ async fn build_harness(cancel_switch: bool, cancel_fork: bool) -> Harness {
 }
 
 async fn build_harness_with_dynamic_tools(cancel_switch: bool, cancel_fork: bool, dynamic_tools: bool) -> Harness {
-    build_harness_with_runtime_observer(cancel_switch, cancel_fork, dynamic_tools, None, false).await
+    build_harness_with_runtime_observer(cancel_switch, cancel_fork, dynamic_tools, None, false, Vec::new()).await
 }
 
 async fn build_in_memory_harness() -> Harness {
-    build_harness_with_runtime_observer(false, false, false, None, true).await
+    build_harness_with_runtime_observer(false, false, false, None, true, Vec::new()).await
 }
 
 type RuntimeFactoryObserver = Arc<dyn Fn(&CreateAgentSessionRuntimeOptions) + Send + Sync>;
@@ -132,6 +132,7 @@ async fn build_harness_with_runtime_observer(
     dynamic_tools: bool,
     observer: Option<RuntimeFactoryObserver>,
     in_memory_session: bool,
+    custom_tool_definitions: Vec<pi_coding_agent::core::extensions::types::ToolDefinition>,
 ) -> Harness {
     let temp = tempfile::tempdir().expect("temp dir");
     let cwd = temp.path().display().to_string();
@@ -305,6 +306,7 @@ async fn build_harness_with_runtime_observer(
         let faux = Arc::clone(&faux);
         let model_registry = model_registry.clone();
         let control_db = Arc::clone(&control_db);
+        let custom_tool_definitions = custom_tool_definitions.clone();
         Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
             if let Some(observer) = &observer {
                 observer(&request);
@@ -313,6 +315,11 @@ async fn build_harness_with_runtime_observer(
             let faux = Arc::clone(&faux);
             let model_registry = model_registry.clone();
             let control_db = Arc::clone(&control_db);
+            let custom_tool_definitions = custom_tool_definitions.clone();
+            let initial_active_tool_names = custom_tool_definitions
+                .iter()
+                .map(|definition| definition.name.clone())
+                .collect();
             Box::pin(async move {
                 let model = faux.get_model(None).expect("faux model");
                 let stream_provider = Arc::clone(&faux.provider);
@@ -350,14 +357,14 @@ async fn build_harness_with_runtime_observer(
                     resource_loader: Arc::clone(&loader)
                         as Arc<dyn pi_coding_agent::core::resource_loader::ResourceLoader>,
                     model_registry: model_registry.clone(),
-                    initial_active_tool_names: Some(Vec::new()),
+                    initial_active_tool_names: Some(initial_active_tool_names),
                     allowed_tool_names: None,
                     excluded_tool_names: None,
                     permission_prompt_tool: None,
                     agent_dir: Some(request.agent_dir.clone()),
                     control_db_path: Some(JsString::from((*control_db).clone())),
                     base_tools: Vec::<Arc<dyn AgentTool>>::new(),
-                    custom_tool_definitions: Vec::new(),
+                    custom_tool_definitions,
                     custom_tools: Vec::<ToolDefinition>::new(),
                     multi_agent_runtime_role: None,
                     multi_agent_execution_capability: None,
@@ -1254,7 +1261,15 @@ async fn relocation_preserves_queued_steering_and_follow_up_messages() {
 
 #[tokio::test]
 async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
-    let harness = build_harness(false, false).await;
+    let harness = build_harness_with_runtime_observer(
+        false,
+        false,
+        false,
+        None,
+        false,
+        vec![pi_coding_agent::core::tools::change_working_directory::create_change_working_directory_tool_definition()],
+    )
+    .await;
     let target_cwd = harness._temp.path().join("next-project");
     std::fs::create_dir(&target_cwd).expect("target directory");
     let initial_prompt = "Move to the next project";
