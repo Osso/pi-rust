@@ -93,7 +93,9 @@ async fn copy_on_linux(text: &str, environment: &ClipboardEnvironment) -> bool {
         .is_some_and(|value| !value.is_empty());
     let has_x11_display = environment.variable("DISPLAY").is_some_and(|value| !value.is_empty());
     if is_wayland_session(environment) && has_wayland_display {
-        if run_shell("which wl-copy", None, None) && spawn_wl_copy(text) {
+        let wl_copy_succeeded = run_shell("which wl-copy", None, None)
+            && run_detached_clipboard_writer("wl-copy", &["-t", "text/plain"], text).await;
+        if wl_copy_succeeded {
             return true;
         }
         return has_x11_display && copy_to_x11_clipboard(text).await;
@@ -168,40 +170,6 @@ fn run_shell(command: &str, input: Option<&[u8]>, timeout: Option<Duration>) -> 
         },
     );
     result.is_ok_and(|result| result.error.is_none() && result.status == Some(0))
-}
-
-/// Frozen clipboard.ts:113-123 never waits for wl-copy's status or imposes a timeout.
-fn spawn_wl_copy(text: &str) -> bool {
-    let mut child = match spawn_detached_process(
-        "wl-copy",
-        &[],
-        ChildStdioOptions {
-            stdin: ChildStdio::Pipe,
-            stdout: ChildStdio::Ignore,
-            stderr: ChildStdio::Ignore,
-        },
-    ) {
-        Ok(child) => child,
-        Err(error) if pi_js_compat::node_child_process::spawn_error_is_async(&error) => {
-            let error = node_io_error(&error, "spawn wl-copy".into())
-                .with_property("path", JsValue::String("wl-copy".into()))
-                .with_property("spawnargs", JsValue::Array(Vec::new()));
-            defer_uncaught(error);
-            return true;
-        }
-        Err(_) => return false,
-    };
-    let mut stdin = child.stdin.take().expect("wl-copy stdin is explicitly piped");
-    let bytes = text.as_bytes().to_vec();
-    tokio::spawn(async move {
-        // Frozen stdin.on("error", () => {}) deliberately ignores write errors.
-        let _ = stdin.write_all(&bytes).await;
-        let _ = stdin.shutdown().await;
-        drop(stdin);
-        // Drop does not kill the process: source unref retains selection ownership.
-        drop(child);
-    });
-    true
 }
 
 fn node_io_error(error: &std::io::Error, syscall: JsString) -> NativeNodeError {

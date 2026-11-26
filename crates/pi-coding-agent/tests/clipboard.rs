@@ -230,7 +230,7 @@ async fn linux_wayland_copy_uses_wl_copy() {
             ("which", "exit 0\n"),
             (
                 "wl-copy",
-                "printf 'called\\n' >> \"$PI_CLIPBOARD_FAKE_STATE/wl-copy.log\"\nwhile read -r line; do :; done\nexit 0\n",
+                "printf '%s\\n' \"$*\" > \"$PI_CLIPBOARD_FAKE_STATE/wl-copy.args\"\n[ \"$*\" = \"-t text/plain\" ] || exit 7\nwhile IFS= read -r line || [ -n \"$line\" ]; do printf '%s' \"$line\" >> \"$PI_CLIPBOARD_FAKE_STATE/wl-copy.input\"; done\nexit 0\n",
             ),
         ];
         let scenario = Scenario::new(&scripts);
@@ -241,7 +241,10 @@ async fn linux_wayland_copy_uses_wl_copy() {
             &[("WAYLAND_DISPLAY", "wayland-0"), ("XDG_SESSION_TYPE", "wayland")],
         );
         assert_child_passed(&output);
-        assert!(scenario.state.join("wl-copy.log").exists());
+        assert_eq!(
+            std::fs::read_to_string(scenario.state.join("wl-copy.args")).unwrap(),
+            "-t text/plain\n"
+        );
         assert!(osc52_sequences(&output.stdout).is_empty());
         return;
     };
@@ -253,17 +256,19 @@ async fn linux_wayland_copy_uses_wl_copy() {
     )
     .await
     .expect("copy");
-    // Keep the fixture runtime alive while the unref stdin task drains.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while child.invocations("wl-copy").is_empty() {
-        assert!(std::time::Instant::now() < deadline, "private wl-copy must start");
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    assert_eq!(
+        std::fs::read_to_string(child.state.join("wl-copy.args")).unwrap(),
+        "-t text/plain\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(child.state.join("wl-copy.input")).unwrap(),
+        "hello"
+    );
 }
 
 #[tokio::test]
-async fn nonzero_wl_copy_does_not_fall_back_to_xclip_after_spawn() {
-    let scenario_name = "nonzero_wl_copy_does_not_fall_back_to_xclip_after_spawn";
+async fn falls_back_to_xclip_when_wl_copy_exits_nonzero() {
+    let scenario_name = "falls_back_to_xclip_when_wl_copy_exits_nonzero";
     let Some(child) = child_environment(scenario_name) else {
         let scripts = [
             ("which", "exit 0\n"),
@@ -285,8 +290,10 @@ async fn nonzero_wl_copy_does_not_fall_back_to_xclip_after_spawn() {
             ],
         );
         assert_child_passed(&output);
-        // Frozen clipboard.ts:92-103 marks copied immediately, regardless of exit.
-        assert!(!scenario.state.join("xclip.log").exists());
+        assert_eq!(
+            std::fs::read_to_string(scenario.state.join("xclip.log")).unwrap(),
+            "-selection clipboard\n"
+        );
         return;
     };
 
@@ -296,7 +303,8 @@ async fn nonzero_wl_copy_does_not_fall_back_to_xclip_after_spawn() {
         Some(&StaticClipboard::failing()),
     )
     .await
-    .expect("copy");
+    .expect("xclip fallback succeeds");
+    assert_eq!(child.invocations("xclip").len(), 1);
 }
 
 #[tokio::test]

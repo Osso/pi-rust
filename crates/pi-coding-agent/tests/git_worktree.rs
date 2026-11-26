@@ -391,6 +391,23 @@ fn real_git_reports_missing_origin_refs() {
 }
 
 #[test]
+fn rejects_empty_and_slash_worktree_names_before_git_calls() {
+    for (name, expected) in [
+        ("", "Invalid worktree name \"\": use a non-empty name without \"/\""),
+        (
+            "feature/login",
+            "Invalid worktree name \"feature/login\": use a non-empty name without \"/\"",
+        ),
+    ] {
+        let git = MockGitExec::default();
+        let error = resolve_worktree_with_exec(&JsString::from(name), &JsString::from("/repo/project"), &git)
+            .expect_err("invalid worktree name");
+        assert_eq!(error.to_string(), expected);
+        assert!(git.calls().is_empty());
+    }
+}
+
+#[test]
 fn process_exec_reports_non_zero_exit_status() {
     let error = ProcessGitExec
         .exec(

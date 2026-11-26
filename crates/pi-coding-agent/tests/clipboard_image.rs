@@ -210,8 +210,8 @@ async fn non_wayland_does_not_fall_back_to_xclip_when_the_native_clipboard_has_n
 }
 
 #[tokio::test]
-async fn xclip_prefers_the_listed_image_type_then_falls_back_to_supported_types() {
-    let scenario_name = "xclip_prefers_the_listed_image_type_then_falls_back_to_supported_types";
+async fn xclip_requests_only_the_advertised_image_type() {
+    let scenario_name = "xclip_requests_only_the_advertised_image_type";
     let Some(child) = child_environment(scenario_name) else {
         let scripts = [(
             "xclip",
@@ -221,16 +221,92 @@ async fn xclip_prefers_the_listed_image_type_then_falls_back_to_supported_types(
         let output = run_scenario(scenario_name, &scenario, "linux", &[("WAYLAND_DISPLAY", "fixture")]);
         assert_child_passed(&output);
         let log = std::fs::read_to_string(scenario.state.join("xclip.log")).unwrap();
-        assert!(log.contains("-selection clipboard -t image/webp -o"), "{log}");
-        assert!(log.contains("-selection clipboard -t image/png -o"), "{log}");
+        assert_eq!(
+            log,
+            "-selection clipboard -t TARGETS -o\n-selection clipboard -t image/webp -o\n"
+        );
         return;
     };
 
-    let image = read_clipboard_image(&child.environment, Some(&native_without_image()))
-        .await
-        .expect("clipboard read")
-        .expect("clipboard image");
-    assert_eq!(image.mime_type, "image/png");
+    assert!(
+        read_clipboard_image(&child.environment, Some(&native_without_image()))
+            .await
+            .expect("clipboard read")
+            .is_none()
+    );
+    assert_eq!(child.invocations("xclip").len(), 2);
+}
+
+#[tokio::test]
+async fn empty_wayland_clipboard_does_not_fall_back_to_stale_x11_image() {
+    for (scenario_name, listing, data) in [
+        ("wayland_no_image_type", "text/plain\\n", ""),
+        ("wayland_empty_image", "image/png\\n", ""),
+    ] {
+        let Some(child) = child_environment(scenario_name) else {
+            let wl_paste = format!(
+                r#"case "$*" in
+  "--list-types") printf '{listing}' ;;
+  "--type image/png --no-newline") printf '{data}' ;;
+  *) exit 1 ;;
+esac
+"#
+            );
+            let xclip = r#"printf 'called\n' >> "$PI_CLIPBOARD_FAKE_STATE/xclip.log"
+exit 0
+"#;
+            let scenario = Scenario::new(&[("wl-paste", &wl_paste), ("xclip", xclip)]);
+            let output = run_scenario(
+                scenario_name,
+                &scenario,
+                "linux",
+                &[("WAYLAND_DISPLAY", "wayland-0"), ("DISPLAY", ":0")],
+            );
+            assert_child_passed(&output);
+            assert!(!scenario.state.join("xclip.log").exists());
+            continue;
+        };
+
+        assert!(
+            read_clipboard_image(&child.environment, None)
+                .await
+                .expect("clipboard read")
+                .is_none()
+        );
+        assert!(child.invocations("xclip").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn xclip_does_not_probe_unadvertised_types_when_targets_fail() {
+    let scenario_name = "xclip_does_not_probe_unadvertised_types_when_targets_fail";
+    let Some(child) = child_environment(scenario_name) else {
+        let scripts = [
+            ("wl-paste", "exit 1\n"),
+            (
+                "xclip",
+                r#"printf '%s\n' "$*" >> "$PI_CLIPBOARD_FAKE_STATE/xclip.log"
+exit 1
+"#,
+            ),
+        ];
+        let scenario = Scenario::new(&scripts);
+        let output = run_scenario(scenario_name, &scenario, "linux", &[("WAYLAND_DISPLAY", "fixture")]);
+        assert_child_passed(&output);
+        assert_eq!(
+            std::fs::read_to_string(scenario.state.join("xclip.log")).unwrap(),
+            "-selection clipboard -t TARGETS -o\n"
+        );
+        return;
+    };
+
+    assert!(
+        read_clipboard_image(&child.environment, None)
+            .await
+            .expect("clipboard read")
+            .is_none()
+    );
+    assert_eq!(child.invocations("xclip").len(), 1);
 }
 
 #[tokio::test]

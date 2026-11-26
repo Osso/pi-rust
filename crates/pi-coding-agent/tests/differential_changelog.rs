@@ -123,20 +123,31 @@ fn changelog_links_parse_and_compare_match_the_pinned_typescript_module() {
     }
 
     let all = vec![entry(0, 79, 0, "new"), entry(0, 78, 5, "mid"), entry(0, 78, 0, "old")];
-    for (index, last_version) in ["0.78.5", "0.79.0", "0.77", "garbage"].iter().enumerate() {
+    for (index, last_version) in [
+        "0.78.5",
+        "0.79.0",
+        "0.77",
+        "garbage",
+        "0.78.5-20261020.7",
+        "0.78.5+build.3",
+        "0.78.4-beta.1",
+        "0.78",
+    ]
+    .iter()
+    .enumerate()
+    {
         let response = oracle.request(&json!({
             "id": 200 + index,
             "op": "new-entries",
             "entries": all.iter().map(entry_json).collect::<Vec<_>>(),
             "lastVersion": last_version,
         }));
-        let actual: Vec<Value> = get_new_entries(&all, &JsString::from(*last_version))
-            .iter()
-            .map(entry_json)
-            .collect();
+        let actual = get_new_entries(&all, &JsString::from(*last_version))
+            .map(|entries| json!(entries.iter().map(entry_json).collect::<Vec<_>>()))
+            .unwrap_or(Value::Null);
         assert_eq!(
-            json!(actual),
-            response["output"]["entries"],
+            actual,
+            response["output"].get("entries").cloned().unwrap_or(Value::Null),
             "new entries from {last_version}"
         );
     }
@@ -155,7 +166,10 @@ fn parse_changelog_reads_sections_and_ignores_unversioned_headers() {
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0], entry(1, 2, 3, "## [1.2.3] - date\nline one\nline two"));
     assert_eq!(entries[1], entry(1, 2, 2, "## 1.2.2\nlast"));
-    assert_eq!(get_new_entries(&entries, &JsString::from("1.2.2")).len(), 1);
+    assert_eq!(
+        get_new_entries(&entries, &JsString::from("1.2.2")).map_or(0, |new_entries| new_entries.len()),
+        1
+    );
 }
 
 #[test]
@@ -172,15 +186,15 @@ fn changelog_replaces_invalid_utf8_without_dropping_sections() {
     );
 }
 
-/// `Number("1\uD800")` is NaN, so `|| 0` makes that part zero; the other
-/// parts still compare.
+/// The source regex captures the numeric prefix before an opaque trailing unit.
 #[test]
-fn unpaired_surrogate_version_parts_count_as_zero() {
+fn unpaired_suffix_does_not_change_the_leading_version() {
     let all = vec![entry(0, 79, 0, "new"), entry(0, 78, 5, "mid")];
     let last_version = JsString::from("0.78.") + JsString::from_utf16(vec![u16::from(b'5'), 0xD800]);
     let contents: Vec<String> = get_new_entries(&all, &last_version)
+        .expect("the leading version is valid")
         .into_iter()
         .map(|entry| entry.content)
         .collect();
-    assert_eq!(contents, vec!["new".to_owned(), "mid".to_owned()]);
+    assert_eq!(contents, vec!["new".to_owned()]);
 }

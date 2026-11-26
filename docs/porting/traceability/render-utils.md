@@ -10,7 +10,7 @@ Rust: `pi_coding_agent::core::tools::render_utils`.
 
 | TypeScript source | Observable behavior | Rust proof |
 |---|---|---|
-| `render-utils.ts:12-19` | `shortenPath` returns `""` for non-strings, replaces the `os.homedir()` prefix with `~`, otherwise returns the input | `shorten_path`; `render_utils.rs::shorten_path_replaces_the_home_prefix` and differential `shorten` cases. Non-string input is excluded by the typed Rust API. |
+| `render-utils.ts:12-19` | `shortenPath` returns `""` for non-strings, then delegates home shortening to `shortenHomePath`, which abbreviates only an absolute home path or descendant | `shorten_path` → `utils::paths::shorten_home_path`; focused boundary test and differential `shorten` cases. Non-string input is excluded by the typed Rust API. |
 | `render-utils.ts:21-25` | `linkPath` returns styled text unchanged without hyperlink support, otherwise wraps it in an OSC 8 link to `pathToFileURL(resolvePath(rawPath, cwd)).href` | `link_path`; `capability_dependent_output_matches_the_source` covers both capability states. `pi_tui::path_to_file_url` supplies the Node file URL. |
 | `render-utils.ts:27-31` | `str` maps strings to themselves, `null`/`undefined` to `""`, every other type to `null` | `str_value`; `str_value_maps_types_like_the_source` plus differential `str` cases (number, boolean, object, array). |
 | `render-utils.ts:33-35` | `replaceTabs` replaces each tab with three spaces | `replace_tabs`; focused and differential cases. |
@@ -23,6 +23,10 @@ Rust: `pi_coding_agent::core::tools::render_utils`.
 Key-hint helpers (`formatKeyText`, `keyText`, `keyDisplayText`, `keyHint`, `rawKeyHint`) are imported from `modes::interactive::components::keybinding_hints`, the module matching the source import. `render_utils` has no copies.
 
 Differential: `oracle/coding-agent-render-utils-oracle.ts` calls the real pinned module with the built-in dark theme (request `27100`), including nine `formatReadLineRange` cases and ANSI/C1 text cases, and compares output byte-for-byte.
+
+## Re-pin delta: home-directory boundary
+
+VERIFIED (e731bb033 diff, commit `c2ae840a1`): tool rendering now calls `shortenHomePath`; a path that only shares the home string prefix is not abbreviated. Rust compares normalized POSIX path components and retains the original outside-home path. `shorten_home_path_only_abbreviates_directory_descendants` covers equal, child, sibling-prefix, relative, and normalized paths; `suite_interactive differential_render_utils::` passes 1 test against the pinned module.
 
 ## 258073c32 re-pin proof
 

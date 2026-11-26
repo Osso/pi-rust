@@ -23,6 +23,13 @@ pub struct ClipboardImage {
     pub mime_type: JsString,
 }
 
+#[derive(Debug)]
+enum ClipboardReadOutcome {
+    Failed,
+    Empty,
+    Image(ClipboardImage),
+}
+
 /// Value environment used only for dispatch; tools inherit actual process.env.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardEnvironment {
@@ -116,12 +123,16 @@ fn read_linux_clipboard_image(
     let wayland = is_wayland_session(environment);
     let mut image = None;
     if wayland || wsl {
-        image = read_clipboard_image_via_wl_paste()?;
-        if image.is_none() {
-            image = read_clipboard_image_via_xclip()?;
-        }
+        image = match read_clipboard_image_via_wl_paste()? {
+            ClipboardReadOutcome::Image(image) => Some(image),
+            ClipboardReadOutcome::Empty => None,
+            ClipboardReadOutcome::Failed => read_clipboard_image_via_xclip()?,
+        };
     } else if !environment.has("DISPLAY") {
-        image = read_clipboard_image_via_wl_paste()?;
+        image = match read_clipboard_image_via_wl_paste()? {
+            ClipboardReadOutcome::Image(image) => Some(image),
+            ClipboardReadOutcome::Failed | ClipboardReadOutcome::Empty => None,
+        };
     }
     if image.is_none() && wsl {
         image = read_clipboard_image_via_powershell()?;
@@ -154,16 +165,57 @@ fn read_native_clipboard_image(native: Option<&dyn ClipboardModule>) -> Result<O
     }))
 }
 
-fn read_clipboard_image_via_wl_paste() -> Result<Option<ClipboardImage>, CallbackError> {
+fn read_clipboard_image_via_wl_paste() -> Result<ClipboardReadOutcome, CallbackError> {
     let Some(listing) = run_command("wl-paste", &["--list-types".into()], DEFAULT_LIST_TIMEOUT)? else {
-        return Ok(None);
+        return Ok(ClipboardReadOutcome::Failed);
     };
     let Some(selected) = select_preferred_image_mime_type(&split_types(&listing)) else {
-        return Ok(None);
+        return Ok(ClipboardReadOutcome::Empty);
     };
     let Some(bytes) = run_command(
         "wl-paste",
         &["--type".into(), selected.clone(), "--no-newline".into()],
+        DEFAULT_READ_TIMEOUT,
+    )?
+    else {
+        return Ok(ClipboardReadOutcome::Failed);
+    };
+    if bytes.is_empty() {
+        return Ok(ClipboardReadOutcome::Empty);
+    }
+    Ok(ClipboardReadOutcome::Image(ClipboardImage {
+        bytes,
+        mime_type: base_mime_type(&selected),
+    }))
+}
+
+fn read_clipboard_image_via_xclip() -> Result<Option<ClipboardImage>, CallbackError> {
+    let Some(targets) = run_command(
+        "xclip",
+        &[
+            "-selection".into(),
+            "clipboard".into(),
+            "-t".into(),
+            "TARGETS".into(),
+            "-o".into(),
+        ],
+        DEFAULT_LIST_TIMEOUT,
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(mime_type) = select_preferred_image_mime_type(&split_types(&targets)) else {
+        return Ok(None);
+    };
+    let Some(bytes) = run_command(
+        "xclip",
+        &[
+            "-selection".into(),
+            "clipboard".into(),
+            "-t".into(),
+            mime_type.clone(),
+            "-o".into(),
+        ],
         DEFAULT_READ_TIMEOUT,
     )?
     else {
@@ -174,47 +226,8 @@ fn read_clipboard_image_via_wl_paste() -> Result<Option<ClipboardImage>, Callbac
     }
     Ok(Some(ClipboardImage {
         bytes,
-        mime_type: base_mime_type(&selected),
+        mime_type: base_mime_type(&mime_type),
     }))
-}
-
-fn read_clipboard_image_via_xclip() -> Result<Option<ClipboardImage>, CallbackError> {
-    let targets = run_command(
-        "xclip",
-        &[
-            "-selection".into(),
-            "clipboard".into(),
-            "-t".into(),
-            "TARGETS".into(),
-            "-o".into(),
-        ],
-        DEFAULT_LIST_TIMEOUT,
-    )?;
-    let candidates = targets.as_deref().map(split_types).unwrap_or_default();
-    let preferred = select_preferred_image_mime_type(&candidates);
-    let try_types = preferred
-        .into_iter()
-        .chain(SUPPORTED_IMAGE_MIME_TYPES.into_iter().map(JsString::from));
-    for mime_type in try_types {
-        if let Some(bytes) = run_command(
-            "xclip",
-            &[
-                "-selection".into(),
-                "clipboard".into(),
-                "-t".into(),
-                mime_type.clone(),
-                "-o".into(),
-            ],
-            DEFAULT_READ_TIMEOUT,
-        )? && !bytes.is_empty()
-        {
-            return Ok(Some(ClipboardImage {
-                bytes,
-                mime_type: base_mime_type(&mime_type),
-            }));
-        }
-    }
-    Ok(None)
 }
 
 fn read_clipboard_image_via_powershell() -> Result<Option<ClipboardImage>, CallbackError> {

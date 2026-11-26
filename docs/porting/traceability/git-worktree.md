@@ -18,6 +18,12 @@ Differential proof: request `26011` executes the real pinned module with an inje
 
 The 258073c32 source queries full remote-tracking ref names, strips only one final line ending, keeps whitespace in worktree paths, and skips prunable records. Added behavioral cases cover a local `origin/main` shadowing the remote ref, a repository root ending in a space, and a prunable registered path. `suite_core_3 git_worktree::` passes 12 tests and common-pin differential `26011` passes. Targeted clippy passes for `pi-coding-agent-base` and `pi-coding-agent`.
 
+## Re-pin delta: validate worktree names
+
+VERIFIED (e731bb033 diff, commit `6e2343581`): `resolveWorktree` rejects an empty name or a name containing `/` before it resolves the repository or invokes Git. The error includes `JSON.stringify(name)` and the fixed “use a non-empty name without \"/\"” guidance. Rust performs the same early validation and preserves the exact message.
+
+VERIFIED (behavioral proof): `suite_core_3 git_worktree::` passes 13 tests, including empty and slash-containing names with zero Git calls; the existing 10-case current-pin differential remains part of the same target.
+
 ## Discrepancies
 
 - The source API is async and accepts an optional executor. Rust exposes sync `resolve_worktree` (process executor) and `resolve_worktree_with_exec` (injected trait).

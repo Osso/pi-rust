@@ -218,10 +218,8 @@ pub struct LatestPiReleaseOptions {
     pub timeout_ms: Option<f64>,
 }
 
-fn read_version_check_disabled() -> bool {
-    ["PI_SKIP_VERSION_CHECK", "PI_OFFLINE"]
-        .iter()
-        .any(|name| pi_js_compat::process_env::get(name).is_some_and(|value| !value.is_empty()))
+fn is_offline() -> bool {
+    pi_js_compat::process_env::get("PI_OFFLINE").is_some_and(|value| !value.is_empty())
 }
 
 /// `getLatestPiRelease`: one request; failures propagate to the caller.
@@ -230,7 +228,7 @@ pub async fn get_latest_pi_release(
     current_version: &JsString,
     options: &LatestPiReleaseOptions,
 ) -> Result<Option<LatestPiRelease>, CallbackError> {
-    if read_version_check_disabled() {
+    if is_offline() {
         return Ok(None);
     }
     let signal = AbortSignal::timeout(options.timeout_ms.unwrap_or(DEFAULT_VERSION_CHECK_TIMEOUT_MS))?;
@@ -297,6 +295,9 @@ pub async fn get_latest_pi_version(
 
 /// `checkForNewPiVersion`: automatic newer-only check; errors are swallowed here alone.
 pub async fn check_for_new_pi_version(fetch: &dyn Fetch, current_version: &JsString) -> Option<LatestPiRelease> {
+    if pi_js_compat::process_env::get("PI_SKIP_VERSION_CHECK").is_some_and(|value| !value.is_empty()) {
+        return None;
+    }
     let release = get_latest_pi_release(fetch, current_version, &LatestPiReleaseOptions::default())
         .await
         .ok()??;

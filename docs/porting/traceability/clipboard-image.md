@@ -1,6 +1,6 @@
 # Clipboard-image traceability
 
-Frozen `coding-agent/src/utils/clipboard-image.ts`, common pin4f9e6f8a4,301 lines. [Contract](../../specs/clipboard-image.md). This whole-module revalidation supersedes the532f7d12 historical table and pid/nanos/SIGKILL discrepancies; neither was an approved new-pin deviation.
+Frozen `coding-agent/src/utils/clipboard-image.ts`, common pin4f9e6f8a4,301 lines; re-pin `e731bb033`. [Contract](../../specs/clipboard-image.md). This whole-module revalidation supersedes the532f7d12 historical table and pid/nanos/SIGKILL discrepancies; neither was an approved new-pin deviation.
 
 ## Capability matrix
 
@@ -36,6 +36,12 @@ Frozen `coding-agent/src/utils/clipboard-image.ts`, common pin4f9e6f8a4,301 line
 - pid/nanoseconds filename replaced by existing UUIDv4 authority.
 - Private async stdout-only/SIGKILL runner deleted; shared configured sync authority handles timeout/maxBuffer/result errors. No compatibility adapter remains for the deleted old sync API.
 - Reused image-convert helper's EXIF rotation removed from clipboard's private conversion; frozen clipboard conversion does not rotate.
+
+## Re-pin delta: preserve Wayland emptiness and advertised X11 types
+
+VERIFIED (e731bb033 diff, commits `723f8139d` and `eb8bd7aed`): wl-paste failure is distinct from “no image”; only failure permits Wayland/WSL xclip fallback. A successful list without a supported image type or an empty image is final. Xclip requires a successful `TARGETS` list and requests only its selected advertised image type; it no longer probes generic supported types.
+
+VERIFIED (behavioral proof): `cargo test -p pi-coding-agent --test clipboard_image` passes 14 tests. Private process cases prove missing wl-paste still falls back, empty/no-image Wayland does not read stale X11 data, and failed/unadvertised Xclip targets are not probed.
 
 ## Evidence
 

@@ -7126,7 +7126,12 @@ fn changelog_display_for(
             update_version: true,
         };
     };
-    let new_entries = crate::utils::changelog::get_new_entries(&entries, last_version);
+    let Some(new_entries) = crate::utils::changelog::get_new_entries(&entries, last_version) else {
+        return ChangelogDisplay {
+            markdown: None,
+            update_version: true,
+        };
+    };
     if new_entries.is_empty() {
         return ChangelogDisplay {
             markdown: None,
@@ -18446,6 +18451,13 @@ mod ui_tests {
         let display = changelog_display_for(None, &path, false);
         assert!(display.update_version);
         assert!(display.markdown.is_none(), "fresh installs record without rendering");
+
+        let display = changelog_display_for(Some(&JsString::from("unreadable")), &path, false);
+        assert!(display.update_version);
+        assert!(
+            display.markdown.is_none(),
+            "invalid saved versions record without rendering"
+        );
 
         let display = changelog_display_for(None, &path, true);
         assert!(!display.update_version);
