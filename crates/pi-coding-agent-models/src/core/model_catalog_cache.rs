@@ -275,7 +275,6 @@ fn map_model(value: &JsValue) -> Option<JsValue> {
             .get("top_provider")
             .and_then(|value| value.get("max_completion_tokens")),
     );
-    // Direct native numbers keep Infinity and signed zero until JSON.stringify.
     let fields = [
         ("id", JsValue::String(id.clone())),
         (
@@ -421,23 +420,14 @@ fn parse_catalog_payload(body: &str) -> Result<Vec<JsValue>, CatalogRequestError
     let data = payload.get("data").and_then(JsValue::as_array).ok_or_else(|| {
         CatalogRequestError::terminal(catalog_error("OpenRouter model catalog response has no data array").into())
     })?;
-    let models: Vec<_> = data.iter().filter_map(map_model).collect();
+    // Keep only entries the cache reader accepts, so a refresh never writes a cache that startup rejects.
+    let models: Vec<_> = data.iter().filter_map(map_model).filter(is_cached_model).collect();
     if models.is_empty() {
         return Err(CatalogRequestError::terminal(
             catalog_error("OpenRouter model catalog contains no tool-capable models").into(),
         ));
     }
     Ok(models)
-}
-
-/// Unretried public fetch helper; caller's abort signal is passed unchanged.
-pub async fn fetch_openrouter_catalog(
-    fetch: &dyn Fetch,
-    signal: Option<AbortSignal>,
-) -> Result<Vec<JsValue>, AbortReason> {
-    fetch_catalog(fetch, signal, &js_now_millis)
-        .await
-        .map_err(|error| error.error)
 }
 
 fn parse_retry_after(value: &str, now: &(dyn Fn() -> f64 + Sync)) -> f64 {

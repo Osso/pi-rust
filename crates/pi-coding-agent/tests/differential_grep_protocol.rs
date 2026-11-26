@@ -86,6 +86,13 @@ fn limit_with_stderr_case() -> JsValue {
         "stderrDelayMs":LIMIT_STOP_STDERR_DELAY_MS,
     })
 }
+/// rg reports an unsearchable path before the limit stop; the frozen tool keeps it (grep.ts:372-375).
+fn limit_with_buffered_stderr_case() -> JsValue {
+    let mut case = limit_with_stderr_case();
+    case["stderrAfterLimit"] = JsValue::Bool(false);
+    case["stderrFirst"] = JsValue::Bool(true);
+    case
+}
 fn cases() -> Vec<JsValue> {
     let normal = event("/repo/search/a.txt".into(), 3.0, Some("normal\n".into()));
     let missing_text = event("/repo/search/a.txt".into(), 3.0, None);
@@ -138,6 +145,7 @@ fn cases() -> Vec<JsValue> {
         json!({"stdout":wire(&[json!({"type":"match","data":{"path":{"text":"/repo/search/a.txt"},"lines":{"omitted":true},"line_number":3}})],"\n")}),
         json!({"stdout":wire(&[event("/repo/search/a.txt".into(),3.0,Some("needle\n".into()))],"\n"),"stderr":"rg: /repo/search/locked: Permission denied (os error 13)\n","code":2}),
         limit_with_stderr_case(),
+        limit_with_buffered_stderr_case(),
         json!({"stdout":wire(&[event("/repo/search/a.txt".into(),3.0,Some("needle\n".into()))],"\n"),"stderr":format!("rg: {}locked: Permission denied (os error 13)\n","d".repeat(220)),"code":2}),
     ];
     for path in [
@@ -294,46 +302,6 @@ async fn grep_raw_protocol_counting_decoding_and_cached_read_failures_match_froz
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[tokio::test]
-async fn limit_stop_suppresses_buffered_stderr_but_plain_exit_two_keeps_it() {
-    let _environment_lock = FAKE_RG_ENV_LOCK.lock().await;
-    let root = tempfile::tempdir().unwrap();
-    let path = fake_rg(root.path());
-    let _environment = FakeRgEnvironment::install(&path);
-
-    let mut buffered_case = limit_with_stderr_case();
-    buffered_case["stderrAfterLimit"] = JsValue::Bool(false);
-    buffered_case["stderrFirst"] = JsValue::Bool(true);
-    let buffered_result = run_native_case(&buffered_case).await;
-    assert_eq!(buffered_result["result"]["ok"], JsValue::Bool(true));
-    let buffered_value = &buffered_result["result"]["value"];
-    assert_eq!(buffered_value["details"]["matchLimitReached"], json!(1));
-    let buffered_text = buffered_value["content"][0]["text"].as_string().unwrap();
-    assert!(
-        !buffered_text
-            .to_utf8()
-            .unwrap()
-            .contains("Some paths could not be searched")
-    );
-
-    let ordinary_case = json!({
-        "stdout":wire(&[event("/repo/search/a.txt".into(),1.0,Some("needle\n".into()))],"\n"),
-        "stderr":"rg: /repo/search/locked: Permission denied (os error 13)\n",
-        "code":2,
-    });
-    let ordinary_result = run_native_case(&ordinary_case).await;
-    assert_eq!(ordinary_result["result"]["ok"], JsValue::Bool(true));
-    let ordinary_text = ordinary_result["result"]["value"]["content"][0]["text"]
-        .as_string()
-        .unwrap();
-    assert!(
-        ordinary_text
-            .to_utf8()
-            .unwrap()
-            .contains("Some paths could not be searched")
-    );
 }
 
 // Shared support is compiled once per integration target.
