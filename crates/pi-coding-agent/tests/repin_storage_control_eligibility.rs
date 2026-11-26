@@ -46,9 +46,9 @@ fn read_temporary_mailbox_listener_rows(path: &JsString) -> Vec<TemporaryMailbox
     .expect("read temporary mailbox listeners")
 }
 
-fn temporary_listener_identity(
-    rows: &[TemporaryMailboxListenerSnapshot],
-) -> Vec<(String, String, String, Option<String>, Option<String>)> {
+type TemporaryMailboxListenerIdentity = (String, String, String, Option<String>, Option<String>);
+
+fn temporary_listener_identity(rows: &[TemporaryMailboxListenerSnapshot]) -> Vec<TemporaryMailboxListenerIdentity> {
     rows.iter()
         .map(|row| {
             let runtime_instance_id = if row.runtime_instance_id == "replacement" {
