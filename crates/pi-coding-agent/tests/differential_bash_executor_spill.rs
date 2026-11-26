@@ -155,9 +155,10 @@ fn executor_spill_lifetime_environment_and_reentrant_callbacks_match_frozen() {
         json!({"chunks":[large.clone()],"fault":"close","error":"operation-failed"}),
         json!({"chunks":[b"small".to_vec()],"late":true}),
         json!({"chunks":[large.clone()],"late":true,"fault":"late"}),
-        json!({"chunks":[large.clone()],"late":true,"fault":"late","error":"operation-failed"}),
         json!({"chunks":[large.clone()],"chunkError":JsString::from("chunk-")+JsString::from_utf16(vec![0xd800]),"expectFile":true}),
-        json!({"chunks":[large],"fault":"write-close"}),
+        json!({"chunks":[large.clone()],"fault":"write-close"}),
+        // Last: an operation error ends the WriteStream without awaiting asynchronous open/close.
+        json!({"chunks":[large],"late":true,"fault":"late","error":"operation-failed"}),
     ];
     let mut source = oracle::TsOracle::spawn_with_environment(
         "bash-executor-spill-oracle.ts",
@@ -169,7 +170,7 @@ fn executor_spill_lifetime_environment_and_reentrant_callbacks_match_frozen() {
     );
     let expected = source.request(&json!({"id":28061,"cases":cases}));
     assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
-    for index in [10, 11, 12, 18] {
+    for index in [10, 11, 12, 17] {
         let result = &expected["output"][index]["result"];
         assert_eq!(
             result["ok"],
