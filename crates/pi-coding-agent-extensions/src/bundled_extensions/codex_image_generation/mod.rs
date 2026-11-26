@@ -180,11 +180,12 @@ async fn execute_image_generation(
         } => (api_key, headers, env),
         ResolvedRequestAuth::Err { error } => return Err(HandlerError::new(error)),
     };
-    let message = format!(
+    let timeout_message = JsString::from(format!(
         "OpenAI hosted image generation timed out after {}",
         format_timeout(timeout_ms)
-    );
-    let (combined, timer) = spawn_deadline(signal, timeout_ms, message.into());
+    ));
+    let caller_signal = signal.clone();
+    let (combined, timeout_signal, timer) = spawn_deadline(signal, timeout_ms, timeout_message.clone());
     let result = run_generation(
         ImageGenerationRequest {
             prompt: prompt.to_owned(),
@@ -198,7 +199,13 @@ async fn execute_image_generation(
     )
     .await;
     timer.abort();
-    result.map_err(HandlerError::from)
+    let caller_aborted = caller_signal.as_ref().is_some_and(AbortSignal::aborted);
+    let deadline_expired = timeout_signal.aborted() && !caller_aborted;
+    match result {
+        Ok(image) => Ok(image),
+        Err(_) if deadline_expired => Err(HandlerError::new(timeout_message)),
+        Err(error) => Err(HandlerError::from(error)),
+    }
 }
 
 fn save_generated_image(image: &ImageContent, cwd: &JsString) -> Result<JsString, HandlerError> {

@@ -418,6 +418,66 @@ fn missing_session_differential() {
 }
 
 #[test]
+fn indexed_session_without_transcript_fails_instead_of_recreating_it() {
+    let fixture = fixture(&source_lock());
+    let session_dir = fixture.work.join("sessions");
+    std::fs::create_dir_all(&session_dir).expect("session directory");
+    let transcript = session_dir.join("stale-id.jsonl");
+    let session_path = transcript.display().to_string();
+    let cwd = fixture.work.display().to_string();
+    let timestamp = "2026-11-26T12:00:00.000Z";
+    let message_timestamp = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after Unix epoch")
+            .as_millis(),
+    )
+    .expect("message timestamp fits u64");
+    let entries = [
+        serde_json::json!({"type":"session","version":3,"id":"stale-id","timestamp":timestamp,"cwd":cwd}),
+        serde_json::json!({"type":"message","id":"m1","parentId":null,"timestamp":timestamp,"message":{"role":"user","content":"hello","timestamp":message_timestamp}}),
+    ];
+    let contents = entries
+        .iter()
+        .map(|entry| entry.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    std::fs::write(&transcript, contents).expect("seed indexed transcript");
+    let session_dir = session_dir.display().to_string();
+    let args = [
+        "--offline",
+        "--session-dir",
+        &session_dir,
+        "--session",
+        "stale-id",
+        "--model",
+        "missing-model",
+        "-p",
+        "hi",
+    ];
+    let first = run_rust(&fixture, &args);
+    assert!(
+        first.stderr.contains("Model \"missing-model\" not found"),
+        "{}",
+        first.stderr
+    );
+    std::fs::remove_file(&transcript).expect("remove indexed transcript");
+
+    let result = run_rust(&fixture, &args);
+
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains(&format!("Error: Session transcript is missing: {session_path}")),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(std::fs::read_dir(&session_dir).expect("session directory").count(), 0);
+}
+
+#[test]
 fn fork_conflict_differential() {
     assert_matches(&source_lock(), &["--fork", "--session", "x"]);
 }

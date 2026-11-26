@@ -3,7 +3,7 @@ use crate::shared_oracle as oracle;
 
 use bundled::{Harness, HarnessOptions};
 use pi_coding_agent::core::extensions::types::{
-    AgentEndEvent, AgentEndSessionContinuation, MessageEndEvent, SessionShutdownEvent,
+    AgentEndEvent, AgentEndSessionContinuation, AgentSettledEvent, MessageEndEvent, SessionShutdownEvent,
 };
 use pi_coding_agent::core::extensions::{create_extension_runtime, load_extension_from_factory};
 use pi_coding_agent::core::session_manager::{NewSessionOptions, SessionManager, lock_session_manager};
@@ -125,21 +125,23 @@ async fn run_case(ops: &Value) -> Value {
                         })
                         .await;
                 }
-                let messages = message.into_iter().collect();
-                if let Some(handler) = handlers.agent_end.first() {
-                    handler
-                        .call(
-                            AgentEndEvent {
-                                messages,
-                                session_continuation: op["continuation"]
-                                    .as_bool()
-                                    .filter(|value| *value)
-                                    .map(|_| AgentEndSessionContinuation::CwdRelocation),
-                            },
-                            harness.context(),
-                        )
-                        .await
-                        .map(|_| ())
+                if op["continuation"].as_bool() == Some(true) {
+                    if let Some(handler) = handlers.agent_end.first() {
+                        handler
+                            .call(
+                                AgentEndEvent {
+                                    messages: message.into_iter().collect(),
+                                    session_continuation: Some(AgentEndSessionContinuation::CwdRelocation),
+                                },
+                                harness.context(),
+                            )
+                            .await
+                            .map(|_| ())
+                    } else {
+                        Ok(())
+                    }
+                } else if let Some(handler) = handlers.agent_settled.first() {
+                    handler.call(AgentSettledEvent {}, harness.context()).await.map(|_| ())
                 } else {
                     Ok(())
                 }

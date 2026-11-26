@@ -1,8 +1,9 @@
 //! Frozen `extensions/session-archive/src/index.ts`: destructive work runs only at quit.
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
 use crate::core::event_bus::EventRequest;
 use crate::core::extensions::types::{
@@ -27,6 +28,14 @@ enum QuitAction {
     Delete(CurrentSession),
 }
 
+fn notify_session_not_persisted(ctx: &ExtensionCommandContext) -> Result<(), HandlerError> {
+    ctx.ui()?.notify(
+        &"The current session is not persisted.".into(),
+        Some(NotifyType::Warning),
+    )?;
+    Ok(())
+}
+
 fn read_current_session_and_notify(
     command: &str,
     args: &pi_js_compat::js_json::JsString,
@@ -46,12 +55,14 @@ fn read_current_session_and_notify(
     };
     let path = ctx.session_manager()?.get_session_file();
     let Some(path) = path.filter(|path| !path.is_empty()) else {
-        ctx.ui()?.notify(
-            &"The current session is not persisted.".into(),
-            Some(NotifyType::Warning),
-        )?;
+        notify_session_not_persisted(ctx)?;
         return Ok(None);
     };
+    let transcript_path = encode_node_utf8(&path);
+    if !Path::new(&transcript_path).exists() {
+        notify_session_not_persisted(ctx)?;
+        return Ok(None);
+    }
     Ok(Some(CurrentSession { db, path }))
 }
 

@@ -499,6 +499,142 @@ async fn production_bound_child_exposes_the_live_model_and_effort_surface() {
 }
 
 #[tokio::test]
+async fn child_factory_repin_rejects_unavailable_recorded_attached_model() {
+    let env = test_env().await;
+    let captured = Arc::new(Captured::default());
+    let factory = create_production_child_agent_session_factory(child_options(&env, Arc::clone(&captured), None, None));
+    let mut agent = child_agent(&env, "attached", "saved session");
+    agent.origin = Some(pi_coding_agent::core::multi_agent_store::AgentOrigin::Attached);
+    agent.model = Some(AgentModel {
+        provider_id: "faux".to_owned(),
+        model_id: "retired-model".to_owned(),
+        thinking_level: Some("high".to_owned()),
+    });
+
+    let result = factory
+        .call(child_input(&env, agent, SpawnContext::Fresh, "resume saved work"))
+        .await;
+
+    assert_eq!(
+        result.err(),
+        Some("Recorded session model is unavailable: faux/retired-model".into())
+    );
+    assert_eq!(*captured.calls.lock().expect("factory calls"), 0);
+}
+
+#[tokio::test]
+async fn child_factory_repin_uses_parent_project_trust_for_same_cwd() {
+    let env = test_env().await;
+    let rules_dir = std::path::Path::new(&env.cwd).join(".pi/rules");
+    std::fs::create_dir_all(&rules_dir).expect("project rules directory");
+    std::fs::write(rules_dir.join("trust-probe.md"), "CHILD_TRUST_PROBE").expect("project rule");
+
+    for parent_trusted in [false, true] {
+        env.session
+            .settings_manager_handle()
+            .lock()
+            .expect("parent settings")
+            .set_project_trusted(parent_trusted);
+        let system_prompt = Arc::new(Mutex::new(None));
+        let observed_prompt = Arc::clone(&system_prompt);
+        let mut options = child_options(&env, Arc::new(Captured::default()), None, None);
+        options.create_session = Arc::new(move |options| {
+            let observed_prompt = Arc::clone(&observed_prompt);
+            Box::pin(async move {
+                let result = create_agent_session(options).await.map_err(|error| error.message)?;
+                *observed_prompt.lock().expect("child prompt") = Some(result.session.system_prompt());
+                Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
+            })
+        });
+        let factory = create_production_child_agent_session_factory(options);
+        let child = factory
+            .call(child_input(
+                &env,
+                child_agent(&env, "trust-child", "trust probe"),
+                SpawnContext::Fresh,
+                "check project trust",
+            ))
+            .await
+            .expect("build trusted child");
+        let prompt = system_prompt
+            .lock()
+            .expect("captured prompt")
+            .clone()
+            .expect("system prompt");
+        assert_eq!(prompt.contains("CHILD_TRUST_PROBE"), parent_trusted);
+        child.dispose().await.expect("dispose child");
+    }
+}
+
+#[tokio::test]
+async fn child_factory_repin_uses_stored_and_default_project_trust_for_other_cwds() {
+    let env = test_env().await;
+    let parent_dir = std::path::Path::new(&env.cwd).parent().expect("test parent directory");
+    let agent_dir = JsString::from(&env.agent_dir);
+    let trust_store = pi_coding_agent::core::trust_manager::ProjectTrustStore::new(&agent_dir).expect("trust store");
+    let cases = [
+        (
+            "stored-trusted",
+            Some(pi_coding_agent::core::trust_manager::ProjectTrustDecision::Trusted),
+            false,
+            true,
+        ),
+        (
+            "stored-untrusted",
+            Some(pi_coding_agent::core::trust_manager::ProjectTrustDecision::Untrusted),
+            false,
+            false,
+        ),
+        ("unknown-with-rules", None, true, false),
+        ("unknown-without-rules", None, false, true),
+    ];
+
+    for (name, decision, has_rules, expected_trust) in cases {
+        let child_cwd = parent_dir.join(name);
+        std::fs::create_dir_all(&child_cwd).expect("child cwd");
+        let child_cwd = child_cwd.display().to_string();
+        if let Some(decision) = decision {
+            trust_store
+                .set(&JsString::from(&child_cwd), decision)
+                .expect("stored trust decision");
+        }
+        if has_rules {
+            let rules_dir = std::path::Path::new(&child_cwd).join(".pi/rules");
+            std::fs::create_dir_all(&rules_dir).expect("child project rules");
+            std::fs::write(rules_dir.join("trust-probe.md"), "CHILD_TRUST_PROBE").expect("child rule");
+        }
+
+        let observed_trust = Arc::new(Mutex::new(None));
+        let captured_trust = Arc::clone(&observed_trust);
+        let mut options = child_options(&env, Arc::new(Captured::default()), None, None);
+        options.create_session = Arc::new(move |options| {
+            let trust = options
+                .settings_manager
+                .as_ref()
+                .map(|settings| settings.lock().expect("child settings").is_project_trusted());
+            *captured_trust.lock().expect("observed project trust") = trust;
+            Box::pin(async move {
+                let result = create_agent_session(options).await.map_err(|error| error.message)?;
+                Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
+            })
+        });
+        let factory = create_production_child_agent_session_factory(options);
+        let mut agent = child_agent(&env, "trust-child", "trust probe");
+        agent.cwd = child_cwd.into();
+        let child = factory
+            .call(child_input(&env, agent, SpawnContext::Fresh, "check project trust"))
+            .await
+            .expect("build child with resolved project trust");
+
+        assert_eq!(
+            *observed_trust.lock().expect("observed project trust"),
+            Some(expected_trust)
+        );
+        child.dispose().await.expect("dispose child");
+    }
+}
+
+#[tokio::test]
 async fn bound_child_dispose_emits_shutdown_before_releasing_the_session() {
     let mut ts = oracle::TsOracle::spawn(
         "agents-core-repin-oracle.ts",
@@ -740,6 +876,54 @@ async fn child_end_turn_requires_a_current_task_report_then_uses_the_core_tool()
     )
     .await
     .unwrap();
+    assert_eq!(completed.terminate, Some(true));
+}
+
+#[tokio::test]
+async fn child_end_turn_accepts_successful_parent_delivery_without_assistant_text() {
+    let env = test_env().await;
+    let definition = create_child_end_turn_tool_definition();
+    append_user(&env.session_manager, "Current task");
+
+    let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux-1", "faux", 2.0);
+    let arguments = json!({"body":"Current child report"})
+        .as_object()
+        .expect("tool call arguments")
+        .clone();
+    assistant
+        .content
+        .push(pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+            "parent-report",
+            "contact_parent",
+            arguments,
+        )));
+    assistant.stop_reason = StopReason::ToolUse;
+    lock_session_manager(&env.session_manager)
+        .append_message(AgentMessage::Assistant(Box::new(assistant)))
+        .expect("append parent report call");
+    let result: AgentMessage = pi_js_compat::js_json::from_value(&json!({
+        "role":"toolResult",
+        "toolCallId":"parent-report",
+        "toolName":"contact_parent",
+        "content":[{"type":"text","text":"Contacted parent."}],
+        "details":{"message":{"id":"message-1","status":"pending"}},
+        "isError":false,
+        "timestamp":3
+    }))
+    .expect("parent delivery result");
+    lock_session_manager(&env.session_manager)
+        .append_message(result)
+        .expect("append parent delivery result");
+
+    let completed = (definition.execute)(
+        "end-after-parent-report".to_owned(),
+        json!({"reason":"Done"}),
+        None,
+        None,
+        Some(env.session.extension_runner().create_context()),
+    )
+    .await
+    .expect("a successful contact_parent report is sufficient for a child");
     assert_eq!(completed.terminate, Some(true));
 }
 

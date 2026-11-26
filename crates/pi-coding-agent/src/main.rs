@@ -192,7 +192,7 @@ pub fn first_party_extension_factory(name: &str, factory: ExtensionFactory) -> I
 pub struct FirstPartyOrchestration {
     pub store: Arc<MultiAgentStore>,
     pub runtime_handles: crate::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles,
-    pub select_agent_view: Arc<Mutex<Option<crate::bundled_extensions::agents_core::runtime::SelectAgentView>>>,
+    pub is_agent_view_user_owned: Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub fn create_first_party_extension_factories(
@@ -241,21 +241,15 @@ pub fn create_first_party_extension_factories(
                 multi_agent_store: Some(Arc::clone(store)),
                 session_dir: None,
             });
-        let select_agent_view = {
-            let slot = Arc::clone(&orchestration.select_agent_view);
-            Arc::new(move |agent_id: &JsString| {
-                let selector = slot.lock().expect("agent view selector").clone();
-                match selector {
-                    Some(selector) => selector(agent_id),
-                    None => Box::pin(async { None }),
-                }
-            }) as crate::bundled_extensions::agents_core::runtime::SelectAgentView
+        let is_agent_view_user_owned = {
+            let view_ownership = Arc::clone(&orchestration.is_agent_view_user_owned);
+            Arc::new(move || view_ownership.load(std::sync::atomic::Ordering::SeqCst))
         };
         crate::bundled_extensions::agents_core::runtime::MultiAgentExtensionOptions {
             create_attached_session: Some(attached_session_factory),
             create_child_session: Some(child_agent_session_factory),
             runtime_handles: Some(orchestration.runtime_handles.clone()),
-            select_agent_view: Some(select_agent_view),
+            is_agent_view_user_owned: Some(is_agent_view_user_owned),
             store: Some(Arc::clone(store)),
             ..Default::default()
         }
@@ -1303,15 +1297,24 @@ fn report_session_error(error: &SessionManagerError) -> MainFailure {
 
 fn open_session_or_exit(
     path: &JsString,
+    cwd: &JsString,
     session_dir: Option<&JsString>,
     control_db_path: Option<&JsString>,
+    require_transcript: bool,
 ) -> MainResult<SessionManager> {
+    let transcript_path = crate::core::session_transcript::read_session_transcript_path(path);
+    if require_transcript && !Path::new(&encode_node_utf8(&transcript_path)).exists() {
+        console_error(Chalk::stderr().red(js_format!("Error: Session transcript is missing: {}", path)));
+        return Err(MainExit(1).into());
+    }
     let restored = match control_db_path {
         Some(db) => crate::core::session_archive_storage::restore_archived_session(db, path)
             .map_err(|error| report_session_error(&error))?,
         None => path.clone(),
     };
-    SessionManager::open(&restored, session_dir, None).map_err(|error| report_session_error(&error))
+    let transcript_path = crate::core::session_transcript::read_session_transcript_path(&restored);
+    let cwd_override = (!Path::new(&encode_node_utf8(&transcript_path)).exists()).then_some(cwd);
+    SessionManager::open(&restored, session_dir, cwd_override).map_err(|error| report_session_error(&error))
 }
 
 fn fork_session_or_exit(
@@ -1475,8 +1478,9 @@ pub async fn create_session_manager(
         })?;
 
         return match resolved {
-            ResolvedSession::Path(path) | ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => {
-                open_session_or_exit(&path, session_dir, control_db_path)
+            ResolvedSession::Path(path) => open_session_or_exit(&path, cwd, session_dir, control_db_path, false),
+            ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => {
+                open_session_or_exit(&path, cwd, session_dir, control_db_path, true)
             }
             ResolvedSession::NotFound(arg) => {
                 console_error(Chalk::stderr().red(js_format!("No session found matching '{}'", arg)));
@@ -1490,7 +1494,13 @@ pub async fn create_session_manager(
         stop_theme_watcher();
         match outcome {
             crate::cli::session_picker::SelectSessionOutcome::Selected(path) => {
-                return open_session_or_exit(&path, session_dir, control_db_path);
+                let restored = match control_db_path {
+                    Some(db) => crate::core::session_archive_storage::restore_archived_session(db, &path)
+                        .map_err(|error| report_session_error(&error))?,
+                    None => path,
+                };
+                return SessionManager::open(&restored, session_dir, None)
+                    .map_err(|error| report_session_error(&error));
             }
             crate::cli::session_picker::SelectSessionOutcome::Cancelled => {
                 console_log(Chalk::stdout().dim("No session selected"));
@@ -1508,7 +1518,7 @@ pub async fn create_session_manager(
         && let Ok(Some(ResolvedSession::Local(path))) =
             find_local_session_by_exact_id(session_id, cwd, session_dir, control_db_path)
     {
-        return open_session_or_exit(&path, session_dir, control_db_path);
+        return SessionManager::open(&path, session_dir, None).map_err(|error| report_session_error(&error));
     }
     let options = session_id.map(|id| NewSessionOptions {
         id: Some(id),
@@ -2003,13 +2013,11 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     }
 
     let runtime_extension_factories: Arc<Mutex<Vec<InlineExtension>>> = Arc::new(Mutex::new(Vec::new()));
-    let interactive_agent_view_selector: Arc<
-        Mutex<Option<crate::bundled_extensions::agents_core::runtime::SelectAgentView>>,
-    > = Arc::new(Mutex::new(None));
+    let interactive_agent_view_user_owned = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let orchestration = (parsed.no_supervisor != Some(true)).then(|| FirstPartyOrchestration {
         store: create_first_party_multi_agent_store(),
         runtime_handles: crate::bundled_extensions::agents_core::runtime::create_multi_agent_runtime_handles(),
-        select_agent_view: Arc::clone(&interactive_agent_view_selector),
+        is_agent_view_user_owned: Arc::clone(&interactive_agent_view_user_owned),
     });
     let first_party_extension_factories = create_first_party_extension_factories(
         orchestration.clone(),
@@ -2419,10 +2427,10 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
             wake_wait_agents_after_steering: controls.wake_wait_agents_after_steering,
             steer_multi_agent: Some(controls.steer_multi_agent),
             cancel_multi_agent: controls.cancel_multi_agent,
-            agent_view_selector_slot: Some(Arc::clone(&interactive_agent_view_selector)),
         };
+        let mode_user_owned_flag = Arc::clone(&interactive_agent_view_user_owned);
         let local = tokio::task::LocalSet::new();
-        let code = local
+        let run_result = local
             .run_until(async move {
                 use crate::modes::interactive::interactive_mode::{
                     ResolvedMutationTarget, bind_interactive_mode_session_mutation_target_resolver,
@@ -2441,6 +2449,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
                         None => Ok(None),
                     }),
                 );
+                mode_user_owned_flag.store(true, std::sync::atomic::Ordering::SeqCst);
                 if startup_benchmark {
                     let result = run_interactive_action_or_report_terminal_error(|| mode.init(), None).await?;
                     if !result.ok {
@@ -2460,8 +2469,9 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
                 }
                 Ok(None)
             })
-            .await?;
-        return Ok(code);
+            .await;
+        interactive_agent_view_user_owned.store(false, std::sync::atomic::Ordering::SeqCst);
+        return run_result;
     }
 
     print_timings();

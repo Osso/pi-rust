@@ -14,11 +14,11 @@ Source: `packages/coding-agent/extensions/codex-usage/src/index.ts`. Rust:
 | `usage` command (`reset`, invalid args, read usage) | `handle_usage_command` | differential `command-*` |
 | `readCodexUsage` (provider token, account info, GET, JSON) | `read_codex_usage` | differential `command-usage`, `command-failed`, `command-empty-body` |
 | `resolveCodexProviderId` (model api `openai-codex-responses` else default) | `resolve_codex_provider_id` | differential `command-gc-provider` |
-| `readCodexAccessToken` (login error text) | `read_codex_access_token` | differential `command-missing-login`; behavioral test |
+| `readCodexAccessToken` (provider-scoped lookup; throw on OAuth refresh failure) | `read_codex_access_token_for_provider` | differential `command-missing-login`; `usage_reports_oauth_refresh_failure_instead_of_missing_login` |
 | `createCodexHeaders` | `create_codex_headers` | differential request headers |
 | `readJsonResponse` (status error, empty body `{}`) | `read_json_response` | differential `command-failed`, `command-empty-body` |
-| `resetCodexUsageAndSendResult` (no credits, confirm, consume, re-read) | `reset_codex_usage_and_send_result` | differential `reset-declined`, `reset-no-credit`, `reset-success` |
-| `consumeCodexUsageResetCredit` (UUID request id, POST) | `consume_codex_usage_reset_credit` | differential `reset-success` request |
+| `resetCodexUsageAndSendResult` (provider-stable confirmation, consume, refresh failure report) | `reset_codex_usage_and_send_result`, `read_post_reset_usage` | differential `reset-declined`, `reset-no-credit`, `reset-success`; `reset_keeps_the_provider_selected_before_confirmation`; `reset_reports_consumption_when_usage_refresh_fails_and_redacts_token` |
+| `consumeCodexUsageResetCredit` (provider-scoped token, UUID request id, POST; redact response errors) | `consume_codex_usage_reset_credit`, `redact_codex_token` | differential `reset-success` request; `reset_redacts_token_from_consumption_response_error` |
 | `formatResetResponse` | `format_reset_response` | behavioral `formats_reset_responses` |
 | `sendCodexUsageMessage` (`customType: "codex-usage"`, `display: true`) | `send_codex_usage_message` | differential messages |
 
@@ -86,7 +86,7 @@ Proof: [lane ledger](../bundled-ext-b-proof.md). Auth lookup now calls `authStor
 | `account-usage.ts::isUsageScope` and `handleUsageAccounts` | `bridge::UsageScope`, `bridge::handle_usage_accounts` | `usage_claude_scope_sends_the_scoped_account_report_without_provider_reads`, `usage_all_orders_fenced_account_platform_and_deepseek_sections` |
 | `account-usage.ts::readAccountRows` / Claude request and row validation | `bridge::read_claude_account_rows`, `format_claude_account_row`, `parse_claude_window`, `dispatch_claude_usage_request` | existing frozen Claude bridge cases and scoped report tests |
 | `account-usage.ts::formatAccountReport` / `sendUsageReport` | `bridge::format_account_report`, `send_usage_sections_report`, `send_usage_report` | exact fenced section order, busy notification and next-turn delivery in `usage_all_orders_fenced_account_platform_and_deepseek_sections` |
-| `deepseek-usage.ts` payload mappers | `deepseek::{map_opencode_go_usage,map_open_grove_usage,map_openrouter_usage,map_deepseek_balance,map_command_code_usage}` | four module tests for windows, reset columns, monthly allowance, balances, and missing values |
+| `deepseek-usage.ts` payload mappers | `deepseek::{map_opencode_go_usage,map_open_grove_usage,map_openrouter_usage,map_deepseek_balance,map_command_code_usage,iso_epoch_seconds}` | module tests cover windows, reset columns, monthly allowance, USD/non-USD balances, UTF-16 currency, epoch-zero resets, and missing values |
 | `deepseek-usage.ts::readDeepseekRows` / report | `deepseek::{read_deepseek_rows,format_deepseek_usage}` | `usage_deepseek_reads_each_pool_provider_and_keeps_partial_errors`, `usage_deepseek_marks_missing_credentials_without_fetching` |
 | `openai-platform-usage.ts::readOpenAiPlatformRows` / `sumOpenAiSpend` | `openai_platform::{read_openai_platform_rows,sum_openai_spend}` | `usage_openai_scope_reads_account_and_admin_keys_for_platform_spend`, missing-admin and costs-failure tests, UTC bucket unit test |
 | `usage-shared.ts` scope labels, reset/percent formatting, error sanitization | `bridge` report helpers, `format_percent`, `deepseek` and `openai_platform` formatters | complete 22-test `codex_usage_extension` filter and module mapper tests |
@@ -134,3 +134,19 @@ tables against the frozen modules. The full `codex_usage_extension` filter passe
 Recorded parity exclusions remain: adversarial wrong-type JSON, runtime-only
 crypto absence, OS/runtime fault shapes, invalid UTF-8 admin-key files, and
 numeric/date extremes. No live provider or live user state is used.
+
+## Current-pin `e731bb033` deltas (2026-11-26)
+
+| Pinned behavior | Rust item | Behavioral proof |
+|---|---|---|
+| Keep the selected provider stable while reset confirmation is open | `reset_codex_usage_and_send_result`, `consume_codex_usage_reset_credit`, `read_post_reset_usage` | `reset_keeps_the_provider_selected_before_confirmation` changes the active model during confirmation and checks all three request credentials |
+| Show OAuth refresh rejection instead of converting it to a missing-login result | `read_codex_access_token_for_provider` | `usage_reports_oauth_refresh_failure_instead_of_missing_login` |
+| Redact the access token in reset response errors; retain the consumed-reset message when the post-reset usage read fails | `redact_codex_token`, `read_post_reset_usage` | `reset_redacts_token_from_consumption_response_error`, `reset_reports_consumption_when_usage_refresh_fails_and_redacts_token` |
+| Prefer a USD balance, otherwise format the first DeepSeek balance with its currency; preserve UTF-16 units | `deepseek::map_deepseek_balance`, `DeepseekUsageData.balance` | `maps_deepseek_usd_balance_and_formats_unreported_cells` |
+| Use the shared ISO reset conversion for Command Code monthly periods | `deepseek::map_command_code_usage`, `iso_epoch_seconds` | `maps_command_code_windows_monthly_allowance_and_balance` checks epoch zero |
+
+**VERIFIED (pinned diff + Rust tests):** These corrections match the frozen
+`codex-usage.ts` and `deepseek-usage.ts` changes between `258073c32` and
+`e731bb033`. The `codex_usage_extension` filter passes 27/27 tests, and the
+focused DeepSeek module filter passes 5/5. Proof uses fixture credentials and
+mock fetch responses; no live provider is called.

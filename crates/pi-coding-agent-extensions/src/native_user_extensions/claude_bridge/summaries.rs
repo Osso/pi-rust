@@ -40,13 +40,13 @@ pub(super) fn stream(
                     } else {
                         "runIsolatedSummary threw; pushing terminal error"
                     },
-                    error,
+                    &error.error,
                 )
             })
         } else {
             Ok(())
         };
-        let result = logging.and(result);
+        let result = logging.map_err(SummaryFailure::from).and(result);
         let now = match super::account_state::now_seconds() {
             Ok(now) => now * 1000.0,
             Err(error) => {
@@ -63,13 +63,18 @@ pub(super) fn stream(
                     message: output,
                 });
             }
-            Err(error) => {
+            Err(failure) => {
+                let SummaryFailure { error, retry_after_ms } = failure;
+                let error = *error;
                 let aborted = signal.aborted();
                 output.stop_reason = if aborted {
                     StopReason::Aborted
                 } else {
                     StopReason::Error
                 };
+                if !aborted {
+                    output.retry_after_ms = retry_after_ms;
+                }
                 output.error_message = Some(if aborted {
                     "Operation aborted".into()
                 } else {
@@ -163,8 +168,24 @@ fn load_summary_executable(bridge: &BridgeProvider, cwd: &Path) -> Result<PathBu
 struct Attempt {
     text: JsString,
     error: Option<JsString>,
+    retry_after_ms: Option<f64>,
     quota: Option<Option<f64>>,
 }
+
+struct SummaryFailure {
+    error: Box<CallbackError>,
+    retry_after_ms: Option<f64>,
+}
+
+impl From<CallbackError> for SummaryFailure {
+    fn from(error: CallbackError) -> Self {
+        Self {
+            error: Box::new(error),
+            retry_after_ms: None,
+        }
+    }
+}
+
 async fn consume(
     launch: &LaunchOptions,
     prompt: &JsString,
@@ -213,6 +234,7 @@ async fn consume_query(
     let mut assistant = JsString::default();
     let mut final_text = JsString::default();
     let mut error = None;
+    let mut retry_after_ms = None;
     let mut quota = None;
     let mut rejection = None;
     let mut first = true;
@@ -261,6 +283,7 @@ async fn consume_query(
                     .and_then(|error| quota_rejection(error, rejection.as_ref()));
                 if let (Some(failure), Some(rejection)) = (&error, &rejection) {
                     error = Some(super::rate_limit::label(rejection, failure));
+                    retry_after_ms = super::rate_limit::retry_after_ms_from_rejection(rejection)?;
                 }
                 if error.is_none() {
                     final_text = string(&frame, "result");
@@ -270,10 +293,15 @@ async fn consume_query(
             _ => {}
         }
     }
-    process.close().await?;
+    if let Err(close_error) = process.close().await
+        && quota.is_none()
+    {
+        return Err(close_error);
+    }
     Ok(Attempt {
         text: if final_text.is_empty() { assistant } else { final_text },
         error,
+        retry_after_ms,
         quota,
     })
 }
@@ -283,7 +311,7 @@ async fn run_summary(
     context: &Context,
     options: &SimpleStreamOptions,
     terminal_logged: &mut bool,
-) -> Result<JsString, CallbackError> {
+) -> Result<JsString, SummaryFailure> {
     let prompt = extract_prompt(
         context,
         options.stream.cache_retention == Some(pi_ai::types::CacheRetention::None),
@@ -321,7 +349,7 @@ async fn run_summary(
         if let Some(name) = &launch.account_profile
             && !attempted.insert(name.clone())
         {
-            return Err(CallbackError::new(super::account_state::ACCOUNTS_EXHAUSTED));
+            return Err(CallbackError::new(super::account_state::ACCOUNTS_EXHAUSTED).into());
         }
         bridge.logs.as_ref().map_err(|e| e.clone())?.debug(format!(
             "compact summary: spawn model={} registeredModel={} promptLen={}",
@@ -368,7 +396,7 @@ async fn run_summary(
                         "compact summary: error {}",
                         super::account_state::ACCOUNTS_EXHAUSTED
                     ))?;
-                    return Err(CallbackError::new(super::account_state::ACCOUNTS_EXHAUSTED));
+                    return Err(CallbackError::new(super::account_state::ACCOUNTS_EXHAUSTED).into());
                 }
             };
             launch = bridge.launch_options_for_profile(
@@ -389,7 +417,10 @@ async fn run_summary(
                 .as_ref()
                 .map_err(|e| e.clone())?
                 .debug(pi_js_compat::js_format!("compact summary: error {}", error))?;
-            return Err(CallbackError::new(error));
+            return Err(SummaryFailure {
+                error: Box::new(CallbackError::new(error)),
+                retry_after_ms: attempt.retry_after_ms,
+            });
         }
         if attempt.text.trim().is_empty() {
             *terminal_logged = true;
@@ -398,7 +429,7 @@ async fn run_summary(
                 .as_ref()
                 .map_err(|e| e.clone())?
                 .debug("compact summary: error Claude Code summary returned empty text")?;
-            return Err(CallbackError::new("Claude Code summary returned empty text"));
+            return Err(CallbackError::new("Claude Code summary returned empty text").into());
         }
         bridge
             .logs

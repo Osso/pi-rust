@@ -1,3 +1,9 @@
+# Goal scheduling — re-pin `e731bb033`
+
+The pin adds two observable wait rules. A successful `wait_agent` result with `details.timedOut === true` is only a wait-slice timeout: issue another wait with the same abort signal and keep the original 55-minute review deadline. A real wake claims the wait epoch and emits `onAgentWake`; when the parent turn is not idle, retain the wake evidence and retry review after the turn ends instead of reviewing during the run.
+
+Native behavioral tests exercise a timed-out slice followed by the 55-minute deadline, and a real agent wake while the turn is active followed by review at idle. The existing frozen timeout/wake/error/clear matrices cover the prior scheduling contract; independent event-loop races and pathological result shapes remain repository-policy gaps.
+
 # Goal scheduling — frozen `258073c32`
 
 | Surface | Native map / proof | Status |

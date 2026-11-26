@@ -15,11 +15,12 @@ pub(super) fn spawn_deadline(
     caller: Option<AbortSignal>,
     timeout_ms: u64,
     message: JsString,
-) -> (AbortSignal, tokio::task::JoinHandle<()>) {
+) -> (AbortSignal, AbortSignal, tokio::task::JoinHandle<()>) {
     let controller = AbortController::new();
+    let timeout_signal = controller.signal();
     let signal = match caller {
-        Some(caller) => AbortSignal::any(&[caller, controller.signal()]),
-        None => controller.signal(),
+        Some(caller) => AbortSignal::any(&[caller, timeout_signal.clone()]),
+        None => timeout_signal.clone(),
     };
     let delay = pi_js_compat::node_timers::normalize_timeout_delay(timeout_ms as f64);
     let sleep = tokio::time::sleep(std::time::Duration::from_secs_f64(delay / 1000.0));
@@ -27,5 +28,5 @@ pub(super) fn spawn_deadline(
         sleep.await;
         controller.abort(Some(AbortReason::Error(NativeNodeError::new("Error", message))));
     });
-    (signal, timer)
+    (signal, timeout_signal, timer)
 }

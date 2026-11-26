@@ -1,5 +1,6 @@
 //! User-visible Claude subscription rate-limit warnings and failure labels.
 use super::stream::string;
+use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_json::{JsString, JsValue};
 
 #[derive(Default)]
@@ -50,6 +51,15 @@ impl WarningState {
         ))
     }
 }
+pub(super) fn retry_after_ms_from_rejection(rejection: &JsValue) -> Result<Option<f64>, CallbackError> {
+    let reset_at = rejection.get("resetsAt").and_then(JsValue::as_f64);
+    let Some(reset_at) = reset_at.filter(|reset_at| reset_at.is_finite()) else {
+        return Ok(None);
+    };
+    let now_ms = super::account_state::now_seconds()? * 1000.0;
+    Ok(Some((reset_at * 1000.0 - now_ms).max(0.0)))
+}
+
 pub(super) fn label(rejection: &JsValue, failure: &JsString) -> JsString {
     let kind = string(rejection, "rateLimitType");
     let kind = if kind.is_empty() {

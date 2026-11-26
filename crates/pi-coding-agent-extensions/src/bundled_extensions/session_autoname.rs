@@ -1,6 +1,6 @@
 //! Frozen `session-autoname`: the model names persisted main sessions through a tool.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use pi_agent_core::agent::types::AgentToolResult;
 use pi_ai::types::{TextContent, TextOrImageContent};
@@ -11,10 +11,8 @@ use serde_json::json;
 use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError, ToolDefinition};
 
 const MAX_NAME_CHARS: usize = 80;
-type SharedLastWrite = Arc<Mutex<Option<(JsString, f64)>>>;
 
 pub fn session_autoname_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
-    let last_write: SharedLastWrite = Arc::new(Mutex::new(None));
     let extension = pi.clone();
     pi.register_tool(ToolDefinition {
         name: "set_session_name".into(),
@@ -34,10 +32,9 @@ pub fn session_autoname_extension(pi: &ExtensionApi) -> Result<(), HandlerError>
         execution_mode: None,
         execute: Arc::new(move |_id, params, _signal, _update, ctx| {
             let extension = extension.clone();
-            let last_write = last_write.clone();
             Box::pin(async move {
                 let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-                execute_name_tool(&extension, &ctx, &params, &last_write)
+                execute_name_tool(&extension, &ctx, &params)
             })
         }),
         render_call: None,
@@ -49,7 +46,6 @@ fn execute_name_tool(
     pi: &ExtensionApi,
     ctx: &ExtensionContext,
     params: &JsValue,
-    last_write: &SharedLastWrite,
 ) -> Result<AgentToolResult, HandlerError> {
     let raw_name = params
         .get("name")
@@ -61,13 +57,7 @@ fn execute_name_tool(
     }
 
     let session_id = ctx.session_manager()?.get_session_id();
-    let expected_revision = {
-        let last_write = last_write.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match last_write.as_ref() {
-            Some((last_session_id, revision)) if last_session_id == &session_id => Some(*revision),
-            _ => None,
-        }
-    };
+    let expected_revision = read_last_write_revision(ctx, &session_id)?;
     let result = pi.set_session_name(&name, Some(expected_revision))?;
     let Some(revision) = result.revision.as_ref().copied().filter(|_| result.written) else {
         return Ok(name_result(
@@ -76,9 +66,44 @@ fn execute_name_tool(
             Some(true),
         ));
     };
-    *last_write.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((session_id, revision as f64));
+    Ok(successful_name_result(name, revision as f64, session_id))
+}
+
+fn read_last_write_revision(ctx: &ExtensionContext, session_id: &JsString) -> Result<Option<f64>, HandlerError> {
+    let entries = ctx.session_manager()?.get_entries();
+    for entry in entries.iter().rev() {
+        let Some(message) = entry.as_message() else {
+            continue;
+        };
+        let Some(result) = message.message.as_tool_result() else {
+            continue;
+        };
+        if result.tool_name != "set_session_name" || result.is_error {
+            continue;
+        }
+        let Some(details) = result.details.as_ref().and_then(JsValue::as_object) else {
+            return Ok(None);
+        };
+        let belongs_to_session = details
+            .get("sessionId")
+            .and_then(JsValue::as_string)
+            .is_some_and(|revision_session_id| revision_session_id == session_id);
+        if !belongs_to_session {
+            return Ok(None);
+        }
+        return Ok(details.get("revision").and_then(JsValue::as_f64));
+    }
+    Ok(None)
+}
+
+fn successful_name_result(name: JsString, revision: f64, session_id: JsString) -> AgentToolResult {
     let message = JsString::from("Session name set to \"") + &name + "\".";
-    Ok(name_result(message, name, None))
+    AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new(message))],
+        details: Some(pi_js_compat::js_json!({"name": name, "revision": revision, "sessionId": session_id})),
+        is_error: None,
+        terminate: None,
+    }
 }
 
 fn describe_ineligible_session(ctx: &ExtensionContext, name: &JsString) -> Result<Option<JsString>, HandlerError> {

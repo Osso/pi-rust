@@ -26,7 +26,8 @@ use crate::supervisor::service::{
     parse_supervisor_response, run_supervisor_request, supervisor_instruction_rejection_feedback,
 };
 
-pub const GENERIC_GOAL_CONTINUATION: &str = "Continue working toward the active goal.";
+pub const GENERIC_GOAL_CONTINUATION: &str =
+    "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text.";
 const SUPERVISOR_MODEL_ID: &str = "gpt-6.1-sol";
 type InstructionReviewAuth = (Option<JsString>, Option<ProviderHeaders>, Option<ProviderEnv>);
 
@@ -409,12 +410,15 @@ pub async fn evaluate_and_complete_supervisor_request(
     let Some(completed) = read_supervisor_request(control_db_path, request.id)? else {
         return Ok(());
     };
-    if completed.status != SupervisorRequestStatus::Completed {
-        return Ok(());
-    }
     let (Some(response), Some(reply_to)) = (completed.response, completed.reply_to) else {
         return Ok(());
     };
+    if !matches!(
+        completed.status,
+        SupervisorRequestStatus::Completed | SupervisorRequestStatus::Escalated
+    ) {
+        return Ok(());
+    }
     let route = js_json::from_value::<SupervisorReplyRoute>(&reply_to)
         .map_err(|error| ControlDbError::new(error.to_string()))?;
     let request_kind = js_json::to_value(&completed.kind).map_err(|error| ControlDbError::new(error.to_string()))?;

@@ -319,11 +319,15 @@ async fn rust_fast_results(cases: &[Value]) -> Vec<Value> {
                         .expect("before_provider_request handler")
                         .clone();
                     let payload = op.get("payload").cloned().unwrap_or(Value::Null);
+                    let event_model = op
+                        .get("model")
+                        .and_then(|model| fast_model(&json!({"model": model.clone()})))
+                        .unwrap_or_else(|| request_model.clone());
                     let result = handler
                         .call(
                             BeforeProviderRequestEvent {
                                 payload: payload.clone(),
-                                model: request_model.clone(),
+                                model: event_model,
                             },
                             harness.context(),
                         )
@@ -366,6 +370,23 @@ async fn differential_codex_fast_handlers() {
         json!({"name": "restore-configured", "model": {}, "settings": {"defaultCodexFastMode": "priority"}, "ops": [{"kind": "session_start"}]}),
         json!({"name": "model-switch", "model": {}, "ops": [{"kind": "command", "args": "on"}, {"kind": "model_select", "model": {"provider": "anthropic", "api": "anthropic-messages"}}, {"kind": "model_select", "model": {}}]}),
         json!({"name": "openai-provider", "model": {"provider": "openai", "api": "openai-responses"}, "ops": [{"kind": "command", "args": "on"}]}),
+        json!({
+            "name": "pool-request-model",
+            "model": {"modelId": "codex-pool", "provider": "pool", "api": "pool"},
+            "branch": [{"customType": "codex-fast-mode", "data": {"serviceTier": "priority"}}],
+            "ops": [
+                {"kind": "session_start"},
+                {
+                    "kind": "before_provider_request",
+                    "model": {
+                        "modelId": "gpt-6-sol",
+                        "provider": "openai-codex",
+                        "api": "openai-codex-responses"
+                    },
+                    "payload": {"model": "gpt-6-sol"}
+                }
+            ]
+        }),
     ];
     let mut ts = TsOracle::spawn("bundled-extensions-a-oracle.ts", LOOP_SOURCE);
     let response = ts.request(&json!({"id": 2, "operation": "fast", "cases": cases}));
@@ -635,8 +656,8 @@ async fn differential_effort_handlers() {
         json!({"name":"disabled-reactivate-thinking","model":{},"activeTools":["read","spawn_agent"],"ops":[{"kind":"command","command":"multi-agent","args":"disabled"},{"kind":"thinking_level_select","level":"ultra"}]}),
         json!({"name":"raw-policy-blocks","model":{},"ops":[{"kind":"command","command":"multi-agent","args":"disabled"},{"kind":"before_agent_start","systemPrompt":JsString::from_utf16(vec![0xd800])+"\n<multi_agent_mode>one</multi_agent_mode>\n\n<multi_agent_mode>two</multi_agent_mode>\n"+JsString::from_utf16(vec![0xdc00])}]}),
         json!({"name":"cancel-delegation-selector","model":{},"ops":[{"kind":"command","command":"multi-agent","args":""}]}),
-        json!({"name":"disable-tools","model":{},"activeTools":["read","spawn_agent","send_agent_message","spawn_agent","custom"],"ops":[{"kind":"command","command":"multi-agent","args":"disabled"},{"kind":"before_agent_start","systemPrompt":"base\n\n<multi_agent_mode>old policy</multi_agent_mode>"}]}),
-        json!({"name":"restore-tools","model":{},"activeTools":["read","spawn_agent","wait_agent"],"ops":[{"kind":"command","command":"multi-agent","args":"disabled"},{"kind":"command","command":"multi-agent","args":"proactive"}]}),
+        json!({"name":"disable-tools","model":{},"activeTools":["read","spawn_agent","set_agent_model","send_agent_message","spawn_agent","custom"],"ops":[{"kind":"command","command":"multi-agent","args":"disabled"},{"kind":"before_agent_start","systemPrompt":"base\n\n<multi_agent_mode>old policy</multi_agent_mode>"}]}),
+        json!({"name":"restore-tools","model":{},"activeTools":["read","spawn_agent","set_agent_model","wait_agent"],"ops":[{"kind":"command","command":"multi-agent","args":"disabled"},{"kind":"command","command":"multi-agent","args":"proactive"}]}),
         json!({"name":"disabled-ultra","model":{},"thinkingLevel":"ultra","ops":[{"kind":"command","command":"multi-agent","args":"disabled"}]}),
         json!({"name":"select-active","model":{},"selectResult":"active","ops":[{"kind":"command","command":"multi-agent","args":""}]}),
         json!({"name": "select-high", "model": {}, "selectResult": "high", "ops": [{"kind": "command", "command": "effort", "args": ""}]}),

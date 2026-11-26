@@ -188,7 +188,7 @@ async fn run_search_with_timeout(
         "OpenAI hosted web_search timed out after {}",
         format_timeout(timeout_ms)
     );
-    let (signal, timer) = spawn_deadline(request.signal.clone(), timeout_ms, message.into());
+    let (signal, _timeout_signal, timer) = spawn_deadline(request.signal.clone(), timeout_ms, message.into());
     if let Some(reason) = signal.reason() {
         timer.abort();
         return Err(web_search_abort_error(reason));

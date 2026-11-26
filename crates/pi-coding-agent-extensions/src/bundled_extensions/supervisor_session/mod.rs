@@ -1,5 +1,6 @@
 //! Rust port of the pinned `supervisor-session` bundled extension.
 
+pub mod ask_command;
 pub mod due_tasks;
 pub mod inspect_session_tool;
 pub mod request_message;
@@ -27,6 +28,7 @@ pub fn supervisor_session_extension(
         request_message::supervisor_request_message_renderer(),
     )
     .map_err(HandlerError::new)?;
+    ask_command::register_ask_command(pi)?;
     register_tool_gate(pi, Arc::clone(&server))?;
     register_before_agent_start(pi)?;
     register_session_lifecycle(pi, server, due_tasks)?;

@@ -245,9 +245,8 @@ async fn claude_bridge_lifecycle_branch_summary_takes_over_navigation_and_cancel
     assert!(result.summary.is_none());
 }
 
-/// index.ts:3011-3042 + reinjectPriorCompactionFileOps (:1014-1023), delivered
-/// through the host `compaction` event (user decision 2026-10-26). Re-runs in a
-/// child test process with CLAUDE_BRIDGE_DEBUG=1 because logging is process-wide.
+/// Compaction takeover and prior-file-op reinjection through the pinned `compaction` hook.
+/// Re-runs in a child test process with CLAUDE_BRIDGE_DEBUG=1 because logging is process-wide.
 #[tokio::test]
 async fn claude_bridge_compaction_takeover_reinjects_prior_file_ops_and_cancels_on_error() {
     if std::env::var("CLAUDE_BRIDGE_DEBUG").as_deref() != Ok("1") {
@@ -286,10 +285,10 @@ async fn claude_bridge_compaction_takeover_reinjects_prior_file_ops_and_cancels_
     );
     let module_log = std::fs::read_to_string(super::logging::debug_path().unwrap()).unwrap();
     for line in [
-        "session_before_compact: takeover reason=threshold willRetry=false isSplitTurn=false messages=1 turnPrefix=0\n",
+        "compaction: takeover reason=threshold willRetry=false isSplitTurn=false messages=1 turnPrefix=0\n",
         "compact takeover: re-injected prior file ops read=1 modified=1\n",
         &format!(
-            "session_before_compact: takeover complete summaryLen={}\n",
+            "compaction: takeover complete summaryLen={}\n",
             compaction.summary.len()
         ),
     ] {
@@ -305,7 +304,7 @@ async fn claude_bridge_compaction_takeover_reinjects_prior_file_ops_and_cancels_
     assert!(result.compaction.is_none());
     let module_log = std::fs::read_to_string(super::logging::debug_path().unwrap()).unwrap();
     assert!(
-        module_log.contains("session_before_compact: takeover failed; cancelling to avoid native compact fallback"),
+        module_log.contains("compaction: takeover failed; cancelling to avoid native compact fallback"),
         "{module_log}"
     );
 }

@@ -220,34 +220,41 @@ impl DueTaskDelivery {
                 unwritten.push(id);
                 continue;
             }
-            let tasks_url = self
-                .active_tasks_url(generation)
-                .ok_or_else(|| JsString::from("Reminder delivery stopped"))?;
-            let path = acknowledgement_path(&id)?;
-            let body = JsValue::object([("due_at", JsValue::String(delivery.due_at.clone()))]);
-            let response = self.request("POST", &tasks_url, &path, Some(body)).await?;
-            let response_text = read_body_text(response.body)
-                .await
-                .map_err(|error| JsString::from(error.to_string()))?;
-            if !(200..300).contains(&response.status) && response.status != 409 {
-                return Err(js_format!(
-                    "Acknowledging reminder {} returned {}: {}",
-                    id,
-                    response.status,
-                    response_text
-                ));
-            }
-            let mut state = lock(&self.state);
-            if state.generation == generation
-                && state
-                    .pending
-                    .get(&id)
-                    .is_some_and(|current| current.token == delivery.token)
-            {
-                state.pending.shift_remove(&id);
+            if let Err(error) = self.acknowledge(&id, &delivery, generation).await {
+                self.notify_check_error(context, generation, error);
             }
         }
         Ok(unwritten)
+    }
+
+    async fn acknowledge(&self, id: &JsString, delivery: &PendingDelivery, generation: u64) -> Result<(), JsString> {
+        let tasks_url = self
+            .active_tasks_url(generation)
+            .ok_or_else(|| JsString::from("Reminder delivery stopped"))?;
+        let path = acknowledgement_path(id)?;
+        let body = JsValue::object([("due_at", JsValue::String(delivery.due_at.clone()))]);
+        let response = self.request("POST", &tasks_url, &path, Some(body)).await?;
+        let response_text = read_body_text(response.body)
+            .await
+            .map_err(|error| JsString::from(error.to_string()))?;
+        if !(200..300).contains(&response.status) && response.status != 409 {
+            return Err(js_format!(
+                "Acknowledging reminder {} returned {}: {}",
+                id,
+                response.status,
+                response_text
+            ));
+        }
+        let mut state = lock(&self.state);
+        if state.generation == generation
+            && state
+                .pending
+                .get(id)
+                .is_some_and(|current| current.token == delivery.token)
+        {
+            state.pending.shift_remove(id);
+        }
+        Ok(())
     }
 
     async fn request(

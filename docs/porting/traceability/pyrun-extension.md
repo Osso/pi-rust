@@ -97,13 +97,37 @@ sleep. Activation-write failure injection, watcher/stdio OS-fault shapes and
 runtime scheduling races remain gaps under the repository policy; no new native
 failure-injection API was added.
 
+Re-pin `e731bb033`: commits `db3cc5876`, `6e01d873a`, `9896dc862`, `f6a242203`,
+`910da3f8c` and `84cee2faf` preserve streamed console in final/error results,
+reconstruct it during durable replay unless a canonical result follows truncation,
+reject an already-aborted call before runner launch, share the named-session proxy,
+and create the reported output file before returning a detached reference or
+settling cancellation. Proof: `streamed_console_is_preserved_in_final_results_and_runner_errors`,
+`replays_a_complete_terminal_result_without_launching_replacement_code`,
+`replays_a_complete_terminal_error_with_preceding_console_output`,
+`repin_replays_capped_artifacts_without_treating_truncation_as_terminal`,
+`does_not_launch_a_runner_for_an_already_aborted_durable_evaluation`, the
+cancelling-settlement tests, and `pyrun_detached_lifecycle`.
+
+## eval-tool
+
+Re-pin `e731bb033`: `3b4fdc59a` builds final console history from the bounded text
+already sent as progress; `db3cc5876` includes streamed text when the runner exits
+without a result; `f6a242203` applies the same contract to durable results. The
+native reporter accumulates the same capped console text, replaces the final
+console only when streamed text exists, and includes that text before runner
+errors. `pyrun_extension::streamed_console_is_preserved_in_final_results_and_runner_errors`
+and the detached replay tests pass.
+
 ## detached-runner
 
 Manifest version 4, optional `sessionSocketPath`, canonical checksum/JS number
 formatting, activation atomic write/read and invalid-manifest errors are compared
-bidirectionally with frozen in `differential_pyrun_detached`. Invocation modes and
-launch errors retain their existing focused tests. The compiled entry uses the
-production internal mode.
+bidirectionally with frozen in `differential_pyrun_detached`. Re-pin commit
+`9896dc862` adds the named session cwd to the detached client request; Rust reads it
+from the launch manifest's runner options. `pyrun_detached_lifecycle` proves the
+real named launch uses the session cwd. Invocation modes and launch errors retain
+their existing focused tests. The compiled entry uses the production internal mode.
 
 Runner settlement races evaluation with the frozen one-second control poll,
 loads activation, claims response/status/cancel commands, correlates bridge
@@ -133,7 +157,7 @@ entry's own frozen diagnostic, as mapped in `internal-runner`.
 | runner cwd, serialized startup and one in-flight request per generation | queue/cwd behavioral test exercises both cwd values and FIFO progress order |
 | omitted versus explicit-null values and final-result key order | `pi_request_undefined_and_null_results_match_typescript_wire_format`; bidirectional `runnerWire` oracle cases |
 | two outstanding requests and callback failure isolation | actual frozen/native queued-request RED/GREEN; first rejects and second completes |
-| stdin/parse/abort rejection and generation exit rejection | request IDs model source object identity; abort/parse/spawn/stderr tests |
+| stdin/parse/abort rejection and generation exit rejection | request IDs model source object identity; abort/parse/spawn/stderr tests; `rejects_large_request_when_runner_exits_before_reading_stdin` closes the early-exit/EPIPE boundary |
 | pi_request handled null versus unhandled undefined | existing exact `{\"result\":null}` versus `{}` wire tests |
 | detached group / inherited group disposal and abort | real TS/native private parent/grandchild process-group differential; detached runner supplies its own PID |
 
@@ -144,19 +168,27 @@ the standing approvals.
 
 ## session-proxy
 
-One private Unix-socket proxy owns the Python interpreter for a session path,
-name, cwd and runner command/argument tuple. The environment is deliberately not
-part of the socket key. Concurrent ensures share one startup; readiness is proven
-by a real connection before the socket path is returned.
+One private Unix-socket proxy is keyed by persisted session path and runner
+command/arguments; the environment, name and cwd are not part of that key. The
+proxy hosts one Python interpreter per `session_id` and request cwd. Each client
+request carries cwd. Concurrent ensures share one startup; readiness is proven by
+a real connection before the socket path is returned.
+
+Re-pin `e731bb033`: `9896dc862` groups named sessions under one proxy and expires
+idle Python interpreters independently; `c6432ef6c` launches the proxy outside the
+Pi process tree and checks its reported PID during startup. Idle interpreters stop
+when their owner is gone, and the proxy removes its socket/log when no Python or
+connection remains.
 
 | Contract | Proof |
 | --- | --- |
-| named `ctx` reuse, name isolation, Python PID stability and cwd | `named_sessions_reuse_context_and_isolate_other_names` |
+| one proxy for multiple names; separate Python `ctx` per name and cwd; cwd comes from each request | `one_proxy_hosts_named_sessions_and_separate_cwd_contexts` |
+| proxy is outside its owner's process tree | Linux process-parent assertion in `one_proxy_hosts_named_sessions_and_separate_cwd_contexts` |
 | unnamed calls stay fresh and use another Python PID | named/unnamed sequence in `pyrun_detached_lifecycle` |
 | detached named evaluation relays a Pi bridge request and reply | final named call in `pyrun_detached_lifecycle` |
 | busy rejection and socket-disconnect cancellation | `busy_named_session_rejects_immediately_and_disconnect_cancels_python` |
 | progress and Pi bridge relay, including null/undefined replies | `named_session_relays_progress_and_pi_bridge_replies`; runner wire tests |
-| idle cleanup and empty-context restart | `idle_named_session_exits_and_restarts_with_empty_context` |
+| idle cleanup, empty-context restart, and proxy exit after owner shutdown | `idle_named_session_exits_and_restarts_with_empty_context`; `proxy_exits_after_its_owner_is_gone_and_python_is_idle` |
 | owner transfer survives the original owner's exit | `a_new_owner_takes_over_a_named_session_before_the_old_owner_is_reaped` |
 | pre-abort does not connect; concurrent ensures share startup | `pre_aborted_named_session_does_not_connect`; `concurrent_ensures_share_one_proxy_start` |
 | socket basename matches frozen SHA-256 key construction | bidirectional `runnerWire` oracle and real proxy startup |
@@ -171,6 +203,11 @@ Whole-module comparison covers renderers, schemas, preparation, all parameter
 normalizers, session ID/name/path matching, scoped models/model selection, tool/
 command dispatch, compaction, restart, enqueue, custom handlers, executor caching,
 sandbox selection, background routing, mailbox handling and shutdown.
+
+Re-pin `e731bb033` updates the `session_id` schema and prompt guideline: use it
+only when a later call must reuse `ctx`; do not use it as a call label because
+named Python processes can remain alive for up to an hour. The pinned
+`registers pyrun_eval` test now checks the exact schema description and guidance.
 
 `pyrun_registration` proves exact frozen prompt definition, including the fresh
 unnamed versus persistent named `ctx` guidance, missing/present command

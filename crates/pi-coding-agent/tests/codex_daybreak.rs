@@ -5,7 +5,7 @@ use crate::shared_oracle as oracle;
 use bundled::{Harness, HarnessOptions, test_model};
 use pi_coding_agent::core::extensions::types::{
     BeforeProviderRequestEvent, ExtensionEvent, ModelSelectEvent, ModelSelectSource, SessionStartEvent,
-    SessionStartReason,
+    SessionStartReason, SessionTreeEvent,
 };
 use pi_coding_agent::core::extensions::{ExtensionRegistry, create_extension_runtime, load_extension_from_factory};
 use pi_coding_agent::core::session_manager::SessionManager;
@@ -52,17 +52,26 @@ async fn run_case(case: &Value) -> Value {
     options.multi_agent_agent_id = case.get("child").and_then(Value::as_string).cloned();
     options.multi_agent_requires_agent_id = case["requiresId"].as_bool().unwrap_or(false);
     let mut manager = SessionManager::in_memory(Some(&JsString::from("/repo")), None).expect("session");
-    for entry in case.get("branch").and_then(Value::as_array).into_iter().flatten() {
-        if entry["type"].as_string().is_some_and(|value| value == "custom") {
-            manager
-                .append_custom_entry(
-                    entry["customType"].as_string().expect("custom type"),
-                    entry.get("data").cloned(),
-                )
-                .expect("entry");
-        }
-    }
-    options.session_manager = Arc::new(Mutex::new(manager));
+    let branch_ids = case
+        .get("branch")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|entry| entry["type"].as_string().is_some_and(|value| value == "custom"))
+                .map(|entry| {
+                    manager
+                        .append_custom_entry(
+                            entry["customType"].as_string().expect("custom type"),
+                            entry.get("data").cloned(),
+                        )
+                        .expect("entry")
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let session_manager = Arc::new(Mutex::new(manager));
+    options.session_manager = Arc::clone(&session_manager);
     let harness = Harness::new(vec![extension.clone()], runtime, options).await;
     let command = extension
         .read()
@@ -98,6 +107,27 @@ async fn run_case(case: &Value) -> Value {
                     .await
                     .expect("session start");
             }
+            "session_tree" => {
+                let branch_index = op.get("branchIndex").and_then(Value::as_f64).expect("branch index") as usize;
+                let new_leaf_id = branch_ids.get(branch_index).expect("selected branch id").clone();
+                session_manager
+                    .lock()
+                    .unwrap()
+                    .branch(&new_leaf_id)
+                    .expect("select session branch");
+                handlers.session_tree[0]
+                    .call(
+                        SessionTreeEvent {
+                            new_leaf_id: Some(new_leaf_id),
+                            old_leaf_id: None,
+                            summary_entry: None,
+                            from_extension: None,
+                        },
+                        harness.context(),
+                    )
+                    .await
+                    .expect("session tree");
+            }
             "model_select" => {
                 handlers.model_select[0]
                     .call(
@@ -117,7 +147,7 @@ async fn run_case(case: &Value) -> Value {
                         .call(
                             BeforeProviderRequestEvent {
                                 payload: op["payload"].clone(),
-                                model: request_model.clone(),
+                                model: op.get("model").and_then(model).unwrap_or_else(|| request_model.clone()),
                             },
                             harness.context(),
                         )
@@ -156,6 +186,14 @@ async fn codex_daybreak_matches_frozen_handlers_and_wire_payloads() {
         json!({"model": eligible, "ops": [{"kind": "command", "args": "blue"}, {"kind": "before_provider_request", "payload": []}, {"kind": "before_provider_request", "payload": null}, {"kind": "before_provider_request", "payload": {"model": 42}}, {"kind": "model_select", "model": {"id": "gpt-6-astra", "provider": "openai-codex"}}]}),
         json!({"model": eligible, "branch": [{"type": "custom", "customType": "codex-daybreak", "data": {"cyber": "daybreak_blue"}}, {"type": "custom", "customType": "other", "data": {"cyber": null}}, {"type": "custom", "customType": "codex-daybreak", "data": {"cyber": "unknown"}}], "ops": [{"kind": "session_start"}, {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol", "access_programs": {"raw": JsString::from_utf16(vec![0xd800])}}}]}),
         json!({"model": eligible, "branch": [{"type": "custom", "customType": "codex-daybreak", "data": {"cyber": "daybreak_blue"}}, {"type": "custom", "customType": "codex-daybreak", "data": {"cyber": null}}], "ops": [{"kind": "session_start"}, {"kind": "before_provider_request", "payload": {"model": "gpt-6-sol"}}]}),
+        json!({
+            "model": {"id": "codex-pool", "provider": "pool"},
+            "branch": [{"type": "custom", "customType": "codex-daybreak", "data": {"cyber": "daybreak_blue"}}],
+            "ops": [
+                {"kind": "session_start"},
+                {"kind": "before_provider_request", "model": eligible, "payload": {"model": "gpt-6-sol"}}
+            ]
+        }),
     ];
     let mut ts = oracle::TsOracle::spawn(
         "codex-daybreak-oracle.ts",
@@ -166,6 +204,33 @@ async fn codex_daybreak_matches_frozen_handlers_and_wire_payloads() {
     for (index, case) in cases.iter().enumerate() {
         assert_eq!(run_case(case).await, response["output"][index], "case {index}");
     }
+}
+
+#[tokio::test]
+async fn codex_daybreak_restores_selection_after_session_tree() {
+    let result = run_case(&json!({
+        "model": {"id": "gpt-6-sol", "provider": "openai-codex"},
+        "branch": [
+            {"type": "custom", "customType": "codex-daybreak", "data": {"cyber": null}},
+            {"type": "custom", "customType": "codex-daybreak", "data": {"cyber": "daybreak_blue"}}
+        ],
+        "ops": [
+            {"kind": "session_start"},
+            {"kind": "session_tree", "branchIndex": 0},
+            {
+                "kind": "before_provider_request",
+                "model": {"id": "gpt-6-sol", "provider": "openai-codex"},
+                "payload": {"model": "gpt-6-sol"}
+            }
+        ]
+    }))
+    .await;
+
+    assert_eq!(result["payloads"], json!([null]));
+    assert_eq!(
+        result["statuses"],
+        json!([["codex-daybreak", "daybreak blue"], ["codex-daybreak", null]])
+    );
 }
 
 #[tokio::test]

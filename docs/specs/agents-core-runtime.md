@@ -15,15 +15,18 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - [x] The `attach_session_agent` schema includes the frozen descriptions for its `name`, `path`, and `sessionId` parameters.
 - [x] Browser read definitions use the supplied configuration root, or the module-import HOME snapshot. Reads outside that root fail.
 - [x] Attached factories restore archived transcripts, validate their session identity and cwd, bind extensions, and leave settings creation to SDK. They do not apply a separate permission override.
+- [x] Child settings inherit the parent's project-trust decision for the same cwd. For another cwd, use the stored trust decision; if unknown, trust only when that cwd has no trust-requiring project resources.
 
 ### Admission and recovery
 
 - [x] Explicit unknown profiles fail with frozen guidance before persistence admission. Child model metadata uses the configured or parent model and model-clamped configured effort, defaulting to medium independently of parent effort.
 - [x] Attach-by-path restores archives, rejects missing transcripts without creating a file, and reads display names from control DB metadata. Parentless attachments use on-request permission.
 - [x] Session-ID attachment searches active metadata and default/configured session directories; exact IDs beat prefixes, and ambiguous prefixes are rejected.
-- [x] Attached agents use the session's stored model and thinking level when present, then fall back to the profile model and parent model.
+- [x] Ignore indexed sessions whose transcript is missing. For path and ID attachment, prefer the nonempty current cwd from control metadata over the original transcript-header cwd.
+- [x] Attached agents use the session's stored model and thinking level when present. If a recorded model is unavailable, fail with `Recorded session model is unavailable: <provider>/<model>`; without recorded model metadata, use the profile model and parent model fallback.
 - [x] Runtime recovery does not depend on parent agent journal entries. Production spawn and completion write no legacy parent agent journal entries.
 - [x] Child construction and transcript errors fail explicitly. Resume reservation errors propagate after attachment admission; they do not become successful undispatched results. Shutdown and disposal run in source order; a child shutdown does not invalidate shared parent dispatches.
+- [x] If the caller aborts while child construction is pending, forward the reason to the factory. If it returns a session after abort, dispose it, fail the child and do not dispatch the prompt.
 
 ### Child explore consultations
 
@@ -37,11 +40,12 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - [x] The main extension registers `rename_agent` with the pinned schema and no-approval metadata. Child-session options exclude it, and child or agent-ID-required contexts reject direct calls.
 - [x] Rename validates the raw name before lookup, rejects blank/control/line-separator names, reports an unknown agent before requiring persistence, trims valid names with JavaScript whitespace rules, and preserves the agent ID, active or terminal lifecycle, transcript, model and stored timestamp/completion age.
 - [x] Success returns the pinned confirmation text and `{ agentId, displayName }` details. Agent listing and a later completion notification use the new name.
+- [x] `pi.agents.select` validates its ID, then fails with `pi.agents.select is unavailable in interactive mode; only the user can switch the agent view` while the interactive TUI owns selection. Otherwise it updates the selected view through the store.
 
 ### Coordination and lifecycle
 
 - [x] Wait slices capture the latest foreground model-request deadline without cancelling active agents. Pending lifecycle notices retain mailbox order; wait reads only referenced terminal agents, maps aborted agents to failed notices, and excludes explore consultations. Active wait setup reads non-terminal agents once and excludes explore consultations.
-- [x] Coordination wakes preserve their prompt. Wait tools return claimed mailbox references for durable session acceptance; they do not mark content delivered first. Bridge waits release claims because their return value is not accepted session input.
+- [x] Coordination wakes preserve their prompt. Wait tools return claimed mailbox references for durable session acceptance; they do not mark content delivered first. Bridge waits leave coordination wakes unconsumed for session delivery and consume other notification wakes.
 - [x] Preserve a waiting-for-input notice's optional thread ID so the coordination filter leaves it pending for the lifecycle path.
 - [x] Parent routing uses runtime parent identity, not a legacy transcript-header lookup. An attached agent with no `parentId` contacts `main`; an empty parent ID remains empty. Mailbox result text preserves the target and exact frozen failure messages. Bridge messages.send does not run the tool-only session callback.
 - [x] A session with child-agent listeners but no main listener rejects `main`/`supervisor` sends; offline main-session mail stays queued, and child-ID routing still reaches the child.
@@ -73,6 +77,7 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory options, archive/metadata, profile/model and browser-read boundaries, spawned/attached parent-history registration, conditional `end_design` registration, next-request model/effort switch, repeat rejection, exact profile/model/API-key errors, and consultation tool/prompt restrictions.
+- `crates/pi-coding-agent/tests/agents_core_runtime.rs` — indexed-transcript filtering and current-cwd selection for path and ID attachment.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — persistent dispatch/recovery, coordination receipts, callback scope, mailbox messages, shutdown, missing-transcript rejection, default-tree ID lookup, saved model/thinking restoration, consultation admission, result drain, wait isolation, and frozen marker cross-reads.
 - `crates/pi-coding-agent/tests/agents_core_drift.rs`, `agents_core_end_to_end.rs` — accessed-field errors, real frozen runner lifetime, real child provider/session and no parent journal.
 - `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs`, `terminal_outbox_delivery.rs` — exact output/metadata, empty filters and artifact-root cleanup.

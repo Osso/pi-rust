@@ -20,6 +20,10 @@ The current pin changes `MAX_AGENT_ROWS` from 5 to 10; puts failed, aborted and 
 
 The source diff has no changed agents-status TypeScript test file. Rust behavioral proof extends the common-pin oracle case to 11 visible agents (including the `+1 more` boundary and terminal tie ordering), and adds `rendered_terminal_row_is_cleared_when_it_expires_before_the_first_refresh`. `cargo test -p pi-coding-agent --test suite_core_1 agents_status` passed 4 tests, including exact frozen output at widths 0, 1, 8, 24, 60 and 120.
 
+## Re-pin delta e731bb033
+
+`renderAgentRow` leaves one visible column between activity and elapsed time. Rust now subtracts one separator column when it computes the activity width. The frozen render comparison includes width 54, where this one-column difference affects the displayed activity.
+
 ## Widget host integration
 
 `ExtensionUiTui` carries the component identity through `InteractiveUiTuiBackend`/`UiRequest` to the actual `ExtensionComponentAdapter`. The UI thread calls existing `TUI.request_component_render` on that same ComponentRef, preserving its own unmapped-region behavior. A real capture-terminal/mapped-region test updates the target text without rendering an unrelated widget. This is not a full-render approximation.

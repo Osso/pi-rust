@@ -11,7 +11,7 @@ use regex::Regex;
 use serde_json::json;
 
 use crate::core::extensions::types::{
-    AgentEndEvent, BoxFuture, CustomMessageContent, CustomMessagePayload, ExtensionApi, ExtensionCommandContext,
+    AgentSettledEvent, BoxFuture, CustomMessageContent, CustomMessagePayload, ExtensionApi, ExtensionCommandContext,
     ExtensionContext, HandlerError, MessageDelivery, MessageEndEvent, MessageEndEventResult, NotifyType,
     SendMessageOptions, ToolDefinition,
 };
@@ -210,7 +210,7 @@ impl LoopController {
         }
     }
 
-    pub fn handle_agent_end(&self, ctx: &ExtensionContext) -> Result<(), HandlerError> {
+    pub fn handle_agent_settled(&self, ctx: &ExtensionContext) -> Result<(), HandlerError> {
         let mut state = self.lock();
         let Some(active) = state.active.as_mut() else {
             return Ok(());
@@ -521,14 +521,12 @@ pub fn loop_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     })
     .map_err(HandlerError::new)?;
 
-    pi.on_agent_end({
+    pi.on_agent_settled({
         let controller = controller.clone();
-        move |event: AgentEndEvent, ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+        move |_event: AgentSettledEvent, ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let controller = controller.clone();
             Box::pin(async move {
-                if event.session_continuation.is_none() {
-                    controller.handle_agent_end(&ctx)?;
-                }
+                controller.handle_agent_settled(&ctx)?;
                 Ok(None)
             })
         }

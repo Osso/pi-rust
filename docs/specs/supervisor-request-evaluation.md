@@ -12,11 +12,13 @@ This contract covers `packages/coding-agent/src/supervisor/request-evaluation.ts
 
 ### Goal instruction veto
 - [x] Review only non-generic `continue` responses for goal-idle and goal-completion requests.
+- [x] Treat the exact current goal-continuation instruction as generic and bypass veto review: “Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text.”
 - [x] Preserve accepted instructions. Replace rejected, invalid, or failed review instructions with the generic continuation and send fixed, hidden policy feedback without copying the instruction into that feedback.
 - [x] Propagate abort and feedback-send failures. Do not retry the review.
 
 ### Completion and reply
-- [x] Store evaluator failures as typed error responses. Send a reply only for a completed request with both a response and a reply route.
+- [ ] Store evaluator failures as typed error responses. Send a reply only for a completed or escalated request with both a response and a reply route.
+- [ ] Mark model-produced question answers with `answeredBy: "supervisor"`.
 - [x] Do not send a reply for cancelled, preempted, or otherwise incomplete requests; verify the cancellation boundary against the current TypeScript module.
 
 ## How it works

@@ -11,4 +11,8 @@ Pinned source: `packages/coding-agent/src/supervisor/request-evaluation.ts` at `
 | `applySupervisorInstructionVeto` | `reviewable_instruction`, `apply_supervisor_instruction_veto`, and feedback helpers; goal-review scope, generic bypass, accept/reject, invalid output, review error, abort, hidden feedback, and feedback-send error. **VERIFIED:** current-pin differential passes. |
 | `evaluateAndCompleteSupervisorRequest` | `evaluate_and_complete_supervisor_request`; error response, completed-row check, optional route, and persisted reply envelope. **VERIFIED:** success, evaluator failure, missing-route, and cancelled/no-reply cases match the source; the four focused current-pin differentials pass. |
 
+## Re-pin e731bb033
+
+**VERIFIED (pinned source diff + focused differential):** the current goal-continuation instruction is “Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text.” Rust uses this exact text as `GENERIC_GOAL_CONTINUATION`; `instruction_veto_matches_current_typescript_contract` passes 1/1 and confirms the text bypasses veto review.
+
 No dependency was added. Tests that imported the deleted `supervisor/main.ts` were retired or replaced with current-pin request-evaluation and session-bound extension behavior tests. See [Supervisor-session traceability](supervisor-session.md).
