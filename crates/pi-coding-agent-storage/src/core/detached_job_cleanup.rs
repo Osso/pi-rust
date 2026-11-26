@@ -16,6 +16,7 @@ use crate::core::detached_job_retention::{
     DetachedArtifactRetentionCandidate, DetachedArtifactRetentionPolicy, select_detached_artifact_directories_to_delete,
 };
 use crate::core::multi_agent_store::AgentSnapshot;
+use crate::core::session_archive_storage::{ARCHIVED_SESSION_SUFFIX, is_archived_session_file};
 use crate::core::session_control_db::{
     MultiAgentAgentKey, delete_released_terminal_multi_agent_agents, list_detached_artifact_agents_updated_at_or_before,
 };
@@ -96,11 +97,16 @@ fn collect_artifact_inventory(
         errors,
         now - DETACHED_ARTIFACT_MAX_AGE_MS,
     )?;
-    inventory.candidates.extend(collect_foreground_artifact_candidates(
-        artifact_root,
-        references,
-        errors,
-    )?);
+    let terminal_paths: HashSet<JsString> = inventory
+        .candidates
+        .iter()
+        .map(|candidate| candidate.directory_path.clone())
+        .collect();
+    inventory.candidates.extend(
+        collect_foreground_artifact_candidates(artifact_root, references, errors)?
+            .into_iter()
+            .filter(|candidate| !terminal_paths.contains(&candidate.directory_path)),
+    );
     Ok(inventory)
 }
 
@@ -596,7 +602,12 @@ fn detached_artifact_directory(
         return Ok(None);
     }
     let directory_path = resolve_path(&node_dirname(output_path))?;
-    let name = node_basename(session_path);
+    let plain_session_path = if is_archived_session_file(session_path) {
+        session_path.slice(0, session_path.len() - ARCHIVED_SESSION_SUFFIX.len())
+    } else {
+        session_path.clone()
+    };
+    let name = node_basename(&plain_session_path);
     let session_name = name.slice(0, name.len() - node_extname(&name).len());
     if !is_path_segment(&session_name) {
         return Ok(None);
