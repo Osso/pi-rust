@@ -1027,8 +1027,8 @@ async fn runtime_factory_api_key_scope_child() {
     let result = factory(CreateAgentSessionRuntimeOptions {
         project_trust_context: None,
         no_supervisor: Some(true),
-        cwd: JsString::from(cwd_string),
-        agent_dir: JsString::from(agent_dir_string),
+        cwd: JsString::from(cwd_string.clone()),
+        agent_dir: JsString::from(agent_dir_string.clone()),
         session_manager,
         session_start_event: None,
     })

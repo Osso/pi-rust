@@ -393,11 +393,7 @@ pub fn resolve_model_scope_from_models(patterns: &[JsString], models: &[Model]) 
             } else {
                 None
             };
-            let mut thinking_level = if exact_base.is_some() {
-                level_suffix.clone()
-            } else {
-                None
-            };
+            let mut thinking_level = if exact_base.is_some() { level_suffix } else { None };
             let mut matching = if let Some(model) = exact_model.as_ref() {
                 vec![model]
             } else if let Some(model) = exact_base.as_ref() {
@@ -410,7 +406,7 @@ pub fn resolve_model_scope_from_models(patterns: &[JsString], models: &[Model]) 
             {
                 matching = matching_glob_models(models, &pattern.slice(0, colon));
                 if !matching.is_empty() {
-                    thinking_level = level_suffix.clone();
+                    thinking_level = level_suffix;
                     if thinking_level.is_none() {
                         diagnostics.push(ModelScopeDiagnostic {
                             diagnostic_type: "warning",
