@@ -951,6 +951,17 @@ impl AgentSessionRuntime {
     ) -> Result<(), CallbackError> {
         self.teardown_current(SessionShutdownReason::Fork, session_manager.get_session_file().cloned())
             .await?;
+        self.activate_forked_session(cwd, session_manager, previous_session_file, with_session)
+            .await
+    }
+
+    async fn activate_forked_session(
+        &self,
+        cwd: &JsString,
+        session_manager: SessionManager,
+        previous_session_file: Option<JsString>,
+        with_session: Option<ReplacedSessionCallback>,
+    ) -> Result<(), CallbackError> {
         let result = self
             .create_runtime(
                 cwd,
@@ -1064,9 +1075,13 @@ impl AgentSessionRuntime {
             });
         }
 
+        let session_manager_handle = self.session().session_manager_handle();
+        let target_session_file = lock(&session_manager_handle).get_session_file().cloned();
+        let cwd = self.cwd().to_owned();
+        self.teardown_current(SessionShutdownReason::Fork, target_session_file)
+            .await?;
         {
-            let session = self.session();
-            let mut manager = session.session_manager();
+            let mut manager = lock(&session_manager_handle);
             match &target_leaf_id {
                 None => {
                     manager
@@ -1085,9 +1100,8 @@ impl AgentSessionRuntime {
                 }
             }
         }
-        let session_manager = self.session().session_manager().clone();
-        let cwd = self.cwd().to_owned();
-        self.replace_with_fork(&cwd, session_manager, previous_session_file, with_session)
+        let session_manager = lock(&session_manager_handle).clone();
+        self.activate_forked_session(&cwd, session_manager, previous_session_file, with_session)
             .await?;
         Ok(ForkResult {
             cancelled: false,

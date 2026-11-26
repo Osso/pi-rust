@@ -24,6 +24,7 @@ use pi_coding_agent::core::agent_session_runtime::{
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::extensions::types::{
     ExtensionEvent, LoadExtensionsResult, SessionBeforeForkResult, SessionBeforeSwitchResult, SessionShutdownEvent,
+    SessionShutdownReason,
 };
 use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_coding_agent::core::resource_loader::StaticResourceLoader;
@@ -110,7 +111,11 @@ async fn build_harness(cancel_switch: bool, cancel_fork: bool) -> Harness {
 }
 
 async fn build_harness_with_dynamic_tools(cancel_switch: bool, cancel_fork: bool, dynamic_tools: bool) -> Harness {
-    build_harness_with_runtime_observer(cancel_switch, cancel_fork, dynamic_tools, None).await
+    build_harness_with_runtime_observer(cancel_switch, cancel_fork, dynamic_tools, None, false).await
+}
+
+async fn build_in_memory_harness() -> Harness {
+    build_harness_with_runtime_observer(false, false, false, None, true).await
 }
 
 type RuntimeFactoryObserver = Arc<dyn Fn(&CreateAgentSessionRuntimeOptions) + Send + Sync>;
@@ -120,6 +125,7 @@ async fn build_harness_with_runtime_observer(
     cancel_fork: bool,
     dynamic_tools: bool,
     observer: Option<RuntimeFactoryObserver>,
+    in_memory_session: bool,
 ) -> Harness {
     let temp = tempfile::tempdir().expect("temp dir");
     let cwd = temp.path().display().to_string();
@@ -236,7 +242,7 @@ async fn build_harness_with_runtime_observer(
             api.on_session_shutdown({
                 let shutdown_logs = Arc::clone(&shutdown_logs);
                 let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_observer);
-                move |event: SessionShutdownEvent, _ctx: pi_coding_agent::core::extensions::ExtensionContext| {
+                move |event: SessionShutdownEvent, ctx: pi_coding_agent::core::extensions::ExtensionContext| {
                     let shutdown_logs = Arc::clone(&shutdown_logs);
                     let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_received);
                     Box::pin(async move {
@@ -247,6 +253,17 @@ async fn build_harness_with_runtime_observer(
                             .lock()
                             .unwrap()
                             .push(format!("shutdown:{:?}", event.reason).to_lowercase());
+                        if event.reason == SessionShutdownReason::Fork {
+                            let leaf_id = ctx
+                                .session_manager()?
+                                .get_leaf_id()
+                                .map(|id| encode_node_utf8(&id))
+                                .unwrap_or_else(|| "none".to_owned());
+                            shutdown_logs
+                                .lock()
+                                .unwrap()
+                                .push(format!("shutdown-fork-leaf:{leaf_id}"));
+                        }
                         Ok(None)
                     })
                         as pi_coding_agent::core::extensions::BoxFuture<
@@ -269,8 +286,12 @@ async fn build_harness_with_runtime_observer(
     });
 
     let session_dir = temp.path().join("sessions").display().to_string();
-    let session_manager = SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(&session_dir)), None)
-        .expect("session manager");
+    let session_manager = if in_memory_session {
+        SessionManager::in_memory(Some(&JsString::from(&cwd)), None).expect("in-memory session manager")
+    } else {
+        SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(&session_dir)), None)
+            .expect("session manager")
+    };
     let control_db = Arc::new(temp.path().join("control.db").display().to_string());
 
     let factory = {
@@ -1338,6 +1359,50 @@ async fn fork_keeps_the_live_cwd_after_relocation() {
 
     assert_eq!(harness.runtime.cwd(), target_cwd);
     assert_eq!(*harness.runtime.session().cwd(), target_cwd);
+}
+
+#[tokio::test]
+async fn in_memory_fork_tears_down_before_mutating_the_shared_session_manager() {
+    let harness = build_in_memory_harness().await;
+    let manager_handle = harness.runtime.session().session_manager_handle();
+    let user_message = |text: &str, timestamp: f64| {
+        AgentMessage::User(pi_ai::types::UserMessage {
+            role: pi_ai::types::UserRole::Tag,
+            content: pi_ai::types::UserContent::Text(JsString::from(text)),
+            input_source: None,
+            provider_native: None,
+            timestamp,
+        })
+    };
+    let (first_entry_id, previous_leaf_id) = {
+        let mut manager = lock_session_manager(&manager_handle);
+        let first_entry_id = manager
+            .append_message(user_message("fork point", 1.0))
+            .expect("first entry");
+        manager
+            .append_message(user_message("current tail", 2.0))
+            .expect("tail entry");
+        let previous_leaf_id = manager.get_leaf_id().cloned().expect("current leaf");
+        (first_entry_id, previous_leaf_id)
+    };
+    assert_ne!(first_entry_id, previous_leaf_id);
+
+    let result = harness
+        .runtime
+        .fork(&first_entry_id, ForkPosition::At, None)
+        .await
+        .expect("fork");
+    assert!(!result.cancelled);
+
+    let logs = harness.logs.lock().unwrap().clone();
+    let expected_shutdown_leaf = format!("shutdown-fork-leaf:{}", encode_node_utf8(&previous_leaf_id));
+    assert!(logs.contains(&expected_shutdown_leaf), "logs: {logs:?}");
+    assert_eq!(
+        lock_session_manager(&harness.runtime.session().session_manager_handle())
+            .get_leaf_id()
+            .cloned(),
+        Some(first_entry_id)
+    );
 }
 
 #[tokio::test]
