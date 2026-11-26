@@ -22,7 +22,7 @@ fn response_step_with_context_trace(
     FauxResponseStep::Factory(Arc::new(move |context, _, state, _| {
         let response = response.clone();
         let trace = Arc::clone(&trace);
-        let system_prompt = context.system_prompt.as_ref().map(ToString::to_string);
+        let has_system_prompt = context.system_prompt.is_some();
         let message_count = context.messages.len();
         let last_message = context
             .messages
@@ -35,7 +35,7 @@ fn response_step_with_context_trace(
             .unwrap_or_default();
         let last_message_preview = last_message.chars().take(240).collect::<String>();
         let context = format!(
-            "system_prompt={system_prompt:?}; message_count={message_count}; last_message={last_message_preview:?}"
+            "has_system_prompt={has_system_prompt}; message_count={message_count}; last_message={last_message_preview:?}"
         );
         let call_count = state.call_count;
         Box::pin(async move {
