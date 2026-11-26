@@ -27,18 +27,19 @@ struct ResolvedCloudflareEnv {
     base_url: Option<JsString>,
 }
 
-/// A stored credential owns all fields; ambient env is read only without one.
+/// Resolve each field separately; an explicit empty string blocks ambient fallback.
 async fn resolve_value(
     name: &str,
     ctx: &Arc<dyn AuthContext>,
     credential: Option<&ApiKeyCredential>,
 ) -> Result<Option<JsString>, AuthError> {
-    if let Some(credential) = credential {
-        return Ok(if name == CLOUDFLARE_API_KEY {
-            credential.key.clone()
-        } else {
-            credential.env.as_ref().and_then(|env| env.get(name).cloned())
-        });
+    let credential_value = match credential {
+        Some(credential) if name == CLOUDFLARE_API_KEY => credential.key.clone(),
+        Some(credential) => credential.env.as_ref().and_then(|env| env.get(name).cloned()),
+        None => None,
+    };
+    if let Some(value) = credential_value {
+        return Ok(Some(value));
     }
     ctx.env(name).await
 }
