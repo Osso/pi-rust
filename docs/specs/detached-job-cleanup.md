@@ -1,14 +1,15 @@
 # Detached job cleanup
 
-Detached job cleanup prunes terminal and foreground job artifacts. The pinned source is `packages/coding-agent/src/core/detached-job-cleanup.ts`; see the [cleanup traceability](../porting/traceability/detached-job-cleanup.md) for the Rust mapping and existing retention contract.
+Detached job cleanup prunes terminal and foreground job artifacts. The pinned source is `packages/coding-agent/src/core/detached-job-cleanup.ts`; see the [detached job system wiki](../wiki/systems/detached-job-cleanup.md) for design details and [cleanup traceability](../porting/traceability/detached-job-cleanup.md) for the Rust mapping.
 
 ## What it must do
 
-- [ ] Count one directory once when a terminal row and a foreground completion marker both identify it; duplicate discovery must not trigger byte-cap deletion.
-- [ ] Locate job output under the original session basename when the transcript path ends in the archive suffix, for both agent-root and session-local storage.
+- [x] Count one directory once when a terminal row and a foreground completion marker both identify it; duplicate discovery must not trigger byte-cap deletion.
+- [x] Locate job output under the original session basename when the transcript path ends in the archive suffix, for both agent-root and session-local storage.
 
 ## How it works
 
+- [Detached job system wiki](../wiki/systems/detached-job-cleanup.md)
 - [Detached job cleanup traceability](../porting/traceability/detached-job-cleanup.md)
 
 ## Implementation inventory
@@ -23,7 +24,7 @@ Detached job cleanup prunes terminal and foreground job artifacts. The pinned so
 
 ## Known gaps (current cycle)
 
-- [ ] Run the focused cleanup tests.
+None. Focused cleanup tests pass; see traceability logs.
 
 ## Out of scope
 
