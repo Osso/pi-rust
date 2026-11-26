@@ -1098,7 +1098,7 @@ async fn effort_restores_mode_from_branch() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn effort_restores_compacted_disabled_mode_and_hides_rename_agent() {
+async fn effort_restores_compacted_disabled_mode_and_hides_subagent_tools() {
     let temp = tempfile::tempdir().expect("temporary session directory");
     let cwd = JsString::from(temp.path().to_str().expect("UTF-8 test path"));
     let entry_type = JsString::from("multi-agent-mode");
@@ -1119,8 +1119,12 @@ async fn effort_restores_compacted_disabled_mode_and_hides_rename_agent() {
     options.thinking_level = ThinkingLevel::Ultra;
     options.session_manager = session;
     let harness = build_harness(extension, runtime, options).await;
-    *harness.actions.active_tools.lock().unwrap() =
-        vec!["spawn_agent".to_owned(), "rename_agent".to_owned(), "read".to_owned()];
+    *harness.actions.active_tools.lock().unwrap() = vec![
+        "spawn_agent".to_owned(),
+        "rename_agent".to_owned(),
+        "set_agent_model".to_owned(),
+        "read".to_owned(),
+    ];
 
     let mut start = ExtensionEvent::SessionStart(SessionStartEvent {
         reason: SessionStartReason::Resume,
@@ -1142,8 +1146,12 @@ async fn effort_restores_compacted_disabled_mode_and_hides_rename_agent() {
     assert_eq!(prompt.system_prompt.expect("system prompt"), "base");
 
     *harness.thinking.lock().unwrap() = ThinkingLevel::Ultra;
-    *harness.actions.active_tools.lock().unwrap() =
-        vec!["spawn_agent".to_owned(), "rename_agent".to_owned(), "read".to_owned()];
+    *harness.actions.active_tools.lock().unwrap() = vec![
+        "spawn_agent".to_owned(),
+        "rename_agent".to_owned(),
+        "set_agent_model".to_owned(),
+        "read".to_owned(),
+    ];
     let mut tree = ExtensionEvent::SessionTree(SessionTreeEvent {
         new_leaf_id: None,
         old_leaf_id: None,
