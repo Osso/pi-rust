@@ -28,4 +28,4 @@ Gap: pathological inputs, inherited environment-name oddities and OS-fault shape
 
 ## Re-pin `e731bb033` audit (2026-11-26)
 
-**VERIFIED (frozen source diff):** `258073c32` → `e731bb033` includes completed command output and the failing command's stdout in the failure message, then places failed stderr and the exit-code line last. The Rust formatter now follows this ordering. The focused frozen/native comparison is pending.
+**VERIFIED (frozen source diff + Rust tests):** `258073c32` → `e731bb033` includes completed command output and the failing command's stdout in the failure message, then places failed stderr and the exit-code line last. `browser_cli_matches_typescript` passes 1/1 with earlier stdout/stderr and failed stdout/stderr; the browser module's 5 focused tests also pass, including raw UTF-16 formatting. Clippy with `-D warnings` passes for `pi-coding-agent-extensions` and `pi-coding-agent`.
