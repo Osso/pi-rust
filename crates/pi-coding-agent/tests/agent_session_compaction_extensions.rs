@@ -1591,7 +1591,7 @@ async fn background_rate_limit_does_not_block_foreground_overflow_recovery() {
         None,
     )
     .await;
-    let mut trigger = background_tool_use_response();
+    let mut trigger = faux_assistant_message("triggered background compaction", Default::default());
     trigger.usage.input = BACKGROUND_START_TOKENS;
     trigger.usage.total_tokens = BACKGROUND_START_TOKENS;
     env.faux.set_responses(vec![
