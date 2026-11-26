@@ -12,6 +12,7 @@ This contract covers `packages/coding-agent/src/supervisor/request-evaluation.ts
 
 ### Goal instruction veto
 - [x] Review only non-generic `continue` responses for goal-idle and goal-completion requests.
+- [ ] Treat the exact current goal-continuation instruction as generic and bypass veto review: “Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text.”
 - [x] Preserve accepted instructions. Replace rejected, invalid, or failed review instructions with the generic continuation and send fixed, hidden policy feedback without copying the instruction into that feedback.
 - [x] Propagate abort and feedback-send failures. Do not retry the review.
 

@@ -148,7 +148,7 @@ async fn compare_case(case: VetoCase) {
 async fn instruction_veto_matches_current_typescript_contract() {
     let rejected = "Implement the parser tests next.";
     let accepted = "The current evidence shows an unresolved completion gap.";
-    let generic = "Continue working toward the active goal.";
+    let generic = "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text.";
     let reviewable = || goal_response(rejected);
     let mut cases = vec![
         VetoCase {

@@ -26,7 +26,8 @@ use crate::supervisor::service::{
     parse_supervisor_response, run_supervisor_request, supervisor_instruction_rejection_feedback,
 };
 
-pub const GENERIC_GOAL_CONTINUATION: &str = "Continue working toward the active goal.";
+pub const GENERIC_GOAL_CONTINUATION: &str =
+    "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text.";
 const SUPERVISOR_MODEL_ID: &str = "gpt-6.1-sol";
 type InstructionReviewAuth = (Option<JsString>, Option<ProviderHeaders>, Option<ProviderEnv>);
 
