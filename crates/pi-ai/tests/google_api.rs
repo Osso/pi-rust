@@ -17,7 +17,7 @@ use pi_ai::request::{
 };
 use pi_ai::types::{Context, Model};
 use pi_ai::utils::event_stream::AssistantMessageEventStream;
-use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::abort::{AbortController, AbortSignal};
 use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::signature::Verifier;
@@ -94,10 +94,11 @@ impl Fetch for DelayedFetch {
             } else {
                 headers.await;
             }
-            let mut response = inner.fetch(request, signal).await?;
+            let mut response = inner.fetch(request, signal.clone()).await?;
             response.body = Box::new(DelayedBody {
                 inner: response.body,
                 delay: body_delay,
+                signal,
             });
             Ok(response)
         })
@@ -107,14 +108,25 @@ impl Fetch for DelayedFetch {
 struct DelayedBody {
     inner: Box<dyn HttpBody>,
     delay: Duration,
+    signal: Option<AbortSignal>,
 }
 
 impl HttpBody for DelayedBody {
     fn next_chunk(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, CallbackError>>> {
         let inner = &mut self.inner;
         let delay = self.delay;
+        let signal = self.signal.clone();
         Box::pin(async move {
-            tokio::time::sleep(delay).await;
+            let body_delay = tokio::time::sleep(delay);
+            tokio::pin!(body_delay);
+            if let Some(signal) = signal.as_ref() {
+                tokio::select! {
+                    _ = &mut body_delay => {}
+                    _ = signal.wait() => return Some(Err(CallbackError::new("This operation was aborted"))),
+                }
+            } else {
+                body_delay.await;
+            }
             inner.next_chunk().await
         })
     }
@@ -124,6 +136,7 @@ async fn collect_timed_google_stream(
     api: &str,
     header_delay: Duration,
     body_delay: Duration,
+    signal: Option<AbortSignal>,
 ) -> pi_ai::types::AssistantMessage {
     let inner = RecordingFetch::new(vec![ScriptedResponse::sse(&[
         "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"late\"}]},\"finishReason\":\"STOP\"}]}\n\n",
@@ -138,6 +151,7 @@ async fn collect_timed_google_stream(
             api_key: Some(("test-key".to_owned()).into()),
             fetch: Some(fetch),
             timeout_ms: Some(40.0),
+            signal,
             ..Default::default()
         },
         ..Default::default()
@@ -495,7 +509,7 @@ async fn aborted_vertex_streams_report_an_aborted_message() {
 #[tokio::test(start_paused = true)]
 async fn google_timeout_covers_response_headers_but_not_stream_body() {
     for api in ["google-generative-ai", "google-vertex"] {
-        let timed_out = collect_timed_google_stream(api, Duration::from_millis(300), Duration::ZERO).await;
+        let timed_out = collect_timed_google_stream(api, Duration::from_millis(300), Duration::ZERO, None).await;
         assert_eq!(timed_out.stop_reason, pi_ai::types::StopReason::Error);
         assert!(
             timed_out
@@ -508,11 +522,28 @@ async fn google_timeout_covers_response_headers_but_not_stream_body() {
         );
         assert!(timed_out.content.is_empty());
 
-        let completed = collect_timed_google_stream(api, Duration::ZERO, Duration::from_millis(120)).await;
+        let completed = collect_timed_google_stream(api, Duration::ZERO, Duration::from_millis(120), None).await;
         assert_eq!(completed.stop_reason, pi_ai::types::StopReason::Stop);
         assert_eq!(
             serde_json::to_value(completed).unwrap()["content"],
             json!([{"type":"text","text":"late"}])
         );
+
+        let controller = AbortController::new();
+        let abort_controller = controller.clone();
+        let abort_task = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            abort_controller.abort(None);
+        });
+        let aborted = collect_timed_google_stream(
+            api,
+            Duration::ZERO,
+            Duration::from_millis(120),
+            Some(controller.signal()),
+        )
+        .await;
+        abort_task.await.expect("abort task");
+        assert_eq!(aborted.stop_reason, pi_ai::types::StopReason::Aborted);
+        assert!(aborted.content.is_empty());
     }
 }

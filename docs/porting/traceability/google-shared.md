@@ -7,12 +7,12 @@ Frozen: `packages/ai/src/api/google-shared.ts` at [source lock](../source-lock.j
 | Source exports / branches | Proof |
 |---|---|
 | `GOOGLE_MAX_OUTPUT_TOKENS`, `clampGoogleMaxOutputTokens`, `usesServerManagedThinking` | actual-source helper matrix covers below/at/above65535 and exact case-insensitive latest alias; both owning API request builders exercise omission of explicit thinking |
-| `GoogleThinkingLevel`, `isThinkingPart`, `retainThoughtSignature` | enum serialization; eighteen helper cases include thought true/false/absent, signature-only parts and absent/empty/new incoming signatures |
+| `GoogleThinkingLevel`, `mapGoogleThinkingLevel`, `isThinkingPart`, `retainThoughtSignature` | enum serialization; eighteen helper cases include thought true/false/absent, signature-only parts and absent/empty/new incoming signatures; current-pin API matrix checks no-map fallback and HIGH/lowercase-medium mappings for both adapters plus Studio Gemma 4 |
 | base64 validation, same-provider/model signature resolution, Gemini unsigned-call sentinel | direct message fixtures and existing native signature/replay tests; only Studio Gemini thinking calls receive the sentinel; Vertex does not |
-| `requiresToolCallId`, private Gemini-version/multimodal helpers | case-sensitive Claude/gpt-oss IDs; per-UTF-16-unit replacement and hash-suffix truncation to64 units; current frozen request differential checks distinct long call IDs and result pairing; Gemini2/live3/non-Gemini image routing |
+| `requiresToolCallId`, private Gemini-version/multimodal helpers | case-sensitive Claude/gpt-oss prefixes and case-insensitive Gemini major parsing for version3+; per-UTF-16-unit replacement and hash-suffix truncation to64 units; current frozen request differential checks Gemini 3 call/result ID pairing on Studio and Vertex; Gemini2/live3/non-Gemini image routing |
 | `convertMessages`: string/block users, assistant text/thinking/function calls, empty-turn suppression | direct actual-source/native serialized values including exact role→parts order; signed empty text/thinking blocks are retained only for the same provider/model when their signatures are valid, matching frozen body. |
 | tool results: text/error/empty/image placeholder, optional ID, supported nested images vs separate image turn, merge only into a user turn already containing functionResponse | VERIFIED — actual-source/native cases cover BOM-only text with no image, whitespace-only text with image, and preservation of surrounding whitespace on nonblank text; existing tests cover error keys and nested/separate images. |
-| `sanitizeForOpenApi`, `convertTools` | no tools→undefined/None; plain native descriptions/parametersJsonSchema; legacy parameters removes eight meta keys recursively from objects but not array elements; exact ordered source/native values |
+| `sanitizeForOpenApi`, `convertTools` | no tools→undefined/None; plain native descriptions/parametersJsonSchema; string/number `const` rewrites to one-value `enum` in the JSON Schema path, preserving booleans, existing enums and caller input; legacy parameters removes eight meta keys recursively from objects but not array elements; exact ordered source/native values |
 | `mapToolChoice`, `mapStopReason` | all17 declared finish reasons plus explicit unknown rejection and three choices/default; the pinned source removed `mapStopReasonString`, so Rust and its oracle no longer expose that helper. |
 
 Human text remains native until frozen's explicit sanitizeSurrogates call sites. Arbitrary argument JSON and provider-native values stay native. The old retry and constrained/strict-schema helper APIs are absent, not alternate paths. The shared Rust-only generate-content builder is covered by the owning API request fixtures.
@@ -20,6 +20,10 @@ Human text remains native until frozen's explicit sanitizeSurrogates call sites.
 ## Re-pin 258073c32 — IDs, signed-empty replay, and tool-result text
 
 The `cbf9a9b04` source delta replaces prefix-only clipping with `truncateWithHash`; Rust uses `utils::hash::sanitize_and_truncate_tool_call_id`, and `google_tool_id_replacement_counts_utf16_units` compares long IDs/results with the current-pin oracle. The `2e61bb016` source delta keeps empty text/thinking parts when they carry a valid same-provider/model thought signature; `signed_empty_google_replay_blocks_match_frozen` covers both forms. The source also removes the unused `mapStopReasonString` export. VERIFIED — the remaining runtime delta uses `textResult.trim().length` before choosing the function-response text, image placeholder, or empty string; Rust uses JavaScript-compatible `JsString::trim()` for this presence check and keeps nonblank text unchanged. The current-source differential passed 6/6, including BOM-only and whitespace-plus-image cases; the native suite passed 27/27.
+
+## Re-pin e731bb033 — Gemini 3 IDs and schema constants
+
+VERIFIED: the current-source shared differential passed 8/8, including string/numeric `const` rewriting, unchanged boolean const, existing enum preservation, nested schemas, caller-input preservation, Gemini 3.6 helper classification, and Studio/Vertex call/result IDs. `suite_core_2 google_shared::` passed 27/27 after native expectations were updated for Gemini 3 IDs.
 
 ## Explicit gaps
 

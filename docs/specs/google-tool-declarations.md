@@ -4,8 +4,8 @@ The shared Google converter maps internal tool definitions to Gemini `functionDe
 
 ## What it must do
 
-- [ ] Convert string and numeric `const` values in `parametersJsonSchema` to one-value `enum` arrays, including nested object and array schemas.
-- [ ] Preserve boolean `const` values, existing `enum` values, property names such as `const`, and the caller's original schema.
+- [x] Convert string and numeric `const` values in `parametersJsonSchema` to one-value `enum` arrays, including nested object and array schemas.
+- [x] Preserve boolean `const` values, existing `enum` values, property names such as `const`, and the caller's original schema.
 
 ## How it works
 
@@ -22,7 +22,7 @@ The shared Google converter maps internal tool definitions to Gemini `functionDe
 
 ## Known gaps (current cycle)
 
-- [ ] Run the frozen-source schema differential before marking the new conversion contract verified.
+None in this scoped schema-conversion contract.
 
 ## Out of scope
 

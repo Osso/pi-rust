@@ -7,7 +7,7 @@ The shared Google API converter turns tool results into GenerateContent `functio
 - [x] Join tool-result text blocks with newlines, then use JavaScript `trim()` only to decide whether text is present. Preserve the original joined text when it is nonblank.
 - [x] Treat whitespace-only text as absent. Use an empty response string when there are no images; use `(see attached image)` when images are present.
 - [x] Keep image parts in the source-selected location: inside `functionResponse.parts` for supported Gemini models, or in a separate user turn otherwise.
-- [ ] Include call and response IDs for Claude, GPT-OSS, and Gemini 3-or-later model IDs recognized by the frozen helper.
+- [x] Include call and response IDs for Claude, GPT-OSS, and Gemini 3-or-later model IDs recognized by the frozen helper.
 
 ## How it works
 
@@ -28,7 +28,7 @@ The shared Google API converter turns tool results into GenerateContent `functio
 
 ## Known gaps (current cycle)
 
-- [ ] Run the Gemini 3 call/result ID differentials before marking the new ID contract verified.
+None in this scoped function-result contract.
 
 ## Out of scope
 
