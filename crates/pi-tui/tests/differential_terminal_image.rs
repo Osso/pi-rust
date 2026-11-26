@@ -854,7 +854,8 @@ fn terminal_image_matches_the_pinned_typescript_source() {
         "cases": [{ "text": "plain", "url": long_url }],
     }));
     assert_eq!(response["ok"], true, "oracle failed: {response}");
-    assert_eq!(hyperlink("plain", long_url), response["output"]["results"][0]);
+    let expected = response["output"]["results"][0].as_str().unwrap();
+    assert_eq!(hyperlink("plain", long_url), expected);
 
     let response = oracle.request(&json!({
         "id": "image-delete",
