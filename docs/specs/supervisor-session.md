@@ -13,7 +13,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - [x] Register `inspect_session` for local read-only session inspection.
 - [x] Route remote `inspect_session` calls through the relay and propagate cancellation (`inspect_session_tool_dispatches_remote_host_requests_through_the_relay`).
 - [x] Render request messages as readable summaries while hiding `objective` and `userMessages` from the display.
-- [x] Poll configured due-task URLs through the existing Fetch boundary, deliver reminders as follow-up turns, acknowledge written reminders, accept stale `409` acknowledgements, and release unwritten reminders after a run settles.
+- [x] Poll configured due-task URLs through the existing Fetch boundary, deliver reminders as follow-up turns, acknowledge written reminders, accept stale `409` acknowledgements, and release unwritten reminders after a run settles. If one acknowledgement fails, keep only that reminder pending, report the error, and continue other acknowledgements and later due polls.
 
 ## How it works
 
@@ -32,7 +32,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/supervisor_session.rs`, including the TUI cancellation and remote inspection dispatch tests
+- `crates/pi-coding-agent/tests/supervisor_session.rs`, including due-task acknowledgement isolation, TUI cancellation and remote inspection dispatch tests
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/server.rs` unit tests
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/request_message.rs` unit tests
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/due_tasks.rs` unit tests

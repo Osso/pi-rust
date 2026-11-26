@@ -589,6 +589,70 @@ async fn stale_due_task_acknowledgement_is_accepted_without_retry_or_error() {
 }
 
 #[tokio::test]
+async fn failed_reminder_ack_does_not_block_other_acks_or_due_polls() {
+    let failing = serde_json::json!({"id":"lt-a","title":"Failing acknowledgement","due_at":"2026-11-15T02:00:00Z"});
+    let healthy = serde_json::json!({"id":"lt-b","title":"Healthy acknowledgement","due_at":"2026-11-15T02:00:00Z"});
+    let later = serde_json::json!({"id":"lt-c","title":"Due later","due_at":"2026-11-15T02:00:00Z"});
+    let stub = TasksStub::start_with_plan(
+        vec![
+            serde_json::json!([failing, healthy]).to_string(),
+            serde_json::json!([later]).to_string(),
+        ],
+        std::collections::HashMap::from([("/tasks/lt-a/delivered".to_owned(), 503)]),
+    )
+    .await;
+    let mut harness = build_harness(true, Some(stub.url.clone()), due_options(100)).await;
+    harness.start().await;
+    let _failing = harness.receive_message("reminder").await;
+    let _healthy = harness.receive_message("reminder").await;
+
+    harness.settle().await;
+    stub.wait_for_acknowledgement_path("/tasks/lt-b/delivered").await;
+    let later_reminder = harness.receive_message("reminder").await;
+    let CustomMessageContent::Text(later_content) = later_reminder.content else {
+        panic!("reminder content is text");
+    };
+    assert!(later_content.contains("Reminder due: lt-c"));
+
+    harness.settle().await;
+    stub.wait_for_acknowledgement_path("/tasks/lt-c/delivered").await;
+    let requests = stub.requests.lock().unwrap();
+    assert!(
+        requests
+            .iter()
+            .filter(|request| request.contains("GET /tasks/due "))
+            .count()
+            >= 2
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("POST /tasks/lt-a/delivered "))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("POST /tasks/lt-b/delivered "))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("POST /tasks/lt-c/delivered "))
+    );
+    assert!(
+        harness
+            .notifications
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|notice| notice.contains("Acknowledging reminder lt-a returned 503"))
+    );
+    drop(requests);
+    harness.shutdown().await;
+    stub.stop();
+}
+
+#[tokio::test]
 async fn supervisor_mailbox_request_is_ingested_and_served() {
     let mut harness = build_harness(true, None, DueTaskOptions::default()).await;
     harness.start().await;
@@ -792,13 +856,20 @@ struct TasksStub {
 
 impl TasksStub {
     async fn start(due_tasks: &str, ack_status: u16) -> Self {
+        Self::start_with_plan(
+            vec![due_tasks.to_owned()],
+            std::collections::HashMap::from([("*".to_owned(), ack_status)]),
+        )
+        .await
+    }
+
+    async fn start_with_plan(due_responses: Vec<String>, ack_statuses: std::collections::HashMap<String, u16>) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&requests);
-        let delivered = Arc::new(AtomicBool::new(false));
-        let delivered_state = Arc::clone(&delivered);
-        let due_tasks = due_tasks.to_owned();
+        let response_queue = Arc::new(Mutex::new(std::collections::VecDeque::from(due_responses)));
+        let queued_responses = Arc::clone(&response_queue);
         let server = tokio::spawn(async move {
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else {
@@ -807,16 +878,24 @@ impl TasksStub {
                 let request = read_http_request(&mut stream).await;
                 let is_due_read = request.starts_with("GET /tasks/due ");
                 recorded.lock().unwrap().push(request.clone());
-                let response = if is_due_read && !delivered_state.load(Ordering::SeqCst) {
-                    http_response(200, "OK", &due_tasks)
-                } else if is_due_read {
-                    http_response(200, "OK", "[]")
+                let response = if is_due_read {
+                    let body = queued_responses
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .unwrap_or_else(|| "[]".to_owned());
+                    http_response(200, "OK", &body)
                 } else {
-                    delivered_state.store(true, Ordering::SeqCst);
-                    if ack_status == 204 {
-                        http_response(204, "No Content", "")
-                    } else {
-                        http_response(ack_status, "Conflict", "{\"error\":\"stale\"}")
+                    let path = request.split_whitespace().nth(1).unwrap_or_default();
+                    let status = ack_statuses
+                        .get(path)
+                        .or_else(|| ack_statuses.get("*"))
+                        .copied()
+                        .unwrap_or(204);
+                    match status {
+                        204 => http_response(204, "No Content", ""),
+                        409 => http_response(409, "Conflict", "{\"error\":\"stale\"}"),
+                        _ => http_response(status, "Service Unavailable", "{\"error\":\"temporary failure\"}"),
                     }
                 };
                 if stream.write_all(&response).await.is_err() {
@@ -832,15 +911,19 @@ impl TasksStub {
     }
 
     async fn wait_for_acknowledgement(&self) {
+        self.wait_for_acknowledgement_path("*").await;
+    }
+
+    async fn wait_for_acknowledgement_path(&self, path: &str) {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                if self
-                    .requests
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .any(|request| request.starts_with("POST "))
-                {
+                let acknowledged = self.requests.lock().unwrap().iter().any(|request| {
+                    request
+                        .lines()
+                        .next()
+                        .is_some_and(|line| (path == "*" && line.starts_with("POST ")) || line.contains(path))
+                });
+                if acknowledged {
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
