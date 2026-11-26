@@ -1,6 +1,6 @@
 # Agent core API
 
-Reference: `258073c32` (re-pinned from `4f9e6f8a4`), `packages/agent-core/src/{agent-loop,agent,types,proxy,node,index}.ts`.
+Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{agent-loop,agent,types,proxy,node,index}.ts`.
 
 - Restored tool batches exclude completed calls and never replay an assistant stopped with `error` or `aborted`; expose `restoredPendingToolMessage` as `restored_pending_tool_message`.
 - A run failure preserves the current assistant partial, including content/usage/identity; emit `message_start` only when no assistant partial exists.
