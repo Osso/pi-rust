@@ -221,6 +221,52 @@ async fn supervisor_stream_does_not_send_responses_to_session_event_subscribers(
 }
 
 #[tokio::test]
+async fn supervisor_routes_dialogs_to_latest_stream_and_restores_remaining_handler() {
+    let dir = tempfile::tempdir().unwrap();
+    let supervisor = create(Storage(JsString::from(
+        (dir.path().join("state")).to_str().expect("utf-8 test path"),
+    )));
+    supervisor
+        .spawn_instance(dir.path().to_str().unwrap().into(), None)
+        .await
+        .unwrap();
+
+    let first_dialogs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let first_sink = Arc::clone(&first_dialogs);
+    let first = supervisor
+        .open_rpc_stream(
+            &JsString::from("instance"),
+            Arc::new(|_| {}),
+            Arc::new(move |request| first_sink.lock().unwrap().push(request)),
+        )
+        .unwrap();
+    let second_dialogs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let second_sink = Arc::clone(&second_dialogs);
+    let second = supervisor
+        .open_rpc_stream(
+            &JsString::from("instance"),
+            Arc::new(|_| {}),
+            Arc::new(move |request| second_sink.lock().unwrap().push(request)),
+        )
+        .unwrap();
+
+    first.handle_rpc(json!({"type":"abort","id":"latest"})).await.unwrap();
+    let dialog = json!({"type":"extension_ui_request","id":"ui","method":"confirm","title":"Test"});
+    assert!(first_dialogs.lock().unwrap().is_empty());
+    assert_eq!(*second_dialogs.lock().unwrap(), vec![dialog.clone()]);
+
+    second.close();
+    first.handle_rpc(json!({"type":"abort","id":"restored"})).await.unwrap();
+    assert_eq!(*first_dialogs.lock().unwrap(), vec![dialog.clone()]);
+
+    first.close();
+    second.handle_rpc(json!({"type":"abort","id":"closed"})).await.unwrap();
+    assert_eq!(*first_dialogs.lock().unwrap(), vec![dialog.clone()]);
+    assert_eq!(*second_dialogs.lock().unwrap(), vec![dialog]);
+    supervisor.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn serve_startup_cleanup_and_idempotent_shutdown() {
     let dir = tempfile::tempdir().unwrap();
     let config = pi_orchestrator::config::Config {

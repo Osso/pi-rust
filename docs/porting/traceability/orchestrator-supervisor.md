@@ -1,16 +1,16 @@
 # Orchestrator supervisor
 
-Source: all 354 lines of `packages/orchestrator/src/supervisor.ts` at the [common pin](../source-lock.json), `4f9e6f8a4`. Rust: `crates/pi-orchestrator/src/supervisor.rs`.
-Status: **done**, whole-module audit completed 2026-10-25 under the lighter-proof rule. [Native boundary approvals](../orchestrator-proof.md) and [lossless integration](lossless-orchestrator.md).
+Source: `packages/orchestrator/src/supervisor.ts` at the [source lock](../source-lock.json), 361 lines at `e731bb033`. Rust: `crates/pi-orchestrator/src/supervisor.rs`.
+The 2026-10-25 common-pin whole-module audit remains historical; the e731bb033 re-pin is recorded below. [Native boundary approvals](../orchestrator-proof.md) and [lossless integration](lossless-orchestrator.md).
 
 | Export/branch | Audit and behavioral proof |
 | --- | --- |
 | OrchestratorSupervisor/supervisor; update/get/list live and persisted records | One native supervisor with weak Radius coordinator; owned shallow-record equivalents; existing spawn/list/status/stop persistence and frozen lifecycle proof |
-| setStatus/updateRecord; bind/clear RPC resources | Field insertion/undefined omission, lastSeenAt, resource ids, event/exit/UI subscription lifetime audited; existing lifecycle and shared callback-identity tests |
+| setStatus/updateRecord; bind/clear RPC resources | Field insertion/undefined omission, lastSeenAt, resource ids, event/exit subscriptions and UI-handler lifetime; current UI stack semantics are recorded below |
 | recoverAfterRestart; failSpawn; unexpected exit; shutdown | Ordered recovery and disconnect before persistence, error→stopped failed spawn, unexpected exit→error and live removal, snapshot of shutdown ids audited; native failure/recovery tests |
-| openRpcStream/handleRpc | Captured process, shared callback Set identity, last UI handler, conditional UI cleanup, response-before-metadata-refresh and response return audited; frozen stream/lifecycle proof |
+| openRpcStream/handleRpc | Captured process, shared callback Set identity, response-before-metadata-refresh and response return; the old single-handler behavior is superseded by the e731bb033 stack semantics below |
 | metadata refresh | Exactly new_session, switch_session, fork, clone, set_session_name, prompt; get_state success classifier and optional sessionFile omission audited; existing child initial-state and RPC tests. No new exhaustive fixture matrix required by lighter proof |
-| Radius resource acquisition/cleanup | Register after session sync, disconnect before RPC disposal, failure/finally ordering audited; enabled-Radius real-IPC lifecycle and native failed-disconnect test |
+| Radius resource acquisition/cleanup | Register after session sync; the earlier disconnect-failure disposal behavior is superseded by the e731bb033 `finally` behavior below |
 
 ## Successor proof
 
@@ -18,9 +18,15 @@ Status: **done**, whole-module audit completed 2026-10-25 under the lighter-proo
 
 The new native `enabled_radius_serve_registers_serves_ipc_and_disconnects_in_order` covers real fake-child spawn, machine/Pi registration, persisted metadata, IPC list and ordered Pi/machine disconnect. `radius_disconnect_failure_preserves_frozen_stop_finally_and_skipped_rpc_disposal` proves the failure boundary without leaving an owned child running.
 
+## Re-pin audit (2026-11-26) — dialog stack and cleanup finally
+
+VERIFIED — source pin `e731bb033` stores every open RPC stream's dialog handler and routes each dialog to the newest handler. Closing a stream removes only that handler, so a remaining stream can receive later dialogs. On cleanup, a Radius disconnect failure no longer skips RPC child disposal; `stopInstance` still removes the live and stored record and returns the Radius error when disposal succeeds. The source regression tests are in `packages/orchestrator/test/supervisor-stop.test.ts`.
+
+Rust changes and native tests are drafted in `crates/pi-orchestrator/src/supervisor.rs`, `crates/pi-orchestrator/tests/supervisor.rs`, and `crates/pi-orchestrator/tests/runtime_services.rs`. Proof is pending.
+
 ## Discrepancies / gaps
 
-- DISCREPANCY (preserved frozen bug): if Radius disconnect rejects, cleanup stops before RPC disposal, but stopInstance's finally still removes the live and persisted record. A child can remain running and unreachable through the supervisor. The native regression retains a separate test-only process handle and explicitly disposes that child afterward; product behavior is not repaired.
+- Historical discrepancy, superseded at e731bb033: a failed Radius disconnect previously skipped child disposal while stopInstance removed the record. The re-pin disposes the child in the cleanup `finally` path.
 - GAP: malformed/adversarial records, cycles, numeric extremes and exceptional OS/runtime/scheduling fault shapes use the approved input/runtime gap. Exact UTF-16 carriers remain intact.
 
 No realistic-input implementation difference was found in the successor audit; no production supervisor change was needed.

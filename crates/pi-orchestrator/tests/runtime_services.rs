@@ -178,7 +178,7 @@ async fn enabled_radius_serve_registers_serves_ipc_and_disconnects_in_order() {
 }
 
 #[tokio::test]
-async fn radius_disconnect_failure_preserves_frozen_stop_finally_and_skipped_rpc_disposal() {
+async fn radius_disconnect_failure_still_disposes_rpc_child_and_stops_instance() {
     let fixture = ServiceFixture::new();
     let runtime = fixture.start().await;
     fixture
@@ -189,17 +189,17 @@ async fn radius_disconnect_failure_preserves_frozen_stop_finally_and_skipped_rpc
     let process = fixture.process.lock().unwrap().clone().unwrap();
     fixture.fetch.reject_pi_disconnect.store(true, Ordering::SeqCst);
     let error = fixture.supervisor.stop_instance(&"instance".into()).await.unwrap_err();
-    // Frozen cleanup throws before dispose, but stopInstance's finally removes the live/stored record.
+
     assert_eq!(error, "Radius request failed: 503 offline");
     assert!(fixture.supervisor.get_live_instance(&"instance".into()).is_none());
     assert!(Storage(fixture.config.dir.clone()).load_instances().unwrap().is_empty());
-    let still_running = process
-        .send(json!({"type":"get_state","id":"after-stop"}))
-        .await
-        .unwrap();
-    assert_eq!(still_running["data"]["sessionId"], json!("session"));
-    // Test-owned cleanup, not product recovery: retain the source bug without leaving an orphan.
-    process.dispose().await.unwrap();
+    assert!(
+        process
+            .send(json!({"type":"get_state","id":"after-stop"}))
+            .await
+            .is_err()
+    );
+
     fixture.fetch.reject_pi_disconnect.store(false, Ordering::SeqCst);
     runtime.shutdown().await.unwrap();
 }
