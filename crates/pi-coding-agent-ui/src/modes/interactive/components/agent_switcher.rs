@@ -180,7 +180,15 @@ impl AgentSwitcherList {
             JsString::from("  ")
         };
         let left_text = js_format!("{}{}", cursor, with_theme(|theme| theme.bold("Main thread")));
-        let right_text = with_theme(|theme| theme.fg(ThemeColor::Muted, "current"));
+        let child_selected = self
+            .all_agents
+            .iter()
+            .any(|agent| Some(&agent.id) == self.selected_agent_id.as_ref() && is_active_lifecycle(agent.lifecycle));
+        let right_text = if child_selected {
+            JsString::default()
+        } else {
+            with_theme(|theme| theme.fg(ThemeColor::Muted, "current"))
+        };
         let spacing = width
             .saturating_sub(visible_width(&left_text) + visible_width(&right_text))
             .max(1);
@@ -241,6 +249,23 @@ impl AgentSwitcherList {
             line = with_theme(|theme| theme.bg(ThemeBg::SelectedBg, &line));
         }
         truncate_to_width_with(&line, width, "", false)
+    }
+
+    fn toggle_closed_agents(&mut self) {
+        let current_rows = self.agent_rows();
+        let highlighted_id = self
+            .selected_index
+            .checked_sub(1)
+            .and_then(|index| current_rows.get(index))
+            .map(|row| row.agent.id.clone());
+        self.show_closed_agents = !self.show_closed_agents;
+
+        let updated_rows = self.agent_rows();
+        let highlighted_row = highlighted_id
+            .as_ref()
+            .and_then(|id| updated_rows.iter().position(|row| &row.agent.id == id));
+        self.selected_index =
+            highlighted_row.map_or_else(|| self.selected_index.min(updated_rows.len()), |index| index + 1);
     }
 
     fn confirm_selection(&self) {
@@ -311,8 +336,7 @@ impl Component for AgentSwitcherList {
             return;
         }
         if keybindings.matches(key_data, "app.agent.toggleClosed") {
-            self.show_closed_agents = !self.show_closed_agents;
-            self.selected_index = self.selected_index.min(self.agent_rows().len());
+            self.toggle_closed_agents();
             return;
         }
         if keybindings.matches(key_data, "tui.select.confirm") {

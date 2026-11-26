@@ -124,6 +124,8 @@ Sources (all under `packages/coding-agent/src/modes/interactive/`):
 | Agent tree prefix build (`├─`/`└─`/`│  `) and root detection | `build_agent_rows` | differential `agent-switcher-tree` |
 | Closed agents hidden/toggled, hidden-count footer | `agents()`, `show_closed_agents` | differential `agent-switcher-closed` |
 | Agent scrolling window and page up/down | `render_visible_rows` | differential `agent-switcher-scroll` |
+| Main thread `current` marker reflects whether an active child is selected | `render_main_thread_line` | differential `agent-switcher-main-child-selected` |
+| Closed-agent toggle retains the highlighted agent after rows are inserted or removed | `toggle_closed_agents` | differential `agent-switcher-toggle-preserves-highlight` |
 | Inactive selection callback | `confirm_selection` | differential `agent-switcher-closed` |
 | OAuth status indicator variants (unconfigured, type mismatch, OAuth/stored, env list, raw source) | `format_status_indicator`, `is_env_source_list` | differential `oauth-mixed` |
 | OAuth fuzzy search and backspace re-filter | `filter_providers` | differential `oauth-search` |
