@@ -204,7 +204,7 @@ async fn response_body_rejections_are_wrapped_without_retry_by_public_ensure() {
                 EnsureModelCatalogOptions {
                     force: true,
                     fetch: fetch.clone(),
-                    now: Arc::new(|| now_ms),
+                    now: Arc::new(move || now_ms),
                 },
             )
             .await

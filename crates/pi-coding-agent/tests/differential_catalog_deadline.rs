@@ -3,7 +3,10 @@ use crate::shared_oracle as oracle;
 
 use pi_ai::request::{BoxFuture, CallbackError, Fetch, HttpRequest, HttpResponse};
 use pi_coding_agent::core::model_catalog_cache::{EnsureModelCatalogOptions, ModelCatalogCache};
-use pi_js_compat::{abort::AbortSignal, js_json::JsValue};
+use pi_js_compat::{
+    abort::{AbortReason, AbortSignal},
+    js_json::JsValue,
+};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
