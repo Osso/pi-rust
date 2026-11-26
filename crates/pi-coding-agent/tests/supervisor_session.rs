@@ -917,7 +917,7 @@ async fn ask_command_stores_prefixed_question_and_queues_remote_delivery() {
 
     assert_eq!(
         *harness.notifications.lock().unwrap(),
-        vec!["Asked u1. The answer shows in pi questions.".into()]
+        vec![JsString::from("Asked u1. The answer shows in pi questions.")]
     );
     let questions = list_user_questions(&harness.control_db_path).unwrap();
     assert_eq!(questions.len(), 1);
@@ -951,11 +951,14 @@ async fn ask_command_picks_a_local_session_and_reads_the_question() {
 
     assert_eq!(
         *harness.select_calls.lock().unwrap(),
-        vec![("Ask which session?".into(), vec!["worker-local Local worker".into()])]
+        vec![(
+            JsString::from("Ask which session?"),
+            vec![JsString::from("worker-local Local worker")],
+        )]
     );
     assert_eq!(
         *harness.input_calls.lock().unwrap(),
-        vec!["Ask worker-local Local worker".into()]
+        vec![JsString::from("Ask worker-local Local worker")]
     );
     let questions = list_user_questions(&harness.control_db_path).unwrap();
     assert_eq!(questions.len(), 1);
@@ -985,11 +988,11 @@ async fn ask_command_rejects_empty_ambiguous_unknown_and_invalid_targets() {
     assert_eq!(
         *harness.notifications.lock().unwrap(),
         vec![
-            "No session can receive a question.".into(),
-            "No session can receive a question.".into(),
-            "worker matches 2 sessions; type more of the session ID.".into(),
-            "No session ID starts with missing.".into(),
-            "Usage: /ask [<session-id-prefix> <question>]".into(),
+            JsString::from("No session can receive a question."),
+            JsString::from("No session can receive a question."),
+            JsString::from("worker matches 2 sessions; type more of the session ID."),
+            JsString::from("No session ID starts with missing."),
+            JsString::from("Usage: /ask [<session-id-prefix> <question>]"),
         ]
     );
     assert!(list_user_questions(&harness.control_db_path).unwrap().is_empty());
@@ -1022,7 +1025,9 @@ async fn ask_command_reports_when_question_store_is_on_a_remote_supervisor() {
 
     assert_eq!(
         *harness.notifications.lock().unwrap(),
-        vec![format!("The question store is on {host}; run pi questions there.").into()]
+        vec![JsString::from(format!(
+            "The question store is on {host}; run pi questions there."
+        ))]
     );
     assert!(list_user_questions(&harness.control_db_path).unwrap().is_empty());
 }
