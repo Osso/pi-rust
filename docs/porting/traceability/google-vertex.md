@@ -21,7 +21,7 @@ VERIFIED: 12 current-source scenarios for Google Vertex pass within `cargo test 
 
 ## Re-pin e731bb033 — thinking maps, timeout, and retry metadata
 
-VERIFIED: the shared current-source API differential passed 19 tests with 2 isolated children ignored, including mapped thinking levels and retry-delay cases; `suite_core_2 google_api::` passed 10 native tests. The delayed-fetch test proves a 40 ms timeout rejects 300 ms response-header acquisition but allows the 120 ms stream body to complete. `cargo clippy -p pi-ai --all-targets -- -D warnings`, `cargo check -p pi-ai`, and `cargo fmt --all -- --check` pass.
+VERIFIED: the shared current-source API differential passed 19 tests with 2 isolated children ignored, including mapped thinking levels and retry-delay cases; `suite_core_2 google_api::` passed 10 native tests. The delayed-fetch test proves a 40 ms timeout rejects 300 ms response-header acquisition, allows the 120 ms stream body to complete, and preserves caller abort after headers. `cargo clippy -p pi-ai --all-targets -- -D warnings`, `cargo check -p pi-ai`, and `cargo fmt --all -- --check` pass.
 
 ## Recorded SDK/runtime gaps (not full ADC acceptance)
 

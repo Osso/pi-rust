@@ -33,6 +33,8 @@ Frozen Generative90/Vertex105 await SDK generateContentStream directly; their pr
 | Studio/Vertex part boundaries, signature-only parts, finishReason tracking, prompt-block errors and EOF failure | `GoogleChunk`, `pump_stream`, `apply_chunk`, `apply_part`, `apply_finish_reason` | 24 actual-source cases in `differential_google_api.rs`; all pass |
 | `TextDecoder('utf-8', {stream:true})` | `Utf8Decoder` | differential id 43 (multibyte split) |
 | `throwErrorIfNotOK` (JSON vs text body, `ApiError.status`) | `read_http_error` | differential ids 33, 34 |
+| `openGoogleStream` header timeout and caller abort forwarding | `open_generate_stream`, combined abort signal, cancellable header timer | `google_timeout_covers_response_headers_but_not_stream_body` — both adapters, delayed headers/body, and caller abort after headers |
+| `getErrorRetryAfterMs` plus formatted-message fallback | `get_retry_after_ms_from_text` on the normalized Google error message | `google_retry_after_metadata_matches_frozen_for_both_apis` — RetryInfo, prose, and absent delays; existing source scenarios 35/119 keep `retryAfterMs` absent for `Retry-After: 0.001` response headers |
 | `JSON.stringify` wire formatting (integral numbers) | `js_json` | differential request bodies (e.g. `maxOutputTokens: 100`) |
 | `GoogleToken` JWT bearer exchange | `token_request_body`, `sign_service_account_jwt` | differential ids 103, 105-108, 120; `service_account_tokens_are_signed_rs256_with_the_google_claims` |
 | `OAuth2Client.refreshTokenNoCache` | `token_request_body` authorized-user branch | differential id 104; `authorized_user_tokens_use_the_refresh_token_grant` |
@@ -43,9 +45,13 @@ Frozen Generative90/Vertex105 await SDK generateContentStream directly; their pr
 
 VERIFIED: Studio and Vertex use the current pin's separate-source header merge, preserve same-chunk part boundaries and signature-only parts, promote tool calls only for a mapped stop reason, fail after usage on `promptFeedback.blockReason`, and reject EOF without a truthy `finishReason`. `GoogleChunk.prompt_feedback.block_reason` retains UTF-16 text. The `google_api::` differential target passed 17 tests (2 isolated children ignored), including all 24 new actual-source cases. `cargo check`, Clippy, and fmt pass. The generic `provider_headers_to_record` utility row remains separately open.
 
+## Re-pin e731bb033 — header timeout and retry metadata
+
+VERIFIED: `suite_core_1 differential_google_api::` passed 19 tests with 2 isolated children ignored; `suite_core_2 google_api::` passed 10 native tests. The delayed-fetch matrix proves the 40 ms `timeoutMs` stops only header acquisition for both adapters, permits a 120 ms body, and keeps caller abort active after headers. RetryInfo and prose delays match frozen output. VERIFIED: source scenarios 35 and 119 omit `retryAfterMs` when the scripted HTTP response carries `Retry-After: 0.001`. INFERRED: the Google SDK error for these responses does not expose a `Headers` instance recognized by `getErrorRetryAfterMs`; Rust therefore parses the normalized error message instead of lifting raw response headers.
+
 ## Gaps
 - GCE metadata credentials, external/impersonated credential types, and universe-domain token URLs.
-- gaxios retry config, proxy support, timeouts, and multipart/upload paths (not used by the adapters).
+- gaxios retry config, proxy support, SDK `httpOptions.timeout`, and multipart/upload paths (not used by the adapters); the adapter's separate header-only `timeoutMs` behavior is covered above.
 - SDK global process-env endpoint overrides and HOME-based ADC discovery have an isolated native/source proof; malformed credential/OS fault messages are not generalized from successful token-grant proofs.
 
 ## Discrepancies

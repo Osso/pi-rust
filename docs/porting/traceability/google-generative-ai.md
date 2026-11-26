@@ -20,7 +20,7 @@ VERIFIED: 12 current-source scenarios for Google Generative AI pass within `carg
 
 ## Re-pin e731bb033 — thinking maps, timeout, and retry metadata
 
-VERIFIED: `suite_core_1 differential_google_api::` passed 19 tests with 2 isolated children ignored; `suite_core_2 google_api::` passed 10 native tests. The source differential covers fallback, HIGH and lowercase-medium thinking maps, Studio Gemma 4, RetryInfo/prose retry delays, and preserves absent `retryAfterMs` for frozen response-header cases; the native delayed-fetch test proves 40 ms limits only header acquisition while a 120 ms body completes for both adapters. `cargo clippy -p pi-ai --all-targets -- -D warnings`, `cargo check -p pi-ai`, and `cargo fmt --all -- --check` pass.
+VERIFIED: `suite_core_1 differential_google_api::` passed 19 tests with 2 isolated children ignored; `suite_core_2 google_api::` passed 10 native tests. The source differential covers fallback, HIGH and lowercase-medium thinking maps, Studio Gemma 4, RetryInfo/prose retry delays, and preserves absent `retryAfterMs` for frozen response-header cases; the native delayed-fetch test proves 40 ms limits only header acquisition, a 120 ms body completes, and caller abort still reaches the body for both adapters. `cargo clippy -p pi-ai --all-targets -- -D warnings`, `cargo check -p pi-ai`, and `cargo fmt --all -- --check` pass.
 
 **DISCREPANCY preserved:** absent functionCall.name produces a generated ID prefixed `undefined_` while the emitted tool name is empty; the old native empty ID prefix was not frozen behavior.
 

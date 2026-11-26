@@ -12,7 +12,7 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 - [x] Expose optional `GoogleChunk.prompt_feedback.block_reason` as `JsString` so the stream error preserves source string units.
 - [x] For Gemini 3 models and Studio Gemma 4, use a string `thinkingLevelMap` value as the case-insensitive Google thinking level; use the provider's normal level when no string mapping exists.
 - [x] Apply `timeoutMs` only while waiting for response headers. Do not cut off a response body that continues after headers arrive.
-- [ ] Keep the caller's abort signal active after response headers so it can interrupt a body that is still streaming.
+- [x] Keep the caller's abort signal active after response headers so it can interrupt a body that is still streaming.
 - [x] Expose retry delay metadata from RetryInfo details or retry-delay text in a Google error message; leave it absent when no delay is available.
 
 ## How it works
@@ -39,7 +39,7 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 
 ## Known gaps (current cycle)
 
-- [ ] Run the caller-abort-after-headers case before marking that boundary verified. Broader SDK and ADC gaps remain in the linked provider traces.
+No gaps remain in this scoped stream contract. Broader SDK and ADC gaps remain in the linked provider traces.
 
 ## Out of scope
 
