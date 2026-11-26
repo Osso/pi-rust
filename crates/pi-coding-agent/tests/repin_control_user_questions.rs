@@ -129,7 +129,7 @@ fn post_native_supervisor_request(path: &str, kind: SupervisorRequestKind, sende
             kind,
             payload: JsObject::new(),
             reply_to: None,
-            deadline_at: deadline.into(),
+            deadline_at: deadline,
         },
     )
     .unwrap()
