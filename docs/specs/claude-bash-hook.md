@@ -9,7 +9,7 @@ The bundled reviewer runs the configured Claude hook for reviewable Bash and Pyr
 - [x] Map allow, ask, deny, block, malformed, and unknown hook output to reviewer results.
 - [x] Return `Unavailable` when the hook is missing or gives no usable output.
 - [x] Enforce the hook timeout, send SIGTERM, and retain a reaper until the child closes.
-- [ ] Ignore a broken stdin pipe and use the child output and close result to decide the review.
+- [x] Ignore a broken stdin pipe and use the child output and close result to decide the review.
 
 ## How it works
 
@@ -26,7 +26,7 @@ The bundled reviewer runs the configured Claude hook for reviewable Bash and Pyr
 
 ## Known gaps (current cycle)
 
-Current-pin early-close stdin behavior needs a focused frozen-source and Rust process test.
+None. The early-close stdin case passes in the frozen-source differential.
 
 ## Out of scope
 
