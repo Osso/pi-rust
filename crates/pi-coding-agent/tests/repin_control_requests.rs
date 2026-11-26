@@ -675,11 +675,11 @@ fn question_listing_and_user_answers_match_frozen_source_both_ways() {
     .as_f64()
     .unwrap() as i64;
 
-    let source_answers = JsObject::from([("Which runner?".into(), Value::String("vitest".into()))]);
+    let source_answers = json!({"Which runner?":"vitest"});
     let source_answered = call(
         &mut source,
         "answerEscalatedQuestion",
-        json!([path, source_escalated_id, js_json::to_value(&source_answers).unwrap()]),
+        json!([path, source_escalated_id, source_answers]),
     );
     assert_eq!(source_answered["status"], json!("completed"));
     assert_eq!(source_answered["response"]["answeredBy"], json!("user"));
