@@ -14,7 +14,7 @@ The `default-footer` extension renders the session path, branch, pull request, s
 
 ### Multi-agent selection
 
-- [ ] Number an unpinned selected agent by active-agent order, so completed agents do not occupy a slot. Preserve explicit pinned slot indices.
+- [x] Number an unpinned selected agent by active-agent order, so completed agents do not occupy a slot. Preserve explicit pinned slot indices.
 
 ### Pull request display
 

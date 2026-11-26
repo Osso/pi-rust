@@ -30,7 +30,7 @@ Source: `packages/coding-agent/extensions/default-footer/src/index.ts`. Rust:
 | `formatRightSide` (model id, effort suffix, provider prefix when >1 provider) | `format_right_side` | differential `provider_count`, `selected_agent`; behavioral effort test |
 | `formatStatsLine` (drop provider prefix before truncating left stats) | `format_stats_line` | differential `narrow`; `drops_provider_prefix_before_truncating_the_left_stats_line` |
 | `formatPwdLine` (override suppresses branch; pull request between branch and session name) | `format_pwd_line` | differential `full_stats`, `child_override`; pull-request footer tests |
-| `selectedAgentForFooter` / `selectedAgentSlotIndex` | `selected_agent_for_footer`, `selected_agent_slot_index` | `default_footer_factory_numbers_unpinned_agents_by_active_order`; regression pending |
+| `selectedAgentForFooter` / `selectedAgentSlotIndex` | `selected_agent_for_footer`, `selected_agent_slot_index` | `default_footer_factory_numbers_unpinned_agents_by_active_order` proves active-order numbering after an earlier agent completes; factory wiring is exercised. |
 | `extensionStatusLines` | `extension_status_lines` | differential `full_stats`; behavioral status grouping test |
 | `dispose` unsubscribes branch listener and stops pull-request polling | `DefaultFooterComponent::dispose`, `PullRequestStatus::dispose` | subscription and polling disposal tests |
 | `getExecutableName` present/absent | `FooterDataProvider::get_executable_name` formatting branch | behavioral `shows_configured_executable_name` (child process with `PI_EXECUTABLE_NAME`) |
@@ -76,4 +76,4 @@ VERIFIED (pinned source diff): `index.ts` removes input/output token totals and 
 
 **VERIFIED:** Frozen source commit `81bc05660` filters `listAgents()` to active lifecycle states before `findIndex` for an unpinned selected agent. A pinned `slot.index` remains unchanged. Its regression completes First, selects Second through active slot 1, and expects `selected #1 Second waiting for input`.
 
-**UNVERIFIED:** Rust now filters `MultiAgentStore::list_agents()` with `is_active_lifecycle` before finding the selected ID. `default_footer_factory_numbers_unpinned_agents_by_active_order` renders the registered footer after First completes and should show `selected #1 Second waiting for input`; the focused test and checks are pending.
+**VERIFIED:** Rust filters `MultiAgentStore::list_agents()` with `is_active_lifecycle` before finding the selected ID. `default_footer_factory_numbers_unpinned_agents_by_active_order` passes 1/1 and renders `selected #1 Second waiting for input` after First completes. Strict all-targets Clippy passes for `pi-coding-agent-extensions` and `pi-coding-agent`; `cargo check -p pi-coding-agent --all-targets` passes.
