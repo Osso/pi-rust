@@ -8,7 +8,7 @@ The standalone TypeScript module `coding-agent/src/modes/interactive/components/
 - Branch summary: `interactive-mode.ts:5789-5798` creates an accent-colored `Loader` with `frames: []`.
 - Idle: `clearStatusIndicator` at `interactive-mode.ts:1767-1769` clears the status container; it does not render an `IdleStatus` component.
 
-The Rust interactive mode also uses `pi_tui::Loader` directly in `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`. The older Rust-only `status_indicator.rs` module remains, but it is not the current interactive-mode implementation and has no separate TypeScript module at this pin.
+The Rust interactive mode uses `pi_tui::Loader` directly in `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`. The obsolete Rust-only `status_indicator.rs` module is not present in the current checkout; no separate TypeScript module exists at this pin.
 
 `differential_interactive_components::status_loaders_match_pinned_interactive_mode` compares seven visible states against the current source: default working frames, retry, three compaction labels, branch summary, and an empty idle container. The oracle imports the pinned TUI `Loader`, `keybinding-hints.ts::keyText`, and `formatCompactionStartLabel`. Proof log: `/tmp/pi-rust-repin2/triage-tui/status_loaders_match_pinned_interactive_mode.log`.
 
