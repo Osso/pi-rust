@@ -182,7 +182,7 @@ fn ask_questions_notification_probe_child() {
         let tool = pi_coding_agent::core::tools::ask_questions::create_ask_questions_tool_definition();
         (tool.execute)(
             "sdk-question".into(),
-            json::json!({
+            json!({
                 "blocking": true,
                 "questions": [{
                     "question": "Proceed?",
