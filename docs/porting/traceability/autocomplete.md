@@ -83,3 +83,9 @@ The 258073c32 delta fixed leading-whitespace slash completion, replacement of to
 ## Harness intermittent (acceptance 2026-10-26)
 
 `autocomplete_close_abort::abort_after_parent_exit_but_before_stdout_close_matches_frozen` failed once in the full workspace run because the frozen oracle side reported "fd parent did not exit before abort" (its own setup deadline under load), then passed 5/5 targeted reruns. Scheduling/timing gap category; native behavior was not the failing side.
+
+## Re-pin e731bb033 delta (2026-11-26)
+
+Pin `e731bb033` adds `packages/tui/src/autocomplete-tokens.ts` (48 lines) and changes the 775-line `autocomplete.ts` to use its separator, token-end, wrapper, and token-start helpers. Rust keeps these helpers private in `crates/pi-tui/src/autocomplete.rs`; it uses the existing Unicode-17 CJK break table and the existing `regex` dependency for the Unicode punctuation category.
+
+The port now splits path tokens on ECMAScript whitespace and CJK punctuation, recognizes `@` and paths after unmatched opening prose wrappers, retains wrappers that close inside the path, quotes paths containing any autocomplete separator, and replaces matching token text only up to the first whitespace or CJK punctuation after the cursor. `differential_autocomplete` covers the explicit punctuation set, additional CJK punctuation, Unicode whitespace, wrapper and quoted-path prefixes, and a CJK-punctuation suffix after the cursor. Verification is pending.

@@ -49,34 +49,51 @@ fn list(changes: Rc<RefCell<Vec<(JsString, JsString)>>>, enable_search: bool) ->
 }
 
 #[test]
-fn space_activates_during_search_and_multi_character_input_strips_spaces() {
+fn preserves_spaces_in_search_and_activates_space_before_a_query() {
     let _lock = lock_keybindings();
     let changes = Rc::new(RefCell::new(Vec::new()));
-    let mut list = list(Rc::clone(&changes), true);
-    list.handle_input(&pi_js_compat::js_json::JsString::from("TUI"));
-    list.handle_input(&pi_js_compat::js_json::JsString::from(" "));
-    assert_eq!(*changes.borrow(), vec![("tui-mode".into(), "fullscreen".into())]);
-    list.handle_input(&pi_js_compat::js_json::JsString::from(" mo de"));
-    assert!(list.render(80)[0].contains("TUImode"));
-    list.handle_input(&pi_js_compat::js_json::JsString::from("\r"));
+    let change_sink = Rc::clone(&changes);
+    let mut list = SettingsList::new(
+        vec![
+            SettingItem {
+                id: "ui-mode".into(),
+                label: "UI mode".into(),
+                description: None,
+                current_value: "regular".into(),
+                values: Some(vec!["regular".into(), "fullscreen".into()]),
+                submenu: None,
+            },
+            SettingItem {
+                id: "steering-mode".into(),
+                label: "Steering mode".into(),
+                description: None,
+                current_value: "all".into(),
+                values: Some(vec!["all".into(), "one-at-a-time".into()]),
+                submenu: None,
+            },
+        ],
+        10,
+        SettingsListTheme::plain("> "),
+        Rc::new(move |id: &JsString, value: &JsString| {
+            change_sink.borrow_mut().push((id.clone(), value.clone()));
+        }),
+        Rc::new(|| {}),
+        SettingsListOptions { enable_search: true },
+    );
+
+    list.handle_input(&JsString::from(" "));
+    assert_eq!(*changes.borrow(), vec![("ui-mode".into(), "fullscreen".into())]);
+    list.handle_input(&JsString::from("mode steering"));
+    assert!(list.render(80)[0].contains("mode steering"));
+    list.handle_input(&JsString::from("\r"));
+
     assert_eq!(
         *changes.borrow(),
         vec![
-            ("tui-mode".into(), "fullscreen".into()),
-            ("tui-mode".into(), "regular".into())
+            ("ui-mode".into(), "fullscreen".into()),
+            ("steering-mode".into(), "one-at-a-time".into()),
         ]
     );
-}
-
-#[test]
-fn keeps_space_as_a_change_shortcut_before_a_search_query_is_entered() {
-    let _lock = lock_keybindings();
-    let changes = Rc::new(RefCell::new(Vec::new()));
-    let mut list = list(Rc::clone(&changes), true);
-
-    list.handle_input(&pi_js_compat::js_json::JsString::from(" "));
-
-    assert_eq!(*changes.borrow(), vec![("tui-mode".into(), "fullscreen".into())]);
 }
 
 #[test]

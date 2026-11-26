@@ -4,6 +4,17 @@ Authority: [source lock](../porting/source-lock.json), commit `4f9e6f8a4`.
 
 Text supports changing padding with cache invalidation and JavaScript whitespace emptiness. Image fallback is complete literal text, including a supplied filename, independent of hyperlinks and render width. iTerm2 encoding has no later-only `size` field. Capability detection has no Windows-console special branch. Settings search removes spaces from multi-character input; a single Space always activates the selected item, including during search.
 
+## e731bb033 re-pin requirements
+
+The paragraph above records the earlier Q2 baseline. The current re-pin must also satisfy these behaviors:
+
+- [ ] Autocomplete separates tokens on JavaScript whitespace and CJK punctuation, strips unmatched opening prose wrappers, preserves wrappers that close inside a path, and quotes completion paths containing a separator. See [autocomplete traceability](../porting/traceability/autocomplete.md).
+- [ ] Reverse-history search accepts pasted query text without ending search, and undo restores the complete draft state, including its cursor. Page scrolling refreshes an open autocomplete picker; Enter submits only a slash-command-name completion. See [editor traceability](../porting/traceability/editor.md).
+- [ ] `Input.setValue` clears kill-action continuity as well as undo history. See [input traceability](../porting/traceability/input.md).
+- [ ] Settings search preserves spaces after a query starts. Space activates the selected setting only before a query or when the confirm binding matches. See [settings-list traceability](../porting/traceability/settings-list.md).
+
+Tests: `crates/pi-tui/tests/differential_autocomplete.rs`, `editor_history.rs`, `editor_autocomplete.rs`, `input.rs`, and `settings_list.rs`.
+
 Remaining Q2 component/deletion work is tracked in the [Q2 proof](../porting/q2-tui-components-proof.md). Cell/image dimensions remain u32 (approved numeric-domain gap); typed invalid-JS inputs remain excluded. No claim of complete component parity until the module proofs finish.
 
 Markdown exports only frozen options (ordered-list markers/backslash escapes); LaTeX and source transforms are absent. Streaming render caches top-level tokens by next token type, width and serialized fingerprint. Same text/padding/theme retains caches; invalidate/theme replacement clears token caches. Default style prefixes are lazy and cached, with theme replacement invalidation.

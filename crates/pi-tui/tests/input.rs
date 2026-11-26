@@ -235,6 +235,20 @@ fn consecutive_ctrl_w_accumulates_into_one_kill_ring_entry() {
 }
 
 #[test]
+fn set_value_breaks_kill_accumulation_before_forward_delete() {
+    let mut input = input();
+    input.set_value("first");
+    input.handle_input(pi_js_compat::js_json::JsString::from("\x05"));
+    input.handle_input(pi_js_compat::js_json::JsString::from("\x15"));
+    input.set_value("second");
+
+    input.handle_input(pi_js_compat::js_json::JsString::from("\x1bd"));
+    input.handle_input(pi_js_compat::js_json::JsString::from("\x19"));
+
+    assert_eq!(input.get_value(), "second");
+}
+
+#[test]
 fn non_delete_actions_break_kill_accumulation() {
     let mut input = input();
     input.set_value("foo bar baz");

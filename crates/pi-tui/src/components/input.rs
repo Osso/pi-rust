@@ -81,6 +81,7 @@ impl Input {
     pub fn set_value(&mut self, value: impl Into<JsString>) {
         self.replace_value(value.into());
         self.undo_stack.clear();
+        self.last_action = None;
     }
 
     fn replace_value(&mut self, value: JsString) {
