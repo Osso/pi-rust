@@ -1154,7 +1154,7 @@ fn strip_html_comments(html: &JsString) -> JsString {
             output.push_str(&remaining);
             return output;
         };
-        output.push_str(&remaining.slice(0, comment_start));
+        output.push_str(remaining.slice(0, comment_start));
         let after_start = comment_start + HTML_COMMENT_START.len();
         let comment_tail = remaining.slice(after_start, remaining.len());
         let Some(comment_end) = comment_tail.find(HTML_COMMENT_END) else {
