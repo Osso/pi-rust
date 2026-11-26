@@ -12,7 +12,9 @@ use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_json::JsString;
 use tokio::sync::Notify;
 
-use crate::agent::agent_loop::{AgentEventSink, run_agent_loop, run_agent_loop_continue};
+use crate::agent::agent_loop::{
+    AgentEventSink, restored_pending_tool_message, run_agent_loop, run_agent_loop_continue,
+};
 use crate::agent::steering_interruption::{has_tool_call, update_block_open};
 use crate::agent::stream_fn::default_stream_fn;
 use crate::agent::types::{
@@ -119,47 +121,75 @@ pub struct AgentOptions {
 }
 
 /// Options for [`Agent::continue_run`].
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ContinueOptions {
     pub process_queued_messages_first: bool,
+    pub start_messages: Vec<AgentMessage>,
+}
+
+struct PendingMessageBatch {
+    identity: Arc<()>,
+    messages: Vec<AgentMessage>,
 }
 
 struct PendingMessageQueue {
-    messages: Vec<AgentMessage>,
+    batches: Vec<PendingMessageBatch>,
     mode: QueueMode,
 }
 
 impl PendingMessageQueue {
     fn new(mode: QueueMode) -> Self {
         Self {
-            messages: Vec::new(),
+            batches: Vec::new(),
             mode,
         }
     }
 
     fn enqueue(&mut self, message: AgentMessage) {
-        self.messages.push(message);
+        self.batches.push(PendingMessageBatch {
+            identity: Arc::new(()),
+            messages: vec![message],
+        });
+    }
+
+    fn enqueue_batch(&mut self, messages: Vec<AgentMessage>) -> Option<Arc<()>> {
+        if messages.is_empty() {
+            return None;
+        }
+        let identity = Arc::new(());
+        self.batches.push(PendingMessageBatch {
+            identity: Arc::clone(&identity),
+            messages,
+        });
+        Some(identity)
     }
 
     fn has_items(&self) -> bool {
-        !self.messages.is_empty()
+        !self.batches.is_empty()
     }
 
     fn drain(&mut self) -> Vec<AgentMessage> {
         match self.mode {
-            QueueMode::All => std::mem::take(&mut self.messages),
+            QueueMode::All => self.clear(),
             QueueMode::OneAtATime => {
-                if self.messages.is_empty() {
+                if self.batches.is_empty() {
                     Vec::new()
                 } else {
-                    vec![self.messages.remove(0)]
+                    self.batches.remove(0).messages
                 }
             }
         }
     }
 
+    fn remove_batch(&mut self, identity: &Arc<()>) {
+        self.batches.retain(|batch| !Arc::ptr_eq(&batch.identity, identity));
+    }
+
     fn clear(&mut self) -> Vec<AgentMessage> {
-        std::mem::take(&mut self.messages)
+        std::mem::take(&mut self.batches)
+            .into_iter()
+            .flat_map(|batch| batch.messages)
+            .collect()
     }
 }
 
@@ -798,12 +828,12 @@ impl Agent {
         self.queue_lock(&self.inner.follow_up_queue).enqueue(message);
     }
 
-    pub fn clear_steering_queue(&self) {
-        self.queue_lock(&self.inner.steering_queue).clear();
+    pub fn clear_steering_queue(&self) -> Vec<AgentMessage> {
+        self.queue_lock(&self.inner.steering_queue).clear()
     }
 
-    pub fn clear_follow_up_queue(&self) {
-        self.queue_lock(&self.inner.follow_up_queue).clear();
+    pub fn clear_follow_up_queue(&self) -> Vec<AgentMessage> {
+        self.queue_lock(&self.inner.follow_up_queue).clear()
     }
 
     pub fn clear_all_queues(&self) -> Vec<AgentMessage> {
@@ -870,27 +900,45 @@ impl Agent {
         if self.active_run_lock().is_some() {
             return Err(AgentError::already_processing_continue());
         }
-        let last_message = self.state_lock().messages.last().cloned();
+        let ContinueOptions {
+            process_queued_messages_first,
+            start_messages,
+        } = options;
+        let (last_message, has_pending_tool_calls) = {
+            let state = self.state_lock();
+            (
+                state.messages.last().cloned(),
+                restored_pending_tool_message(&state.messages).is_some(),
+            )
+        };
 
-        if options.process_queued_messages_first
+        let process_queued_first = process_queued_messages_first
             || last_message
                 .as_ref()
-                .is_some_and(|message| message.role() == "assistant")
-        {
+                .is_some_and(|message| message.role() == "assistant");
+        if !has_pending_tool_calls && process_queued_first {
             let queued_steering = self.queue_lock(&self.inner.steering_queue).drain();
-            if !queued_steering.is_empty() {
-                return self.run_prompt_messages(queued_steering, true).await;
-            }
-            let queued_follow_ups = self.queue_lock(&self.inner.follow_up_queue).drain();
-            if !queued_follow_ups.is_empty() {
-                return self.run_prompt_messages(queued_follow_ups, false).await;
+            let skip_initial_steering_poll = !queued_steering.is_empty();
+            let mut queued_messages = if skip_initial_steering_poll {
+                queued_steering
+            } else {
+                self.queue_lock(&self.inner.follow_up_queue).drain()
+            };
+            if !queued_messages.is_empty() || !start_messages.is_empty() {
+                queued_messages.extend(start_messages);
+                return self
+                    .run_prompt_messages(queued_messages, skip_initial_steering_poll)
+                    .await;
             }
         }
 
+        let start_batch = self
+            .queue_lock(&self.inner.steering_queue)
+            .enqueue_batch(start_messages);
         if last_message.is_none() {
             return Err(AgentError::no_messages_to_continue());
         }
-        self.run_continuation().await
+        self.run_continuation(start_batch).await
     }
 
     async fn run_prompt_messages(
@@ -914,20 +962,27 @@ impl Agent {
         self.finish_run_with(result, &signal).await
     }
 
-    async fn run_continuation(&self) -> Result<(), AgentError> {
-        self.begin_run()?;
-        let config = self.create_loop_config(false);
-        let context = self.create_context_snapshot();
-        let signal = self.current_signal();
-        let result = run_agent_loop_continue(
-            context,
-            config,
-            self.event_sink(),
-            Some(signal.clone()),
-            Some(self.stream_fn()),
-        )
+    async fn run_continuation(&self, start_batch: Option<Arc<()>>) -> Result<(), AgentError> {
+        let result = async {
+            self.begin_run()?;
+            let config = self.create_loop_config(false);
+            let context = self.create_context_snapshot();
+            let signal = self.current_signal();
+            let result = run_agent_loop_continue(
+                context,
+                config,
+                self.event_sink(),
+                Some(signal.clone()),
+                Some(self.stream_fn()),
+            )
+            .await;
+            self.finish_run_with(result, &signal).await
+        }
         .await;
-        self.finish_run_with(result, &signal).await
+        if let Some(identity) = start_batch {
+            self.queue_lock(&self.inner.steering_queue).remove_batch(&identity);
+        }
+        result
     }
 
     fn begin_run(&self) -> Result<(), AgentError> {
