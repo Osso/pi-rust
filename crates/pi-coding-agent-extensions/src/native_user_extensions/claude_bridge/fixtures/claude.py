@@ -100,13 +100,24 @@ if "--max-turns" in args:
     assert "systemPrompt" in init["request"]
     if text.startswith("part one"):
         assert init["request"]["systemPrompt"] == ["summary system \ud800"]
-    if "summary-quota" in text:
+    if os.path.exists(".fixture-summary-retry-after"):
+        import time
+        with open(".fixture-summary-retry-after", encoding="ascii") as delay:
+            resets_at = time.time() + float(delay.read())
+        with open(".fixture-summary-retry-after-reset", "w", encoding="ascii") as output:
+            output.write(str(resets_at))
+        send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": resets_at}})
+        send({"type": "result", "subtype": "success", "is_error": True, "result": "Rate limited"})
+        sys.exit(1)
+    elif "summary-quota" in text:
         root = os.environ["CLAUDE_CONFIG_DIR"]
         profile = os.path.basename(root)
         if profile == "a":
             import time
             send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": time.time() + 3600}})
             send({"type": "result", "subtype": "success", "is_error": True, "result": "Rate limited"})
+            if os.path.exists(".fixture-summary-quota-throws"):
+                sys.exit(1)
         else:
             assert profile == "b", root
             answer("Claude: " + text, "summary-msg")
