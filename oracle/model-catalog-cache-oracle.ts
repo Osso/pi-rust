@@ -11,18 +11,6 @@ type CatalogApi = {
 	getOpenRouterCatalogModels(): unknown;
 };
 
-function snapshotNumericCostStates(result: unknown, inspectIds: unknown): unknown[] | undefined {
-	const models = Array.isArray(result) ? result : (result as { models?: unknown }).models;
-	if (!Array.isArray(models)) return undefined;
-	const ids = Array.isArray(inspectIds) ? inspectIds : undefined;
-	const selectedModels = ids ? models.filter((model: { id: string }) => ids.includes(model.id)) : models;
-	return selectedModels.map((model: { cost: { input: number } }) => ({
-		type: typeof model.cost.input,
-		finite: Number.isFinite(model.cost.input),
-		negativeZero: Object.is(model.cost.input, -0),
-	}));
-}
-
 async function main(): Promise<void> {
 	const sourcePath = process.argv[2];
 	if (!sourcePath) throw new Error("catalog oracle requires source path");
@@ -85,9 +73,6 @@ async function main(): Promise<void> {
 			: api.ensureModelCatalogFresh({ now, force: request.force as boolean | undefined, fetchImpl: scriptedFetch });
 		try {
 			const result = await invoke();
-			const numericStates = request.inspectNumbers
-				? snapshotNumericCostStates(result, request.inspectIds)
-				: undefined;
 			const models = (result as { models?: Array<{ id: string; autoCompactionThreshold?: number }> }).models;
 			const inspectedModel = models?.find((model) => model.id === request.inspectId);
 			const modelWire = typeof request.inspectId === "string" ? JSON.stringify(inspectedModel) : undefined;
@@ -98,7 +83,7 @@ async function main(): Promise<void> {
 					finite: Number.isFinite(inspectedModel.autoCompactionThreshold),
 				}
 				: undefined;
-			return { result, calls, memoized: api.getOpenRouterCatalogModels(), numericStates, modelWire, optionalNumberState, ...signalSnapshot(), ...retrySnapshot() };
+			return { result, calls, memoized: api.getOpenRouterCatalogModels(), modelWire, optionalNumberState, ...signalSnapshot(), ...retrySnapshot() };
 		} catch (error) {
 			if (!request.inspectError) throw error;
 			return { error: snapshotThrownValue(error), calls, ...signalSnapshot(), ...retrySnapshot() };
