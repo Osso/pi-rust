@@ -1047,7 +1047,7 @@ fn insert_temporary_runtime_mailbox_listener(
     now_iso: &str,
 ) -> Result<(), ControlDbError> {
     let recipient = &registration.recipient;
-    with_control_db(control_db_path.clone(), |db| {
+    with_control_db(control_db_path, |db| {
         if read_runtime_mailbox_listener_row(db, recipient)?.is_some() {
             return Err(ControlDbError::new(js_format!(
                 "Temporary mailbox route already exists for {}",
