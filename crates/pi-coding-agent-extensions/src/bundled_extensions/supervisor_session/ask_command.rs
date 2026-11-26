@@ -8,7 +8,7 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use pi_js_compat::string::is_js_whitespace_unit;
 
 use crate::core::extensions::types::{
-    BoxFuture, CommandHandler, ExtensionApi, ExtensionCommandContext, ExtensionUiContext, HandlerError, NotifyType,
+    CommandHandler, ExtensionApi, ExtensionCommandContext, ExtensionUiContext, HandlerError, NotifyType,
 };
 use crate::core::session_control_db::{
     EnqueueStoredRuntimeMailboxMessageInput, PostUserQuestionInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
@@ -164,8 +164,8 @@ fn list_stored_remote_ask_targets(center: &QuestionCenter) -> Result<Vec<AskTarg
         .map_err(control_db_error_message)?
         .into_iter()
         .filter_map(|request| {
-            let host = request.reply_to?.host.filter(|host| !host.is_empty())?;
-            Some((request.created_at, request.sender_session_id, host))
+            let host = request.reply_to?.get("host")?.as_string()?.clone();
+            (!host.is_empty()).then_some((request.created_at, request.sender_session_id, host))
         });
     let user_targets = list_user_questions(&center.control_db_path)
         .map_err(control_db_error_message)?
@@ -220,7 +220,7 @@ fn parse_direct_ask(args: &JsString) -> Result<Option<(JsString, JsString)>, JsS
     if trimmed.is_empty() {
         return Ok(None);
     }
-    let units = trimmed.to_utf16();
+    let units = trimmed.units();
     let Some(separator) = units.iter().position(|unit| is_js_whitespace_unit(*unit)) else {
         return Err(USAGE.into());
     };
@@ -238,10 +238,9 @@ fn parse_direct_ask(args: &JsString) -> Result<Option<(JsString, JsString)>, JsS
 }
 
 fn find_target(targets: &[AskTarget], prefix: &JsString) -> Result<AskTarget, JsString> {
-    let prefix_units = prefix.to_utf16();
     let matches = targets
         .iter()
-        .filter(|target| target.session_id.to_utf16().starts_with(&prefix_units))
+        .filter(|target| target.session_id.starts_with(prefix.clone()))
         .collect::<Vec<_>>();
     match matches.as_slice() {
         [target] => Ok((*target).clone()),
@@ -324,12 +323,13 @@ fn user_question_mailbox_message_id(id: i64) -> JsString {
 
 fn user_question_mailbox_body(id: i64, question: &JsString) -> JsString {
     let id_text = JsString::from(id.to_string());
-    js_format!(
-        "User question {}: {}\nAnswer it with answer_user_question {{ id: {}, answer }}.",
-        id_text,
-        question,
-        id_text
-    )
+    JsString::from("User question ")
+        + &id_text
+        + ": "
+        + question
+        + "\nAnswer it with answer_user_question { id: "
+        + &id_text
+        + ", answer }."
 }
 
 fn current_iso_timestamp() -> JsString {
