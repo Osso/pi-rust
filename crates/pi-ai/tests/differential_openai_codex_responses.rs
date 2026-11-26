@@ -970,8 +970,8 @@ async fn current_pin_maps_cache_write_tokens_in_codex_usage() {
 
     assert_eq!(fetch.requests().len(), 1);
     assert_eq!(normalize(&result), normalize(&expected["output"]["result"]));
-    assert_eq!(result["usage"]["input"], json!(60.0));
-    assert_eq!(result["usage"]["cacheWrite"], json!(10.0));
+    assert_eq!(result["usage"]["input"], json!(60));
+    assert_eq!(result["usage"]["cacheWrite"], json!(10));
 }
 
 #[tokio::test]

@@ -254,7 +254,7 @@ function completedResponseEvents(responseId: string, messageId: string, text: st
 }
 
 function cachedRecoveryEvents(requestIndex: number): unknown[] {
-	if (requestIndex === 0) return completedResponseEvents("resp_1", "msg_1", "Hello");
+	if (requestIndex === 0) return completedResponseEvents("resp_1", "msg_resp_1", "Hello");
 	if (requestIndex === 1) {
 		return [{
 			type: "error",
@@ -266,7 +266,7 @@ function cachedRecoveryEvents(requestIndex: number): unknown[] {
 			},
 		}];
 	}
-	return completedResponseEvents("resp_2", "msg_2", "Recovered");
+	return completedResponseEvents("resp_2", "msg_resp_2", "Recovered");
 }
 
 function createMockWebSocket(
