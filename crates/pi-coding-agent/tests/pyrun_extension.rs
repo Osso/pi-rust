@@ -282,6 +282,19 @@ sys.exit(3)
 }
 
 #[tokio::test]
+async fn rejects_large_request_when_runner_exits_before_reading_stdin() {
+    let dir = temp_dir("early-exit");
+    write_runner(&dir, "fake-pyrun", "import sys\nsys.exit(3)\n");
+    let runner = runner_for(&dir);
+    let code = "x".repeat(4 * 1024 * 1024);
+
+    let result = tokio::time::timeout(Duration::from_secs(5), runner.evaluate(params(&code), None, None, None))
+        .await
+        .expect("early runner exit must settle the pending write");
+    assert!(!result.unwrap_err().to_string().is_empty());
+}
+
+#[tokio::test]
 async fn reports_missing_runner_with_node_spawn_text() {
     let runner = PyrunRunnerClient::new(PyrunRunnerOptions {
         command: Some("definitely-missing-pyrun".into()),

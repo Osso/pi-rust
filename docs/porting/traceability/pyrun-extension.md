@@ -133,7 +133,7 @@ entry's own frozen diagnostic, as mapped in `internal-runner`.
 | runner cwd, serialized startup and one in-flight request per generation | queue/cwd behavioral test exercises both cwd values and FIFO progress order |
 | omitted versus explicit-null values and final-result key order | `pi_request_undefined_and_null_results_match_typescript_wire_format`; bidirectional `runnerWire` oracle cases |
 | two outstanding requests and callback failure isolation | actual frozen/native queued-request RED/GREEN; first rejects and second completes |
-| stdin/parse/abort rejection and generation exit rejection | request IDs model source object identity; abort/parse/spawn/stderr tests |
+| stdin/parse/abort rejection and generation exit rejection | request IDs model source object identity; abort/parse/spawn/stderr tests; `rejects_large_request_when_runner_exits_before_reading_stdin` closes the early-exit/EPIPE boundary |
 | pi_request handled null versus unhandled undefined | existing exact `{\"result\":null}` versus `{}` wire tests |
 | detached group / inherited group disposal and abort | real TS/native private parent/grandchild process-group differential; detached runner supplies its own PID |
 
