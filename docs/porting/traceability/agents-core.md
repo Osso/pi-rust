@@ -13,6 +13,22 @@ The 4f9e6f8a4 whole-module audit completed 2026-10-25 under the approved lighter
 
 These changes read existing metadata; they do not change the control-DB or transcript format. The existing reciprocal session metadata proof remains in `attach_session_agent_uses_frozen_session_model_metadata_both_ways`.
 
+## Re-pin delta e731bb033 — abort during child construction (2026-11-26)
+
+`runtime.ts` passes the `spawn_agent` tool-call signal to the dispatch path. If the signal aborts while the factory is pending, the factory signal receives the same abort reason. If the factory then returns a session, Rust disposes it and commits a `runtime_spawn_failed` child with the frozen message; it does not start dispatch. A factory or disposal error uses the existing construction-failure path.
+
+Rust mapping: `registration.rs` and `runtime.rs` pass the tool signal into `SpawnAgentRuntimeInput.signal`; `spawn_attach_runtime.rs::construct_child_session` forwards it to the internal controller, checks the parent signal after construction, and disposes the late child. `commit_failed_spawn_construction` preserves failed-child persistence and result formatting.
+
+Behavioral proof: `agents_core_runtime::spawn_agent_fails_if_parent_turn_aborts_during_child_construction` gates construction, aborts the parent while the factory waits, then checks the exact failure text, failed lifecycle, undispatched result and zero child prompts.
+
+## Re-pin delta e731bb033 — bridge wait, selection ownership, and factory policy (2026-11-26)
+
+| TypeScript row | Changed behavior | Rust mapping | Behavioral proof |
+| --- | --- | --- | --- |
+| `contracts.ts`, `runtime.ts`, `dispatch.ts` | Forward the spawn tool-call abort signal into child construction. Bridge `agents.wait` consumes non-coordination wakes but leaves coordination wakes for session delivery. `agents.select` validates the ID, then rejects when the interactive TUI owns selection. | `registration.rs`, `runtime.rs`, `spawn_attach_runtime.rs`; `main.rs` supplies an atomic interactive-view ownership predicate. | `spawn_agent_fails_if_parent_turn_aborts_during_child_construction`; `wait_tool_claims_coordination_but_bridge_wait_leaves_mail_for_session_delivery`; `bridge_wait_leaves_shared_channel_post_for_session_delivery`; `request_handler_rejects_selection_when_the_interactive_view_is_user_owned`; `request_handler_lists_agents_and_selects_without_interactive_view`. |
+| `session-factories.ts` | An attached session with an unavailable recorded model fails with the pinned provider/model error. Child project trust inherits current parent settings for the same cwd; another cwd uses stored trust or the no-resource default. | `session_factories.rs::resolve_child_agent_profile`, `create_child_settings_manager`, and `resolve_child_project_trusted`. | `child_factory_repin_rejects_unavailable_recorded_attached_model`; `child_factory_repin_uses_parent_project_trust_for_same_cwd`. |
+| `main.ts` | Replace the interactive selection callback with an ownership predicate that is true while the TUI is active. | `main.rs::FirstPartyOrchestration` and the interactive-mode run boundary. | The request-handler ownership/error behavior is asserted in `request_handler_rejects_selection_when_the_interactive_view_is_user_owned`; main's remaining independent pin deltas are still open. |
+
 ## Re-pin extracted-module audit (2026-11-24)
 
 | Current TypeScript module | Rust mapping | Behavioral proof |

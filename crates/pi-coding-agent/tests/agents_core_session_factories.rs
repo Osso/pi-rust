@@ -499,6 +499,74 @@ async fn production_bound_child_exposes_the_live_model_and_effort_surface() {
 }
 
 #[tokio::test]
+async fn child_factory_repin_rejects_unavailable_recorded_attached_model() {
+    let env = test_env().await;
+    let captured = Arc::new(Captured::default());
+    let factory = create_production_child_agent_session_factory(child_options(&env, Arc::clone(&captured), None, None));
+    let mut agent = child_agent(&env, "attached", "saved session");
+    agent.origin = Some(pi_coding_agent::core::multi_agent_store::AgentOrigin::Attached);
+    agent.model = Some(AgentModel {
+        provider_id: "faux".to_owned(),
+        model_id: "retired-model".to_owned(),
+        thinking_level: Some("high".to_owned()),
+    });
+
+    let result = factory
+        .call(child_input(&env, agent, SpawnContext::Fresh, "resume saved work"))
+        .await;
+
+    assert_eq!(
+        result.err(),
+        Some("Recorded session model is unavailable: faux/retired-model".into())
+    );
+    assert_eq!(*captured.calls.lock().expect("factory calls"), 0);
+}
+
+#[tokio::test]
+async fn child_factory_repin_uses_parent_project_trust_for_same_cwd() {
+    let env = test_env().await;
+    let rules_dir = std::path::Path::new(&env.cwd).join(".pi/rules");
+    std::fs::create_dir_all(&rules_dir).expect("project rules directory");
+    std::fs::write(rules_dir.join("trust-probe.md"), "CHILD_TRUST_PROBE").expect("project rule");
+
+    for parent_trusted in [false, true] {
+        env.session
+            .settings_manager_handle()
+            .lock()
+            .expect("parent settings")
+            .set_project_trusted(parent_trusted);
+        let system_prompt = Arc::new(Mutex::new(None));
+        let observed_prompt = Arc::clone(&system_prompt);
+        let mut options = child_options(&env, Arc::new(Captured::default()), None, None);
+        options.create_session = Arc::new(move |options| {
+            let observed_prompt = Arc::clone(&observed_prompt);
+            Box::pin(async move {
+                let result = create_agent_session(options).await.map_err(|error| error.message)?;
+                *observed_prompt.lock().expect("child prompt") = Some(result.session.system_prompt());
+                Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
+            })
+        });
+        let factory = create_production_child_agent_session_factory(options);
+        let child = factory
+            .call(child_input(
+                &env,
+                child_agent(&env, "trust-child", "trust probe"),
+                SpawnContext::Fresh,
+                "check project trust",
+            ))
+            .await
+            .expect("build trusted child");
+        let prompt = system_prompt
+            .lock()
+            .expect("captured prompt")
+            .clone()
+            .expect("system prompt");
+        assert_eq!(prompt.contains("CHILD_TRUST_PROBE"), parent_trusted);
+        child.dispose().await.expect("dispose child");
+    }
+}
+
+#[tokio::test]
 async fn bound_child_dispose_emits_shutdown_before_releasing_the_session() {
     let mut ts = oracle::TsOracle::spawn(
         "agents-core-repin-oracle.ts",

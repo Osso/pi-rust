@@ -588,6 +588,7 @@ fn spawn_runtime_input(
 ) -> SpawnAgentRuntimeInput<'static> {
     SpawnAgentRuntimeInput {
         active_tool_call_id: None,
+        signal: None,
         create_child_session: Some(factory),
         ctx,
         desktop_notifier: Arc::new(RecordingNotifier::default()),
@@ -621,6 +622,7 @@ async fn spawn_agent_persists_child_without_legacy_journal_or_transcript_require
 
     let result = spawn_agent(SpawnAgentRuntimeInput {
         active_tool_call_id: Some("tool-1".to_owned()),
+        signal: None,
         create_child_session: Some(fake_factory("child done", false)),
         ctx: ctx.clone(),
         desktop_notifier: notifier,
@@ -680,6 +682,59 @@ async fn spawn_agent_persists_child_without_legacy_journal_or_transcript_require
 }
 
 #[tokio::test]
+async fn spawn_agent_fails_if_parent_turn_aborts_during_child_construction() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let parent_abort = pi_js_compat::abort::AbortController::new();
+    let construction_started = Arc::new(tokio::sync::Notify::new());
+    let release_construction = Arc::new(tokio::sync::Notify::new());
+    let prompt_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let factory = {
+        let construction_started = Arc::clone(&construction_started);
+        let release_construction = Arc::clone(&release_construction);
+        let prompt_calls = Arc::clone(&prompt_calls);
+        ChildAgentSessionFactory::new(move |_| {
+            let construction_started = Arc::clone(&construction_started);
+            let release_construction = Arc::clone(&release_construction);
+            let prompt_calls = Arc::clone(&prompt_calls);
+            Box::pin(async move {
+                construction_started.notify_one();
+                release_construction.notified().await;
+                let mut child = FakeSession::new("must not prompt", None);
+                child.on_prompt = Some(Arc::new(move || {
+                    prompt_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }));
+                Ok(Arc::new(child) as Arc<dyn ChildAgentSession>)
+            })
+        })
+    };
+    let mut input = spawn_runtime_input(
+        Arc::clone(&store),
+        ctx,
+        &handles,
+        factory,
+        json!({"prompt":"write the report","agentType":"explore"}),
+    );
+    input.signal = Some(parent_abort.signal());
+    let spawn = tokio::spawn(spawn_agent(input));
+
+    construction_started.notified().await;
+    parent_abort.abort(None);
+    release_construction.notify_one();
+    let result = spawn.await.expect("spawn task").expect("spawn result");
+    assert_eq!(
+        text(&result),
+        "spawn_agent failed to construct child session: spawn_agent was interrupted while the child session was being built"
+    );
+    let details = result.details.expect("spawn details");
+    assert_eq!(details["dispatched"], json!(false));
+    assert_eq!(details["agent"]["lifecycle"], json!("failed"));
+    assert_eq!(prompt_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn spawn_agent_rejects_missing_runtime_and_invalid_prompts() {
     let test = test_dir();
     let store = store_with_persistence(&test);
@@ -689,6 +744,7 @@ async fn spawn_agent_rejects_missing_runtime_and_invalid_prompts() {
 
     let missing_runtime = spawn_agent(SpawnAgentRuntimeInput {
         active_tool_call_id: None,
+        signal: None,
         create_child_session: None,
         ctx: ctx.clone(),
         desktop_notifier: Arc::clone(&notifier),
@@ -709,6 +765,7 @@ async fn spawn_agent_rejects_missing_runtime_and_invalid_prompts() {
 
     let without_transcript = spawn_agent(SpawnAgentRuntimeInput {
         active_tool_call_id: None,
+        signal: None,
         create_child_session: Some(fake_factory("x", false)),
         ctx: ctx.clone(),
         desktop_notifier: Arc::clone(&notifier),
@@ -726,6 +783,7 @@ async fn spawn_agent_rejects_missing_runtime_and_invalid_prompts() {
 
     let invalid_context = spawn_agent(SpawnAgentRuntimeInput {
         active_tool_call_id: None,
+        signal: None,
         create_child_session: Some(fake_factory("x", false)),
         ctx,
         desktop_notifier: notifier,
@@ -1189,6 +1247,7 @@ async fn child_response_ignores_inherited_text_and_fails_terminal_model_error() 
         });
         let result = spawn_agent(SpawnAgentRuntimeInput {
             active_tool_call_id: None,
+            signal: None,
             create_child_session: Some(factory),
             ctx,
             desktop_notifier: Arc::new(RecordingNotifier::default()),
@@ -1695,6 +1754,7 @@ async fn child_terminal_path_cancels_detached_runtime_before_settling() {
     });
     let result = spawn_agent(SpawnAgentRuntimeInput {
         active_tool_call_id: None,
+        signal: None,
         create_child_session: Some(factory),
         ctx,
         desktop_notifier: Arc::new(RecordingNotifier::default()),
@@ -1884,6 +1944,7 @@ async fn cancel_agent_requests_cancellation_for_owned_runtime() {
     let handles = create_multi_agent_runtime_handles();
     let result = spawn_agent(SpawnAgentRuntimeInput {
         active_tool_call_id: None,
+        signal: None,
         create_child_session: Some(ChildAgentSessionFactory::new(|_input| {
             Box::pin(async {
                 Ok(Arc::new(FakeSession::new("running", Some("child-session"))) as Arc<dyn ChildAgentSession>)
@@ -2699,7 +2760,7 @@ async fn wait_coordination_wake_returns_the_supplied_prompt() {
 }
 
 #[tokio::test]
-async fn wait_tool_claims_coordination_but_bridge_wait_releases_without_delivery() {
+async fn wait_tool_claims_coordination_but_bridge_wait_leaves_mail_for_session_delivery() {
     use pi_coding_agent::core::session_control_db::{
         EnqueueRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
         RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, enqueue_runtime_mailbox_message,
@@ -2800,6 +2861,70 @@ async fn wait_tool_claims_coordination_but_bridge_wait_releases_without_delivery
 }
 
 #[tokio::test]
+async fn bridge_wait_leaves_shared_channel_post_for_session_delivery() {
+    use pi_coding_agent::core::session_control_db::{
+        PostSharedChannelMessageInput, RuntimeMailboxAddress, initialize_shared_channel_cursor_at_tail,
+        post_shared_channel_message, read_shared_channel_cursor, register_runtime_mailbox_listener,
+    };
+
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let recipient = RuntimeMailboxAddress {
+        session_id: ctx.session_manager().expect("session").get_session_id().clone(),
+        agent_id: None,
+    };
+    register_runtime_mailbox_listener(
+        &test.control_db_path,
+        &recipient,
+        std::process::id(),
+        Some(&test.session_path),
+        Default::default(),
+    )
+    .expect("register main listener");
+    initialize_shared_channel_cursor_at_tail(&test.control_db_path, &recipient).expect("initialize cursor");
+    let initial_cursor = read_shared_channel_cursor(&test.control_db_path, &recipient).expect("read initial cursor");
+    post_shared_channel_message(
+        &test.control_db_path,
+        &PostSharedChannelMessageInput {
+            sender: RuntimeMailboxAddress {
+                session_id: "other-session".into(),
+                agent_id: None,
+            },
+            body: "Restart /tmp/shared after the bridge wait".into(),
+        },
+    )
+    .expect("post shared channel message");
+    let handles = create_multi_agent_runtime_handles();
+    let handler = create_multi_agent_pi_request_handler(&MultiAgentExtensionOptions {
+        store: Some(Arc::clone(&store)),
+        runtime_handles: Some(handles.clone()),
+        ..Default::default()
+    });
+
+    assert_eq!(
+        handler
+            .handle(&json!({"method":"agents.wait"}), &ctx, None, None)
+            .await
+            .expect("bridge wait"),
+        Value::Null
+    );
+    assert_eq!(
+        read_shared_channel_cursor(&test.control_db_path, &recipient).expect("cursor after bridge wait"),
+        initial_cursor
+    );
+
+    let delivered = wait_agents(&store, &handles, None, Some(&ctx))
+        .await
+        .expect("session wait");
+    assert!(text(&delivered).contains("Restart /tmp/shared after the bridge wait"));
+    assert_ne!(
+        read_shared_channel_cursor(&test.control_db_path, &recipient).expect("cursor after session delivery"),
+        initial_cursor
+    );
+}
+
+#[tokio::test]
 async fn wait_agent_returns_empty_when_no_agents_are_active() {
     let test = test_dir();
     let store = store_with_persistence(&test);
@@ -2808,6 +2933,37 @@ async fn wait_agent_returns_empty_when_no_agents_are_active() {
     let result = wait_agents(&store, &handles, None, Some(&ctx)).await.expect("wait");
     assert!(result.content.is_empty());
     assert_eq!(result.details, Some(json!({})));
+}
+
+#[tokio::test]
+async fn request_handler_rejects_selection_when_the_interactive_view_is_user_owned() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "selected", "selected-session");
+    seed_child(&store, &test, "requested", "requested-session");
+    store.select_agent_view(&"selected".into());
+    let handler = create_multi_agent_pi_request_handler(&MultiAgentExtensionOptions {
+        store: Some(Arc::clone(&store)),
+        is_agent_view_user_owned: Some(Arc::new(|| true)),
+        ..Default::default()
+    });
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+
+    let error = handler
+        .handle(
+            &json!({"method":"agents.select","params":{"agentId":"requested"}}),
+            &ctx,
+            None,
+            None,
+        )
+        .await
+        .expect_err("an extension cannot switch the interactive view");
+
+    assert_eq!(
+        error.message,
+        "pi.agents.select is unavailable in interactive mode; only the user can switch the agent view"
+    );
+    assert_eq!(store.get_selected_agent_id(), Some(JsString::from("selected")));
 }
 
 #[tokio::test]
@@ -4256,6 +4412,7 @@ async fn wait_agent_consumes_pending_terminal_notification() {
     let handles = create_multi_agent_runtime_handles();
     let result = spawn_agent(SpawnAgentRuntimeInput {
         active_tool_call_id: None,
+        signal: None,
         create_child_session: Some(fake_factory("finished", true)),
         ctx: ctx.clone(),
         desktop_notifier: Arc::new(RecordingNotifier::default()),
@@ -4290,22 +4447,12 @@ async fn wait_agent_consumes_pending_terminal_notification() {
 }
 
 #[tokio::test]
-async fn request_handler_lists_agents_and_routes_select_callback() {
+async fn request_handler_lists_agents_and_selects_without_interactive_view() {
     let test = test_dir();
     let store = store_with_persistence(&test);
     seed_child(&store, &test, "child", "child-session");
-    let selected = Arc::new(Mutex::new(Vec::new()));
-    let selected_clone = Arc::clone(&selected);
     let mut options = MultiAgentExtensionOptions {
         store: Some(Arc::clone(&store)),
-        select_agent_view: Some(Arc::new(move |agent_id| {
-            let selected_clone = Arc::clone(&selected_clone);
-            let agent_id = agent_id.to_owned();
-            Box::pin(async move {
-                selected_clone.lock().expect("selected").push(agent_id);
-                Some(true)
-            })
-        })),
         ..Default::default()
     };
     options.runtime_handles = Some(create_multi_agent_runtime_handles());
@@ -4329,7 +4476,7 @@ async fn request_handler_lists_agents_and_routes_select_callback() {
         .await
         .expect("select");
     assert_eq!(selected_agent["agent"]["id"], json!("child"));
-    assert_eq!(selected.lock().expect("selected").as_slice(), ["child"]);
+    assert_eq!(store.get_selected_agent_id(), Some(JsString::from("child")));
 }
 
 fn text(result: &AgentToolResult) -> JsString {

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use pi_agent_core::AgentToolResult;
+use pi_js_compat::abort::{AbortController, AbortSignal, AbortSubscription};
 use pi_js_compat::{
     js_format, js_json as json,
     js_json::{JsString, JsValue as Value},
@@ -44,6 +45,8 @@ const CRASH_RECOVERY_PROMPT: &str = "Continue the conversation from where it lef
 const ACTIVE_EXPLORE_CONSULTATION_ERROR: &str = "This child already has an active explore consultation.";
 const EXPLORE_CONSULTATION_TYPE_ERROR: &str = "Child agents can only spawn explore consultations.";
 const EXPLORE_CONSULTATION_PARENT_ERROR: &str = "Explore consultations must belong to the requesting child.";
+const SPAWN_ABORTED_DURING_CHILD_CONSTRUCTION: &str =
+    "spawn_agent was interrupted while the child session was being built";
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,6 +107,7 @@ pub fn attach_session_agent_schema() -> serde_json::Value {
 #[derive(Clone)]
 pub struct SpawnAgentRuntimeInput<'a> {
     pub active_tool_call_id: Option<String>,
+    pub signal: Option<AbortSignal>,
     pub create_child_session: Option<ChildAgentSessionFactory>,
     pub ctx: ExtensionContext,
     pub desktop_notifier: Arc<dyn DesktopNotifier>,
@@ -123,6 +127,7 @@ struct ConsultationAdmission {
 
 struct ValidSpawnInput {
     active_tool_call_id: Option<String>,
+    signal: Option<AbortSignal>,
     create_child_session: ChildAgentSessionFactory,
     ctx: ExtensionContext,
     desktop_notifier: Arc<dyn DesktopNotifier>,
@@ -226,6 +231,7 @@ fn validate_spawn_input(input: SpawnAgentRuntimeInput<'_>) -> Result<SpawnValida
     };
     Ok(SpawnValidation::Valid(Box::new(ValidSpawnInput {
         active_tool_call_id: input.active_tool_call_id,
+        signal: input.signal,
         create_child_session,
         ctx: input.ctx,
         desktop_notifier: input.desktop_notifier,
@@ -465,7 +471,11 @@ async fn construct_child_session(
     input: &ValidSpawnInput,
     spawn: PreparedSpawn,
 ) -> Result<SpawnConstruction, HandlerError> {
-    match input
+    let abort_subscription = input
+        .signal
+        .as_ref()
+        .and_then(|signal| subscribe_to_parent_abort(signal, &spawn.abort_controller));
+    let construction = input
         .create_child_session
         .call(ChildAgentDispatchInput {
             active_tool_call_id: input.active_tool_call_id.clone(),
@@ -475,42 +485,63 @@ async fn construct_child_session(
             prompt: input.params.prompt.clone(),
             signal: Some(spawn.abort_controller.signal()),
         })
-        .await
-    {
+        .await;
+    drop(abort_subscription);
+    let child_session = match construction {
         Ok(child_session) => {
-            let mut prepared = spawn.prepared.clone();
-            if let Some(transcript) = child_session.transcript() {
-                prepared.transcript = Some(transcript);
+            if input.signal.as_ref().is_some_and(AbortSignal::aborted) {
+                let error = match child_session.dispose().await {
+                    Ok(()) => SPAWN_ABORTED_DURING_CHILD_CONSTRUCTION.into(),
+                    Err(error) => error,
+                };
+                return commit_failed_spawn_construction(input, &spawn, error);
             }
-            Ok(SpawnConstruction::Created(Box::new(ConstructedSpawn {
-                prepared: PreparedSpawn { prepared, ..spawn },
-                child_session,
-            })))
+            child_session
         }
-        Err(error) => {
-            let runtime_error = AgentError {
-                code: Some("runtime_spawn_failed".to_owned()),
-                message: error.clone(),
-            };
-            let failed = spawn
-                .coordinator
-                .commit_failed_child(&spawn.prepared, runtime_error)
-                .map_err(|error| HandlerError::new(error.message()))?;
-            let agent = match failed {
-                crate::core::session_control_db::CreateFailedMultiAgentChildResult::Ok { agent } => {
-                    publish_coordinator_snapshot(&input.store, &agent).map_err(HandlerError::from)?;
-                    *agent
-                }
-                crate::core::session_control_db::CreateFailedMultiAgentChildResult::Err { .. } => {
-                    spawn.prepared.clone()
-                }
-            };
-            Ok(SpawnConstruction::Failed(Box::new(tool_result(
-                JsString::from("spawn_agent failed to construct child session: ") + &error,
-                json!({"agent": agent, "dispatched": false, "prompt": input.params.prompt}),
-            ))))
-        }
+        Err(error) => return commit_failed_spawn_construction(input, &spawn, error),
+    };
+    let mut prepared = spawn.prepared.clone();
+    if let Some(transcript) = child_session.transcript() {
+        prepared.transcript = Some(transcript);
     }
+    Ok(SpawnConstruction::Created(Box::new(ConstructedSpawn {
+        prepared: PreparedSpawn { prepared, ..spawn },
+        child_session,
+    })))
+}
+
+fn subscribe_to_parent_abort(signal: &AbortSignal, controller: &AbortController) -> Option<AbortSubscription> {
+    let controller = controller.clone();
+    match signal.subscribe(move |reason| controller.abort(Some(reason.clone()))) {
+        Ok(subscription) => Some(subscription),
+        Err(_reason) => None,
+    }
+}
+
+fn commit_failed_spawn_construction(
+    input: &ValidSpawnInput,
+    spawn: &PreparedSpawn,
+    error: JsString,
+) -> Result<SpawnConstruction, HandlerError> {
+    let runtime_error = AgentError {
+        code: Some("runtime_spawn_failed".to_owned()),
+        message: error.clone(),
+    };
+    let failed = spawn
+        .coordinator
+        .commit_failed_child(&spawn.prepared, runtime_error)
+        .map_err(|error| HandlerError::new(error.message()))?;
+    let agent = match failed {
+        crate::core::session_control_db::CreateFailedMultiAgentChildResult::Ok { agent } => {
+            publish_coordinator_snapshot(&input.store, &agent).map_err(HandlerError::from)?;
+            *agent
+        }
+        crate::core::session_control_db::CreateFailedMultiAgentChildResult::Err { .. } => spawn.prepared.clone(),
+    };
+    Ok(SpawnConstruction::Failed(Box::new(tool_result(
+        JsString::from("spawn_agent failed to construct child session: ") + &error,
+        json!({"agent": agent, "dispatched": false, "prompt": input.params.prompt}),
+    ))))
 }
 
 enum SpawnCommit {
