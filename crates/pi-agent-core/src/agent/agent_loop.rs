@@ -616,12 +616,16 @@ async fn stream_assistant_response(
     .await;
     if should_close {
         close_assistant_iterator(&response, &request_signal).await?;
-        // The frozen loop awaits the stream result after iterator.return(), which may abort the signal.
-        throw_if_aborted(&request_signal)?;
     }
     match streamed {
         Ok(streamed) => {
-            finish_assistant_message(context, &request_signal, emit, streamed.message, streamed.added_partial).await
+            let message = match streamed.outcome {
+                AssistantStreamOutcome::ProviderResult => await_with_abort(response.result(), signal)
+                    .await?
+                    .map_err(|failure| AgentError::new(failure.message()))?,
+                AssistantStreamOutcome::Interrupted(message) => message,
+            };
+            finish_assistant_message(context, signal, emit, message, streamed.added_partial).await
         }
         Err(error) => Err(error),
     }
@@ -648,8 +652,13 @@ async fn close_assistant_iterator(
     result.map_err(|error| AgentError::new(error.message()))
 }
 
+enum AssistantStreamOutcome {
+    ProviderResult,
+    Interrupted(AssistantMessage),
+}
+
 struct StreamedAssistant {
-    message: AssistantMessage,
+    outcome: AssistantStreamOutcome,
     added_partial: bool,
 }
 
@@ -741,10 +750,10 @@ async fn consume_assistant_stream(
                 handle_stream_start(context, partial, emit).await?;
             }
             AssistantMessageEvent::Done { .. } | AssistantMessageEvent::Error { .. } => {
-                let message = await_with_abort(response.result(), signal)
-                    .await?
-                    .map_err(|failure| AgentError::new(failure.message()))?;
-                return Ok(StreamedAssistant { message, added_partial });
+                return Ok(StreamedAssistant {
+                    outcome: AssistantStreamOutcome::ProviderResult,
+                    added_partial,
+                });
             }
             _ => {
                 let Some(partial) = assistant_event_partial(&event) else {
@@ -766,7 +775,7 @@ async fn consume_assistant_stream(
                         .push(AssistantContent::Text(TextContent::new(STEERING_INTERRUPTION_NOTE)));
                     interrupted.stop_reason = StopReason::Stop;
                     return Ok(StreamedAssistant {
-                        message: interrupted,
+                        outcome: AssistantStreamOutcome::Interrupted(interrupted),
                         added_partial,
                     });
                 }
@@ -774,10 +783,10 @@ async fn consume_assistant_stream(
         }
     }
 
-    let message = await_with_abort(response.result(), signal)
-        .await?
-        .map_err(|failure| AgentError::new(failure.message()))?;
-    Ok(StreamedAssistant { message, added_partial })
+    Ok(StreamedAssistant {
+        outcome: AssistantStreamOutcome::ProviderResult,
+        added_partial,
+    })
 }
 
 async fn finish_assistant_message(
