@@ -1,27 +1,25 @@
-//! Behavioral tests for the edit on-disk preview and the bash elapsed-time state,
+//! Behavioral tests for the edit on-disk preview and Bash result timing,
 //! both of which keep mutable state across `renderCall`/`renderResult` calls.
 
 pub use crate::shared_render_owner as render_owner;
 
-use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Duration;
-
 use pi_agent_core::agent::AgentToolResult;
 use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_coding_agent::core::extensions::types::{ToolRenderContext, ToolRenderResultOptions, ToolRenderState};
-use pi_coding_agent::core::tools::bash::render_call as bash_render_call;
+use pi_coding_agent::core::tools::bash::{create_bash_tool_definition, render_call as bash_render_call};
 use pi_coding_agent::core::tools::edit::{
     create_edit_tool_definition, render_call as edit_render_call, render_result as edit_render_result,
 };
 use pi_coding_agent::modes::interactive::components::tool_execution::{
-    ToolExecutionComponent, ToolExecutionOptions, ToolExecutionResult,
+    ToolExecutionComponent, ToolExecutionOptions, ToolExecutionResult, ToolExecutionStartOptions,
 };
 use pi_coding_agent::modes::interactive::theme::{ColorMode, Theme, ThemeBg, load_theme_from_path, set_theme_instance};
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 use pi_tui::Component;
 use pi_tui::utils::strip_terminal_sequences;
+use std::rc::Rc;
+use std::sync::Arc;
 
 fn theme() -> Arc<Theme> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
@@ -317,17 +315,19 @@ fn edit_call_falls_back_to_path_for_a_null_file_path() {
 }
 
 #[test]
-fn bash_call_records_the_start_and_result_records_the_end() {
+fn bash_renderer_leaves_duration_state_to_the_shared_card() {
     let theme = theme();
     let state = ToolRenderState::new();
+    let previous_end = 1234.0;
+    state.update(|value| *value = json!({"endedAt": previous_end}));
     let args = json!({"command": "echo hi"});
     let mut context = context(args.clone(), "/repo", state.clone());
     context.execution_started = true;
 
     bash_render_call(&args, &theme, &context).expect("bash renderer");
-    let started_at = state.get()["startedAt"].as_f64().expect("startedAt recorded");
+    assert!(state.get()["startedAt"].as_f64().is_some(), "startedAt recorded");
+    assert_eq!(state.get()["endedAt"].as_f64(), Some(previous_end));
 
-    std::thread::sleep(Duration::from_millis(1100));
     let partial = pi_coding_agent::core::tools::bash::render_result(
         &result("hi", None, false),
         &ToolRenderResultOptions {
@@ -339,8 +339,9 @@ fn bash_call_records_the_start_and_result_records_the_end() {
     )
     .expect("bash renderer");
     let partial_text = plain(&partial.borrow_mut().render(80));
-    assert!(partial_text.contains("Elapsed "), "{partial_text:?}");
-    assert!(state.get().get("endedAt").is_none());
+    assert!(!partial_text.contains("Elapsed "), "{partial_text:?}");
+    assert!(!partial_text.contains("Took "), "{partial_text:?}");
+    assert_eq!(state.get()["endedAt"].as_f64(), Some(previous_end));
 
     let final_result = pi_coding_agent::core::tools::bash::render_result(
         &result("hi", None, false),
@@ -352,10 +353,53 @@ fn bash_call_records_the_start_and_result_records_the_end() {
         &context,
     )
     .expect("bash renderer");
-    let ended_at = state.get()["endedAt"].as_f64().expect("endedAt recorded");
-    assert!(ended_at >= started_at + 1000.0);
     let final_text = plain(&final_result.borrow_mut().render(80));
-    assert!(final_text.contains("Took "), "{final_text:?}");
+    assert!(!final_text.contains("Elapsed "), "{final_text:?}");
+    assert!(!final_text.contains("Took "), "{final_text:?}");
+    assert_eq!(state.get()["endedAt"].as_f64(), Some(previous_end));
+}
+
+#[test]
+fn bash_card_shows_only_the_shared_duration() {
+    let _theme = theme();
+    let finished_at = pi_js_compat::date::js_now_millis();
+
+    for expanded in [false, true] {
+        let component = ToolExecutionComponent::new(
+            "bash",
+            "bash-rebuilt",
+            json!({"command": "echo done"}),
+            ToolExecutionOptions::default(),
+            Some(create_bash_tool_definition("/repo", Default::default())),
+            Arc::new(|| {}),
+            JsString::from("/repo"),
+        );
+        let mut component = component.borrow_mut();
+        component.set_expanded(expanded);
+        component.mark_execution_started(finished_at - 2000.0, ToolExecutionStartOptions::default());
+        component.update_result(
+            ToolExecutionResult {
+                content: vec![TextOrImageContent::Text(TextContent::new("done"))],
+                details: None,
+                is_error: false,
+            },
+            false,
+            Some(finished_at),
+        );
+
+        let rendered = plain(&component.render(80))
+            .to_utf8()
+            .expect("rendered Bash card is valid UTF-8");
+        let duration_lines = rendered
+            .lines()
+            .filter(|line| {
+                let line = line.trim();
+                line.starts_with("Elapsed:") || line.starts_with("Took")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(duration_lines.len(), 1, "expanded={expanded}: {rendered:?}");
+        assert!(duration_lines[0].starts_with("Elapsed:"), "{rendered:?}");
+    }
 }
 
 #[test]

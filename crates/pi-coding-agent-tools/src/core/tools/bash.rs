@@ -1920,7 +1920,6 @@ pub fn render_call(args: &JsValue, _theme: &Theme, context: &ToolRenderContext) 
                 && !state.contains_key("startedAt")
             {
                 state.insert("startedAt".into(), json!(now_millis()));
-                state.shift_remove("endedAt");
             }
         });
     }
@@ -1928,9 +1927,6 @@ pub fn render_call(args: &JsValue, _theme: &Theme, context: &ToolRenderContext) 
 }
 
 const BASH_PREVIEW_LINES: usize = 5;
-fn format_duration(ms: f64) -> String {
-    format!("{}s", pi_js_compat::number::to_fixed(ms / 1000.0, 1))
-}
 fn now_millis() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2058,34 +2054,6 @@ fn update_bash_render_timer(options: &ToolRenderResultOptions, context: &ToolRen
     }
     if !options.is_partial || context.is_error {
         context.state.stop_interval();
-        context.state.update(|state| {
-            if let Value::Object(state) = state
-                && !state.contains_key("endedAt")
-            {
-                state.insert("endedAt".into(), json!(now_millis()));
-            }
-        });
-    }
-}
-
-fn append_bash_duration(
-    component: &mut Container,
-    options: &ToolRenderResultOptions,
-    theme: &Theme,
-    context: &ToolRenderContext,
-) {
-    let state = context.state.get();
-    if let Some(start) = state.get("startedAt").and_then(Value::as_f64) {
-        let end = state.get("endedAt").and_then(Value::as_f64).unwrap_or_else(now_millis);
-        let label = if options.is_partial { "Elapsed" } else { "Took" };
-        component.add_child(Rc::new(RefCell::new(Text::new(
-            js_format!(
-                "\n{}",
-                theme.fg(ThemeColor::Muted, format!("{label} {}", format_duration(end - start)))
-            ),
-            0,
-            0,
-        ))));
     }
 }
 pub fn render_result(
@@ -2139,7 +2107,6 @@ fn rebuild_bash_result(
             0,
         ))));
     }
-    append_bash_duration(component, options, theme, context);
 }
 
 /// `createBashToolDefinition`: the bash tool plus its renderers.
