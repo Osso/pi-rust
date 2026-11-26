@@ -8,6 +8,7 @@ use super::session_inspection::{describe_session, lookup_session_names};
 use super::supervisor_mail::{is_session_inspection_request, queue_session_inspection_answer};
 
 const USER_QUESTION_ANSWER_PREFIX: &str = "user_question_answer:";
+const I64_UPPER_BOUND_EXCLUSIVE: f64 = 9_223_372_036_854_775_808.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RelayMailbox {
@@ -293,12 +294,16 @@ fn import_user_question_answer(
         return Ok(());
     }
 
-    let (question_id, answer) = parse_relayed_user_question_answer(&inbound.data)?;
-    if !control::record_user_question_answer(path, question_id, &answer)? {
+    let (question_id, question_id_text, answer) = parse_relayed_user_question_answer(&inbound.data)?;
+    let answered = match question_id {
+        Some(question_id) => control::record_user_question_answer(path, question_id, &answer)?,
+        None => false,
+    };
+    if !answered {
         let notice = js_format!(
             "Dropped relayed answer from {} to unknown user question {}",
             peer,
-            question_id
+            question_id_text
         );
         eprintln!("{}", notice.to_utf8_lossy());
     }
@@ -306,26 +311,29 @@ fn import_user_question_answer(
     Ok(())
 }
 
-fn parse_relayed_user_question_answer(data: &JsValue) -> Result<(i64, JsString), ControlDbError> {
+fn parse_relayed_user_question_answer(data: &JsValue) -> Result<(Option<i64>, JsString, JsString), ControlDbError> {
     let invalid_answer = || ControlDbError::new("Invalid relayed user-question answer");
     let body = require_text(data.get("body"), "body").map_err(|_| invalid_answer())?;
     let payload = js_json::parse_lossless(&body).map_err(|_| invalid_answer())?;
     let Some(payload) = payload.as_object() else {
         return Err(invalid_answer());
     };
-    let question_id = payload
-        .get("id")
-        .and_then(JsValue::as_f64)
-        .filter(|id| id.fract() == 0.0 && *id >= 1.0 && *id <= 9_007_199_254_740_991.0)
-        .map(|id| id as i64)
-        .ok_or_else(invalid_answer)?;
+    let question_id_value = payload.get("id").ok_or_else(invalid_answer)?;
+    let question_id_number = question_id_value.as_f64().ok_or_else(invalid_answer)?;
+    let question_id = sqlite_integer_question_id(question_id_number);
+    let question_id_text = js_json::to_js_string(question_id_value).map_err(|_| invalid_answer())?;
     let answer = payload
         .get("answer")
         .and_then(JsValue::as_string)
         .filter(|answer| !answer.trim().is_empty())
         .cloned()
         .ok_or_else(invalid_answer)?;
-    Ok((question_id, answer))
+    Ok((question_id, question_id_text, answer))
+}
+
+fn sqlite_integer_question_id(value: f64) -> Option<i64> {
+    let within_i64_range = value >= i64::MIN as f64 && value < I64_UPPER_BOUND_EXCLUSIVE;
+    (value.fract() == 0.0 && within_i64_range).then_some(value as i64)
 }
 
 fn enqueue_inbound_relay_mailbox(
