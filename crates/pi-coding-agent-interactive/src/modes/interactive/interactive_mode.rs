@@ -65,6 +65,8 @@ use crate::core::session_manager::{CompactionEntry, KnownSessionEntry, SessionEn
 use crate::core::settings_manager::TreeFilterMode;
 use crate::core::source_info::{SourceInfo, SourceScope};
 use crate::core::trust_manager::ProjectTrustStore;
+use crate::modes::interactive::compaction_queue_delivery::deliver_compaction_queue_prompts;
+use crate::modes::interactive::compaction_queue_delivery::{PromptFuture, PromptPreflightCallback};
 use crate::modes::interactive::components::agent_selection_banner::AgentSelectionBannerComponent;
 use crate::modes::interactive::components::agent_switcher::AgentSwitcherComponent;
 use crate::modes::interactive::components::approval_selector::{ApprovalSelectorComponent, ApprovalSelectorOptions};
@@ -2076,6 +2078,55 @@ fn with_mode<R>(id: usize, f: impl FnOnce(Rc<InteractiveMode>) -> R) -> Option<R
     MODE_REGISTRY.with(|registry| {
         let mode = registry.borrow().get(&id).and_then(std::rc::Weak::upgrade)?;
         Some(f(mode))
+    })
+}
+
+fn create_compaction_queue_delivery_error_handler(
+    mode_id: usize,
+) -> Rc<dyn Fn(crate::core::agent_session::AgentSessionError)> {
+    Rc::new(move |error| {
+        if let Some(mode) = with_mode(mode_id, |mode| mode) {
+            mode.show_compaction_queue_delivery_error(&error);
+        }
+    })
+}
+
+fn create_compaction_queue_prompt_error_handler(
+    mode_id: usize,
+    restore_queue: Vec<CompactionQueuedMessage>,
+) -> Rc<dyn Fn(crate::core::agent_session::AgentSessionError, bool)> {
+    Rc::new(move |error, accepted| {
+        if let Some(mode) = with_mode(mode_id, |mode| mode) {
+            if accepted {
+                mode.restore_compaction_queue(restore_queue.clone(), error.message());
+            } else {
+                mode.show_compaction_queue_delivery_error(&error);
+            }
+        }
+    })
+}
+
+fn prompt_compaction_queue_message(
+    session: AgentSession,
+    message: CompactionQueuedMessage,
+    preflight_result: PromptPreflightCallback,
+) -> PromptFuture<crate::core::agent_session::AgentSessionError> {
+    let streaming_behavior = if message.mode == "steer" {
+        StreamingBehavior::Steer
+    } else {
+        StreamingBehavior::FollowUp
+    };
+    Box::pin(async move {
+        session
+            .prompt(
+                &message.text,
+                PromptOptions {
+                    streaming_behavior: Some(streaming_behavior),
+                    preflight_result: Some(preflight_result),
+                    ..PromptOptions::default()
+                },
+            )
+            .await
     })
 }
 
@@ -9250,6 +9301,10 @@ impl InteractiveMode {
         }
     }
 
+    fn show_compaction_queue_delivery_error(&self, error: &crate::core::agent_session::AgentSessionError) {
+        self.show_error(&js_format!("Failed to send queued message: {}", error.message()));
+    }
+
     fn restore_compaction_queue(&self, queued: Vec<CompactionQueuedMessage>, error: &JsString) {
         self.session().clear_queue();
         let count = queued.len();
@@ -9268,56 +9323,73 @@ impl InteractiveMode {
             return;
         }
         self.update_pending_messages_display();
-        let result: Result<(), crate::core::agent_session::AgentSessionError> = async {
-            if will_retry {
-                for message in &queued {
-                    self.deliver_compaction_message(message).await?;
-                }
-                self.update_pending_messages_display();
-                return Ok(());
-            }
-            let first = queued
-                .iter()
-                .position(|message| !self.is_extension_command(&message.text));
-            let Some(first) = first else {
-                for message in &queued {
-                    self.session().prompt(&message.text, PromptOptions::default()).await?;
-                }
-                return Ok(());
-            };
-            for message in &queued[..first] {
-                self.session().prompt(&message.text, PromptOptions::default()).await?;
-            }
-            let session = self.session();
-            let prompt = queued[first].clone();
-            let restore = queued.clone();
-            let mode_id = self.ui_id.get();
-            tokio::task::spawn_local(async move {
-                let options = PromptOptions {
-                    streaming_behavior: Some(if prompt.mode == "steer" {
-                        StreamingBehavior::Steer
-                    } else {
-                        StreamingBehavior::FollowUp
-                    }),
-                    ..PromptOptions::default()
-                };
-                if let Err(error) = session.prompt(&prompt.text, options).await
-                    && let Some(mode) = with_mode(mode_id, |mode| mode)
-                {
-                    mode.restore_compaction_queue(restore, error.message());
-                }
-            });
-            tokio::task::yield_now().await;
-            for message in &queued[first + 1..] {
-                self.deliver_compaction_message(message).await?;
-            }
+
+        if will_retry {
+            self.deliver_compaction_queue_on_retry(&queued).await;
             self.update_pending_messages_display();
-            Ok(())
+            return;
         }
-        .await;
-        if let Err(error) = result {
-            self.restore_compaction_queue(queued, error.message());
+
+        let first_prompt = queued
+            .iter()
+            .position(|message| !self.is_extension_command(&message.text));
+        let Some(first_prompt) = first_prompt else {
+            self.prompt_compaction_queue_messages(&queued).await;
+            return;
+        };
+        self.prompt_compaction_queue_messages(&queued[..first_prompt]).await;
+
+        let result = self
+            .deliver_compaction_prompt_suffix(&queued[first_prompt..], queued.clone())
+            .await;
+        if result.is_err() {
+            self.restore_compaction_queue(
+                queued,
+                &JsString::from("Queued prompt ended before reporting its preflight result"),
+            );
+            return;
         }
+        self.update_pending_messages_display();
+    }
+
+    async fn deliver_compaction_queue_on_retry(&self, queued: &[CompactionQueuedMessage]) {
+        for message in queued {
+            if let Err(error) = self.deliver_compaction_message(message).await {
+                self.show_compaction_queue_delivery_error(&error);
+            }
+        }
+    }
+
+    async fn prompt_compaction_queue_messages(&self, messages: &[CompactionQueuedMessage]) {
+        let session = self.session();
+        for message in messages {
+            if let Err(error) = session.prompt(&message.text, PromptOptions::default()).await {
+                self.show_compaction_queue_delivery_error(&error);
+            }
+        }
+    }
+
+    async fn deliver_compaction_prompt_suffix(
+        &self,
+        messages: &[CompactionQueuedMessage],
+        restore_queue: Vec<CompactionQueuedMessage>,
+    ) -> Result<(), crate::modes::interactive::compaction_queue_delivery::CompactionQueueDeliveryError> {
+        let on_delivery_error = create_compaction_queue_delivery_error_handler(self.ui_id.get());
+        let on_prompt_error = create_compaction_queue_prompt_error_handler(self.ui_id.get(), restore_queue);
+        let prompt_session = self.session();
+        let prompt = move |message, preflight_result| {
+            prompt_compaction_queue_message(prompt_session.clone(), message, preflight_result)
+        };
+
+        deliver_compaction_queue_prompts(
+            messages,
+            |message| self.is_extension_command(&message.text),
+            |message| Box::pin(async move { self.deliver_compaction_message(&message).await }),
+            prompt,
+            on_prompt_error,
+            on_delivery_error,
+        )
+        .await
     }
 
     async fn handle_clear_command(&self) {
@@ -18048,7 +18120,7 @@ mod ui_tests {
                     std::process::id(),
                     None,
                     crate::core::session_control_db::RuntimeMailboxRegistrationOptions {
-                        runtime_instance_id: Some(serde_json::to_string(&other_runtime).unwrap().into()),
+                        runtime_instance_id: Some(serde_json::to_string(&other_runtime).unwrap()),
                         ..Default::default()
                     },
                 )

@@ -2,6 +2,10 @@
 
 Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`.
 
+## Re-pin e731bb033: compaction queue delivery
+
+VERIFIED: each queued delivery error is reported without dropping adjacent messages. An ordinary prompt that rejects before acceptance is reported and skipped; a prompt that fails after acceptance restores the original compaction batch and clears the session queue. The Rust helper also handles prompt completion without a preflight callback, as the frozen promise handlers do. `rejected_prompts_and_failed_deliveries_do_not_drop_later_messages`, `accepted_prompt_failure_is_reported_after_following_messages_are_delivered`, `native_audit_compaction_flush_delivers_after_a_rejected_command`, and `native_audit_compaction_flush_reports_prompt_rejected_before_acceptance` cover these branches. See [compaction queue delivery trace](compaction-queue-delivery.md).
+
 ## Re-pin 258073c32: shared model selection
 
 `/model` argument completions and exact model lookup now use the shared `list_selectable_models` helper. With no scoped models, it reads available registry models. With a scope, it preserves order and cached model values but omits provider/model pairs disabled by the current registry. `model_completions_and_exact_lookup_share_selectable_models` passes 1/1 for completion and exact-lookup IDs; `viewed_child_candidates_preserve_target_errors_before_registry_catch` passes 1/1 after updating its fake registry for the new method. [Helper trace](interactive-model-search.md).
