@@ -15,9 +15,10 @@ mod requests;
 mod retention;
 use pi_js_compat::js_format;
 use retention::{MAILBOX_CREATED_AT_MS_SQL, mailbox_cutoff_ms};
-pub use retention::{MAILBOX_MESSAGE_RETENTION_MS, is_mailbox_message_expired};
+pub use retention::{MAILBOX_MESSAGE_RETENTION_MS, QUESTION_RETENTION_MS, is_mailbox_message_expired};
 mod schema;
 mod sessions;
+mod user_questions;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -119,6 +120,10 @@ pub use sessions::{
 
 pub use crate::core::sqlite::ControlDbError;
 pub use schema::{CONTROL_DB_SCHEMA_VERSION, LIFECYCLE_PROTOCOL_SCHEMA_VERSION, initialize_schema};
+pub use user_questions::{
+    PostUserQuestionInput, UserQuestion, UserQuestionStatus, list_user_questions, post_user_question,
+    read_user_question, record_user_question_answer,
+};
 
 use crate::core::multi_agent_store::{AgentFileReference, AgentSnapshot, SteeringCheckpoint};
 
