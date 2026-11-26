@@ -61,6 +61,9 @@ use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCr
 use pi_coding_agent::core::tool_detach_registry::ToolDetachHandle;
 use serde_json::json;
 
+// SIGUSR2 is process-wide; mailbox delivery can wake unrelated sessions in this parallel test binary.
+static RUNTIME_MAILBOX_SIGNAL_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct Fixture {
     session: AgentSession,
     faux: FauxProviderHandle,
@@ -2431,6 +2434,7 @@ async fn binds_extension_relocation_handlers_on_the_session() {
 
 #[tokio::test]
 async fn runtime_mailbox_delivery_prompts_the_session_and_removes_the_accepted_row() {
+    let _signal_wake_guard = RUNTIME_MAILBOX_SIGNAL_TEST_LOCK.lock().await;
     use pi_coding_agent::core::session_control_db::{
         EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
         RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message, list_runtime_mailbox_messages,
@@ -5603,6 +5607,7 @@ async fn detach_running_tool_and_detach_bash_tool_delegate_to_the_tool_detach_re
 
 #[tokio::test]
 async fn registered_commands_precede_terminal_outbox_drain_and_normal_prompt_coordinates_afterward() {
+    let _signal_wake_guard = RUNTIME_MAILBOX_SIGNAL_TEST_LOCK.lock().await;
     use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
     use pi_coding_agent::core::extensions::{
         ExtensionCommandContext, ExtensionFactory, HandlerError, create_extension_runtime, load_extension_from_factory,
