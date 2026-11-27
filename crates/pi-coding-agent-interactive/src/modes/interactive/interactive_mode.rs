@@ -8927,12 +8927,7 @@ impl InteractiveMode {
                     .await;
             }
             Ok(None) => {
-                let message = if target.scoped_models().is_empty() {
-                    "Only one model available"
-                } else {
-                    "Only one model in scope"
-                };
-                self.show_status(message);
+                self.show_status("No other model in scope; use /scoped-models to choose models to cycle");
             }
             Err(error) => self.show_error(error.message),
         }
@@ -15857,6 +15852,35 @@ mod ui_tests {
             );
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cycle_model_with_no_alternative_reports_scoped_model_guidance() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let only_model = mode
+                    .session()
+                    .model_registry()
+                    .find("faux", "faux-1")
+                    .expect("fixture model");
+                mode.session()
+                    .set_scoped_models(vec![crate::core::model_resolver::ScopedModel {
+                        model: only_model,
+                        thinking_level: None,
+                    }]);
+
+                mode.cycle_model(CycleDirection::Forward).await;
+
+                let chat = chat_text(&mode);
+                assert!(
+                    chat.contains("No other model in scope; use /scoped-models to choose models to cycle"),
+                    "{chat:?}"
+                );
+                mode.stop().unwrap();
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
