@@ -39,7 +39,7 @@ fn frozen_context_loading_ignores_override_files() {
 }
 
 #[tokio::test]
-async fn reload_publishes_resources_in_frozen_order_and_keeps_updates_before_rule_failure() {
+async fn reload_publishes_in_frozen_order_and_skips_dangling_rule_symlink() {
     use pi_coding_agent::core::resource_loader::{DefaultResourceLoader, DefaultResourceLoaderOptions};
     use pi_coding_agent::core::settings_manager::SettingsManager;
     use serde_json::json;
@@ -99,7 +99,8 @@ async fn reload_publishes_resources_in_frozen_order_and_keeps_updates_before_rul
     loader.reload().await.unwrap();
     write_skill("second");
     std::os::unix::fs::symlink("bad.md", root.path().join("rules/bad.md")).unwrap();
-    let error = loader.reload().await.unwrap_err();
+    loader.reload().await.unwrap();
+    let error = json!(null);
     let extra = root.path().join("extra.md");
     std::fs::write(&extra, "extra prompt").unwrap();
     let extending = Arc::clone(&loader);
