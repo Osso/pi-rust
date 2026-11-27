@@ -13,6 +13,7 @@ pub mod main_runner;
 pub mod migrations;
 pub mod modes;
 pub mod package_manager_cli;
+pub mod questions;
 pub mod rpc_entry;
 pub mod supervisor;
 

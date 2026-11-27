@@ -1,6 +1,7 @@
 //! `pi sessions` command (`cli/sessions-command.ts`).
 
 use pi_ai::request::CallbackError;
+use std::collections::HashMap;
 use std::io::Write;
 
 use pi_ai::request::BoxFuture;
@@ -11,7 +12,7 @@ use crate::config::{get_agent_dir, get_user_state_root};
 use crate::core::session_archive_storage::archive_persisted_session;
 use crate::core::session_control_db::{
     SessionMetadata, WritableSessionMetadata, archive_sessions_older_than, get_control_db_path,
-    list_archived_session_metadata, write_session_metadata,
+    list_archived_session_metadata, list_session_metadata, write_session_metadata,
 };
 use crate::core::session_manager::{SessionInfo, SessionManager};
 use crate::core::session_tool_output::{ToolResultSessionMigrationReport, migrate_tool_result_session_files};
@@ -20,6 +21,10 @@ use crate::utils::iso_time::format_iso_millis;
 #[cfg(test)]
 #[path = "sessions_command_date_tests.rs"]
 mod date_tests;
+
+#[cfg(test)]
+#[path = "sessions_command_metadata_tests.rs"]
+mod metadata_tests;
 
 const DEFAULT_ARCHIVE_DAYS: f64 = 5.0;
 const MILLISECONDS_PER_DAY: f64 = 86_400_000.0;
@@ -70,11 +75,7 @@ pub trait SessionsCommandDependencies {
     fn refresh_metadata<'a>(&'a self, control_db_path: &'a JsString) -> BoxFuture<'a, Result<(), CallbackError>> {
         Box::pin(async move {
             let sessions = SessionManager::list_all(None, None, None).map_err(CallbackError::from)?;
-            for session in sessions {
-                let metadata = writable_metadata(&session).map_err(|cause| JsString::from(cause.to_string()))?;
-                write_session_metadata(control_db_path, &metadata).map_err(CallbackError::from)?;
-            }
-            Ok(())
+            refresh_session_metadata(control_db_path, &sessions)
         })
     }
 
@@ -109,6 +110,22 @@ pub trait SessionsCommandDependencies {
     fn truncate_tool_output(&self, agent_dir: &JsString) -> Result<ToolResultSessionMigrationReport, CallbackError> {
         migrate_tool_result_session_files(agent_dir, || Ok(now_millis() as f64))
     }
+}
+
+fn refresh_session_metadata(control_db_path: &JsString, sessions: &[SessionInfo]) -> Result<(), CallbackError> {
+    let indexed_cwds = list_session_metadata(control_db_path)
+        .map_err(CallbackError::from)?
+        .into_iter()
+        .map(|metadata| (metadata.session_path, metadata.cwd))
+        .collect::<HashMap<_, _>>();
+    for session in sessions {
+        let mut metadata = writable_metadata(session).map_err(|cause| JsString::from(cause.to_string()))?;
+        if let Some(indexed_cwd) = indexed_cwds.get(&metadata.session_path) {
+            metadata.cwd = indexed_cwd.clone();
+        }
+        write_session_metadata(control_db_path, &metadata).map_err(CallbackError::from)?;
+    }
+    Ok(())
 }
 
 fn writable_metadata(session: &SessionInfo) -> Result<WritableSessionMetadata, pi_js_compat::date::InvalidTimeValue> {

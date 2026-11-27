@@ -1,7 +1,7 @@
 use crate::shared_oracle as oracle;
 use pi_coding_agent::core::session_control_db::*;
-use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue as Value;
+use pi_js_compat::js_json::{JsObject, JsString};
 use pi_js_compat::{js_json, js_json as json};
 fn call(ts: &mut oracle::TsOracle, name: &str, args: Value) -> Value {
     let r = ts.request(&json!({"id":1,"steps":[{"op":"call","args":[name,args]}]}));
@@ -183,6 +183,7 @@ fn supervisor_question_priority_matches_frozen_request_order() {
     let requests = [
         ("question", SupervisorRequestKind::Question),
         ("question", SupervisorRequestKind::Question),
+        ("question", SupervisorRequestKind::Question),
         ("supervisor_advisory", SupervisorRequestKind::SupervisorAdvisory),
         ("goal_completion_review", SupervisorRequestKind::GoalCompletionReview),
         ("goal_idle_review", SupervisorRequestKind::GoalIdleReview),
@@ -216,17 +217,31 @@ fn supervisor_question_priority_matches_frozen_request_order() {
     }
 
     let expected_claims = [
-        ("approval_review", json!({"kind":"approve","reason":"approved"})),
-        ("goal_completion_review", json!({"kind":"complete","reason":"complete"})),
+        (
+            "approval_review",
+            json!({"kind":"approve","reason":"approved"}),
+            "completed",
+        ),
+        (
+            "goal_completion_review",
+            json!({"kind":"complete","reason":"complete"}),
+            "completed",
+        ),
         (
             "goal_idle_review",
             json!({"kind":"continue","reason":"continue","instructions":"next"}),
+            "completed",
         ),
-        ("supervisor_advisory", json!({"kind":"advisory","answer":"advice"})),
-        ("question", json!({"kind":"answer","answers":{}})),
-        ("question", json!({"kind":"escalate","reason":"escalated"})),
+        (
+            "supervisor_advisory",
+            json!({"kind":"advisory","answer":"advice"}),
+            "completed",
+        ),
+        ("question", json!({"kind":"answer","answers":{}}), "completed"),
+        ("question", json!({"kind":"escalate","reason":"escalated"}), "escalated"),
+        ("question", json!({"kind":"error","reason":"failed"}), "escalated"),
     ];
-    for (index, (expected_kind, response)) in expected_claims.iter().enumerate() {
+    for (index, (expected_kind, response, expected_status)) in expected_claims.iter().enumerate() {
         let token = JsString::from(format!("claim-{index}"));
         let source_claim = call(
             &mut source,
@@ -246,6 +261,16 @@ fn supervisor_question_priority_matches_frozen_request_order() {
             json!([source_path.clone(), native_claim.id, token.clone(), response.clone()]),
         );
         complete_supervisor_request(&native_path, native_claim.id, &token, response).unwrap();
+        assert_eq!(
+            call(
+                &mut source,
+                "readSupervisorRequest",
+                json!([source_path.clone(), native_claim.id])
+            )["status"],
+            json!(expected_status)
+        );
+        let native_row = read_supervisor_request(&native_path, native_claim.id).unwrap().unwrap();
+        assert_eq!(js_json::to_value(&native_row.status).unwrap(), json!(expected_status));
     }
 }
 
@@ -467,24 +492,75 @@ fn supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways() 
         .unwrap()
         .unwrap();
     assert_eq!(claim.id, source_id);
-    let response = js_json::parse_lossless(
+    let response = js_json::parse_lossless(r#"{"kind":"escalate","reason":"The user must choose."}"#).unwrap();
+    complete_supervisor_request(path, source_id, &"question-claim".into(), &response).unwrap();
+    assert_eq!(
+        read_supervisor_request(path, source_id).unwrap().unwrap().status,
+        SupervisorRequestStatus::Escalated
+    );
+    let source_route: SupervisorReplyRoute = js_json::from_value(&source_route).unwrap();
+    let local_answers = JsObject::from([("Which format?".into(), Value::String("JSONL".into()))]);
+    assert!(
+        cancel_supervisor_request_by_route(
+            path,
+            &source_route,
+            &"withdrawn by local answer".into(),
+            Some(&local_answers),
+        )
+        .unwrap()
+    );
+    let cancelled = read_supervisor_request(path, source_id).unwrap().unwrap();
+    assert_eq!(cancelled.status, SupervisorRequestStatus::Cancelled);
+    let local_answer = json!({
+        "kind":"answer",
+        "answers":{"Which format?":{"answer":"JSONL","reason":""}},
+        "answeredBy":"local"
+    });
+    assert_eq!(cancelled.response, Some(local_answer.clone()));
+    let source_cancelled = call(&mut source, "readSupervisorRequest", json!([path, source_id]));
+    assert_eq!(source_cancelled["status"], json!("cancelled"));
+    assert_eq!(source_cancelled["response"], local_answer);
+
+    let completed_route = json!({"sessionId":"asker-completed","agentId":null,"requestId":"completed-question"});
+    let completed_id = call(
+        &mut source,
+        "postSupervisorRequest",
+        json!([path, {
+            "senderSessionId":"asker-completed",
+            "projectId":"project",
+            "kind":"question",
+            "payload":{"questions":[{"question":"Which format?"}]},
+            "replyTo":completed_route.clone(),
+            "deadlineAt":deadline
+        }]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    let completed_claim = claim_next_supervisor_request(path, &"completed-question-claim".into())
+        .unwrap()
+        .unwrap();
+    assert_eq!(completed_claim.id, completed_id);
+    let answer = js_json::parse_lossless(
         r#"{"kind":"answer","answers":{"Which format?":{"answer":"JSONL","reason":"The protocol uses JSONL."}}}"#,
     )
     .unwrap();
-    complete_supervisor_request(path, source_id, &"question-claim".into(), &response).unwrap();
-    let typed: SupervisorResponse = js_json::from_value(&response).unwrap();
+    complete_supervisor_request(path, completed_id, &"completed-question-claim".into(), &answer).unwrap();
+    let typed: SupervisorResponse = js_json::from_value(&answer).unwrap();
     assert_eq!(typed.kind_name(), "answer");
-    let source_route: SupervisorReplyRoute = js_json::from_value(&source_route).unwrap();
+    let completed_route: SupervisorReplyRoute = js_json::from_value(&completed_route).unwrap();
     assert!(
-        !cancel_supervisor_request_by_route(path, &source_route, &"withdrawn after completion".into(), None).unwrap()
+        !cancel_supervisor_request_by_route(path, &completed_route, &"withdrawn after completion".into(), None)
+            .unwrap()
     );
     assert_eq!(
-        call(&mut source, "readSupervisorRequest", json!([path, source_id]))["status"],
-        json!("completed")
+        read_supervisor_request(path, completed_id).unwrap().unwrap().status,
+        SupervisorRequestStatus::Completed
     );
+    let source_completed = call(&mut source, "readSupervisorRequest", json!([path, completed_id]));
+    assert_eq!(source_completed["status"], json!("completed"));
     assert_eq!(
-        call(&mut source, "readSupervisorRequest", json!([path, source_id]))["response"],
-        response
+        source_completed["response"].to_serde().unwrap(),
+        answer.to_serde().unwrap()
     );
 
     for response in [
@@ -498,6 +574,138 @@ fn supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways() 
             js_json::stringify_lossless(&response)
         );
     }
+}
+
+#[test]
+fn question_listing_and_user_answers_match_frozen_source_both_ways() {
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("control.sqlite").display().to_string();
+    assert!(read_supervisor_request(&path, -1).unwrap().is_none());
+    let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let deadline = "2099-01-01T00:00:00.000Z";
+    let payload = json!({"questions":[{"question":"Which runner?"}]});
+
+    let source_escalated_id = call(
+        &mut source,
+        "postSupervisorRequest",
+        json!([path, {
+            "senderSessionId":"source-asker",
+            "projectId":"project",
+            "kind":"question",
+            "payload":payload.clone(),
+            "deadlineAt":deadline
+        }]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    assert_eq!(
+        call(
+            &mut source,
+            "claimNextSupervisorRequest",
+            json!([path, "source-escalated-claim"])
+        )["id"],
+        json!(source_escalated_id)
+    );
+    call(
+        &mut source,
+        "completeSupervisorRequest",
+        json!([path,source_escalated_id,"source-escalated-claim",{"kind":"escalate","reason":"The user must choose."}]),
+    );
+
+    let native_escalated_id = post_supervisor_request(
+        &path,
+        &PostSupervisorRequestInput {
+            sender_session_id: "native-asker".into(),
+            project_id: "project".into(),
+            kind: SupervisorRequestKind::Question,
+            payload: payload.as_object().unwrap().clone(),
+            reply_to: None,
+            deadline_at: deadline.into(),
+        },
+    )
+    .unwrap();
+    let native_claim = claim_next_supervisor_request(&path, &"native-escalated-claim".into())
+        .unwrap()
+        .unwrap();
+    assert_eq!(native_claim.id, native_escalated_id);
+    complete_supervisor_request(
+        &path,
+        native_escalated_id,
+        &"native-escalated-claim".into(),
+        &json!({"kind":"escalate","reason":"The user must choose."}),
+    )
+    .unwrap();
+
+    let source_escalated_again_id = call(
+        &mut source,
+        "postSupervisorRequest",
+        json!([path, {
+            "senderSessionId":"source-asker-2",
+            "projectId":"project",
+            "kind":"question",
+            "payload":payload.clone(),
+            "deadlineAt":deadline
+        }]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    assert_eq!(
+        call(
+            &mut source,
+            "claimNextSupervisorRequest",
+            json!([path, "source-escalated-claim-2"])
+        )["id"],
+        json!(source_escalated_again_id)
+    );
+    call(
+        &mut source,
+        "completeSupervisorRequest",
+        json!([path,source_escalated_again_id,"source-escalated-claim-2",{"kind":"escalate","reason":"The user must choose."}]),
+    );
+    let source_pending_id = call(
+        &mut source,
+        "postSupervisorRequest",
+        json!([path, {
+            "senderSessionId":"source-asker-3",
+            "projectId":"project",
+            "kind":"question",
+            "payload":payload,
+            "deadlineAt":deadline
+        }]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+
+    let source_answers = json!({"Which runner?":"vitest"});
+    let source_answered = call(
+        &mut source,
+        "answerEscalatedQuestion",
+        json!([path, source_escalated_id, source_answers]),
+    );
+    assert_eq!(source_answered["status"], json!("completed"));
+    assert_eq!(source_answered["response"]["answeredBy"], json!("user"));
+    let native_source_answer = read_supervisor_request(&path, source_escalated_id).unwrap().unwrap();
+    assert_eq!(js_json::to_value(&native_source_answer).unwrap(), source_answered);
+
+    let native_answers = JsObject::from([("Which runner?".into(), Value::String("jest".into()))]);
+    let native_answered = answer_escalated_question(&path, native_escalated_id, &native_answers)
+        .unwrap()
+        .unwrap();
+    let source_native_answer = call(&mut source, "readSupervisorRequest", json!([path, native_escalated_id]));
+    assert_eq!(js_json::to_value(&native_answered).unwrap(), source_native_answer);
+
+    let source_questions = call(&mut source, "listQuestionRequests", json!([path]));
+    let native_questions = js_json::to_value(&list_question_requests(&path).unwrap()).unwrap();
+    assert_eq!(native_questions, source_questions);
+    let rows = native_questions.as_array().unwrap();
+    assert_eq!(rows[0]["id"], json!(source_pending_id));
+    assert_eq!(rows[0]["status"], json!("pending"));
+    assert_eq!(rows[1]["id"], json!(source_escalated_again_id));
+    assert_eq!(rows[1]["status"], json!("escalated"));
+    assert_eq!(rows[2]["id"], json!(native_escalated_id));
+    assert_eq!(rows[2]["status"], json!("completed"));
+    assert_eq!(rows[3]["id"], json!(source_escalated_id));
+    assert_eq!(rows[3]["status"], json!("completed"));
 }
 
 #[test]

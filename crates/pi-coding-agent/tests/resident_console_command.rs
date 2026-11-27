@@ -187,6 +187,33 @@ fn console_removes_duplicate_turn_assistant_messages() {
 }
 
 #[test]
+fn console_shows_a_reply_that_finishes_after_attach_mid_message() {
+    init_theme_once();
+    let console = ResidentConsoleUi::new(ResidentConsoleService::Architect, &snapshot("/tmp", Vec::new()));
+    let message = serde_json::from_value(json!({
+        "role": "assistant",
+        "content": [{"type": "text", "text": "final visible reply"}],
+        "api": "faux",
+        "provider": "faux",
+        "model": "faux-1",
+        "usage": {
+            "input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 2,
+            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}
+        },
+        "stopReason": "stop",
+        "timestamp": 5,
+    }))
+    .expect("assistant message");
+
+    console.handle_event(ResidentConsoleEvent::MessageEnd {
+        message,
+        runtime_message_marker: None,
+    });
+
+    assert!(rendered(&console).contains("final visible reply"));
+}
+
+#[test]
 fn console_wire_events_parse_the_session_stream() {
     let event: ResidentConsoleEvent =
         serde_json::from_value(json!({"type": "agent_end", "messages": [], "willRetry": false})).expect("agent_end");

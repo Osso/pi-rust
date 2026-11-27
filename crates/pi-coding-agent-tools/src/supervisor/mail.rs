@@ -20,6 +20,7 @@ use crate::core::supervisor_mail as store;
 use crate::supervisor::request_wake::notify_supervisor_request;
 
 const REPLY_PREFIX: &str = "supervisor_response:";
+const INSPECT_NAMES_REPLY_PREFIX: &str = "supervisor_inspect_names_reply:";
 const REQUEST_PREFIX: &str = "supervisor_request:";
 const NOT_RUNNING_SUFFIX: &str = "-not-running";
 const MAIL_CHECK_INTERVAL: Duration = Duration::from_millis(1_000);
@@ -191,22 +192,33 @@ pub fn send_session_inspection_request(
     store::queue_session_inspection_request(control_db_path, target_session_id, target_host, route)
 }
 
+/// Requests names for only the specified sessions on a remote host.
+pub fn send_session_names_request(
+    control_db_path: &JsString,
+    target_host: &JsString,
+    session_ids: &[JsString],
+    route: &SupervisorReplyRoute,
+) -> Result<Option<i64>, ControlDbError> {
+    store::queue_session_names_request(control_db_path, target_host, session_ids, route)
+}
+
 /// Answers a relayed inspection request without waking the inspected session.
 pub fn answer_session_inspection_request(
     control_db_path: &JsString,
     peer: &JsString,
     data: &JsObject,
     describe: impl FnOnce(&JsString) -> JsString,
+    lookup_session_names: impl FnOnce(&[JsString]) -> Result<JsObject, ControlDbError>,
 ) -> Result<i64, ControlDbError> {
     let recipient_session_id = required_string(data, "recipientSessionId")?;
     let request_body = required_string(data, "body")?;
-    let description = describe(&recipient_session_id);
     store::queue_session_inspection_answer(
         control_db_path,
         peer,
         &recipient_session_id,
         &request_body,
-        &description,
+        |session_id| Ok(describe(session_id)),
+        lookup_session_names,
     )
 }
 
@@ -370,24 +382,31 @@ pub fn deliver_supervisor_mail(message: &RuntimeMailboxMessage) -> Result<bool, 
 fn read_mail_key(message: &RuntimeMailboxMessage) -> Option<JsString> {
     let message_id = &message.store_ref.message_id;
     if message_id.starts_with(REPLY_PREFIX) {
-        let route_and_kind = message_id.slice(REPLY_PREFIX.len(), message_id.len());
-        let suffix_separator = route_and_kind.units().iter().rposition(|unit| *unit == b':' as u16);
-        return Some(match suffix_separator {
-            Some(index)
-                if route_and_kind.units()[index + 1..]
-                    .iter()
-                    .all(|unit| (b'a' as u16..=b'z' as u16).contains(unit))
-                    && index + 1 < route_and_kind.len() =>
-            {
-                route_and_kind.slice(0, index)
-            }
-            _ => route_and_kind,
-        });
+        return Some(reply_route_key(message_id, REPLY_PREFIX));
+    }
+    if message_id.starts_with(INSPECT_NAMES_REPLY_PREFIX) {
+        return Some(reply_route_key(message_id, INSPECT_NAMES_REPLY_PREFIX));
     }
     if message_id.starts_with(REQUEST_PREFIX) && message_id.ends_with(NOT_RUNNING_SUFFIX) {
         return Some(message_id.slice(REQUEST_PREFIX.len(), message_id.len() - NOT_RUNNING_SUFFIX.len()));
     }
     None
+}
+
+fn reply_route_key(message_id: &JsString, prefix: &str) -> JsString {
+    let route_and_kind = message_id.slice(prefix.len(), message_id.len());
+    let suffix_separator = route_and_kind.units().iter().rposition(|unit| *unit == b':' as u16);
+    match suffix_separator {
+        Some(index)
+            if route_and_kind.units()[index + 1..]
+                .iter()
+                .all(|unit| (b'a' as u16..=b'z' as u16).contains(unit))
+                && index + 1 < route_and_kind.len() =>
+        {
+            route_and_kind.slice(0, index)
+        }
+        _ => route_and_kind,
+    }
 }
 
 fn read_reply(
@@ -396,6 +415,13 @@ fn read_reply(
 ) -> Result<SupervisorReply, ControlDbError> {
     if message.store_ref.message_id.starts_with(REPLY_PREFIX) {
         return parse_mail_body(message);
+    }
+    if message.store_ref.message_id.starts_with(INSPECT_NAMES_REPLY_PREFIX) {
+        let mut reply = parse_mail_body(message)?;
+        if let Some(host) = &message.sender_host {
+            reply.insert("senderHost".into(), JsValue::String(host.clone()));
+        }
+        return Ok(reply);
     }
     let mut response = JsObject::new();
     response.insert("kind".into(), JsValue::String("error".into()));

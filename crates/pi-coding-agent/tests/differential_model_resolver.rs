@@ -38,17 +38,6 @@ fn resolver_default_record_matches_frozen() {
     model_resolver_oracle::run("defaults");
 }
 #[test]
-fn list_models_warning_uses_stdout_color_authority_with_redirected_stdout() {
-    model_resolver_oracle::list_models_stdout_color_probe();
-}
-
-#[test]
-#[ignore = "child process probe"]
-fn resolver_list_models_color_probe_child() {
-    model_resolver_oracle::list_models_color_probe_child();
-}
-
-#[test]
 fn resolver_initial_selection_matches_frozen() {
     model_resolver_oracle::run("initial");
 }

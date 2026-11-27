@@ -16,12 +16,13 @@ User questions let a person send durable questions to a running main Pi session 
 - [x] Exclude `answer_user_question` from child-agent tool sets and standalone-disabled capabilities.
 
 ### Other consumers
-- [ ] Agent questions passed to the user remain available until answered, revised, or withdrawn. Preserve answer source and revision time. Rust status, answer, and revision storage is implemented; UI/CLI consumption remains with cli-ext.
-- [ ] CLI question consumers read and update the same durable store. Their detailed interface contract is tracked by the CLI/questions-center lane.
+- [x] Agent questions passed to the user remain available until answered, revised, or withdrawn. Preserve answer source and revision time. The shared-store consumer contract is in the [question-center spec](question-center.md).
+- [x] CLI question consumers read and update the same durable store. Their detailed interface contract is tracked by the [question-center spec](question-center.md).
 
 ## How it works
 
 - [User-question traceability](../porting/traceability/user-questions.md) maps Rust storage and tool behavior to the pinned source.
+- [Question-center traceability](../porting/traceability/question-center.md) maps CLI and Supervisor consumers to the pinned source.
 - [User-question implementation notes](../wiki/systems/user-questions.md) describe the current data flow.
 
 ## Implementation inventory
@@ -31,7 +32,9 @@ User questions let a person send durable questions to a running main Pi session 
 - `crates/pi-coding-agent-storage/src/core/session_control_db/user_questions.rs` — question row APIs.
 - `crates/pi-coding-agent-tools/src/core/tools/answer_user_question.rs` and `core/tools/mod.rs` — answer execution, renderers, and built-in registration.
 - `crates/pi-coding-agent-data/src/core/tool_capabilities.rs` — child and standalone tool restrictions.
-- CLI and Supervisor consumers are maintained by their assigned lanes.
+- `crates/pi-coding-agent-tools/src/user_questions.rs` — durable question and mailbox delivery.
+- `crates/pi-coding-agent/src/questions/question_center.rs` — shared CLI question operations.
+- `crates/pi-coding-agent/src/cli/questions_control.rs` and `questions_tui.rs` — scripts and interactive consumers.
 
 ## Tests asserting this spec
 
@@ -39,10 +42,12 @@ User questions let a person send durable questions to a running main Pi session 
 - `crates/pi-coding-agent/tests/answer_user_question.rs` — local and remote behavior, validation, revision wire output, and renderers; included by `suite_tools`.
 - `oracle/answer-user-question-oracle.mts` — frozen remote-mailbox wire output.
 - `crates/pi-coding-agent/tests/differential_tools_index.rs`, `differential_core_leaves.rs`, `core_constants.rs`, and `agents_core_session_factories.rs` — frozen tool registration and capability proofs.
+- `crates/pi-coding-agent/tests/question_center.rs` — source/native listing, reads, answers, revisions, follow-ups, and mailbox state.
+- `crates/pi-coding-agent/src/cli/questions_control.rs` and `questions_list.rs` — CLI behavior and table rendering tests.
 
 ## Known gaps (current cycle)
 
-- [ ] CLI question list and Supervisor question consumers; cli-ext owns these consumers, the escalated-reply dispatcher, and Supervisor answer attribution.
+None.
 
 ## Out of scope
 

@@ -24,6 +24,10 @@ The DB completion API now accepts raw `JsValue` ([F01 reciprocal proof](session-
 
 The current-pin `question` response-shape and payload-validation branches preserve the exact string question keys and require one nonblank answer and reason per retained question. The parser differential and lone-surrogate response round-trip tests pass 4/4 (`/tmp/pi-rust-repin2/storage2/test-question-parser-final3.log`). The policy and six request prompts pass the focused differential above. The response-tool schema and renderer are tracked separately in [response-tool traceability](supervisor-response-tool.md).
 
+## Re-pin e731bb033 question attribution
+
+The pinned parser tags completed question answers with `answeredBy: "supervisor"`; the policy imports the shared goal-continuation string rather than embedding a second TypeScript literal. Rust's `parse_question_response` preserves the Supervisor answer source, and its policy text matches the exact continuation string. **VERIFIED:** `suite_core_2 differential_supervisor_service::` passes 5/5, including policy text and parsed response shapes. User answers and later corrections use the distinct `user` attribution in [question-answer traceability](supervisor-question-answers.md).
+
 ## Durable evaluator lifecycle re-pin
 
 Six actual-source/real-SQLite RED cases at 992a263c8 (`/tmp/runtime-services-red-supervisor-runtime.log`): evaluator rejection incorrectly completes the request; pending cancellation never settles; settled cancellation attempts stale-claim completion; settled deadline incorrectly approves; settled lower-priority work bypasses approval preemption; abort drops evaluator cleanup before requeue. Native now polls first with the frozen 300ms default, applies cancellation/deadline/preemption in frozen order, awaits abort cleanup without JoinHandle::abort, checks cancellation around the final evaluator await, and lets evaluation errors propagate. Cancelled is an explicit outcome. Source response parse/complete behavior is otherwise unchanged. GREEN at 78be0daab: six exact runtime cases pass (`/tmp/runtime-services-green-supervisor-runtime.log`).

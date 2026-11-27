@@ -1,13 +1,13 @@
 # Terminal OAuth login
 
-Port frozen `4f9e6f8a4` `cli/login-command.ts` through the public AuthStorage/OAuth registry. [Trace](../porting/traceability/login-command.md).
+Port pinned `e731bb033` `cli/login-command.ts` through the public AuthStorage/OAuth registry. [Trace](../porting/traceability/login-command.md).
 
 ## What it must do
 
-- [x] Preserve dispatch/help/flag validation, provider ordering, output destinations and exit codes, including empty provider ids.
+- [x] Preserve dispatch/flag validation, provider ordering and exit codes, including empty provider ids; requested help writes usage to stdout while invalid invocation usage writes to stderr.
 - [x] Forward auth/device/progress/prompt/manual/select callbacks with exact text and answers; save credentials with the frozen AuthStorage spread/key order.
 - [x] Preserve buffered input CRLF splitting and a final bare carriage return.
-- [x] Await optional browser opening without changing successful login on browser failure; the default browser-cli argv/error text must match.
+- [x] Await optional browser opening without changing successful login on browser failure; open both OAuth auth URLs and device verification URLs. The default browser-cli argv/error text must match.
 - [x] Use frozen default-Chalk stdout color capability for both success and error text.
 
 ## How it works
@@ -22,12 +22,12 @@ Port frozen `4f9e6f8a4` `cli/login-command.ts` through the public AuthStorage/OA
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/login_command.rs` and `tests/support/login_command_oracle.rs`.
+- `crates/pi-coding-agent/tests/login_command.rs` and `tests/support/login_command_oracle.rs`; the native tests assert both browser URLs and help output streams.
 - `oracle/login-command-oracle.ts`: unchanged source command/storage/registry with private fixtures.
 
 ## Known gaps (current cycle)
 
-None within the current parity bar; all18 source cases plus native/pty proofs pass.
+- [ ] Final lane Clippy/readability and integration gates remain open.
 
 ## Out of scope
 

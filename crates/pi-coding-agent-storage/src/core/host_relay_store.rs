@@ -4,8 +4,11 @@ use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::session_control_db::{self as control, ControlDbError, RuntimeMailboxAddress};
-use super::session_inspection::describe_session;
+use super::session_inspection::{describe_session, lookup_session_names};
 use super::supervisor_mail::{is_session_inspection_request, queue_session_inspection_answer};
+
+const USER_QUESTION_ANSWER_PREFIX: &str = "user_question_answer:";
+const I64_UPPER_BOUND_EXCLUSIVE: f64 = 9_223_372_036_854_775_808.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RelayMailbox {
@@ -201,6 +204,10 @@ pub fn import_relay_mailbox(
     host: &JsString,
 ) -> Result<(), ControlDbError> {
     let inbound = parse_inbound_relay_mailbox(peer, message)?;
+    if message.message_id.starts_with(USER_QUESTION_ANSWER_PREFIX) {
+        import_user_question_answer(path, peer, message, &inbound)?;
+        return Ok(());
+    }
     if !commit_inbound_relay_mailbox(path, peer, message, &inbound)? {
         return Ok(());
     }
@@ -262,18 +269,71 @@ fn commit_inbound_relay_mailbox_in_transaction(
     if message.seq <= read_counter(db, &key)? {
         return Ok(false);
     }
-    let expired = !inbound.inspection
-        && control::is_mailbox_message_expired(
-            inbound.data.get("createdAt").and_then(JsValue::as_string),
-            pi_js_compat::date::js_now_millis(),
-        );
+    let expired = control::is_mailbox_message_expired(
+        inbound.data.get("createdAt").and_then(JsValue::as_string),
+        pi_js_compat::date::js_now_millis(),
+    );
     if inbound.inspection || expired {
         write_counter(db, &key, message.seq)?;
-        return Ok(inbound.inspection);
+        return Ok(inbound.inspection && !expired);
     }
     enqueue_inbound_relay_mailbox(db, message, inbound)?;
     write_counter(db, &key, message.seq)?;
     Ok(true)
+}
+
+fn import_user_question_answer(
+    path: &JsString,
+    peer: &JsString,
+    message: &RelayMailbox,
+    inbound: &InboundRelayMailbox,
+) -> Result<(), ControlDbError> {
+    let counter_key = js_format!("relay-in:{}", peer);
+    let already_imported = control::with_control_db(path, |db| Ok(message.seq <= read_counter(db, &counter_key)?))?;
+    if already_imported {
+        return Ok(());
+    }
+
+    let (question_id, question_id_text, answer) = parse_relayed_user_question_answer(&inbound.data)?;
+    let answered = match question_id {
+        Some(question_id) => control::record_user_question_answer(path, question_id, &answer)?,
+        None => false,
+    };
+    if !answered {
+        let notice = js_format!(
+            "Dropped relayed answer from {} to unknown user question {}",
+            peer,
+            question_id_text
+        );
+        eprintln!("{}", notice.to_utf8_lossy());
+    }
+    control::with_control_db(path, |db| write_counter(db, &counter_key, message.seq))?;
+    Ok(())
+}
+
+fn parse_relayed_user_question_answer(data: &JsValue) -> Result<(Option<i64>, JsString, JsString), ControlDbError> {
+    let invalid_answer = || ControlDbError::new("Invalid relayed user-question answer");
+    let body = require_text(data.get("body"), "body").map_err(|_| invalid_answer())?;
+    let payload = js_json::parse_lossless(&body).map_err(|_| invalid_answer())?;
+    let Some(payload) = payload.as_object() else {
+        return Err(invalid_answer());
+    };
+    let question_id_value = payload.get("id").ok_or_else(invalid_answer)?;
+    let question_id_number = question_id_value.as_f64().ok_or_else(invalid_answer)?;
+    let question_id = sqlite_integer_question_id(question_id_number);
+    let question_id_text = js_json::to_js_string(question_id_value).map_err(|_| invalid_answer())?;
+    let answer = payload
+        .get("answer")
+        .and_then(JsValue::as_string)
+        .filter(|answer| !answer.trim().is_empty())
+        .cloned()
+        .ok_or_else(invalid_answer)?;
+    Ok((question_id, question_id_text, answer))
+}
+
+fn sqlite_integer_question_id(value: f64) -> Option<i64> {
+    let within_i64_range = value >= i64::MIN as f64 && value < I64_UPPER_BOUND_EXCLUSIVE;
+    (value.fract() == 0.0 && within_i64_range).then_some(value as i64)
 }
 
 fn enqueue_inbound_relay_mailbox(
@@ -310,8 +370,14 @@ fn answer_inspection_mail(
         .transpose()
         .map_err(ControlDbError::new)?
         .unwrap_or_else(|| "undefined".into());
-    let description = describe_session(path, &inbound.recipient.session_id)?;
-    queue_session_inspection_answer(path, peer, &inbound.recipient.session_id, &request_body, &description)?;
+    queue_session_inspection_answer(
+        path,
+        peer,
+        &inbound.recipient.session_id,
+        &request_body,
+        |session_id| describe_session(path, session_id),
+        |session_ids| lookup_session_names(path, session_ids),
+    )?;
     Ok(())
 }
 
@@ -358,7 +424,7 @@ fn queue_not_running_notice(
         sender: inbound.recipient.clone(),
         kind: control::RuntimeMailboxMessageKind::System,
         store_ref: control::RuntimeMailboxStoreRef {
-            session_path: js_format!("relay:{}", peer),
+            session_path: js_format!("relay:{}:{}", peer, message.session_path),
             message_id: id,
         },
         message: JsValue::Object(notice),

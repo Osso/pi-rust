@@ -66,6 +66,7 @@ impl FromIterator<(JsString, SupervisorProjectMapping)> for SupervisorProjectCon
 pub struct ResolveSupervisorProjectInput<'a> {
     pub config: &'a SupervisorProjectConfig,
     pub cwd: &'a JsString,
+    pub repository_root: Option<&'a JsString>,
     pub remote_repository_names: &'a [JsString],
 }
 
@@ -148,7 +149,14 @@ pub fn resolve_supervisor_project_for_cwd(cwd: &JsString, kb_dir: &JsString) -> 
         "projects.json",
     );
     let config = read_supervisor_project_config(&config_path)?;
-    resolve_supervisor_project(&config, cwd, &read_remote_repository_names(cwd))
+    let repository_root = read_repository_root(cwd);
+    let remote_repository_names = read_remote_repository_names(cwd);
+    resolve_supervisor_project_with(&ResolveSupervisorProjectInput {
+        config: &config,
+        cwd,
+        repository_root: repository_root.as_ref(),
+        remote_repository_names: &remote_repository_names,
+    })
 }
 
 /// `readSupervisorProjectConfig`. Error messages are the source text; JSON syntax errors
@@ -193,6 +201,7 @@ pub fn resolve_supervisor_project(
     resolve_supervisor_project_with(&ResolveSupervisorProjectInput {
         config,
         cwd,
+        repository_root: None,
         remote_repository_names,
     })
 }
@@ -206,7 +215,10 @@ fn resolve_supervisor_project_with(input: &ResolveSupervisorProjectInput<'_>) ->
     }
     match input.remote_repository_names.first() {
         Some(name) => Ok(last_segment(name).to_lowercase()),
-        None => Ok(node_basename(resolve(input.cwd)?)),
+        None => {
+            let fallback = input.repository_root.unwrap_or(input.cwd);
+            Ok(node_basename(resolve(fallback)?))
+        }
     }
 }
 
@@ -257,6 +269,23 @@ fn find_project_by_remote<'a>(
             .any(|remote| remote_names.contains(&remote.to_lowercase()))
             .then_some(project_id)
     })
+}
+
+fn read_repository_root(cwd: &JsString) -> Option<JsString> {
+    let output = spawn_sync(
+        &"git".into(),
+        &["rev-parse".into(), "--show-toplevel".into()],
+        SpawnSyncOptions {
+            cwd: Some(Path::new(&encode_node_utf8(cwd))),
+            ..Default::default()
+        },
+    )
+    .ok()?;
+    if output.error.is_some() || output.status != Some(0) {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout?).trim().to_owned();
+    (!stdout.is_empty()).then(|| JsString::from(stdout))
 }
 
 /// `readRemoteRepositoryNames`: `spawnSync` reports a spawn failure as a non-zero status.

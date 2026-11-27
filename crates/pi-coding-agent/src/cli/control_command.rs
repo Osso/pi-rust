@@ -182,6 +182,10 @@ fn restart(
         dependencies.stderr(&format!("Session {session_id} is not running.\n"));
         return Ok(ControlCommandOutcome::failed());
     };
+    if !dependencies.is_pi_process(pid) {
+        dependencies.stderr(&format!("Session {session_id} is not running.\n"));
+        return Ok(ControlCommandOutcome::failed());
+    }
 
     if let Err(error) = dependencies.signal_process(pid) {
         dependencies.stderr(&format!("Could not restart session {session_id}: {error}\n"));
@@ -243,7 +247,7 @@ fn parse_restart_command(args: &[String]) -> Option<String> {
 }
 
 fn print_control_help(dependencies: &dyn ControlCommandDependencies, to_stdout: bool) {
-    let help = "Usage:\n  pi control send [--pid <pid>] <message>\n  pi control restart --session-id <session-id>\n  pi control last\n  pi control path\n";
+    let help = "Usage:\n  pi control send [--pid <pid>] <message>\n  pi control restart --session-id <session-id>\n  pi control last\n  pi control path\n  pi control questions <list|answer|ask|follow-up> ...\n";
     if to_stdout {
         dependencies.stdout(help);
     } else {

@@ -134,6 +134,8 @@ pub(crate) const PARTIAL_UPDATE_RENDER_THROTTLE_MS: u64 = 50;
 
 const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING: &str = "Anthropic subscription auth is active. Third-party harness usage draws from extra usage and is billed per token, not your Claude plan limits. Manage extra usage at https://claude.ai/settings/usage.";
 pub(crate) const FOLLOW_UP_BODY_PREVIEW_LENGTH: usize = 50;
+const GENERIC_GOAL_CONTINUATION: &str =
+    "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text.";
 
 pub(crate) fn is_unknown_model(model: Option<&pi_ai::types::Model>) -> bool {
     model.is_some_and(|model| model.provider == "unknown" && model.id == "unknown" && model.api == "unknown")
@@ -457,7 +459,7 @@ pub fn format_resume_command(
 pub(crate) fn format_follow_up_preview(message: impl Into<JsString>) -> JsString {
     let message = message.into();
     let sender = agent_sender(&message).unwrap_or_else(|| {
-        if message.trim() == "Continue working toward the active goal." {
+        if message.trim() == GENERIC_GOAL_CONTINUATION {
             "goal".into()
         } else {
             "unknown".into()
@@ -22009,8 +22011,12 @@ mod tests {
             "Follow-up from helper: Please check the build now"
         );
         assert_eq!(
+            format_follow_up_preview(GENERIC_GOAL_CONTINUATION),
+            "Follow-up from goal: Continue working toward the active goal. Ask quest…"
+        );
+        assert_eq!(
             format_follow_up_preview("Continue working toward the active goal."),
-            "Follow-up from goal: Continue working toward the active goal."
+            "Follow-up from unknown: Continue working toward the active goal."
         );
         let long = format!("- agent: a\nMessage:\n{}", "x".repeat(60));
         assert_eq!(

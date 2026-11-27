@@ -309,6 +309,26 @@ fn restarts_a_running_session_by_exact_session_id() {
 }
 
 #[test]
+fn rejects_restart_for_healthy_session_when_its_process_is_not_live() {
+    let dir = temp_dir("restart-exited");
+    let mut harness = Harness::new(&dir);
+    let session_id = "exited-session";
+    write_session_health(&harness.control_db_path, &health(session_id, 5555)).unwrap();
+    harness.is_live_pi_process = false;
+
+    let outcome = handle_control_command(&args(&["control", "restart", "--session-id", session_id]), &harness).unwrap();
+
+    assert_eq!(outcome.exit_code, Some(1));
+    assert_eq!(
+        *harness.stderr.lock().unwrap(),
+        ["Session exited-session is not running.\n"]
+    );
+    assert!(harness.stdout.lock().unwrap().is_empty());
+    assert!(harness.signals.lock().unwrap().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn reports_restart_signal_failures_without_success_output() {
     let directory = tempfile::tempdir().unwrap();
     let mut harness = Harness::new(directory.path());

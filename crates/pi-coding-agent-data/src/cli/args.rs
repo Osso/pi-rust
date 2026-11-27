@@ -659,6 +659,8 @@ fn render_help(extension_flags: &[ExtensionFlag], chalk: &Chalk) -> String {
   {app} debug attach <session-id> Attach to an enabled live-process debug REPL
   {app} sessions archive           Archive sessions older than five days
   {app} sessions truncate-tool-output  Truncate oversized persisted tool results
+  {app} questions                 Answer, revise, and ask stored questions (Supervisor host)
+  {app} control questions ...     Same operations without a terminal UI
   {app} tools                     List tools available to the current session
   {app} extensions                List extensions loaded for the current session
   {app} config                    Open TUI to enable/disable package resources

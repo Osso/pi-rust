@@ -14,7 +14,7 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 - [x] Select runtime rule directories through the [rules-scope contract](rules-scope.md).
 - [x] Register first-party extensions in pinned order, including `claude-bridge`, `exit-command`, `periodic-checks`, `supervisor-session`, and `t3-code`.
 - [x] Reject a nonempty `--provider` without a nonempty `--model`; resolve file arguments from the startup working directory after worktree selection.
-- [x] Report runtime diagnostics once. Show no-model login guidance only when no model was restored.
+- [x] Report runtime diagnostics once, including model-registry errors before `--list-models`; the list command must not print a duplicate warning. Show no-model login guidance only when no model was restored.
 
 ## How it works
 

@@ -7,14 +7,14 @@ use crate::shared_oracle as oracle;
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind, RuntimeMailboxMessageStatus,
     RuntimeMailboxStoreRef, SupervisorReplyRoute, SupervisorRequestKind, SupervisorRequestStatus,
-    claim_next_supervisor_request, list_runtime_mailbox_messages_for_session, read_supervisor_request,
-    register_runtime_mailbox_listener,
+    claim_next_supervisor_request, list_runtime_mailbox_listeners, list_runtime_mailbox_messages,
+    list_runtime_mailbox_messages_for_session, read_supervisor_request, register_runtime_mailbox_listener,
 };
 use pi_coding_agent::core::supervisor_mail::supervisor_route_key;
 use pi_coding_agent::supervisor::mail::{
     self as native_mail, SupervisorAddress, SupervisorRequestInput, cancel_submitted_supervisor_request,
     deliver_supervisor_mail, mark_supervisor_question_answered_locally, send_session_inspection_request,
-    send_supervisor_reply, submit_supervisor_request, watch_supervisor_replies,
+    send_session_names_request, send_supervisor_reply, submit_supervisor_request, watch_supervisor_replies,
 };
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
@@ -172,7 +172,7 @@ fn remote_mail_producer_bodies_match_frozen_source() {
         native_message_body(&native_path, &request_id)
     );
     let cancel_reason = JsString::from("request withdrawn");
-    let local_answers = js_json::from_value(&json!({"Which runner?":"vitest"})).unwrap();
+    let local_answers = JsObject::from([("Which runner?".into(), JsValue::String("vitest".into()))]);
     oracle_call(
         &mut source,
         "mail",
@@ -183,7 +183,7 @@ fn remote_mail_producer_bodies_match_frozen_source() {
             supervisor_value,
             js_json::to_value(&route).unwrap(),
             cancel_reason,
-            {"Which runner?":"vitest"}
+            JsValue::Object(local_answers.clone())
         ]),
     );
     cancel_submitted_supervisor_request(
@@ -290,12 +290,197 @@ fn inspection_mail_and_answer_bodies_match_frozen_source() {
             assert_eq!(session_id, &target_session);
             "Fixture session description.".into()
         },
+        |session_ids| {
+            assert!(session_ids.is_empty());
+            Ok(JsObject::new())
+        },
     )
     .unwrap();
     let answer_id = JsString::from(format!("supervisor_response:{}:inspection", route_key_text(&route)));
     assert_eq!(
         source_message_body(&mut source, &source_path, &answer_id),
         native_message_body(&native_path, &answer_id)
+    );
+}
+
+#[test]
+fn session_name_inspection_mail_matches_frozen_source() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source_path = database(&temporary, "source-session-names.sqlite");
+    let native_path = database(&temporary, "native-session-names.sqlite");
+    let route = SupervisorReplyRoute {
+        session_id: "pi-questions-test".into(),
+        agent_id: Some("name-lookup".into()),
+        request_id: "names-request-9".into(),
+        host: None,
+    };
+    let target_host = JsString::from("remote-host");
+    let session_ids = vec![JsString::from("session-a"), JsString::from("session-b")];
+    let mut source = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
+    oracle_call(
+        &mut source,
+        "mail",
+        "sendSessionNamesRequest",
+        &source_path,
+        json!([
+            source_path.clone(),
+            {"host":target_host.clone()},
+            session_ids.clone(),
+            js_json::to_value(&route).unwrap()
+        ]),
+    );
+    assert!(
+        send_session_names_request(&native_path.as_str().into(), &target_host, &session_ids, &route)
+            .unwrap()
+            .is_some()
+    );
+    let request_id = JsString::from(format!("supervisor_inspect_names:{}", route_key_text(&route)));
+    assert_eq!(
+        source_message_body(&mut source, &source_path, &request_id),
+        native_message_body(&native_path, &request_id)
+    );
+    assert!(native_mail::is_session_inspection_request(&request_id));
+
+    let mut inspect_request = JsObject::new();
+    inspect_request.insert("type".into(), JsValue::String("supervisor_inspect_names".into()));
+    inspect_request.insert("replyTo".into(), js_json::to_value(&route).unwrap());
+    inspect_request.insert(
+        "sessionIds".into(),
+        JsValue::Array(session_ids.iter().cloned().map(JsValue::String).collect()),
+    );
+    let request_body = js_json::stringify_lossless(&JsValue::Object(inspect_request));
+    let data = json!({"recipientSessionId":"name-lookup-names-request-9","body":request_body});
+    let source_names = json!({"session-a":"Alpha","session-b":"Beta"});
+    oracle_call(
+        &mut source,
+        "mailAnswerInspection",
+        "",
+        &source_path,
+        json!([
+            source_path.clone(),
+            "relay-peer",
+            data.clone(),
+            "",
+            source_names.clone()
+        ]),
+    );
+    let names = JsObject::from([
+        ("session-a".into(), JsValue::String("Alpha".into())),
+        ("session-b".into(), JsValue::String("Beta".into())),
+    ]);
+    native_mail::answer_session_inspection_request(
+        &native_path.as_str().into(),
+        &"relay-peer".into(),
+        data.as_object().unwrap(),
+        |_| panic!("name-only inspection must not read a transcript"),
+        |requested| {
+            assert_eq!(requested, session_ids.as_slice());
+            Ok(names.clone())
+        },
+    )
+    .unwrap();
+    let answer_id = JsString::from(format!(
+        "supervisor_inspect_names_reply:{}:inspection",
+        route_key_text(&route)
+    ));
+    assert_eq!(
+        source_message_body(&mut source, &source_path, &answer_id),
+        native_message_body(&native_path, &answer_id)
+    );
+}
+
+#[tokio::test]
+async fn remote_session_name_lookup_filters_and_cleans_temporary_route() {
+    let _watcher_guard = crate::supervisor_mail::REPLY_WATCHER_TEST_LOCK.lock().await;
+    let temporary = tempfile::tempdir().unwrap();
+    let path = database(&temporary, "remote-session-names.sqlite");
+    let control_db_path = JsString::from(path.clone());
+    let target_host = JsString::from("names-peer");
+    let session_ids = vec![JsString::from("session-a"), JsString::from("session-b")];
+    let task_path = control_db_path.clone();
+    let task_host = target_host.clone();
+    let task_ids = session_ids.clone();
+    let task = tokio::spawn(async move {
+        pi_coding_agent::supervisor::inspect_session::lookup_remote_session_names(
+            &task_path, &task_host, &task_ids, None,
+        )
+        .await
+        .unwrap()
+    });
+
+    let request = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(message) = list_runtime_mailbox_messages(&control_db_path)
+                .unwrap()
+                .into_iter()
+                .find(|message| message.store_ref.message_id.starts_with("supervisor_inspect_names:"))
+            {
+                break message;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("remote name request should be queued");
+    let request_body = js_json::parse_lossless(&request.body).unwrap();
+    let route: SupervisorReplyRoute = js_json::from_value(request_body.get("replyTo").unwrap()).unwrap();
+    assert_eq!(
+        request_body.get("sessionIds").unwrap(),
+        &JsValue::Array(session_ids.iter().cloned().map(JsValue::String).collect())
+    );
+
+    let mut session_names = JsObject::new();
+    session_names.insert("session-a".into(), JsValue::String(" Alpha ".into()));
+    session_names.insert("session-b".into(), JsValue::String("  ".into()));
+    session_names.insert(
+        "unrequested".into(),
+        JsValue::String("Must not escape the filter".into()),
+    );
+    let mut response = JsObject::new();
+    response.insert("kind".into(), JsValue::String("inspection".into()));
+    response.insert("text".into(), JsValue::String(JsString::default()));
+    response.insert("sessionNames".into(), JsValue::Object(session_names));
+    let mut reply = JsObject::new();
+    reply.insert("type".into(), JsValue::String("supervisor_response".into()));
+    reply.insert("requestId".into(), JsValue::String(route.request_id.clone()));
+    reply.insert("requestKind".into(), JsValue::String("supervisor_advisory".into()));
+    reply.insert("response".into(), JsValue::Object(response));
+    let reply_message = RuntimeMailboxMessage {
+        id: -1,
+        recipient: RuntimeMailboxAddress {
+            session_id: route.session_id.clone(),
+            agent_id: route.agent_id.clone(),
+        },
+        sender: RuntimeMailboxAddress {
+            session_id: "pi-session-name-lookup".into(),
+            agent_id: None,
+        },
+        sender_host: Some(target_host.clone()),
+        kind: RuntimeMailboxMessageKind::System,
+        body: js_json::stringify_lossless(&JsValue::Object(reply)).into(),
+        thread_id: None,
+        file_refs: None,
+        target_checkpoint: None,
+        store_ref: RuntimeMailboxStoreRef {
+            message_id: format!("supervisor_inspect_names_reply:{}:inspection", route_key_text(&route)).into(),
+            session_path: "supervisor-mail".into(),
+        },
+        status: RuntimeMailboxMessageStatus::Pending,
+        created_at: "2026-11-26T00:00:00.000Z".to_owned().into(),
+        updated_at: "2026-11-26T00:00:00.000Z".to_owned().into(),
+        claimed_at: None,
+        error: None,
+    };
+    assert!(deliver_supervisor_mail(&reply_message).unwrap());
+    let names = task.await.unwrap();
+    assert_eq!(names.get("session-a"), Some(&JsValue::String(" Alpha ".into())));
+    assert_eq!(names.get("session-b"), None);
+    assert_eq!(names.get("unrequested"), None);
+    assert!(
+        list_runtime_mailbox_listeners(&control_db_path)
+            .unwrap()
+            .iter()
+            .all(|listener| listener.session_id != route.session_id || listener.agent_id != route.agent_id)
     );
 }
 
@@ -329,6 +514,7 @@ fn local_submit_and_cancellation_match_frozen_storage() {
     assert_eq!(source_request.payload, native_request.payload);
     assert_eq!(source_request.reply_to, native_request.reply_to);
 
+    let local_answers = JsObject::from([("Which runner?".into(), JsValue::String("vitest".into()))]);
     oracle_call(
         &mut source,
         "mail",
@@ -338,7 +524,8 @@ fn local_submit_and_cancellation_match_frozen_storage() {
             source_path,
             js_json::to_value(&supervisor).unwrap(),
             js_json::to_value(&route).unwrap(),
-            "cancelled locally"
+            "cancelled locally",
+            JsValue::Object(local_answers.clone())
         ]),
     );
     cancel_submitted_supervisor_request(
@@ -346,7 +533,7 @@ fn local_submit_and_cancellation_match_frozen_storage() {
         &supervisor,
         &route,
         &"cancelled locally".into(),
-        None,
+        Some(&local_answers),
     )
     .unwrap();
     let source_request = read_supervisor_request(&source_path, 1).unwrap().unwrap();
@@ -433,6 +620,7 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
     assert_eq!(source_read["replyTo"]["host"], json!("asker-host"));
 
     let source_cancel_reason = JsString::from("source canceled the native request");
+    let local_answers = JsObject::from([("Which runner?".into(), JsValue::String("source-answer".into()))]);
     oracle_call(
         &mut source,
         "mail",
@@ -443,7 +631,7 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
             js_json::to_value(&supervisor).unwrap(),
             js_json::to_value(&route).unwrap(),
             source_cancel_reason,
-            {"Which runner?":"source-answer"}
+            JsValue::Object(local_answers.clone())
         ]),
     );
     let source_cancel = supervisor_cancel_message(&source_outbox);

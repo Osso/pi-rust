@@ -101,9 +101,14 @@ fn format_provider_list() -> JsString {
         "\n",
     )
 }
-fn print_login_usage(io: &dyn LoginIo) {
-    io.stderr(&"Usage: pi login <provider> [--browser-cli]\n".into());
-    io.stderr(&js_format!("Available OAuth providers:\n{}\n", format_provider_list()));
+fn print_login_usage(io: &dyn LoginIo, to_stdout: bool) {
+    if to_stdout {
+        io.stdout(&"Usage: pi login <provider> [--browser-cli]\n".into());
+        io.stdout(&js_format!("Available OAuth providers:\n{}\n", format_provider_list()));
+    } else {
+        io.stderr(&"Usage: pi login <provider> [--browser-cli]\n".into());
+        io.stderr(&js_format!("Available OAuth providers:\n{}\n", format_provider_list()));
+    }
 }
 
 struct CliOAuthCallbacks {
@@ -111,6 +116,26 @@ struct CliOAuthCallbacks {
     browser_cli_opener: Option<BrowserCliOpener>,
     browser_cli_open_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
+impl CliOAuthCallbacks {
+    fn open_with_browser_cli(&self, url: JsString) {
+        let Some(opener) = self.browser_cli_opener.as_ref() else {
+            return;
+        };
+        let opener = Arc::clone(opener);
+        let io = Arc::clone(&self.io);
+        let task = tokio::spawn(async move {
+            match opener(url).await {
+                Ok(()) => io.stdout(&"Opened auth URL with browser-cli.\n".into()),
+                Err(error) => io.stdout(&js_format!("browser-cli open failed: {}\n", error)),
+            }
+        });
+        self.browser_cli_open_tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(task);
+    }
+}
+
 impl OAuthLoginCallbacks for CliOAuthCallbacks {
     fn on_auth(&self, info: OAuthAuthInfo) -> Result<(), CallbackError> {
         self.io
@@ -120,20 +145,7 @@ impl OAuthLoginCallbacks for CliOAuthCallbacks {
         {
             self.io.stdout(&js_format!("{}\n", instructions));
         }
-        if let Some(opener) = &self.browser_cli_opener {
-            let opener = Arc::clone(opener);
-            let io = Arc::clone(&self.io);
-            let task = tokio::spawn(async move {
-                match opener(info.url).await {
-                    Ok(()) => io.stdout(&"Opened auth URL with browser-cli.\n".into()),
-                    Err(error) => io.stdout(&js_format!("browser-cli open failed: {}\n", error)),
-                }
-            });
-            self.browser_cli_open_tasks
-                .lock()
-                .expect("browser task lock poisoned")
-                .push(task);
-        }
+        self.open_with_browser_cli(info.url);
         self.io.stdout(&"\n".into());
         Ok(())
     }
@@ -149,6 +161,7 @@ impl OAuthLoginCallbacks for CliOAuthCallbacks {
                 pi_js_compat::number::js_number_to_string(expires)
             ));
         }
+        self.open_with_browser_cli(info.verification_uri);
         self.io.stdout(&"\n".into());
         Ok(())
     }
@@ -228,7 +241,7 @@ async fn run_login_with_prompt(
         &mut *callbacks
             .browser_cli_open_tasks
             .lock()
-            .expect("browser task lock poisoned"),
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
     );
     for task in tasks {
         task.await.map_err(|error| JsString::from(error.to_string()))?;
@@ -320,7 +333,7 @@ pub async fn handle_login_command(
     let parsed = parse_login_arguments(args);
     let io = dependencies.io.unwrap_or_else(|| Arc::new(StdioLoginIo::new()));
     if parsed.provider_id.is_none() || parsed.has_help_flag || parsed.has_unknown_flags {
-        print_login_usage(io.as_ref());
+        print_login_usage(io.as_ref(), parsed.has_help_flag);
         return Ok(LoginCommandOutcome {
             handled: true,
             exit_code: Some(if parsed.has_help_flag { 0 } else { 1 }),

@@ -1977,6 +1977,10 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         return Ok(Some(login.exit_code.unwrap_or(0)));
     }
 
+    if let Some(exit_code) = crate::cli::questions_tui::handle_questions_command(args).await? {
+        return Ok(Some(exit_code));
+    }
+
     let control = handle_control_command(args, &CliControlDependencies)?;
     if control.handled {
         return Ok(Some(control.exit_code.unwrap_or(0)));
@@ -2100,6 +2104,10 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         cwd = resolve_worktree(&worktree.into(), &cwd).map_err(CallbackError::from)?;
     }
 
+    if should_take_over_stdout {
+        take_over_stdout();
+    }
+
     let migrations = run_migrations(&cwd)?;
     time(&"runMigrations".into(), TimingLabel::Main);
 
@@ -2189,12 +2197,11 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
             console_error(Chalk::stderr().red("Error: --name requires a non-empty value"));
             return Ok(Some(1));
         }
-        session_manager
-            .set_session_name(Some(&JsString::from(name)), None)
-            .map_err(CallbackError::from)?;
-    }
-    if should_take_over_stdout {
-        take_over_stdout();
+        if handoff.is_none() {
+            session_manager
+                .set_session_name(Some(&JsString::from(name)), None)
+                .map_err(CallbackError::from)?;
+        }
     }
     time(&"createSessionManager".into(), TimingLabel::Main);
     let control_message = if parsed.no_supervisor != Some(true) && app_mode == AppMode::Interactive {
@@ -2298,6 +2305,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     }
 
     if parsed.list_tools == Some(true) || parsed.list_extensions == Some(true) {
+        write_diagnostics_to_stderr(&take_unreported_diagnostics(&runtime));
         session
             .bind_extensions(ExtensionBindings::default())
             .await

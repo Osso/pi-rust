@@ -209,6 +209,12 @@ async fn browser_open_success_and_failure_do_not_change_login_success() {
                         url: "https://example.invalid/browser-login".into(),
                         instructions: None,
                     })?;
+                    callbacks.on_device_code(OAuthDeviceCodeInfo {
+                        verification_uri: "https://example.invalid/device".into(),
+                        user_code: "ABCD-EFGH".into(),
+                        interval_seconds: None,
+                        expires_in_seconds: None,
+                    })?;
                     Ok(credential("browser-access".into()))
                 })
             }),
@@ -225,7 +231,10 @@ async fn browser_open_success_and_failure_do_not_change_login_success() {
         assert_eq!(run_login_command(options).await, 0);
         assert_eq!(
             *opened.lock().unwrap(),
-            vec![JsString::from("https://example.invalid/browser-login")]
+            vec![
+                JsString::from("https://example.invalid/browser-login"),
+                JsString::from("https://example.invalid/device"),
+            ]
         );
         let expected = if failed {
             "browser-cli open failed: exit code 2"
@@ -292,7 +301,13 @@ async fn prints_usage_for_help_and_unknown_flags() {
             outcome.exit_code,
             Some(if argv.get(1).copied() == Some("--help") { 0 } else { 1 })
         );
-        assert!(io.error().starts_with("Usage: pi login <provider> [--browser-cli]"));
+        if argv.get(1).copied() == Some("--help") {
+            assert!(io.output().starts_with("Usage: pi login <provider> [--browser-cli]"));
+            assert!(io.error().is_empty());
+        } else {
+            assert!(io.output().is_empty());
+            assert!(io.error().starts_with("Usage: pi login <provider> [--browser-cli]"));
+        }
     }
 }
 #[test]

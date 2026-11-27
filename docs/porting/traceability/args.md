@@ -18,7 +18,7 @@ The whole-parser audit at pin `4f9e6f8a4` remains the baseline. This re-pin audi
 | `optionArgs()` returns only arguments before `--`; standalone-worker validation uses it for `--architect` | `option_args` and startup validation | Native helper test and process-level terminator regression |
 | Terminal export values, width validation, allowed fields, and incompatible options | Parser + `collect_terminal_export_diagnostics` | Frozen export matrix; optional `sessionDir`/`offline` behavior remains covered |
 | Approval preset/policy validation, bypass mapping, thinking validation, standalone conflicts | Existing native helpers | Prior whole-parser source cases plus current-pin parser suite |
-| `printHelp`: full text, stdout Chalk, extension rows/default descriptions/UTF-16 padding | `print_help`, `extension_flags_text` | Frozen full-help output with and without extension flags; current provider description included |
+| `printHelp`: full text, stdout Chalk, extension rows/default descriptions/UTF-16 padding, and the `questions`/`control questions` command rows | `print_help`, `extension_flags_text` | Frozen full-help output with and without extension flags; current provider description and questions commands included |
 
 ## Semantics and gaps
 
