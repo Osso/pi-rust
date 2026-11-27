@@ -48,6 +48,13 @@ Frozen :991–1005 publishes a completed all-scope load to `allSessions` before 
 
 No other source discrepancy identified. Human text and callbacks remain JsString; OS paths use the existing shared Node boundaries. Progress is f64. No lossy projection or alternate delete/archive implementation remains in this module.
 
+## Re-pin e731bb033: home-path component boundary
+
+**VERIFIED (source diff `c2ae840a1`):** session-row cwd and path labels now use shared `shortenHomePath`, which abbreviates only the home directory and its descendants. Rust now delegates to `shorten_home_path` instead of replacing any raw home-string prefix.
+
+- **VERIFIED:** the dynamic home-sibling case in `session_rows_tree_aliases_narrow_widths_and_search_match_frozen` showed pre-fix Rust rendering `~-sibling/session.jsonl` while the pinned source kept the full path (`/tmp/pi-rust-repin3/modes/session-selector-red-home-boundary.log`).
+- **VERIFIED:** the current-source `differential_session_selector` target passes 5/5 with this case; one private probe remains ignored (`/tmp/pi-rust-repin3/modes/session-selector-green-home-boundary.log`).
+
 ## Render-boundary homedir characterization
 
 Characterization, no RED by design (main approval 2026-10-23): the old in-chain native panic and the replacement Result-to-Component-boundary failure have identical observable crash behavior. `interactive_crash::uncaught_exception_restores_the_terminal_and_exits_one` loads real JSONL + control metadata, opens `/resume` in a PTY, then enables NSS EIO and toggles path display. It exercises SessionList → TUI render → installed interactive uncaughtCrash handler, asserting exit 1, native SystemError, cursor restoration and terminal restore before the crash banner. The pinned `session-selector.ts:31-34,499-500` calls `os.homedir()` while rendering the displayed path and leaves the NSS error uncaught. Baseline GREEN on production `1fe65e81` plus the characterization test: `/tmp/pi-rust-repin-lossless-interactive/session-selector-home-baseline-green.log`.

@@ -251,6 +251,23 @@ fn session_rows_tree_aliases_narrow_widths_and_search_match_frozen() {
         cases.push(json!({"width":width,"steps":steps}));
     }
     cases.push(json!({"steps":[{"op":"resolve","items":[{"path":"/sessions/one.jsonl","name":"first"},{"path":"/sessions/one.jsonl","name":"last"}]},{"op":"key","data":"\u{13}"},{"op":"key","data":"\u{13}"}]}));
+    let home_directory = pi_js_compat::node_os::homedir()
+        .expect("test home directory")
+        .to_utf8()
+        .expect("test home path is UTF-8");
+    let home_sibling = format!("{home_directory}-sibling");
+    cases.push(json!({
+        "width": 200,
+        "steps": [
+            {"op": "resolve", "items": [{
+                "path": format!("{home_sibling}/session.jsonl"),
+                "cwd": home_sibling.clone(),
+                "name": "path boundary",
+                "count": 2
+            }]},
+            {"op": "key", "data": "\u{10}"}
+        ]
+    }));
     let mut oracle = oracle::TsOracle::spawn("session-selector-oracle.mts", "packages/coding-agent/src");
     let mut failures = Vec::new();
     for (case_index, case) in cases.iter().enumerate() {
