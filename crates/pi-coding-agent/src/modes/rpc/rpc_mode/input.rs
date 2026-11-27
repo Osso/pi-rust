@@ -274,7 +274,8 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
             | "set_follow_up_mode"
             | "set_auto_compaction"
             | "set_auto_retry"
-            | "set_session_name"),
+            | "set_session_name"
+            | "clear_session_name"),
         ) => dispatch_settings(&session, command, tag)?,
         Some(tag @ ("compact" | "bash" | "abort_retry" | "abort_bash" | "export_html")) => {
             dispatch_operation(&session, command, tag).await?
@@ -288,7 +289,7 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
             | "get_last_assistant_text"
             | "get_messages"
             | "get_commands"),
-        ) => dispatch_query(&session, command, tag)?,
+        ) => dispatch_query(state, &session, command, tag)?,
         _ => {
             let error = JsString::from("Unknown command: ") + string_value(raw_type)?;
             return command_response(command, false, Some(("error", JsValue::String(error)))).map(Some);
@@ -457,6 +458,7 @@ fn dispatch_settings(session: &AgentSession, command: &JsValue, tag: &str) -> Re
         "set_auto_retry" => {
             session.set_auto_retry_enabled(core_field(command, "enabled", "set_auto_retry.enabled", "a boolean")?)
         }
+        "clear_session_name" => session.clear_session_name()?,
         "set_session_name" => {
             let Some(JsValue::String(raw_name)) = command.get("name") else {
                 return Err(type_error("name must be a string"));
@@ -559,9 +561,17 @@ async fn dispatch_operation(
     }
 }
 
-fn dispatch_query(session: &AgentSession, command: &JsValue, tag: &str) -> Result<Option<JsValue>, CallbackError> {
+fn dispatch_query(
+    state: &Arc<RpcState>,
+    session: &AgentSession,
+    command: &JsValue,
+    tag: &str,
+) -> Result<Option<JsValue>, CallbackError> {
     let data = match tag {
-        "get_state" => js_json::to_value(&session_state(session)).expect("state must serialize"),
+        "get_state" => {
+            let statuses = lock(&state.extension_statuses).clone();
+            js_json::to_value(&session_state(session, &statuses)).expect("state must serialize")
+        }
         "get_session_stats" => js_json::to_value(&session.get_session_stats()).expect("stats must serialize"),
         "get_fork_messages" => {
             let messages: Vec<_> = session

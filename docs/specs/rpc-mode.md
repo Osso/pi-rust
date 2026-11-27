@@ -11,6 +11,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Echo an unknown string command and its error text without losing raw UTF-16 units.
 - [x] Dispatch external JSON using literal frozen JsValue semantics; preserve raw ids/types and RPC-local strict equality, truthiness and ToString throws. Retain typed native client APIs.
 - [x] Interrupt resubmits queued RPC text and images, including image-only follow-ups, through the session interrupt path.
+- [x] `clear_session_name` clears the display name, and a later `get_state` omits `sessionName`.
 
 ### Lifecycle
 - [x] Take over stdout before extension binding, using the shared output authority.
@@ -24,7 +25,8 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Evaluate callable statuses immediately with no session override; emit an omitted statusText for undefined, and propagate the original throw. See [status contract](extension-status.md).
 - [x] Preserve dialog response/abort/timeout notification order, cancellation precedence and empty-reply defaults; ignore unsupported factories and reject both theme-setter overloads consistently.
 - [x] If stdin is already closed, resolve a new extension UI dialog to its default without emitting a request.
-- [ ] Accept optional shared multi-agent controls and emit `agent_updated` snapshots when the store changes.
+- [ ] Include current extension footer statuses in `get_state`; status changes and clearing still need a focused RPC fixture proof.
+- [x] Accept optional shared multi-agent controls and emit `agent_updated` snapshots when the store changes.
 - [x] Use session-level `waitForIdle` for command contexts, including retry backoff and queued continuation work.
 - [x] Emit exact fire-and-forget UI requests without retaining editor state; check asynchronous shutdown after command/prompt completion or agent settlement, defer while commands are in flight or the session is streaming, and let an active disposal finish on repeated requests.
 
@@ -36,12 +38,13 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: RPC lifecycle, commands, optional multi-agent controls, extension UI and output.
 - `crates/pi-coding-agent/src/modes/rpc/jsonl.rs`: input framing, serialization authority, and startup-input EOF notification.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode/input.rs`: startup input queue/dialog routing, RPC Bash routing, literal command ingress, and approved per-field core boundary checks.
-- `crates/pi-coding-agent/src/modes/rpc/rpc_types.rs`: declared event envelope for multi-agent updates.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_types.rs`: RPC command and event wire records, including UI-question and session-state fields.
 - `crates/pi-coding-agent-base/src/core/output_guard.rs`: shared takeover/output/backpressure authority.
 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes, including `rpc_interrupt_preserves_queued_images_like_frozen`, startup-dialog response/EOF, runtime diagnostics, RPC Bash results/operations/failures, and shared signal handling. Targeted re-pin tests pass: startup reply/EOF 2/2, diagnostics 1/1, Bash 5/5, signals 6/6. The full mode suite and workspace Clippy remain at the integration gate.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: `rpc_agent_controls_accept_server_steering_and_a_shared_store`, `rpc_agent_store_updates_emit_the_current_snapshot`, `dialog_after_stdin_eof_returns_default_without_emitting_request`, and dialog behavior tests.
+- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: `rpc_clear_session_name_matches_frozen_and_clears_the_state` checks the clear response and its effect on `get_state`.
 - `crates/pi-coding-agent/tests/agent_session.rs`: `wait_for_idle_spans_retry_backoff_and_queued_continuation` covers the shared session-level wait used by the RPC command context.
 - `oracle/rpc-mode-fixture.mts`: actual-source extension fixture.
 

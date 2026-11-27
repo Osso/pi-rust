@@ -12,7 +12,7 @@ pub use rpc_client::{
 pub use rpc_mode::{RpcAgentControls, run_rpc_mode};
 pub use rpc_types::{
     ExtensionUiRequestTag, ExtensionUiResponseTag, NotifyType, QueueMode, RpcAgentUpdatedEvent, RpcCommand,
-    RpcCommandBody, RpcExtensionUiRequest, RpcExtensionUiRequestPayload, RpcExtensionUiResponse,
-    RpcExtensionUiResponsePayload, RpcResponse, RpcResponseTag, RpcSessionState, RpcSlashCommand,
-    RpcSlashCommandSource, StreamingBehavior, WidgetPlacement,
+    RpcCommandBody, RpcExtensionUiDismiss, RpcExtensionUiRequest, RpcExtensionUiRequestPayload, RpcExtensionUiResponse,
+    RpcExtensionUiResponsePayload, RpcResponse, RpcResponseTag, RpcSessionScope, RpcSessionState, RpcSessionSummary,
+    RpcSlashCommand, RpcSlashCommandSource, RpcWorkingStatusEvent, StreamingBehavior, WidgetPlacement,
 };

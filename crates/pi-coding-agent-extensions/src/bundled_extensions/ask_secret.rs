@@ -196,6 +196,7 @@ async fn execute_browser_request(
                     signal: signal.clone(),
                     timeout: None,
                     secret: (field.field_type == "password").then_some(true),
+                    ..Default::default()
                 }),
             )
             .await
@@ -236,6 +237,7 @@ async fn execute_file_request(
                 signal: signal.clone(),
                 timeout: None,
                 secret: Some(true),
+                ..Default::default()
             }),
         )
         .await
