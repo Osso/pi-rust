@@ -1,6 +1,6 @@
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
@@ -36,6 +36,9 @@ const { readClipboardImage } = await import(
 const { shareSessionAsGist } = await import(
 	pathToFileURL(`${root}/modes/interactive/share-gist.ts`).href
 );
+const { initTheme, loadThemeFromPath, setRegisteredThemes } = await import(
+	pathToFileURL(`${root}/modes/interactive/theme/theme.ts`).href
+);
 const fs = await import("node:fs");
 for await (const line of createInterface({ input: process.stdin })) {
 	try {
@@ -65,6 +68,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 			});
 			await InteractiveMode.prototype.handleClipboardImagePaste.call(receiver);
 		} else {
+			setRegisteredThemes([
+				loadThemeFromPath(join(root, "theme/dark.json"), "256color"),
+			]);
+			initTheme("dark", false);
 			const session = {
 				exportToHtml: async (path: string) => {
 					observed = path;
