@@ -125,8 +125,12 @@ impl ExtensionUiContext for RpcQuestionUi {
                 return response.await;
             };
             let (abort_sender, abort_receiver) = oneshot::channel();
+            let abort_sender = Arc::new(Mutex::new(Some(abort_sender)));
+            let callback_sender = Arc::clone(&abort_sender);
             let subscription = signal.subscribe(move |_| {
-                let _ = abort_sender.send(());
+                if let Some(sender) = callback_sender.lock().unwrap().take() {
+                    let _ = sender.send(());
+                }
             });
             let Ok(_subscription) = subscription else {
                 return Ok(ExtensionUiQuestionsResult {
