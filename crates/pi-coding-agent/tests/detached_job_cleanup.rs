@@ -77,6 +77,14 @@ fn create_foreground_artifact(
     directory
 }
 
+struct ArtifactDetails<'a> {
+    session_name: &'a str,
+    job_id: &'a str,
+    lifecycle: &'a str,
+    updated_at: &'a str,
+    size: Option<u64>,
+}
+
 fn persist_artifact(
     fixture: &Fixture,
     session_name: &str,
@@ -93,10 +101,13 @@ fn persist_artifact(
         fixture,
         &session_path,
         std::path::Path::new(&fixture.root),
-        job_id,
-        lifecycle,
-        updated_at,
-        size,
+        ArtifactDetails {
+            session_name,
+            job_id,
+            lifecycle,
+            updated_at,
+            size,
+        },
     )
 }
 
@@ -104,37 +115,36 @@ fn persist_artifact_in_root(
     fixture: &Fixture,
     session_path: &std::path::Path,
     artifact_root: &std::path::Path,
-    job_id: &str,
-    lifecycle: &str,
-    updated_at: &str,
-    size: Option<u64>,
+    details: ArtifactDetails<'_>,
 ) -> String {
-    let session_name = session_path.file_stem().unwrap().to_str().expect("utf-8 test path");
-    let artifact_directory = artifact_root.join("detached-jobs").join(session_name).join(job_id);
+    let artifact_directory = artifact_root
+        .join("detached-jobs")
+        .join(details.session_name)
+        .join(details.job_id);
     fs::create_dir_all(&artifact_directory).expect("artifact directory");
     let output_path = artifact_directory.join("output.log");
     let file = fs::File::create(&output_path).expect("output");
-    if let Some(size) = size {
+    if let Some(size) = details.size {
         file.set_len(size).expect("sparse size");
     }
     let agent: Value = json!({
         "agentType": "background",
-        "createdAt": updated_at,
+        "createdAt": details.updated_at,
         "cwd": fixture.root,
         "detached": true,
         "displayName": "Detached job",
-        "id": job_id,
-        "lifecycle": lifecycle,
+        "id": details.job_id,
+        "lifecycle": details.lifecycle,
         "parentId": "main",
         "permission": {"narrowed": true, "policy": "on-request"},
         "result": {"fileRefs": [{"label": "Pyrun output", "path": output_path}]},
-        "revision": if lifecycle == "running" { 1 } else { 2 },
-        "updatedAt": updated_at,
+        "revision": if details.lifecycle == "running" { 1 } else { 2 },
+        "updatedAt": details.updated_at,
     });
     bootstrap_multi_agent_agent(
         &fixture.control_db_path,
         session_path.to_str().expect("utf-8 test path"),
-        &job_id.into(),
+        &details.job_id.into(),
         &agent,
     )
     .expect("bootstrap agent");
@@ -188,10 +198,13 @@ fn cleanup_accepts_both_agent_and_session_artifact_roots_like_frozen_source() {
         &fixture,
         &session_path,
         session_root,
-        "pyrun",
-        "completed",
-        EXPIRED_AT,
-        Some(8),
+        ArtifactDetails {
+            session_name: "beside",
+            job_id: "pyrun",
+            lifecycle: "completed",
+            updated_at: EXPIRED_AT,
+            size: Some(8),
+        },
     );
     let mut source = oracle::TsOracle::spawn(
         "detached-job-cleanup-oracle.ts",
@@ -210,10 +223,13 @@ fn cleanup_accepts_both_agent_and_session_artifact_roots_like_frozen_source() {
         &fixture,
         &session_path,
         session_root,
-        "pyrun",
-        "completed",
-        EXPIRED_AT,
-        Some(8),
+        ArtifactDetails {
+            session_name: "beside",
+            job_id: "pyrun",
+            lifecycle: "completed",
+            updated_at: EXPIRED_AT,
+            size: Some(8),
+        },
     );
     let actual = cleanup(&fixture);
     assert!(actual.skipped_reason.is_none());
@@ -239,10 +255,13 @@ fn wrapper_selects_recent_session_root_artifacts_over_the_cap_like_frozen_source
         &fixture,
         &session_path,
         session_root,
-        "pyrun",
-        "completed",
-        RECENT_AT,
-        Some(over_cap_bytes),
+        ArtifactDetails {
+            session_name: "recent",
+            job_id: "pyrun",
+            lifecycle: "completed",
+            updated_at: RECENT_AT,
+            size: Some(over_cap_bytes),
+        },
     );
     let mut source = oracle::TsOracle::spawn(
         "detached-job-cleanup-oracle.ts",
@@ -258,10 +277,13 @@ fn wrapper_selects_recent_session_root_artifacts_over_the_cap_like_frozen_source
         &fixture,
         &session_path,
         session_root,
-        "pyrun",
-        "completed",
-        RECENT_AT,
-        Some(over_cap_bytes),
+        ArtifactDetails {
+            session_name: "recent",
+            job_id: "pyrun",
+            lifecycle: "completed",
+            updated_at: RECENT_AT,
+            size: Some(over_cap_bytes),
+        },
     );
     run_detached_job_artifact_cleanup(
         &JsString::from(&fixture.control_db_path),
@@ -400,6 +422,75 @@ fn deletes_oldest_recent_terminal_directories_until_retained_bytes_fit_the_two_g
     assert!(!std::path::Path::new(&oldest).exists());
     assert!(std::path::Path::new(&newest).exists());
     assert!(result.retained_bytes >= 0);
+}
+
+#[test]
+fn terminal_and_foreground_entries_count_one_directory_once_toward_the_byte_cap() {
+    let fixture = fixture();
+    let one_point_one_gib = 1_181_116_007_u64;
+    let directory = persist_artifact(
+        &fixture,
+        "both",
+        "bash_both",
+        "completed",
+        TERMINAL_2_HOURS_AGO,
+        Some(one_point_one_gib),
+    );
+    let marker = std::path::Path::new(&directory).join("foreground-completed");
+    fs::write(&marker, "completed\n").expect("foreground completion marker");
+    fs::File::open(marker)
+        .expect("foreground marker file")
+        .set_times(fs::FileTimes::new().set_modified(fixture_system_now() - Duration::from_secs(60 * 60)))
+        .expect("foreground marker timestamp");
+
+    let result = cleanup(&fixture);
+
+    assert!(result.errors.is_empty(), "{result:?}");
+    assert!(result.deleted_directories.is_empty(), "{result:?}");
+    assert!(std::path::Path::new(&directory).join("output.log").exists());
+}
+
+#[test]
+fn archived_session_jobs_are_pruned_under_agent_and_session_roots() {
+    for beside_session in [false, true] {
+        let fixture = fixture();
+        let session_directory = std::path::Path::new(&fixture.root).join("sessions/project");
+        fs::create_dir_all(&session_directory).expect("session directory");
+        let session_path = session_directory.join("archived.jsonl.zst");
+        let artifact_root = if beside_session {
+            session_directory.as_path()
+        } else {
+            std::path::Path::new(&fixture.root)
+        };
+        let directory = persist_artifact_in_root(
+            &fixture,
+            &session_path,
+            artifact_root,
+            ArtifactDetails {
+                session_name: "archived",
+                job_id: "pyrun_archived",
+                lifecycle: "completed",
+                updated_at: EXPIRED_AT,
+                size: None,
+            },
+        );
+
+        let result = cleanup(&fixture);
+
+        assert!(result.errors.is_empty(), "beside_session={beside_session}: {result:?}");
+        assert_eq!(result.deleted_agent_rows, 1);
+        assert_eq!(result.deleted_directories, vec![JsString::from(directory.clone())]);
+        assert!(!std::path::Path::new(&directory).exists());
+        assert!(
+            pi_coding_agent::core::session_control_db::read_multi_agent_agent(
+                &fixture.control_db_path,
+                session_path.to_str().expect("UTF-8 archived session path"),
+                "pyrun_archived",
+            )
+            .expect("read deleted archived agent")
+            .is_none()
+        );
+    }
 }
 
 #[test]

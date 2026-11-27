@@ -45,7 +45,7 @@ The changed module tests all pass. The 16-test core-leaf batch also exposed an u
 
 ## Re-pin e731bb033
 
-VERIFIED (2026-11-26): the source test `runtime-process-rpc-title.test.ts` sets a live Node process title to `pi-rpc` and expects `isVerifiedPiRuntimeProcess` to accept its PID. Rust adds the same executable-name case. The matching real-Node process test passes 1/1 through `suite_core_4`; log: `/tmp/pi-rust-repin3/core-b/runtime-pi-rpc-test.log`. The re-pin delta is closed.
+VERIFIED (2026-11-26): the source test `runtime-process-rpc-title.test.ts` sets a live Node process title to `pi-rpc` and expects `isVerifiedPiRuntimeProcess` to accept its PID. Rust adds the same executable-name case. The real-Node process test passes 1/1 through `suite_core_4` before and after the merge; logs: `/tmp/pi-rust-repin3/core-b/runtime-pi-rpc-test.log` and `/tmp/pi-rust-repin3/core-modes/merge-runtime-process.log`. The re-pin delta is closed.
 
 ## Retained UTF-8 boundary (2026-10-26)
 

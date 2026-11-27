@@ -47,7 +47,7 @@ fn resolves_prompt_input_files_and_literals() {
     assert_eq!(resolve_prompt_input(None, "system prompt"), None);
 }
 
-use pi_coding_agent::core::event_bus::create_event_bus;
+use pi_coding_agent::core::event_bus::{EventBus, create_event_bus};
 use pi_coding_agent::core::extensions::loader::{ExtensionFactory, ExtensionRegistry};
 use pi_coding_agent::core::extensions::types::{ExtensionApi, FlagType, FlagValue, ToolDefinition};
 use pi_coding_agent::core::resource_loader::{
@@ -542,6 +542,8 @@ fn rule_files_use_code_unit_order_and_skip_non_files() {
     std::fs::write(&target, "linked rule.").unwrap();
     symlink(&target, rules_dir.join("10-c.md")).unwrap();
     symlink(rules_dir.join("missing-target.md"), rules_dir.join("broken.md")).unwrap();
+    let loop_path = rules_dir.join("loop.md");
+    symlink(&loop_path, &loop_path).unwrap();
 
     assert_eq!(
         load_rules_from_dir(&JsString::from(rules_dir.to_str().unwrap())).unwrap(),
@@ -1084,6 +1086,72 @@ async fn extension_conflicts_report_tools_and_flags() {
     assert_eq!(
         result.extensions[1].read().tools["duplicate-tool"].source_info.source,
         "inline"
+    );
+}
+
+#[tokio::test]
+async fn reload_replaces_extension_event_listeners_and_preserves_host_listeners() {
+    let temp = TempDir::new().unwrap();
+    let agent_dir = temp.path().join("agent");
+    let cwd = temp.path().join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    let channel = JsString::from("reload:ping");
+    let received: Arc<Mutex<Vec<(&'static str, JsValue)>>> = Arc::new(Mutex::new(Vec::new()));
+    let event_bus = Arc::new(create_event_bus());
+    let host_received = Arc::clone(&received);
+    event_bus.on_handler(&channel, move |data| {
+        host_received.lock().unwrap().push(("host", data.clone()));
+        Ok(())
+    });
+
+    let extension_received = Arc::clone(&received);
+    let extension_channel = channel.clone();
+    let listener = factory(move |api| {
+        let received = Arc::clone(&extension_received);
+        api.events
+            .on(
+                &extension_channel,
+                Arc::new(move |data| {
+                    received.lock().unwrap().push(("extension", data.clone()));
+                    Ok(())
+                }),
+            )
+            .expect("register extension listener");
+    });
+    let resource_loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+        cwd: cwd.to_string_lossy().into_owned().into(),
+        agent_dir: agent_dir.to_string_lossy().into_owned().into(),
+        settings_manager: Some(settings(&cwd, &agent_dir, true)),
+        event_bus: Some(event_bus.clone()),
+        extension_factories: vec![InlineExtension::Factory {
+            extension_path: Some("<inline:events>".into()),
+            factory: listener,
+        }],
+        no_skills: true,
+        no_prompt_templates: true,
+        no_themes: true,
+        no_context_files: true,
+        ..Default::default()
+    })
+    .unwrap();
+
+    resource_loader.reload().await.unwrap();
+    let before = JsValue::String("before".into());
+    event_bus.emit(&channel, before.clone());
+    resource_loader.reload().await.unwrap();
+    resource_loader.reload().await.unwrap();
+    let after = JsValue::String("after".into());
+    event_bus.emit(&channel, after.clone());
+
+    assert_eq!(
+        *received.lock().unwrap(),
+        vec![
+            ("host", before.clone()),
+            ("extension", before),
+            ("host", after.clone()),
+            ("extension", after),
+        ]
     );
 }
 

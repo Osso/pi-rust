@@ -1,6 +1,6 @@
 //! Registry-owned model pools and pre-output provider failover.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
@@ -213,8 +213,16 @@ impl ModelPools {
             .unwrap_or(DEFAULT_MAX_RETRY_DELAY_MS);
         let mut last_error = None;
         let mut last_rate_limit_error = None;
+        let mut rate_limited_now = HashSet::new();
 
         for member in self.get_members(&request.model) {
+            let key = member_key(&member);
+            let earlier_cooldown = lock(&self.owner.cooldowns).get(&key).copied();
+            if earlier_cooldown
+                .is_some_and(|cooldown| cooldown.rate_limited && is_cooling_down(cooldown, Instant::now()))
+            {
+                rate_limited_now.insert(key.clone());
+            }
             let auth = self.resolve_available_member(&member).await?;
             if is_aborted(request.options.as_ref()) {
                 return Ok(());
@@ -247,12 +255,13 @@ impl ModelPools {
             last_error = Some(rotation_error.clone());
             if cooldown.rate_limited {
                 last_rate_limit_error = last_error.clone();
+                rate_limited_now.insert(key.clone());
             }
-            lock(&self.owner.cooldowns).insert(member_key(&member), cooldown);
+            lock(&self.owner.cooldowns).insert(key, cooldown);
         }
 
         let event = self
-            .rate_limited_pool_error(&request.model, last_rate_limit_error.as_ref())
+            .rate_limited_pool_error(&request.model, last_rate_limit_error.as_ref(), &rate_limited_now)
             .or(last_error)
             .unwrap_or_else(|| {
                 create_error_event(
@@ -293,21 +302,21 @@ impl ModelPools {
         &self,
         model: &Model,
         last_rate_limit_error: Option<&AssistantMessageEvent>,
+        rate_limited_now: &HashSet<String>,
     ) -> Option<AssistantMessageEvent> {
         let now = Instant::now();
-        let mut earliest_wait = None;
-        for member in self.get_members(model) {
-            let cooldown = lock(&self.owner.cooldowns).get(&member_key(&member)).copied();
-            let Some(cooldown) = cooldown.filter(|cooldown| cooldown.rate_limited) else {
-                continue;
-            };
-            let wait = remaining_cooldown(cooldown, now)?;
-            if wait.is_zero() {
-                continue;
-            }
-            earliest_wait = Some(earliest_wait.map_or(wait, |earliest: Duration| earliest.min(wait)));
-        }
-        let retry_after = earliest_wait?;
+        let retry_after = self
+            .get_members(model)
+            .into_iter()
+            .filter_map(|member| {
+                let key = member_key(&member);
+                let cooldown = lock(&self.owner.cooldowns).get(&key).copied()?;
+                if !cooldown.rate_limited {
+                    return None;
+                }
+                remaining_cooldown(cooldown, now).or_else(|| rate_limited_now.contains(&key).then_some(Duration::ZERO))
+            })
+            .min()?;
         let retry_after_ms = retry_after.as_secs_f64() * 1000.0;
         let last_message = last_rate_limit_error.and_then(error_message_from_event);
         let suffix = last_message

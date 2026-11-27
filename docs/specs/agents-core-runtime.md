@@ -48,6 +48,7 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - [x] Coordination wakes preserve their prompt. Wait tools return claimed mailbox references for durable session acceptance; they do not mark content delivered first. Bridge waits leave coordination wakes unconsumed for session delivery and consume other notification wakes.
 - [x] Preserve a waiting-for-input notice's optional thread ID so the coordination filter leaves it pending for the lifecycle path.
 - [x] Parent routing uses runtime parent identity, not a legacy transcript-header lookup. An attached agent with no `parentId` contacts `main`; an empty parent ID remains empty. Mailbox result text preserves the target and exact frozen failure messages. Bridge messages.send does not run the tool-only session callback.
+- [x] List an attached agent with no stored `parentId` as a descendant of `main` without adding a parent to its stored snapshot.
 - [x] A session with child-agent listeners but no main listener rejects `main`/`supervisor` sends; offline main-session mail stays queued, and child-ID routing still reaches the child.
 - [x] Historical traces exclude child `end_turn` entries before `max(session header timestamp, agent.createdAt)`; malformed persisted process-identity JSON renders as unbound ownership.
 - [x] Messages to a completed direct child return the closed-agent error for direct and session-addressed sends, without adding a store or runtime mailbox message.
@@ -57,6 +58,8 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - [x] A child `end_turn` requires a current-task public narration or successful parent delivery. It does not accept inherited or earlier-task reports; terminal summary extraction preserves the earlier report across a tool-free continuation.
 - [x] Each store uses its factory agentDir for terminal artifact delivery and dead-detached reconciliation. Descendant settlement and detached cleanup remain ordered before terminalization.
 - [x] Lifecycle mirror observer errors use the store's frozen diagnostic boundary. Background construction-failure notifications preserve exact UTF-16; terminal notification UI is resolved at completion and rejects through the existing uncaught boundary when stale.
+- [x] Deliver fresh shared-channel posts before advancing past a newer relay tail that expires before drain; advance the recipient cursor through that captured tail.
+- [x] Deliver `after_tool_result` steering from the idle drain when the turn ends without a tool result; `idle_drain_delivers_after_tool_result_steer_when_turn_ended_without_tool_result` passes 1/1.
 
 ## How it works
 
@@ -76,9 +79,12 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent/tests/multi_agent_store.rs`: descendant order and parentless attached-agent traversal.
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — production factory options, archive/metadata, profile/model and browser-read boundaries, spawned/attached parent-history registration, conditional `end_design` registration, next-request model/effort switch, repeat rejection, exact profile/model/API-key errors, and consultation tool/prompt restrictions.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — indexed-transcript filtering and current-cwd selection for path and ID attachment.
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs` — persistent dispatch/recovery, coordination receipts, callback scope, mailbox messages, shutdown, missing-transcript rejection, default-tree ID lookup, saved model/thinking restoration, consultation admission, result drain, wait isolation, and frozen marker cross-reads.
+- `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_delivery.rs` — fresh shared-channel delivery and cursor advancement past a newer expired relay tail.
+- `crates/pi-coding-agent/tests/agent_session_runtime_mailbox.rs` — idle delivery of after-tool-result steering when the turn ended without a tool result.
 - `crates/pi-coding-agent/tests/agents_core_drift.rs`, `agents_core_end_to_end.rs` — accessed-field errors, real frozen runner lifetime, real child provider/session and no parent journal.
 - `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs`, `terminal_outbox_delivery.rs` — exact output/metadata, empty filters and artifact-root cleanup.
 - `wait_runtime.rs::tracked_read_failure_tests` — persisted error wakes and ordered terminal selection.

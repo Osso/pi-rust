@@ -6,7 +6,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const DEFAULT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS: i64 = -1;
 pub const NEVER_EXPIRE_DESKTOP_NOTIFICATION_MS: i64 = 0;
@@ -43,6 +43,8 @@ pub struct DesktopNotificationSession {
     pub cwd: JsString,
     pub session_id: JsString,
 }
+
+pub type DesktopNotificationSessionProvider = Arc<dyn Fn() -> Option<DesktopNotificationSession> + Send + Sync>;
 
 /// Add the frozen session label used by `sendDesktopNotification`.
 pub fn format_desktop_notification_title(title: &JsString, session: &DesktopNotificationSession) -> JsString {
@@ -102,11 +104,37 @@ pub fn report_callback_error(prefix: impl Into<JsString>, error: &CallbackError)
     eprintln!("{} {}", encode_node_utf8(&prefix.into()), encode_node_utf8(&value));
 }
 
+fn session_provider_slot() -> &'static Mutex<Option<DesktopNotificationSessionProvider>> {
+    static PROVIDER: OnceLock<Mutex<Option<DesktopNotificationSessionProvider>>> = OnceLock::new();
+    PROVIDER.get_or_init(|| Mutex::new(None))
+}
+
+/// Set the live session used when a notification has no explicit session.
+pub fn set_desktop_notification_session_provider(provider: Option<DesktopNotificationSessionProvider>) {
+    *session_provider_slot()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = provider;
+}
+
 /// Send a notification through `notify-send`; `None` outside Linux.
-pub fn send_desktop_notification(notification: &DesktopNotification) -> Option<Box<dyn DesktopNotificationHandle>> {
+pub fn send_desktop_notification(
+    notification: &DesktopNotification,
+    session: Option<&DesktopNotificationSession>,
+) -> Option<Box<dyn DesktopNotificationHandle>> {
     if !cfg!(target_os = "linux") {
         return None;
     }
+    let session = session.cloned().or_else(|| {
+        let provider = session_provider_slot()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        provider.and_then(|provider| provider())
+    });
+    let title = session.as_ref().map_or_else(
+        || notification.title.clone(),
+        |session| format_desktop_notification_title(&notification.title, session),
+    );
     let pending = PendingNotification::new();
     let expire_time_ms = notification
         .expire_time_ms
@@ -117,7 +145,7 @@ pub fn send_desktop_notification(notification: &DesktopNotification) -> Option<B
         .arg("--app-name=Pi")
         .arg(format!("--expire-time={expire_time_ms}"))
         .arg(format!("--urgency={}", urgency.as_str()))
-        .arg(encode_node_utf8(&notification.title))
+        .arg(encode_node_utf8(&title))
         .arg(encode_node_utf8(&notification.body))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

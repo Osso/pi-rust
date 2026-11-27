@@ -8,6 +8,7 @@ AgentSession ports the frozen `core/agent-session.ts` thinking watchdog and per-
 - [x] Permit one zero-delay recovery per prompt/continuation, remove the trailing interrupted assistant, and preserve original user input without duplication.
 - [x] Keep the public dispatch pending through recovery; reject the second timeout and leave subsequent responses for a new explicit prompt.
 - [x] Reset the recovery allowance for each explicit prompt or continuation.
+- [x] Restart the thinking deadline at every model-request start, including an `end_turn` continuation.
 - [x] Manual abort prevents recovery; abortRetry cancels an active recovery, reporting `Retry cancelled` through auto_retry_end.
 - [x] Match frozen RPC events/messages under approved immutable push snapshots and RPC semantic JSON; this async-factory case asserts equal input+cacheRead totals while all other usage fields remain exact (approved2026-10-23).
 - [x] Share the allowance with post-run compaction and queued agent_end corrections, including cancellation while waiting for the turn-start lock.
@@ -24,7 +25,7 @@ AgentSession ports the frozen `core/agent-session.ts` thinking watchdog and per-
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/agent_session.rs`: thinking timeout lifecycle, tool suspension, observer exemption, main/child subject, reset and cancellation.
+- `crates/pi-coding-agent/tests/agent_session.rs`: thinking timeout lifecycle, tool suspension, observer exemption, main/child subject, per-request deadline reset, and cancellation.
 - `crates/pi-coding-agent/tests/differential_rpc_mode.rs::thinking_timeout_recovery_matches_frozen_rpc`: actual source process, full event/message equality; currently RED on faux cache ordering.
 
 ## Known gaps (current cycle)

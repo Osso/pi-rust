@@ -18,6 +18,5 @@
 
 ## Remaining assigned behavior
 
-- `tools/ask-questions*.ts` adds escalated question, local answer, and queued-panel behavior; the Rust request state machine and UI proof are pending.
 - CLI question consumers are owned by the `cli-ext` lane and use this store API.
 - The reload caller remains owned by the `core-modes` lane.

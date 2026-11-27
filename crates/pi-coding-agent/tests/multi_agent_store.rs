@@ -419,6 +419,19 @@ fn descendants_do_not_leak_sibling_branches() {
 }
 
 #[test]
+fn parentless_attached_agents_are_descendants_of_main() {
+    let store = new_store();
+    let attached = spawn_agent(&store, None);
+
+    let descendants: Vec<JsString> = store
+        .list_descendants(&"main".into())
+        .into_iter()
+        .map(|agent| agent.id)
+        .collect();
+    assert_eq!(descendants, vec![attached.id]);
+}
+
+#[test]
 fn contact_parent_defaults_missing_parent_to_main_and_keeps_direct_parent() {
     let store = new_store();
     let root = spawn_agent(&store, Some(&JsString::from("root")));

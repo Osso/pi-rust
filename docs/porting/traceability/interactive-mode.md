@@ -743,6 +743,12 @@ Frozen handleResumeSession :6683–6689 dispatches on the caught MissingSessionC
 
 `resume_missing_cwd_uses_caught_issue_after_session_file_changes_like_frozen` runs a real runtime switch, rewrites the selected JSONL after error generation but before UI delivery, then cancels the confirmation. The actual frozen methods retain original-missing; native formerly reread changed-missing (RED). Confirmation title/message and actual rendered cancellation status match after the fix (GREEN); the outgoing session remains unchanged. Oracle: `interactive-resume-cwd-error-oracle.mts`. Logs: `resume-cwd-original-error-{red,green}.log`. This does not close archived resume/trust propagation or whole-mode audit gaps.
 
+## Re-pin live-session resume conflict (e731bb033)
+
+VERIFIED (pinned source): `handleResumeSession` rethrows `SessionOpenElsewhereError` before the missing-CWD prompt and fatal-error handling. The resume-tree caller displays the returned message. VERIFIED (native code path; not a rendered-frame test): Rust checks `ControlDbErrorKind::SessionOpenElsewhere`, returns the preserved `CallbackError` before teardown, routes it to `show_error` in the selector, and sends it to the runtime-switch caller.
+
+VERIFIED (2026-11-26): `resume_open_elsewhere_error_is_returned_before_current_session_teardown` passes 1/1. It registers a distinct live process identity for a persisted target and confirms that the typed `SessionOpenElsewhere` error returns before current-session teardown. The focused `resume_` tests pass 4/4, and `repin_storage_control_eligibility` passes 4/4. Logs: `/tmp/pi-rust-repin3/core-modes/resume-ui-ab9231997.log` and `/tmp/pi-rust-repin3/core-modes/storage-control-eligibility-ab9231997.log`.
+
 ## /model main-session host
 
 Frozen `handleModelCommand` :5929–5951 uses `findExactModelReferenceMatch` via candidate refresh/catch :5954–5971; non-exact or absent queries use the actual `showModelSelector` :6121–6152. Native old substring auto-selection and generic ExtensionSelector host are deleted. The actual ModelSelectorComponent mounts/focuses in the editor region, retains the initial search, and restores the editor on selection/cancel; post-selection status/warning/easter behavior is shared by exact-reference and widget paths. Footer provider count uses the same candidate authority rather than another refresh/catch policy.
@@ -814,3 +820,13 @@ Final at `e84b50c5a`: `transfer-final-ui.log` passes three parents/eleven actual
 | Common-pin source | Contract | Proof |
 |---|---|---|
 | `interactive-mode.ts:3504`, `readAgentLogPreviewUnchecked` | Small agent logs use `readFileSync(logPath, "utf8")` replacement decoding, like the existing tail path | `ui_tests::agent_log_preview_replaces_invalid_utf8`; RED `/tmp/utf8-preview-red.log`, GREEN `/tmp/utf8-preview-green.log` |
+
+## e731bb033 goal continuation preview (2026-11-26)
+
+VERIFIED (source diff): `interactive-mode.ts` imports `GENERIC_GOAL_CONTINUATION` and labels a follow-up as `goal` only when the trimmed message equals that constant. The previous short literal now yields `unknown`.
+
+VERIFIED (pinned constant): `supervisor/goal-continuation.ts` defines the value as `Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text.` VERIFIED (preview behavior): the source keeps the first 50 UTF-16 units of the body and adds an ellipsis; the exact Rust preview is `Follow-up from goal: Continue working toward the active goal. Ask quest…`.
+
+VERIFIED (native test): `follow_up_preview_matches_source` passes 1/1 and asserts the exact preview plus the legacy-short-string result. VERIFIED (frozen-source differential): `lossless_preview_tests::followup_slices_raw_units_before_display_encoding` passes 1/1. The oracle extracts the imported constant from `supervisor/goal-continuation.ts`, so the test exercises the pinned value. Logs: `/tmp/pi-rust-repin3/core-modes/goal-follow-up-preview-unit-540353dd0.log` and `/tmp/pi-rust-repin3/core-modes/goal-follow-up-preview-source-differential-a5f791509.log`.
+
+VERIFIED (cross-lane instruction): Rust uses a local `GENERIC_GOAL_CONTINUATION` constant until the goal-extension shared constant merges. VERIFIED (manual readability audit): no changed-line readability issues or warning suppressions. VERIFIED (tooling): `rust-code-analysis-cli` is unavailable; Biome processed 0 files because its config excludes the repository-root `oracle/` path, while the focused differential executes that TypeScript oracle with `tsx`. VERIFIED (source inventory 2026-11-26): 866 rows / 205,667 lines pass with zero mismatches; log `/tmp/pi-rust-repin3/core-modes/source-inventory-goal-preview.log`. Rerun after the remaining coverage changes. UNVERIFIED: the broader interactive-mode row, current Clippy, and parent integration gate remain open.

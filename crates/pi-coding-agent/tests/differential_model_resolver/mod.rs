@@ -278,6 +278,7 @@ fn compare_cli(oracle: &mut oracle::TsOracle, models: &[Model], cases: Vec<CliCa
                 cli_provider: cli_provider.map(str::to_owned),
                 cli_model: Some(cli_model.to_owned().into()),
                 cli_thinking: thinking_level,
+                inline_api_key: false,
             },
             &runtime,
         )
@@ -290,6 +291,41 @@ fn compare_cli(oracle: &mut oracle::TsOracle, models: &[Model], cases: Vec<CliCa
         });
         assert_eq!(actual, expected["output"], "cli {cli_model}");
     }
+}
+
+fn compare_cli_inline_api_key(oracle: &mut oracle::TsOracle, models: &[Model]) {
+    let authenticated = vec!["openai-codex"];
+    let request = json!({
+        "id": 0,
+        "operation": "cli",
+        "models": models_json(models),
+        "authenticated": authenticated,
+        "cliModel": "gpt-5.6-sol",
+        "inlineApiKey": true,
+    });
+    let expected = oracle.request(&request);
+    assert!(expected["ok"].as_bool().unwrap(), "{expected}");
+    let runtime = StubRuntime {
+        models: models.to_vec(),
+        available: models.to_vec(),
+        authenticated: authenticated.iter().map(|provider| (*provider).to_owned()).collect(),
+    };
+    let result = resolve_cli_model(
+        &ResolveCliModelOptions {
+            cli_model: Some("gpt-5.6-sol".into()),
+            inline_api_key: true,
+            ..Default::default()
+        },
+        &runtime,
+    )
+    .unwrap();
+    let actual = json!({
+        "model": normalize_model(result.model.as_ref()),
+        "thinkingLevel": thinking(result.thinking_level),
+        "warning": result.warning,
+        "error": result.error,
+    });
+    assert_eq!(actual, expected["output"], "CLI inline API key");
 }
 
 fn compare_defaults(oracle: &mut oracle::TsOracle) {
@@ -476,6 +512,7 @@ pub(crate) fn run(operation: &str) {
         "parse" => compare_parse(&mut oracle, &models),
         "scope" => compare_scope(&mut oracle, &models),
         "cli" => compare_cli(&mut oracle, &models, cli_cases()),
+        "cli_inline_key" => compare_cli_inline_api_key(&mut oracle, &models),
         "cli_empty_model" => compare_cli(&mut oracle, &models, vec![("", None, None, vec![])]),
         "cli_blank_model" => compare_cli(&mut oracle, &models, vec![(" ", None, None, vec![])]),
         "cli_empty_provider" => compare_cli(&mut oracle, &models, vec![("gpt-4o", Some(""), None, vec![])]),

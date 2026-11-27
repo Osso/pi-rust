@@ -3,8 +3,7 @@
 use super::result::{error_text_result, text_result};
 use crate::core::desktop_notification::{
     DesktopNotification, DesktopNotificationHandle, DesktopNotificationSession, DesktopNotificationUrgency,
-    DesktopNotifier, PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS, format_desktop_notification_title,
-    send_desktop_notification,
+    DesktopNotifier, PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS, send_desktop_notification,
 };
 use crate::core::extensions::types::ContextTool;
 use crate::core::extensions::types::{
@@ -367,7 +366,10 @@ fn queue_questions(
                     let notification = match &job.notification_session_manager {
                         Ok(session_manager) => {
                             let session = desktop_notification_session_from_manager(session_manager);
-                            notify_ask_questions_waiting(&SystemDesktopNotifier, job.questions.len(), &session)
+                            let notifier = SystemDesktopNotifier {
+                                session: session.clone(),
+                            };
+                            notify_ask_questions_waiting(&notifier, job.questions.len())
                         }
                         Err(error) => {
                             crate::core::desktop_notification::report_callback_error(
@@ -815,21 +817,23 @@ fn execute_questions(
     })
 }
 
-struct SystemDesktopNotifier;
+struct SystemDesktopNotifier {
+    session: DesktopNotificationSession,
+}
+
 impl DesktopNotifier for SystemDesktopNotifier {
     fn notify(
         &self,
         notification: &DesktopNotification,
-    ) -> Result<Option<Box<dyn DesktopNotificationHandle>>, pi_js_compat::callback_error::CallbackError> {
-        Ok(send_desktop_notification(notification))
+    ) -> Result<Option<Box<dyn DesktopNotificationHandle>>, CallbackError> {
+        Ok(send_desktop_notification(notification, Some(&self.session)))
     }
 }
 pub fn notify_ask_questions_waiting(
     notifier: &dyn DesktopNotifier,
     question_count: usize,
-    session: &DesktopNotificationSession,
 ) -> Option<Box<dyn DesktopNotificationHandle>> {
-    let title = format_desktop_notification_title(&JsString::from("Pi question needs input"), session);
+    let title = JsString::from("Pi question needs input");
     let notification = DesktopNotification {
         title,
         body: if question_count == 1 {

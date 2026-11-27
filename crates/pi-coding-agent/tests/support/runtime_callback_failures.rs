@@ -139,6 +139,8 @@ async fn extension_setup_and_replacement_rejections_preserve_frozen_order_state_
                         events.lock().unwrap().push("create".into());
                     }
                 })),
+                false,
+                Vec::new(),
             )
             .await;
             let source_root = harness._temp.path().join("source-callback");
@@ -246,6 +248,8 @@ async fn setup_writes_across_await_keep_live_state_and_sync_only_on_success_like
                     events.lock().unwrap().push("create".into());
                 }
             })),
+            false,
+            Vec::new(),
         )
         .await;
         let root = harness._temp.path().join("source-async-setup");

@@ -225,6 +225,103 @@ fn missing_git_dependencies_run_npm_install() {
 }
 
 #[test]
+fn git_dependency_install_retries_after_failed_update() {
+    let fixture = Fixture::new();
+    commit(
+        &fixture.remote,
+        "package.json",
+        r#"{"name":"ext","dependencies":{"runtime-dep":"1.0.0"}}"#,
+        "add runtime dependency",
+    );
+    commit(&fixture.remote, "ext.ts", "v2", "update extension");
+
+    let log = fixture.temp.path().join("npm.log");
+    let first_failure = fixture.temp.path().join("npm-first-failure");
+    let npm_script = format!(
+        r#"#!/bin/sh
+printf '%s|%s\n' "$PWD" "$*" >> "{log}"
+if [ ! -f "{first_failure}" ]; then
+  touch "{first_failure}"
+  exit 1
+fi
+mkdir -p node_modules/runtime-dep
+printf '{{}}' > node_modules/runtime-dep/package.json
+"#,
+        log = log.display(),
+        first_failure = first_failure.display(),
+    );
+    let npm = fixture.write_fake_npm(&npm_script);
+    let manager = fixture.manager_with(SOURCE, Some(vec![JsString::from(&npm)]));
+
+    assert!(block(manager.update(None)).is_err());
+    assert_eq!(fs::read_to_string(fixture.installed.join("ext.ts")).unwrap(), "v2");
+    assert!(!fixture.installed.join("node_modules/runtime-dep").exists());
+
+    block(manager.update(None)).unwrap();
+
+    assert!(fixture.installed.join("node_modules/runtime-dep/package.json").exists());
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn unusable_git_dependency_manifests_do_not_trigger_npm_install() {
+    let fixture = Fixture::new();
+    let log = fixture.temp.path().join("npm.log");
+    let npm = fixture.write_fake_npm(&format!(
+        "#!/bin/sh\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> \"{}\"\n",
+        log.display()
+    ));
+    let manager = fixture.manager_with(SOURCE, Some(vec![JsString::from(&npm)]));
+    let package_json = fixture.installed.join("package.json");
+
+    block(manager.update(None)).unwrap();
+    assert!(!log.exists(), "a missing manifest must not trigger npm");
+
+    for manifest in [
+        "{",
+        r#"{"name":"ext"}"#,
+        r#"{"dependencies":null}"#,
+        r#"{"dependencies":"runtime-dep"}"#,
+        r#"{"dependencies":[]}"#,
+        r#"{"dependencies":0}"#,
+    ] {
+        fs::write(&package_json, manifest).unwrap();
+        block(manager.update(None)).unwrap();
+        assert!(!log.exists(), "manifest {manifest} must not trigger npm");
+    }
+
+    fs::remove_file(&package_json).unwrap();
+    fs::create_dir(&package_json).unwrap();
+    block(manager.update(None)).unwrap();
+    assert!(!log.exists(), "an unreadable manifest must not trigger npm");
+}
+
+#[test]
+fn absolute_git_dependency_name_does_not_trigger_repair() {
+    let fixture = Fixture::new();
+    let log = fixture.temp.path().join("npm.log");
+    let npm = fixture.write_fake_npm(&format!(
+        "#!/bin/sh\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> \"{}\"\n",
+        log.display()
+    ));
+    let escaped_dependency = fixture.temp.path().join("outside").to_string_lossy().to_string();
+    let manifest = format!(r#"{{"dependencies":{{{escaped_dependency:?}:"1.0.0"}}}}"#);
+    fs::write(fixture.installed.join("package.json"), manifest).unwrap();
+
+    block(
+        fixture
+            .manager_with(SOURCE, Some(vec![JsString::from(&npm)]))
+            .update(None),
+    )
+    .unwrap();
+
+    assert!(
+        !log.exists(),
+        "dependency paths outside node_modules must not trigger npm"
+    );
+}
+
+#[test]
 fn retries_failed_git_dependency_install_when_head_is_already_current() {
     let fixture = Fixture::new();
     fs::write(

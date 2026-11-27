@@ -1,8 +1,6 @@
 use crate::shared_oracle as oracle;
 
-use pi_coding_agent::core::desktop_notification::{
-    DesktopNotification, DesktopNotificationHandle, DesktopNotificationSession, DesktopNotifier,
-};
+use pi_coding_agent::core::desktop_notification::{DesktopNotification, DesktopNotificationHandle, DesktopNotifier};
 use pi_coding_agent::core::extensions::types::{ExtensionUiContext, NotifyType};
 use pi_js_compat::abort::AbortReason;
 use pi_js_compat::callback_error::CallbackError;
@@ -37,14 +35,9 @@ impl DesktopNotifier for ClosingNotification {
 #[test]
 fn question_notification_failures_do_not_cancel_panel_settlement() {
     use pi_coding_agent::core::tools::ask_questions::{close_ask_questions_notification, notify_ask_questions_waiting};
-    let session = DesktopNotificationSession {
-        session_name: Some("Ask Questions".into()),
-        cwd: "/repo".into(),
-        session_id: "session-12345678".into(),
-    };
     let error = CallbackError::from_rejection(AbortReason::Value(JsValue::String(JsString::from_utf16(vec![0xd800]))));
-    assert!(notify_ask_questions_waiting(&RejectingNotification(error.clone()), 1, &session).is_none());
-    let handle = notify_ask_questions_waiting(&ClosingNotification(error), 2, &session);
+    assert!(notify_ask_questions_waiting(&RejectingNotification(error.clone()), 1).is_none());
+    let handle = notify_ask_questions_waiting(&ClosingNotification(error), 2);
     assert!(handle.is_some());
     close_ask_questions_notification(handle);
 }
@@ -62,18 +55,13 @@ impl DesktopNotifier for RecordingNotification {
 }
 
 #[test]
-fn ask_questions_notification_uses_its_session_title() {
+fn ask_questions_notification_uses_the_frozen_base_title() {
     use pi_coding_agent::core::tools::ask_questions::notify_ask_questions_waiting;
     let notifier = RecordingNotification::default();
-    let session = DesktopNotificationSession {
-        session_name: Some(" Bug Hunt ".into()),
-        cwd: "/repo".into(),
-        session_id: "session-12345678".into(),
-    };
-    assert!(notify_ask_questions_waiting(&notifier, 1, &session).is_none());
+    assert!(notify_ask_questions_waiting(&notifier, 1).is_none());
     assert_eq!(
         notifier.0.lock().unwrap().as_ref().unwrap().title,
-        "Bug Hunt: Pi question needs input"
+        "Pi question needs input"
     );
 }
 

@@ -382,15 +382,31 @@ pub fn resolve_model_scope_from_models(patterns: &[JsString], models: &[Model]) 
 
     for pattern in patterns {
         if contains_glob_characters(pattern) {
-            let mut matching = matching_glob_models(models, pattern);
-            let mut thinking_level = None;
+            let colon_index = pattern.units().iter().rposition(|unit| *unit == b':' as u16);
+            let suffix = colon_index.map(|colon| pattern.slice(colon + 1, pattern.len()));
+            let level_suffix = suffix.as_ref().and_then(parse_thinking_level);
+            let exact_model = find_exact_model_reference_match(pattern, models);
+            let exact_base = if exact_model.is_none() && level_suffix.is_some() {
+                colon_index
+                    .map(|colon| pattern.slice(0, colon))
+                    .and_then(|base| find_exact_model_reference_match(&base, models))
+            } else {
+                None
+            };
+            let mut thinking_level = if exact_base.is_some() { level_suffix } else { None };
+            let mut matching = if let Some(model) = exact_model.as_ref() {
+                vec![model]
+            } else if let Some(model) = exact_base.as_ref() {
+                vec![model]
+            } else {
+                matching_glob_models(models, pattern)
+            };
             if matching.is_empty()
-                && let Some(colon_index) = pattern.units().iter().rposition(|unit| *unit == b':' as u16)
+                && let (Some(colon), Some(suffix)) = (colon_index, suffix.as_ref())
             {
-                let suffix = pattern.slice(colon_index + 1, pattern.len());
-                matching = matching_glob_models(models, &pattern.slice(0, colon_index));
+                matching = matching_glob_models(models, &pattern.slice(0, colon));
                 if !matching.is_empty() {
-                    thinking_level = parse_thinking_level(&suffix);
+                    thinking_level = level_suffix;
                     if thinking_level.is_none() {
                         diagnostics.push(ModelScopeDiagnostic {
                             diagnostic_type: "warning",
@@ -494,19 +510,32 @@ pub struct ResolveCliModelOptions {
     pub cli_provider: Option<String>,
     pub cli_model: Option<JsString>,
     pub cli_thinking: Option<ThinkingLevel>,
+    pub inline_api_key: bool,
+}
+
+fn has_cli_selection_auth(
+    model: &Model,
+    registry: &dyn ModelResolverRegistry,
+    inline_api_key: bool,
+) -> Result<bool, NativeNodeError> {
+    if inline_api_key {
+        return Ok(false);
+    }
+    registry.has_configured_auth(model)
 }
 
 fn choose_exact_model(
     cli_model: &JsString,
     exact_matches: &[Model],
     registry: &dyn ModelResolverRegistry,
+    inline_api_key: bool,
 ) -> Result<(Option<Model>, Option<JsString>), NativeNodeError> {
     if exact_matches.len() <= 1 {
         return Ok((exact_matches.first().cloned(), None));
     }
     let mut authenticated = Vec::new();
     for model in exact_matches {
-        if registry.has_configured_auth(model)? {
+        if has_cli_selection_auth(model, registry, inline_api_key)? {
             authenticated.push(model.clone());
         }
     }
@@ -519,7 +548,9 @@ fn choose_exact_model(
         .collect();
     names.sort_by(|left, right| pi_js_compat::locale_compare(left, right));
     let names: Vec<JsString> = names.into_iter().map(JsString::from).collect();
-    let hint = if authenticated.is_empty() {
+    let hint = if inline_api_key {
+        "--api-key does not choose a provider."
+    } else if authenticated.is_empty() {
         "No matching provider is authenticated."
     } else {
         "More than one matching provider is authenticated."
@@ -673,7 +704,7 @@ pub fn resolve_cli_model(
         if by_base_id && let Some(colon) = colon {
             exact_matches = find_exact(&lower.slice(0, colon));
         }
-        let (choice, choice_error) = choose_exact_model(cli_model, &exact_matches, registry)?;
+        let (choice, choice_error) = choose_exact_model(cli_model, &exact_matches, registry, options.inline_api_key)?;
         if let Some(model) = choice {
             if !by_base_id {
                 return Ok(ResolveCliModelResult {
@@ -727,7 +758,7 @@ pub fn resolve_cli_model(
     let parsed = if provider.is_none() {
         let mut authenticated = Vec::new();
         for model in &candidates {
-            if registry.has_configured_auth(model)? {
+            if has_cli_selection_auth(model, registry, options.inline_api_key)? {
                 authenticated.push(model.clone());
             }
         }
@@ -761,10 +792,10 @@ pub fn resolve_cli_model(
                         && !models_are_equal(Some(candidate), Some(&model))
                 })
                 .collect();
-            if !raw_exact_matches.is_empty() && !registry.has_configured_auth(&model)? {
+            if !raw_exact_matches.is_empty() && !has_cli_selection_auth(&model, registry, options.inline_api_key)? {
                 let mut authenticated = Vec::new();
                 for candidate in &raw_exact_matches {
-                    if registry.has_configured_auth(candidate)? {
+                    if has_cli_selection_auth(candidate, registry, options.inline_api_key)? {
                         authenticated.push(candidate);
                     }
                 }
@@ -796,7 +827,7 @@ pub fn resolve_cli_model(
             })
             .cloned()
             .collect();
-        let (choice, choice_error) = choose_exact_model(cli_model, &exact_matches, registry)?;
+        let (choice, choice_error) = choose_exact_model(cli_model, &exact_matches, registry, options.inline_api_key)?;
         if choice.is_some() || choice_error.is_some() {
             return Ok(ResolveCliModelResult {
                 model: choice,
@@ -924,6 +955,7 @@ pub async fn find_initial_model(
                 cli_provider: Some(cli_provider.clone()),
                 cli_model: Some(cli_model.clone()),
                 cli_thinking: None,
+                inline_api_key: false,
             },
             registry,
         )?;

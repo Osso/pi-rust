@@ -380,7 +380,7 @@ fn active_slice_metadata_uses_whole_history_or_indexed_values_like_frozen() {
 }
 
 #[test]
-fn metadata_listings_normalize_noncanonical_session_directory_scopes_like_frozen() {
+fn metadata_listings_resolve_noncanonical_session_directory_scopes_like_frozen() {
     let current_dir = std::env::current_dir().unwrap();
     let mut ts = source();
 
@@ -467,6 +467,73 @@ fn metadata_listings_normalize_noncanonical_session_directory_scopes_like_frozen
             &SessionManager::list_all(Some(&session_dir_value), None, Some(&native_db_value)).unwrap(),
         );
     }
+}
+
+#[test]
+fn relative_session_directory_lifecycle_resolves_like_frozen() {
+    use pi_coding_agent::core::session_manager::{NewSessionOptions, find_most_recent_session};
+
+    let current_dir = std::env::current_dir().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let sessions_dir = temp.path().join("sessions");
+    let project_dir = temp.path().join("project");
+    fs::create_dir_all(&project_dir).unwrap();
+    let relative_dir = format!("./{}", relative_path(&current_dir, &sessions_dir).display());
+    let relative_fork_dir = format!("{relative_dir}/forks");
+    let cwd = project_dir.to_string_lossy().into_owned();
+    let cwd_value = JsString::from(cwd.as_str());
+    let relative_dir_value = JsString::from(relative_dir.as_str());
+    let mut ts = source();
+    let created = call(
+        &mut ts,
+        json!({"id":1,"mode":"create","cwd":cwd,"dir":relative_dir,
+            "sessionId":"relative-source","commands":[{"op":"user","text":"relative root"}]}),
+    );
+    let source_path = created["state"]["path"].as_str().unwrap().to_owned();
+    let expected_dir = std::path::Path::new(&source_path)
+        .parent()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    let expected_recent = call(&mut ts, json!({"id":2,"mode":"recent","cwd":cwd,"dir":relative_dir}));
+    let native_recent = find_most_recent_session(&relative_dir_value, Some(&cwd_value), None).unwrap();
+    assert_eq!(serde_json::to_value(native_recent).unwrap(), expected_recent);
+
+    let native_open =
+        SessionManager::open(&JsString::from(source_path.as_str()), Some(&relative_dir_value), None).unwrap();
+    assert_eq!(native_open.get_session_file().unwrap().to_utf8().unwrap(), source_path);
+    assert_eq!(native_open.get_session_dir().to_utf8().unwrap(), expected_dir);
+
+    let expected_continue = call(&mut ts, json!({"id":3,"mode":"continue","cwd":cwd,"dir":relative_dir}));
+    let native_continue = SessionManager::continue_recent(&cwd_value, Some(&relative_dir_value)).unwrap();
+    assert_eq!(
+        native_continue.get_session_file().unwrap().to_utf8().unwrap(),
+        expected_continue["state"]["path"].as_str().unwrap()
+    );
+
+    let expected_fork = call(
+        &mut ts,
+        json!({"id":4,"mode":"fork","path":source_path,"cwd":cwd,
+            "dir":relative_fork_dir,"sessionId":"source-fork"}),
+    );
+    let native_fork = SessionManager::fork_from(
+        &JsString::from(source_path.as_str()),
+        &cwd_value,
+        Some(&JsString::from(relative_fork_dir.as_str())),
+        Some(NewSessionOptions {
+            id: Some("native-fork".into()),
+            ..Default::default()
+        }),
+        None,
+    )
+    .unwrap();
+    let expected_fork_dir = std::path::Path::new(expected_fork["state"]["path"].as_str().unwrap())
+        .parent()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(native_fork.get_session_dir().to_utf8().unwrap(), expected_fork_dir);
 }
 
 #[cfg(unix)]
@@ -1039,6 +1106,80 @@ fn append_repairs_complete_and_discards_partial_unterminated_jsonl_tails() {
 }
 
 #[test]
+fn relocation_keeps_partial_tail_repair_attached_to_moved_file_like_frozen() {
+    use pi_coding_agent::core::session_manager::get_default_session_dir;
+    use std::io::Write;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let old_cwd = JsString::from(root.join("old-project").to_string_lossy().into_owned());
+    let target_cwd = JsString::from(root.join("new-project").to_string_lossy().into_owned());
+    let source_agent = JsString::from(root.join("source-agent").to_string_lossy().into_owned());
+    let native_agent = JsString::from(root.join("native-agent").to_string_lossy().into_owned());
+    fs::create_dir_all(std::path::Path::new(old_cwd.to_utf8().unwrap().as_str())).unwrap();
+    fs::create_dir_all(std::path::Path::new(target_cwd.to_utf8().unwrap().as_str())).unwrap();
+    let source_dir = get_default_session_dir(&old_cwd, Some(&source_agent)).unwrap();
+    let native_dir = get_default_session_dir(&old_cwd, Some(&native_agent)).unwrap();
+    let mut ts = source();
+    let created = call(
+        &mut ts,
+        json!({"id":1,"mode":"create","cwd":old_cwd,"dir":source_dir,
+            "sessionId":"tail-relocation","commands":[{"op":"user","text":"before relocation"}]}),
+    );
+    let source_path = created["state"]["path"].as_str().unwrap().to_owned();
+    let native_path = std::path::Path::new(native_dir.to_utf8().unwrap().as_str())
+        .join(std::path::Path::new(&source_path).file_name().unwrap())
+        .to_string_lossy()
+        .into_owned();
+    fs::copy(&source_path, &native_path).unwrap();
+    let partial = b"{\"type\":\"message\",\"id\":\"partial\",\"parentId\":";
+    for path in [&source_path, &native_path] {
+        fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .unwrap()
+            .write_all(partial)
+            .unwrap();
+    }
+
+    let source_after = call(
+        &mut ts,
+        json!({"id":2,"mode":"open","path":source_path,"dir":source_dir,
+        "commands":[
+            {"op":"relocate","text":target_cwd,"path":source_agent},
+            {"op":"user","text":"after relocation","timestamp":3}
+        ]}),
+    );
+    let source_bytes = source_after["state"]["bytes"].as_str().unwrap();
+    assert!(!source_bytes.contains("partial"));
+
+    let mut native = SessionManager::open(&JsString::from(native_path.as_str()), Some(&native_dir), None).unwrap();
+    native.relocate(&target_cwd, Some(&native_agent)).unwrap();
+    native.append_message(user_at("after relocation", 3)).unwrap();
+    let native_path = native.get_session_file().unwrap().to_utf8().unwrap();
+    let native_bytes = fs::read_to_string(&native_path).unwrap();
+    assert!(!native_bytes.contains("partial"));
+
+    let parse_records = |bytes: &str| {
+        bytes
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let source_records = parse_records(source_bytes);
+    let native_records = parse_records(&native_bytes);
+    assert_eq!(native_records.len(), source_records.len());
+    assert_eq!(
+        native_records.last().unwrap()["parentId"],
+        source_records.last().unwrap()["parentId"]
+    );
+    assert_eq!(
+        native_records.last().unwrap()["message"]["content"],
+        source_records.last().unwrap()["message"]["content"]
+    );
+}
+
+#[test]
 fn stop_persisting_keeps_the_session_path_and_memory_but_stops_transcript_writes() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_str().unwrap();
@@ -1298,6 +1439,58 @@ fn branch_summary_uses_the_previous_leaf_as_its_source_like_frozen() {
         .unwrap();
     let actual = serde_json::to_value(manager.get_entry(&summary).unwrap()).unwrap();
     assert_eq!(actual["fromId"], previous_leaf.to_utf8().unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn branch_summary_failed_write_preserves_leaf_like_frozen() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().to_string_lossy().into_owned();
+    let mut ts = source();
+    let source_created = call(
+        &mut ts,
+        json!({"id":1,"mode":"create","cwd":dir,"dir":dir,"sessionId":"source-branch-failure",
+        "commands":[
+            {"op":"user","text":"first"},
+            {"op":"assistant","text":"reply one"},
+            {"op":"user","text":"second"},
+            {"op":"assistant","text":"reply two"}
+        ]}),
+    );
+    let source_path = source_created["state"]["path"].as_str().unwrap();
+    let source_leaf = source_created["results"][3].clone();
+    fs::set_permissions(source_path, fs::Permissions::from_mode(0o444)).unwrap();
+    let source_failure = ts.request(&json!({
+        "id":2,"mode":"open","path":source_path,"dir":dir,
+        "commands":[{"op":"summary","target":source_created["results"][1],"text":"branch summary"}]
+    }));
+    assert_eq!(source_failure["ok"], false);
+    assert_eq!(source_failure["state"]["leaf"], source_leaf);
+    fs::set_permissions(source_path, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let dir_value = JsString::from(dir.as_str());
+    let mut native = SessionManager::create(&dir_value, Some(&dir_value), None).unwrap();
+    let first = native.append_message(user("first")).unwrap();
+    native.append_message(assistant("reply one")).unwrap();
+    native.append_message(user("second")).unwrap();
+    let last = native.append_message(assistant("reply two")).unwrap();
+    let native_path = native.get_session_file().unwrap().to_utf8().unwrap();
+    fs::set_permissions(&native_path, fs::Permissions::from_mode(0o444)).unwrap();
+    assert!(
+        native
+            .branch_with_summary(Some(&first), &"branch summary".into(), None, None,)
+            .is_err()
+    );
+    assert_eq!(native.get_leaf_id(), Some(&last));
+    fs::set_permissions(&native_path, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let next = native.append_message(user("third")).unwrap();
+    let next_entry = serde_json::to_value(native.get_entry(&next).unwrap()).unwrap();
+    assert_eq!(next_entry["parentId"], last.to_utf8().unwrap());
+    let reopened = SessionManager::open(&JsString::from(native_path.as_str()), Some(&dir_value), None).unwrap();
+    assert_eq!(reopened.get_entries().len(), 5);
 }
 
 #[test]

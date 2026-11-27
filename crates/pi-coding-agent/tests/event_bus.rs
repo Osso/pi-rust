@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use pi_coding_agent::core::event_bus::{EventBus, EventBusController, create_event_bus};
+use pi_coding_agent::core::event_bus::{EventBus, EventBusController, create_event_bus, create_reloadable_event_bus};
 use pi_js_compat::js_json::{JsString, JsValue};
 
 type Handler = Box<dyn Fn(&JsValue) -> Result<(), pi_js_compat::callback_error::CallbackError> + Send + Sync>;
@@ -59,6 +59,73 @@ fn unsubscribe_removes_only_that_listener() {
     bus.emit(&JsString::from("reload:test"), JsValue::Null);
 
     assert_eq!(*calls.lock().unwrap(), vec!["first", "second", "second"]);
+}
+
+#[test]
+fn reload_removes_the_previous_generation_and_preserves_direct_listeners() {
+    let backing_bus = Arc::new(create_event_bus());
+    let reloadable = create_reloadable_event_bus(backing_bus.clone());
+    let channel = JsString::from("reload:test");
+    let (calls, handler) = recorder();
+    let _direct = backing_bus.on_handler(&channel, handler("direct"));
+    let _previous = reloadable.on(&channel, Arc::from(handler("previous")));
+
+    backing_bus.emit(&channel, JsValue::Null);
+    let remove_previous = reloadable.renew();
+    let _current = reloadable.on(&channel, Arc::from(handler("current")));
+    remove_previous();
+    backing_bus.emit(&channel, JsValue::Null);
+
+    assert_eq!(*calls.lock().unwrap(), vec!["direct", "previous", "direct", "current"]);
+}
+
+#[test]
+fn renewal_does_not_remove_a_direct_listener_after_its_old_extension_unsubscribes() {
+    let backing_bus = Arc::new(create_event_bus());
+    let reloadable = create_reloadable_event_bus(backing_bus.clone());
+    let channel = JsString::from("reload:test");
+    let old = reloadable.on(&channel, Arc::new(|_| Ok(())));
+    old.unsubscribe();
+    let (calls, handler) = recorder();
+    let _direct = backing_bus.on_handler(&channel, handler("direct"));
+
+    let remove_previous = reloadable.renew();
+    remove_previous();
+    remove_previous();
+    backing_bus.emit(&channel, JsValue::Null);
+
+    assert_eq!(*calls.lock().unwrap(), vec!["direct"]);
+}
+
+#[test]
+fn renewal_removes_previous_request_handlers() {
+    let backing_bus = Arc::new(create_event_bus());
+    let reloadable = create_reloadable_event_bus(backing_bus.clone());
+    let channel = JsString::from("reload:request");
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let previous_calls = Arc::clone(&calls);
+    let _previous = reloadable.on_request(
+        &channel,
+        Arc::new(move |_| {
+            previous_calls.lock().unwrap().push("previous");
+            Ok(())
+        }),
+    );
+    let remove_previous = reloadable.renew();
+    let current_calls = Arc::clone(&calls);
+    let _current = reloadable.on_request(
+        &channel,
+        Arc::new(move |_| {
+            current_calls.lock().unwrap().push("current");
+            Ok(())
+        }),
+    );
+    remove_previous();
+
+    let mut request = pi_coding_agent::core::event_bus::EventRequest::new(JsValue::Null);
+    backing_bus.emit_request(&channel, &mut request);
+
+    assert_eq!(*calls.lock().unwrap(), vec!["current"]);
 }
 
 #[test]

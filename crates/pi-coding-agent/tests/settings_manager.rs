@@ -257,6 +257,32 @@ fn removed_compaction_percentage_is_reported_on_load() {
 }
 
 #[test]
+fn removed_compaction_percentage_is_reported_when_trusted_and_on_reload() {
+    let workspace = Workspace::new();
+    workspace.write_global(r#"{"compaction":{"thresholdTokens":500000}}"#);
+    workspace.write_project("{}");
+    let mut manager = workspace.manager();
+
+    manager.set_project_trusted(false);
+    workspace.write_project(r#"{"compaction":{"thresholdPercent":40}}"#);
+    manager.set_project_trusted(true);
+
+    let removed = "compaction.thresholdPercent was removed and is ignored; set compaction.thresholdTokens";
+    let trust_errors = manager.drain_errors();
+    assert_eq!(trust_errors.len(), 1);
+    assert_eq!(trust_errors[0].scope, SettingsScope::Project);
+    assert_eq!(trust_errors[0].message, removed);
+
+    workspace.write_global(r#"{"compaction":{"thresholdPercent":50}}"#);
+    manager.reload();
+    let reload_errors = manager.drain_errors();
+    assert_eq!(reload_errors.len(), 2);
+    assert_eq!(reload_errors[0].scope, SettingsScope::Global);
+    assert_eq!(reload_errors[1].scope, SettingsScope::Project);
+    assert!(reload_errors.iter().all(|error| error.message == removed));
+}
+
+#[test]
 fn higher_scope_approval_policy_replaces_a_conflicting_preset() {
     for (global, project, expected) in [
         (

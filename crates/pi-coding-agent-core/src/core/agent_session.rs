@@ -15,7 +15,7 @@ use pi_agent_core::agent::types::{
     AfterToolCallContext, AfterToolCallResult, AgentError, AgentEvent, AgentMessage, AgentState, AgentTool,
     AgentToolCall, BeforeToolCallContext, PrepareNextTurnContext, ShouldStopAfterTurnContext,
 };
-use pi_agent_core::agent::{Agent, AgentListener};
+use pi_agent_core::agent::{Agent, AgentListener, ContinueOptions};
 use pi_agent_core::harness::compaction::{calculate_context_tokens, estimate_context_tokens, estimate_tokens};
 use pi_agent_core::harness::messages::{
     BashExecutionMessage, BashExecutionRole, CustomMessageContent, create_custom_message,
@@ -803,6 +803,16 @@ pub fn get_assistant_message_text(message: &AssistantMessage) -> JsString {
     )
 }
 
+fn get_assistant_public_text(message: &AssistantMessage) -> JsString {
+    JsString::join(
+        message
+            .content
+            .iter()
+            .filter_map(crate::core::assistant_narration::get_assistant_content_text),
+        "",
+    )
+}
+
 /// `_isTerminalMultiAgentLifecycle`.
 fn is_terminal_multi_agent_lifecycle(lifecycle: AgentLifecycle) -> bool {
     matches!(
@@ -1009,6 +1019,10 @@ pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
     if assistant.stop_reason == StopReason::Aborted {
         return true;
     }
+    // A length stop is terminal: its tool calls did not run.
+    if assistant.stop_reason == StopReason::Length {
+        return false;
+    }
     let tool_calls = assistant_tool_calls(assistant);
     if is_completed_end_turn_batch(relevant, &tool_calls) {
         return false;
@@ -1069,9 +1083,17 @@ struct CompactionRequestAuth {
     env: Option<pi_ai::types::ProviderEnv>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ThinkingTimeoutRecovery {
+    #[default]
+    None,
+    Retry,
+    Validation,
+}
+
 #[derive(Default)]
 struct ThinkingTimeoutDispatch {
-    recovery_used: bool,
+    recovery_used: ThinkingTimeoutRecovery,
     cancelled: bool,
 }
 
@@ -1359,7 +1381,9 @@ fn is_runtime_mailbox_message_due(message: &RuntimeMailboxMessage, options: Drai
         return options.checkpoint != Some(SteeringCheckpoint::AfterToolResult) || options.include_next_model_call;
     }
     match message.target_checkpoint.unwrap_or(SteeringCheckpoint::NextModelCall) {
-        SteeringCheckpoint::AfterToolResult => options.checkpoint == Some(SteeringCheckpoint::AfterToolResult),
+        SteeringCheckpoint::AfterToolResult => {
+            options.checkpoint == Some(SteeringCheckpoint::AfterToolResult) || options.trigger_if_idle
+        }
         SteeringCheckpoint::WhenWaiting => options.trigger_if_idle,
         SteeringCheckpoint::NextModelCall => {
             options.checkpoint == Some(SteeringCheckpoint::NextModelCall)
@@ -3950,7 +3974,7 @@ impl AgentSession {
 
     fn update_thinking_phase_deadline(&self, event: &AgentEvent) {
         match event {
-            AgentEvent::AgentStart => self.start_thinking_phase_deadline(),
+            AgentEvent::AgentStart | AgentEvent::ModelRequestStart => self.start_thinking_phase_deadline(),
             AgentEvent::ToolExecutionStart { .. } => {
                 if lock(&self.inner.multi_agent_active_tools).len() == 1 {
                     self.clear_thinking_phase_deadline();
@@ -4139,7 +4163,10 @@ impl AgentSession {
         let model = self.inner.agent.model();
         let runner = cache.runner.clone();
         Self::emit_background_compaction_start(&runner, start_dispatched).await;
-        self.generate_background_compaction_inner(cache, model).await;
+        // The start handler can abort before the compaction hook or provider request begins.
+        if !cache.abort.signal().aborted() {
+            self.generate_background_compaction_inner(cache, model).await;
+        }
         let mut end =
             ExtensionEvent::BackgroundCompactionEnd(crate::core::extensions::types::BackgroundCompactionEndEvent {});
         runner.emit(&mut end).await;
@@ -4213,7 +4240,6 @@ impl AgentSession {
                 self.schedule_background_compaction_install(token);
             }
             Err(error) => {
-                self.record_compaction_failure(error.message());
                 eprintln!("Background compaction cache generation failed: {error}");
                 let retryable = pi_ai::utils::retry::classify_provider_error_text(error.message(), None).retryable;
                 if retryable {
@@ -4554,7 +4580,7 @@ impl AgentSession {
             .as_ref()
             .is_some_and(|dispatch| {
                 let dispatch = lock(dispatch);
-                !dispatch.recovery_used && !dispatch.cancelled
+                dispatch.recovery_used == ThinkingTimeoutRecovery::None && !dispatch.cancelled
             });
         if lock(&self.inner.thinking_phase_timeout_error).is_some() && recovery_available {
             return Ok(true);
@@ -4616,11 +4642,12 @@ impl AgentSession {
         &'a self,
         dispatch: &'a Arc<Mutex<ThinkingTimeoutDispatch>>,
         process_queued_messages_first: bool,
+        start_messages: Vec<AgentMessage>,
     ) -> pi_ai::request::BoxFuture<'a, Result<(), AgentSessionError>> {
         Box::pin(self.run_agent_with_thinking_timeout(
-            self.inner.agent.continue_run(pi_agent_core::agent::ContinueOptions {
+            self.inner.agent.continue_run(ContinueOptions {
                 process_queued_messages_first,
-                start_messages: Vec::new(),
+                start_messages,
             }),
             dispatch,
         ))
@@ -4648,10 +4675,10 @@ impl AgentSession {
         }
         {
             let mut state = lock(dispatch);
-            if state.recovery_used {
+            if state.recovery_used != ThinkingTimeoutRecovery::None {
                 return Err(timeout_error);
             }
-            state.recovery_used = true;
+            state.recovery_used = ThinkingTimeoutRecovery::Retry;
         }
         self.emit(AgentSessionEvent::AutoRetryStart(AutoRetryStartEvent {
             event_type: "auto_retry_start",
@@ -4665,7 +4692,7 @@ impl AgentSession {
             return Ok(());
         }
         self.remove_trailing_interrupted_assistant(false);
-        let continuation = self.continue_agent_with_thinking_timeout(dispatch, true);
+        let continuation = self.continue_agent_with_thinking_timeout(dispatch, true, Vec::new());
         drop(guard);
         continuation.await
     }
@@ -4675,9 +4702,16 @@ impl AgentSession {
             .await
     }
 
-    async fn run_agent_continuation(&self) -> Result<(), AgentSessionError> {
-        self.run_thinking_timeout_dispatch(self.inner.agent.continue_run(Default::default()))
-            .await
+    async fn run_agent_continuation(
+        &self,
+        start_messages: Vec<AgentMessage>,
+        process_queued_messages_first: bool,
+    ) -> Result<(), AgentSessionError> {
+        self.run_thinking_timeout_dispatch(self.inner.agent.continue_run(ContinueOptions {
+            process_queued_messages_first,
+            start_messages,
+        }))
+        .await
     }
 
     async fn run_thinking_timeout_dispatch(
@@ -4705,7 +4739,7 @@ impl AgentSession {
             let state = lock(dispatch);
             (state.recovery_used, state.cancelled)
         };
-        if recovery_used {
+        if recovery_used == ThinkingTimeoutRecovery::Retry {
             let reported_error = if cancelled {
                 Some(JsString::from("Retry cancelled"))
             } else {
@@ -4766,10 +4800,17 @@ impl AgentSession {
             let Some(kind) = self.handle_post_agent_run().await? else {
                 return Ok(());
             };
+            let process_queued_messages_first = kind == "queued";
+            let start_messages = if process_queued_messages_first {
+                self.apply_continuation_before_agent_start().await
+            } else {
+                Vec::new()
+            };
             if !self.is_thinking_timeout_dispatch_active(dispatch) {
                 return Ok(());
             }
-            let continuation = self.continue_agent_with_thinking_timeout(dispatch, kind == "queued");
+            let continuation =
+                self.continue_agent_with_thinking_timeout(dispatch, process_queued_messages_first, start_messages);
             drop(guard);
             continuation.await?;
         }
@@ -4829,13 +4870,14 @@ impl AgentSession {
         if let Some((last_assistant, identity)) = self.find_last_assistant_message_with_identity() {
             self.check_compaction(&last_assistant, Some(&identity), false).await?;
         }
+        let start_messages = self.apply_continuation_before_agent_start().await;
         if self.is_streaming() {
             return Err(error(
                 "Agent is already processing. Wait for completion before continuing.",
             ));
         }
         drop(guard);
-        let result = self.run_agent_continuation().await;
+        let result = self.run_agent_continuation(start_messages, false).await;
         self.complete_runtime_mailbox_steering_turn(&self.messages())?;
         result
     }
@@ -5067,6 +5109,11 @@ impl AgentSession {
         }
         let mut messages = vec![user_message];
         messages.extend(lock(&self.inner.pending_next_turn_messages).drain(..));
+        messages.extend(self.apply_before_agent_start(text, images).await);
+        messages
+    }
+
+    async fn apply_before_agent_start(&self, text: &JsString, images: Option<&[ImageContent]>) -> Vec<AgentMessage> {
         let base_prompt = lock(&self.inner.base_system_prompt).clone();
         let base_options =
             lock(&self.inner.base_system_prompt_options)
@@ -5076,8 +5123,29 @@ impl AgentSession {
                     ..Default::default()
                 });
         let result = self.emit_before_agent_start(text, images, &base_options).await;
-        if let Some(result) = &result {
-            for payload in result.messages.clone().unwrap_or_default() {
+        let payloads = result
+            .as_ref()
+            .and_then(|result| result.messages.clone())
+            .unwrap_or_default();
+        let messages = Self::create_before_agent_start_messages(payloads);
+        let system_prompt_override = result.and_then(|result| result.system_prompt);
+        *lock(&self.inner.system_prompt_override) = system_prompt_override.clone();
+        self.inner
+            .agent
+            .set_system_prompt(system_prompt_override.unwrap_or(base_prompt));
+        messages
+    }
+
+    async fn apply_continuation_before_agent_start(&self) -> Vec<AgentMessage> {
+        self.apply_before_agent_start(&JsString::default(), None).await
+    }
+
+    fn create_before_agent_start_messages(
+        payloads: Vec<crate::core::extensions::types::CustomMessagePayload>,
+    ) -> Vec<AgentMessage> {
+        payloads
+            .into_iter()
+            .map(|payload| {
                 let content = match payload.content {
                     crate::core::extensions::types::CustomMessageContent::Text(text) => {
                         CustomMessageContent::Text(text)
@@ -5086,21 +5154,15 @@ impl AgentSession {
                         CustomMessageContent::Blocks(blocks)
                     }
                 };
-                messages.push(create_custom_message(
+                create_custom_message(
                     &payload.custom_type,
                     content,
                     payload.display,
                     payload.details,
                     crate::utils::iso_time::now_iso_string(),
-                ));
-            }
-        }
-        let system_prompt_override = result.and_then(|result| result.system_prompt);
-        *lock(&self.inner.system_prompt_override) = system_prompt_override.clone();
-        self.inner
-            .agent
-            .set_system_prompt(system_prompt_override.unwrap_or(base_prompt));
-        messages
+                )
+            })
+            .collect()
     }
 
     fn is_known_slash_command(&self, text: &JsString) -> bool {
@@ -5165,7 +5227,7 @@ impl AgentSession {
         let text = text.into();
         let text = &text;
         if text.starts_with("/") {
-            self.throw_if_extension_command(text)?;
+            self.throw_if_unqueueable_slash_command(text)?;
         }
         let mut expanded = self.expand_skill_command(text);
         expanded = expand_prompt_template(&expanded, &self.prompt_templates());
@@ -5176,10 +5238,11 @@ impl AgentSession {
         }
         self.validate_model_authentication().await?;
         self.queue_steer(&expanded, images, None).await;
+        let start_messages = self.apply_continuation_before_agent_start().await;
         drop(guard);
         let session = self.clone();
         tokio::spawn(async move {
-            if let Err(error) = session.run_agent_continuation().await {
+            if let Err(error) = session.run_agent_continuation(start_messages, true).await {
                 eprintln!("Failed to continue idle steering: {error}");
             }
         });
@@ -5191,7 +5254,7 @@ impl AgentSession {
         let text = text.into();
         let text = &text;
         if text.starts_with("/") {
-            self.throw_if_extension_command(text)?;
+            self.throw_if_unqueueable_slash_command(text)?;
         }
         let mut expanded = self.expand_skill_command(text);
         expanded = expand_prompt_template(&expanded, &self.prompt_templates());
@@ -5199,13 +5262,18 @@ impl AgentSession {
         Ok(())
     }
 
-    fn throw_if_extension_command(&self, text: &JsString) -> Result<(), AgentSessionError> {
+    fn throw_if_unqueueable_slash_command(&self, text: &JsString) -> Result<(), AgentSessionError> {
         let (command_name, _) = split_prompt_command(text);
         if self.runner().get_command(&command_name).is_some() {
             return Err(AgentSessionError::new(
                 JsString::from("Extension command \"/")
                     + &command_name
                     + "\" cannot be queued. Use prompt() or execute the command when not streaming.",
+            ));
+        }
+        if !self.is_known_slash_command(text) {
+            return Err(AgentSessionError::new(
+                JsString::from("Unknown slash command: ") + slash_command_name(text),
             ));
         }
         Ok(())
@@ -5305,8 +5373,15 @@ impl AgentSession {
             self.steer_agent(message);
             return Ok(());
         }
+        let mut messages = vec![message];
+        messages.extend(self.apply_continuation_before_agent_start().await);
+        if self.is_streaming() {
+            return Err(error(
+                "Agent is already processing. Wait for completion before continuing.",
+            ));
+        }
         drop(guard);
-        self.run_agent_prompt(vec![message]).await
+        self.run_agent_prompt(messages).await
     }
 
     fn append_custom_message(&self, app_message: &AgentMessage) {
@@ -5452,8 +5527,45 @@ impl AgentSession {
         result
     }
 
+    /// Waits for the agent and all session-level retry or queued continuation work to settle.
+    pub async fn wait_for_idle(&self) {
+        self.inner.agent.wait_for_idle().await;
+        loop {
+            if lock(&self.inner.thinking_timeout_dispatch).is_none() {
+                return;
+            }
+
+            let settled = Arc::new(tokio::sync::Notify::new());
+            let notify = Arc::clone(&settled);
+            let listener = Arc::new(move |event: &AgentSessionEvent| {
+                if matches!(event, AgentSessionEvent::AgentSettled(_)) {
+                    notify.notify_one();
+                }
+            });
+            let listener_id = self.subscribe(listener);
+
+            if lock(&self.inner.thinking_timeout_dispatch).is_none() {
+                self.unsubscribe(listener_id);
+                return;
+            }
+
+            settled.notified().await;
+            self.unsubscribe(listener_id);
+            self.inner.agent.wait_for_idle().await;
+        }
+    }
+
     /// Aborts the current operation and waits for the agent to become idle.
     pub async fn abort(&self) -> Result<(), AgentSessionError> {
+        lock(&self.inner.steering_messages).clear();
+        lock(&self.inner.follow_up_messages).clear();
+        self.inner.agent.clear_all_queues();
+        self.emit_queue_update();
+        self.stop_agent_run().await;
+        Ok(())
+    }
+
+    async fn stop_agent_run(&self) {
         self.abort_codex_restriction_advice();
         self.cancel_codex_restriction_validation();
         if let Some(dispatch) = lock(&self.inner.thinking_timeout_dispatch).clone() {
@@ -5462,13 +5574,8 @@ impl AgentSession {
         self.abort_retry();
         self.clear_thinking_phase_deadline();
         *lock(&self.inner.thinking_phase_timeout_error) = None;
-        lock(&self.inner.steering_messages).clear();
-        lock(&self.inner.follow_up_messages).clear();
-        self.inner.agent.clear_all_queues();
-        self.emit_queue_update();
         self.inner.agent.abort();
         self.inner.agent.wait_for_idle().await;
-        Ok(())
     }
 
     // =========================================================================
@@ -5559,26 +5666,31 @@ impl AgentSession {
         direction: CycleDirection,
         models: &[ScopedModel],
     ) -> Result<Option<ModelCycleResult>, AgentSessionError> {
-        let mut authed = Vec::new();
+        let mut eligible_models = Vec::new();
         for scoped in models {
-            if self.inner.model_registry.has_configured_auth(&scoped.model)? {
-                authed.push(scoped.clone());
+            let is_available = self
+                .inner
+                .model_registry
+                .find(scoped.model.provider.as_str(), scoped.model.id.as_str())
+                .is_some();
+            if is_available && self.inner.model_registry.has_configured_auth(&scoped.model)? {
+                eligible_models.push(scoped.clone());
             }
         }
-        if authed.len() <= 1 {
+        if eligible_models.len() <= 1 {
             return Ok(None);
         }
         let current_model = self.inner.agent.model();
-        let mut current_index = authed
+        let mut current_index = eligible_models
             .iter()
             .position(|scoped| pi_ai::models::models_are_equal(Some(&scoped.model), Some(&current_model)))
             .unwrap_or(0);
-        let length = authed.len();
+        let length = eligible_models.len();
         current_index = match direction {
             CycleDirection::Forward => (current_index + 1) % length,
             CycleDirection::Backward => (current_index + length - 1) % length,
         };
-        let next = authed[current_index].clone();
+        let next = eligible_models[current_index].clone();
         let thinking_level = self.get_thinking_level_for_model_switch(next.thinking_level);
         self.select_model(next.model.clone(), ModelSelectSource::Cycle, thinking_level)
             .await?;
@@ -5724,12 +5836,14 @@ impl AgentSession {
             self.inner.retry_attempt.store(attempt - 1, Ordering::SeqCst);
             return Ok(false);
         }
-        let delay_ms = crate::core::retry_delay::calculate_retry_delay_ms(
+        let backoff_ms = crate::core::retry_delay::calculate_retry_delay_ms(
             attempt as f64,
             settings.base_delay_ms,
             settings.max_backoff_ms,
             crate::utils::random::random_f64(),
         );
+        let retry_after_ms = message.retry_after_ms.filter(|delay| delay.is_finite()).unwrap_or(0.0);
+        let delay_ms = backoff_ms.max(retry_after_ms);
         self.emit(AgentSessionEvent::AutoRetryStart(AutoRetryStartEvent {
             event_type: "auto_retry_start",
             attempt,
@@ -5773,7 +5887,7 @@ impl AgentSession {
         };
         {
             let mut dispatch = lock(&dispatch);
-            if !dispatch.recovery_used {
+            if dispatch.recovery_used == ThinkingTimeoutRecovery::None {
                 return;
             }
             dispatch.cancelled = true;
@@ -5797,7 +5911,7 @@ impl AgentSession {
                 .as_ref()
                 .is_some_and(|dispatch| {
                     let dispatch = lock(dispatch);
-                    dispatch.recovery_used && !dispatch.cancelled
+                    dispatch.recovery_used != ThinkingTimeoutRecovery::None && !dispatch.cancelled
                 })
     }
 
@@ -5996,7 +6110,7 @@ fn slash_command_name(text: &JsString) -> JsString {
 }
 
 fn duplicate_fingerprint(message: &AssistantMessage) -> String {
-    let text = get_assistant_message_text(message);
+    let text = get_assistant_public_text(message);
     pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json!({"text":text,"stopReason":message.stop_reason}))
 }
 
@@ -6234,6 +6348,20 @@ impl AgentSession {
             .collect()
     }
 
+    fn active_tool_names_for_reload(&self) -> Vec<String> {
+        let previous_tool_names = self
+            .get_all_tools()
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect::<Vec<_>>();
+        let active_tool_names = self.get_active_tool_names();
+        crate::core::tools::get_reload_active_tool_names(
+            &previous_tool_names,
+            &active_tool_names,
+            self.inner.initial_active_tool_names.as_deref(),
+        )
+    }
+
     pub fn get_tool_definition(&self, name: &str) -> Option<ToolDefinition> {
         self.find_tool_definition(name).map(|entry| entry.definition)
     }
@@ -6363,7 +6491,7 @@ impl AgentSession {
     ) -> Result<crate::core::compaction::CompactionResult, AgentSessionError> {
         let was_running_agent_turn = self.is_streaming();
         self.disconnect_from_agent();
-        self.abort().await?;
+        self.stop_agent_run().await;
         self.cancel_background_compaction().await;
         let controller_abort = AbortController::new();
         let abort = controller_abort.signal();
@@ -6439,8 +6567,9 @@ impl AgentSession {
             ))
         } else {
             self.remove_trailing_interrupted_assistant(remove_tool_use_assistant);
+            let start_messages = self.apply_continuation_before_agent_start().await;
             drop(guard);
-            self.run_agent_continuation().await
+            self.run_agent_continuation(start_messages, false).await
         };
         self.flush_pending_bash_messages();
         result
@@ -7579,6 +7708,15 @@ impl AgentSession {
                         summary_entry: None,
                     });
                 }
+                if abort.aborted() {
+                    *lock(&self.inner.branch_summary_abort_controller) = None;
+                    return Ok(NavigateTreeResult {
+                        editor_text: None,
+                        cancelled: true,
+                        aborted: Some(true),
+                        summary_entry: None,
+                    });
+                }
                 if let Some(summary) = result.summary
                     && options.summarize == Some(true)
                 {
@@ -7880,17 +8018,15 @@ impl AgentSession {
 
     /// Text content of the last assistant message.
     pub fn get_last_assistant_text(&self) -> Option<JsString> {
-        let last_assistant = self.messages().into_iter().rev().find(|message| {
+        let last_assistant_text = self.messages().into_iter().rev().find_map(|message| {
             let AgentMessage::Assistant(assistant) = message else {
-                return false;
+                return None;
             };
-            !(assistant.stop_reason == StopReason::Aborted && assistant.content.is_empty())
+            let text = get_assistant_public_text(&assistant);
+            let is_public_reply = assistant.stop_reason == StopReason::Stop || !text.trim().is_empty();
+            is_public_reply.then_some(text)
         })?;
-        let AgentMessage::Assistant(assistant) = last_assistant else {
-            return None;
-        };
-        let text = get_assistant_message_text(&assistant);
-        let trimmed = text.trim();
+        let trimmed = last_assistant_text.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     }
 
@@ -8060,7 +8196,11 @@ impl AgentSession {
             .reload()
             .await
             .map_err(AgentSessionError::new)?;
-        self.build_runtime(Some(self.get_active_tool_names()), Some(previous_flag_values), true)?;
+        self.build_runtime(
+            Some(self.active_tool_names_for_reload()),
+            Some(previous_flag_values),
+            true,
+        )?;
 
         let has_bindings = lock(&self.inner.extension_ui_context).is_some()
             || lock(&self.inner.extension_command_context_actions).is_some()
@@ -9222,6 +9362,10 @@ impl AgentSession {
                 .unwrap_or_else(|| "Tool execution was blocked".to_owned().into());
             return Ok(create_tool_call_error_result(reason));
         }
+        // A tool_call handler can abort the turn; do not run its nested tool call.
+        if signal.as_ref().is_some_and(|signal| signal.aborted()) {
+            return Ok(create_tool_call_error_result("Operation aborted"));
+        }
         let args = before_context.args_snapshot();
         let result = match tool
             .execute(tool_call_id, args.clone(), signal, Arc::new(|_| Ok(())), None)
@@ -9459,3 +9603,6 @@ mod capabilities_tests;
 
 #[cfg(test)]
 mod compaction_retry_tests;
+
+#[cfg(test)]
+mod reload_active_tool_tests;

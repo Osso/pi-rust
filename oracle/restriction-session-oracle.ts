@@ -42,6 +42,31 @@ async function main(): Promise<void> {
 	const source = pathToFileURL(process.argv[2]);
 	const { createHarness } = await import(new URL("../../test/suite/harness.ts", source).href);
 	const { fauxAssistantMessage, fauxToolCall } = await import(new URL("../../../ai/src/index.ts", source).href);
+	const createValidationResponse = (scenario: string) => {
+		if (scenario === "malformed") return fauxAssistantMessage("not JSON", { timestamp: 0 });
+		if (scenario === "validationError") {
+			return fauxAssistantMessage("", {
+				stopReason: "error",
+				errorMessage: "Validation failed",
+				timestamp: 0,
+			});
+		}
+		if (scenario === "validationTool") {
+			return fauxAssistantMessage(
+				fauxToolCall("echo", { text: "forbidden" }, { id: "validate-tool" }),
+				{ stopReason: "toolUse", timestamp: 0 },
+			);
+		}
+		return fauxAssistantMessage(
+			JSON.stringify({
+				allowed: scenario !== "denied",
+				task: TASK,
+				reason: "Repository metadata only.",
+				basisQuote: PROPOSAL.basisQuote,
+			}),
+			{ timestamp: 0 },
+		);
+	};
 	serve(async (request) => {
 		const calls: string[][] = [];
         const providers: string[] = [];
@@ -93,9 +118,7 @@ async function main(): Promise<void> {
         });
 		try {
 			const refusal = () => fauxAssistantMessage("", { stopReason: "error", errorMessage: RESTRICTION, timestamp: 0 });
-			const validation = request.scenario === "malformed" ? fauxAssistantMessage("not JSON", { timestamp: 0 })
-				: request.scenario === "validationTool" ? fauxAssistantMessage(fauxToolCall("echo", { text: "forbidden" }, { id: "validate-tool" }), { stopReason: "toolUse", timestamp: 0 })
-				: fauxAssistantMessage(JSON.stringify({ allowed: request.scenario !== "denied", task: TASK, reason: "Repository metadata only.", basisQuote: PROPOSAL.basisQuote }), { timestamp: 0 });
+			const validation = createValidationResponse(request.scenario);
             const operation = request.scenario === "quota" ? fauxAssistantMessage("", { stopReason: "error", errorMessage: "You have hit your ChatGPT usage limit", timestamp: 0 })
                 : request.scenario === "overflow" ? fauxAssistantMessage("", { stopReason: "error", errorMessage: "maximum context length exceeded", timestamp: 0 })
                 : request.scenario === "repeatFlag" ? refusal()

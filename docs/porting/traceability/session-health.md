@@ -1,6 +1,6 @@
 # coding-agent session-health traceability
 
-Pinned source: `packages/coding-agent/src/core/session-health.ts` at `258073c32` (current target; baseline `532f7d12cd19235081bd4d6e425bde185652d86f`).
+Pinned source: `packages/coding-agent/src/core/session-health.ts` at `e731bb033` (re-pin from `258073c32`; baseline `532f7d12cd19235081bd4d6e425bde185652d86f`).
 
 **VERIFIED:** Source commit `f0e146cf8` removes `SessionBroadcastResult`; Rust commit `f864bbbfb` deletes the Rust-only `SessionBroadcastResult` and `SessionBroadcastOutcome`. The current pinned `core/session-health.ts` also has no generation-advance export, so the Rust-only `advance_generation_for_pid` helper and its cases are retired. Database generation updates remain in `session-control-db`. Health record/status behavior remains covered by the focused tests and differential proof.
 
@@ -17,7 +17,7 @@ Differential proof: request `27008` runs the pinned module and the Rust port ove
 | `isStickyDead` | `dead` and `checkedGeneration === agentGeneration` | `is_sticky_dead` (also requires `checkedGeneration` to be present); differential `27008` |
 | `isSessionEligibleToReceive` | `ok` and not sticky dead | `is_session_eligible_to_receive`; differential `27008` |
 | `deriveLiveStatus` | `dead`/null pid/non-ok → ended; parseable and `now - lastActive <= staleMs` → running; else idle | `derive_live_status`; focused boundary/offset tests, differential `27008` |
-| `parseGoalObjective` | Trim; JSON object `objective` string wins when non-empty; otherwise the trimmed payload; falsy/empty → null | `parse_goal_objective(Option<&Value>)`; focused cases, differential `27008` |
+| `parseGoalObjective` | Trim; a JSON object with any defined `completedAt` returns null; otherwise a non-empty `objective` string wins; other payloads retain the trimmed text; empty → null | `parse_goal_objective(Option<&JsString>)`; focused completed/paused cases and differential `27008` |
 | `endSessionHealth` | Clears pid, marks dead for the current generation, zero latency, updates timestamps | `end_session_health`; differential `27008` |
 
 ## Date parsing boundary

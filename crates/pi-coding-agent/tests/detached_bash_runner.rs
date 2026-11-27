@@ -22,7 +22,7 @@ use pi_coding_agent::core::lifecycle_coordinator::{
     LifecycleCommandResult, LifecycleCoordinator, LifecycleCoordinatorOptions,
 };
 use pi_coding_agent::core::multi_agent_store::{AgentLifecycle, MultiAgentStore, MultiAgentStoreOptions};
-use pi_coding_agent::core::runtime_process::{ProcessIdentity, read_process_identity};
+use pi_coding_agent::core::runtime_process::{ProcessIdentity, is_process_identity_alive, read_process_identity};
 use pi_coding_agent::core::session_control_db::{
     EnqueueRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
     enqueue_runtime_mailbox_message, read_multi_agent_agent, register_runtime_mailbox_listener,
@@ -1055,6 +1055,91 @@ async fn kills_a_payload_that_ignores_sigterm_after_timeout_grace() {
     let completion: serde_json::Value = serde_json::from_str(&fs::read_to_string(completion_path).unwrap()).unwrap();
     assert_eq!(completion["signal"], "SIGKILL");
     assert_eq!(completion["timedOut"], true);
+}
+
+#[tokio::test]
+async fn waits_for_surviving_child_after_payload_leader_exits_on_sigterm() {
+    let fixture = fixture("2026-11-26T00:00:00.000Z");
+    let job_id = fixture.controller.allocate_job_id(DetachedJobAgentType::Bash).unwrap();
+    let root = fixture.directory.path();
+    let activation: JsString = root.join("activation.json").to_str().unwrap().into();
+    let completion_path = root.join("foreground-completed");
+    let completion: JsString = completion_path.to_str().unwrap().into();
+    let ready_path = root.join("child-ready");
+    let child_pid_path = root.join("child.pid");
+    let child_exit_path = root.join("child-exited");
+    let command = pi_js_compat::js_format!(
+        "(trap '' TERM; trap 'printf exited > {}' EXIT; printf ready > {}; while :; do sleep 0.02; done) & child=$!; printf '%s' \"$child\" > {}; exec sleep 10",
+        child_exit_path.to_str().expect("utf-8 test path"),
+        ready_path.to_str().expect("utf-8 test path"),
+        child_pid_path.to_str().expect("utf-8 test path"),
+    );
+    let mut data = manifest(&fixture, &job_id, &activation, &completion, vec!["-c".into(), command]);
+    data.timeout_ms = Some(300.0);
+    let manifest_path: JsString = root.join("launch.json").to_str().unwrap().into();
+    write_detached_bash_launch_manifest(&manifest_path, &data).unwrap();
+
+    let mut runner = tokio::spawn({
+        let manifest_path = manifest_path.clone();
+        async move { run_detached_bash_runner(&manifest_path, None).await }
+    });
+    let payload_path = Path::new(&encode_node_utf8(&data.artifacts.directory)).join("payload.json");
+    wait_for(
+        || ready_path.exists() && child_pid_path.exists() && payload_path.exists(),
+        "SIGTERM-resistant child ready",
+    )
+    .await;
+
+    let payload_identity = read_payload_identity(&payload_path);
+    let _cleanup = PayloadGroupCleanup(payload_identity.pid);
+    let child_pid = fs::read_to_string(&child_pid_path)
+        .expect("child pid")
+        .parse::<u32>()
+        .expect("numeric child pid");
+    let child_identity = read_process_identity(child_pid).expect("child process identity");
+
+    wait_for(
+        || !is_process_identity_alive(&payload_identity),
+        "payload leader exit after SIGTERM",
+    )
+    .await;
+    assert!(is_process_identity_alive(&child_identity), "child must survive SIGTERM");
+
+    let early_result = tokio::time::timeout(Duration::from_millis(500), &mut runner).await;
+    let child_alive_during_grace = is_process_identity_alive(&child_identity);
+    assert!(
+        early_result.is_err() && child_alive_during_grace,
+        "runner must wait while the SIGTERM-resistant child remains in the payload group"
+    );
+
+    let result = tokio::time::timeout(Duration::from_secs(3), &mut runner).await;
+    if result.is_err() {
+        let _ = terminate_foreground_runner(payload_identity.pid, Signal::KILL);
+        let _ = runner.await;
+    }
+    assert!(
+        result.is_ok(),
+        "runner must finish after SIGKILL ends the payload group"
+    );
+    let result = result.unwrap().expect("runner join").expect("runner result");
+    assert_eq!(result.exit_code, None);
+    assert!(
+        !is_process_identity_alive(&child_identity),
+        "SIGKILL must stop the child"
+    );
+    assert!(!child_exit_path.exists(), "SIGKILL must not run the child's EXIT trap");
+
+    let completion: serde_json::Value = serde_json::from_str(&fs::read_to_string(completion_path).unwrap()).unwrap();
+    assert_eq!(completion["signal"], "SIGTERM");
+    assert_eq!(completion["timedOut"], true);
+}
+
+struct PayloadGroupCleanup(u32);
+
+impl Drop for PayloadGroupCleanup {
+    fn drop(&mut self) {
+        let _ = terminate_foreground_runner(self.0, Signal::KILL);
+    }
 }
 
 fn read_payload_identity(path: &Path) -> ProcessIdentity {

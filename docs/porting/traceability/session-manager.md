@@ -383,3 +383,20 @@ factories/parent journal. Proof: `lossless_session_projections` (RED `session-pr
 ## Fallible UUID consumer migration (2026-10-25)
 
 Parent-approved mechanical prerequisite: source :280–286 generateId and :290/:340 migration throws propagate through Result. Native generate-id/collision loop, v1 migration, branch-label construction and append/open/load preserve their exact existing ordering and partial state; only crypto failure is newly representable. Original NativeNodeError is boxed through the existing SessionManagerError authority, not converted to text or routed uncaught. System UUID uses the shared [crypto error contract](../../specs/crypto-random-failures.md). Positive caller fixtures must assert the returned Result; checkpoint proof remains open during this signature migration.
+
+## Re-pin delta: session-manager.ts at e731bb033 (2026-11-26)
+
+The source history between `258073c32` and `e731bb033` contains six manager commits:
+
+| Source commit | Frozen behavior | Rust mapping and focused proof |
+|---|---|---|
+| `a82bb8829` | Push post-compaction entries one at a time rather than spreading a very large slice into `push`. | `build_context_entries` already appends iteratively. `session_manager::very_large_compacted_histories_build_context_entries_iteratively` passes for 200,000 custom entries (`/tmp/pi-rust-repin3/core-modes/session-manager-large-context-postcommit.log`). |
+| `1d0ef8d70` | Reject a transcript in session-info scans when the first header has no string `id`. | `build_session_info` checks the raw header field before accepting it. RED: `session-manager-backfill-header-id-red.log`; GREEN: `session-manager-header-id-final.log`. |
+| `255907876` | When relocation moves a transcript, retarget its incomplete-tail marker if the marker names the moved file. | `SessionManager::relocate` retargets `unterminated_session_file` before changing `session_file`. RED: `session-manager-relocation-tail-red.log`; GREEN: `session-manager-relocation-tail-green.log`. |
+| `c436754ec` | Do not change the leaf before a branch-summary append succeeds. | `SessionManager::branch_with_summary` leaves the prior leaf for `append_entry` to replace on success. RED: `session-manager-branch-write-red.log`; GREEN: `session-manager-branch-write-green.log`. |
+| `a1d28c2e6` | Resolve relative session-directory paths against process CWD at create/open/continue/fork/list/find/listArchived/listAll and metadata-prefix boundaries. | The Rust entry points and indexed prefix use `resolve`. RED: `session-manager-relative-lifecycle-red.log` and `session-manager-relative-scope-existing.log`; GREEN: `session-manager-relative-lifecycle-green.log` and `session-manager-relative-listings-green.log`. |
+| `e33d4863e` | For context reads, resolve an original `.jsonl` input to its archive when the plain file is absent. | `load_session_context_entries` resolves through `read_session_transcript_path` before checking existence. RED: `session-manager-archive-context-red.log`; GREEN: `session-manager-archive-context-green.log`. |
+
+Implementation commits: `e9077d5d1` and the Clippy cleanup `e562517cd`. VERIFIED: the seven focused Rust regressions passed after the behavior commit; after the lint cleanup, the header-ID test passed again. Touched-crate Clippy passes for `pi-coding-agent-storage` and `pi-coding-agent` with `-D warnings`; `cargo fmt --check` and source inventory pass (`866` rows, `205,667` lines; status `done` 810, `gap` 29, `partial` 1, `todo` 26). Manual readability audit found no new violations; `rust-code-analysis-cli` is unavailable.
+
+VERIFIED: the pinned TypeScript changed-module suite passes 67/68 tests across four of five files (`session-manager-source-deltas-final.log`). The remaining relative-session-directory CLI test reaches Node startup but fails before session-manager code: `ERR_MODULE_NOT_FOUND` for `/home/osso/.worktrees/pi-rust-source-e731bb033/node_modules/@earendil-works/pi-ai/dist/index.js` (`session-manager-relative-source-verbose.log`). The source checkout is read-only, so no package build was run there. Native frozen-oracle lifecycle and listing tests cover the manager path behavior.

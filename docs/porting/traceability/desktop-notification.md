@@ -1,8 +1,8 @@
 # coding-agent desktop-notification traceability
 
-Pinned source: `packages/coding-agent/src/core/desktop-notification.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`.
+Pinned baseline: `packages/coding-agent/src/core/desktop-notification.ts` at `532f7d12cd19235081bd4d6e425bde185652d86f`. Re-pin source: `e731bb033bb709a44d51aba6241411ad1123424e` from `258073c32`.
 
-Proof: `crates/pi-coding-agent/tests/desktop_notification.rs` runs the notifier in a child process whose `PATH` holds fake `notify-send`, `busctl`, and `setsid` executables, then asserts the exact argv each one received.
+Proof: `crates/pi-coding-agent/tests/desktop_notification.rs` runs the notifier in a child process whose `PATH` holds fake `notify-send`, `busctl`, and `setsid` executables, then asserts the exact argv. `agent_session_runtime.rs` proves live provider updates; `ask_questions_tool.rs` proves the explicit SDK-session path with the provider unset.
 
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|
@@ -12,6 +12,8 @@ Proof: `crates/pi-coding-agent/tests/desktop_notification.rs` runs the notifier 
 | `DesktopNotifier` | `(notification) => handle \| undefined` | `trait DesktopNotifier` |
 | `toDesktopNotificationHandle` | Shape-checks a value for `close` | Not ported: dynamic shape checks have no Rust analogue (typed handle) |
 | `sendDesktopNotification` non-Linux | `undefined` | `None` when not Linux |
+| Session-aware title | Explicit session wins; otherwise use the live runtime session provider. Keep the title unchanged with no session; else prefix trimmed session name, or cwd basename plus first eight session-ID characters. | VERIFIED (2026-11-26): explicit name, unnamed fallback, explicit-over-provider, and no-session argv tests pass as 9/9 tests in `/tmp/pi-rust-repin3/core-modes/desktop_notification-f0577fe43.log`. `desktop_notification_provider_reads_the_live_runtime_session` proves live rename and unnamed fallback through the runtime provider, 1/1 in `/tmp/pi-rust-repin3/core-modes/runtime-notification-provider-4387619c5.log`. |
+| Ask-questions session context | Pass the active session directly so SDK sessions work without a runtime provider. | VERIFIED (2026-11-26): `SystemDesktopNotifier` resolves session context from the queued `ExtensionContext`; `ask_questions_notification_uses_explicit_sdk_session` passes 1/1 with the runtime provider unset. Log: `/tmp/pi-rust-repin3/core-modes/ask-questions-session-notification-6ad234ff2.log`. |
 | notify-send argv | `--print-id`, `--app-name=Pi`, `--expire-time=<ms>`, `--urgency=<u>`, title, body | Same argv; `uses_the_spec_default_expiration_and_critical_urgency`, `preserves_explicit_non_expiring_notifications_and_urgency` |
 | Defaults | Expire `-1`, urgency `critical` | `unwrap_or` defaults; same tests |
 | `createPendingDesktopNotification` | `close()` before the id resolves defers the close | `NotificationState::request_close`; `defers_close_until_the_notification_id_resolves` |
@@ -29,6 +31,7 @@ Proof at `4341289e`: fallible-notifications3tests, retained permission-prompt23t
 ## Exclusions
 
 - `toDesktopNotificationHandle` is not ported; Rust handles are typed trait objects.
+- Rust uses a weak runtime provider, registered by `AgentSessionRuntime::bind_session_runtime_actions`, rather than a module-global callback that can retain a runtime. Ask-questions passes its session explicitly, as in the pinned source.
 
 ## Discrepancies
 
@@ -38,6 +41,8 @@ Proof at `4341289e`: fallible-notifications3tests, retained permission-prompt23t
 
 Title/body stay JsString through the notifier API, encoding only at notify-send
 argv. Test process transport carries lossless JSON strings, not prematurely
-encoded notification text; raw title/body fixture checks the actual subprocess
-argv sees Node UTF-8 replacement. Fixture written but unexecuted while coding
-compilation is blocked. No runtime PASS.
+encoded notification text; the raw title/body fixture checks that the subprocess
+argv sees Node UTF-8 replacement. VERIFIED (2026-11-26):
+`notification_encodes_raw_title_and_body_only_at_notify_send_argv` passes in the
+9/9 `desktop_notification` target at
+`/tmp/pi-rust-repin3/core-modes/desktop_notification-f0577fe43.log`.

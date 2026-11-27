@@ -1,6 +1,9 @@
 //! Frozen core question-tool and panel proofs, all state isolated by Cargo runner.
+use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 use crate::shared_tool_context as tool_context;
+#[path = "support/env_probe.rs"]
+mod env_probe;
 use futures_util::FutureExt;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::desktop_notification::{DesktopNotification, DesktopNotificationHandle, DesktopNotifier};
@@ -128,6 +131,87 @@ async fn ctx(ui: Arc<Ui>) -> ExtensionContext {
         .build()
         .await
         .1
+}
+
+#[test]
+fn ask_questions_notification_uses_explicit_sdk_session() {
+    let directory = tempfile::tempdir().expect("probe directory");
+    let bin = directory.path().join("bin");
+    std::fs::create_dir(&bin).expect("probe bin directory");
+    executable_script::write_executable_script(
+        &bin.join("notify-send"),
+        "#!/bin/sh\nprintf '%s\\n' \"$5\" > \"$PI_ASK_NOTIFY_LOG\"\nprintf '42\\n'\n",
+    );
+    executable_script::write_executable_script(&bin.join("setsid"), "#!/bin/sh\nexec \"$@\"\n");
+    executable_script::write_executable_script(&bin.join("busctl"), "#!/bin/sh\nexit 0\n");
+    let log = directory.path().join("notify.log");
+    let env = [
+        ("PATH", std::ffi::OsString::from(bin.to_string_lossy().into_owned())),
+        (
+            "PI_ASK_NOTIFY_LOG",
+            std::ffi::OsString::from(log.to_string_lossy().into_owned()),
+        ),
+    ];
+    env_probe::run_probe("ask_questions_tool::ask_questions_notification_probe_child", &env);
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn ask_questions_notification_probe_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    runtime.block_on(async {
+        pi_coding_agent::core::desktop_notification::set_desktop_notification_session_provider(None);
+        let session = tool_context::in_memory_session("/repo", "sdk-session");
+        let session_name = JsString::from("SDK Session");
+        session
+            .lock()
+            .unwrap()
+            .set_session_name(Some(&session_name), None)
+            .expect("set SDK session name");
+        let ui = Ui::new(vec![keys(&["\r"])]);
+        let context = tool_context::TestContextBuilder::new("/repo", session)
+            .mode(ExtensionMode::Tui)
+            .ui(ui)
+            .build()
+            .await
+            .1;
+        let tool = pi_coding_agent::core::tools::ask_questions::create_ask_questions_tool_definition();
+        (tool.execute)(
+            "sdk-question".into(),
+            json!({
+                "blocking": true,
+                "questions": [{
+                    "question": "Proceed?",
+                    "options": [{"label": "Yes"}, {"label": "No"}]
+                }]
+            }),
+            None,
+            None,
+            Some(context),
+        )
+        .await
+        .expect("ask questions panel completes");
+    });
+    let log = std::path::PathBuf::from(std::env::var_os("PI_ASK_NOTIFY_LOG").expect("notification log"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let title = loop {
+        let title = std::fs::read_to_string(&log).unwrap_or_default();
+        if !title.is_empty() {
+            break title.trim().to_owned();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "ask-questions notification was not captured"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert_eq!(title, "SDK Session: Pi question needs input");
 }
 
 static SUPERVISOR_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -930,7 +1014,7 @@ impl DesktopNotifier for CapturedNotification {
 }
 
 #[tokio::test]
-async fn waiting_notification_title_uses_the_live_session_name() {
+async fn waiting_notification_session_uses_the_live_session_name() {
     let session = tool_context::in_memory_session("/repo", "session");
     let context = tool_context::TestContextBuilder::new("/repo", session.clone())
         .build()
@@ -947,11 +1031,8 @@ async fn waiting_notification_title_uses_the_live_session_name() {
     assert_eq!(notification_session.session_name, Some(renamed));
 
     let notifier = CapturedNotification::default();
-    assert!(notify_ask_questions_waiting(&notifier, 1, &notification_session).is_none());
-    assert_eq!(
-        *notifier.0.lock().unwrap(),
-        Some("Named SDK Session: Pi question needs input".into())
-    );
+    assert!(notify_ask_questions_waiting(&notifier, 1).is_none());
+    assert_eq!(*notifier.0.lock().unwrap(), Some("Pi question needs input".into()));
 }
 
 #[tokio::test]

@@ -701,27 +701,8 @@ impl SettingsManager {
         let mut storage = storage;
         let global_load = Self::try_load_from_storage(storage.as_mut(), SettingsScope::Global, true);
         let project_load = Self::try_load_from_storage(storage.as_mut(), SettingsScope::Project, project_trusted);
-        let mut errors = Vec::new();
-        if let Some(error) = &global_load.error {
-            errors.push(SettingsError {
-                scope: SettingsScope::Global,
-                message: error.clone(),
-            });
-        }
-        if let Some(error) = &project_load.error {
-            errors.push(SettingsError {
-                scope: SettingsScope::Project,
-                message: error.clone(),
-            });
-        }
-        for (scope, settings) in [
-            (SettingsScope::Global, &global_load.settings),
-            (SettingsScope::Project, &project_load.settings),
-        ] {
-            if let Some(error) = removed_compaction_setting_error(settings) {
-                errors.push(SettingsError { scope, message: error });
-            }
-        }
+        let mut errors = load_errors_for_scope(SettingsScope::Global, &global_load);
+        errors.extend(load_errors_for_scope(SettingsScope::Project, &project_load));
 
         let mut manager = Self {
             storage,
@@ -907,7 +888,7 @@ impl SettingsManager {
 
     pub fn get_configured_sandbox_profile(&self) -> SandboxProfileName {
         self.get_explicit_configured_sandbox_profile()
-            .unwrap_or(SandboxProfileName::WorkspaceWrite)
+            .unwrap_or(SandboxProfileName::FullAccess)
     }
 
     fn get_explicit_configured_sandbox_profile(&self) -> Option<SandboxProfileName> {
@@ -970,22 +951,20 @@ impl SettingsManager {
         }
 
         let project_load = Self::try_load_from_storage(self.storage.as_mut(), SettingsScope::Project, trusted);
+        self.errors
+            .extend(load_errors_for_scope(SettingsScope::Project, &project_load));
         self.project_settings = project_load.settings;
-        self.project_settings_load_error = project_load.error.clone();
-        if let Some(error) = project_load.error {
-            self.record_error(SettingsScope::Project, &error);
-        }
+        self.project_settings_load_error = project_load.error;
         self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
     }
 
     pub fn reload(&mut self) {
         self.flush();
         let global_load = Self::try_load_from_storage(self.storage.as_mut(), SettingsScope::Global, true);
+        self.errors
+            .extend(load_errors_for_scope(SettingsScope::Global, &global_load));
         match global_load.error {
-            Some(error) => {
-                self.global_settings_load_error = Some(error.clone());
-                self.record_error(SettingsScope::Global, &error);
-            }
+            Some(error) => self.global_settings_load_error = Some(error),
             None => {
                 self.global_settings = global_load.settings;
                 self.global_settings_load_error = None;
@@ -999,11 +978,10 @@ impl SettingsManager {
 
         let project_load =
             Self::try_load_from_storage(self.storage.as_mut(), SettingsScope::Project, self.project_trusted);
+        self.errors
+            .extend(load_errors_for_scope(SettingsScope::Project, &project_load));
         match project_load.error {
-            Some(error) => {
-                self.project_settings_load_error = Some(error.clone());
-                self.record_error(SettingsScope::Project, &error);
-            }
+            Some(error) => self.project_settings_load_error = Some(error),
             None => {
                 self.project_settings = project_load.settings;
                 self.project_settings_load_error = None;
@@ -2033,6 +2011,20 @@ fn removed_compaction_setting_error(settings: &Settings) -> Option<JsString> {
     compaction
         .contains_key("thresholdPercent")
         .then(|| "compaction.thresholdPercent was removed and is ignored; set compaction.thresholdTokens".into())
+}
+
+fn load_errors_for_scope(scope: SettingsScope, load: &SettingsLoad) -> Vec<SettingsError> {
+    let mut errors = Vec::with_capacity(2);
+    if let Some(error) = &load.error {
+        errors.push(SettingsError {
+            scope,
+            message: error.clone(),
+        });
+    }
+    if let Some(error) = removed_compaction_setting_error(&load.settings) {
+        errors.push(SettingsError { scope, message: error });
+    }
+    errors
 }
 
 fn parse_settings(content: &str) -> Result<Settings, SettingsFailure> {

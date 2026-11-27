@@ -439,8 +439,17 @@ fn fallible_full_loader_and_context_match_frozen_archive_preconditions() {
     let loaded = load_session_context_entries(&JsString::from(archive.as_str().unwrap())).unwrap();
     assert_eq!(serde_json::to_value(loaded.header).unwrap(), expected["header"]);
     assert_eq!(serde_json::to_value(loaded.entries).unwrap(), expected["entries"]);
-    assert_eq!(ts.request(&json!({"id":1,"op":"context","path":path}))["ok"], false);
-    assert!(load_session_context_entries(&JsString::from(path)).is_err());
+    let expected_original_path = call(&mut ts, json!({"op":"context","path":path}));
+    assert_eq!(expected_original_path, expected);
+    let loaded_original_path = load_session_context_entries(&JsString::from(path)).unwrap();
+    assert_eq!(
+        serde_json::to_value(loaded_original_path.header).unwrap(),
+        expected["header"]
+    );
+    assert_eq!(
+        serde_json::to_value(loaded_original_path.entries).unwrap(),
+        expected["entries"]
+    );
     assert_eq!(
         serde_json::to_value(load_entries_from_file(&JsString::from(path)).unwrap()).unwrap(),
         call(&mut ts, json!({"op":"load","path":path}))
@@ -448,6 +457,73 @@ fn fallible_full_loader_and_context_match_frozen_archive_preconditions() {
     std::fs::write(archive.as_str().unwrap(), [0, 1, 2, 3]).unwrap();
     assert_eq!(ts.request(&json!({"id":1,"op":"load","path":path}))["ok"], false);
     assert!(load_entries_from_file(&JsString::from(path)).is_err());
+}
+
+#[test]
+fn backfill_skips_session_headers_without_string_ids_like_frozen() {
+    let temp = tempfile::tempdir().unwrap();
+    let source_dir = temp.path().join("source");
+    let native_dir = temp.path().join("native");
+    let source_db = temp.path().join("source.sqlite");
+    let native_db = temp.path().join("native.sqlite");
+
+    for directory in [&source_dir, &native_dir] {
+        std::fs::create_dir_all(directory).unwrap();
+        let cwd = directory.to_string_lossy().into_owned();
+        let timestamp = "2026-11-26T00:00:00.000Z";
+        let valid_header = json!({
+            "type":"session","version":3,"id":"valid-session","timestamp":timestamp,"cwd":cwd
+        });
+        let missing_id_header = json!({
+            "type":"session","version":3,"timestamp":timestamp,"cwd":cwd
+        });
+        let user = json!({
+            "type":"message","id":"user-entry","parentId":null,"timestamp":timestamp,
+            "message":{"role":"user","content":"valid","timestamp":1}
+        });
+        std::fs::write(directory.join("valid.jsonl"), format!("{valid_header}\n{user}\n")).unwrap();
+        std::fs::write(
+            directory.join("missing-id.jsonl"),
+            format!("{missing_id_header}\n{user}\n"),
+        )
+        .unwrap();
+    }
+
+    let mut ts = oracle::TsOracle::spawn(
+        "session-manager-repin-oracle.mts",
+        "packages/coding-agent/src/core/session-manager.ts",
+    );
+    let expected = call(
+        &mut ts,
+        json!({
+            "mode":"listAll",
+            "cwd":source_dir.to_string_lossy(),
+            "dir":source_dir.to_string_lossy(),
+            "controlDbPath":source_db.to_string_lossy()
+        }),
+    );
+    let expected_ids = expected["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["id"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    let native_dir = JsString::from(native_dir.to_string_lossy().into_owned());
+    let native_db = JsString::from(native_db.to_string_lossy().into_owned());
+    let sessions = SessionManager::list_all(Some(&native_dir), None, Some(&native_db)).unwrap();
+    let actual_ids = sessions
+        .iter()
+        .map(|session| session.id.to_utf8().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(actual_ids, expected_ids);
+
+    let missing_id_path = JsString::from(
+        std::path::Path::new(native_dir.to_utf8().unwrap().as_str())
+            .join("missing-id.jsonl")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    assert!(read_session_metadata(&native_db, &missing_id_path).unwrap().is_none());
 }
 
 #[test]

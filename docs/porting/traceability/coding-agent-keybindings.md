@@ -1,6 +1,6 @@
 # Coding-agent keybindings
 
-Source: current pin `258073c32`, `coding-agent/src/core/keybindings.ts`, all 455 lines. Native: `crates/pi-coding-agent-data/src/core/keybindings.rs`. [Contract](../../specs/coding-agent-keybindings.md). The underlying registry is independently mapped in [TUI keybindings](keybindings.md).
+Source: current pin `e731bb033`, `coding-agent/src/core/keybindings.ts`, all 480 lines. Native: `crates/pi-coding-agent-data/src/core/keybindings.rs`. [Contract](../../specs/coding-agent-keybindings.md). The underlying registry is independently mapped in [TUI keybindings](keybindings.md).
 
 ## Whole-module map (2026-11-24; baseline audited 2026-10-25)
 
@@ -54,3 +54,7 @@ Source `KeybindingsManager.loadError` survives file read, JSON parse and non-obj
 ## File decoding (compat re-audit 2026-10-26)
 
 Source reads with `readFileSync(path, "utf-8")` (keybindings.ts:404-408); native reads bytes and decodes with U+FFFD replacement of invalid sequences (same rule as Node), so a stray Latin-1 byte no longer drops the file. RED/GREEN: `differential_keybindings::invalid_utf8_bytes_decode_like_node_and_keep_overrides` (/tmp/config-utf8-red*.log, /tmp/config-utf8-green.log).
+
+## Re-pin e731bb033
+
+VERIFIED (2026-11-26): source commits `efa171f6c`, `6e0c89456`, and `0e7dcee14` add `app.questions.toggleAll`, `refresh`, `new`, `listUp`, and `listDown` with exact defaults and descriptions. Rust exposes all five from `app_keybindings()`. The pinned `questions-tui.test.ts` and `questions-session-names.test.ts` pass 17/17; `keybindings_match_the_pinned_typescript_source` passes 2/2 against the full ordered pinned catalog, migration, load, and reload behavior (`/tmp/pi-rust-repin3/core-modes/keybindings-differential-final.log`). `suite_core_3 keybindings::` passes 5/5 (`/tmp/pi-rust-repin3/core-modes/keybindings-manager-final.log`), and touched-crate Clippy passes (`/tmp/pi-rust-repin3/core-modes/clippy-keybindings-final.log`). The pre-port RED remains recorded in `/tmp/pi-rust-repin3/core-session/keybindings-red.log`.

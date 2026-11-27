@@ -130,16 +130,25 @@ pub fn parse_goal_objective(goal_json: Option<&JsString>) -> Option<JsString> {
         return None;
     }
     // `JSON.parse` failures fall through to the raw payload, as in the source `catch`.
-    if let Some(objective) = json_objective(&trimmed) {
-        return Some(objective);
+    match json_objective(&trimmed) {
+        Some(ParsedGoal::Completed) => None,
+        Some(ParsedGoal::Objective(Some(objective))) => Some(objective),
+        Some(ParsedGoal::Objective(None)) | None => Some(trimmed),
     }
-    Some(trimmed)
 }
 
-fn json_objective(trimmed: &JsString) -> Option<JsString> {
+enum ParsedGoal {
+    Completed,
+    Objective(Option<JsString>),
+}
+
+fn json_objective(trimmed: &JsString) -> Option<ParsedGoal> {
     let parsed = js_json::parse_lossless(trimmed).ok()?;
+    if parsed.get("completedAt").is_some() {
+        return Some(ParsedGoal::Completed);
+    }
     let objective = parsed.get("objective")?.as_string()?.trim();
-    (!objective.is_empty()).then_some(objective)
+    Some(ParsedGoal::Objective((!objective.is_empty()).then_some(objective)))
 }
 
 pub fn end_session_health(health: &SessionHealthRecord, now_iso: &str) -> SessionHealthRecord {

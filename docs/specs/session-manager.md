@@ -8,10 +8,15 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - [x] Keep setup entries in memory until the first user or assistant message, unless recovery persistence is requested. Use exclusive initial creation. When appending to a loaded transcript, add a newline after a complete unterminated JSONL record or truncate an incomplete final record. If the path is missing, propagate the source `stat` error rather than recreating it. On transcript persistence failure, roll back the appended entry and leaf so later entries still use the last persisted parent.
 - [x] `stop_persisting()` keeps the path and in-memory history while preventing later transcript writes.
 - [x] Preserve branch, label, compaction and context semantics. When selected ancestry stops before the root or a compaction boundary, load full history before branching, extracting, or forking; keep post-compaction forks on the active slice. Rechain extracted branches after removing labels and remap a compaction boundary that points to a removed label. Branch summaries record the previous leaf as `fromId`. After reopening an active slice, editing a compaction summary rewrites the full persisted transcript and keeps summarized prefixes and inactive branches. Restore the in-memory compaction entry if the rewrite fails. Migrate legacy entries before fork writes and invoke recursive destination mkdir to preserve source errors.
+- [x] After compaction, include the full kept path and all later entries, including very large histories.
+- [x] If writing a branch summary fails, keep the previous leaf so a later append still uses the persisted parent.
+- [x] If relocation moves a transcript with an incomplete final line, move the tail-repair marker too so the next append repairs the destination file.
 - [x] Migrate legacy files in frozen mutation/write order; read-only inspection does not rewrite them. Retain the approved v1 generated-ID collision-set fix. Reject custom IDs that end in `.jsonl` or `.jsonl.zst` because those suffixes identify transcript paths.
 - [x] Match the verified resume/list/session-info branches: plain-only resume discovery, progress counts, rounded filesystem mtime dates, metadata-authoritative names and settings, archive-aware cross-session goals, and source-visible errors. Relocation preserves bytes and file mode; errors retain their original path/destination fields.
+- [x] Session-info scans require the first transcript header to contain a string `id`.
 - [x] For an active slice, seed message count, first message, and activity time from indexed whole-session metadata; when no row exists, scan the full transcript before appending or writing metadata. Rebuild this accumulator after loading full branch history.
-- [x] Normalize relative and absolute session-directory scopes before querying indexed paths. For continue selection, use indexed cwd when present, fall back to header cwd without a row, and read metadata only when a cwd filter and nonempty control DB path are present.
+- [x] Resolve relative session-directory inputs against process CWD for create, open, continue, fork, list, recent lookup, archive/listAll, and indexed path-prefix filtering. For continue selection, use indexed cwd when present, fall back to header cwd without a row, and read metadata only when a cwd filter and nonempty control DB path are present.
+- [x] A context read by the original `.jsonl` path uses its `.jsonl.zst` archive when the plain transcript is absent.
 - [x] On POSIX, default session-root discovery follows directory links and preserves their alias paths. Broken links and links to files do not hide valid session directories.
 - [ ] Verify equivalent directory-junction behavior on Windows.
 - [x] Audit all 25 `258073c32` manager source commits and 11 changed manager test files. Behavioral deltas have focused or reciprocal frozen proof; type-only edits preserve runtime behavior.
@@ -30,14 +35,16 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/repin_session_manager.rs` — current frozen reciprocal lifecycle, migrations, discovery, errors, relocation, first-message persistence, append rollback, trailing-line repair, stopped writes, active-slice metadata, indexed directory scope, metadata-cwd continue selection, default-root symlink discovery, reopened compaction-summary rewrite, ancestry reload, fork selection/migration, branch-summary source and extracted compaction-boundary repair.
+- `crates/pi-coding-agent/tests/repin_session_manager.rs` — current frozen reciprocal lifecycle, migrations, discovery, errors, relocation, first-message persistence, append rollback, trailing-line repair, stopped writes, active-slice metadata, indexed directory scope, metadata-cwd continue selection, default-root symlink discovery, reopened compaction-summary rewrite, ancestry reload, fork selection/migration, branch-summary source, branch-summary write-failure rollback, relative-directory lifecycle, relocated-tail repair, and extracted compaction-boundary repair.
+- `crates/pi-coding-agent/tests/repin_session_storage.rs` — archive-aware context reads by the original path and backfill rejection of a header without a string ID.
+- `very_large_compacted_histories_build_context_entries_iteratively` — full context projection after compaction.
 - `crates/pi-coding-agent/tests/session_manager.rs` and `differential_session_manager.rs` — traversal, metadata, settings, caps, writes and source comparisons.
 - `crates/pi-coding-agent/tests/session_manager_truthiness.rs`, `lossless_session_manager_io.rs` and `repin_session_storage.rs` — truthiness, raw UTF-16, archive/stream/inactive-history boundaries, and native index-backfill proofs.
 - `record_identity_tests` in the manager module — locked v1 collision delta versus frozen discrepancy.
 
 ## Known gaps (current cycle)
 
-The whole `258073c32` manager re-pin audit is closed. Windows junction behavior remains unverified on this Linux host. Final merge-train integration acceptance belongs to the parent.
+The whole `258073c32` manager audit and all six `e731bb033` source deltas are closed. Windows junction behavior remains unverified on this Linux host. The pinned source CLI relative-path test cannot start because `@earendil-works/pi-ai/dist/index.js` is missing; frozen manager-oracle tests cover the same path behavior. Final merge-train integration acceptance belongs to the parent.
 
 ## Out of scope
 

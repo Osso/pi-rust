@@ -10,6 +10,10 @@ Frozen commit `8ef833020` rejects direct runtime reload while a response or comp
 
 Frozen commit `425174585` keeps the current session path stable while `change_working_directory` and tools such as `spawn_agent` run in the same batch, then moves the transcript and control data at activation. Rust now stores the resolved target during preparation and relocates plus appends `cwd_changed` at activation. `prepared_relocation_keeps_the_transcript_in_place_until_activation` passes 1/1 in `/tmp/pi-rust-repin2/session-runtime2/cwd-relocation-green-final.log`; it verifies that the persisted transcript remains at its original path after prepare, then the active runtime and manager use the target cwd and contain the change note. This fixture uses an explicit stable session directory, so it does not assert a filename change. The earlier attempted RED failed before prepare because the fixture had not persisted the transcript; no valid pre-fix RED was recorded.
 
+## Re-pin e731bb033: queued input across cwd relocation (2026-11-26)
+
+VERIFIED (pinned source): `activateRelocation` removes steering and follow-up messages from the outgoing Agent before session replacement, then restores each queue to the replacement Agent before the replacement callback. The source regression `change-working-directory-follow-up.test.ts` runs a relocated turn and checks that its queued follow-up appears once. Rust returns the separate message vectors from `Agent::clear_steering_queue` and `clear_follow_up_queue`, then restores them to the replacement Agent. `relocation_preserves_queued_steering_and_follow_up_messages` checks exact queue contents; `relocated_follow_up_is_sent_once_after_the_relocated_turn` drives the actual runtime through relocation and asserts the follow-up appears once in the next provider request. VERIFIED (2026-11-26): the end-to-end test passes 1/1 at `/tmp/pi-rust-repin3/core-session/runtime-relocated-follow-up.log`; its factory restores transcript messages through `build_session_context_with_identities`, and its faux replies end the relocated turn before checking follow-up delivery.
+
 ## Pinned fork results (2026-11-23)
 
 Frozen commit `1a2bc009c` returns selected text when an extension cancels a before-fork of a user message; commit `55d47e1f5` opens a persisted fork with the live runtime cwd instead of the stale transcript header. `cancelled_before_fork_returns_selected_user_text` reproduces the omitted text and passes 1/1 in `/tmp/pi-rust-repin2/session-runtime2/cancelled_before_fork_returns_selected_user_text-{red,green}.log`. `fork_keeps_the_live_cwd_after_relocation` reproduces the cwd reset and passes 1/1 in `/tmp/pi-rust-repin2/session-runtime2/fork_keeps_the_live_cwd_after_relocation-{red,green}.log`. Rust returns text only for the frozen before/user-message case and passes the current cwd as the persisted-session open override.
@@ -17,6 +21,18 @@ Frozen commit `1a2bc009c` returns selected text when an extension cancels a befo
 ## Pinned import collision (2026-11-23)
 
 Frozen commit `54f22777b` chooses the first available numbered filename when an import basename exists in the session directory, then copies with `COPYFILE_EXCL`. The source test `agent-session-runtime.test.ts` verifies that `collision.jsonl` stays unchanged and the import becomes `collision-1.jsonl`. Rust previously overwrote the stored transcript; `importing_a_session_with_a_colliding_name_preserves_the_existing_session` reproduces RED in `/tmp/pi-rust-repin2/session-runtime2/import-collision-red.log` and passes after the fix in `import-collision-green.log`. Rust now checks the destination name sequence and creates the selected file exclusively.
+
+## Re-pin e731bb033: failed import cleanup (2026-11-26)
+
+VERIFIED (pinned source): after copying an import, `importFromJsonl` removes the destination with force when cwd validation fails and the resolved source/destination paths differ, then rethrows the original validation error. This prevents a failed import from changing the next collision name. Rust now removes that copy before returning the cwd error; a cleanup failure is propagated with Node-style `unlink` context, while `NotFound` matches `force`. VERIFIED (2026-11-26): `failed_import_with_missing_cwd_removes_copy_and_allows_retry` passes 1/1 at `/tmp/pi-rust-repin3/core-modes/import-missing-cwd-c80763db7.log`; it proves the source remains, the failed destination is absent, the current session stays active, and retry creates only `moved.jsonl`.
+
+## Re-pin e731bb033: in-memory fork shutdown ordering (2026-11-26)
+
+VERIFIED (pinned source): the non-persisted `fork` path emits `session_shutdown` with the outgoing session file before it mutates the shared `SessionManager` with `newSession` or `createBranchedSession`. Rust captures the existing manager handle, tears down first, then mutates it and builds the replacement runtime. VERIFIED (2026-11-26): `in_memory_fork_tears_down_before_mutating_the_shared_session_manager` passes 1/1 at `/tmp/pi-rust-repin3/core-session/runtime-in-memory-fork-order.log`; it covers both `ForkPosition::Before` (new session) and `ForkPosition::At` (branched clone), and the shutdown handler sees the outgoing leaf before either mutation.
+
+## Re-pin e731bb033: live runtime notification provider
+
+Commit `c8166442a` installs the current runtime session provider so generic notifications use live session metadata. Rust binds a weak runtime provider in `bind_session_runtime_actions`, reads the current session manager for each call, and keeps ask-questions on its explicit SDK-session path. The changed source tests are `desktop-notification-session-name.test.ts`; Rust proves live rename and unnamed cwd/ID fallback in `desktop_notification_provider_reads_the_live_runtime_session`, and the explicit SDK path in `ask_questions_notification_uses_explicit_sdk_session`. See the [desktop-notification trace](desktop-notification.md) for title formatting and argv proof.
 
 ## Pinned interrupted-run continuation (2026-11-23)
 
@@ -203,7 +219,7 @@ CallbackError carriers. Logs: `/tmp/pi-rust-repin-lossless-interactive/`.
 | Session replacement re-binds the extension runner's `sessionManager` | `create_runtime` builds a new `AgentSession`, whose `build_runtime` passes the new shared handle | `session_replacement_rebinds_the_shared_extension_handle` |
 | `dispose` | `dispose` | `tests/agent_session_runtime.rs::dispose_emits_session_shutdown_quit_before_invalidating_the_session` |
 | `prepare/activateToolResultRelocation` | same | `bound_runtime_actions_relocate_through_the_extension_context` |
-| `bindSessionRuntimeActions` | `AgentSessionRuntime::bind_session_runtime_actions` in constructor/apply | `bound_runtime_actions_relocate_through_the_extension_context` |
+| `bindSessionRuntimeActions` | `AgentSessionRuntime::bind_session_runtime_actions` in constructor/apply | `bound_runtime_actions_relocate_through_the_extension_context`; `desktop_notification_provider_reads_the_live_runtime_session` (1/1; [notification proof](desktop-notification.md)) |
 | `emitBeforeSwitch` / `emitBeforeFork` | `emit_before_switch` / `emit_before_fork` | cancellation test |
 | `teardownCurrent` | `teardown_current` | shutdown event test |
 | `finishSessionReplacement` | `finish_session_replacement` | `withSession` receives `ReplacedSessionContext` |

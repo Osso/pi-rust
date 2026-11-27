@@ -34,7 +34,7 @@ pub fn command_context_actions(session: SharedSession, runtime: SharedRuntime) -
         show_sandbox_selector: Arc::new(|| Ok(())),
         wait_for_idle: Arc::new(move || {
             let session = lock(&wait_for_idle_session).clone();
-            Box::pin(async move { session.agent().wait_for_idle().await })
+            Box::pin(async move { session.wait_for_idle().await })
         }),
         new_session: Arc::new(move |options: Option<NewSessionOptions>| {
             let runtime = new_session_runtime.clone();

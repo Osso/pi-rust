@@ -8,15 +8,21 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 - [x] A prepared tool-result cwd relocation prevents a later session replacement from starting until activation releases the lifecycle transition.
 - [x] When an extension cancels a before-fork of a user message, return that message's selected text and keep the current session.
 - [x] Fork a persisted session with the live runtime cwd, even when its transcript header records the previous cwd.
+- [x] For an in-memory fork or clone, emit shutdown before changing the shared session manager; the shutdown callback must observe the outgoing branch for both `Before` and `At` positions. `in_memory_fork_tears_down_before_mutating_the_shared_session_manager` covers both paths.
 - [x] Keep the transcript at its current path between cwd-relocation preparation and post-batch activation; move it and its control data only during activation.
+- [x] Preserve queued steering and follow-up messages across cwd relocation, keeping each message in its original queue. `relocation_preserves_queued_steering_and_follow_up_messages` checks queue contents; `relocated_follow_up_is_sent_once_after_the_relocated_turn` checks actual delivery exactly once.
 - [x] Missing import paths retain `SessionImportFileNotFoundError` name, message and `filePath` through the existing callback carrier. Interactive recovery checks the retained error type, not its message prefix; a later ordinary factory failure with similar text remains fatal.
 - [x] Import basename collisions preserve the existing session file and write the imported session to the next free `-N` filename.
+- [x] If the imported session's cwd is invalid and no override is supplied, remove the failed destination copy before returning the error; preserve the source and allow a retry with a valid cwd override. `failed_import_with_missing_cwd_removes_copy_and_allows_retry` passes 1/1 (2026-11-26).
 - [x] Serialize all lifecycle transitions in frozen FIFO order, release after failure, and release prepared relocation before continuing the replacement session.
 - [x] Invoke before-invalidate, before-process-restart and rebind hooks at their frozen boundaries; interactive mode uses that authority instead of partial session adoption.
 - [x] Match reload, working-directory recovery, archived resume/trust propagation, restart cleanup and creation/teardown side effects.
+- [x] On reload, keep current active tools and restore only default names absent from the prior registry; `initialActiveToolNames` `undefined` differs from a supplied empty list.
+- [x] If another live runtime owns the target session, fail before teardown with `SessionOpenElsewhereError`; interactive resume rethrows it for error display instead of treating it as a missing-CWD or fatal runtime error.
 - [x] Reject runtime reload while a response streams or compaction runs. Keep the operation active and return the frozen error for the matching state.
 - [x] Restart resolves trailing pending calls before its notice: first matching detached job wins, restart_self succeeds, other unfinished calls receive an interruption error. Resume handoff clears CLI provider/model/thinking overrides; empty session handoffs and empty notices are rejected/skipped like frozen. [Source/proof](../porting/traceability/self-restart.md).
 - [x] Restored-session continuation returns true for a trailing `self_restart` notice with `details.interruptedRun === true`, even when the previous input is custom. False or absent markers use the normal message rules. [Traceability](../porting/traceability/agent-session-continuation.md).
+- [x] A length-stopped assistant response is terminal, even when it contains tool calls; those calls did not run.
 - [x] Capture streaming state before restart teardown, pass it to the process-restarter options, and store it in the details of an in-process `self_restart` notice.
 - [x] The default process restart carries this flag through `SelfRestartRequest`, the exec environment, and the persisted notice so the next process can continue. [Process proof](../porting/traceability/self-restart.md#re-pin-258073c32-interrupted-run-marker).
 - [x] Teardown emits shutdown, invokes beforeInvalidate, removes an abandoned empty session, then disposes that captured session. Do not pre-abort or add queue_update events; failures stop subsequent steps. Real frozen/native queue-event RED drives this correction; the source/native queue-event proofs pass.
@@ -28,6 +34,7 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 - [x] beforeProcessRestart/setup/withSession reject at their frozen await boundaries, preserving original error/value and setup writes while skipping later steps. Setup receives the live `SharedSessionManager`, so writes before and after an await remain visible even on rejection. Do not clone/publish manager snapshots or hold its lock across awaits. Shared extension adapters must not recover outside runtime. Interactive switch/fork preserve withSession, fork defaults Before and applies frozen editor/pending-summary success state.
 - [x] Preserve existing standalone/noSupervisor rejection boundaries, common-pin fork behavior and native CallbackError projections during re-port.
 - [x] Service creation preserves an SDK-supplied false value for boolean extension flags; a bare/string-valued flag keeps the frozen true behavior.
+- [x] When `ModelRegistry.getError()` returns a message during service creation, append one non-fatal `warning` diagnostic with the `models.json error: ` prefix; the CLI reports it once through runtime diagnostics.
 
 ## How it works
 
@@ -41,7 +48,9 @@ Port the whole frozen `core/agent-session-runtime.ts` at the common pin. [Source
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/agent_session_runtime.rs` — real runtime lifecycle and replacement behavior.
+- `crates/pi-coding-agent/tests/agent_session_runtime.rs` — real runtime lifecycle and replacement behavior, including queued-message relocation and exactly-once delivery, failed-import retry, and in-memory fork/clone teardown ordering.
+- `core::agent_session::reload_active_tool_tests::reload_active_tool_names_add_only_new_defaults_allowed_by_initial_configuration` — ordered default-name restoration and `None` versus `Some([])`.
+- `ui_tests::resume_open_elsewhere_error_is_returned_before_current_session_teardown`, the focused interactive `resume_` tests, and `suite_session_1::repin_storage_control_eligibility` — typed open-elsewhere refusal before teardown; both focused filters pass 4/4 (2026-11-26).
 - `crates/pi-coding-agent/tests/support/runtime_restart.rs` — isolated physical-cwd deletion and relocation behavior.
 - `oracle/agent-session-runtime-gate-oracle.mts` — actual frozen prepare/new/activate gate differential.
 - `oracle/agent-session-runtime-rebind-oracle.mts` — held rebind and worker/owner FIFO characterization.

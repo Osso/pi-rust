@@ -24,6 +24,18 @@ fn parses_goal_objectives_from_json_payloads() {
         Some("ship list_sessions".into())
     );
     assert_eq!(
+        parse_goal_objective(Some(&JsString::from(
+            r#"{"objective":"Ship release","completedAt":"2026-01-01T00:20:00.000Z"}"#,
+        ))),
+        None
+    );
+    assert_eq!(
+        parse_goal_objective(Some(&JsString::from(
+            r#"{"objective":"Fix flaky test","pausedAt":"2026-01-01T00:20:00.000Z"}"#,
+        ))),
+        Some("Fix flaky test".into())
+    );
+    assert_eq!(
         parse_goal_objective(Some(&JsString::from("raw goal text"))),
         Some("raw goal text".into())
     );

@@ -4,6 +4,10 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## What it must do
 
+### Extension listeners
+
+- [x] Replacing an extension set removes its listeners after the new set loads, while direct shared-bus listeners survive repeated reloads.
+
 ### Context files
 
 - [x] Load context candidates only when they resolve to regular files; skip directories, missing paths, and non-directory parents without warnings.
@@ -12,7 +16,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ### Rule files
 
-- [x] Load only regular `.md` files, follow symlinks to regular files, skip directories and broken symlinks, sort names by UTF-16 code units, trim contents, and omit empty files.
+- [x] Load only regular `.md` files, follow symlinks to regular files, skip directories, dangling symlinks, and self-referential symlinks, sort names by UTF-16 code units, trim contents, and omit empty files.
 
 ### Skills
 
@@ -41,7 +45,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-tools/src/core/resource_loader.rs` — context, rule, resource, and prompt discovery.
+- `crates/pi-coding-agent-tools/src/core/resource_loader.rs` — context, rule, resource, prompt discovery, and reload-scoped extension event listeners.
 - `crates/pi-coding-agent-tools/src/core/skills.rs` — skill frontmatter validation, directory loading, and ignore-rule rebasing.
 - `crates/pi-coding-agent-packages/src/core/package_manager.rs` — auto-skill discovery and ignore-rule rebasing.
 - `crates/pi-coding-agent-tools/src/core/rules_scope.rs` — shared and scoped rule-directory mapping.
@@ -52,7 +56,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/resource_loader.rs`
+- `crates/pi-coding-agent/tests/resource_loader.rs`, including `reload_replaces_extension_event_listeners_and_preserves_host_listeners`
 - `crates/pi-coding-agent/tests/skills.rs`
 - `crates/pi-coding-agent/tests/package_manager.rs`
 - `crates/pi-coding-agent-tools/src/core/extensions/native_identity_tests.rs`
@@ -60,7 +64,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## Known gaps (current cycle)
 
-- [ ] Run the parent integration gate; focused tests, formatting, touched-crate Clippy, and source inventory pass for this slice.
+- [ ] Run the parent integration gate; event-bus 12/12 and resource-loader 35/35 focused tests pass, and formatting passed. Current Clippy and source inventory remain unverified.
 
 ## Out of scope
 

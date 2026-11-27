@@ -1,6 +1,7 @@
 //! Channel event bus (`core/event-bus.ts`).
 
 use std::any::Any;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use futures_util::future::BoxFuture;
@@ -66,6 +67,7 @@ pub struct EventBusController {
 
 struct Listener {
     id: u64,
+    active: Arc<AtomicBool>,
     channel: JsString,
     handler: ListenerHandler,
 }
@@ -86,20 +88,27 @@ impl EventBusController {
     }
 
     pub fn clear(&self) {
-        self.listeners().clear();
+        let mut listeners = self.listeners();
+        for listener in listeners.iter() {
+            listener.active.store(false, Ordering::Release);
+        }
+        listeners.clear();
     }
 
     fn subscribe(&self, channel: &JsString, handler: ListenerHandler) -> Subscription {
         let mut listeners = self.listeners();
         let id = listeners.iter().map(|listener| listener.id).max().unwrap_or(0) + 1;
+        let active = Arc::new(AtomicBool::new(true));
         listeners.push(Listener {
             id,
+            active: Arc::clone(&active),
             channel: channel.clone(),
             handler,
         });
         Subscription {
             listeners: Arc::downgrade(&self.listeners),
             id,
+            active,
         }
     }
 
@@ -157,9 +166,12 @@ impl EventBus for EventBusController {
     }
 }
 
+#[derive(Clone)]
 pub struct Subscription {
     listeners: Weak<Mutex<Vec<Listener>>>,
     id: u64,
+    // Reload and runtime cleanup may unsubscribe the same listener.
+    active: Arc<AtomicBool>,
 }
 
 impl Subscription {
@@ -168,6 +180,9 @@ impl Subscription {
     }
 
     fn unsubscribe_ref(&self) {
+        if !self.active.swap(false, Ordering::AcqRel) {
+            return;
+        }
         if let Some(listeners) = self.listeners.upgrade() {
             listeners
                 .lock()
@@ -177,6 +192,64 @@ impl Subscription {
     }
 }
 
+pub struct ReloadableEventBus {
+    bus: Arc<dyn EventBus>,
+    extension_listeners: Mutex<Vec<Subscription>>,
+}
+
+impl ReloadableEventBus {
+    pub fn renew(&self) -> impl Fn() + Send + Sync + 'static {
+        let previous = std::mem::take(
+            &mut *self
+                .extension_listeners
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        move || {
+            for subscription in &previous {
+                subscription.unsubscribe_ref();
+            }
+        }
+    }
+}
+
+impl EventBus for ReloadableEventBus {
+    fn emit(&self, channel: &JsString, data: JsValue) -> Vec<HandlerError> {
+        self.bus.emit(channel, data)
+    }
+
+    fn on(&self, channel: &JsString, handler: Arc<Handler>) -> Subscription {
+        let mut extension_listeners = self
+            .extension_listeners
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let subscription = self.bus.on(channel, handler);
+        extension_listeners.push(subscription.clone());
+        subscription
+    }
+
+    fn emit_request(&self, channel: &JsString, request: &mut EventRequest) -> Vec<HandlerError> {
+        self.bus.emit_request(channel, request)
+    }
+
+    fn on_request(&self, channel: &JsString, handler: Arc<RequestHandler>) -> Subscription {
+        let mut extension_listeners = self
+            .extension_listeners
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let subscription = self.bus.on_request(channel, handler);
+        extension_listeners.push(subscription.clone());
+        subscription
+    }
+}
+
 pub fn create_event_bus() -> EventBusController {
     EventBusController::new()
+}
+
+pub fn create_reloadable_event_bus(bus: Arc<dyn EventBus>) -> ReloadableEventBus {
+    ReloadableEventBus {
+        bus,
+        extension_listeners: Mutex::new(Vec::new()),
+    }
 }

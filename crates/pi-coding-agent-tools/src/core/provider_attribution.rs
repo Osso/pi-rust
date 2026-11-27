@@ -78,7 +78,7 @@ fn get_session_headers(model: &Model, session_id: Option<&JsString>) -> Option<P
 
 /// Merges attribution/session defaults with provider and request headers.
 ///
-/// Later sources overwrite earlier ones exactly like `Object.assign` (case-sensitive).
+/// Later provider/request sources replace earlier headers case-insensitively.
 pub fn merge_provider_attribution_headers(
     model: &Model,
     settings_manager: &SettingsManager,
@@ -93,7 +93,11 @@ pub fn merge_provider_attribution_headers(
         merged.extend(headers);
     }
     for headers in header_sources.iter().flatten() {
-        merged.extend(headers.clone());
+        for (name, value) in headers {
+            let lowercase_name = name.to_lowercase();
+            merged.retain(|existing, _| existing.to_lowercase() != lowercase_name);
+            merged.insert(name.clone(), value.clone());
+        }
     }
     (!merged.is_empty()).then_some(merged)
 }

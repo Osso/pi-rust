@@ -14,6 +14,7 @@ pub use crate::core::agent_session_services::{
     AgentSessionRuntimeDiagnostic, AgentSessionServices, CreateAgentSessionFromServicesOptions,
     CreateAgentSessionServicesOptions, create_agent_session_from_services, create_agent_session_services,
 };
+use crate::core::desktop_notification::{DesktopNotificationSession, set_desktop_notification_session_provider};
 use crate::core::extensions::emit_session_shutdown_event;
 use crate::core::extensions::runner::EmitResult;
 use crate::core::extensions::types::HandlerError;
@@ -440,8 +441,19 @@ impl AgentSessionRuntime {
         .await
     }
 
-    /// Install runtime relocation actions without a second operation lock.
+    /// Install session-bound notification, recovery, and relocation handlers.
     pub fn bind_session_runtime_actions(&self) {
+        let notification_runtime = Arc::downgrade(&self.inner);
+        set_desktop_notification_session_provider(Some(Arc::new(move || {
+            let runtime = notification_runtime.upgrade()?;
+            let session = lock(&runtime.state).session.clone();
+            let session_manager = session.session_manager();
+            Some(DesktopNotificationSession {
+                session_name: session_manager.get_session_name(),
+                cwd: session_manager.get_cwd().clone(),
+                session_id: session_manager.get_session_id().clone(),
+            })
+        })));
         let weak = Arc::downgrade(&self.inner);
         self.session()
             .set_working_directory_recovery_handlers(WorkingDirectoryRecoveryHandlers {
@@ -691,6 +703,9 @@ impl AgentSessionRuntime {
     }
 
     async fn activate_relocation(&self, prepared: PreparedCwdRelocation) -> Result<(), CallbackError> {
+        let outgoing_agent = self.session().agent().clone();
+        let steering = outgoing_agent.clear_steering_queue();
+        let follow_ups = outgoing_agent.clear_follow_up_queue();
         let previous_cwd = self.cwd().to_owned();
         let previous_session_file = self.session().session_file();
         let (session_manager, cwd, session_file) = {
@@ -734,6 +749,13 @@ impl AgentSessionRuntime {
             )
             .await?;
         self.apply(result);
+        let replacement_agent = self.session().agent().clone();
+        for message in steering {
+            replacement_agent.steer(message);
+        }
+        for message in follow_ups {
+            replacement_agent.follow_up(message);
+        }
         self.finish_session_replacement(None).await?;
         Ok(())
     }
@@ -941,6 +963,17 @@ impl AgentSessionRuntime {
     ) -> Result<(), CallbackError> {
         self.teardown_current(SessionShutdownReason::Fork, session_manager.get_session_file().cloned())
             .await?;
+        self.activate_forked_session(cwd, session_manager, previous_session_file, with_session)
+            .await
+    }
+
+    async fn activate_forked_session(
+        &self,
+        cwd: &JsString,
+        session_manager: SessionManager,
+        previous_session_file: Option<JsString>,
+        with_session: Option<ReplacedSessionCallback>,
+    ) -> Result<(), CallbackError> {
         let result = self
             .create_runtime(
                 cwd,
@@ -1054,9 +1087,13 @@ impl AgentSessionRuntime {
             });
         }
 
+        let session_manager_handle = self.session().session_manager_handle();
+        let target_session_file = lock(&session_manager_handle).get_session_file().cloned();
+        let cwd = self.cwd().to_owned();
+        self.teardown_current(SessionShutdownReason::Fork, target_session_file)
+            .await?;
         {
-            let session = self.session();
-            let mut manager = session.session_manager();
+            let mut manager = lock(&session_manager_handle);
             match &target_leaf_id {
                 None => {
                     manager
@@ -1075,9 +1112,8 @@ impl AgentSessionRuntime {
                 }
             }
         }
-        let session_manager = self.session().session_manager().clone();
-        let cwd = self.cwd().to_owned();
-        self.replace_with_fork(&cwd, session_manager, previous_session_file, with_session)
+        let session_manager = lock(&session_manager_handle).clone();
+        self.activate_forked_session(&cwd, session_manager, previous_session_file, with_session)
             .await?;
         Ok(ForkResult {
             cancelled: false,
@@ -1124,7 +1160,10 @@ impl AgentSessionRuntime {
         self.copy_imported_session(&resolved, &destination_path, &resolved_destination)?;
         let session_manager =
             SessionManager::open(&destination_path, Some(&session_dir), cwd_override).map_err(CallbackError::from)?;
-        assert_session_cwd_exists(&session_manager, &self.cwd())?;
+        if let Err(error) = assert_session_cwd_exists(&session_manager, &self.cwd()) {
+            remove_failed_import_copy(&resolved, &destination_path, &resolved_destination)?;
+            return Err(error);
+        }
         let cwd = session_manager.get_cwd().to_owned();
         self.teardown_current(
             SessionShutdownReason::Resume,
@@ -1237,6 +1276,27 @@ fn copy_imported_session(source: &JsString, destination: &JsString) -> Result<()
         .map_err(copy_error)?;
     file.write_all(&content).map_err(copy_error)?;
     file.set_permissions(permissions).map_err(copy_error)
+}
+
+fn remove_failed_import_copy(
+    source_path: &JsString,
+    destination_path: &JsString,
+    resolved_destination: &JsString,
+) -> Result<(), CallbackError> {
+    if resolved_destination == source_path {
+        return Ok(());
+    }
+    match fs::remove_file(encode_node_utf8(destination_path)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => {
+            let record = pi_js_compat::node_fs::node_fs_error_record(&error, "unlink", destination_path);
+            Err(
+                CallbackError::from(pi_js_compat::node_error::NativeNodeError::from(record))
+                    .with_original(Arc::new(error)),
+            )
+        }
+    }
 }
 
 #[cfg(unix)]

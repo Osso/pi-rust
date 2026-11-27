@@ -54,12 +54,12 @@ External mutation of a returned owned snapshot is not an implicit write API; app
 - `continue_run(process_queued_messages_first = true)` can begin an empty transcript from queued steering. Without queued messages, an empty transcript still fails. Proof: `agent_continue_queue::continues_an_empty_transcript_from_queued_steering` and the existing empty-continuation tests.
 - An abort after a tool batch closed its turn starts a second turn for the failure message, so each turn has paired start/end events. Proof: `agent::abort_after_a_tool_batch_starts_a_paired_failure_turn`.
 
-The 258073c32 focused `agent::` suite passed 39 tests. See [its contract additions](../../specs/agent-core-api.md#re-pin-258073c32-contract-delta).
+The 258073c32 focused `agent::` suite passed 39 tests. See [Agent core API contract additions](../../specs/agent-core-api.md#re-pin-258073c32-contract-delta).
 
 ## Re-pin e731bb033 delta
 
 - Restored pending tools run before queued steering. `start_messages` enter as one queue batch and are removed if a restored terminal tool returns before the queue poll. Tests: `agent_continue_queue::runs_restored_tools_before_queued_steering`, `agent_continue_queue::delivers_start_messages_together_after_restored_tools`, `agent_continue_queue::removes_start_message_batch_when_restored_tool_terminates`.
-- `clear_steering_queue` and `clear_follow_up_queue` return removed messages in queue order. Test: `agent_continue_queue::clear_individual_queues_returns_removed_messages`.
+- Queue clearing returns each removed message list in source order. `agent_continue_queue::clear_individual_queues_returns_removed_messages` covers individual clears; `relocation_preserves_queued_steering_and_follow_up_messages` proves cwd relocation restores them to their original queues.
 - Steering from an assistant `MessageEnd` does not abort the completed response. When abort precedes response completion, defer `ModelRequestEnd` until the failure assistant `MessageEnd`. Tests: `agent::steering_after_response_end_does_not_abort_the_completed_request`, `agent::preserves_streamed_partial_on_abort_without_duplicate_start`.
 
-The pinned Agent module passes 40 tests; the queue module passes 7.
+The pinned Agent module passes 40 tests; the queue module passes 7. The `relocation_preserves_queued_steering_and_follow_up_messages` test passes 1/1; see [runtime relocation proof](agent-session-runtime.md#re-pin-e731bb033-queued-input-across-cwd-relocation-2026-11-26).

@@ -1,4 +1,4 @@
-use pi_js_compat::js_json::{JsString, JsValue, parse_lossless, stringify_lossless};
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
 #[path = "support/env_probe.rs"]
 mod env_probe;
 use crate::shared_executable_script as executable_script;
@@ -10,7 +10,7 @@ use std::path::Path;
 use pi_coding_agent::core::desktop_notification::{
     DEFAULT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS, DesktopNotification, DesktopNotificationSession,
     DesktopNotificationUrgency, NEVER_EXPIRE_DESKTOP_NOTIFICATION_MS, PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS,
-    format_desktop_notification_title, send_desktop_notification,
+    format_desktop_notification_title, send_desktop_notification, set_desktop_notification_session_provider,
 };
 
 const PREFIX: &str = "DESKTOP_NOTIFICATION_PROBE:";
@@ -20,6 +20,15 @@ fn write_script(path: &Path, contents: &str) {
 }
 
 fn probe(notification: DesktopNotification, close_immediately: bool) -> (Vec<String>, Option<Vec<String>>) {
+    probe_with_sessions(notification, close_immediately, None, None)
+}
+
+fn probe_with_sessions(
+    notification: DesktopNotification,
+    close_immediately: bool,
+    session: Option<DesktopNotificationSession>,
+    provider_session: Option<DesktopNotificationSession>,
+) -> (Vec<String>, Option<Vec<String>>) {
     let directory = tempfile::tempdir().unwrap();
     let bin = directory.path().join("bin");
     fs::create_dir(&bin).unwrap();
@@ -33,7 +42,7 @@ fn probe(notification: DesktopNotification, close_immediately: bool) -> (Vec<Str
         "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$PI_NOTIFY_LOG.busctl\"\n",
     );
     let log = directory.path().join("notify.log");
-    let env = vec![
+    let mut env = vec![
         ("PATH", OsString::from(bin.to_string_lossy().into_owned())),
         ("PI_NOTIFY_LOG", OsString::from(log.to_string_lossy().into_owned())),
         (
@@ -57,6 +66,15 @@ fn probe(notification: DesktopNotification, close_immediately: bool) -> (Vec<Str
             OsString::from(notification.urgency.map_or("none", |urgency| urgency.as_str())),
         ),
     ];
+    if let Some(session) = session {
+        env.push(("PI_NOTIFY_SESSION", OsString::from(serialize_session(&session))));
+    }
+    if let Some(session) = provider_session {
+        env.push((
+            "PI_NOTIFY_PROVIDER_SESSION",
+            OsString::from(serialize_session(&session)),
+        ));
+    }
     let output = env_probe::run_probe("desktop_notification_probe_child", &env);
     let stdout = String::from_utf8(output.stdout).unwrap();
     let lines: Vec<&str> = stdout
@@ -105,6 +123,90 @@ fn uses_the_spec_default_expiration_and_critical_urgency() {
             "Body"
         ]
     );
+}
+
+#[test]
+fn prefixes_a_trimmed_explicit_session_name() {
+    let (notify, _) = probe_with_sessions(
+        DesktopNotification {
+            body: "Body".into(),
+            expire_time_ms: None,
+            title: "Title".into(),
+            urgency: None,
+        },
+        false,
+        Some(DesktopNotificationSession {
+            session_name: Some("  Bug Hunt  ".into()),
+            cwd: "/workspace/repo".into(),
+            session_id: "12345678abcdef".into(),
+        }),
+        None,
+    );
+    assert_eq!(notify[4], "Bug Hunt: Title");
+}
+
+#[test]
+fn falls_back_to_cwd_basename_and_short_session_id() {
+    let (notify, _) = probe_with_sessions(
+        DesktopNotification {
+            body: "Body".into(),
+            expire_time_ms: None,
+            title: "Title".into(),
+            urgency: None,
+        },
+        false,
+        Some(DesktopNotificationSession {
+            session_name: Some("   ".into()),
+            cwd: "/workspace/repo/".into(),
+            session_id: "12345678abcdef".into(),
+        }),
+        None,
+    );
+    assert_eq!(notify[4], "repo (12345678): Title");
+}
+
+#[test]
+fn explicit_session_overrides_the_runtime_session_provider() {
+    let (notify, _) = probe_with_sessions(
+        DesktopNotification {
+            body: "Body".into(),
+            expire_time_ms: None,
+            title: "Title".into(),
+            urgency: None,
+        },
+        false,
+        Some(DesktopNotificationSession {
+            session_name: Some("SDK Session".into()),
+            cwd: "/sdk/project".into(),
+            session_id: "abcdef0123456789".into(),
+        }),
+        Some(DesktopNotificationSession {
+            session_name: Some("Runtime Session".into()),
+            cwd: "/runtime/project".into(),
+            session_id: "12345678abcdef".into(),
+        }),
+    );
+    assert_eq!(notify[4], "SDK Session: Title");
+}
+
+#[test]
+fn uses_the_installed_session_provider_when_no_session_is_passed() {
+    let (notify, _) = probe_with_sessions(
+        DesktopNotification {
+            body: "Body".into(),
+            expire_time_ms: None,
+            title: "Title".into(),
+            urgency: None,
+        },
+        false,
+        None,
+        Some(DesktopNotificationSession {
+            session_name: Some("Runtime Session".into()),
+            cwd: "/workspace/repo".into(),
+            session_id: "12345678abcdef".into(),
+        }),
+    );
+    assert_eq!(notify[4], "Runtime Session: Title");
 }
 
 #[test]
@@ -209,7 +311,15 @@ fn desktop_notification_probe_child() {
             _ => None,
         },
     };
-    let handle = send_desktop_notification(&notification).expect("linux notifications must return a handle");
+    let session = std::env::var("PI_NOTIFY_SESSION")
+        .ok()
+        .map(|session| parse_session(&session));
+    if let Ok(provider) = std::env::var("PI_NOTIFY_PROVIDER_SESSION") {
+        let provider_session = parse_session(&provider);
+        set_desktop_notification_session_provider(Some(std::sync::Arc::new(move || Some(provider_session.clone()))));
+    }
+    let handle =
+        send_desktop_notification(&notification, session.as_ref()).expect("linux notifications must return a handle");
     let close_immediately = std::env::var("PI_CLOSE_IMMEDIATELY").unwrap() == "1";
     if close_immediately {
         handle.close().expect("close fixture notification");
@@ -221,6 +331,24 @@ fn desktop_notification_probe_child() {
     let notify = fs::read_to_string(&log).unwrap_or_default();
     let busctl = fs::read_to_string(&busctl_log).unwrap_or_default();
     println!("{PREFIX}{}", serde_json::json!({"notify": notify, "busctl": busctl}));
+}
+
+fn serialize_session(session: &DesktopNotificationSession) -> String {
+    serde_json::json!({
+        "sessionName": session.session_name.as_ref().map(encode_node_utf8),
+        "cwd": encode_node_utf8(&session.cwd),
+        "sessionId": encode_node_utf8(&session.session_id),
+    })
+    .to_string()
+}
+
+fn parse_session(value: &str) -> DesktopNotificationSession {
+    let value: serde_json::Value = serde_json::from_str(value).unwrap();
+    DesktopNotificationSession {
+        session_name: value["sessionName"].as_str().map(JsString::from),
+        cwd: value["cwd"].as_str().unwrap().into(),
+        session_id: value["sessionId"].as_str().unwrap().into(),
+    }
 }
 
 fn wait_for_file(log: &Path, also: Option<&Path>) {

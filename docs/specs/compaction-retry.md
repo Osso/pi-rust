@@ -5,7 +5,7 @@ The compaction retry policy in `packages/coding-agent/src/core/compaction-retry.
 ## What it must do
 
 - [x] Return no cooldown for errors that are not rate limits.
-- [x] Parse the first provider `try again in <number><unit>` hint. Accept `ms`, `s`, `sec`/`secs`/`second`/`seconds`, and `m`, `min`/`mins`/`minute`/`minutes`, then round to the nearest millisecond.
+- [x] Parse the first provider `try again in` hint, including compound delays such as `2m4s`. Accept the existing single-unit forms `ms`, `s`, `sec`/`secs`/`second`/`seconds`, and `m`, `min`/`mins`/`minute`/`minutes`, then round to the nearest millisecond.
 - [x] Use a 60-second default when a rate-limit error has no usable hint. Clamp usable hints to 1 second through 1 hour.
 - [x] Block automatic and background compaction until the cooldown expires.
 - [x] After three rate-limited compaction failures without a successful compaction or model selection, block automatic compaction until one of those reset events occurs.
@@ -25,7 +25,7 @@ The compaction retry policy in `packages/coding-agent/src/core/compaction-retry.
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent-core/src/core/compaction_retry.rs`: cooldown parsing, bounds, failure threshold, and reset behavior.
+- `crates/pi-coding-agent-core/src/core/compaction_retry.rs`: compound and single-unit cooldown parsing, bounds, failure threshold, and reset behavior.
 - `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests.rs`: three rate-limited automatic compactions, a blocked fourth attempt and background generation, manual compaction during cooldown, model-selection reset, and `aborted_auto_compaction_does_not_count_toward_rate_limit_cap`.
 
 ## Known gaps (current cycle)

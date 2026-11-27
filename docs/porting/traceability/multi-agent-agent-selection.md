@@ -1,7 +1,7 @@
 # `coding-agent/src/core/multi-agent-agent-selection.ts`
 
 **Rust:** `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs`  
-**Pinned source:** `258073c32`  
+**Pinned source:** `e731bb033`  
 **Status:** done
 
 The source module was extracted from `multi-agent-store.ts` by `16f3340cf`. That commit changes no tests or runtime rules. Rust keeps the selector and projection methods on `MultiAgentStore`; private search helpers are inline.
@@ -21,4 +21,8 @@ Parity details verified against the pinned module:
 - Descendants are depth-first in store insertion order. Slot projections sort by numeric index, then JavaScript `localeCompare` on IDs; row projections retain store order.
 - Returned snapshots are copies, not mutable store nodes. Copy validation and unknown-field behavior are covered in [snapshot traceability](multi-agent-snapshots.md).
 
-The Rust operation differential executes the frozen TypeScript module and Rust against the same operation script; it passes 1/1. The storage suite passes 31/31 on the current implementation. No remaining selection delta is known.
+The Rust operation differential executes the frozen TypeScript module and Rust against the same operation script; it passes 1/1. The storage suite passes 31/31 on the prior implementation.
+
+## Re-pin e731bb033
+
+VERIFIED (2026-11-26): source commit `a75f3824d` imports `MAIN_THREAD_AGENT_ID` and treats absent `parentId` as `main` during descendant traversal. Rust `visit_children` applies the same effective parent only for the comparison. The pinned `multi-agent-store.test.ts` passes 45/45; its new test confirms the attached agent has no stored `parentId` and then appears under `listDescendants("main")` (`/tmp/pi-rust-repin3/core-modes/multi-agent-store-source-final.log`). Native `parentless_attached_agents_are_descendants_of_main` passes 1/1; pre-fix RED returned an empty list instead of `agent_1` (`/tmp/pi-rust-repin3/core-session/multi-agent-selection-red2.log`, `/tmp/pi-rust-repin3/core-modes/parentless-main-green.log`). The pinned store-operation differential passes 1/1 (`/tmp/pi-rust-repin3/core-modes/multi-agent-selection-differential.log`), and touched-crate Clippy passes for `pi-coding-agent-storage` and `pi-coding-agent` (`/tmp/pi-rust-repin3/core-modes/clippy-multi-agent-selection-final.log`).

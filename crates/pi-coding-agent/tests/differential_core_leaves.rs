@@ -192,6 +192,7 @@ fn activity_detail_matches_frozen_for_priorities_whitespace_and_utf16_cut() {
         json!({"command": "x".repeat(160)}),
         json!({"command": "x".repeat(161)}),
         json!({"command": format!("{}😀end", "x".repeat(158))}),
+        json!({"path": format!("{}📚-notes.md", "a".repeat(158))}),
     ];
     for key in [
         "code",

@@ -6,6 +6,7 @@ use pi_tui::fuzzy::fuzzy_filter;
 
 use crate::core::auth_guidance::format_no_models_available_message;
 use crate::core::model_registry::ModelRegistry;
+
 /// Runtime surface used by [`list_models`] (the source accepts any duck-typed runtime).
 pub trait ListModelsRuntime {
     fn get_available(&self) -> Result<Vec<Model>, pi_js_compat::node_error::NativeNodeError>;

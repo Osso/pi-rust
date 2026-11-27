@@ -10,9 +10,12 @@ use std::sync::{Arc, Mutex};
 use pi_agent_core::agent::types::{AgentMessage, AgentTool};
 use pi_agent_core::agent::{Agent, AgentInitialState, AgentOptions};
 use pi_agent_core::harness::types::ThinkingLevel;
-use pi_ai::providers::faux::{FauxModelDefinition, RegisterFauxProviderOptions, faux_provider};
+use pi_ai::providers::faux::{
+    FauxAssistantMessageOptions, FauxModelDefinition, FauxResponseStep, RegisterFauxProviderOptions,
+    faux_assistant_message, faux_provider, faux_text, faux_tool_call,
+};
 use pi_ai::request::SimpleStreamOptions;
-use pi_ai::types::{Context, Model};
+use pi_ai::types::{Context, Message, Model, StopReason, TextOrImageContent, UserContent};
 use pi_coding_agent::core::agent_session::{
     AgentSession, AgentSessionConfig, PromptOptions, ToolDefinition, WorkingDirectoryRecoveryHandlers,
 };
@@ -24,6 +27,7 @@ use pi_coding_agent::core::agent_session_runtime::{
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::extensions::types::{
     ExtensionEvent, LoadExtensionsResult, SessionBeforeForkResult, SessionBeforeSwitchResult, SessionShutdownEvent,
+    SessionShutdownReason,
 };
 use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_coding_agent::core::resource_loader::StaticResourceLoader;
@@ -89,6 +93,9 @@ mod dynamic_tools_example;
 #[path = "../examples/extensions/hello.rs"]
 mod hello_example;
 
+#[path = "support/env_probe.rs"]
+mod env_probe;
+use crate::shared_executable_script as executable_script;
 #[path = "support/runtime_callback_failures.rs"]
 mod runtime_callback_failures;
 #[path = "support/runtime_initial_event.rs"]
@@ -110,7 +117,11 @@ async fn build_harness(cancel_switch: bool, cancel_fork: bool) -> Harness {
 }
 
 async fn build_harness_with_dynamic_tools(cancel_switch: bool, cancel_fork: bool, dynamic_tools: bool) -> Harness {
-    build_harness_with_runtime_observer(cancel_switch, cancel_fork, dynamic_tools, None).await
+    build_harness_with_runtime_observer(cancel_switch, cancel_fork, dynamic_tools, None, false, Vec::new()).await
+}
+
+async fn build_in_memory_harness() -> Harness {
+    build_harness_with_runtime_observer(false, false, false, None, true, Vec::new()).await
 }
 
 type RuntimeFactoryObserver = Arc<dyn Fn(&CreateAgentSessionRuntimeOptions) + Send + Sync>;
@@ -120,6 +131,8 @@ async fn build_harness_with_runtime_observer(
     cancel_fork: bool,
     dynamic_tools: bool,
     observer: Option<RuntimeFactoryObserver>,
+    in_memory_session: bool,
+    initial_active_tool_names: Vec<String>,
 ) -> Harness {
     let temp = tempfile::tempdir().expect("temp dir");
     let cwd = temp.path().display().to_string();
@@ -236,7 +249,7 @@ async fn build_harness_with_runtime_observer(
             api.on_session_shutdown({
                 let shutdown_logs = Arc::clone(&shutdown_logs);
                 let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_observer);
-                move |event: SessionShutdownEvent, _ctx: pi_coding_agent::core::extensions::ExtensionContext| {
+                move |event: SessionShutdownEvent, ctx: pi_coding_agent::core::extensions::ExtensionContext| {
                     let shutdown_logs = Arc::clone(&shutdown_logs);
                     let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_received);
                     Box::pin(async move {
@@ -247,6 +260,17 @@ async fn build_harness_with_runtime_observer(
                             .lock()
                             .unwrap()
                             .push(format!("shutdown:{:?}", event.reason).to_lowercase());
+                        if event.reason == SessionShutdownReason::Fork {
+                            let leaf_id = ctx
+                                .session_manager()?
+                                .get_leaf_id()
+                                .map(|id| encode_node_utf8(&id))
+                                .unwrap_or_else(|| "none".to_owned());
+                            shutdown_logs
+                                .lock()
+                                .unwrap()
+                                .push(format!("shutdown-fork-leaf:{leaf_id}"));
+                        }
                         Ok(None)
                     })
                         as pi_coding_agent::core::extensions::BoxFuture<
@@ -269,8 +293,12 @@ async fn build_harness_with_runtime_observer(
     });
 
     let session_dir = temp.path().join("sessions").display().to_string();
-    let session_manager = SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(&session_dir)), None)
-        .expect("session manager");
+    let session_manager = if in_memory_session {
+        SessionManager::in_memory(Some(&JsString::from(&cwd)), None).expect("in-memory session manager")
+    } else {
+        SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(&session_dir)), None)
+            .expect("session manager")
+    };
     let control_db = Arc::new(temp.path().join("control.db").display().to_string());
 
     let factory = {
@@ -278,6 +306,7 @@ async fn build_harness_with_runtime_observer(
         let faux = Arc::clone(&faux);
         let model_registry = model_registry.clone();
         let control_db = Arc::clone(&control_db);
+        let initial_active_tool_names = initial_active_tool_names.clone();
         Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
             if let Some(observer) = &observer {
                 observer(&request);
@@ -286,7 +315,10 @@ async fn build_harness_with_runtime_observer(
             let faux = Arc::clone(&faux);
             let model_registry = model_registry.clone();
             let control_db = Arc::clone(&control_db);
+            let initial_active_tool_names = initial_active_tool_names.clone();
             Box::pin(async move {
+                let (existing_session, restored_identities) =
+                    request.session_manager.build_session_context_with_identities();
                 let model = faux.get_model(None).expect("faux model");
                 let stream_provider = Arc::clone(&faux.provider);
                 let agent = Agent::new(AgentOptions {
@@ -310,6 +342,11 @@ async fn build_harness_with_runtime_observer(
                     ..Default::default()
                 })
                 .expect("agent");
+                if !existing_session.messages.is_empty() && agent.messages().is_empty() {
+                    agent
+                        .set_messages_with_identities(existing_session.messages, restored_identities)
+                        .map_err(|error| error.message().clone())?;
+                }
                 let settings_manager = Arc::new(Mutex::new(SettingsManager::in_memory(
                     Default::default(),
                     SettingsManagerCreateOptions::default(),
@@ -323,7 +360,7 @@ async fn build_harness_with_runtime_observer(
                     resource_loader: Arc::clone(&loader)
                         as Arc<dyn pi_coding_agent::core::resource_loader::ResourceLoader>,
                     model_registry: model_registry.clone(),
-                    initial_active_tool_names: Some(Vec::new()),
+                    initial_active_tool_names: Some(initial_active_tool_names),
                     allowed_tool_names: None,
                     excluded_tool_names: None,
                     permission_prompt_tool: None,
@@ -387,6 +424,88 @@ async fn build_harness_with_runtime_observer(
         faux,
         _temp: temp,
     }
+}
+
+#[test]
+fn desktop_notification_provider_reads_the_live_runtime_session() {
+    let directory = tempfile::tempdir().expect("probe directory");
+    let bin = directory.path().join("bin");
+    std::fs::create_dir(&bin).expect("probe bin directory");
+    executable_script::write_executable_script(
+        &bin.join("notify-send"),
+        "#!/bin/sh\nprintf '%s\\n' \"$5\" >> \"$PI_NOTIFY_LOG\"\nprintf '42\\n'\n",
+    );
+    let log = directory.path().join("notify.log");
+    let env = [
+        ("PATH", std::ffi::OsString::from(bin.to_string_lossy().into_owned())),
+        (
+            "PI_NOTIFY_LOG",
+            std::ffi::OsString::from(log.to_string_lossy().into_owned()),
+        ),
+    ];
+    env_probe::run_probe("runtime_notification_provider_probe_child", &env);
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn runtime_notification_provider_probe_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let harness = runtime.block_on(build_harness(false, false));
+    let session = harness.runtime.session();
+    let named = JsString::from("Bug Hunt");
+    session.set_session_name(Some(&named), None).expect("set name");
+    let notification = pi_coding_agent::core::desktop_notification::DesktopNotification {
+        title: "Title".into(),
+        body: "Body".into(),
+        urgency: None,
+        expire_time_ms: None,
+    };
+    let _first = pi_coding_agent::core::desktop_notification::send_desktop_notification(&notification, None)
+        .expect("send named notification");
+    let renamed = JsString::from("Renamed Hunt");
+    session.set_session_name(Some(&renamed), None).expect("rename session");
+    let _second = pi_coding_agent::core::desktop_notification::send_desktop_notification(&notification, None)
+        .expect("send renamed notification");
+    session.clear_session_name().expect("clear session name");
+    let _third = pi_coding_agent::core::desktop_notification::send_desktop_notification(&notification, None)
+        .expect("send unnamed notification");
+
+    let log_path = std::path::PathBuf::from(std::env::var_os("PI_NOTIFY_LOG").expect("log path"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let log = loop {
+        let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+        if log.lines().count() == 3 {
+            break log;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "three notification calls were not captured: {log}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let mut calls: Vec<String> = log.lines().map(str::to_owned).collect();
+    assert_eq!(calls.len(), 3);
+    calls.sort();
+    let cwd = session.session_manager().get_cwd().clone();
+    let cwd_name = std::path::Path::new(&encode_node_utf8(&cwd))
+        .file_name()
+        .expect("session cwd basename")
+        .to_string_lossy()
+        .into_owned();
+    let short_id = encode_node_utf8(&session.session_id().slice(0, 8));
+    let mut expected = vec![
+        "Bug Hunt: Title".to_owned(),
+        "Renamed Hunt: Title".to_owned(),
+        format!("{cwd_name} ({short_id}): Title"),
+    ];
+    expected.sort();
+    assert_eq!(calls, expected);
 }
 
 #[tokio::test]
@@ -1110,6 +1229,192 @@ async fn prepared_relocation_keeps_the_transcript_in_place_until_activation() {
 }
 
 #[tokio::test]
+async fn relocation_preserves_queued_steering_and_follow_up_messages() {
+    let harness = build_harness(false, false).await;
+    let steering = AgentMessage::User(pi_ai::types::UserMessage {
+        role: pi_ai::types::UserRole::Tag,
+        content: pi_ai::types::UserContent::Text(JsString::from("steer after relocation")),
+        input_source: None,
+        provider_native: None,
+        timestamp: 1.0,
+    });
+    let follow_up = AgentMessage::User(pi_ai::types::UserMessage {
+        role: pi_ai::types::UserRole::Tag,
+        content: pi_ai::types::UserContent::Text(JsString::from("follow up after relocation")),
+        input_source: None,
+        provider_native: None,
+        timestamp: 2.0,
+    });
+    let outgoing_agent = harness.runtime.session().agent().clone();
+    outgoing_agent.steer(steering.clone());
+    outgoing_agent.follow_up(follow_up.clone());
+
+    let target = harness._temp.path().join("relocated-with-queued-input");
+    std::fs::create_dir(&target).expect("target directory");
+    harness
+        .runtime
+        .relocate(&JsString::from(target.to_str().expect("target path")), None)
+        .await
+        .expect("relocate");
+
+    let replacement_agent = harness.runtime.session().agent().clone();
+    assert_eq!(replacement_agent.clear_steering_queue(), vec![steering]);
+    assert_eq!(replacement_agent.clear_follow_up_queue(), vec![follow_up]);
+}
+
+#[tokio::test]
+async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
+    let harness = build_harness_with_runtime_observer(
+        false,
+        false,
+        false,
+        None,
+        false,
+        vec!["change_working_directory".to_owned()],
+    )
+    .await;
+    let target_cwd = harness._temp.path().join("next-project");
+    std::fs::create_dir(&target_cwd).expect("target directory");
+    let initial_prompt = "Move to the next project";
+    let follow_up = "Review the follow-up marker 7421";
+    let tool_arguments_value = JsValue::from(json!({
+        "path": target_cwd.display().to_string(),
+    }));
+    let tool_arguments = pi_js_compat::js_json::from_value::<pi_js_compat::js_json::JsObject>(&tool_arguments_value)
+        .expect("relocation arguments");
+    let relocated_end_turn_arguments = pi_js_compat::js_json::JsObject::from([(
+        "reason".into(),
+        JsValue::String(JsString::from("Relocated turn complete")),
+    )]);
+    let follow_up_end_turn_arguments = pi_js_compat::js_json::JsObject::from([(
+        "reason".into(),
+        JsValue::String(JsString::from("Follow-up complete")),
+    )]);
+    let request_started = Arc::new(tokio::sync::Notify::new());
+    let release_request = Arc::new(tokio::sync::Notify::new());
+    let observed_contexts = Arc::new(Mutex::new(Vec::<Vec<Message>>::new()));
+
+    let start_signal = Arc::clone(&request_started);
+    let release_signal = Arc::clone(&release_request);
+    let first_contexts = Arc::clone(&observed_contexts);
+    let relocation_arguments = tool_arguments.clone();
+    let second_contexts = Arc::clone(&observed_contexts);
+    let third_contexts = Arc::clone(&observed_contexts);
+    harness.faux.set_responses(vec![
+        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            first_contexts.lock().unwrap().push(context.messages);
+            let start_signal = Arc::clone(&start_signal);
+            let release_signal = Arc::clone(&release_signal);
+            let arguments = relocation_arguments.clone();
+            Box::pin(async move {
+                start_signal.notify_one();
+                release_signal.notified().await;
+                Ok(faux_assistant_message(
+                    faux_tool_call("change_working_directory", arguments, Some("relocate".into())),
+                    FauxAssistantMessageOptions {
+                        stop_reason: Some(StopReason::ToolUse),
+                        ..Default::default()
+                    },
+                ))
+            })
+        })),
+        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            second_contexts.lock().unwrap().push(context.messages);
+            let arguments = relocated_end_turn_arguments.clone();
+            Box::pin(async move {
+                Ok(faux_assistant_message(
+                    vec![
+                        faux_text("Done."),
+                        faux_tool_call("end_turn", arguments, Some("relocated-turn-end".into())),
+                    ],
+                    FauxAssistantMessageOptions {
+                        stop_reason: Some(StopReason::ToolUse),
+                        ..Default::default()
+                    },
+                ))
+            })
+        })),
+        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            third_contexts.lock().unwrap().push(context.messages);
+            let arguments = follow_up_end_turn_arguments.clone();
+            Box::pin(async move {
+                Ok(faux_assistant_message(
+                    vec![
+                        faux_text("Done."),
+                        faux_tool_call("end_turn", arguments, Some("follow-up-end".into())),
+                    ],
+                    FauxAssistantMessageOptions {
+                        stop_reason: Some(StopReason::ToolUse),
+                        ..Default::default()
+                    },
+                ))
+            })
+        })),
+    ]);
+
+    let session = harness.runtime.session();
+    let prompt_session = session.clone();
+    let prompt_task =
+        tokio::spawn(async move { prompt_session.prompt(initial_prompt, PromptOptions::default()).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), request_started.notified())
+        .await
+        .expect("initial request starts");
+    session
+        .follow_up(follow_up, &[])
+        .await
+        .expect("follow-up queues during the initial request");
+    release_request.notify_one();
+    let expected_cwd = JsString::from(target_cwd.display().to_string());
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while harness.runtime.cwd() != expected_cwd {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("runtime relocates to the target cwd");
+    assert_eq!(harness.runtime.cwd(), expected_cwd);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while observed_contexts.lock().unwrap().len() < 3 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("relocated turn and follow-up provider requests start");
+    tokio::time::timeout(std::time::Duration::from_secs(5), prompt_task)
+        .await
+        .expect("relocated turn and follow-up finish")
+        .expect("prompt task joins")
+        .expect("prompt succeeds");
+
+    let observed_contexts = observed_contexts.lock().unwrap();
+    assert_eq!(observed_contexts.len(), 3, "initial, relocated, and follow-up requests");
+    let user_text_count = |messages: &[Message], text: &str| {
+        messages
+            .iter()
+            .filter(|message| match message {
+                Message::User(user) => match &user.content {
+                    UserContent::Text(content) => content == text,
+                    UserContent::Blocks(blocks) => blocks
+                        .iter()
+                        .any(|block| matches!(block, TextOrImageContent::Text(content) if content.text == text)),
+                },
+                Message::Assistant(_) | Message::ToolResult(_) => false,
+            })
+            .count()
+    };
+    assert_eq!(user_text_count(&observed_contexts[0], initial_prompt), 1);
+    assert_eq!(user_text_count(&observed_contexts[0], follow_up), 0);
+    assert_eq!(user_text_count(&observed_contexts[1], follow_up), 0);
+    assert_eq!(
+        user_text_count(&observed_contexts[2], follow_up),
+        1,
+        "follow-up must appear once in the last provider request: {observed_contexts:#?}"
+    );
+    assert_eq!(harness.faux.state().lock().unwrap().call_count, 3);
+    assert_eq!(harness.faux.get_pending_response_count(), 0);
+}
+
+#[tokio::test]
 async fn prepared_relocation_holds_lifecycle_gate_until_activation() {
     mod oracle {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/oracle.rs"));
@@ -1304,6 +1609,54 @@ async fn fork_keeps_the_live_cwd_after_relocation() {
 
     assert_eq!(harness.runtime.cwd(), target_cwd);
     assert_eq!(*harness.runtime.session().cwd(), target_cwd);
+}
+
+#[tokio::test]
+async fn in_memory_fork_tears_down_before_mutating_the_shared_session_manager() {
+    for position in [ForkPosition::Before, ForkPosition::At] {
+        let harness = build_in_memory_harness().await;
+        let manager_handle = harness.runtime.session().session_manager_handle();
+        let user_message = |text: &str, timestamp: f64| {
+            AgentMessage::User(pi_ai::types::UserMessage {
+                role: pi_ai::types::UserRole::Tag,
+                content: pi_ai::types::UserContent::Text(JsString::from(text)),
+                input_source: None,
+                provider_native: None,
+                timestamp,
+            })
+        };
+        let (first_entry_id, previous_leaf_id) = {
+            let mut manager = lock_session_manager(&manager_handle);
+            let first_entry_id = manager
+                .append_message(user_message("fork point", 1.0))
+                .expect("first entry");
+            manager
+                .append_message(user_message("current tail", 2.0))
+                .expect("tail entry");
+            let previous_leaf_id = manager.get_leaf_id().cloned().expect("current leaf");
+            (first_entry_id, previous_leaf_id)
+        };
+        assert_ne!(first_entry_id, previous_leaf_id);
+
+        let result = harness
+            .runtime
+            .fork(&first_entry_id, position, None)
+            .await
+            .expect("fork");
+        assert!(!result.cancelled);
+
+        let logs = harness.logs.lock().unwrap().clone();
+        let expected_shutdown_leaf = format!("shutdown-fork-leaf:{}", encode_node_utf8(&previous_leaf_id));
+        assert!(logs.contains(&expected_shutdown_leaf), "logs: {logs:?}");
+        if position == ForkPosition::At {
+            assert_eq!(
+                lock_session_manager(&harness.runtime.session().session_manager_handle())
+                    .get_leaf_id()
+                    .cloned(),
+                Some(first_entry_id)
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -1531,6 +1884,62 @@ async fn importing_a_session_with_a_colliding_name_preserves_the_existing_sessio
             .expect("imported transcript")
             .contains("\"id\":\"imported\"")
     );
+}
+
+#[tokio::test]
+async fn failed_import_with_missing_cwd_removes_copy_and_allows_retry() {
+    let harness = build_harness(false, false).await;
+    let manager_handle = harness.runtime.session().session_manager_handle();
+    let session_dir = lock_session_manager(&manager_handle).get_session_dir().to_owned();
+    let session_dir = std::path::PathBuf::from(encode_node_utf8(&session_dir));
+    let import_path = harness._temp.path().join("import").join("moved.jsonl");
+    std::fs::create_dir_all(import_path.parent().unwrap()).expect("import directory");
+    let missing_cwd = harness._temp.path().join("gone").display().to_string();
+    let header = json!({
+        "type": "session",
+        "version": 3,
+        "id": "moved",
+        "timestamp": "2026-11-26T00:00:00.000Z",
+        "cwd": missing_cwd,
+    });
+    std::fs::write(&import_path, format!("{header}\n")).expect("import session");
+    let source_path = JsString::from(import_path.display().to_string());
+    let destination_path = session_dir.join("moved.jsonl");
+    let original_session_file = harness.runtime.session().session_file();
+
+    let error = match harness.runtime.import_from_jsonl(&source_path, None).await {
+        Ok(_) => panic!("missing imported cwd must reject"),
+        Err(error) => error,
+    };
+    let error_message = encode_node_utf8(&error.message);
+    assert!(error_message.contains("does not exist"), "{error_message}");
+    assert!(import_path.exists(), "the source transcript must remain");
+    assert!(!destination_path.exists(), "the failed copy must be removed");
+    assert_eq!(harness.runtime.session().session_file(), original_session_file);
+
+    let cwd_override = JsString::from(harness._temp.path().display().to_string());
+    let result = harness
+        .runtime
+        .import_from_jsonl(&source_path, Some(&cwd_override))
+        .await
+        .expect("retry with an existing cwd");
+    assert!(!result.cancelled);
+    assert_eq!(
+        harness.runtime.session().session_file(),
+        Some(JsString::from(destination_path.display().to_string()))
+    );
+    let copied_sessions = std::fs::read_dir(&session_dir)
+        .expect("session directory")
+        .map(|entry| {
+            entry
+                .expect("session entry")
+                .file_name()
+                .into_string()
+                .expect("UTF-8 name")
+        })
+        .filter(|name| name.starts_with("moved") && name.ends_with(".jsonl"))
+        .collect::<Vec<_>>();
+    assert_eq!(copied_sessions, vec!["moved.jsonl".to_owned()]);
 }
 
 #[tokio::test]

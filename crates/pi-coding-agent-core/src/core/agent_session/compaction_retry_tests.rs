@@ -5,7 +5,10 @@ use crate::core::resource_loader::StaticResourceLoader;
 use crate::core::sdk::{CreateAgentSessionOptions, NoTools, create_agent_session};
 use crate::core::settings_manager::SettingsManagerCreateOptions;
 use pi_agent_core::agent::types::{AgentError, StreamFn};
-use pi_ai::providers::faux::{FauxModelDefinition, RegisterFauxProviderOptions, faux_assistant_message, faux_provider};
+use pi_ai::providers::faux::{
+    FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, FauxResponseStep,
+    RegisterFauxProviderOptions, faux_assistant_message, faux_provider,
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -17,9 +20,58 @@ mod scripted_registry {
         concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"),
         "/tests/support/scripted_registry.rs"
     ));
+
+    pub fn register_scripted_provider_with_request_trace(
+        registry: &pi_coding_agent::core::model_registry::ModelRegistry,
+        provider: Arc<dyn pi_ai::models::Provider>,
+        request_trace: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    ) {
+        use pi_coding_agent::core::model_registry::ProviderConfigInput;
+        let models = provider.get_models().expect("scripted provider models");
+        let first = models.first().expect("scripted provider model");
+        let id = provider.id().to_owned();
+        let config = ProviderConfigInput {
+            name: Some(provider.name().into()),
+            api: Some(first.api.clone()),
+            base_url: Some(first.base_url.clone()),
+            api_key: Some("fixture".into()),
+            models: Some(models.into_iter().map(Into::into).collect()),
+            stream_simple: Some(Arc::new(move |model, context, options| {
+                request_trace
+                    .lock()
+                    .expect("provider request trace")
+                    .push(serde_json::to_value(&context.messages).expect("serialize provider request messages"));
+                provider.stream_simple(model, context, options.unwrap_or_default())
+            })),
+            ..Default::default()
+        };
+        registry
+            .register_provider(&id, config)
+            .expect("scripted provider registration");
+    }
 }
 
 async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) {
+    let (session, _, directory) = create_session_with_compaction_settings(
+        serde_json::json!({
+            "enabled": true,
+            "keepRecentMessages": 1,
+            "reserveTokens": 5_000
+        }),
+        true,
+        4096.0,
+        None,
+    )
+    .await;
+    (session, directory)
+}
+
+async fn create_session_with_compaction_settings(
+    compaction_settings: serde_json::Value,
+    seed_history: bool,
+    max_tokens: f64,
+    request_trace: Option<Arc<Mutex<Vec<serde_json::Value>>>>,
+) -> (AgentSession, FauxProviderHandle, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("temporary session directory");
     let cwd = JsString::from(directory.path().to_string_lossy().to_string());
     let faux = faux_provider(RegisterFauxProviderOptions {
@@ -31,7 +83,7 @@ async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) 
             input: None,
             cost: None,
             context_window: Some(100_000.0),
-            max_tokens: Some(4096.0),
+            max_tokens: Some(max_tokens),
         }]),
         ..Default::default()
     });
@@ -41,19 +93,22 @@ async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) 
         serde_json::json!({"type": "api_key", "key": "faux-key"}),
     );
     let model_registry = ModelRegistry::in_memory(AuthStorage::in_memory(auth_data)).expect("model registry");
-    scripted_registry::register_scripted_provider(&model_registry, Arc::clone(&faux.provider));
+    if let Some(request_trace) = request_trace {
+        scripted_registry::register_scripted_provider_with_request_trace(
+            &model_registry,
+            Arc::clone(&faux.provider),
+            request_trace,
+        );
+    } else {
+        scripted_registry::register_scripted_provider(&model_registry, Arc::clone(&faux.provider));
+    }
 
     let mut manager = SessionManager::in_memory(Some(&cwd), None).expect("session manager");
-    seed_compactable_session(&mut manager);
+    if seed_history {
+        seed_compactable_session(&mut manager);
+    }
     let mut settings = JsObject::new();
-    settings.insert(
-        JsString::from("compaction"),
-        JsValue::from(serde_json::json!({
-            "enabled": true,
-            "keepRecentMessages": 1,
-            "reserveTokens": 5_000
-        })),
-    );
+    settings.insert(JsString::from("compaction"), JsValue::from(compaction_settings));
     let settings_manager = SettingsManager::in_memory(settings, SettingsManagerCreateOptions::default());
     let control_db_path = JsString::from(directory.path().join("control.db").to_string_lossy().to_string());
     let session = create_agent_session(CreateAgentSessionOptions {
@@ -73,7 +128,21 @@ async fn create_compaction_retry_session() -> (AgentSession, tempfile::TempDir) 
     .await
     .expect("agent session")
     .session;
-    (session, directory)
+    (session, faux, directory)
+}
+
+fn append_message_to_session_and_agent(
+    session: &AgentSession,
+    message: AgentMessage,
+) -> pi_agent_core::agent::AgentMessageIdentity {
+    let identity = session.agent().append_message(message.clone());
+    let mut manager = session.session_manager();
+    let entry_id = manager.append_message(message).expect("session message");
+    manager
+        .bind_message_identity(&entry_id, identity.clone())
+        .expect("session message identity");
+    drop(manager);
+    identity
 }
 
 fn seed_compactable_session(manager: &mut SessionManager) {
@@ -109,6 +178,190 @@ fn seed_compactable_session(manager: &mut SessionManager) {
             Default::default(),
         ))))
         .expect("latest assistant message");
+}
+
+#[tokio::test]
+async fn background_rate_limit_allows_foreground_overflow_retry_request() {
+    const BACKGROUND_START_TOKENS: f64 = 40.0;
+    const FOREGROUND_THRESHOLD_TOKENS: f64 = 70_000.0;
+    const FAILURE_WAIT_ATTEMPTS: usize = 100;
+    const FAILURE_POLL_INTERVAL: Duration = Duration::from_millis(10);
+    const TURN_PREFIX_SUMMARY_RESPONSE: &str = "answered after overflow recovery";
+
+    let request_trace = Arc::new(Mutex::new(Vec::new()));
+    let (session, faux, _directory) = create_session_with_compaction_settings(
+        serde_json::json!({
+            "enabled": true,
+            "keepRecentMessages": 1,
+            "backgroundStartTokens": BACKGROUND_START_TOKENS,
+            "thresholdTokens": FOREGROUND_THRESHOLD_TOKENS
+        }),
+        false,
+        100.0,
+        Some(Arc::clone(&request_trace)),
+    )
+    .await;
+
+    append_message_to_session_and_agent(
+        &session,
+        AgentMessage::User(UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Text(JsString::from("older question")),
+            input_source: None,
+            provider_native: None,
+            timestamp: 1.0,
+        }),
+    );
+    append_message_to_session_and_agent(
+        &session,
+        AgentMessage::Assistant(Box::new(faux_assistant_message("older answer", Default::default()))),
+    );
+    append_message_to_session_and_agent(
+        &session,
+        AgentMessage::User(UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Text(JsString::from("background trigger")),
+            input_source: None,
+            provider_native: None,
+            timestamp: 3.0,
+        }),
+    );
+    let mut trigger = faux_assistant_message("triggered background compaction", Default::default());
+    trigger.usage.input = BACKGROUND_START_TOKENS;
+    trigger.usage.total_tokens = BACKGROUND_START_TOKENS;
+    let identity = append_message_to_session_and_agent(&session, AgentMessage::Assistant(Box::new(trigger.clone())));
+
+    let compaction_ends = Arc::new(Mutex::new(Vec::new()));
+    let captured_ends = Arc::clone(&compaction_ends);
+    session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::CompactionEnd(end) = event {
+            captured_ends.lock().expect("compaction end events").push((
+                end.reason.clone(),
+                end.will_retry,
+                end.aborted,
+            ));
+        }
+    }));
+    let mut turn_prefix_summary_response = faux_assistant_message(TURN_PREFIX_SUMMARY_RESPONSE, Default::default());
+    turn_prefix_summary_response.usage.input = 1.0;
+    turn_prefix_summary_response.usage.total_tokens = 1.0;
+    let turn_prefix_summary_calls = Arc::new(AtomicUsize::new(0));
+    let captured_turn_prefix_summary_calls = Arc::clone(&turn_prefix_summary_calls);
+    let turn_prefix_summary_step = FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+        let calls = Arc::clone(&captured_turn_prefix_summary_calls);
+        let response = turn_prefix_summary_response.clone();
+        Box::pin(async move {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(response)
+        })
+    }));
+    // Match the frozen response script: four replies; the fifth request gets Faux's default error.
+    faux.set_responses(vec![
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some("429 Too Many Requests: rate limit reached for requests".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some("Error: exceeded request buffer limit while retrying upstream".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("foreground compaction summary", Default::default()).into(),
+        turn_prefix_summary_step,
+    ]);
+
+    let continued = session
+        .check_compaction(&trigger, Some(&identity), false)
+        .await
+        .expect("start background compaction");
+    assert!(!continued);
+    for _ in 0..FAILURE_WAIT_ATTEMPTS {
+        if session.background_compaction_retry_active(pi_js_compat::date::js_now_millis()) {
+            break;
+        }
+        tokio::time::sleep(FAILURE_POLL_INTERVAL).await;
+    }
+    assert!(session.background_compaction_retry_active(pi_js_compat::date::js_now_millis()));
+    assert!(!session.compaction_retry_cooldown_active());
+    assert_eq!(faux.state().lock().expect("provider state").call_count, 1);
+    assert_eq!(faux.get_pending_response_count(), 3);
+
+    session
+        .prompt("next question", Default::default())
+        .await
+        .expect("foreground overflow recovery");
+
+    assert!(
+        compaction_ends
+            .lock()
+            .expect("compaction end events")
+            .iter()
+            .any(|(reason, will_retry, aborted)| reason == "overflow" && *will_retry && !*aborted)
+    );
+    let provider_calls = faux.state().lock().expect("provider state").call_count;
+    let pending_responses = faux.get_pending_response_count();
+    let requests = request_trace.lock().expect("provider request trace").clone();
+    assert_eq!(provider_calls, 5);
+    assert_eq!(pending_responses, 0);
+    assert_eq!(requests.len(), 5);
+    assert_eq!(turn_prefix_summary_calls.load(Ordering::SeqCst), 1);
+    let request_roles = requests
+        .iter()
+        .map(|messages| {
+            messages
+                .as_array()
+                .expect("provider request messages")
+                .iter()
+                .map(|message| message["role"].as_str().expect("provider message role").to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        request_roles,
+        [
+            vec!["user".to_owned()],
+            vec![
+                "user".to_owned(),
+                "assistant".to_owned(),
+                "user".to_owned(),
+                "assistant".to_owned(),
+                "user".to_owned()
+            ],
+            vec!["user".to_owned()],
+            vec!["user".to_owned()],
+            vec!["user".to_owned()]
+        ]
+    );
+    let request_text = requests.iter().map(serde_json::Value::to_string).collect::<Vec<_>>();
+    assert!(request_text[0].contains("Create a structured context checkpoint summary"));
+    assert!(request_text[1].contains("next question"));
+    assert!(request_text[2].contains("background trigger"));
+    assert!(request_text[2].contains("Create a structured context checkpoint summary"));
+    assert!(request_text[3].contains("This is the PREFIX of a turn"));
+    assert!(
+        request_text[4].contains("conversation history before this point was compacted into the following summary")
+    );
+    assert!(request_text[4].contains("foreground compaction summary"));
+    assert!(request_text[4].contains("answered after overflow recovery"));
+    assert_eq!(
+        session
+            .session_manager()
+            .get_entries()
+            .iter()
+            .filter(|entry| entry.entry_type() == "compaction")
+            .count(),
+        1
+    );
+    session.dispose();
 }
 
 #[tokio::test]

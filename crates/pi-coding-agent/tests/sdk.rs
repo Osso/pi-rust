@@ -1085,6 +1085,130 @@ async fn pool_members_use_the_sdk_auth_headers_and_session_path() {
 }
 
 #[tokio::test]
+async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
+    use pi_coding_agent::core::settings_manager::SettingsManager;
+
+    const API: &str = "sdk-pool-retry-cap-api";
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(temp.path().to_str().unwrap());
+    let models_path = temp.path().join("models.json");
+    std::fs::write(
+        &models_path,
+        json!({
+            "providers": {
+                "pool-first": {
+                    "api": API,
+                    "baseUrl": "https://first.example.test/v1",
+                    "models": [{"id": "first-model"}]
+                },
+                "pool-second": {
+                    "api": API,
+                    "baseUrl": "https://second.example.test/v1",
+                    "models": [{"id": "second-model"}]
+                }
+            },
+            "pools": {"retry-cap": ["pool-first/first-model", "pool-second/second-model"]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let auth_storage = AuthStorage::in_memory(serde_json::Map::from_iter([
+        ("pool-first".to_owned(), json!({"type":"api_key","key":"first-key"})),
+        ("pool-second".to_owned(), json!({"type":"api_key","key":"second-key"})),
+    ]));
+    let registry = ModelRegistry::create(auth_storage, Some(models_path.to_str().unwrap().into())).unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let capture_calls = Arc::clone(&calls);
+    registry
+        .register_provider(
+            "sdk-pool-retry-cap-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    capture_calls.lock().unwrap().push(model.provider.clone());
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    if model.provider == "pool-first" {
+                        let mut message =
+                            AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                        message.stop_reason = StopReason::Error;
+                        message.error_message = Some("429 rate limit reached".into());
+                        message.retry_after_ms = Some(40.0);
+                        sender.push(AssistantMessageEvent::Error {
+                            reason: ErrorReason::Error,
+                            error: message,
+                        });
+                    } else {
+                        let mut message = faux_assistant_message("ok", FauxAssistantMessageOptions::default());
+                        message.api = model.api.clone();
+                        message.provider = model.provider.clone();
+                        message.model = model.id.clone();
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let pool = registry.find("pool", "retry-cap").unwrap();
+    let settings = SettingsManager::in_memory(
+        serde_json::from_value(json!({"retry":{"provider":{"maxRetryDelayMs":20}}})).unwrap(),
+        Default::default(),
+    );
+    let session = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
+        no_supervisor: Some(true),
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd.clone()),
+        model_registry: Some(registry),
+        model: Some(pool.clone()),
+        settings_manager: Some(Arc::new(Mutex::new(settings))),
+        resource_loader: Some(StaticResourceLoader::new()),
+        session_manager: Some(SessionManager::in_memory(Some(&cwd), None).unwrap()),
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .session;
+
+    session.prompt("first request", PromptOptions::default()).await.unwrap();
+    let first_prompt_calls = calls.lock().unwrap().clone();
+    assert_eq!(first_prompt_calls.first().map(String::as_str), Some("pool-first"));
+    assert_eq!(
+        first_prompt_calls
+            .iter()
+            .filter(|provider| provider.as_str() == "pool-first")
+            .count(),
+        1
+    );
+    assert!(first_prompt_calls.iter().any(|provider| provider == "pool-second"));
+
+    tokio::time::sleep(std::time::Duration::from_millis(70)).await;
+    session
+        .prompt("request after cooldown", PromptOptions::default())
+        .await
+        .unwrap();
+    let calls_after_cooldown = calls.lock().unwrap();
+    assert!(calls_after_cooldown.len() > first_prompt_calls.len());
+    assert_eq!(
+        calls_after_cooldown
+            .iter()
+            .filter(|provider| provider.as_str() == "pool-first")
+            .count(),
+        1
+    );
+    assert!(
+        calls_after_cooldown[first_prompt_calls.len()..]
+            .iter()
+            .all(|provider| provider == "pool-second")
+    );
+    drop(calls_after_cooldown);
+    session.dispose();
+}
+
+#[tokio::test]
 async fn stream_function_forwards_websocket_connect_timeout_from_settings() {
     use pi_ai::request::SimpleStreamOptions;
     use pi_ai::types::Context;

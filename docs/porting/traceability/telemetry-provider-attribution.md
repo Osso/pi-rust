@@ -15,7 +15,7 @@ parameter; callers cannot force the "env unset" branch while the process has
 
 # provider-attribution
 
-Source: `packages/coding-agent/src/core/provider-attribution.ts` (97 lines).
+Source: `packages/coding-agent/src/core/provider-attribution.ts` (99 lines).
 Rust: `crates/pi-coding-agent-tools/src/core/provider_attribution.rs`.
 Tests: `crates/pi-coding-agent/tests/telemetry_provider_attribution.rs` (ports
 the pure header cases of `test/sdk-openrouter-attribution.test.ts`).
@@ -28,11 +28,15 @@ the pure header cases of `test/sdk-openrouter-attribution.test.ts`).
 | Cloudflare providers or exact hosts | `is_cloudflare_model` | `cloudflare_providers_and_hosts_get_a_user_agent` |
 | telemetry gate | `get_default_attribution_headers` | `telemetry_disabled_suppresses_attribution_headers` |
 | OpenCode session headers + provider/host gate | `get_session_headers` | `opencode_session_headers_are_added_and_overridable`, `session_headers_are_limited_*` |
-| `mergeProviderAttributionHeaders` (`Object.assign` order) | `merge_provider_attribution_headers` | override tests |
+| `mergeProviderAttributionHeaders` (ordered, case-insensitive replacement by later provider/request headers) | `merge_provider_attribution_headers` | override tests, including `provider_and_request_headers_override_defaults_case_insensitively` |
 
 Gaps: the SDK-level capture path (session streaming) is not ported here; the
-pure merge is. Header maps are `BTreeMap` (sorted) rather than insertion-ordered;
-JSON object key order is not semantically observable.
+pure merge is. Rust `ProviderHeaders` uses `IndexMap`; a later case-insensitive
+match removes the prior spelling and inserts the later spelling/value.
+
+## Re-pin: case-insensitive attribution header merge (e731bb033)
+
+Frozen `mergeProviderAttributionHeaders` now compares each provider/request header name with existing names using lowercase values, deletes all matches, and inserts the later spelling and value. This lets provider headers replace attribution defaults and request headers replace provider headers without duplicate HTTP names. The frozen regression in `sdk-openrouter-attribution.test.ts` is ported by `provider_and_request_headers_override_defaults_case_insensitively`. VERIFIED (2026-11-26): the focused `suite_core_5` test passes (1/1), and Clippy passes for `pi-coding-agent-tools` and `pi-coding-agent`.
 
 ## Q18 native session header input (2026-10-22)
 

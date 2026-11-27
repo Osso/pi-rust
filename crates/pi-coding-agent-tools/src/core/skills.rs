@@ -272,23 +272,41 @@ fn merge_skill_result(result: &mut LoadSkillsResult, next: LoadSkillsResult) {
 }
 
 fn load_skill_from_file(path: &JsString, source: &JsString) -> LoadSkillsResult {
-    let parsed = fs::read(encode_node_utf8(path))
-        .map_err(|error| JsString::from(error.to_string()))
-        .and_then(|bytes| {
-            parse_frontmatter(JsString::from(String::from_utf8_lossy(&bytes).as_ref()))
-                .map_err(|error| error.message().clone())
-        });
-    let parsed = match parsed {
-        Ok(parsed) => parsed,
+    let is_declared_skill = node_basename(path) == "SKILL.md";
+    let bytes = match fs::read(encode_node_utf8(path)) {
+        Ok(bytes) => bytes,
         Err(error) => {
             return LoadSkillsResult {
                 skills: vec![],
-                diagnostics: vec![warning(error, path)],
+                diagnostics: vec![warning(JsString::from(error.to_string()), path)],
+            };
+        }
+    };
+    let parsed = parse_frontmatter(JsString::from(String::from_utf8_lossy(&bytes).as_ref()));
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(error) if is_declared_skill => {
+            return LoadSkillsResult {
+                skills: vec![],
+                diagnostics: vec![warning(error.message().clone(), path)],
+            };
+        }
+        Err(_) => {
+            return LoadSkillsResult {
+                skills: vec![],
+                diagnostics: Vec::new(),
             };
         }
     };
     let directory = node_dirname(path);
     let description = parsed.frontmatter.get("description").and_then(JsValue::as_string);
+    let has_skill_description = description.is_some_and(|description| !description.trim().is_empty());
+    if !is_declared_skill && !has_skill_description {
+        return LoadSkillsResult {
+            skills: vec![],
+            diagnostics: Vec::new(),
+        };
+    }
     let mut diagnostics: Vec<_> = validate_description(description)
         .into_iter()
         .map(|message| warning(message, path))

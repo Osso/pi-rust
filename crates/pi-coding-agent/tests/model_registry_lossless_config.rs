@@ -113,6 +113,54 @@ async fn model_headers_skip_unresolvable_provider_header_values() {
     assert_eq!(Some(&actual), expected.get("output"));
 }
 
+#[tokio::test]
+async fn model_override_header_replaces_provider_header_case_insensitively() {
+    let mut source = oracle::TsOracle::spawn(
+        "model-registry-oracle.ts",
+        "packages/coding-agent/src/core/model-registry.ts",
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("models.json");
+    let config = js_json!({"providers":{"openrouter":{
+        "apiKey":"demo-key",
+        "headers":{"X-Proxy-Token":"!exit 7"},
+        "modelOverrides":{"anthropic/claude-sonnet-4":{"headers":{"x-proxy-token":"model-token"}}}
+    }}});
+    std::fs::write(&path, js_json::stringify_lossless(&config)).unwrap();
+    let auth = js_json!({});
+    let expected = source.request(&js_json!({
+        "operation":"resolve_config",
+        "modelsPath":path.to_str().unwrap(),
+        "provider":"openrouter",
+        "model":"anthropic/claude-sonnet-4",
+        "auth":auth
+    }));
+    assert_eq!(expected.get("ok"), Some(&JsValue::Bool(true)), "{expected:?}");
+
+    let registry = ModelRegistry::create(
+        AuthStorage::in_memory(auth.as_object().unwrap().clone()),
+        Some(path.to_str().unwrap().into()),
+    )
+    .unwrap();
+    let model = registry.find("openrouter", "anthropic/claude-sonnet-4").unwrap();
+    let ResolvedRequestAuth::Ok { api_key, headers, .. } = registry.get_api_key_and_headers(&model).await.unwrap()
+    else {
+        panic!("model header must replace the differently cased provider header")
+    };
+    assert_eq!(api_key.as_ref(), Some(&JsString::from("demo-key")));
+    let headers = headers.unwrap();
+    assert_eq!(headers.get("x-proxy-token"), Some(&Some(JsString::from("model-token"))));
+    assert!(!headers.contains_key("X-Proxy-Token"));
+    let lookup = registry.get_api_key_for_provider("openrouter").await.unwrap();
+    let actual = js_json!({
+        "error":registry.get_error(),
+        "model":model,
+        "key":lookup,
+        "request":{"baseUrl":model.base_url,"apiKey":api_key,"headers":headers}
+    });
+    assert_eq!(Some(&actual), expected.get("output"));
+}
+
 #[test]
 fn opaque_model_input_rejects_unpaired_identifiers_without_replacement() {
     let registry = ModelRegistry::in_memory(AuthStorage::in_memory([] as [(&str, JsValue); 0])).unwrap();

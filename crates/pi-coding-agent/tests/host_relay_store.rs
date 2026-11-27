@@ -853,7 +853,7 @@ fn remote_user_question_answer_updates_store_once_without_runtime_mail() {
     ))
     .unwrap();
     assert_eq!(frozen_question["answer"], "The store now records the answer.");
-    let native_question = read_user_question(&JsString::from(&native_path), native_id)
+    let native_question = read_user_question(JsString::from(&native_path), native_id)
         .unwrap()
         .unwrap();
     assert_eq!(native_question.status, UserQuestionStatus::Answered);
@@ -879,7 +879,7 @@ fn remote_user_question_answer_updates_store_once_without_runtime_mail() {
         &JsString::from("fixture-local"),
     )
     .unwrap();
-    let replayed = read_user_question(&JsString::from(&native_path), native_id)
+    let replayed = read_user_question(JsString::from(&native_path), native_id)
         .unwrap()
         .unwrap();
     assert_eq!(replayed.answer, Some("The store now records the answer.".into()));

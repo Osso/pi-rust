@@ -244,20 +244,20 @@ fn scope_diagnostics_match_the_source_order() {
 }
 
 #[test]
-fn scope_treats_brackets_as_glob_classes_without_an_exact_match_shortcut() {
+fn scope_matches_bracketed_model_ids_before_glob_expansion() {
     let mut models = all_models();
     models.push(model("custom", "bracketed-model[1m]", "Bracketed Model"));
-    for pattern in ["custom/bracketed-model[1m]", "custom/bracketed-model[1m]:high"] {
-        let result = resolve_model_scope_from_models(&[pattern.into()], &models);
-        assert!(result.scoped_models.is_empty());
-        assert_eq!(result.diagnostics.len(), 1);
-        assert_eq!(result.diagnostics[0].diagnostic_type, "warning");
-        assert_eq!(result.diagnostics[0].pattern, pattern);
-        assert_eq!(
-            result.diagnostics[0].message,
-            format!("No models match pattern \"{pattern}\"")
-        );
-    }
+
+    let exact = resolve_model_scope_from_models(&["custom/bracketed-model[1m]".into()], &models);
+    assert_eq!(exact.scoped_models.len(), 1);
+    assert_eq!(exact.scoped_models[0].model.id, "bracketed-model[1m]");
+    assert!(exact.diagnostics.is_empty());
+
+    let with_thinking = resolve_model_scope_from_models(&["custom/bracketed-model[1m]:high".into()], &models);
+    assert_eq!(with_thinking.scoped_models.len(), 1);
+    assert_eq!(with_thinking.scoped_models[0].model.id, "bracketed-model[1m]");
+    assert_eq!(with_thinking.scoped_models[0].thinking_level, Some(ThinkingLevel::High));
+    assert!(with_thinking.diagnostics.is_empty());
 }
 
 #[test]
@@ -423,6 +423,7 @@ async fn full_registry_resolves_authenticated_default_and_unconfigured_explicit_
             cli_provider: Some("openai".into()),
             cli_model: Some("gpt-5.5".into()),
             cli_thinking: None,
+            inline_api_key: false,
         },
         &registry,
     )
@@ -748,6 +749,29 @@ fn cli_requires_a_unique_authenticated_provider_for_bare_exact_ids_with_thinking
     .unwrap();
     assert_eq!(selected.model.unwrap().provider, "openai-codex");
     assert_eq!(selected.thinking_level, Some(ThinkingLevel::High));
+}
+
+#[test]
+fn cli_inline_api_key_does_not_use_configured_auth_to_choose_a_provider() {
+    let shared = |provider: &str| model(provider, "gpt-5.6-sol", "GPT 5.6 Sol");
+    let runtime = stub(
+        vec![shared("azure-openai-responses"), shared("openai-codex")],
+        vec!["openai-codex"],
+    );
+    let result = resolve_cli_model(
+        &ResolveCliModelOptions {
+            cli_model: Some("gpt-5.6-sol".into()),
+            inline_api_key: true,
+            ..Default::default()
+        },
+        &runtime,
+    )
+    .unwrap();
+
+    assert!(result.model.is_none());
+    let error = result.error.unwrap().to_utf8().expect("resolver error is UTF-8");
+    assert!(error.contains("is ambiguous across providers"));
+    assert!(error.contains("--api-key does not choose a provider."));
 }
 
 #[test]

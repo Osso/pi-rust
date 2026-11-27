@@ -30,6 +30,9 @@ use pi_coding_agent::core::settings_manager::{Settings, SettingsManager, Setting
 use serde_json::json;
 
 const DISABLED_MESSAGE: &str = "Built-in compaction is disabled; enable compaction or configure a compaction extension";
+const BACKGROUND_END_POLL_ATTEMPTS: usize = 100;
+const BACKGROUND_END_POLL_INTERVAL_MS: u64 = 10;
+const HIGH_CONTEXT_USAGE_TOKENS: f64 = 80_000.0;
 
 fn faux_model() -> FauxModelDefinition {
     FauxModelDefinition {
@@ -1525,6 +1528,50 @@ async fn background_compaction_uses_configured_start_tokens() {
         ["background_compaction_start", "background_compaction_end"]
     );
     assert_eq!(captured.compaction.len(), 1);
+}
+
+async fn wait_for_background_compaction_end(captured: &Arc<Mutex<Captured>>) {
+    for _ in 0..BACKGROUND_END_POLL_ATTEMPTS {
+        if captured.lock().unwrap().background.last() == Some(&"background_compaction_end") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(BACKGROUND_END_POLL_INTERVAL_MS)).await;
+    }
+}
+
+#[tokio::test]
+async fn background_start_abort_skips_compaction_hook_and_still_emits_end() {
+    let env = env_with(
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 0}),
+        None,
+        Some(Arc::new(|_| {
+            Some(CompactionEventResult {
+                cancel: Some(true),
+                compaction: None,
+            })
+        })),
+    )
+    .await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    env.captured.lock().unwrap().background_start_gate = Some(Arc::clone(&gate));
+    append_usage_anchor(&env.session, HIGH_CONTEXT_USAGE_TOKENS);
+    env.faux.set_responses(vec![background_tool_use_response().into()]);
+
+    env.session.prompt("first", Default::default()).await.expect("prompt");
+    assert_eq!(env.captured.lock().unwrap().background, ["background_compaction_start"]);
+    env.session.abort_compaction();
+    gate.notify_one();
+    wait_for_background_compaction_end(&env.captured).await;
+
+    let captured = env.captured.lock().unwrap();
+    assert_eq!(
+        captured.background,
+        ["background_compaction_start", "background_compaction_end"]
+    );
+    assert!(
+        captured.compaction.is_empty(),
+        "aborted start must skip the compaction hook"
+    );
 }
 
 #[tokio::test]

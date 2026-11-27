@@ -2,6 +2,8 @@
 
 #[path = "agent_session_bash_parity.rs"]
 mod bash_parity;
+#[path = "agent_session_before_agent_start.rs"]
+mod before_agent_start;
 #[path = "agent_session_effort_prefix.rs"]
 mod effort_prefix;
 #[path = "agent_session_extension_sends.rs"]
@@ -19,6 +21,8 @@ mod extension_support;
 mod idle_compaction_restart;
 #[path = "agent_session_management_lifecycle.rs"]
 mod management_lifecycle;
+#[path = "agent_session_manual_compaction_queue.rs"]
+mod manual_compaction_queue;
 #[path = "agent_session_manual_tool_compaction.rs"]
 mod manual_tool_compaction;
 #[path = "agent_session_prompt_images.rs"]
@@ -63,6 +67,15 @@ use serde_json::json;
 
 // SIGUSR2 is process-wide; mailbox delivery can wake unrelated sessions in this parallel test binary.
 static RUNTIME_MAILBOX_SIGNAL_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const WAIT_FOR_IDLE_RETRY_DELAY_MS: u64 = 1_000;
+const WAIT_FOR_IDLE_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn wait_for_idle_test_event(event: &tokio::sync::Notify) {
+    tokio::time::timeout(WAIT_FOR_IDLE_TEST_TIMEOUT, event.notified())
+        .await
+        .expect("timed out waiting for session test event");
+}
 
 struct Fixture {
     session: AgentSession,
@@ -410,6 +423,32 @@ fn retry_completion_response() -> pi_ai::types::AssistantMessage {
     )
 }
 
+fn visible_retry_completion_response() -> pi_ai::types::AssistantMessage {
+    let mut response = retry_completion_response();
+    response.content.insert(
+        0,
+        pi_ai::types::AssistantContent::Text(pi_ai::types::TextContent::new("Done.")),
+    );
+    response
+}
+
+fn signed_narration_block(text: &str) -> pi_ai::types::AssistantContent {
+    let mut narration = pi_ai::types::ThinkingContent::new(text);
+    narration.thinking_signature = Some("CAQSEwoRCBIYAjgBQgluYXJyYXRpb24=".to_owned());
+    pi_ai::types::AssistantContent::Thinking(narration)
+}
+
+fn end_turn_tool_call(id: &str) -> pi_ai::types::AssistantContent {
+    pi_ai::providers::faux::faux_tool_call(
+        "end_turn",
+        serde_json::Map::from_iter([("reason".to_owned(), json!("answered"))])
+            .into_iter()
+            .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
+            .collect::<pi_js_compat::js_json::JsObject>(),
+        Some(id.to_owned()),
+    )
+}
+
 struct LargeBackgroundResultTool;
 
 impl pi_agent_core::agent::types::AgentTool for LargeBackgroundResultTool {
@@ -656,6 +695,211 @@ async fn repin_settings_retry_delay_grows_with_attempt() {
     assert!((16.0..=24.0).contains(&delays[1]), "second delay: {}", delays[1]);
 }
 
+#[tokio::test(start_paused = true)]
+async fn auto_retry_waits_at_least_provider_retry_after_ms() {
+    const RETRY_AFTER_MS: f64 = 200.0;
+    let settings = serde_json::from_value(json!({
+        "retry": {
+            "enabled": true,
+            "maxRetries": 1,
+            "baseDelayMs": 10,
+            "maxBackoffMs": 10,
+            "provider": {"maxRetries": 0}
+        },
+        "compaction": {"enabled": false}
+    }))
+    .unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let retry_started = Arc::new(tokio::sync::Notify::new());
+    let retry_request_started = Arc::new(tokio::sync::Notify::new());
+    let delays = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let retry_started_listener = Arc::clone(&retry_started);
+    let delays_listener = Arc::clone(&delays);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::AutoRetryStart(retry) = event {
+            delays_listener.lock().unwrap().push(retry.delay_ms);
+            retry_started_listener.notify_one();
+        }
+    }));
+
+    let mut retry_error = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::Error),
+            error_message: Some("overloaded_error".into()),
+            ..Default::default()
+        },
+    );
+    retry_error.retry_after_ms = Some(RETRY_AFTER_MS);
+    let request_started = Arc::clone(&retry_request_started);
+    let retry_response = pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+        let request_started = Arc::clone(&request_started);
+        Box::pin(async move {
+            request_started.notify_one();
+            Ok(retry_completion_response())
+        })
+    }));
+    fixture.faux.set_responses(vec![retry_error.into(), retry_response]);
+
+    let prompt_session = fixture.session.clone();
+    let prompt = tokio::spawn(async move { prompt_session.prompt("retry", PromptOptions::default()).await });
+    wait_for_idle_test_event(&retry_started).await;
+    assert_eq!(*delays.lock().unwrap(), [RETRY_AFTER_MS]);
+
+    tokio::time::advance(std::time::Duration::from_millis(199)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(
+        fixture.faux.state().lock().unwrap().call_count,
+        1,
+        "retry must remain in backoff"
+    );
+
+    tokio::time::advance(std::time::Duration::from_millis(1)).await;
+    wait_for_idle_test_event(&retry_request_started).await;
+    prompt.await.unwrap().unwrap();
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 2);
+    fixture.session.dispose();
+}
+
+#[tokio::test(start_paused = true)]
+async fn wait_for_idle_spans_retry_backoff_and_queued_continuation() {
+    let settings = serde_json::from_value(json!({
+        "retry": {
+            "enabled": true,
+            "maxRetries": 1,
+            "baseDelayMs": WAIT_FOR_IDLE_RETRY_DELAY_MS,
+            "maxBackoffMs": WAIT_FOR_IDLE_RETRY_DELAY_MS,
+            "provider": {"maxRetries": 0}
+        },
+        "compaction": {"enabled": false}
+    }))
+    .unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let first_started = Arc::new(tokio::sync::Notify::new());
+    let first_release = Arc::new(tokio::sync::Notify::new());
+    let retry_started = Arc::new(tokio::sync::Notify::new());
+    let retry_request_started = Arc::new(tokio::sync::Notify::new());
+    let queued_started = Arc::new(tokio::sync::Notify::new());
+    let queued_release = Arc::new(tokio::sync::Notify::new());
+    let retry_started_listener = Arc::clone(&retry_started);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if matches!(event, AgentSessionEvent::AutoRetryStart(_)) {
+            retry_started_listener.notify_one();
+        }
+    }));
+
+    let first_started_factory = Arc::clone(&first_started);
+    let first_release_factory = Arc::clone(&first_release);
+    let retry_request_started_factory = Arc::clone(&retry_request_started);
+    let queued_started_factory = Arc::clone(&queued_started);
+    let queued_release_factory = Arc::clone(&queued_release);
+    let response_calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let first_response_calls = Arc::clone(&response_calls);
+    let retry_response_calls = Arc::clone(&response_calls);
+    let queued_response_calls = Arc::clone(&response_calls);
+    let retry_error = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::StopReason::Error),
+            error_message: Some("overloaded_error".into()),
+            ..Default::default()
+        },
+    );
+    fixture.faux.set_responses(vec![
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, snapshot, _| {
+            first_response_calls
+                .lock()
+                .unwrap()
+                .push(("initial", snapshot.call_count));
+            let started = Arc::clone(&first_started_factory);
+            let release = Arc::clone(&first_release_factory);
+            let response = retry_error.clone();
+            Box::pin(async move {
+                started.notify_one();
+                release.notified().await;
+                Ok(response)
+            })
+        })),
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, snapshot, _| {
+            retry_response_calls
+                .lock()
+                .unwrap()
+                .push(("retry", snapshot.call_count));
+            let started = Arc::clone(&retry_request_started_factory);
+            Box::pin(async move {
+                started.notify_one();
+                Ok(visible_retry_completion_response())
+            })
+        })),
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, snapshot, _| {
+            queued_response_calls
+                .lock()
+                .unwrap()
+                .push(("queued", snapshot.call_count));
+            let started = Arc::clone(&queued_started_factory);
+            let release = Arc::clone(&queued_release_factory);
+            Box::pin(async move {
+                started.notify_one();
+                release.notified().await;
+                Ok(visible_retry_completion_response())
+            })
+        })),
+    ]);
+
+    let prompt_session = fixture.session.clone();
+    let prompt_task = tokio::spawn(async move { prompt_session.prompt("initial", PromptOptions::default()).await });
+    wait_for_idle_test_event(&first_started).await;
+    fixture
+        .session
+        .follow_up("queued continuation", &[])
+        .await
+        .expect("queue follow-up during the initial request");
+
+    let idle_session = fixture.session.clone();
+    let mut idle_task = tokio::spawn(async move { idle_session.wait_for_idle().await });
+    first_release.notify_one();
+    wait_for_idle_test_event(&retry_started).await;
+
+    tokio::time::advance(std::time::Duration::from_millis(WAIT_FOR_IDLE_RETRY_DELAY_MS / 2)).await;
+    tokio::task::yield_now().await;
+    assert!(
+        !idle_task.is_finished(),
+        "idle wait must remain pending during retry backoff"
+    );
+    assert_eq!(
+        fixture.faux.state().lock().unwrap().call_count,
+        1,
+        "retry stays in backoff"
+    );
+
+    tokio::time::advance(std::time::Duration::from_millis(WAIT_FOR_IDLE_RETRY_DELAY_MS / 2)).await;
+    wait_for_idle_test_event(&retry_request_started).await;
+    wait_for_idle_test_event(&queued_started).await;
+    assert!(
+        !idle_task.is_finished(),
+        "idle wait must include the queued continuation"
+    );
+
+    queued_release.notify_one();
+    tokio::time::timeout(WAIT_FOR_IDLE_TEST_TIMEOUT, prompt_task)
+        .await
+        .expect("prompt dispatch settles")
+        .expect("prompt task joins")
+        .expect("prompt succeeds");
+    tokio::time::timeout(WAIT_FOR_IDLE_TEST_TIMEOUT, &mut idle_task)
+        .await
+        .expect("session idle wait settles")
+        .expect("idle task joins");
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 3);
+    assert_eq!(
+        *response_calls.lock().unwrap(),
+        [("initial", 1), ("retry", 2), ("queued", 3)],
+        "one initial request, one retry, and one queued continuation"
+    );
+    assert!(fixture.session.get_follow_up_messages().is_empty());
+    fixture.session.dispose();
+}
+
 #[tokio::test]
 async fn repin_short_length_stop_below_threshold_does_not_force_overflow_compaction() {
     let settings = serde_json::from_value(json!({"compaction": {"keepRecentMessages": 1}})).unwrap();
@@ -818,6 +1062,31 @@ async fn prompt_rejects_unknown_slash_command() {
             .iter()
             .all(|event| { event.get("type").and_then(serde_json::Value::as_str) != Some("agent_settled") })
     );
+}
+
+#[tokio::test]
+async fn unknown_slash_commands_are_rejected_before_steering_or_follow_up_queueing() {
+    let fixture = fixture().await;
+    fixture.faux.set_responses(vec![
+        faux_assistant_message("should not run", Default::default()).into(),
+    ]);
+
+    let steer_error = fixture
+        .session
+        .steer("/does-not-exist steer", &[])
+        .await
+        .expect_err("unknown steering command must fail");
+    assert_eq!(steer_error.message(), "Unknown slash command: /does-not-exist");
+    let follow_up_error = fixture
+        .session
+        .follow_up("/does-not-exist follow-up", &[])
+        .await
+        .expect_err("unknown follow-up command must fail");
+    assert_eq!(follow_up_error.message(), "Unknown slash command: /does-not-exist");
+    assert_eq!(fixture.session.pending_message_count(), 0);
+    assert!(fixture.session.messages().is_empty());
+    assert_eq!(fixture.faux.get_pending_response_count(), 1);
+    fixture.session.dispose();
 }
 
 #[tokio::test]
@@ -1389,6 +1658,114 @@ async fn get_last_assistant_text_skips_empty_aborted_messages() {
 }
 
 #[tokio::test]
+async fn get_last_assistant_text_includes_signed_public_narration() {
+    let fixture = fixture().await;
+    let first = faux_assistant_message(
+        vec![
+            pi_ai::providers::faux::faux_text("Intro. "),
+            pi_ai::types::AssistantContent::Thinking(pi_ai::types::ThinkingContent::new("Private reasoning")),
+            signed_narration_block("Public reply"),
+            end_turn_tool_call("narration-end-1"),
+        ],
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+            ..Default::default()
+        },
+    );
+    let second = faux_assistant_message(
+        vec![
+            signed_narration_block("Only narration"),
+            end_turn_tool_call("narration-end-2"),
+        ],
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+            ..Default::default()
+        },
+    );
+    fixture.faux.set_responses(vec![first.into(), second.into()]);
+
+    fixture
+        .session
+        .prompt("first question", PromptOptions::default())
+        .await
+        .expect("first prompt");
+    assert_eq!(
+        fixture.session.get_last_assistant_text(),
+        Some("Intro. Public reply".into())
+    );
+
+    fixture
+        .session
+        .prompt("second question", PromptOptions::default())
+        .await
+        .expect("second prompt");
+    assert_eq!(fixture.session.get_last_assistant_text(), Some("Only narration".into()));
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn get_last_assistant_text_skips_textless_errors_and_end_turns() {
+    let settings = serde_json::from_value(json!({"retry": {"enabled": false}})).unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let answer = faux_assistant_message(
+        vec![
+            pi_ai::providers::faux::faux_text("Here is the answer."),
+            end_turn_tool_call("answer-end"),
+        ],
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+            ..Default::default()
+        },
+    );
+    let error_response = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::Error),
+            error_message: Some("400 invalid_request_error".into()),
+            ..Default::default()
+        },
+    );
+    fixture.faux.set_responses(vec![answer.into(), error_response.into()]);
+    fixture
+        .session
+        .prompt("first question", PromptOptions::default())
+        .await
+        .expect("first prompt");
+    fixture
+        .session
+        .prompt("second question", PromptOptions::default())
+        .await
+        .expect("provider error response");
+    assert_eq!(
+        fixture.session.get_last_assistant_text(),
+        Some("Here is the answer.".into())
+    );
+
+    fixture.faux.set_responses(vec![
+        faux_assistant_message("Separate text reply", FauxAssistantMessageOptions::default()).into(),
+        faux_assistant_message(
+            vec![end_turn_tool_call("separate-end")],
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+    ]);
+    fixture
+        .session
+        .prompt("third question", PromptOptions::default())
+        .await
+        .expect("text followed by end_turn");
+    assert_eq!(
+        fixture.session.get_last_assistant_text(),
+        Some("Separate text reply".into())
+    );
+    assert_eq!(fixture.faux.get_pending_response_count(), 0);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
 async fn navigate_tree_summary_requires_auth_before_calling_provider_like_frozen() {
     let fixture = fixture().await;
     let first = fixture
@@ -1520,6 +1897,72 @@ async fn navigate_tree_empty_extension_summary_and_label_match_frozen() {
         json!({"ok": true, "value": {"hasSummary": false, "atRoot": true, "summaries": 0, "labels": 0}})
     );
     assert_eq!(actual, expected["value"]);
+}
+
+#[tokio::test]
+async fn navigate_tree_reports_abort_during_before_tree_and_keeps_branch_unchanged() {
+    use pi_coding_agent::core::extensions::ExtensionFactory;
+    use pi_coding_agent::core::extensions::types::{HandlerError, SessionBeforeTreeResult, SessionTreeSummary};
+
+    let handler_started = Arc::new(tokio::sync::Notify::new());
+    let release_handler = Arc::new(tokio::sync::Notify::new());
+    let started = Arc::clone(&handler_started);
+    let release = Arc::clone(&release_handler);
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let started = Arc::clone(&started);
+        let release = Arc::clone(&release);
+        let registered = api.on_session_before_tree(move |_event, _context| {
+            let started = Arc::clone(&started);
+            let release = Arc::clone(&release);
+            Box::pin(async move {
+                started.notify_one();
+                release.notified().await;
+                Ok(Some(SessionBeforeTreeResult {
+                    summary: Some(SessionTreeSummary {
+                        summary: "Late extension summary".into(),
+                        details: None,
+                        usage: None,
+                    }),
+                    ..Default::default()
+                }))
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<SessionBeforeTreeResult>, HandlerError>>
+        });
+        Box::pin(async move { registered.map_err(HandlerError::new) })
+    });
+    let fixture = fixture_with_timeout_extension(factory).await;
+    let (target_id, _, original_leaf) = append_tree_navigation_history(&fixture.session);
+    let initial_entries = fixture.session.session_manager().get_entries().len();
+    let session = fixture.session.clone();
+    let navigation = tokio::spawn(async move {
+        session
+            .navigate_tree(
+                &target_id,
+                NavigateTreeOptions {
+                    summarize: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), handler_started.notified())
+        .await
+        .expect("session_before_tree handler started");
+
+    fixture.session.abort_branch_summary();
+    release_handler.notify_one();
+    let result = navigation
+        .await
+        .expect("navigation task")
+        .expect("cancellation is a result");
+
+    assert!(result.cancelled);
+    assert_eq!(result.aborted, Some(true));
+    let manager = fixture.session.session_manager();
+    assert_eq!(manager.get_leaf_id(), Some(&original_leaf));
+    assert_eq!(manager.get_entries().len(), initial_entries);
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 0);
+    drop(manager);
+    fixture.session.dispose();
 }
 
 #[tokio::test]
@@ -3001,6 +3444,43 @@ async fn duplicate_turn_guard_marks_events_and_skips_persistence() {
                 .is_ok_and(|json| json.contains("You repeated the same response. Stop looping."))
     });
     assert!(!guard_persisted, "guard message must not be persisted");
+}
+
+#[tokio::test]
+async fn duplicate_turn_fingerprint_includes_signed_public_narration() {
+    const GUARD_PROMPT: &str = "You repeated the same response. Stop looping. Call `end_turn` with a concise reason describing the current state.";
+    let fixture = fixture().await;
+    let saw_guard_in_context = Arc::new(std::sync::Mutex::new(false));
+    let capture_guard = Arc::clone(&saw_guard_in_context);
+    let guard_probe = pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+        let serialized = serde_json::to_string(&context.messages).expect("provider context serializes");
+        *capture_guard.lock().unwrap() = serialized.contains(GUARD_PROMPT);
+        Box::pin(async { Ok(faux_assistant_message("done", FauxAssistantMessageOptions::default())) })
+    }));
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            vec![signed_narration_block("Reading the config first.")],
+            Default::default(),
+        )
+        .into(),
+        faux_assistant_message(
+            vec![signed_narration_block("The config sets two retries.")],
+            Default::default(),
+        )
+        .into(),
+        guard_probe,
+    ]);
+
+    fixture
+        .session
+        .prompt("start", PromptOptions::default())
+        .await
+        .expect("prompt");
+    fixture.session.continue_run().await.expect("continue");
+
+    assert!(!*saw_guard_in_context.lock().unwrap());
+    assert_eq!(fixture.faux.get_pending_response_count(), 0);
+    fixture.session.dispose();
 }
 
 #[tokio::test]
@@ -5075,6 +5555,59 @@ async fn drive_until_finished(
 }
 
 #[tokio::test(start_paused = true)]
+async fn thinking_phase_deadline_restarts_for_each_model_request() {
+    let first_started = Arc::new(tokio::sync::Notify::new());
+    let second_started = Arc::new(tokio::sync::Notify::new());
+    let respond_after = |response: pi_ai::types::AssistantMessage, started: Arc<tokio::sync::Notify>| {
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+            let response = response.clone();
+            let started = Arc::clone(&started);
+            Box::pin(async move {
+                started.notify_one();
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                Ok(response)
+            })
+        }))
+    };
+    let fixture = fixture_with_multi_agent(
+        Default::default(),
+        Vec::new(),
+        None,
+        None,
+        FixtureOverrides {
+            thinking_phase_timeout_ms: Some(1_000.0),
+            ..Default::default()
+        },
+    )
+    .await;
+    fixture.faux.set_responses(vec![
+        respond_after(
+            faux_assistant_message(
+                "First response without an end_turn call",
+                FauxAssistantMessageOptions::default(),
+            ),
+            Arc::clone(&first_started),
+        ),
+        respond_after(retry_completion_response(), Arc::clone(&second_started)),
+        retry_completion_response().into(),
+    ]);
+    let session = fixture.session.clone();
+    let handle = tokio::spawn(async move { session.prompt("Finish the work", PromptOptions::default()).await });
+
+    first_started.notified().await;
+    tokio::time::advance(std::time::Duration::from_millis(600)).await;
+    tokio::task::yield_now().await;
+    second_started.notified().await;
+    tokio::time::advance(std::time::Duration::from_millis(600)).await;
+
+    handle
+        .await
+        .expect("prompt task")
+        .expect("the second model request gets a fresh thinking deadline");
+    assert_eq!(fixture.faux.get_pending_response_count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn thinking_phase_deadline_caps_main_session_thinking_but_not_tools() {
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
@@ -6854,6 +7387,7 @@ async fn restriction_execution_matches_frozen_session_scenarios() {
         "approved",
         "denied",
         "malformed",
+        "validationError",
         "blocked",
         "validationTool",
         "transient",
@@ -6979,6 +7513,15 @@ async fn restriction_execution_matches_frozen_session_scenarios() {
         }
         let validation = if scenario == "malformed" {
             faux_assistant_message("not JSON", Default::default())
+        } else if scenario == "validationError" {
+            faux_assistant_message(
+                "",
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(pi_ai::StopReason::Error),
+                    error_message: Some("Validation failed".into()),
+                    ..Default::default()
+                },
+            )
         } else if scenario == "validationTool" {
             let pi_ai::providers::faux::FauxResponseStep::Message(message) =
                 tool_call_response("echo", json!({"text":"forbidden"}), "validate-tool")

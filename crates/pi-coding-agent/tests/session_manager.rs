@@ -14,11 +14,11 @@ use pi_coding_agent::core::session_control_db::{
     write_session_name,
 };
 use pi_coding_agent::core::session_manager::{
-    CURRENT_SESSION_VERSION, FileEntry, ForkEntrySelection, KnownSessionEntry, LeafSelection, NewSessionOptions,
-    SessionEntry, SessionManager, SessionMessageEntry, SessionTreeNode, SetMetadataControlDbPathOptions,
-    assert_valid_session_id, build_context_entries, build_session_context, find_most_recent_session,
-    get_default_session_dir, get_default_session_dir_path, load_entries_from_file, migrate_session_entries,
-    parse_session_entries, read_session_header,
+    CURRENT_SESSION_VERSION, CustomEntry, FileEntry, ForkEntrySelection, KnownSessionEntry, LeafSelection,
+    NewSessionOptions, SessionEntry, SessionManager, SessionMessageEntry, SessionTreeNode,
+    SetMetadataControlDbPathOptions, assert_valid_session_id, build_context_entries, build_session_context,
+    find_most_recent_session, get_default_session_dir, get_default_session_dir_path, load_entries_from_file,
+    migrate_session_entries, parse_session_entries, read_session_header,
 };
 
 fn user_message(text: &str, timestamp: i64) -> AgentMessage {
@@ -350,6 +350,33 @@ fn retains_full_kept_messages_over_the_removed_byte_cap() {
     assert_eq!(context.messages[2], tool_call_message);
     assert_eq!(context.messages[3], tool_result_message(tool_call_id, "ok"));
     assert_eq!(context.messages[4], assistant_message("done", 1));
+}
+
+#[test]
+fn very_large_compacted_histories_build_context_entries_iteratively() {
+    let mut entries = Vec::with_capacity(200_003);
+    entries.push(user_entry("start", None, "first"));
+    entries.push(compaction_entry("compact", Some("start"), "Summary", "start"));
+
+    let mut parent = String::from("compact");
+    for index in 0..200_000 {
+        let id = format!("custom-{index}");
+        entries.push(SessionEntry::Known(KnownSessionEntry::Custom(CustomEntry {
+            custom_type: JsString::from("bulk"),
+            data: None,
+            id: JsString::from(id.clone()),
+            parent_id: Some(JsString::from(parent)),
+            timestamp: JsString::from("2025-01-01T00:00:00Z"),
+        })));
+        parent = id;
+    }
+    entries.push(user_entry("last", Some(&parent), "last"));
+
+    let context_entries = build_context_entries(&entries, LeafSelection::Last);
+    assert_eq!(context_entries.len(), 200_003);
+    let context = build_session_context(&entries, LeafSelection::Last);
+    let roles: Vec<JsString> = context.messages.iter().map(AgentMessage::role).collect();
+    assert_eq!(roles, ["compactionSummary", "user", "user"]);
 }
 
 #[test]

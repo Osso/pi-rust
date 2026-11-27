@@ -32,7 +32,15 @@ type Api = {
 		options: unknown,
 	): Promise<Result>;
 };
+type SnapshotOptions = {
+	expectFile: boolean | undefined;
+	discoverUnreturnedFile: boolean;
+	fileBytesAtCompletion: number;
+	caseIndex: number;
+};
 const environmentKeys = ["TMPDIR", "TMP", "TEMP", "PI_BASH_SPILL_FAIL"];
+const SPILL_WAIT_TIMEOUT_MS = 3000;
+const SPILL_POLL_INTERVAL_MS = 5;
 const describe = (text: string) => ({
 	length: text.length,
 	digest: createHash("sha256").update(text).digest("hex"),
@@ -44,91 +52,65 @@ const spillNames = (directory: string) =>
 			)
 		: [];
 async function waitForFile(path: string, size: number): Promise<void> {
-	const deadline = Date.now() + 3000;
+	const deadline = Date.now() + SPILL_WAIT_TIMEOUT_MS;
 	while (!existsSync(path) || statSync(path).size !== size) {
 		if (Date.now() >= deadline)
 			throw new Error(`spill bytes did not finish: ${path}`);
-		await new Promise((resolve) => setTimeout(resolve, 5));
+		await new Promise((resolve) => setTimeout(resolve, SPILL_POLL_INTERVAL_MS));
 	}
 }
-function describeUncaught(
-	error: Error & {
-		code?: string;
-		errno?: number;
-		syscall?: string;
-		path?: string;
-	},
-	chunks: string[],
-): unknown {
+function listNewSpillFiles(before: Set<string>): string[] {
+	return spillNames(tmpdir()).filter((name) => !before.has(name));
+}
+
+async function waitForExpectedSpill(before: Set<string>, caseIndex: number): Promise<string[]> {
+	let names = listNewSpillFiles(before);
+	const deadline = Date.now() + SPILL_WAIT_TIMEOUT_MS;
+	while (names.length !== 1) {
+		if (Date.now() >= deadline) {
+			throw new Error(
+				`case ${caseIndex}: expected one spill file in ${tmpdir()}; found ${names.join(",")}`,
+			);
+		}
+		await new Promise((resolve) => setTimeout(resolve, SPILL_POLL_INTERVAL_MS));
+		names = listNewSpillFiles(before);
+	}
+	return names;
+}
+
+async function describeSpillFile(path: string, expectedBytes: number): Promise<unknown> {
+	await waitForFile(path, expectedBytes);
+	const bytes = readFileSync(path);
 	return {
-		uncaught: {
-			name: error.name,
-			message: error.message,
-			...(error.code === undefined ? {} : { code: error.code }),
-			...(error.errno === undefined ? {} : { errno: error.errno }),
-			...(error.syscall === undefined ? {} : { syscall: error.syscall }),
-			...(error.path === undefined ? {} : { path: error.path }),
-		},
-		constructor: error.constructor.name,
-		string: String(error),
-		chunks: chunks.map(describe),
+		size: bytes.length,
+		digest: createHash("sha256").update(bytes).digest("hex"),
+		mode: statSync(path).mode & 0o777,
+		directory: dirname(path),
+		randomName: /^pi-bash-[0-9a-f]{16}\.log$/.test(basename(path)),
 	};
 }
+
 async function snapshotSpill(
 	result: unknown,
 	chunks: string[],
 	before: Set<string>,
-	expectFile: boolean | undefined,
+	options: SnapshotOptions,
 ): Promise<unknown> {
-	let names = spillNames(tmpdir()).filter((name) => !before.has(name));
-	if (expectFile) {
-		const deadline = Date.now() + 3000;
-		while (names.length !== 1) {
-			if (Date.now() >= deadline)
-				throw new Error("expected spill file was not created");
-			await new Promise((resolve) => setTimeout(resolve, 5));
-			names = spillNames(tmpdir()).filter((name) => !before.has(name));
-		}
-	}
+	const names = options.expectFile ? await waitForExpectedSpill(before, options.caseIndex) : listNewSpillFiles(before);
 	const valueResult = result as { value?: { fullOutputPath?: string } };
-	const path =
-		valueResult.value?.fullOutputPath ??
-		(names.length === 1 ? join(tmpdir(), names[0]) : undefined);
-	let fullFile: unknown;
-	if (path) {
-		await waitForFile(path, Buffer.byteLength(chunks.join("")));
-		const bytes = readFileSync(path);
-		fullFile = {
-			size: bytes.length,
-			digest: createHash("sha256").update(bytes).digest("hex"),
-			mode: statSync(path).mode & 0o777,
-			directory: dirname(path),
-			randomName: /^pi-bash-[0-9a-f]{16}\.log$/.test(basename(path)),
-		};
-	}
+	const discoveredPath =
+		options.discoverUnreturnedFile && names.length === 1 ? join(tmpdir(), names[0]) : undefined;
+	const path = valueResult.value?.fullOutputPath ?? discoveredPath;
+	const fullFile = path ? await describeSpillFile(path, options.fileBytesAtCompletion) : undefined;
 	return { result, chunks: chunks.map(describe), fullFile };
 }
-async function runCase(api: Api, input: Input): Promise<unknown> {
+async function runCase(api: Api, input: Input, caseIndex: number): Promise<unknown> {
 	const before = new Set(spillNames(tmpdir()));
 	const chunks: string[] = [];
 	let onData: (data: Buffer) => void = () => {
 		throw new Error("operation has not started");
 	};
 	let reentered = false;
-	let observeUncaught: (
-		error: Error & {
-			code?: string;
-			errno?: number;
-			syscall?: string;
-			path?: string;
-		},
-	) => void = () => {};
-	let timeout: NodeJS.Timeout | undefined;
-	const uncaught = new Promise((resolve) => {
-		observeUncaught = (error) => resolve(describeUncaught(error, chunks));
-		process.once("uncaughtException", observeUncaught);
-		timeout = setTimeout(() => resolve({ oracleTimeout: true }), 3000);
-	});
 	try {
 		let result: unknown;
 		try {
@@ -167,12 +149,15 @@ async function runCase(api: Api, input: Input): Promise<unknown> {
 			if (!(error instanceof Error)) throw error;
 			result = { ok: false, error: error.message };
 		}
+		const fileBytesAtCompletion = Buffer.byteLength(chunks.join(""));
 		if (input.late) onData(Buffer.from("late"));
-		if (input.fault) return await uncaught;
-		return await snapshotSpill(result, chunks, before, input.expectFile);
+		return await snapshotSpill(result, chunks, before, {
+			expectFile: input.expectFile,
+			discoverUnreturnedFile: input.fault === undefined,
+			fileBytesAtCompletion,
+			caseIndex,
+		});
 	} finally {
-		process.removeListener("uncaughtException", observeUncaught);
-		if (timeout) clearTimeout(timeout);
 		delete process.env.PI_BASH_SPILL_FAIL;
 		for (const name of spillNames(tmpdir()).filter((name) => !before.has(name)))
 			unlinkSync(join(tmpdir(), name));
@@ -180,7 +165,7 @@ async function runCase(api: Api, input: Input): Promise<unknown> {
 }
 void runOracle(async (module, request) => {
 	const output = [];
-	for (const value of requireCases(request)) {
+	for (const [index, value] of requireCases(request).entries()) {
 		const input = value as Input;
 		const previous = environmentKeys.map((key) => process.env[key]);
 		try {
@@ -190,7 +175,7 @@ void runOracle(async (module, request) => {
 			}
 			if (input.fault && input.fault !== "open")
 				process.env.PI_BASH_SPILL_FAIL = input.fault;
-			output.push(await runCase(module as Api, input));
+			output.push(await runCase(module as Api, input, index));
 		} finally {
 			for (const [index, key] of environmentKeys.entries()) {
 				if (previous[index] === undefined) delete process.env[key];

@@ -89,6 +89,12 @@ normalized native and pinned-SDK JSONL records through
 `error → retry → error`, retain logical request `1` on the session retry, and preserve the final
 sensitive error while excluding it from diagnostics. See [provider diagnostics](provider-diagnostics.md).
 
+## Re-pin e731bb033: configured pool retry-delay cap
+
+Pinned commit `de210f947` passes `settingsManager.getProviderRetrySettings().maxRetryDelayMs` to `modelRegistry.streamPool` when the SDK stream options do not set a cap. Rust reads the same setting in `sdk.rs`, stores it on `AgentOptions`, and `Agent::build_stream_options` places it in the request options before the SDK stream function calls `stream_pool`; `route_members` reads the value before member iteration. The pinned manual-compaction test is `agent-session-pool-retry-delay.test.ts::honors the configured retry-delay cap for manual compaction`.
+
+The Rust regression test `sdk_pool_uses_provider_retry_delay_cap_before_member_selection` drives two real AgentSession prompts through the pool: the first member returns a 40 ms rate limit under a 20 ms configured cap, then a second request after 70 ms must skip the first member's over-cap cooldown. This verifies the SDK → Agent options → pool routing boundary; it does not claim the pinned manual-compaction flow itself is reproduced. VERIFIED (source diff): commit `de210f947` adds the SDK pool default; its pinned manual-compaction test passes 1/1 (`/tmp/pi-rust-repin3/core-modes/sdk-pool-retry-delay-source-final.log`). VERIFIED (2026-11-26): the native request-boundary test passes 1/1 (`/tmp/pi-rust-repin3/core-modes/sdk-pool-retry-cap-native-final.log`). Touched-crate Clippy for `pi-coding-agent-core` and `pi-coding-agent` passes (`/tmp/pi-rust-repin3/core-modes/clippy-agent-session-final.log`).
+
 ## Gaps
 
 - Rust-native base_tools is an injection seam; when empty, AgentSession builds current built-in definitions. Tool's erased TS factory-result union uses existing native tool traits, not a new unused enum.

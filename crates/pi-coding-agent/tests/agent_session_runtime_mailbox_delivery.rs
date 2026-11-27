@@ -534,3 +534,90 @@ async fn detached_completion_mail_is_persisted_once_for_frozen_session_reader() 
         "frozen SessionManager must read the Rust-written completion entry exactly"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn delivers_fresh_channel_post_before_newer_expired_relay_tail() {
+    use pi_coding_agent::core::host_relay_store::{RelayChannel, import_relay_channel};
+    use pi_coding_agent::core::runtime_coordination_format::format_shared_channel_prompt;
+    use pi_coding_agent::core::session_control_db::{
+        MAILBOX_MESSAGE_RETENTION_MS, PostSharedChannelMessageInput, initialize_shared_channel_cursor_at_tail,
+        list_shared_channel_messages_after, post_shared_channel_message, read_shared_channel_cursor,
+        read_shared_channel_tail, with_control_db,
+    };
+    use pi_js_compat::js_json::JsValue;
+
+    let env = test_env(false).await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .expect("bind shared-channel database");
+    let recipient = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: session_id(&env),
+    };
+    let initial_cursor = initialize_shared_channel_cursor_at_tail(&env.control_db, &recipient).unwrap();
+    let fresh_id = post_shared_channel_message(
+        &env.control_db,
+        &PostSharedChannelMessageInput {
+            sender: RuntimeMailboxAddress {
+                agent_id: None,
+                session_id: "sender-session-1".into(),
+            },
+            body: "Pause writes to /shared/active-index.".into(),
+        },
+    )
+    .unwrap();
+    let now = pi_js_compat::date::js_now_millis() as i64;
+    import_relay_channel(
+        &JsString::from(&env.control_db),
+        &RelayChannel {
+            origin_host: "agent-server".into(),
+            origin_id: 7,
+            sender_session_id: "remote-session".into(),
+            sender_agent_id: None,
+            body: "Release /shared/old-index.".into(),
+            created_at: pi_coding_agent::utils::iso_time::format_iso_millis(now + MAILBOX_MESSAGE_RETENTION_MS).into(),
+        },
+    )
+    .unwrap();
+    let tail_id = read_shared_channel_tail(&env.control_db).unwrap();
+    assert!(initial_cursor < fresh_id);
+    assert!(fresh_id < tail_id);
+
+    let expired_at = pi_coding_agent::utils::iso_time::format_iso_millis(now - MAILBOX_MESSAGE_RETENTION_MS - 1);
+    let updated_rows = with_control_db(&JsString::from(&env.control_db), |db| {
+        Ok(db.execute(
+            "UPDATE shared_channel_messages SET created_at = ? WHERE id = ?",
+            rusqlite::params![expired_at, tail_id],
+        )?)
+    })
+    .unwrap();
+    assert_eq!(updated_rows, 1);
+    let fresh_messages =
+        list_shared_channel_messages_after(&env.control_db, initial_cursor, i64::MAX, tail_id).unwrap();
+    assert_eq!(fresh_messages.len(), 1);
+    assert_eq!(fresh_messages[0].id, fresh_id);
+    let expected_prompt = format_shared_channel_prompt(&fresh_messages, recipient.session_id.clone());
+    let shared_channel_type = JsString::from("shared_channel");
+
+    env.faux
+        .set_responses(vec![faux_assistant_message("channel reply", Default::default()).into()]);
+    env.session.drain_runtime_coordination().await.unwrap();
+    env.session.agent().wait_for_idle().await;
+
+    let delivered = env.session.messages().iter().any(|message| {
+        let AgentMessage::Custom(custom) = message else {
+            return false;
+        };
+        custom.get("customType").and_then(JsValue::as_string) == Some(&shared_channel_type)
+            && custom.get("content").and_then(JsValue::as_string) == Some(&expected_prompt)
+    });
+    assert!(delivered, "fresh channel prompt missing: {:#?}", env.session.messages());
+    assert_eq!(
+        read_shared_channel_cursor(&env.control_db, &recipient).unwrap(),
+        Some(tail_id)
+    );
+}

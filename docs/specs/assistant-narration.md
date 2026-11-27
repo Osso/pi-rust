@@ -10,5 +10,6 @@ Authorities: common-pin `core/assistant-narration.ts` and `modes/interactive/com
 - Retain the leading spacer when visible content exists, and reconcile trailing status. Length has the exact frozen maximum-output-token notice, even with tool calls; tool calls suppress abort/error status. Empty error messages use frozen fallback wording.
 - Nonempty output without tool calls gets frozen OSC133 A/B/C markers. Setters immediately reconcile the cached message. Constructor/update APIs have no old transformer or streaming parameters.
 - Print mode classifies and prints the same public prose without trimming it, including empty public blocks once a message is selected. Apply Node UTF-8 only at stdout. Interactive thinking-end refreshes when the final signature identifies narration, even with hide-thinking enabled; missing/non-thinking/out-of-range content stays invisible.
+- Session copy text and duplicate-turn fingerprints use the same public-prose rule; skip textless non-normal replies when searching for the last copyable answer.
 
 [Core proof](../porting/traceability/assistant-narration.md) · [Component proof](../porting/traceability/interactive-assistant-message.md).

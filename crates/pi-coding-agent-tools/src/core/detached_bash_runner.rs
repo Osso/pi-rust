@@ -537,10 +537,12 @@ async fn wait_for_detached_bash_exit(
         if identity.is_none() {
             identity = read_detached_bash_activation(&manifest.data.activation_path)?;
         }
-        if let Some(exit) = exit.take() {
+        if let Some(payload_exit) = exit
+            && (kill_at.is_none() || !is_payload_group_alive(payload_pid)?)
+        {
             return Ok(ControlledExit {
                 cancel_reason,
-                exit,
+                exit: payload_exit,
                 identity,
                 timed_out,
             });
@@ -604,6 +606,20 @@ fn signal_payload_group(pid: u32, signal: Signal) -> Result<(), DetachedBashRunn
         Ok(()) => Ok(()),
         Err(rustix::io::Errno::SRCH) => Ok(()),
         Err(error) => Err(DetachedBashRunnerError::new(error.to_string())),
+    }
+}
+
+fn is_payload_group_alive(pid: u32) -> Result<bool, DetachedBashRunnerError> {
+    let pid = i32::try_from(pid)
+        .map_err(|_| DetachedBashRunnerError::new(js_format!("Invalid Bash payload process group ID {}", pid)))?;
+    match nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), None) {
+        Ok(()) => Ok(true),
+        Err(nix::errno::Errno::ESRCH) => Ok(false),
+        Err(error) => Err(DetachedBashRunnerError::new(js_format!(
+            "Could not inspect Bash payload process group {}: {}",
+            pid,
+            error.to_string()
+        ))),
     }
 }
 

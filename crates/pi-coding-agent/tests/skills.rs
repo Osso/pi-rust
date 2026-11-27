@@ -121,6 +121,47 @@ fn treats_non_string_yaml_name_and_description_as_missing() {
 }
 
 #[test]
+fn ignores_root_markdown_docs_that_do_not_declare_skills() {
+    let temp = TempDir::new().unwrap();
+    let nested_skill = temp.path().join("nested-skill");
+    fs::create_dir_all(&nested_skill).unwrap();
+    fs::write(temp.path().join("README.md"), "# Shared skills\n\nDocumentation.").unwrap();
+    fs::write(temp.path().join("AGENTS.md"), "# Agent notes\n\nDocumentation.").unwrap();
+    fs::write(
+        temp.path().join("CLAUDE.md"),
+        "---\ndescription: [invalid\n---\n\nDocumentation.",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("root.md"),
+        "---\nname: root\ndescription: Root skill\n---\nRoot content",
+    )
+    .unwrap();
+    fs::write(
+        nested_skill.join("SKILL.md"),
+        "---\nname: nested-skill\n---\nNested content",
+    )
+    .unwrap();
+
+    let result = load_skills_from_dir(&LoadSkillsFromDirOptions {
+        dir: temp.path().to_string_lossy().into_owned().into(),
+        source: "test".to_owned().into(),
+    })
+    .unwrap();
+
+    let names: Vec<JsString> = result.skills.iter().map(|skill| skill.name.clone()).collect();
+    assert_eq!(names, vec![JsString::from("root")]);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(
+        result.diagnostics[0].path.as_ref(),
+        Some(&JsString::from(
+            nested_skill.join("SKILL.md").to_string_lossy().as_ref()
+        ))
+    );
+    assert_eq!(result.diagnostics[0].message, "description is required");
+}
+
+#[test]
 fn invalid_yaml_reports_one_warning_at_the_file() {
     let temp = TempDir::new().unwrap();
     let dir = temp.path().join("invalid-yaml");

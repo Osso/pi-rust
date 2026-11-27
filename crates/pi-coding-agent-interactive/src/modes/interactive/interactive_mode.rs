@@ -60,6 +60,7 @@ use crate::core::model_resolver::{find_exact_model_reference_match, resolve_mode
 use crate::core::multi_agent_store::{AgentLifecycle, AgentSnapshot, MultiAgentStore, lifecycle_name};
 use crate::core::permissions::presets::{SandboxProfileName, SandboxProfileScope};
 use crate::core::runtime_message_markers::is_duplicate_turn_assistant_message;
+use crate::core::session_control_db::{ControlDbError, ControlDbErrorKind};
 use crate::core::session_manager::{CompactionEntry, KnownSessionEntry, SessionEntry, SessionManager};
 use crate::core::settings_manager::TreeFilterMode;
 use crate::core::source_info::{SourceInfo, SourceScope};
@@ -7567,9 +7568,9 @@ impl InteractiveMode {
             wait_for_idle: {
                 let session = session.clone();
                 Arc::new(move || {
-                    let agent = session.agent().clone();
+                    let session = session.clone();
                     Box::pin(async move {
-                        agent.wait_for_idle().await;
+                        session.wait_for_idle().await;
                     })
                 })
             },
@@ -10750,7 +10751,9 @@ impl InteractiveMode {
                 mode.restore_editor();
                 *mode.active_session_selector.borrow_mut() = None;
                 tokio::task::spawn_local(async move {
-                    mode.handle_resume_session(&path, None).await;
+                    if let Err(error) = mode.handle_resume_session(&path, None).await {
+                        mode.show_error(&error.message);
+                    }
                 });
             });
         });
@@ -10853,11 +10856,19 @@ impl InteractiveMode {
         }
     }
 
+    fn is_session_open_elsewhere_error(error: &CallbackError) -> bool {
+        error
+            .original
+            .as_ref()
+            .and_then(|source| source.downcast_ref::<ControlDbError>())
+            .is_some_and(|source| source.kind() == ControlDbErrorKind::SessionOpenElsewhere)
+    }
+
     async fn handle_resume_session(
         &self,
         session_path: &JsString,
         options: Option<crate::core::extensions::types::SwitchSessionOptions>,
-    ) -> SessionTransitionResult {
+    ) -> Result<SessionTransitionResult, CallbackError> {
         self.status_container.borrow_mut().clear();
         let with_session = options
             .and_then(|options| options.with_session)
@@ -10875,7 +10886,7 @@ impl InteractiveMode {
                 )
                 .await
             {
-                Ok(result) if result.cancelled => return SessionTransitionResult { cancelled: true },
+                Ok(result) if result.cancelled => return Ok(SessionTransitionResult { cancelled: true }),
                 Ok(_) => Ok(()),
                 Err(error) => Err(error),
             }
@@ -10886,6 +10897,9 @@ impl InteractiveMode {
                 self.show_status("Resumed session");
             }
             Err(error) => {
+                if Self::is_session_open_elsewhere_error(&error) {
+                    return Err(error);
+                }
                 let issue = error
                     .original
                     .as_ref()
@@ -10902,7 +10916,7 @@ impl InteractiveMode {
                     .await;
                 if !confirmed {
                     self.show_status("Resume cancelled");
-                    return SessionTransitionResult { cancelled: true };
+                    return Ok(SessionTransitionResult { cancelled: true });
                 }
                 let switched = {
                     let runtime = self.runtime.clone();
@@ -10917,7 +10931,7 @@ impl InteractiveMode {
                         )
                         .await
                     {
-                        Ok(result) if result.cancelled => return SessionTransitionResult { cancelled: true },
+                        Ok(result) if result.cancelled => return Ok(SessionTransitionResult { cancelled: true }),
                         Ok(_) => Ok(()),
                         Err(error) => Err(error),
                     }
@@ -10927,11 +10941,12 @@ impl InteractiveMode {
                         self.continue_interrupted_resumed_session().await;
                         self.show_status("Resumed session in current cwd");
                     }
+                    Err(error) if Self::is_session_open_elsewhere_error(&error) => return Err(error),
                     Err(error) => self.handle_fatal_runtime_error(&JsString::from("Failed to resume session"), error),
                 }
             }
         }
-        SessionTransitionResult { cancelled: false }
+        Ok(SessionTransitionResult { cancelled: false })
     }
 
     async fn show_extension_confirm(&self, title: &JsString, message: &JsString) -> bool {
@@ -12345,7 +12360,7 @@ impl InteractiveMode {
             }
             UiRequest::RuntimeSwitchSession { path, options, respond } => {
                 let result = self.handle_resume_session(&path, options).await;
-                let _ = respond.send(Ok(result));
+                let _ = respond.send(result);
             }
             UiRequest::RuntimeReload { respond } => {
                 self.handle_reload_command().await;
@@ -13291,6 +13306,7 @@ impl InteractiveMode {
                 urgency: Some(crate::core::desktop_notification::DesktopNotificationUrgency::Normal),
                 expire_time_ms: Some(crate::core::desktop_notification::PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS),
             },
+            None,
         );
         *self.response_complete_notification.borrow_mut() = notification;
     }
@@ -14253,7 +14269,7 @@ mod ui_tests {
                 let expected=source.request(&serde_json::json!({"operation":if operation=="resume" {"resume"} else {"cd"},"cwd":mode.cwd(),"target":target,"file":file,"command":if operation=="cd-relative" {serde_json::json!("trust-target")} else {serde_json::json!(target)}}));
                 assert_eq!(expected["context"],serde_json::json!({"cwd":target,"mode":"tui","hasUI":true}));
                 let task=tokio::task::spawn_local({let mode=mode.clone();let target=target.clone();async move {
-                    if operation=="resume" {mode.handle_resume_session(&file, None).await;}
+                    if operation=="resume" {mode.handle_resume_session(&file, None).await.unwrap();}
                     else if operation=="cd-relative" {mode.handle_cd_command("/cd trust-target".into()).await;}
                     else {mode.handle_cd_command(js_format!("/cd {}",target)).await;}
                 }});
@@ -17948,7 +17964,7 @@ mod ui_tests {
             let resume = tokio::task::spawn_local({
                 let mode = mode.clone();
                 let path = js_path(&file);
-                async move { mode.handle_resume_session(&path, None).await; }
+                async move { mode.handle_resume_session(&path, None).await.unwrap(); }
             });
             let (title,message,respond) = tokio::time::timeout(Duration::from_secs(5),async {
                 loop {
@@ -17967,6 +17983,66 @@ mod ui_tests {
             assert_eq!(serde_json::json!({"confirmations":[{"title":title.units(),"message":message.units()}],"frames":frames,"cancelled":mode.session().session_id()==prior_session}),expected["output"]);
             mode.stop().unwrap();
         }).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn resume_open_elsewhere_error_is_returned_before_current_session_teardown() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, temp) = build_mode().await;
+                let cwd = mode.session().cwd().to_owned();
+                let control_db_path = mode
+                    .session()
+                    .session_manager()
+                    .get_metadata_control_db_path()
+                    .cloned()
+                    .expect("session control database path");
+                let target_dir = temp.path().join("open-elsewhere");
+                std::fs::create_dir(&target_dir).unwrap();
+                let target_dir = js_path(&target_dir);
+                let mut target = SessionManager::create(&cwd, Some(&target_dir), None).unwrap();
+                target
+                    .set_metadata_control_db_path(Some(&control_db_path), Default::default())
+                    .unwrap();
+                target.persist_for_recovery().unwrap();
+                let target_id = target.get_session_id().clone();
+                let target_file = target.get_session_file().unwrap().clone();
+
+                let mut other_runtime =
+                    crate::core::runtime_process::read_process_identity(std::process::id()).unwrap();
+                other_runtime.incarnation = Some("other-runtime".into());
+                let recipient = crate::core::session_control_db::RuntimeMailboxAddress {
+                    session_id: target_id,
+                    agent_id: None,
+                };
+                crate::core::session_control_db::register_runtime_mailbox_listener(
+                    &control_db_path,
+                    &recipient,
+                    std::process::id(),
+                    None,
+                    crate::core::session_control_db::RuntimeMailboxRegistrationOptions {
+                        runtime_instance_id: Some(serde_json::to_string(&other_runtime).unwrap()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+
+                let prior_session_id = mode.session().session_id();
+                let error = match mode.handle_resume_session(&target_file, None).await {
+                    Ok(_) => panic!("resume should reject a session open in another runtime"),
+                    Err(error) => error,
+                };
+                assert!(
+                    error
+                        .original
+                        .as_ref()
+                        .and_then(|source| source.downcast_ref::<ControlDbError>())
+                        .is_some_and(|source| source.kind() == ControlDbErrorKind::SessionOpenElsewhere)
+                );
+                assert_eq!(mode.session().session_id(), prior_session_id);
+                mode.stop().unwrap();
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -22438,6 +22514,9 @@ mod lossless_preview_tests {
         for input in [
             JsString::from(format!("- agent: helper\nMessage:\n{}😀", "x".repeat(49))),
             JsString::from("Continue working toward the active goal."),
+            JsString::from(
+                "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text.",
+            ),
             JsString::from_utf16(vec![0xd800, 0x20, 0xdc00]),
         ] {
             let request = JsValue::Object(JsObject::from_iter([(

@@ -93,7 +93,7 @@ impl DesktopNotifier for NoopDesktopNotifier {
         Option<Box<dyn crate::core::desktop_notification::DesktopNotificationHandle>>,
         pi_js_compat::callback_error::CallbackError,
     > {
-        Ok(send_desktop_notification(notification))
+        Ok(send_desktop_notification(notification, None))
     }
 }
 

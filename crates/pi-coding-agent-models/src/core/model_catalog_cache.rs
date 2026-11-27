@@ -406,7 +406,7 @@ fn parse_catalog_http_failure(response: &HttpResponse, now: &(dyn Fn() -> f64 + 
             "OpenRouter model catalog request failed with HTTP {}",
             response.status
         )),
-        response.status == 429 || response.status >= 500,
+        response.status == 408 || response.status == 429 || response.status >= 500,
         retry_after_ms,
     )
 }

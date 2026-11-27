@@ -55,6 +55,40 @@ pub(crate) fn run() {
     }
 }
 
+pub(crate) fn removed_threshold_reload_and_trust() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "coding-agent-settings-manager-oracle.ts",
+        "packages/coding-agent/src/core/settings-manager.ts",
+    );
+    let scenario = Scenario {
+        name: "removed-threshold-reported-after-reload-and-trust",
+        global: Some(r#"{"sandboxProfile":"workspace-write"}"#),
+        project: Some("{}"),
+        steps: vec![
+            json!({"op":"set_project_trusted","value":false}),
+            json!({"op":"external_edit","scope":"project","content":r#"{"compaction":{"thresholdPercent":40}}"#}),
+            json!({"op":"set_project_trusted","value":true}),
+            json!({"op":"external_edit","scope":"global","content":r#"{"sandboxProfile":"workspace-write","compaction":{"thresholdPercent":50}}"#}),
+            json!({"op":"reload"}),
+        ],
+    };
+    run_scenario(&mut oracle, 900, &scenario);
+}
+
+pub(crate) fn initial_load_error_order() {
+    let mut oracle = oracle::TsOracle::spawn(
+        "coding-agent-settings-manager-oracle.ts",
+        "packages/coding-agent/src/core/settings-manager.ts",
+    );
+    let scenario = Scenario {
+        name: "initial-load-errors-keep-per-scope-source-order",
+        global: Some(r#"{"sandboxProfile":"workspace-write","compaction":{"thresholdPercent":50}}"#),
+        project: Some("[]"),
+        steps: vec![json!({"op":"flush"})],
+    };
+    run_scenario(&mut oracle, 901, &scenario);
+}
+
 fn run_scenario(oracle: &mut oracle::TsOracle, index: usize, scenario: &Scenario) {
     let rust_temp = TempDir::new().expect("temp dir");
     let rust_agent_dir = init_scenario_dir(rust_temp.path(), scenario);
