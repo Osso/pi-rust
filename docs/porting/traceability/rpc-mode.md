@@ -1,5 +1,13 @@
 # rpc-mode traceability
 
+## Re-pin 4d836f6c5: multi-agent event API
+
+**VERIFIED (pinned source diff):** `rpc-mode.ts` accepts optional agent controls and subscribes to store updates after session binding, emitting `{type: "agent_updated", agent}` records.
+
+**VERIFIED (Rust mapping):** `run_rpc_mode` accepts `Option<RpcAgentControls>`; the shared store subscription is retained for the mode lifetime and emits the serialized snapshot envelope. The server lane can pass its store and `SteerMultiAgent` callback through this public option.
+
+**UNVERIFIED (native test not yet run):** focused tests cover the public controls shape and emitted snapshot event; full agent commands and transcript reads remain in progress under [RPC agents coverage](../coverage.md).
+
 Historical whole-module checkpoint before the current re-pin deltas: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 were GREEN at that checkpoint; it is not current-pin acceptance. Approved gaps are enumerated per field below.
 
 ## Re-pin e731bb033: closed stdin state
