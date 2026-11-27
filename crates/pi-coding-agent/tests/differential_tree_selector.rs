@@ -353,6 +353,21 @@ async fn tree_tool_arguments_and_entry_truthiness_match_frozen() {
         let result = json!({"entry":{"type":"message","id":"r","parentId":"a","timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"toolResult","toolCallId":call_id,"toolName":value["name"],"content":[{"type":"text","text":"ok"}],"isError":false,"timestamp":0}}});
         cases.push(json!({"nodes":[call,result],"leaf":"r","filter":"all","steps":[]}));
     }
+    let home_directory = pi_js_compat::node_os::homedir()
+        .expect("test home directory")
+        .to_utf8()
+        .expect("test home path is UTF-8");
+    let sibling_path = format!("{home_directory}-sibling/file.rs");
+    for name in ["read", "write", "edit", "grep", "find", "ls"] {
+        let call_id = format!("home-sibling-{name}");
+        let call = assistant(
+            "a",
+            None,
+            json!([{"type":"toolCall","id":call_id.clone(),"name":name,"arguments":{"path":sibling_path.clone(),"pattern":"needle"}}]),
+        );
+        let result = json!({"entry":{"type":"message","id":"r","parentId":"a","timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"toolResult","toolCallId":call_id,"toolName":name,"content":[{"type":"text","text":"ok"}],"isError":false,"timestamp":0}}});
+        cases.push(json!({"nodes":[call,result],"leaf":"r","filter":"all","steps":[]}));
+    }
     let mut empty_error = assistant("a", None, json!([]));
     empty_error["entry"]["message"]["errorMessage"] = json!("");
     let title = json!({"entry":{"type":"session_info","id":"title","parentId":"a","timestamp":"2026-01-01T00:00:00.000Z","name":""}});
@@ -510,7 +525,7 @@ async fn tree_filters_search_labels_and_entry_types_match_frozen() {
 #[path = "support/env_probe.rs"]
 mod env_probe;
 #[test]
-fn empty_home_uses_userprofile_for_tree_tool_paths() {
+fn empty_home_tree_tool_paths_match_frozen_homedir() {
     let temp = tempfile::tempdir().unwrap();
     env_probe::run_probe(
         "tree_path_env_probe",
