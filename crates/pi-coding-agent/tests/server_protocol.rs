@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 #[cfg(unix)]
 use pi_coding_agent::cli::server_launch::remove_stale_socket;
@@ -14,6 +15,8 @@ use pi_coding_agent::cli::server_wire::{
 };
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless};
 use serde_json::json;
+
+static ENVIRONMENT_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
 fn server_frames_match_the_pinned_typescript_encoder_and_decoder() {
@@ -57,6 +60,7 @@ fn server_frames_match_the_pinned_typescript_encoder_and_decoder() {
 
 #[test]
 fn server_host_and_socket_paths_match_the_pinned_typescript_helpers() {
+    let _environment_guard = ENVIRONMENT_LOCK.lock().expect("environment test lock");
     let host_id = "wire-test-host";
     let runtime_dir = "/tmp/pi-server-wire-test";
     let mut source = oracle::TsOracle::spawn_with_environment(
@@ -89,6 +93,66 @@ fn server_host_and_socket_paths_match_the_pinned_typescript_helpers() {
         actual_socket,
         PathBuf::from(frozen["socketPath"].as_str().expect("frozen socket path"))
     );
+}
+
+#[test]
+fn server_socket_path_rejects_missing_and_empty_runtime_directories() {
+    let _environment_guard = ENVIRONMENT_LOCK.lock().expect("environment test lock");
+    let mut source = oracle::TsOracle::spawn("server-wire-oracle.ts", "packages/coding-agent/src/cli/server-wire.ts");
+    let frozen_empty: serde_json::Value = source.request(&json!({
+        "id": 7,
+        "operation": "socket-path",
+        "runtimeDirectory": "",
+    }));
+    let frozen_missing: serde_json::Value = source.request(&json!({
+        "id": 8,
+        "operation": "socket-path",
+        "runtimeDirectory": null,
+    }));
+
+    let previous_runtime = pi_js_compat::process_env::get_native("XDG_RUNTIME_DIR");
+    pi_js_compat::process_env::set("XDG_RUNTIME_DIR", "");
+    let empty_error = socket_path().expect_err("empty runtime directory must fail");
+    pi_js_compat::process_env::remove("XDG_RUNTIME_DIR");
+    let missing_error = socket_path().expect_err("missing runtime directory must fail");
+    restore_environment("XDG_RUNTIME_DIR", previous_runtime);
+
+    assert_eq!(
+        empty_error.to_string(),
+        frozen_empty["errorMessage"].as_str().expect("frozen empty-path error")
+    );
+    assert_eq!(
+        missing_error.to_string(),
+        frozen_missing["errorMessage"]
+            .as_str()
+            .expect("frozen missing-path error")
+    );
+    assert_eq!(empty_error, ServerWireError::RuntimeDirectoryRequired);
+    assert_eq!(missing_error, ServerWireError::RuntimeDirectoryRequired);
+}
+
+#[test]
+fn server_encoder_rejects_frames_above_the_frozen_output_limit() {
+    let mut source = oracle::TsOracle::spawn("server-wire-oracle.ts", "packages/coding-agent/src/cli/server-wire.ts");
+    let frozen: serde_json::Value = source.request(&json!({
+        "id": 9,
+        "operation": "frame-size",
+        "size": MAX_FRAME_BYTES,
+    }));
+    let frame = JsValue::Object(
+        [("payload".into(), JsValue::String("x".repeat(MAX_FRAME_BYTES).into()))]
+            .into_iter()
+            .collect(),
+    );
+    let error = encode_frame(&frame).expect_err("oversized output must fail");
+
+    assert_eq!(error, ServerWireError::OutputBufferTooLarge);
+    assert_eq!(
+        error.to_string(),
+        frozen["errorMessage"].as_str().expect("frozen output-limit error")
+    );
+    assert_eq!(frozen["written"], false);
+    assert_eq!(frozen["destroyed"], true);
 }
 
 #[test]

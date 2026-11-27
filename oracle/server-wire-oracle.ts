@@ -21,9 +21,16 @@ type ServerWireApi = {
 };
 type Request = {
 	id: string | number;
-	operation: "encode" | "decode" | "identity";
+	operation:
+		| "encode"
+		| "decode"
+		| "identity"
+		| "frame-size"
+		| "socket-path";
 	frame?: unknown;
 	chunks?: string[];
+	size?: number;
+	runtimeDirectory?: string | null;
 };
 
 function readSourcePath(): string {
@@ -49,6 +56,42 @@ function encode(api: ServerWireApi, frame: unknown): string {
 	return line;
 }
 
+function writeFrameSize(api: ServerWireApi, size: number): Record<string, unknown> {
+	let written = false;
+	let errorMessage: string | undefined;
+	const sink: FrameSink = {
+		destroyed: false,
+		writableLength: 0,
+		write() {
+			written = true;
+			return true;
+		},
+		destroy(error) {
+			this.destroyed = true;
+			errorMessage = error?.message;
+		},
+	};
+	api.writeFrame(sink, { payload: "x".repeat(size) });
+	return { written, destroyed: sink.destroyed, errorMessage };
+}
+
+function runSocketPathCase(
+	api: ServerWireApi,
+	runtimeDirectory: string | null | undefined,
+): Record<string, unknown> {
+	const previous = process.env.XDG_RUNTIME_DIR;
+	if (runtimeDirectory === null) delete process.env.XDG_RUNTIME_DIR;
+	else if (runtimeDirectory !== undefined) process.env.XDG_RUNTIME_DIR = runtimeDirectory;
+	try {
+		return { socketPath: api.socketPath() };
+	} catch (error) {
+		return { errorMessage: error instanceof Error ? error.message : String(error) };
+	} finally {
+		if (previous === undefined) delete process.env.XDG_RUNTIME_DIR;
+		else process.env.XDG_RUNTIME_DIR = previous;
+	}
+}
+
 async function decode(api: ServerWireApi, chunks: string[]): Promise<{ frames: Frame[]; invalid: string[] }> {
 	const stream = Readable.from(chunks);
 	const frames: Frame[] = [];
@@ -65,6 +108,12 @@ async function runRequest(api: ServerWireApi, request: Request): Promise<Record<
 	if (request.operation === "encode") return { id: request.id, line: encode(api, request.frame) };
 	if (request.operation === "identity") {
 		return { id: request.id, hostId: api.serverHostId(), socketPath: api.socketPath() };
+	}
+	if (request.operation === "frame-size") {
+		return { id: request.id, ...writeFrameSize(api, request.size ?? 0) };
+	}
+	if (request.operation === "socket-path") {
+		return { id: request.id, ...runSocketPathCase(api, request.runtimeDirectory) };
 	}
 	return { id: request.id, ...(await decode(api, request.chunks ?? [])) };
 }
