@@ -642,10 +642,10 @@ async fn collect_attach_snapshot(worker: &SharedWorker) -> Result<(JsObject, u64
     let mut watermark = worker.lock().expect("worker state lock").sequence;
     for command in ["get_state", "get_messages", "get_agents"] {
         let response = rpc_command(worker, rpc_command_frame(command)).await?;
-        if response.get("success").and_then(JsValue::as_bool) == Some(true) {
-            if let Some(data) = response.get("data") {
-                snapshot.insert(command.into(), data.clone());
-            }
+        if response.get("success").and_then(JsValue::as_bool) == Some(true)
+            && let Some(data) = response.get("data")
+        {
+            snapshot.insert(command.into(), data.clone());
         }
         if command == "get_messages" {
             watermark = worker.lock().expect("worker state lock").sequence;

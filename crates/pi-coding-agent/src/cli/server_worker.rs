@@ -251,10 +251,10 @@ fn resolve_worker_response(worker: &mut Worker, frame: &JsValue, frame_type: &Js
     if frame_type != "response" {
         return false;
     }
-    if let Some(id) = frame.get("id").and_then(JsValue::as_string) {
-        if let Some(sender) = worker.pending.shift_remove(id) {
-            let _ = sender.send(frame.clone());
-        }
+    if let Some(id) = frame.get("id").and_then(JsValue::as_string)
+        && let Some(sender) = worker.pending.shift_remove(id)
+    {
+        let _ = sender.send(frame.clone());
     }
     true
 }
