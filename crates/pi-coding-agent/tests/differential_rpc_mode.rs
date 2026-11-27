@@ -1207,6 +1207,7 @@ fn rpc_mode_matches_the_pinned_typescript_source() {
     for command in [
         json!({"id": "b1", "type": "bash", "command": "echo hello"}),
         json!({"id": "b2", "type": "abort_bash"}),
+        json!({"id": "msg2", "type": "get_messages"}),
         json!({"id": "s2", "type": "get_state"}),
         json!({"id": "la2", "type": "get_last_assistant_text"}),
         json!({"id": "st2", "type": "get_session_stats"}),
