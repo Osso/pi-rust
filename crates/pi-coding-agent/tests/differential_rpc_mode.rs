@@ -899,17 +899,41 @@ fn rpc_questions_dialog_round_trips_answers_and_request_options() {
             request["id"]
         ));
     }
-    let (source, native) = session.response("questions");
-    session.assert_same(&source, &native);
+
     let expected = r#"{"answers":{"Favorite color?":"Blue"},"cancelled":false}"#;
     for runtime in ["ts", "rust"] {
-        let report = std::fs::read_to_string(root.path().join(runtime).join("state/questions-report.json")).unwrap();
-        assert_eq!(report, expected);
+        let report_path = root.path().join(runtime).join("state/questions-report.json");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !report_path.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            report_path.exists(),
+            "{runtime}: question response must settle the extension call"
+        );
+        assert_eq!(std::fs::read_to_string(report_path).unwrap(), expected);
     }
-    let (_, source_code, source_error) = session.ts.finish();
-    let (_, native_code, native_error) = session.rust.finish();
+
+    let (source_lines, source_code, source_error) = session.ts.finish();
+    let (native_lines, native_code, native_error) = session.rust.finish();
     assert_eq!(source_code, native_code);
     assert_eq!(source_error, native_error);
+    let response_for_questions = |lines: &[String]| {
+        lines
+            .iter()
+            .find(|line| {
+                serde_json::from_str::<Value>(line)
+                    .is_ok_and(|response| response["id"] == "questions" && response["type"] == "response")
+            })
+            .expect("prompt response")
+            .clone()
+    };
+    let source_response = response_for_questions(&source_lines);
+    let native_response = response_for_questions(&native_lines);
+    assert_eq!(
+        session.normalizer.normalize(&source_response),
+        session.normalizer.normalize(&native_response)
+    );
 }
 
 #[test]

@@ -251,10 +251,10 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
                             .questions(&questions, Some(&options))
                             .await
                             .map_err(HandlerError::from)?;
-                        let report = pi_js_compat::js_json!({
-                            "answers":result.answers,
-                            "cancelled":result.cancelled
-                        });
+                        let report = JsValue::object([
+                            ("answers", JsValue::Object(result.answers)),
+                            ("cancelled", JsValue::Bool(result.cancelled)),
+                        ]);
                         std::fs::write(root.join("questions-report.json"), stringify_lossless(&report)).unwrap();
                         Ok(())
                     })
