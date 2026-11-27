@@ -8,8 +8,8 @@ use pi_coding_agent::core::session_control_db::{
     read_user_question, record_user_question_answer,
 };
 use pi_coding_agent::questions::question_center::{
-    AgentQuestionEntry, AgentQuestionState, AnswerOutcome, QuestionCenter, QuestionEntry, SessionAddress,
-    answer_agent_question, ask_agent, list_question_entries, list_session_names, panel_questions, read_question_entry,
+    AgentQuestionState, AnswerOutcome, QuestionCenter, QuestionEntry, SessionAddress, answer_agent_question, ask_agent,
+    list_question_entries, list_session_names, panel_questions, read_question_entry,
 };
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use rusqlite::{Connection, params};
@@ -268,10 +268,7 @@ fn question_entry_listing_and_reference_reads_match_frozen_source() {
     );
     assert!(matches!(
         &native_entries[0],
-        QuestionEntry::Agent(AgentQuestionEntry {
-            state: AgentQuestionState::Answered,
-            ..
-        })
+        QuestionEntry::Agent(agent) if agent.state == AgentQuestionState::Answered
     ));
     let QuestionEntry::Agent(panel_entry) = &native_entries[0] else {
         panic!("latest entry is an agent question")

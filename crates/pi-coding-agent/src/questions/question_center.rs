@@ -70,7 +70,7 @@ pub struct UserQuestionEntry {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum QuestionEntry {
-    Agent(AgentQuestionEntry),
+    Agent(Box<AgentQuestionEntry>),
     User(UserQuestionEntry),
 }
 
@@ -501,7 +501,7 @@ fn to_agent_entry(request: &SupervisorRequest) -> Result<QuestionEntry, ControlD
     let response = request.response.as_ref().and_then(JsValue::as_object);
     let answered = response_is_answer(response);
     let answers = read_response_answers(response, answered)?;
-    Ok(QuestionEntry::Agent(AgentQuestionEntry {
+    Ok(QuestionEntry::Agent(Box::new(AgentQuestionEntry {
         ref_id: js_format!("a{}", request.id),
         id: request.id,
         created_at: request.created_at.clone(),
@@ -523,7 +523,7 @@ fn to_agent_entry(request: &SupervisorRequest) -> Result<QuestionEntry, ControlD
         answers,
         answered_by: response_field(response, answered, "answeredBy"),
         revised_at: response_field(response, answered, "revisedAt"),
-    }))
+    })))
 }
 
 fn response_is_answer(response: Option<&JsObject>) -> bool {
