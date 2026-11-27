@@ -307,7 +307,7 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
             }),
         );
         let frozen_metadata = frozen_metadata.get("output").expect("metadata oracle output");
-        let native_metadata = read_session_metadata(&native_db, &JsString::from(native_path.display().to_string()))
+        let native_metadata = read_session_metadata(&native_db, JsString::from(native_path.display().to_string()))
             .expect("read native metadata");
         if frame["type"] == "delete_session" {
             assert!(matches!(frozen_metadata, JsValue::Null));
@@ -384,7 +384,7 @@ fn seed_answered_agent_question(root: &std::path::Path) {
         .expect("serialize frozen response"),
     )
     .expect("complete question request");
-    Connection::open(&db.to_utf8_lossy())
+    Connection::open(db.to_utf8_lossy())
         .expect("open question control database")
         .execute(
             "UPDATE supervisor_requests SET created_at = ?1 WHERE id = ?2",

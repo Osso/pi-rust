@@ -447,10 +447,10 @@ fn run_worker() {
     for line in stdin.lock().lines() {
         let line = line.expect("read worker request");
         let request = parse_lossless(line).expect("worker request is JSON");
-        if request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("extension_ui_response")) {
-            if let Ok(path) = std::env::var("PI_SERVER_WORKER_ANSWER_CAPTURE") {
-                std::fs::write(path, stringify_lossless(&request)).expect("capture direct answer frame");
-            }
+        if request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("extension_ui_response"))
+            && let Ok(path) = std::env::var("PI_SERVER_WORKER_ANSWER_CAPTURE")
+        {
+            std::fs::write(path, stringify_lossless(&request)).expect("capture direct answer frame");
         }
         if request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("stderr")) {
             let mut stderr = std::io::stderr();
