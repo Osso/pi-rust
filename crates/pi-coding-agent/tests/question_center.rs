@@ -152,6 +152,61 @@ fn answer_response(answer: &str) -> Value {
 }
 
 #[test]
+fn agent_question_entries_keep_blocking_and_fall_back_to_the_entry_reference() {
+    let (_directory, path) = database();
+    let mut ts = start_source();
+    let source_id = source_call(
+        &mut ts,
+        json!({
+            "id": 1,
+            "op": "seedAgent",
+            "path": path,
+            "senderSessionId": "source-agent",
+            "blocking": true,
+            "noReplyTo": true,
+        }),
+    )
+    .as_i64()
+    .expect("source question ID");
+    let mut payload = question_payload();
+    payload.insert("blocking".into(), JsValue::Bool(true));
+    let native_id = post_supervisor_request(
+        &path,
+        &PostSupervisorRequestInput {
+            sender_session_id: "native-agent".into(),
+            project_id: "question-center-test".into(),
+            kind: SupervisorRequestKind::Question,
+            payload,
+            reply_to: None,
+            deadline_at: DEADLINE.to_owned(),
+        },
+    )
+    .unwrap();
+    let token = JsString::from("claim-native-no-route");
+    claim_next_supervisor_request(&path, &token)
+        .unwrap()
+        .expect("claim request");
+    let response = js_json::parse_lossless(r#"{"kind":"escalate","reason":"The user must decide."}"#)
+        .expect("escalation response is valid JSON");
+    complete_supervisor_request(&path, native_id, &token, &response).unwrap();
+
+    let native_entries = list_question_entries(&center(&path)).unwrap();
+    let source_entries = source_wire(&mut ts, json!({"id": 2, "op": "list", "path": path, "wire": true}));
+    assert_eq!(entries_wire(&native_entries), source_entries);
+    let native_reference = JsString::from(format!("a{native_id}"));
+    let QuestionEntry::Agent(native_entry) = native_entries
+        .iter()
+        .find(|entry| entry.ref_id() == &native_reference)
+        .expect("native question is listed")
+    else {
+        panic!("native reference resolves to an agent question")
+    };
+    assert_eq!(native_entry.tool_call_id, native_reference);
+    assert!(native_entry.blocking);
+    assert_eq!(source_id, 1);
+}
+
+#[test]
 fn question_entry_listing_and_reference_reads_match_frozen_source() {
     let (_directory, path) = database();
     let mut ts = start_source();
