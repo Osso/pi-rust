@@ -792,12 +792,17 @@ pub enum RpcExtensionUiResponsePayload {
         confirmed: bool,
     },
     Answers {
+        #[serde(serialize_with = "serialize_js_object")]
         answers: JsObject,
     },
     Cancelled {
         #[serde(serialize_with = "serialize_cancelled")]
         cancelled: bool,
     },
+}
+
+fn serialize_js_object<S: serde::Serializer>(object: &JsObject, serializer: S) -> Result<S::Ok, S::Error> {
+    pi_js_compat::js_json::serialize_object(object, serializer)
 }
 
 fn serialize_cancelled<S: serde::Serializer>(cancelled: &bool, serializer: S) -> Result<S::Ok, S::Error> {
