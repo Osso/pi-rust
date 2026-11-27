@@ -46,7 +46,7 @@ The question center reads and updates agent questions and user questions through
 - `crates/pi-coding-agent/tests/question_center.rs` — frozen-source listing, reference reads, answers, revisions, follow-ups, and stored-mail effects.
 - `crates/pi-coding-agent/src/cli/questions_control.rs` — help, list, answer, ask, and follow-up command behavior.
 - `crates/pi-coding-agent/src/cli/questions_list.rs` — age formatting, row contents, bounded rendering, selection, and selection retention.
-- `crates/pi-coding-agent/src/cli/questions_tui.rs` — unanswered filtering, manual-target parsing, and command routing.
+- `crates/pi-coding-agent/src/cli/questions_tui.rs` — unanswered filtering (`unanswered_filter_selects_waiting_rows_and_all_mode_keeps_history`), manual-target parsing, and command routing.
 - `crates/pi-coding-agent/tests/supervisor_mail.rs` — frozen mail bodies and remote-name lookup route cleanup.
 
 ## Known gaps (current cycle)
