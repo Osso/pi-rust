@@ -1,8 +1,8 @@
 # `coding-agent/src/core/multi-agent-agent-selection.ts`
 
 **Rust:** `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs`  
-**Pinned source:** `258073c32`  
-**Status:** done
+**Pinned source:** `e731bb033`  
+**Status:** pending re-pin proof
 
 The source module was extracted from `multi-agent-store.ts` by `16f3340cf`. That commit changes no tests or runtime rules. Rust keeps the selector and projection methods on `MultiAgentStore`; private search helpers are inline.
 
@@ -21,4 +21,8 @@ Parity details verified against the pinned module:
 - Descendants are depth-first in store insertion order. Slot projections sort by numeric index, then JavaScript `localeCompare` on IDs; row projections retain store order.
 - Returned snapshots are copies, not mutable store nodes. Copy validation and unknown-field behavior are covered in [snapshot traceability](multi-agent-snapshots.md).
 
-The Rust operation differential executes the frozen TypeScript module and Rust against the same operation script; it passes 1/1. The storage suite passes 31/31 on the current implementation. No remaining selection delta is known.
+The Rust operation differential executes the frozen TypeScript module and Rust against the same operation script; it passes 1/1. The storage suite passes 31/31 on the prior implementation.
+
+## Re-pin e731bb033
+
+VERIFIED (2026-11-26): source commit `a75f3824d` makes a missing `parentId` behave as `main` during descendant traversal. Rust now uses that effective parent while keeping the stored snapshot unchanged. `parentless_attached_agents_are_descendants_of_main` reproduces the empty descendant list before the fix (`/tmp/pi-rust-repin3/core-session/multi-agent-selection-red2.log`); green proof is pending.

@@ -2821,11 +2821,12 @@ fn clear_selected_terminal_agent(state: &mut StoreState, agent: &AgentSnapshot) 
 }
 
 fn visit_children(state: &StoreState, parent_id: &JsString, descendants: &mut Vec<AgentNode>) {
+    let main_thread_id = JsString::from(MAIN_THREAD_AGENT_ID);
     for agent_id in &state.agent_order {
         let Some(agent) = state.agents.get(agent_id) else {
             continue;
         };
-        if agent.parent_id.as_ref() != Some(parent_id) {
+        if agent.parent_id.as_ref().unwrap_or(&main_thread_id) != parent_id {
             continue;
         }
         descendants.push(agent.clone());
