@@ -21428,6 +21428,32 @@ mod ui_tests {
             .await;
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn extension_editor_mutations_render_without_manual_refresh() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let ui = mode.ui_context();
+
+                terminal.borrow_mut().writes.clear();
+                ui.set_editor_text(&JsString::from("set by extension")).unwrap();
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                let set_output = terminal.borrow().output();
+                assert!(set_output.contains("set by extension"), "{set_output:?}");
+
+                terminal.borrow_mut().writes.clear();
+                ui.paste_to_editor(&JsString::from("pasted by extension")).unwrap();
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                let paste_output = terminal.borrow().output();
+                assert!(paste_output.contains("pasted by extension"), "{paste_output:?}");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
     struct AsyncEditorForm {
         form: LocalEditorForm,
         disposed: Arc<std::sync::atomic::AtomicUsize>,
