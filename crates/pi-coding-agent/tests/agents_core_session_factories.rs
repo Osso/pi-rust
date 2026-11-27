@@ -1122,6 +1122,7 @@ async fn fresh_child_gets_its_own_session_with_only_the_assignment() {
             vec![
                 "agent_viewer",
                 "answer_question",
+                "answer_user_question",
                 "attach_session_agent",
                 "close_agent",
                 "set_agent_model",
@@ -1918,8 +1919,8 @@ async fn attached_session_opens_the_transcript_without_overriding_settings() {
     assert_eq!(event.reason, SessionStartReason::Resume);
     assert_eq!(event.previous_session_file, parent_session_file);
     assert!(
-        options.settings_manager.is_none(),
-        "frozen factory leaves settings to SDK"
+        options.settings_manager.is_some(),
+        "frozen factory supplies child settings to session construction"
     );
     let control_db = lock_session_manager(&manager).get_metadata_control_db_path().cloned();
     assert_eq!(control_db.clone(), Some(JsString::from(&env.control_db)));

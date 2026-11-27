@@ -226,7 +226,10 @@ async function runFactoryOptions(request: Request): Promise<unknown> {
 		controlDbPath: request.controlDbPath,
 		modelRegistry: registry,
 		sessionManager: manager,
-		settingsManager: { getAgentProfile: () => ({ tools: request.tools }) },
+		settingsManager: {
+			getAgentProfile: () => ({ tools: request.tools }),
+			isProjectTrusted: () => true,
+		},
 	};
 	const agent = {
 		id: "child",

@@ -32,7 +32,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     JSON.parse(line);
     for (const name of ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", config.ENV_AGENT_DIR, config.ENV_STATE_DIR]) delete process.env[name];
     process.env.PI_TEST_FAIL_PASSWD = "1";
-    const dependencies = { error: new Writable({ write(_chunk, _encoding, done) { done(); } }) };
+    const outputSink = new Writable({ write(_chunk, _encoding, done) { done(); } });
+    const dependencies = { error: outputSink, output: outputSink };
     const output = {
         sdk: await capture(() => sdk.createAgentSession()),
         services: await capture(() => services.createAgentSessionServices({ cwd: "/fixture" })),

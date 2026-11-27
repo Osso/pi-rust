@@ -166,6 +166,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 			runtime._session = {
 				sessionManager: manager,
 				sessionFile: manager.getSessionFile(),
+				agent: {
+					clearSteeringQueue: () => [],
+					clearFollowUpQueue: () => [],
+				},
 			};
 			runtime._services = { agentDir: request.root, cwd: request.root };
 			runtime.emitBeforeSwitch = async () => ({ cancelled: false });
@@ -219,6 +223,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 			runtime._session = {
 				sessionManager: manager,
 				sessionFile: manager.getSessionFile(),
+				agent: {
+					clearSteeringQueue: () => [],
+					clearFollowUpQueue: () => [],
+				},
 				sendCustomMessage: async () => {},
 			};
 			runtime._services = { agentDir: request.root, cwd: request.root };
