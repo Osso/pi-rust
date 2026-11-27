@@ -10,6 +10,8 @@ Historical Q15 correction (2026-10-23) applied to `4f9e6f8a4`: `agent_settled` w
 
 `AgentSession` now checks the blocked-turn mailbox while a turn streams. It stops the active run only for a fresh interrupt from the configured Supervisor, drains the interrupt as the next prompt, and keeps queued follow-up input; ordinary steering still detaches running tools. `supervisor_interrupt_stops_a_blocked_bash_turn_and_keeps_queued_follow_up`, `blocked_turn_interrupt_requires_a_fresh_message_from_the_configured_supervisor`, and the relay authorization test cover these paths ([blocked-turn trace](blocked-turn-mailbox.md)).
 
+**VERIFIED (Rust, 2026-11-27):** without a checkpoint, an eligible pending steer detaches registered running tools unless it targets `when_waiting`; the mailbox row remains pending and is not delivered yet. `pending_steer_detaches_running_tools_without_delivering_before_a_checkpoint` and `when_waiting_steer_does_not_detach_tools_during_streaming` pass in `agent_session_runtime_mailbox` (22/22).
+
 Periodic control-database tasks now suppress contention errors, which retry at the next tick, while reporting other errors to stderr. `background_sqlite_contention_reporting_is_silent_but_reports_other_errors` checks both outcomes in a child process ([SQLite trace](sqlite.md)). Assistant text extraction also uses the shared public-text helper, so signed narration remains visible while private thinking stays out.
 
 ## Re-pin AgentSettled event (258073c32)

@@ -52,3 +52,7 @@ Six cases GREEN (`sqlite-open-errors-green.log`); retained session-control46 + c
 - TypeScript can pass arbitrary runtime values to `run`/`get`/`all`; Rust cannot express those
   calls (typed-core exclusion, decision 2026-08-12). Observable SQL behavior for valid inputs is
   unchanged.
+
+## Re-pin 4d836f6c5 whole-module audit
+
+**VERIFIED (Rust, 2026-11-27):** all exported SQLite helpers map to typed `rusqlite` operations for valid inputs. `schema_text_and_pragmas_match_the_typescript_module`, `session_root_index_markers_cross_read_between_frozen_and_native`, and `node_sqlite_open_errors_match_for_unopenable_directory_and_missing_parent_paths` each pass 1/1. `background_sqlite_contention_reporting_is_silent_but_reports_other_errors` passes 1/1 in a child process. The `agent_session_runtime_mailbox` target passes 22/22. The dynamic `SqliteStatement`/`SqliteDatabase` driver interfaces remain the explicit typed-core exclusion above; no user-observable valid-input mismatch remains.
