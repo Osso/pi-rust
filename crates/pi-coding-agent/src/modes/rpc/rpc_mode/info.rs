@@ -382,9 +382,11 @@ fn start_continue_task(session: AgentSession, interrupt: bool, subscription: u64
     });
 }
 
+type ContinueResponseSender = Arc<Mutex<Option<oneshot::Sender<Result<JsValue, CallbackError>>>>>;
+
 #[derive(Clone)]
 struct ContinueReply {
-    sender: Arc<Mutex<Option<oneshot::Sender<Result<JsValue, CallbackError>>>>>,
+    sender: ContinueResponseSender,
     responded: Arc<AtomicBool>,
     success: JsValue,
 }
