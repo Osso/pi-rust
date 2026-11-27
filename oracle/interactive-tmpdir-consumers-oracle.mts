@@ -69,7 +69,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 			await InteractiveMode.prototype.handleClipboardImagePaste.call(receiver);
 		} else {
 			setRegisteredThemes([
-				loadThemeFromPath(join(sourceRoot, "theme/dark.json"), "256color"),
+				loadThemeFromPath(join(sourceRoot, "../theme/dark.json"), "256color"),
 			]);
 			initTheme("dark", false);
 			const session = {
