@@ -14,9 +14,10 @@ use serde_json::json;
 use tempfile::TempDir;
 
 const PRINT_MODE_MODULE: &str = "packages/coding-agent/src/modes/print-mode.ts";
-// Faux emits cumulative message snapshots; this fills the pipe without a slow multi-megabyte drain.
-const PRINT_BLOCKED_TEXT_LENGTH: usize = 2_000;
+// Faux emits cumulative message snapshots; this fills the pipe without a slow large-output drain.
+const PRINT_BLOCKED_TEXT_LENGTH: usize = 10_000;
 const PRINT_BLOCKED_STDOUT_OBSERVATION: std::time::Duration = std::time::Duration::from_millis(500);
+const PRINT_BLOCKED_STDOUT_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const PRINT_MODE_EXIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Collected stdout lines, exit code, and stderr.
@@ -581,7 +582,7 @@ fn print_json_waits_for_blocked_stdout_before_starting_the_next_prompt() {
     let first_started = wait_for_line_count(&starts_path, 1, PRINT_MODE_EXIT_TIMEOUT);
     let second_started_before_release = wait_for_line_count(&starts_path, 2, PRINT_BLOCKED_STDOUT_OBSERVATION);
     std::fs::write(Path::new(&fixture.rust_state).join("rpc-stdout-release"), "release").unwrap();
-    let second_started_after_release = wait_for_line_count(&starts_path, 2, std::time::Duration::from_secs(5));
+    let second_started_after_release = wait_for_line_count(&starts_path, 2, PRINT_BLOCKED_STDOUT_DRAIN_TIMEOUT);
     assert!(first_started, "first model turn did not start");
     assert!(
         !second_started_before_release,
@@ -593,7 +594,7 @@ fn print_json_waits_for_blocked_stdout_before_starting_the_next_prompt() {
         std::fs::read_to_string(&starts_path).unwrap_or_default()
     );
     harness.close_stdin();
-    let outcome = harness.finish_with_exit_deadline(std::time::Duration::from_secs(5));
+    let outcome = harness.finish_with_exit_deadline(PRINT_BLOCKED_STDOUT_DRAIN_TIMEOUT);
     assert_eq!(std::fs::read_to_string(starts_path).unwrap().lines().count(), 2);
     assert_eq!(outcome.1, 0, "{}", outcome.2);
 }
