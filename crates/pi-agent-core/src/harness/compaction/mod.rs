@@ -18,7 +18,7 @@ use pi_ai::types::{
     UserContent, UserMessage, UserRole,
 };
 use pi_ai::utils::estimate::{
-    TextOrImageInput, estimate_assistant_message_tokens, estimate_text_and_image_content_tokens,
+    TextOrImageInput, estimate_assistant_message_chars, estimate_text_and_image_content_chars,
 };
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue as Value, is_truthy};
@@ -181,13 +181,18 @@ pub fn should_compact(context_tokens: f64, context_window: f64, settings: &Compa
 pub fn estimate_tokens(message: &AgentMessage) -> f64 {
     match message {
         AgentMessage::User(user) => match &user.content {
-            UserContent::Text(text) => estimate_text_and_image_content_tokens(TextOrImageInput::Utf16(text)),
-            UserContent::Blocks(blocks) => estimate_text_and_image_content_tokens(TextOrImageInput::Blocks(blocks)),
+            UserContent::Text(text) => {
+                ceil_tokens(estimate_text_and_image_content_chars(TextOrImageInput::Utf16(text)))
+            }
+            UserContent::Blocks(blocks) => {
+                ceil_tokens(estimate_text_and_image_content_chars(TextOrImageInput::Blocks(blocks)))
+            }
         },
-        AgentMessage::Assistant(assistant) => estimate_assistant_message_tokens(assistant),
-        AgentMessage::ToolResult(result) => {
-            estimate_text_and_image_content_tokens(TextOrImageInput::Blocks(&result.content))
-        }
+        // Frozen agent-core keeps its own 4-characters-per-token estimate (pi-ai moved to 3.5).
+        AgentMessage::Assistant(assistant) => ceil_tokens(estimate_assistant_message_chars(assistant)),
+        AgentMessage::ToolResult(result) => ceil_tokens(estimate_text_and_image_content_chars(
+            TextOrImageInput::Blocks(&result.content),
+        )),
         AgentMessage::Custom(object) => estimate_custom_tokens(object),
     }
 }

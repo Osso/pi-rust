@@ -44,7 +44,12 @@ pub fn estimate_text_tokens(text: &str) -> f64 {
 }
 
 pub fn estimate_text_and_image_content_tokens(content: TextOrImageInput<'_>) -> f64 {
-    let chars = match content {
+    (estimate_text_and_image_content_chars(content) as f64 / CHARS_PER_TOKEN).ceil()
+}
+
+/// UTF-16 character count used by the token estimators; images count as a fixed size.
+pub fn estimate_text_and_image_content_chars(content: TextOrImageInput<'_>) -> usize {
+    match content {
         TextOrImageInput::String(text) => js_len(text),
         TextOrImageInput::Utf16(text) => text.len(),
         TextOrImageInput::Blocks(blocks) => blocks
@@ -54,12 +59,16 @@ pub fn estimate_text_and_image_content_tokens(content: TextOrImageInput<'_>) -> 
                 TextOrImageContent::Image(_) => ESTIMATED_IMAGE_CHARS,
             })
             .sum(),
-    };
-    (chars as f64 / CHARS_PER_TOKEN).ceil()
+    }
 }
 
 pub fn estimate_assistant_message_tokens(message: &AssistantMessage) -> f64 {
-    let chars: usize = message
+    (estimate_assistant_message_chars(message) as f64 / CHARS_PER_TOKEN).ceil()
+}
+
+/// UTF-16 character count of an assistant message's text, thinking and tool calls.
+pub fn estimate_assistant_message_chars(message: &AssistantMessage) -> usize {
+    message
         .content
         .iter()
         .map(|block| match block {
@@ -72,8 +81,7 @@ pub fn estimate_assistant_message_tokens(message: &AssistantMessage) -> f64 {
                     ))
             }
         })
-        .sum();
-    (chars as f64 / CHARS_PER_TOKEN).ceil()
+        .sum()
 }
 
 pub fn estimate_message_tokens(message: &Message) -> f64 {
