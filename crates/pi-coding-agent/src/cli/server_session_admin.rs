@@ -2,7 +2,7 @@
 
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
-use crate::cli::server_command::CommandContext;
+use crate::cli::server_command::{CommandContext, SharedWorker};
 use crate::cli::server_worker::{control_db_path, rpc_command, session_summaries};
 use crate::core::session_archive_storage::archive_persisted_session;
 use crate::core::session_control_db::write_session_name;
@@ -113,7 +113,7 @@ async fn rename_worker_session(
     Ok(false)
 }
 
-fn worker_rename_error(response: &JsObject) -> Result<JsString, JsString> {
+fn worker_rename_error(response: &JsValue) -> Result<JsString, JsString> {
     match response.get("error") {
         Some(error) => pi_js_compat::js_json::to_js_string(error).map_err(JsString::from),
         None => Ok(JsString::from("the worker refused the name")),
