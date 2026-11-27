@@ -24,6 +24,14 @@ Removed old-only global/project views, scope switching, inherited-resource dimmi
 - GREEN: `test-config-selector-green-3.log` — dedicated differential 1/1 across six scenarios, exact complete frames/settings/events; includes tabs, cancel, default ctrl+c cancellation, all resource kinds/scopes, absent package and empty results.
 - Post-commit `13e744ba`: `test-config_selector-flat-config-native-2.log`4/4; `test-config_selector_cli-flat-config-6714.log`4/4 (+1 ignored probe); `test-package_command_execution-flat-config-6714.log`31/31; `test-package_manager_cli-flat-config-6714.log`8/8. Parent owns final checks/readability/independent gate.
 
+## Re-pin e731bb033: home-prefix boundary
+
+**VERIFIED (source diff `c2ae840a1`):** `formatBaseDir` now calls shared `shortenHomePath`, which leaves paths outside the home directory unchanged. Native `format_base_dir` now uses shared `shorten_home_path` instead of raw string-prefix replacement. Differential case 13 uses a sibling path formed by appending `-sibling` to the resolved home path; it catches the former `~-sibling/` label.
+
+- **VERIFIED:** the current-source config-selector differential passes 1/1 with case 13 (`/tmp/pi-rust-repin3/modes/config-selector-differential-green.log`).
+- **VERIFIED:** before the native fix, the same case rendered `~-sibling/` instead of the source path (`/tmp/pi-rust-repin3/modes/config-selector-red.log`).
+- **VERIFIED:** the shared helper's path-boundary test passes 1/1 (`/tmp/pi-rust-repin3/modes/home-path-boundary-green.log`).
+
 ## Re-pin 258073c32 proof
 
 - `cargo test -p pi-coding-agent --test suite_interactive config_selector::`: 6/6, including a live row-count change from 40 to 24 and unchanged-query cursor movement.

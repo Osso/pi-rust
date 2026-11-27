@@ -493,6 +493,21 @@ fn config_selector_cases() -> Vec<(Value, Value)> {
         )],
         ..Default::default()
     };
+    let home_dir = pi_js_compat::node_os::homedir().expect("test home directory");
+    let home_sibling = js_format!("{}-sibling", home_dir);
+    let home_prefix_sibling = ResolvedPaths {
+        extensions: vec![ResolvedResource {
+            path: "/tmp/pi-config-oracle/home-sibling/extensions/tool.ts".into(),
+            enabled: true,
+            metadata: PathMetadata {
+                source: "auto".into(),
+                scope: SourceScope::User,
+                origin: MetadataOrigin::TopLevel,
+                base_dir: Some(home_sibling),
+            },
+        }],
+        ..Default::default()
+    };
     vec![
         config_selector_case(
             7,
@@ -552,6 +567,7 @@ fn config_selector_cases() -> Vec<(Value, Value)> {
             15,
             8,
         ),
+        config_selector_case(13, home_prefix_sibling, json!({}), json!({}), &[], 100, 24),
     ]
 }
 
