@@ -3896,11 +3896,9 @@ impl InteractiveMode {
         if elapsed_ms < MIN_VISIBLE_ELAPSED_MS {
             return;
         }
-        if !message
-            .content
-            .iter()
-            .any(|content| matches!(content, pi_ai::types::AssistantContent::ToolCall(_)))
-        {
+        if !message.content.iter().any(
+            |content| matches!(content, pi_ai::types::AssistantContent::ToolCall(call) if call.name != "wait_agent"),
+        ) {
             return;
         }
         let duration = format_elapsed_duration(elapsed_ms);
@@ -18774,6 +18772,43 @@ mod ui_tests {
 
                 let chat = chat_text(&mode);
                 assert!(chat.contains("Thought for 6s"), "{chat:?}");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn wait_agent_only_turn_omits_thinking_duration() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let clock = FakeClock::new(1_000_000.0);
+                clock.install(&mode);
+
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart))
+                    .await;
+                clock.advance(6_000.0);
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd))
+                    .await;
+
+                let mut assistant = faux_assistant_message("", Default::default());
+                assistant.content = vec![pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+                    "wait-1",
+                    "wait_agent",
+                    JsObject::default(),
+                ))];
+                assistant.stop_reason = pi_ai::types::StopReason::ToolUse;
+                let message = AgentMessage::Assistant(Box::new(assistant));
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
+                    message: message.clone(),
+                }))
+                .await;
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }))
+                    .await;
+
+                let chat = chat_text(&mode);
+                assert!(!chat.contains("Thought for 6s"), "{chat:?}");
                 mode.stop().unwrap();
             })
             .await;
