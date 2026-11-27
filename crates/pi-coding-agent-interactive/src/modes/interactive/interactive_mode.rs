@@ -6459,6 +6459,14 @@ impl InteractiveMode {
 
     fn toggle_thinking_block_visibility(&self) {
         let hidden = !self.hide_thinking_block.get();
+        self.set_thinking_block_hidden(hidden);
+        self.show_status(&js_format!(
+            "Thinking blocks: {}",
+            if hidden { "hidden" } else { "visible" }
+        ));
+    }
+
+    fn set_thinking_block_hidden(&self, hidden: bool) {
         self.hide_thinking_block.set(hidden);
         self.settings_mut(|settings| settings.set_hide_thinking_block(hidden));
         self.chat_container.borrow_mut().clear();
@@ -6477,10 +6485,6 @@ impl InteractiveMode {
             }
             self.transcript_tail_container.borrow_mut().add_child(streaming);
         }
-        self.show_status(&js_format!(
-            "Thinking blocks: {}",
-            if hidden { "hidden" } else { "visible" }
-        ));
     }
 
     fn next_thinking_level(model: &Model, current: ThinkingLevel) -> Option<ThinkingLevel> {
@@ -8496,18 +8500,7 @@ impl InteractiveMode {
                 mode.ui.request_render();
             }),
             on_hide_thinking_block_change: callback!(|mode: Rc<InteractiveMode>, hidden: bool| {
-                mode.hide_thinking_block.set(hidden);
-                mode.settings_mut(|settings| settings.set_hide_thinking_block(hidden));
-                for child in mode.chat_container.borrow().children().to_vec() {
-                    if let Some(component) = child
-                        .borrow_mut()
-                        .as_any_mut()
-                        .and_then(|any| any.downcast_mut::<AssistantMessageComponent>())
-                    {
-                        component.set_hide_thinking_block(hidden);
-                    }
-                }
-                mode.rebuild_chat_from_messages();
+                mode.set_thinking_block_hidden(hidden);
             }),
             on_hide_tool_output_change: callback!(|mode: Rc<InteractiveMode>, hidden: bool| {
                 mode.settings_mut(|settings| settings.set_hide_tool_output(hidden));
@@ -20405,6 +20398,35 @@ mod ui_tests {
                     "signed public narration must render despite hide-thinking: {output:?}"
                 );
                 assert!(!output.contains("PRIVATE"));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn changing_thinking_visibility_updates_the_streaming_component() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let mut partial = faux_assistant_message("", Default::default());
+                partial.content = vec![pi_ai::types::AssistantContent::Thinking(
+                    pi_ai::types::ThinkingContent::new("secret reasoning"),
+                )];
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
+                    message: AgentMessage::Assistant(Box::new(partial)),
+                }))
+                .await;
+                let tail = || JsString::join(mode.transcript_tail_container.borrow_mut().render(80), "\n");
+                assert!(tail().contains("secret reasoning"));
+
+                mode.set_thinking_block_hidden(true);
+                let hidden = tail();
+                assert!(!hidden.contains("secret reasoning"), "{hidden:?}");
+
+                mode.set_thinking_block_hidden(false);
+                let visible = tail();
+                assert!(visible.contains("secret reasoning"), "{visible:?}");
+                mode.stop().unwrap();
             })
             .await;
     }
