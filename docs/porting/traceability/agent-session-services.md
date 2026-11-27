@@ -9,7 +9,7 @@ Rust: `crates/pi-coding-agent-core/src/core/agent_session_services.rs`.
 | `createAgentSessionServices`: cwd resolution; truthy agentDir/default; auth, settings then model creation | `create_agent_session_services` | `services_paths_and_flag_diagnostics_match_frozen` compares actual frozen results for empty, absent, explicit agentDir |
 | Default loader option spread overridden by cwd/agentDir/settings; reload options | `build_resource_loader`, `reload_with_options` | `default_resource_loader_options_build_a_loader`; existing resource-loader reload tests |
 | Pending provider registration, per-registration caught diagnostic, clear after loop | `register_pending_providers` | existing resource-loader/extension registration tests; no dedicated differential registration fixture |
-| `ModelRegistry.getError()` diagnostic after provider registration, before extension-flag diagnostics | append one non-fatal `warning` with the `models.json error: ` prefix | `invalid_models_json_is_a_nonfatal_services_warning` |
+| `ModelRegistry.getError()` diagnostic after provider registration, before extension-flag diagnostics | append one non-fatal `warning` with the `models.json error: ` prefix | VERIFIED (2026-11-26): `invalid_models_json_is_a_nonfatal_services_warning` passes 1/1 |
 | `applyExtensionFlagValues`: absent map; last registered flag wins; boolean presence always true; string and missing-string values; ordered plural unknown diagnostics | `apply_extension_flag_values` | 3 prior behavioral tests; frozen differential includes false boolean, missing string value, two unknown flags and exact diagnostic order |
 | `createAgentSessionFromServices`: all 23 forwarded fields including noSupervisor, noTools, excludeTools, permissionPromptTool, runtime role/capability and sessionStartEvent | `create_agent_session_from_services` | `sdk::services_and_from_services_create_a_working_session`; literal field-by-field audit |
 
@@ -23,7 +23,7 @@ Frozen commit `2be9c78a3` keeps an SDK-supplied `false` for a boolean extension 
 
 ## Re-pin e731bb033: models.json warning
 
-Pinned `e731bb033` reads `ModelRegistry.getError()` after pending provider registration and appends one `warning` diagnostic; service creation continues without the invalid file's models. Rust now adds the same warning before extension-flag diagnostics. The Rust regression `invalid_models_json_is_a_nonfatal_services_warning` writes a schema-invalid models file and checks service creation succeeds with one diagnostic naming `providers.local.models.0.contextWindow`; focused verification is pending. The pinned CLI reports this service diagnostic, so the Rust `list_models` helper no longer emits a second registry warning.
+Pinned `e731bb033` reads `ModelRegistry.getError()` after pending provider registration and appends one `warning` diagnostic; service creation continues without the invalid file's models. Rust now adds the same warning before extension-flag diagnostics. VERIFIED (2026-11-26): `invalid_models_json_is_a_nonfatal_services_warning` passes 1/1 and proves invalid models JSON does not stop service creation and produces one warning naming `providers.local.models.0.contextWindow`. VERIFIED: Rust CLI probes for print, JSON, RPC, and `--list-models` each emit exactly one `Warning: models.json error:` diagnostic; `list_models` no longer prints a second copy. Logs: `/tmp/pi-rust-repin3/core-session/models-json-{print,json,rpc,list-models}.log`.
 
 ## Rust-only seams and gaps
 
