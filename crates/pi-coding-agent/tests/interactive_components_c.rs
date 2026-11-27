@@ -732,6 +732,40 @@ fn custom_editor_escape_cancels_history_search_before_app_interrupt() {
 }
 
 #[test]
+fn custom_editor_ctrl_cancels_history_search_before_app_clear() {
+    use std::cell::Cell;
+
+    theme();
+    let mut editor = CustomEditor::new(
+        std::rc::Rc::new(TestHost),
+        get_editor_theme(),
+        app_keybindings(),
+        CustomEditorOptions::default(),
+    )
+    .expect("editor");
+    editor.set_history(vec![JsString::from("check tests")]);
+    editor.set_text(&JsString::from("check"));
+
+    let clears = std::rc::Rc::new(Cell::new(0));
+    let clear_sink = clears.clone();
+    editor.on_action(
+        "app.clear",
+        std::rc::Rc::new(move || {
+            clear_sink.set(clear_sink.get() + 1);
+            true
+        }),
+    );
+    editor.handle_input(&JsString::from("\u{12}"));
+    editor.handle_input(&JsString::from(" t"));
+    assert!(editor.editor().is_history_search_active());
+    editor.handle_input(&JsString::from("\u{3}"));
+
+    assert!(!editor.editor().is_history_search_active());
+    assert_eq!(editor.get_text(), "check");
+    assert_eq!(clears.get(), 0);
+}
+
+#[test]
 fn custom_editor_exits_only_when_empty() {
     use std::cell::Cell;
 
