@@ -1,4 +1,5 @@
 use pi_ai::utils::retry::is_rate_limit_error_text;
+use pi_ai::utils::retry_after::get_retry_after_ms_from_text;
 use pi_js_compat::js_json::JsString;
 
 const DEFAULT_COOLDOWN_MS: u64 = 60_000;
@@ -15,8 +16,12 @@ pub(crate) fn compaction_retry_cooldown_ms(error_message: &JsString) -> Option<u
         return None;
     }
 
-    let cooldown_ms = find_retry_hint(error_message.units())
-        .map_or(DEFAULT_COOLDOWN_MS, |(value, factor)| cooldown_ms(value, factor));
+    let compound_ms = get_retry_after_ms_from_text(Some(error_message));
+    let cooldown_ms = if let Some(milliseconds) = compound_ms.filter(|delay| *delay > 0.0) {
+        clamp_cooldown_ms(milliseconds)
+    } else {
+        find_retry_hint(error_message.units()).map_or(DEFAULT_COOLDOWN_MS, |(value, factor)| cooldown_ms(value, factor))
+    };
     Some(cooldown_ms)
 }
 
@@ -160,7 +165,11 @@ fn cooldown_ms(value: f64, factor: f64) -> u64 {
     if !value.is_finite() || value <= 0.0 {
         return DEFAULT_COOLDOWN_MS;
     }
-    (value * factor).round().clamp(MIN_COOLDOWN_MS, MAX_COOLDOWN_MS) as u64
+    clamp_cooldown_ms(value * factor)
+}
+
+fn clamp_cooldown_ms(milliseconds: f64) -> u64 {
+    milliseconds.round().clamp(MIN_COOLDOWN_MS, MAX_COOLDOWN_MS) as u64
 }
 
 #[cfg(test)]
@@ -199,6 +208,16 @@ mod tests {
         ] {
             assert_eq!(compaction_retry_cooldown_ms(&JsString::from(message)), None);
         }
+    }
+
+    #[test]
+    fn compound_retry_hints_sum_minutes_and_seconds() {
+        assert_eq!(
+            compaction_retry_cooldown_ms(&JsString::from(
+                "429 Too Many Requests: Rate limit reached. Please try again in 2m4s.",
+            )),
+            Some(124_000),
+        );
     }
 
     #[test]
