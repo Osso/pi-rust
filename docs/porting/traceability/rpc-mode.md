@@ -16,7 +16,7 @@
 
 **VERIFIED (pinned source diff):** `rpc-tree.ts` filters `get_entries` by exact `customType`, adds `branchSummarySkipPrompt` to `get_tree`, and adds `navigate_tree`/`abort_branch_summary`; `rpc-mode.ts` adds `clear_queue` returning the removed steering/follow-up text.
 
-**Native mapping:** `rpc_mode/input.rs` dispatches those tree/queue commands; `rpc_mode.rs` adds the response field. `rpc_tree_commands_match_frozen_state_and_navigation` compares the wire response and navigation outcome; its first run is pending.
+**Native mapping:** `rpc_mode/input.rs` dispatches those tree/queue commands; `rpc_mode.rs` adds the response field. **VERIFIED (Node v26.11.1 + Rust):** `rpc_tree_commands_match_frozen_state_and_navigation` and `rpc_clear_queue_returns_and_removes_queued_messages` pass 1/1 each; the queue test checks exact removal, zero pending messages after abort settlement, and no transcript delivery.
 
 Historical whole-module checkpoint before the current re-pin deltas: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 were GREEN at that checkpoint; it is not current-pin acceptance. Approved gaps are enumerated per field below.
 

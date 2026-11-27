@@ -1267,6 +1267,87 @@ fn rpc_tree_commands_match_frozen_state_and_navigation() {
     assert_eq!(queue["data"], json!({"steering":[],"followUp":[]}));
 }
 
+fn collect_response_and_event_without_ordering(
+    harness: &mut mode_harness::ModeHarness,
+    id: &str,
+    event_type: &str,
+) -> (String, String) {
+    let mut response = None;
+    let mut event = None;
+    while response.is_none() || event.is_none() {
+        let line = harness.wait_for(|_| true);
+        let value: Value = serde_json::from_str(&line).expect("RPC output line");
+        if value["id"] == id {
+            response = Some(line.clone());
+        }
+        if value["type"] == event_type {
+            event = Some(line);
+        }
+    }
+    (response.expect("RPC response"), event.expect("session event"))
+}
+
+#[test]
+fn rpc_clear_queue_returns_and_removes_queued_messages() {
+    let (mut session, _root) = Session::start_with_responses(&[], r#"[{"pending":true}]"#);
+    session.send_both(r#"{"id":"prompt","type":"prompt","message":"start working"}"#);
+    let (source, native) = session.response("prompt");
+    session.assert_same(&source, &native);
+    let source = session.ts.wait_for(|line| line.contains("\"type\":\"agent_start\""));
+    let native = session.rust.wait_for(|line| line.contains("\"type\":\"agent_start\""));
+    session.assert_same(&source, &native);
+
+    let has_queued_follow_up = |line: &str| {
+        serde_json::from_str::<Value>(line).is_ok_and(|event| {
+            event["type"] == "queue_update"
+                && event["followUp"]
+                    .as_array()
+                    .is_some_and(|messages| messages.contains(&json!("then summarize")))
+        })
+    };
+    session.send_both(
+        r#"{"id":"queued-prompt","type":"prompt","message":"then summarize","streamingBehavior":"followUp"}"#,
+    );
+    let source = session.ts.wait_for(has_queued_follow_up);
+    let native = session.rust.wait_for(has_queued_follow_up);
+    session.assert_same(&source, &native);
+    let (source, native) = session.response("queued-prompt");
+    session.assert_same(&source, &native);
+
+    let no_queued_messages = |line: &str| {
+        serde_json::from_str::<Value>(line).is_ok_and(|event| {
+            event["type"] == "queue_update" && event["steering"] == json!([]) && event["followUp"] == json!([])
+        })
+    };
+    session.send_both(r#"{"id":"clear","type":"clear_queue"}"#);
+    let source = session.ts.wait_for(no_queued_messages);
+    let native = session.rust.wait_for(no_queued_messages);
+    session.assert_same(&source, &native);
+    let (source, native) = session.response("clear");
+    session.assert_same(&source, &native);
+    let queue: Value = serde_json::from_str(&source).expect("queue response");
+    assert_eq!(queue["data"], json!({"steering":[],"followUp":["then summarize"]}));
+
+    session.send_both(r#"{"id":"abort","type":"abort"}"#);
+    let (source_response, source_settled) =
+        collect_response_and_event_without_ordering(&mut session.ts, "abort", "agent_settled");
+    let (native_response, native_settled) =
+        collect_response_and_event_without_ordering(&mut session.rust, "abort", "agent_settled");
+    session.assert_same(&source_response, &native_response);
+    session.assert_same(&source_settled, &native_settled);
+
+    let (source, native) = session.command(json!({"id":"state","type":"get_state"}));
+    session.assert_same(&source, &native);
+    let state: Value = serde_json::from_str(&source).expect("state response");
+    assert_eq!(state["data"]["pendingMessageCount"], 0);
+    let (source, native) = session.command(json!({"id":"messages","type":"get_messages"}));
+    let source: Value = serde_json::from_str(&session.normalizer.normalize(&source)).expect("source messages response");
+    let native: Value = serde_json::from_str(&session.normalizer.normalize(&native)).expect("native messages response");
+    assert_eq!(source, native);
+    assert!(!source.to_string().contains("then summarize"));
+    assert!(!native.to_string().contains("then summarize"));
+}
+
 #[test]
 fn rpc_mode_matches_the_pinned_typescript_source() {
     let (mut session, _root) = Session::start();
