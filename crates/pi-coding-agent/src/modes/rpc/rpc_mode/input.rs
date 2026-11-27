@@ -21,7 +21,6 @@ enum StartupInputPhase {
 
 pub(super) struct StartupInput {
     dialogs: DialogBroker,
-    input_ended: AtomicBool,
     phase: Mutex<StartupInputPhase>,
 }
 
@@ -29,7 +28,6 @@ impl StartupInput {
     pub(super) fn new(dialogs: DialogBroker, sender: tokio::sync::mpsc::UnboundedSender<String>) -> Self {
         Self {
             dialogs,
-            input_ended: AtomicBool::new(false),
             phase: Mutex::new(StartupInputPhase::Starting {
                 queued_lines: Vec::new(),
                 sender,
@@ -58,7 +56,7 @@ impl StartupInput {
     pub(super) fn end(&self) {
         let cancel_dialogs = {
             let mut phase = lock(&self.phase);
-            let already_ended = self.input_ended.swap(true, Ordering::SeqCst);
+            let already_ended = self.dialogs.mark_input_closed();
             match std::mem::replace(&mut *phase, StartupInputPhase::Ended) {
                 StartupInputPhase::Starting { queued_lines, sender } => {
                     *phase = StartupInputPhase::Starting { queued_lines, sender };
@@ -73,7 +71,7 @@ impl StartupInput {
     }
 
     pub(super) fn is_closed(&self) -> bool {
-        self.input_ended.load(Ordering::SeqCst)
+        self.dialogs.input_closed()
     }
 
     pub(super) fn start(&self) -> Result<(), CallbackError> {

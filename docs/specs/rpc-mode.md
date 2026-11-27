@@ -23,6 +23,8 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 ### Extension UI
 - [x] Evaluate callable statuses immediately with no session override; emit an omitted statusText for undefined, and propagate the original throw. See [status contract](extension-status.md).
 - [x] Preserve dialog response/abort/timeout notification order, cancellation precedence and empty-reply defaults; ignore unsupported factories and reject both theme-setter overloads consistently.
+- [x] If stdin is already closed, resolve a new extension UI dialog to its default without emitting a request.
+- [x] Use session-level `waitForIdle` for command contexts, including retry backoff and queued continuation work.
 - [x] Emit exact fire-and-forget UI requests without retaining editor state; check asynchronous shutdown after command/prompt completion or agent settlement, defer while commands are in flight or the session is streaming, and let an active disposal finish on repeated requests.
 
 ## How it works
@@ -36,8 +38,9 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - `crates/pi-coding-agent-base/src/core/output_guard.rs`: shared takeover/output/backpressure authority.
 
 ## Tests asserting this spec
-- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes, including `rpc_interrupt_preserves_queued_images_like_frozen`, startup-dialog response/EOF, runtime diagnostics, RPC Bash results/operations/failures, and shared signal handling. Targeted re-pin tests pass: startup reply/EOF 2/2, diagnostics 1/1, Bash 5/5, signals 6/6. The full mode suite and Clippy remain at the integration gate.
-- `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: dialog behavior tests.
+- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes, including `rpc_interrupt_preserves_queued_images_like_frozen`, startup-dialog response/EOF, runtime diagnostics, RPC Bash results/operations/failures, and shared signal handling. Targeted re-pin tests pass: startup reply/EOF 2/2, diagnostics 1/1, Bash 5/5, signals 6/6. The full mode suite and workspace Clippy remain at the integration gate.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: `dialog_after_stdin_eof_returns_default_without_emitting_request` and dialog behavior tests.
+- `crates/pi-coding-agent/tests/agent_session.rs`: `wait_for_idle_spans_retry_backoff_and_queued_continuation` covers the shared session-level wait used by the RPC command context.
 - `oracle/rpc-mode-fixture.mts`: actual-source extension fixture.
 
 ## Known gaps (current cycle)
