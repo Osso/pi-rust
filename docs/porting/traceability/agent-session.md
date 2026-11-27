@@ -31,7 +31,7 @@ Pinned commit `418c54222` changes session retry scheduling to `max(calculated ba
 
 ## Re-pin e731bb033: signed narration in session copy and duplicate detection
 
-Pinned commits `fcbe2fa5a` and `c27598c33` make `/copy` use public prose and include signed narration in the duplicate-turn fingerprint. Rust now uses the existing `assistant_narration::get_assistant_content_text` authority for both paths. `get_last_assistant_text` searches backward past textless non-normal assistant messages, then returns trimmed text and signed public narration. Tests `get_last_assistant_text_includes_signed_public_narration`, `get_last_assistant_text_skips_textless_errors_and_end_turns`, and `duplicate_turn_fingerprint_includes_signed_public_narration` exercise these boundaries; green proof is pending.
+Pinned commits `fcbe2fa5a` and `c27598c33` make `/copy` use public prose and include signed narration in the duplicate-turn fingerprint. Rust now uses the existing `assistant_narration::get_assistant_content_text` authority for both paths. `get_last_assistant_text` searches backward past textless non-normal assistant messages, then returns trimmed text and signed public narration. Tests `get_last_assistant_text_includes_signed_public_narration`, `get_last_assistant_text_skips_textless_errors_and_end_turns`, and `duplicate_turn_fingerprint_includes_signed_public_narration` exercise these boundaries. VERIFIED (2026-11-26): getter tests pass 3/3 (`/tmp/pi-rust-repin3/core-session/agent-session-copy-narration-green2.log`); the duplicate-fingerprint test passes 1/1 (`/tmp/pi-rust-repin3/core-session/agent-session-duplicate-narration-green3.log`).
 
 ## Re-pin e731bb033: queued slash command validation
 
