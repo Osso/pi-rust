@@ -2357,9 +2357,7 @@ pub fn build_session_info(file_path: &JsString) -> Option<SessionInfo> {
             FileEntry::Json(_) => {}
             FileEntry::Header(found) => {
                 if header.is_none() {
-                    if found.fields.get("id").and_then(JsValue::as_string).is_none() {
-                        return None;
-                    }
+                    found.fields.get("id").and_then(JsValue::as_string)?;
                     header = Some(found);
                     continue;
                 }
