@@ -11,7 +11,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Reject an incoming frame above 64 MiB with the frozen error text.
 - [x] Resolve `$XDG_RUNTIME_DIR/pi/server.sock` and host identity from the configured environment.
 - [ ] Reject an output frame above 64 MiB with the frozen error text.
-- [ ] Fail with the frozen error when `XDG_RUNTIME_DIR` is missing or empty.
+- [x] Fail with the frozen error when `XDG_RUNTIME_DIR` is missing or empty.
 - [ ] Create the socket directory with mode `0700` and the socket with mode `0600`.
 - [ ] Remove a stale socket on restart, refuse a live socket, and refuse to replace a regular file.
 - [ ] Support the local socket daemon and the `--stdio` / `--link` stream connectors.
