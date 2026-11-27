@@ -211,6 +211,8 @@ pub struct ExtensionUiQuestionOption {
     pub label: JsString,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<JsString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<JsString>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -686,6 +688,11 @@ pub trait ExtensionUiContext: Send + Sync {
         _prefill: Option<&JsString>,
     ) -> BoxFuture<'a, Result<Option<JsString>, CallbackError>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// Whether this UI exposes the optional source `questions` dialog method.
+    fn supports_questions(&self) -> bool {
+        false
     }
 
     fn questions<'a>(

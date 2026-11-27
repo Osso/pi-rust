@@ -15,6 +15,14 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions.ts` at `258073c32`; n
 | notification helpers | notify_ask_questions_waiting / close_ask_questions_notification | common-pin Result<_,CallbackError> notifier/handle prerequisite; source 296–307 catches and logs send/close failures and continues. The explicit session built from the live SDK session manager supplies the trimmed name or cwd-basename/first-eight-session-ID fallback, without relying on the runtime provider. The generic desktop-notification provider remains core-modes-owned. `ask_questions_notification_uses_explicit_sdk_session`, `notification_session_reads_the_live_session_name`, `ask_questions_notification_uses_its_session_title`, and `desktop_notification::{uses_the_trimmed_live_session_name,falls_back_to_cwd_and_the_first_eight_session_id_units,uses_cwd_when_the_basename_is_empty}` prove the title behavior. `fallible_notifications` covers original throw retention and catch settlement; the queued outer-catch proof is GREEN. [Checkpoint gates](../ui-notify-proof.md) pass.
 | renderCall/renderResult; answers stay on call row | call_text / render_call / render_result | actual frozen retained-result RED question-render-history-red-2.log: native cleared an existing result Text while source returns it unchanged. Native now updates only the call row, retains any result component, and uses fallible Text call rendering.16-frame exact-color/raw-text/queued/cancelled/stale-details/reuse/type-error history GREEN question-render-history-green.log |
 
+## Re-pin 4d836f6c5: RPC question UI
+
+**VERIFIED (pinned source diff):** the current tool accepts an optional RPC `ui.questions` method. If the UI supports it, the tool forwards the question objects and `blocking`/tool-call options; otherwise it returns `Error: ask_questions requires an interactive TUI session or an RPC client that answers questions`. Question options retain the optional `preview` field.
+
+**Native mapping:** `ExtensionUiContext::supports_questions` distinguishes RPC UI support from the default unsupported UI. Supported RPC contexts receive `ExtensionUiQuestion` values with `preview`, plus a dialog `AbortSignal`, `blocking`, and the original tool-call ID. The existing per-UI queue serializes RPC requests. First-answer-wins settlement aborts an open RPC dialog when tool cancellation or a Supervisor reply wins.
+
+Regression coverage in `differential_question_queue.rs` targets RPC answer/preview forwarding, FIFO, blocking and tool-call correlation, nonblocking mailbox delivery, tool-abort dismissal, and Supervisor-answer dismissal. `differential_rpc_mode.rs` checks optional preview on the serialized RPC wire. These tests are the current-pin proof for this addition; historical TUI queue/render evidence above remains unchanged.
+
 ## e731bb033 source-delta audit
 
 | Source commit | Changed tests | Native evidence |

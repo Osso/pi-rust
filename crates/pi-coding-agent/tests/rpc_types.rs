@@ -626,6 +626,7 @@ fn parses_new_rpc_commands_and_serializes_questions_ui_frames() {
         options: Some(vec![ExtensionUiQuestionOption {
             label: "yes".into(),
             description: Some("Do it".into()),
+            preview: None,
         }]),
         multi_select: Some(false),
     };

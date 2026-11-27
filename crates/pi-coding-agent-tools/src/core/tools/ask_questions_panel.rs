@@ -528,6 +528,7 @@ mod raw_answer_tests {
             options: Some(vec![QuestionOption {
                 label: label.clone(),
                 description: None,
+                preview: None,
             }]),
             multi_select: Some(true),
         };
