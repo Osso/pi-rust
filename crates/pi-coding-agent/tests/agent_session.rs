@@ -21,6 +21,8 @@ mod extension_support;
 mod idle_compaction_restart;
 #[path = "agent_session_management_lifecycle.rs"]
 mod management_lifecycle;
+#[path = "agent_session_manual_compaction_queue.rs"]
+mod manual_compaction_queue;
 #[path = "agent_session_manual_tool_compaction.rs"]
 mod manual_tool_compaction;
 #[path = "agent_session_prompt_images.rs"]

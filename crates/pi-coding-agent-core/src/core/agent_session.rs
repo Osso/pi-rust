@@ -5557,6 +5557,15 @@ impl AgentSession {
 
     /// Aborts the current operation and waits for the agent to become idle.
     pub async fn abort(&self) -> Result<(), AgentSessionError> {
+        lock(&self.inner.steering_messages).clear();
+        lock(&self.inner.follow_up_messages).clear();
+        self.inner.agent.clear_all_queues();
+        self.emit_queue_update();
+        self.stop_agent_run().await;
+        Ok(())
+    }
+
+    async fn stop_agent_run(&self) {
         self.abort_codex_restriction_advice();
         self.cancel_codex_restriction_validation();
         if let Some(dispatch) = lock(&self.inner.thinking_timeout_dispatch).clone() {
@@ -5565,13 +5574,8 @@ impl AgentSession {
         self.abort_retry();
         self.clear_thinking_phase_deadline();
         *lock(&self.inner.thinking_phase_timeout_error) = None;
-        lock(&self.inner.steering_messages).clear();
-        lock(&self.inner.follow_up_messages).clear();
-        self.inner.agent.clear_all_queues();
-        self.emit_queue_update();
         self.inner.agent.abort();
         self.inner.agent.wait_for_idle().await;
-        Ok(())
     }
 
     // =========================================================================
@@ -6482,7 +6486,7 @@ impl AgentSession {
     ) -> Result<crate::core::compaction::CompactionResult, AgentSessionError> {
         let was_running_agent_turn = self.is_streaming();
         self.disconnect_from_agent();
-        self.abort().await?;
+        self.stop_agent_run().await;
         self.cancel_background_compaction().await;
         let controller_abort = AbortController::new();
         let abort = controller_abort.signal();
