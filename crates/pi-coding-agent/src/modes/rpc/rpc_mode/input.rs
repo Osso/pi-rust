@@ -280,6 +280,15 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
         Some(tag @ ("compact" | "bash" | "abort_retry" | "abort_bash" | "export_html")) => {
             dispatch_operation(&session, command, tag).await?
         }
+        Some("clear_queue") => {
+            let (steering, follow_up) = session.clear_queue();
+            Some(pi_js_compat::js_json!({"steering":steering,"followUp":follow_up}))
+        }
+        Some("navigate_tree") => dispatch_navigate_tree(&session, command).await?,
+        Some("abort_branch_summary") => {
+            session.abort_branch_summary();
+            None
+        }
         Some(
             tag @ ("get_state"
             | "get_session_stats"
@@ -590,6 +599,7 @@ fn dispatch_query(
             js_json::to_value(&TreeResponseData {
                 tree: manager.get_tree(),
                 leaf_id: manager.get_leaf_id().cloned(),
+                branch_summary_skip_prompt: session.settings_manager().get_branch_summary_skip_prompt(),
             })
             .expect("tree must serialize")
         }
@@ -616,11 +626,53 @@ fn entries(session: &AgentSession, command: &JsValue) -> Result<JsValue, Callbac
         };
         entries = entries.into_iter().skip(index + 1).collect();
     }
+    if let Some(custom_type) = command.get("customType") {
+        entries.retain(|entry| {
+            entry.known().is_some_and(|entry| match entry.as_ref() {
+                crate::core::session_manager::KnownSessionEntry::Custom(custom) => {
+                    custom_type.as_string() == Some(&custom.custom_type)
+                }
+                _ => false,
+            })
+        });
+    }
     js_json::to_value(&EntriesResponseData {
         entries,
         leaf_id: manager.get_leaf_id().cloned(),
     })
     .map_err(|error| type_error(error.to_string()))
+}
+
+async fn dispatch_navigate_tree(session: &AgentSession, command: &JsValue) -> Result<Option<JsValue>, CallbackError> {
+    let entry_id = core_field(command, "entryId", "navigate_tree.entryId", "a string")?;
+    let summarize = optional_core_field(command, "summarize", "navigate_tree.summarize", "a boolean")?;
+    let custom_instructions = optional_core_field(
+        command,
+        "customInstructions",
+        "navigate_tree.customInstructions",
+        "a string",
+    )?;
+    if session.is_streaming() {
+        session.abort().await?;
+    }
+    let result = session
+        .navigate_tree(
+            &entry_id,
+            NavigateTreeOptions {
+                summarize,
+                custom_instructions,
+                ..Default::default()
+            },
+        )
+        .await?;
+    let data = NavigateTreeResponseData {
+        cancelled: result.cancelled,
+        aborted: result.aborted.unwrap_or(false),
+        editor_text: result.editor_text,
+    };
+    js_json::to_value(&data)
+        .map(Some)
+        .map_err(|error| type_error(error.to_string()))
 }
 
 #[cfg(test)]

@@ -14,6 +14,10 @@
 
 **VERIFIED (Rust tests):** `rpc_clear_session_name_matches_frozen_and_clears_the_state` compares the command and following state response against frozen; it passes 1/1. The native state keeps an insertion-ordered status map; status mutation/clearing proof remains pending.
 
+**VERIFIED (pinned source diff):** `rpc-tree.ts` filters `get_entries` by exact `customType`, adds `branchSummarySkipPrompt` to `get_tree`, and adds `navigate_tree`/`abort_branch_summary`; `rpc-mode.ts` adds `clear_queue` returning the removed steering/follow-up text.
+
+**Native mapping:** `rpc_mode/input.rs` dispatches those tree/queue commands; `rpc_mode.rs` adds the response field. `rpc_tree_commands_match_frozen_state_and_navigation` compares the wire response and navigation outcome; its first run is pending.
+
 Historical whole-module checkpoint before the current re-pin deltas: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 were GREEN at that checkpoint; it is not current-pin acceptance. Approved gaps are enumerated per field below.
 
 ## Re-pin e731bb033: closed stdin state

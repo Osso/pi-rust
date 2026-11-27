@@ -1195,6 +1195,79 @@ fn rpc_clear_session_name_matches_frozen_and_clears_the_state() {
 }
 
 #[test]
+fn rpc_tree_commands_match_frozen_state_and_navigation() {
+    let (mut session, _root) = Session::start_with_responses(
+        &[],
+        r#"[{"text":"First reply","endTurn":"done","toolId":"first"},{"text":"Second reply","endTurn":"done","toolId":"second"}]"#,
+    );
+    for (id, message) in [("prompt-1", "first question"), ("prompt-2", "second question")] {
+        session.send_both(&json!({"id":id,"type":"prompt","message":message}).to_string());
+        let (source, native) = session.response(id);
+        session.assert_same(&source, &native);
+        let source = session.ts.wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+        let native = session
+            .rust
+            .wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+        session.assert_same(&source, &native);
+    }
+
+    let (source, native) = session.command(json!({"id":"entries","type":"get_entries","customType":"not-present"}));
+    session.assert_same(&source, &native);
+    let entries: Value = serde_json::from_str(&source).expect("entries response");
+    assert_eq!(entries["data"]["entries"], json!([]));
+
+    let (source, native) = session.command(json!({"id":"tree","type":"get_tree"}));
+    session.assert_same(&source, &native);
+    let tree: Value = serde_json::from_str(&source).expect("tree response");
+    assert_eq!(tree["data"]["branchSummarySkipPrompt"], false);
+
+    let (source_entries, native_entries) = session.command(json!({"id":"all-entries","type":"get_entries"}));
+    session.assert_same(&source_entries, &native_entries);
+    let find_entry = |response: &str| {
+        let value: Value = serde_json::from_str(response).expect("get_entries response");
+        value["data"]["entries"]
+            .as_array()
+            .expect("session entries")
+            .iter()
+            .find(|entry| {
+                entry["type"] == "message"
+                    && entry["message"]["role"] == "user"
+                    && entry["message"]["content"].to_string().contains("second question")
+            })
+            .and_then(|entry| entry["id"].as_str())
+            .expect("second user entry")
+            .to_owned()
+    };
+    let source_id = find_entry(&source_entries);
+    let native_id = find_entry(&native_entries);
+    session
+        .ts
+        .send(&json!({"id":"navigate","type":"navigate_tree","entryId":source_id}).to_string());
+    session
+        .rust
+        .send(&json!({"id":"navigate","type":"navigate_tree","entryId":native_id}).to_string());
+    let (source, native) = session.response("navigate");
+    session.assert_same(&source, &native);
+    let result: Value = serde_json::from_str(&source).expect("navigate response");
+    assert_eq!(
+        result["data"],
+        json!({"cancelled":false,"aborted":false,"editorText":"second question"})
+    );
+
+    let (source, native) = session.command(json!({"id":"messages","type":"get_messages"}));
+    session.assert_same(&source, &native);
+    assert!(source.contains("First reply"));
+    assert!(!source.contains("second question"));
+
+    let (source, native) = session.command(json!({"id":"abort-summary","type":"abort_branch_summary"}));
+    session.assert_same(&source, &native);
+    let (source, native) = session.command(json!({"id":"clear-queue","type":"clear_queue"}));
+    session.assert_same(&source, &native);
+    let queue: Value = serde_json::from_str(&source).expect("queue response");
+    assert_eq!(queue["data"], json!({"steering":[],"followUp":[]}));
+}
+
+#[test]
 fn rpc_mode_matches_the_pinned_typescript_source() {
     let (mut session, _root) = Session::start();
 

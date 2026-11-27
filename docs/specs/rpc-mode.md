@@ -12,6 +12,8 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Dispatch external JSON using literal frozen JsValue semantics; preserve raw ids/types and RPC-local strict equality, truthiness and ToString throws. Retain typed native client APIs.
 - [x] Interrupt resubmits queued RPC text and images, including image-only follow-ups, through the session interrupt path.
 - [x] `clear_session_name` clears the display name, and a later `get_state` omits `sessionName`.
+- [ ] `clear_queue` returns and removes queued steering/follow-up text.
+- [ ] Tree commands filter custom entries, report the branch-summary prompt setting, navigate to an entry, and abort an active branch summary.
 
 ### Lifecycle
 - [x] Take over stdout before extension binding, using the shared output authority.
@@ -44,7 +46,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes, including `rpc_interrupt_preserves_queued_images_like_frozen`, startup-dialog response/EOF, runtime diagnostics, RPC Bash results/operations/failures, and shared signal handling. Targeted re-pin tests pass: startup reply/EOF 2/2, diagnostics 1/1, Bash 5/5, signals 6/6. The full mode suite and workspace Clippy remain at the integration gate.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: `rpc_agent_controls_accept_server_steering_and_a_shared_store`, `rpc_agent_store_updates_emit_the_current_snapshot`, `dialog_after_stdin_eof_returns_default_without_emitting_request`, and dialog behavior tests.
-- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: `rpc_clear_session_name_matches_frozen_and_clears_the_state` checks the clear response and its effect on `get_state`.
+- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: `rpc_clear_session_name_matches_frozen_and_clears_the_state` checks the clear response and its effect on `get_state`; `rpc_tree_commands_match_frozen_state_and_navigation` covers custom-entry filtering, tree state, navigation, queue clearing, and branch-summary abort.
 - `crates/pi-coding-agent/tests/agent_session.rs`: `wait_for_idle_spans_retry_backoff_and_queued_continuation` covers the shared session-level wait used by the RPC command context.
 - `oracle/rpc-mode-fixture.mts`: actual-source extension fixture.
 

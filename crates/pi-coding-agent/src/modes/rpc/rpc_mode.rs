@@ -23,8 +23,8 @@ use tokio::task::{JoinHandle, LocalSet};
 
 use crate::config::get_user_state_root;
 use crate::core::agent_session::{
-    AgentSession, AgentSessionEvent, CycleDirection, ExecuteBashOptions, ExtensionBindings, PromptOptions,
-    StreamingBehavior,
+    AgentSession, AgentSessionEvent, CycleDirection, ExecuteBashOptions, ExtensionBindings, NavigateTreeOptions,
+    PromptOptions, StreamingBehavior,
 };
 use crate::core::agent_session_runtime::{
     AgentSessionRuntime, ForkPosition, NewSessionOptions as RuntimeNewSessionOptions,
@@ -652,6 +652,16 @@ struct TreeResponseData {
     tree: Vec<SessionTreeNode>,
     /// `getLeafId()` returns `null` for an empty session.
     leaf_id: Option<JsString>,
+    branch_summary_skip_prompt: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NavigateTreeResponseData {
+    cancelled: bool,
+    aborted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    editor_text: Option<JsString>,
 }
 
 #[derive(Serialize)]
