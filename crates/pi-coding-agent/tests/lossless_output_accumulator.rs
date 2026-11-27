@@ -1,64 +1,65 @@
 use pi_coding_agent::core::tools::output_accumulator::{OutputAccumulator, OutputAccumulatorOptions, SnapshotOptions};
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use serde_json::Value;
+use std::path::Path;
+use std::process::{Command, Output};
 
-#[test]
-fn spill_create_error_reaches_uncaught_process_boundary() {
-    use std::os::unix::fs::PermissionsExt;
-    let directory = tempfile::tempdir().unwrap();
-    let locked = directory.path().join("locked");
-    std::fs::create_dir(&locked).unwrap();
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let path = locked.join("output.log");
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .env("PI_SPILL_FAILURE_PATH", &path)
+fn run_spill_error_child(path: &Path) -> Output {
+    Command::new(std::env::current_exe().unwrap())
+        .env("PI_SPILL_FAILURE_PATH", path)
         .args([
             "--ignored",
             "--exact",
-            "spill_create_error_child",
+            "spill_error_child",
             "--test-threads=1",
             "--nocapture",
         ])
         .output()
-        .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "uncaught create failure must exit like Node, stderr={}",
+        .unwrap()
+}
+
+fn spill_error_snapshot(output: Output) -> Value {
+    assert!(
+        output.status.success(),
+        "spill failure must be recorded, not uncaught: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr).trim(),
-        format!("Error: EACCES: permission denied, open '{}'", path.display())
-    );
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("SPILL_SNAPSHOT:"))
+        .map(|json| serde_json::from_str(json).expect("snapshot JSON"))
+        .expect("child prints its spill snapshot")
 }
 
 #[test]
-fn spill_write_error_reaches_uncaught_process_boundary() {
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .env("PI_SPILL_FAILURE_PATH", "/dev/full")
-        .args([
-            "--ignored",
-            "--exact",
-            "spill_create_error_child",
-            "--test-threads=1",
-            "--nocapture",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+fn spill_create_error_is_recorded_in_snapshot() {
+    let directory = tempfile::tempdir().unwrap();
+    let blocked_parent = directory.path().join("not-a-directory");
+    std::fs::write(&blocked_parent, b"blocker").unwrap();
+    let path = blocked_parent.join("output.log");
+    let snapshot = spill_error_snapshot(run_spill_error_child(&path));
+
     assert_eq!(
-        String::from_utf8_lossy(&output.stderr).trim(),
-        "Error: ENOSPC: no space left on device, write"
+        snapshot["fullOutputError"],
+        format!("ENOTDIR: not a directory, open '{}'", path.display())
     );
+    assert_eq!(snapshot["fullOutputPath"], Value::Null);
+}
+
+#[test]
+fn spill_write_error_is_recorded_in_snapshot() {
+    let snapshot = spill_error_snapshot(run_spill_error_child(Path::new("/dev/full")));
+
+    assert_eq!(snapshot["fullOutputError"], "ENOSPC: no space left on device, write");
+    assert_eq!(snapshot["fullOutputPath"], Value::Null);
 }
 
 #[tokio::test(flavor = "current_thread")]
-#[ignore = "subprocess entry point"]
-async fn spill_create_error_child() {
+#[ignore = "subprocess entry point for spill-error snapshots"]
+async fn spill_error_child() {
     let Some(path) = std::env::var_os("PI_SPILL_FAILURE_PATH") else {
         return;
     };
-    pi_coding_agent::utils::uncaught::install_uncaught_handler();
     let mut output = OutputAccumulator::new_with_temp_file_path(
         OutputAccumulatorOptions {
             max_bytes: 1.0,
@@ -67,8 +68,18 @@ async fn spill_create_error_child() {
         path.to_string_lossy().into_owned(),
     );
     output.append(b"too large").unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    panic!("expected unhandled stream failure");
+    let snapshot = output
+        .snapshot(SnapshotOptions {
+            persist_if_truncated: true,
+        })
+        .unwrap();
+    println!(
+        "SPILL_SNAPSHOT:{}",
+        serde_json::json!({
+            "fullOutputError": snapshot.full_output_error.map(|error| error.to_utf8().expect("UTF-8 error")),
+            "fullOutputPath": snapshot.full_output_path.map(|path| path.to_utf8().expect("UTF-8 path")),
+        })
+    );
 }
 
 #[test]
