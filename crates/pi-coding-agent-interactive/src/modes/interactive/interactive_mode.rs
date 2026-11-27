@@ -12833,6 +12833,30 @@ impl InteractiveMode {
         }
     }
 
+    fn is_visible_assistant_delta(&self, event: &AgentSessionEvent) -> bool {
+        let AgentSessionEvent::Agent(AgentEvent::MessageUpdate {
+            assistant_message_event,
+            ..
+        }) = event
+        else {
+            return false;
+        };
+        match &**assistant_message_event {
+            pi_ai::types::AssistantMessageEvent::TextDelta { delta, .. } => !delta.is_empty(),
+            pi_ai::types::AssistantMessageEvent::ThinkingDelta { delta, .. } => {
+                !self.hide_thinking_block.get() && !delta.is_empty()
+            }
+            pi_ai::types::AssistantMessageEvent::ThinkingEnd {
+                content_index, partial, ..
+            } => matches!(
+                partial.content.get(*content_index),
+                Some(pi_ai::types::AssistantContent::Thinking(content))
+                    if crate::core::assistant_narration::is_server_narration_signature(content.thinking_signature.as_deref())
+            ),
+            _ => false,
+        }
+    }
+
     async fn handle_event(&self, event: AgentSessionEvent) {
         let (event, runtime_message_marker) = match event {
             AgentSessionEvent::Message(message) => {
@@ -12840,12 +12864,27 @@ impl InteractiveMode {
             }
             other => (other, None),
         };
+        match &event {
+            AgentSessionEvent::Agent(AgentEvent::ModelRequestStart) => self.start_thinking_timer(),
+            AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd) => self.stop_thinking_timer(),
+            AgentSessionEvent::Agent(AgentEvent::AgentStart) => self.close_response_complete_notification(),
+            _ => {}
+        }
+        if let AgentSessionEvent::AgentEnd(event) = &event
+            && !event.will_retry
+        {
+            self.notify_response_complete();
+        }
+        let visible_delta = self.is_visible_assistant_delta(&event);
+        if visible_delta {
+            self.stop_thinking_timer();
+            self.set_default_working_message("Streaming...");
+        }
         if self.handle_hidden_main_session_display_event(&event) {
             return;
         }
         match event {
             AgentSessionEvent::Agent(AgentEvent::AgentStart) => {
-                self.close_response_complete_notification();
                 self.clear_pending_tools();
                 self.executing_tool_names.borrow_mut().clear();
                 self.executing_tool_started_at.borrow_mut().clear();
@@ -12868,12 +12907,7 @@ impl InteractiveMode {
                 self.sync_working_loader_visibility();
                 self.ui.request_render();
             }
-            AgentSessionEvent::Agent(AgentEvent::ModelRequestStart) => {
-                self.start_thinking_timer();
-                self.ui.request_render();
-            }
-            AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd) => {
-                self.stop_thinking_timer();
+            AgentSessionEvent::Agent(AgentEvent::ModelRequestStart | AgentEvent::ModelRequestEnd) => {
                 self.ui.request_render();
             }
             AgentSessionEvent::Agent(AgentEvent::MessageStart { message }) => match &message {
@@ -12916,28 +12950,10 @@ impl InteractiveMode {
                 }
                 AgentMessage::ToolResult(_) => {}
             },
-            AgentSessionEvent::Agent(AgentEvent::MessageUpdate {
-                message,
-                assistant_message_event,
-            }) => {
-                let visible = match &*assistant_message_event {
-                    pi_ai::types::AssistantMessageEvent::TextDelta { delta, .. } => !delta.is_empty(),
-                    pi_ai::types::AssistantMessageEvent::ThinkingDelta { delta, .. } => {
-                        !self.hide_thinking_block.get() && !delta.is_empty()
-                    }
-                    pi_ai::types::AssistantMessageEvent::ThinkingEnd {
-                        content_index, partial, ..
-                    } => {
-                        matches!(partial.content.get(*content_index), Some(pi_ai::types::AssistantContent::Thinking(content))
-                            if crate::core::assistant_narration::is_server_narration_signature(content.thinking_signature.as_deref()))
-                    }
-                    _ => false,
-                };
-                if !visible {
+            AgentSessionEvent::Agent(AgentEvent::MessageUpdate { message, .. }) => {
+                if !visible_delta {
                     return;
                 }
-                self.stop_thinking_timer();
-                self.set_default_working_message("Streaming...");
                 let streaming = self.streaming_component.borrow().clone();
                 if let (Some(streaming), AgentMessage::Assistant(assistant)) = (streaming, &message) {
                     *self.streaming_message.borrow_mut() = Some((**assistant).clone());
@@ -13137,9 +13153,6 @@ impl InteractiveMode {
                 }
             }
             AgentSessionEvent::AgentEnd(event) => {
-                if !event.will_retry {
-                    self.notify_response_complete();
-                }
                 self.stop_thinking_timer();
                 self.executing_tool_names.borrow_mut().clear();
                 self.executing_tool_started_at.borrow_mut().clear();
@@ -19806,6 +19819,94 @@ mod ui_tests {
                 assert!(mode.select_agent_view(&"main".into()).unwrap());
                 let status = status_text(&mode);
                 assert!(status.contains("Waiting for command... Elapsed: 2s"), "{status:?}");
+
+                release.notify_one();
+                pump(&mode, &mut events, &terminal, |output| output.contains("Finished")).await;
+                tokio::time::timeout(Duration::from_secs(5), initial)
+                    .await
+                    .expect("main response should settle")
+                    .expect("prompt task")
+                    .expect("prompt result");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    struct RecordingNotificationHandle(Arc<std::sync::atomic::AtomicBool>);
+
+    impl crate::core::desktop_notification::DesktopNotificationHandle for RecordingNotificationHandle {
+        fn close(&self) -> Result<(), CallbackError> {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn hidden_main_event_prepass_updates_notification_and_streaming_status() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = test_store();
+                let child_id = spawn_agent(&store, "Child", Some(1), None, None);
+                let (mode, terminal, faux, _temp) = build_mode_with_store(store).await;
+                let mut events = start(&mode).await;
+                let clock = FakeClock::new(1_000_000.0);
+                clock.install(&mode);
+
+                let entered = Arc::new(tokio::sync::Notify::new());
+                let release = Arc::new(tokio::sync::Notify::new());
+                let response_entered = Arc::clone(&entered);
+                let response_release = Arc::clone(&release);
+                faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                    move |_, _, _, _| {
+                        let entered = Arc::clone(&response_entered);
+                        let release = Arc::clone(&response_release);
+                        Box::pin(async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            Ok(faux_assistant_message("Finished", Default::default()))
+                        })
+                    },
+                ))]);
+
+                let session = mode.session();
+                let initial =
+                    tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("main response should start");
+                pump(&mode, &mut events, &terminal, |_| mode.session().is_streaming()).await;
+
+                assert!(mode.select_agent_view(&child_id).unwrap());
+                let notification_closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                *mode.response_complete_notification.borrow_mut() =
+                    Some(Box::new(RecordingNotificationHandle(Arc::clone(&notification_closed))));
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::AgentStart))
+                    .await;
+                assert!(
+                    notification_closed.load(std::sync::atomic::Ordering::SeqCst),
+                    "a hidden main-session start must close the completion notification"
+                );
+
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart))
+                    .await;
+                clock.advance(2_000.0);
+                let partial = faux_assistant_message(faux_text("visible"), Default::default());
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageUpdate {
+                    message: AgentMessage::Assistant(Box::new(partial.clone())),
+                    assistant_message_event: Box::new(pi_ai::types::AssistantMessageEvent::TextDelta {
+                        content_index: 0,
+                        delta: "visible".into(),
+                        partial,
+                    }),
+                }))
+                .await;
+
+                clock.advance(2_000.0);
+                mode.poll_timers();
+                assert!(mode.select_agent_view(&"main".into()).unwrap());
+                let status = status_text(&mode);
+                assert!(status.contains("Streaming..."), "{status:?}");
+                assert!(!status.contains("Thinking..."), "{status:?}");
 
                 release.notify_one();
                 pump(&mode, &mut events, &terminal, |output| output.contains("Finished")).await;
