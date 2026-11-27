@@ -419,6 +419,23 @@ fn retry_completion_response() -> pi_ai::types::AssistantMessage {
     )
 }
 
+fn signed_narration_block(text: &str) -> pi_ai::types::AssistantContent {
+    let mut narration = pi_ai::types::ThinkingContent::new(text);
+    narration.thinking_signature = Some("CAQSEwoRCBIYAjgBQgluYXJyYXRpb24=".to_owned());
+    pi_ai::types::AssistantContent::Thinking(narration)
+}
+
+fn end_turn_tool_call(id: &str) -> pi_ai::types::AssistantContent {
+    pi_ai::providers::faux::faux_tool_call(
+        "end_turn",
+        serde_json::Map::from_iter([("reason".to_owned(), json!("answered"))])
+            .into_iter()
+            .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
+            .collect::<pi_js_compat::js_json::JsObject>(),
+        Some(id.to_owned()),
+    )
+}
+
 struct LargeBackgroundResultTool;
 
 impl pi_agent_core::agent::types::AgentTool for LargeBackgroundResultTool {
@@ -1625,6 +1642,231 @@ async fn get_last_assistant_text_skips_empty_aborted_messages() {
         fixture.session.get_last_assistant_text().as_ref(),
         Some(&JsString::from("final answer"))
     );
+}
+
+#[tokio::test]
+async fn get_last_assistant_text_includes_signed_public_narration() {
+    let fixture = fixture().await;
+    let first = faux_assistant_message(
+        vec![
+            pi_ai::providers::faux::faux_text("Intro. "),
+            pi_ai::types::AssistantContent::Thinking(pi_ai::types::ThinkingContent::new("Private reasoning")),
+            signed_narration_block("Public reply"),
+            end_turn_tool_call("narration-end-1"),
+        ],
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+            ..Default::default()
+        },
+    );
+    let second = faux_assistant_message(
+        vec![
+            signed_narration_block("Only narration"),
+            end_turn_tool_call("narration-end-2"),
+        ],
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+            ..Default::default()
+        },
+    );
+    fixture.faux.set_responses(vec![first.into(), second.into()]);
+
+    fixture
+        .session
+        .prompt("first question", PromptOptions::default())
+        .await
+        .expect("first prompt");
+    assert_eq!(
+        fixture.session.get_last_assistant_text(),
+        Some("Intro. Public reply".into())
+    );
+
+    fixture
+        .session
+        .prompt("second question", PromptOptions::default())
+        .await
+        .expect("second prompt");
+    assert_eq!(fixture.session.get_last_assistant_text(), Some("Only narration".into()));
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn get_last_assistant_text_skips_textless_errors_and_end_turns() {
+    let settings = serde_json::from_value(json!({"retry": {"enabled": false}})).unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let answer = faux_assistant_message(
+        vec![
+            pi_ai::providers::faux::faux_text("Here is the answer."),
+            end_turn_tool_call("answer-end"),
+        ],
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+            ..Default::default()
+        },
+    );
+    let error_response = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::Error),
+            error_message: Some("400 invalid_request_error".into()),
+            ..Default::default()
+        },
+    );
+    fixture.faux.set_responses(vec![answer.into(), error_response.into()]);
+    fixture
+        .session
+        .prompt("first question", PromptOptions::default())
+        .await
+        .expect("first prompt");
+    fixture
+        .session
+        .prompt("second question", PromptOptions::default())
+        .await
+        .expect("provider error response");
+    assert_eq!(
+        fixture.session.get_last_assistant_text(),
+        Some("Here is the answer.".into())
+    );
+
+    fixture.faux.set_responses(vec![
+        faux_assistant_message("Separate text reply", FauxAssistantMessageOptions::default()).into(),
+        faux_assistant_message(
+            vec![end_turn_tool_call("separate-end")],
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+    ]);
+    fixture
+        .session
+        .prompt("third question", PromptOptions::default())
+        .await
+        .expect("text followed by end_turn");
+    assert_eq!(
+        fixture.session.get_last_assistant_text(),
+        Some("Separate text reply".into())
+    );
+    assert_eq!(fixture.faux.get_pending_response_count(), 0);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn get_last_assistant_text_includes_signed_public_narration() {
+    let fixture = fixture().await;
+    let first = faux_assistant_message(
+        vec![
+            pi_ai::providers::faux::faux_text("Intro. "),
+            pi_ai::types::AssistantContent::Thinking(pi_ai::types::ThinkingContent::new("Private reasoning")),
+            signed_narration_block("Public reply"),
+            end_turn_tool_call("narration-end-1"),
+        ],
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+            ..Default::default()
+        },
+    );
+    let second = faux_assistant_message(
+        vec![
+            signed_narration_block("Only narration"),
+            end_turn_tool_call("narration-end-2"),
+        ],
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+            ..Default::default()
+        },
+    );
+    fixture.faux.set_responses(vec![first.into(), second.into()]);
+
+    fixture
+        .session
+        .prompt("first question", PromptOptions::default())
+        .await
+        .expect("first prompt");
+    assert_eq!(
+        fixture.session.get_last_assistant_text(),
+        Some("Intro. Public reply".into())
+    );
+
+    fixture
+        .session
+        .prompt("second question", PromptOptions::default())
+        .await
+        .expect("second prompt");
+    assert_eq!(fixture.session.get_last_assistant_text(), Some("Only narration".into()));
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn get_last_assistant_text_preserves_previous_answer_after_textless_error() {
+    let settings = serde_json::from_value(json!({"retry": {"enabled": false}})).unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let answer = faux_assistant_message(
+        vec![
+            pi_ai::providers::faux::faux_text("Here is the answer."),
+            end_turn_tool_call("answer-end"),
+        ],
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+            ..Default::default()
+        },
+    );
+    let error_response = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::Error),
+            error_message: Some("400 invalid_request_error".into()),
+            ..Default::default()
+        },
+    );
+    fixture.faux.set_responses(vec![answer.into(), error_response.into()]);
+
+    fixture
+        .session
+        .prompt("first question", PromptOptions::default())
+        .await
+        .expect("first prompt");
+    fixture
+        .session
+        .prompt("second question", PromptOptions::default())
+        .await
+        .expect("provider error response");
+
+    assert_eq!(
+        fixture.session.get_last_assistant_text(),
+        Some("Here is the answer.".into())
+    );
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn get_last_assistant_text_ignores_a_textless_end_turn_call() {
+    let fixture = fixture().await;
+    fixture.faux.set_responses(vec![
+        faux_assistant_message("Separate text reply", FauxAssistantMessageOptions::default()).into(),
+        faux_assistant_message(
+            vec![end_turn_tool_call("separate-end")],
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+    ]);
+
+    fixture
+        .session
+        .prompt("question", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert_eq!(
+        fixture.session.get_last_assistant_text(),
+        Some("Separate text reply".into())
+    );
+    assert_eq!(fixture.faux.get_pending_response_count(), 0);
+    fixture.session.dispose();
 }
 
 #[tokio::test]
@@ -3240,6 +3482,43 @@ async fn duplicate_turn_guard_marks_events_and_skips_persistence() {
                 .is_ok_and(|json| json.contains("You repeated the same response. Stop looping."))
     });
     assert!(!guard_persisted, "guard message must not be persisted");
+}
+
+#[tokio::test]
+async fn duplicate_turn_fingerprint_includes_signed_public_narration() {
+    const GUARD_PROMPT: &str = "You repeated the same response. Stop looping. Call `end_turn` with a concise reason describing the current state.";
+    let fixture = fixture().await;
+    let saw_guard_in_context = Arc::new(std::sync::Mutex::new(false));
+    let capture_guard = Arc::clone(&saw_guard_in_context);
+    let guard_probe = pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+        let serialized = serde_json::to_string(&context.messages).expect("provider context serializes");
+        *capture_guard.lock().unwrap() = serialized.contains(GUARD_PROMPT);
+        Box::pin(async { Ok(faux_assistant_message("done", FauxAssistantMessageOptions::default())) })
+    }));
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            vec![signed_narration_block("Reading the config first.")],
+            Default::default(),
+        )
+        .into(),
+        faux_assistant_message(
+            vec![signed_narration_block("The config sets two retries.")],
+            Default::default(),
+        )
+        .into(),
+        guard_probe,
+    ]);
+
+    fixture
+        .session
+        .prompt("start", PromptOptions::default())
+        .await
+        .expect("prompt");
+    fixture.session.continue_run().await.expect("continue");
+
+    assert!(!*saw_guard_in_context.lock().unwrap());
+    assert_eq!(fixture.faux.get_pending_response_count(), 1);
+    fixture.session.dispose();
 }
 
 #[tokio::test]

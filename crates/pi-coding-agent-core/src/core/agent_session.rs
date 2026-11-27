@@ -803,6 +803,16 @@ pub fn get_assistant_message_text(message: &AssistantMessage) -> JsString {
     )
 }
 
+fn get_assistant_public_text(message: &AssistantMessage) -> JsString {
+    JsString::join(
+        message
+            .content
+            .iter()
+            .filter_map(crate::core::assistant_narration::get_assistant_content_text),
+        "",
+    )
+}
+
 /// `_isTerminalMultiAgentLifecycle`.
 fn is_terminal_multi_agent_lifecycle(lifecycle: AgentLifecycle) -> bool {
     matches!(
@@ -6045,7 +6055,7 @@ fn slash_command_name(text: &JsString) -> JsString {
 }
 
 fn duplicate_fingerprint(message: &AssistantMessage) -> String {
-    let text = get_assistant_message_text(message);
+    let text = get_assistant_public_text(message);
     pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json!({"text":text,"stopReason":message.stop_reason}))
 }
 
@@ -7942,17 +7952,15 @@ impl AgentSession {
 
     /// Text content of the last assistant message.
     pub fn get_last_assistant_text(&self) -> Option<JsString> {
-        let last_assistant = self.messages().into_iter().rev().find(|message| {
+        let last_assistant_text = self.messages().into_iter().rev().find_map(|message| {
             let AgentMessage::Assistant(assistant) = message else {
-                return false;
+                return None;
             };
-            !(assistant.stop_reason == StopReason::Aborted && assistant.content.is_empty())
+            let text = get_assistant_public_text(&assistant);
+            let is_public_reply = assistant.stop_reason == StopReason::Stop || !text.trim().is_empty();
+            is_public_reply.then_some(text)
         })?;
-        let AgentMessage::Assistant(assistant) = last_assistant else {
-            return None;
-        };
-        let text = get_assistant_message_text(&assistant);
-        let trimmed = text.trim();
+        let trimmed = last_assistant_text.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     }
 
