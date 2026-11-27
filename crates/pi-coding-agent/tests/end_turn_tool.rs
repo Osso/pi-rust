@@ -157,7 +157,7 @@ async fn rejects_thinking_only_end_turn_after_the_latest_user_prompt() {
         .expect_err("private thinking must not count as a visible reply");
     assert_eq!(
         error.message,
-        "Cannot end the main turn without a visible reply to the latest user prompt. Thinking is never shown; write the reply as assistant text, then call end_turn again."
+        "Cannot end the main turn without a visible reply to the latest user prompt. Private thinking is never shown. When responding to the user, write the reply as assistant text before calling end_turn."
     );
 }
 
