@@ -602,7 +602,7 @@ fn reserves_kitty_image_rows_before_drawing_during_full_redraw_fallbacks() {
                 JsString::from("after"),
             ],
         );
-        tui.request_render(false);
+        tui.request_render(true);
         wait(&tui, &terminal);
 
         let writes = terminal.borrow().writes();
