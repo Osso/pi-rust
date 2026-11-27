@@ -86,6 +86,22 @@ fn route_provider_request(request: &Value) -> ProviderRoute {
 }
 
 fn tool_response(name: &str, arguments: Value, call_id: &str) -> String {
+    tool_response_with_text(None, name, arguments, call_id)
+}
+
+/// e731 end_turn rejects a main turn without visible assistant text, so the final reply carries text first.
+fn tool_response_with_text(text: Option<&str>, name: &str, arguments: Value, call_id: &str) -> String {
+    let text_chunk = text.map(|text| {
+        let choice = json!({"index":0,"delta":{"content":text},"finish_reason":null});
+        let chunk = json!({
+            "id":"chatcmpl-storage5-delete",
+            "object":"chat.completion.chunk",
+            "created":1,
+            "model":"fixture-model",
+            "choices":[choice]
+        });
+        format!("data: {chunk}\n\n")
+    });
     let arguments = serde_json::to_string(&arguments).expect("tool arguments serialize");
     let function = json!({"name":name,"arguments":arguments});
     let tool_call = json!({"index":0,"id":call_id,"type":"function","function":function});
@@ -106,7 +122,10 @@ fn tool_response(name: &str, arguments: Value, call_id: &str) -> String {
         "model":"fixture-model",
         "choices":[final_choice]
     });
-    format!("data: {first_chunk}\n\ndata: {final_chunk}\n\ndata: [DONE]\n\n")
+    format!(
+        "{}data: {first_chunk}\n\ndata: {final_chunk}\n\ndata: [DONE]\n\n",
+        text_chunk.unwrap_or_default()
+    )
 }
 
 async fn read_http_content_length(reader: &mut BufReader<TcpStream>) -> std::io::Result<usize> {
@@ -214,7 +233,8 @@ async fn serve_provider_connection(stream: TcpStream, events: UnboundedSender<Pr
             .await;
         }
         ProviderRoute::FinishParent => {
-            send_tool_response(&mut stream, "end_turn", json!({"reason":"Spawned"}), "call-end").await;
+            let body = tool_response_with_text(Some("Spawned."), "end_turn", json!({"reason":"Spawned"}), "call-end");
+            write_http_response(&mut stream, "200 OK", "text/event-stream", &body).await;
             let _ = events.send(ProviderEvent::ParentFinished);
         }
         ProviderRoute::Unexpected => {
