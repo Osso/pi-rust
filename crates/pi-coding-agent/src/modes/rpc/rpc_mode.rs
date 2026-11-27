@@ -16,25 +16,26 @@ use pi_ai::request::{BoxFuture, CallbackError};
 use pi_ai::types::InputSource;
 use pi_ai::utils::random_uuid::random_uuid;
 use pi_js_compat::abort::AbortSignal;
-use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use serde::Serialize;
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, LocalSet};
 
 use crate::config::get_user_state_root;
 use crate::core::agent_session::{
-    AgentSession, AgentSessionEvent, CycleDirection, ExecuteBashOptions, ExtensionBindings, PromptOptions,
-    StreamingBehavior,
+    AgentSession, AgentSessionEvent, CycleDirection, ExecuteBashOptions, ExtensionBindings, NavigateTreeOptions,
+    PromptOptions, StreamingBehavior,
 };
 use crate::core::agent_session_runtime::{
     AgentSessionRuntime, ForkPosition, NewSessionOptions as RuntimeNewSessionOptions,
 };
 use crate::core::compaction::CompactionResult;
 use crate::core::extensions::types::{
-    ExtensionError, ExtensionMode, ExtensionUiContext, ExtensionUiDialogOptions, ExtensionWidgetOptions, NotifyType,
-    ThemeSetResult, WorkingIndicatorOptions,
+    ExtensionError, ExtensionMode, ExtensionUiContext, ExtensionUiDialogOptions, ExtensionUiQuestion,
+    ExtensionUiQuestionsResult, ExtensionWidgetOptions, NotifyType, ThemeSetResult, WorkingIndicatorOptions,
 };
 use crate::core::footer_data_provider::ExtensionStatus;
+use crate::core::multi_agent_store::{AgentSubscription, MultiAgentStore};
 use crate::core::output_guard::{
     flush_raw_stdout, take_over_stdout, wait_for_raw_stdout_backpressure, write_raw_stdout,
 };
@@ -42,14 +43,22 @@ use crate::core::session_control_db::get_control_db_path;
 use crate::core::session_manager::{SessionEntry, SessionTreeNode};
 use crate::core::slash_commands::{SlashCommandInfo, SlashCommandSource};
 use crate::modes::extension_actions::command_context_actions;
+use crate::modes::interactive::interactive_mode::SteerMultiAgent;
 use crate::modes::rpc::jsonl::{JsonlLineReader, attach_jsonl_line_reader_with_end, serialize_json_line};
 use crate::modes::rpc::rpc_types::{
-    ExtensionUiRequestTag, RpcExtensionUiRequest, RpcExtensionUiRequestPayload, RpcResponse, RpcSessionState,
-    RpcSlashCommand,
+    ExtensionUiRequestTag, RpcAgentUpdatedEvent, RpcExtensionUiDismiss, RpcExtensionUiRequest,
+    RpcExtensionUiRequestPayload, RpcResponse, RpcSessionState, RpcSlashCommand, RpcWorkingStatusEvent,
 };
 use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
 use crate::utils::shell::{kill_tracked_detached_children, shutdown_signals, signal_exit_code};
 use pi_js_compat::js_json;
+
+/// Shared multi-agent controls exposed to RPC clients when a Supervisor is enabled.
+#[derive(Clone)]
+pub struct RpcAgentControls {
+    pub store: Arc<MultiAgentStore>,
+    pub steer: SteerMultiAgent,
+}
 
 type PendingSender = oneshot::Sender<Option<JsValue>>;
 
@@ -88,7 +97,17 @@ impl DialogBroker {
     fn settle(&self, id: &str, response: Option<JsValue>) -> bool {
         let sender = lock(&self.pending).remove(id);
         match sender {
-            Some(sender) => sender.send(response).is_ok(),
+            Some(sender) => {
+                if response.is_none() {
+                    let dismiss = RpcExtensionUiDismiss {
+                        kind: "extension_ui_dismiss",
+                        id: id.into(),
+                    };
+                    let value = js_json::to_value(&dismiss).expect("extension UI dismissal must serialize");
+                    write_json_line(&value);
+                }
+                sender.send(response).is_ok()
+            }
             None => false,
         }
     }
@@ -112,6 +131,9 @@ struct RpcState {
     session: Mutex<AgentSession>,
     runtime: AgentSessionRuntime,
     agent_dir: Option<JsString>,
+    agents: Option<RpcAgentControls>,
+    agent_subscription: Mutex<Option<AgentSubscription>>,
+    extension_statuses: Mutex<JsObject>,
     dialogs: DialogBroker,
     shutdown_requested: AtomicBool,
     shutting_down: AtomicBool,
@@ -145,7 +167,7 @@ impl RpcState {
 }
 
 /// Runs RPC mode until shutdown exits the process.
-pub async fn run_rpc_mode(runtime: AgentSessionRuntime) -> Result<(), CallbackError> {
+pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentControls>) -> Result<(), CallbackError> {
     take_over_stdout();
     let (session, agent_dir) = {
         let runtime = runtime.clone();
@@ -154,6 +176,9 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime) -> Result<(), CallbackEr
     let state = Arc::new(RpcState {
         session: Mutex::new(session),
         agent_dir,
+        agents,
+        agent_subscription: Mutex::new(None),
+        extension_statuses: Mutex::new(JsObject::new()),
         runtime,
         dialogs: DialogBroker::default(),
         shutdown_requested: AtomicBool::new(false),
@@ -179,6 +204,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime) -> Result<(), CallbackEr
     *lock(&state.input) = Some(reader);
 
     rebind_session(&state).await?;
+    forward_agent_updates(&state);
     let signal_tasks = register_signal_handlers(Arc::clone(&state))?;
     startup_input.start()?;
 
@@ -297,7 +323,7 @@ fn to_session_streaming_behavior(behavior: crate::core::extensions::types::Strea
     }
 }
 
-fn session_state(session: &AgentSession) -> RpcSessionState {
+fn session_state(session: &AgentSession, extension_statuses: &JsObject) -> RpcSessionState {
     RpcSessionState {
         model: Some(session.model()),
         thinking_level: session.thinking_level(),
@@ -311,6 +337,7 @@ fn session_state(session: &AgentSession) -> RpcSessionState {
         auto_compaction_enabled: session.auto_compaction_enabled(),
         message_count: session.messages().len() as f64,
         pending_message_count: session.pending_message_count() as f64,
+        extension_statuses: extension_statuses.clone(),
     }
 }
 
@@ -406,6 +433,34 @@ fn start_prompt(
             check_shutdown_requested(&state).await;
         }
     });
+}
+
+fn subscribe_agent_updates(
+    store: &MultiAgentStore,
+    output: impl Fn(JsValue) + Send + Sync + 'static,
+) -> AgentSubscription {
+    store.subscribe_agent_updates(move |_previous, agent| {
+        let event = RpcAgentUpdatedEvent {
+            kind: "agent_updated",
+            agent: agent.clone(),
+        };
+        let value = js_json::to_value(&event).map_err(|error| CallbackError::new(error.to_string()))?;
+        output(value);
+        Ok(())
+    })
+}
+
+fn forward_agent_updates(state: &Arc<RpcState>) {
+    let Some(agents) = state.agents.as_ref() else {
+        return;
+    };
+    let weak_state = Arc::downgrade(state);
+    let subscription = subscribe_agent_updates(&agents.store, move |event| {
+        if let Some(state) = weak_state.upgrade() {
+            state.output(&event);
+        }
+    });
+    *lock(&state.agent_subscription) = Some(subscription);
 }
 
 async fn set_rebind_session(state: &Arc<RpcState>) {
@@ -526,6 +581,7 @@ async fn shutdown(state: &Arc<RpcState>, exit_code: i32, signal: Option<&str>) {
     if signal != Some("SIGTERM") && signal != Some("SIGINT") {
         flush_raw_stdout().await;
     }
+    drop(lock(&state.agent_subscription).take());
     std::process::exit(exit_code);
 }
 
@@ -606,6 +662,16 @@ struct TreeResponseData {
     tree: Vec<SessionTreeNode>,
     /// `getLeafId()` returns `null` for an empty session.
     leaf_id: Option<JsString>,
+    branch_summary_skip_prompt: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NavigateTreeResponseData {
+    cancelled: bool,
+    aborted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    editor_text: Option<JsString>,
 }
 
 #[derive(Serialize)]
@@ -738,6 +804,13 @@ impl ExtensionUiContext for RpcUiContext {
             return Ok(());
         };
         let text = text.map(|status| status.evaluate(None)).transpose()?.flatten();
+        let mut statuses = lock(&state.extension_statuses);
+        if let Some(text) = &text {
+            statuses.insert(key.clone(), JsValue::String(text.clone()));
+        } else {
+            statuses.shift_remove(key);
+        }
+        drop(statuses);
         output_ui_request(
             &state,
             RpcExtensionUiRequestPayload::SetStatus {
@@ -814,6 +887,39 @@ impl ExtensionUiContext for RpcUiContext {
         })
     }
 
+    fn questions<'a>(
+        &'a self,
+        questions: &'a [ExtensionUiQuestion],
+        opts: Option<&ExtensionUiDialogOptions>,
+    ) -> BoxFuture<'a, Result<ExtensionUiQuestionsResult, CallbackError>> {
+        let state = self.state();
+        let request = RpcExtensionUiRequestPayload::Questions {
+            questions: questions.to_vec(),
+            blocking: opts.and_then(|opts| opts.blocking),
+            tool_call_id: opts.and_then(|opts| opts.tool_call_id.clone()),
+        };
+        let opts = opts.cloned();
+        let default = ExtensionUiQuestionsResult {
+            answers: JsObject::new(),
+            cancelled: true,
+        };
+        Box::pin(async move {
+            let Some(state) = state else {
+                return Ok(default);
+            };
+            create_dialog_promise(
+                &state.dialogs,
+                |value| state.output(value),
+                opts,
+                Ok(default),
+                request,
+                parse_dialog_questions,
+            )
+            .await?
+            .map_err(CallbackError::from)
+        })
+    }
+
     fn set_theme(&self, _theme: &JsString) -> ThemeSetResult {
         reject_rpc_theme_switch()
     }
@@ -822,7 +928,13 @@ impl ExtensionUiContext for RpcUiContext {
         reject_rpc_theme_switch()
     }
 
-    fn set_working_message(&self, _message: Option<&JsString>) {}
+    fn set_working_message(&self, message: Option<&JsString>) {
+        let Some(state) = self.state() else {
+            return;
+        };
+        output_working_status(&state, message)
+            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+    }
 
     fn set_working_visible(&self, _visible: bool) {}
 
@@ -875,6 +987,29 @@ fn parse_dialog_confirm(response: &JsValue) -> Result<bool, JsString> {
             "RPC field confirm.extension_ui_response.confirmed requires a boolean at the typed core boundary".into(),
         ),
     }
+}
+
+fn parse_dialog_questions(response: &JsValue) -> Result<ExtensionUiQuestionsResult, JsString> {
+    match response.get("answers").and_then(JsValue::as_object) {
+        Some(answers) => Ok(ExtensionUiQuestionsResult {
+            answers: answers.clone(),
+            cancelled: false,
+        }),
+        None => Ok(ExtensionUiQuestionsResult {
+            answers: JsObject::new(),
+            cancelled: true,
+        }),
+    }
+}
+
+fn output_working_status(state: &RpcState, message: Option<&JsString>) -> Result<(), CallbackError> {
+    let event = RpcWorkingStatusEvent {
+        kind: "working_status",
+        message: message.cloned(),
+    };
+    let value = js_json::to_value(&event).map_err(|error| CallbackError::from(error.to_string()))?;
+    state.output(&value);
+    Ok(())
 }
 
 async fn create_dialog_promise<T, P, F>(
@@ -967,6 +1102,80 @@ mod tests {
 
     fn value_response(id: &str, value: &str) -> JsValue {
         pi_js_compat::js_json!({"type":"extension_ui_response","id":id,"value":value})
+    }
+
+    #[tokio::test]
+    async fn rpc_agent_controls_accept_server_steering_and_a_shared_store() {
+        let controls = RpcAgentControls {
+            store: Arc::new(crate::core::multi_agent_store::MultiAgentStore::new(Default::default())),
+            steer: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+        };
+        assert!(controls.store.list_agents().is_empty());
+        (controls.steer)("agent-1".into(), "hello".into(), "session-1".into())
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn rpc_agent_store_updates_emit_the_current_snapshot() {
+        use crate::core::multi_agent_store::{AgentLifecycle, AgentPermission, AgentSnapshot};
+
+        let store = MultiAgentStore::new(Default::default());
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let received = Arc::clone(&events);
+        let _subscription = subscribe_agent_updates(&store, move |event| lock(&received).push(event));
+        let id = store
+            .allocate_agent_id_for_lifecycle_coordinator("agent")
+            .expect("agent id");
+        let agent = AgentSnapshot {
+            key_order: Vec::new(),
+            copy_extras: Vec::new(),
+            id,
+            parent_id: Some("root".into()),
+            display_name: "helper".into(),
+            agent_type: "helper".into(),
+            origin: None,
+            lifecycle: AgentLifecycle::Running,
+            revision: 1,
+            created_at: "2026-11-27T00:00:00.000Z".into(),
+            updated_at: "2026-11-27T00:00:00.000Z".into(),
+            cwd: "/repo".into(),
+            worktree: None,
+            model: None,
+            account: None,
+            permission: AgentPermission {
+                policy: "on-request".into(),
+                inherited_from: None,
+                narrowed: true,
+            },
+            slot: None,
+            transcript: None,
+            event_stream: None,
+            worker: None,
+            detached: None,
+            current_activity: None,
+            last_activity: None,
+            result: None,
+            error: None,
+            extra: pi_js_compat::js_json::JsObject::new(),
+        };
+        store
+            .publish_lifecycle_coordinator_snapshot(&agent)
+            .expect("publish agent");
+        store
+            .update_agent_transcript(
+                &agent.id,
+                &crate::core::multi_agent_store::AgentTranscriptMetadata {
+                    path: Some("/tmp/helper.jsonl".into()),
+                    session_id: "helper-session".into(),
+                },
+            )
+            .expect("update transcript");
+
+        let events = lock(&events);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["type"], pi_js_compat::js_json!("agent_updated"));
+        assert_eq!(events[0]["agent"]["displayName"], pi_js_compat::js_json!("helper"));
     }
 
     #[tokio::test]

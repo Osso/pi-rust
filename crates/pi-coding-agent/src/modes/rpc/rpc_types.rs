@@ -4,10 +4,12 @@
 //! session events leave as JSON lines on stdout. Field order follows the
 //! TypeScript object literals so serialized lines stay byte-identical.
 
+use crate::core::extensions::types::ExtensionUiQuestion;
+use crate::core::multi_agent_store::AgentSnapshot;
 pub use pi_agent_core::harness::QueueMode;
 use pi_agent_core::harness::ThinkingLevel;
 use pi_ai::types::{ImageContent, Model};
-use pi_js_compat::js_json::{JsString, JsValue};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use serde::{Deserialize, Serialize};
 
 pub use crate::core::extensions::types::{NotifyType, StreamingBehavior, WidgetPlacement};
@@ -52,6 +54,28 @@ pub enum RpcCommandBody {
 
     // State
     GetState,
+    GetTools,
+    GetExtensions,
+    GetChangelog,
+    ShareSession,
+    GetKeybindings,
+    GetScopedModels,
+    SetScopedModels {
+        models: Vec<JsString>,
+    },
+    ClearSessionName,
+    Continue,
+    Reload,
+    ImportSession {
+        path: JsString,
+    },
+    SetCwd {
+        cwd: JsString,
+    },
+    GetProjectTrust,
+    SetProjectTrust {
+        trusted: bool,
+    },
 
     // Model
     SetModel {
@@ -115,6 +139,8 @@ pub enum RpcCommandBody {
     GetEntries {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<JsString>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        custom_type: Option<JsString>,
     },
     GetTree,
     GetLastAssistantText,
@@ -127,6 +153,27 @@ pub enum RpcCommandBody {
 
     // Commands
     GetCommands,
+    ListSessions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<RpcSessionScope>,
+    },
+    ClearQueue,
+    GetAgents,
+    GetAgentMessages {
+        agent_id: JsString,
+    },
+    SteerAgent {
+        agent_id: JsString,
+        message: JsString,
+    },
+    NavigateTree {
+        entry_id: JsString,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summarize: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        custom_instructions: Option<JsString>,
+    },
+    AbortBranchSummary,
 }
 
 // Tagged/flattened serde derives buffer strings before field visitors run.
@@ -174,6 +221,28 @@ fn decode_command_body(value: &JsValue) -> Result<RpcCommandBody, String> {
             parent_session: optional_command_field(value, "parentSession")?,
         },
         "get_state" => Body::GetState,
+        "get_tools" => Body::GetTools,
+        "get_extensions" => Body::GetExtensions,
+        "get_changelog" => Body::GetChangelog,
+        "share_session" => Body::ShareSession,
+        "get_keybindings" => Body::GetKeybindings,
+        "get_scoped_models" => Body::GetScopedModels,
+        "set_scoped_models" => Body::SetScopedModels {
+            models: command_field(value, "models")?,
+        },
+        "clear_session_name" => Body::ClearSessionName,
+        "continue" => Body::Continue,
+        "reload" => Body::Reload,
+        "import_session" => Body::ImportSession {
+            path: command_field(value, "path")?,
+        },
+        "set_cwd" => Body::SetCwd {
+            cwd: command_field(value, "cwd")?,
+        },
+        "get_project_trust" => Body::GetProjectTrust,
+        "set_project_trust" => Body::SetProjectTrust {
+            trusted: command_field(value, "trusted")?,
+        },
         "set_model" => Body::SetModel {
             provider: command_field(value, "provider")?,
             model_id: command_field(value, "modelId")?,
@@ -219,6 +288,7 @@ fn decode_command_body(value: &JsValue) -> Result<RpcCommandBody, String> {
         "get_fork_messages" => Body::GetForkMessages,
         "get_entries" => Body::GetEntries {
             since: optional_command_field(value, "since")?,
+            custom_type: optional_command_field(value, "customType")?,
         },
         "get_tree" => Body::GetTree,
         "get_last_assistant_text" => Body::GetLastAssistantText,
@@ -227,6 +297,24 @@ fn decode_command_body(value: &JsValue) -> Result<RpcCommandBody, String> {
         },
         "get_messages" => Body::GetMessages,
         "get_commands" => Body::GetCommands,
+        "list_sessions" => Body::ListSessions {
+            scope: optional_command_field(value, "scope")?,
+        },
+        "clear_queue" => Body::ClearQueue,
+        "get_agents" => Body::GetAgents,
+        "get_agent_messages" => Body::GetAgentMessages {
+            agent_id: command_field(value, "agentId")?,
+        },
+        "steer_agent" => Body::SteerAgent {
+            agent_id: command_field(value, "agentId")?,
+            message: command_field(value, "message")?,
+        },
+        "navigate_tree" => Body::NavigateTree {
+            entry_id: command_field(value, "entryId")?,
+            summarize: optional_command_field(value, "summarize")?,
+            custom_instructions: optional_command_field(value, "customInstructions")?,
+        },
+        "abort_branch_summary" => Body::AbortBranchSummary,
         _ => return Err(format!("unknown command `{kind}`")),
     })
 }
@@ -242,6 +330,20 @@ impl RpcCommandBody {
             Self::Interrupt => "interrupt",
             Self::NewSession { .. } => "new_session",
             Self::GetState => "get_state",
+            Self::GetTools => "get_tools",
+            Self::GetExtensions => "get_extensions",
+            Self::GetChangelog => "get_changelog",
+            Self::ShareSession => "share_session",
+            Self::GetKeybindings => "get_keybindings",
+            Self::GetScopedModels => "get_scoped_models",
+            Self::SetScopedModels { .. } => "set_scoped_models",
+            Self::ClearSessionName => "clear_session_name",
+            Self::Continue => "continue",
+            Self::Reload => "reload",
+            Self::ImportSession { .. } => "import_session",
+            Self::SetCwd { .. } => "set_cwd",
+            Self::GetProjectTrust => "get_project_trust",
+            Self::SetProjectTrust { .. } => "set_project_trust",
             Self::SetModel { .. } => "set_model",
             Self::CycleModel => "cycle_model",
             Self::GetAvailableModels => "get_available_models",
@@ -267,6 +369,13 @@ impl RpcCommandBody {
             Self::SetSessionName { .. } => "set_session_name",
             Self::GetMessages => "get_messages",
             Self::GetCommands => "get_commands",
+            Self::ListSessions { .. } => "list_sessions",
+            Self::ClearQueue => "clear_queue",
+            Self::GetAgents => "get_agents",
+            Self::GetAgentMessages { .. } => "get_agent_messages",
+            Self::SteerAgent { .. } => "steer_agent",
+            Self::NavigateTree { .. } => "navigate_tree",
+            Self::AbortBranchSummary => "abort_branch_summary",
         }
     }
 }
@@ -300,6 +409,26 @@ impl RpcCommand {
 }
 
 /// Session state returned by `get_state` (`RpcSessionState`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RpcSessionScope {
+    Cwd,
+    All,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RpcSessionSummary {
+    pub path: JsString,
+    pub id: JsString,
+    pub cwd: JsString,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<JsString>,
+    pub modified: JsString,
+    pub message_count: usize,
+    pub first_message: JsString,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RpcSessionState {
@@ -320,6 +449,35 @@ pub struct RpcSessionState {
     pub message_count: f64,
     #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub pending_message_count: f64,
+    #[serde(
+        serialize_with = "serialize_js_object",
+        deserialize_with = "pi_js_compat::js_json::deserialize_object"
+    )]
+    pub extension_statuses: JsObject,
+}
+
+/// Event sent when a shared multi-agent snapshot changes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RpcAgentUpdatedEvent {
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub agent: AgentSnapshot,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RpcWorkingStatusEvent {
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<JsString>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RpcExtensionUiDismiss {
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub id: JsString,
 }
 
 /// `type` discriminator of an RPC response line.
@@ -402,7 +560,7 @@ pub fn is_known_command_type(name: &str) -> bool {
 }
 
 /// Every `RpcCommand["type"]` discriminator in declaration order.
-pub const COMMAND_TYPES: [&str; 32] = [
+pub const COMMAND_TYPES: [&str; 53] = [
     "prompt",
     "steer",
     "follow_up",
@@ -410,6 +568,20 @@ pub const COMMAND_TYPES: [&str; 32] = [
     "interrupt",
     "new_session",
     "get_state",
+    "get_tools",
+    "get_extensions",
+    "get_changelog",
+    "share_session",
+    "get_keybindings",
+    "get_scoped_models",
+    "set_scoped_models",
+    "clear_session_name",
+    "continue",
+    "reload",
+    "import_session",
+    "set_cwd",
+    "get_project_trust",
+    "set_project_trust",
     "set_model",
     "cycle_model",
     "get_available_models",
@@ -429,12 +601,19 @@ pub const COMMAND_TYPES: [&str; 32] = [
     "fork",
     "clone",
     "get_fork_messages",
-    "get_entries",
-    "get_tree",
     "get_last_assistant_text",
     "set_session_name",
     "get_messages",
     "get_commands",
+    "list_sessions",
+    "clear_queue",
+    "get_agents",
+    "get_agent_messages",
+    "steer_agent",
+    "get_entries",
+    "get_tree",
+    "navigate_tree",
+    "abort_branch_summary",
 ];
 
 /// `type` discriminator of an extension UI request line.
@@ -484,6 +663,13 @@ pub enum RpcExtensionUiRequestPayload {
         title: JsString,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prefill: Option<JsString>,
+    },
+    Questions {
+        questions: Vec<ExtensionUiQuestion>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blocking: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_id: Option<JsString>,
     },
     Notify {
         message: JsString,
@@ -563,6 +749,11 @@ fn decode_ui_request_payload(value: &JsValue) -> Result<RpcExtensionUiRequestPay
             title: command_field(value, "title")?,
             prefill: optional_command_field(value, "prefill")?,
         },
+        "questions" => Payload::Questions {
+            questions: command_field(value, "questions")?,
+            blocking: optional_command_field(value, "blocking")?,
+            tool_call_id: optional_command_field(value, "toolCallId")?,
+        },
         "notify" => Payload::Notify {
             message: command_field(value, "message")?,
             notify_type: optional_command_field(value, "notifyType")?,
@@ -604,10 +795,18 @@ pub enum RpcExtensionUiResponsePayload {
     Confirmed {
         confirmed: bool,
     },
+    Answers {
+        #[serde(serialize_with = "serialize_js_object")]
+        answers: JsObject,
+    },
     Cancelled {
         #[serde(serialize_with = "serialize_cancelled")]
         cancelled: bool,
     },
+}
+
+fn serialize_js_object<S: serde::Serializer>(object: &JsObject, serializer: S) -> Result<S::Ok, S::Error> {
+    pi_js_compat::js_json::serialize_object(object, serializer)
 }
 
 fn serialize_cancelled<S: serde::Serializer>(cancelled: &bool, serializer: S) -> Result<S::Ok, S::Error> {
@@ -643,6 +842,8 @@ fn decode_ui_response(value: &JsValue) -> Result<RpcExtensionUiResponse, String>
         Payload::Value { value: answer }
     } else if let Ok(confirmed) = command_field::<bool>(value, "confirmed") {
         Payload::Confirmed { confirmed }
+    } else if let Ok(answers) = command_field::<JsObject>(value, "answers") {
+        Payload::Answers { answers }
     } else if command_field::<bool>(value, "cancelled") == Ok(true) {
         Payload::Cancelled { cancelled: true }
     } else {

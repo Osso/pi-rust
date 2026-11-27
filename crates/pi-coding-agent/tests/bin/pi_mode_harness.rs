@@ -586,7 +586,7 @@ async fn main() {
 
     match mode.as_str() {
         "rpc" => {
-            if let Err(error) = run_rpc_mode(runtime).await {
+            if let Err(error) = run_rpc_mode(runtime, None).await {
                 eprintln!("{}", encode_node_utf8(&error.message));
                 std::process::exit(1);
             }

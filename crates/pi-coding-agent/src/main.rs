@@ -2395,7 +2395,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
 
     if app_mode == AppMode::Rpc {
         print_timings();
-        run_rpc_mode(runtime).await?;
+        run_rpc_mode(runtime, None).await?;
         return Ok(None);
     }
     if app_mode == AppMode::Interactive {

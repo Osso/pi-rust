@@ -173,7 +173,7 @@ async fn main() {
         })
     });
     let runtime = AgentSessionRuntime::new(initial.session, services, factory, vec![], None);
-    if let Err(error) = pi_coding_agent::modes::rpc::rpc_mode::run_rpc_mode(runtime).await {
+    if let Err(error) = pi_coding_agent::modes::rpc::rpc_mode::run_rpc_mode(runtime, None).await {
         eprintln!("{}", encode_node_utf8(&error.message));
         std::process::exit(1);
     }

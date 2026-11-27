@@ -965,7 +965,12 @@ impl RpcClient {
     }
 
     pub async fn get_entries(&self, since: Option<JsString>) -> Result<EntriesResult, RpcClientError> {
-        let response = self.send(RpcCommandBody::GetEntries { since }).await?;
+        let response = self
+            .send(RpcCommandBody::GetEntries {
+                since,
+                custom_type: None,
+            })
+            .await?;
         response_data(response, "get_entries")
     }
 

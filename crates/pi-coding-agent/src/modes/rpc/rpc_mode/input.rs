@@ -274,10 +274,20 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
             | "set_follow_up_mode"
             | "set_auto_compaction"
             | "set_auto_retry"
-            | "set_session_name"),
+            | "set_session_name"
+            | "clear_session_name"),
         ) => dispatch_settings(&session, command, tag)?,
         Some(tag @ ("compact" | "bash" | "abort_retry" | "abort_bash" | "export_html")) => {
             dispatch_operation(&session, command, tag).await?
+        }
+        Some("clear_queue") => {
+            let (steering, follow_up) = session.clear_queue();
+            Some(pi_js_compat::js_json!({"steering":steering,"followUp":follow_up}))
+        }
+        Some("navigate_tree") => dispatch_navigate_tree(&session, command).await?,
+        Some("abort_branch_summary") => {
+            session.abort_branch_summary();
+            None
         }
         Some(
             tag @ ("get_state"
@@ -288,7 +298,7 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
             | "get_last_assistant_text"
             | "get_messages"
             | "get_commands"),
-        ) => dispatch_query(&session, command, tag)?,
+        ) => dispatch_query(state, &session, command, tag)?,
         _ => {
             let error = JsString::from("Unknown command: ") + string_value(raw_type)?;
             return command_response(command, false, Some(("error", JsValue::String(error)))).map(Some);
@@ -457,6 +467,7 @@ fn dispatch_settings(session: &AgentSession, command: &JsValue, tag: &str) -> Re
         "set_auto_retry" => {
             session.set_auto_retry_enabled(core_field(command, "enabled", "set_auto_retry.enabled", "a boolean")?)
         }
+        "clear_session_name" => session.clear_session_name()?,
         "set_session_name" => {
             let Some(JsValue::String(raw_name)) = command.get("name") else {
                 return Err(type_error("name must be a string"));
@@ -559,9 +570,17 @@ async fn dispatch_operation(
     }
 }
 
-fn dispatch_query(session: &AgentSession, command: &JsValue, tag: &str) -> Result<Option<JsValue>, CallbackError> {
+fn dispatch_query(
+    state: &Arc<RpcState>,
+    session: &AgentSession,
+    command: &JsValue,
+    tag: &str,
+) -> Result<Option<JsValue>, CallbackError> {
     let data = match tag {
-        "get_state" => js_json::to_value(&session_state(session)).expect("state must serialize"),
+        "get_state" => {
+            let statuses = lock(&state.extension_statuses).clone();
+            js_json::to_value(&session_state(session, &statuses)).expect("state must serialize")
+        }
         "get_session_stats" => js_json::to_value(&session.get_session_stats()).expect("stats must serialize"),
         "get_fork_messages" => {
             let messages: Vec<_> = session
@@ -580,6 +599,7 @@ fn dispatch_query(session: &AgentSession, command: &JsValue, tag: &str) -> Resul
             js_json::to_value(&TreeResponseData {
                 tree: manager.get_tree(),
                 leaf_id: manager.get_leaf_id().cloned(),
+                branch_summary_skip_prompt: session.settings_manager().get_branch_summary_skip_prompt(),
             })
             .expect("tree must serialize")
         }
@@ -606,11 +626,53 @@ fn entries(session: &AgentSession, command: &JsValue) -> Result<JsValue, Callbac
         };
         entries = entries.into_iter().skip(index + 1).collect();
     }
+    if let Some(custom_type) = command.get("customType") {
+        entries.retain(|entry| {
+            entry.known().is_some_and(|entry| match entry.as_ref() {
+                crate::core::session_manager::KnownSessionEntry::Custom(custom) => {
+                    custom_type.as_string() == Some(&custom.custom_type)
+                }
+                _ => false,
+            })
+        });
+    }
     js_json::to_value(&EntriesResponseData {
         entries,
         leaf_id: manager.get_leaf_id().cloned(),
     })
     .map_err(|error| type_error(error.to_string()))
+}
+
+async fn dispatch_navigate_tree(session: &AgentSession, command: &JsValue) -> Result<Option<JsValue>, CallbackError> {
+    let entry_id = core_field(command, "entryId", "navigate_tree.entryId", "a string")?;
+    let summarize = optional_core_field(command, "summarize", "navigate_tree.summarize", "a boolean")?;
+    let custom_instructions = optional_core_field(
+        command,
+        "customInstructions",
+        "navigate_tree.customInstructions",
+        "a string",
+    )?;
+    if session.is_streaming() {
+        session.abort().await?;
+    }
+    let result = session
+        .navigate_tree(
+            &entry_id,
+            NavigateTreeOptions {
+                summarize,
+                custom_instructions,
+                ..Default::default()
+            },
+        )
+        .await?;
+    let data = NavigateTreeResponseData {
+        cancelled: result.cancelled,
+        aborted: result.aborted.unwrap_or(false),
+        editor_text: result.editor_text,
+    };
+    js_json::to_value(&data)
+        .map(Some)
+        .map_err(|error| type_error(error.to_string()))
 }
 
 #[cfg(test)]
