@@ -588,6 +588,7 @@ async fn registers_all_small_extensions_under_source_ids() {
             "exit",
             "loop",
             "periodic-checks",
+            "ask",
             "run-plan",
             "safe",
             "spec-validation",
@@ -1056,9 +1057,7 @@ async fn session_archive_error_worker() {
         .unwrap();
     let path = manager.get_session_file().unwrap().to_owned();
     std::fs::remove_file(path.to_utf8().expect("utf-8 test path")).unwrap();
-    if mode == "delete" {
-        std::fs::create_dir(path.to_utf8().expect("utf-8 test path")).unwrap();
-    }
+    std::fs::create_dir(path.to_utf8().expect("utf-8 test path")).unwrap();
     std::fs::write(
         format!("{dir}/paths.json"),
         pi_js_compat::js_json::stringify_lossless(&json!({"path":path,"db":db})),
