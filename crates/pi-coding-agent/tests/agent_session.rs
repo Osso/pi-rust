@@ -5223,6 +5223,59 @@ async fn drive_until_finished(
 }
 
 #[tokio::test(start_paused = true)]
+async fn thinking_phase_deadline_restarts_for_each_model_request() {
+    let first_started = Arc::new(tokio::sync::Notify::new());
+    let second_started = Arc::new(tokio::sync::Notify::new());
+    let respond_after = |response: pi_ai::types::AssistantMessage, started: Arc<tokio::sync::Notify>| {
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+            let response = response.clone();
+            let started = Arc::clone(&started);
+            Box::pin(async move {
+                started.notify_one();
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                Ok(response)
+            })
+        }))
+    };
+    let fixture = fixture_with_multi_agent(
+        Default::default(),
+        Vec::new(),
+        None,
+        None,
+        FixtureOverrides {
+            thinking_phase_timeout_ms: Some(1_000.0),
+            ..Default::default()
+        },
+    )
+    .await;
+    fixture.faux.set_responses(vec![
+        respond_after(
+            faux_assistant_message(
+                "First response without an end_turn call",
+                FauxAssistantMessageOptions::default(),
+            ),
+            Arc::clone(&first_started),
+        ),
+        respond_after(retry_completion_response(), Arc::clone(&second_started)),
+        retry_completion_response().into(),
+    ]);
+    let session = fixture.session.clone();
+    let handle = tokio::spawn(async move { session.prompt("Finish the work", PromptOptions::default()).await });
+
+    first_started.notified().await;
+    tokio::time::advance(std::time::Duration::from_millis(600)).await;
+    tokio::task::yield_now().await;
+    second_started.notified().await;
+    tokio::time::advance(std::time::Duration::from_millis(600)).await;
+
+    handle
+        .await
+        .expect("prompt task")
+        .expect("the second model request gets a fresh thinking deadline");
+    assert_eq!(fixture.faux.get_pending_response_count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn thinking_phase_deadline_caps_main_session_thinking_but_not_tools() {
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());

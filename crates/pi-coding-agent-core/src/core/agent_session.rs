@@ -3962,7 +3962,7 @@ impl AgentSession {
 
     fn update_thinking_phase_deadline(&self, event: &AgentEvent) {
         match event {
-            AgentEvent::AgentStart => self.start_thinking_phase_deadline(),
+            AgentEvent::AgentStart | AgentEvent::ModelRequestStart => self.start_thinking_phase_deadline(),
             AgentEvent::ToolExecutionStart { .. } => {
                 if lock(&self.inner.multi_agent_active_tools).len() == 1 {
                     self.clear_thinking_phase_deadline();
