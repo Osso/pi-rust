@@ -16914,6 +16914,8 @@ mod ui_tests {
     }
 
     // The source and native processes choose independent mkdtemp suffixes.
+    const SHARE_TEMP_SUFFIX_LENGTH: usize = 6;
+
     fn is_share_temp_directory(path: &JsString) -> bool {
         let Ok(path) = path.to_utf8() else {
             return false;
@@ -16924,7 +16926,7 @@ mod ui_tests {
         let Some(suffix) = name.strip_prefix("pi-share-") else {
             return false;
         };
-        suffix.len() == 6 && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        suffix.len() == SHARE_TEMP_SUFFIX_LENGTH && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
     }
 
     fn matches_frozen_share_temp_directory(actual: &JsString, expected: &JsString) -> bool {
