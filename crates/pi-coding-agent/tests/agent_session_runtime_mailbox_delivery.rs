@@ -579,14 +579,15 @@ async fn delivers_fresh_channel_post_before_newer_expired_relay_tail() {
             sender_session_id: "remote-session".into(),
             sender_agent_id: None,
             body: "Release /shared/old-index.".into(),
-            created_at: pi_coding_agent::utils::iso_time::format_iso_millis(now + 10_000).into(),
+            created_at: pi_coding_agent::utils::iso_time::format_iso_millis(now + MAILBOX_MESSAGE_RETENTION_MS).into(),
         },
     )
     .unwrap();
     let tail_id = read_shared_channel_tail(&env.control_db).unwrap();
-    assert!(initial_cursor < fresh_id && fresh_id < tail_id);
+    assert!(initial_cursor < fresh_id);
+    assert!(fresh_id < tail_id);
 
-    let expired_at = pi_coding_agent::utils::iso_time::format_iso_millis(now - MAILBOX_MESSAGE_RETENTION_MS - 1_000);
+    let expired_at = pi_coding_agent::utils::iso_time::format_iso_millis(now - MAILBOX_MESSAGE_RETENTION_MS - 1);
     let updated_rows = with_control_db(&JsString::from(&env.control_db), |db| {
         Ok(db.execute(
             "UPDATE shared_channel_messages SET created_at = ? WHERE id = ?",
