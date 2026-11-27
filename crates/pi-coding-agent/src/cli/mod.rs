@@ -15,6 +15,7 @@ pub mod questions_control;
 pub mod questions_list;
 pub mod questions_tui;
 pub mod resident_console_command;
+pub mod server_wire;
 pub mod session_picker;
 pub mod sessions_command;
 pub mod startup_ui;

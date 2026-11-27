@@ -1,0 +1,57 @@
+# Pi server
+
+Pi server provides a local session host and an optional hub for remote machines. The Rust implementation lives in `crates/pi-coding-agent/src/cli/server_*.rs`.
+
+## What it must do
+
+### Process and wire format
+- [x] Encode one JSON object per line and decode fragmented JSONL object frames.
+- [x] Match the pinned TypeScript encoder and decoder in both directions for a representative frame.
+- [x] Ignore blank lines, accept CRLF, and report malformed or non-object frames.
+- [x] Reject an incoming frame above 64 MiB with the frozen error text.
+- [x] Resolve `$XDG_RUNTIME_DIR/pi/server.sock` and host identity from the configured environment.
+- [ ] Reject an output frame above 64 MiB with the frozen error text.
+- [ ] Fail with the frozen error when `XDG_RUNTIME_DIR` is missing or empty.
+- [ ] Create the socket directory with mode `0700` and the socket with mode `0600`.
+- [ ] Support the local socket daemon and the `--stdio` / `--link` stream connectors.
+
+### Protocol and sessions
+- [ ] Require protocol version 1 in `hello`; return the frozen host, instance, feature, and question-store fields.
+- [ ] Support session listing, start, stop, delete, rename, archive, attach, detach, and RPC commands.
+- [ ] Keep workers alive when a client disconnects; release them when the worker exits or the daemon shuts down.
+- [ ] Include RPC state, messages, agents, event sequence, and runtime identity in attachment snapshots.
+- [ ] Limit observers to read-only RPC commands and reject identity-changing RPC commands.
+- [ ] Publish session and question revisions and cancel unanswered questions when their worker ends.
+
+### Questions and hub
+- [ ] List direct questions on their host and escalated questions on the configured Supervisor host.
+- [ ] Accept safe retries of identical direct answers and reject conflicting answers.
+- [ ] Route commands and events between hub clients and linked spokes.
+- [ ] Keep last-known spoke snapshots while offline, mark their entries stale, and request a refresh after reconnection.
+- [ ] Reject duplicate live host links and fail forwarded requests when a spoke disconnects.
+
+## How it works
+- [Server wire trace](../porting/traceability/server-wire.md)
+- [Server daemon trace](../porting/traceability/server-daemon.md)
+
+## Implementation inventory
+- `crates/pi-coding-agent/src/cli/server_wire.rs`: JSONL framing, host ID, and socket path.
+- `crates/pi-coding-agent/src/cli/server_command.rs`: protocol command dispatch.
+- `crates/pi-coding-agent/src/cli/server_daemon.rs`: socket daemon and stream connectors.
+- `crates/pi-coding-agent/src/cli/server_worker.rs`: RPC worker lifecycle and session summaries.
+- `crates/pi-coding-agent/src/cli/server_hub.rs`: hub routing and cached inventories.
+- `crates/pi-coding-agent/src/cli/server_spoke_link.rs`: outbound hub link and reconnection.
+- `crates/pi-coding-agent/src/cli/server_launch.rs`: worker launch arguments and stale socket handling.
+- `crates/pi-coding-agent/src/cli/server_question_utils.rs`: question-store and summary helpers.
+- `crates/pi-coding-agent/src/cli/server_question_handlers.rs`: answer validation and delivery.
+- `crates/pi-coding-agent/src/cli/server_session_admin.rs`: session rename and archive commands.
+
+## Tests asserting this spec
+- `crates/pi-coding-agent/tests/server_protocol.rs`
+
+## Known gaps (current cycle)
+- [ ] Complete the server protocol, worker, question, and hub proof.
+
+## Out of scope
+- Recovery of active turns after daemon or host failure; users must resume an ended transcript.
+- `pi server --help`; the frozen server contract does not support it.

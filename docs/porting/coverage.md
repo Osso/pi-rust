@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **885 unique files, 207,965 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 808, `gap` 29, `partial` 0, `todo` 48.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 808, `gap` 29, `partial` 1, `todo` 47.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; prior approvals carry forward only where the change does not alter their applicability.
 
@@ -485,7 +485,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/cli/server-question-utils.ts` | 78 | — | todo | — | new on master |
 | `coding-agent/src/cli/server-session-admin.ts` | 51 | — | todo | — | new on master |
 | `coding-agent/src/cli/server-spoke-link.ts` | 85 | — | todo | — | new on master |
-| `coding-agent/src/cli/server-wire.ts` | 66 | — | todo | — | new on master |
+| `coding-agent/src/cli/server-wire.ts` | 66 | — | partial | `crates/pi-coding-agent/src/cli/server_wire.rs` | JSONL framing, host ID, and socket path are ported. Bidirectional frozen encode/decode plus malformed-frame, receive-limit, and configured-path tests pass in `server_protocol` (3/3). The daemon's queued-output size boundary remains open. [Traceability](traceability/server-wire.md).
 | `coding-agent/src/cli/server-worker.ts` | 193 | — | todo | — | new on master |
 | `coding-agent/src/cli/session-picker.ts` | 90 | 21 | done | `crates/pi-coding-agent/src/cli/session_picker.rs` | Whole frozen module audited; missing resident id/path filter RED→GREEN. Current/archive/named/date/progress/rejection and native UI selection fixtures mapped. 7 loader tests plus real terminal validation-error/retry/selection/Escape/Ctrl+C cancellation GREEN. Frozen onExit keyboard path is unreachable; warning-mode clippy PASS, no changed-line warnings. [Traceability](traceability/session-picker.md). |
 | `coding-agent/src/cli/sessions-command.ts` | 190 | 16 | done | `crates/pi-coding-agent/src/cli/sessions_command.rs` | re-pin e731bb033 delta; old status: done; old Rust: `crates/pi-coding-agent/src/cli/sessions_command.rs`; Whole frozen module audited; restored compress-archived/dry-run/resident skips/catch-and-continue/reporting and default archive file+metadata compression. Metadata refresh preserves the indexed cwd after relocation; native behavior regression passes 1/1. Two REDs; actual-source console/candidate and real-file zstd/DB tests; . 10 focused tests GREEN:18 actual-source console/candidate scenarios plus real JSONL→zstd/metadata relocation and native reports. Warning-mode clippy PASS, no changed-line warnings. [Traceability](traceability/sessions-command.md). |
