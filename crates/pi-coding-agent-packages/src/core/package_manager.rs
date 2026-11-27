@@ -725,12 +725,11 @@ fn collect_skill_entries(
             continue;
         };
         let rel_path = to_posix_path(&relative_path(root_dir, &full_path).expect("resolved discovery paths"));
-        if mode == SkillDiscoveryMode::Pi
-            && dir == root_dir
-            && metadata.is_file()
-            && name.ends_with(".md")
-            && !ignore.ignores(&rel_path, false)
-        {
+        let markdown_here = match mode {
+            SkillDiscoveryMode::Pi => dir == root_dir,
+            SkillDiscoveryMode::Agents => dir != root_dir,
+        };
+        if markdown_here && metadata.is_file() && name.ends_with(".md") && !ignore.ignores(&rel_path, false) {
             entries.push(full_path);
             continue;
         }
