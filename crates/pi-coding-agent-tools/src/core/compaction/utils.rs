@@ -4,6 +4,7 @@
 //! serialization reuses the agent-core encoder, with coding-agent's shorter
 //! tool-call argument limit.
 
+use crate::core::assistant_narration::get_assistant_content_text;
 use indexmap::IndexSet;
 use pi_agent_core::agent::AgentMessage;
 use pi_agent_core::harness::compaction::utils::truncate_summary_head;
@@ -166,10 +167,11 @@ fn last_index_of(value: &JsString, search: &JsString) -> Option<usize> {
 
 /// Serialize LLM messages to text for coding-agent summarization prompts.
 pub fn serialize_conversation(messages: &[Message]) -> JsString {
-    pi_agent_core::harness::compaction::utils::serialize_conversation_with_arguments(
+    pi_agent_core::harness::compaction::utils::serialize_conversation_with_assistant_text(
         messages,
         &serialize_tool_call_argument,
         truncate_summary_head,
+        &get_assistant_content_text,
     )
 }
 

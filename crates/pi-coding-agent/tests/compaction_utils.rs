@@ -122,7 +122,7 @@ fn keeps_short_tool_results_intact() {
 }
 
 #[test]
-fn omits_assistant_thinking() {
+fn keeps_signed_narration_and_omits_private_thinking() {
     let result = serialize_conversation(&[assistant(vec![
         AssistantContent::Thinking(ThinkingContent {
             r#type: ThinkingTag::Tag,
@@ -131,10 +131,16 @@ fn omits_assistant_thinking() {
             redacted: None,
             index: None,
         }),
-        AssistantContent::Text(TextContent::new("visible answer")),
+        AssistantContent::Thinking(ThinkingContent {
+            r#type: ThinkingTag::Tag,
+            thinking: JsString::from("signed public narration"),
+            thinking_signature: Some("Eg0KC0IJbmFycmF0aW9u".to_owned()),
+            redacted: None,
+            index: None,
+        }),
     ])]);
 
-    assert!(result.contains("[Assistant]: visible answer"));
+    assert_eq!(result, "[Assistant]: signed public narration");
     assert!(!result.contains("private chain of thought"));
 }
 
