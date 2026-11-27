@@ -83,11 +83,20 @@ pub fn limit_tool_result_content(content: &[TextOrImageContent]) -> Vec<TextOrIm
         }),
         "\n",
     );
-    let output_lines = joined.split('\n').collect::<Vec<_>>();
+    let final_newline = joined.ends_with("\n");
+    let output_without_final_newline = if final_newline {
+        joined.slice(0, joined.len().saturating_sub(1))
+    } else {
+        joined
+    };
+    let output_lines = output_without_final_newline.split('\n').collect::<Vec<_>>();
     if output_lines.len() <= MAX_TOOL_OUTPUT_LINES {
         return content.to_vec();
     }
-    let limited_text = JsString::join(limit_tool_output_lines(&output_lines), "\n");
+    let mut limited_text = JsString::join(limit_tool_output_lines(&output_lines), "\n");
+    if final_newline {
+        limited_text.push_str("\n");
+    }
     content
         .iter()
         .enumerate()
@@ -143,6 +152,7 @@ pub struct ToolExecutionComponent {
     self_render_container: Rc<RefCell<Container>>,
     call_renderer_component: Option<ComponentRef>,
     result_renderer_component: Option<ComponentRef>,
+    result_renderer_last_component: Option<ComponentRef>,
     renderer_state: crate::core::extensions::types::ToolRenderState,
     image_components: Vec<ComponentRef>,
     image_spacers: Vec<ComponentRef>,
@@ -201,6 +211,7 @@ impl ToolExecutionComponent {
             self_render_container,
             call_renderer_component: None,
             result_renderer_component: None,
+            result_renderer_last_component: None,
             renderer_state: crate::core::extensions::types::ToolRenderState::new(),
             image_components: Vec::new(),
             image_spacers: Vec::new(),
@@ -527,10 +538,28 @@ impl ToolExecutionComponent {
     }
 
     fn is_settled_wait(&self) -> bool {
-        self.tool_name == "wait_agent"
-            && !self.is_partial
-            && !self.result.as_ref().is_some_and(|result| result.is_error)
-            && !self.expanded
+        if self.tool_name != "wait_agent" || self.is_partial || self.expanded {
+            return false;
+        }
+        !self.has_unreported_outcome()
+    }
+
+    fn has_unreported_outcome(&self) -> bool {
+        let Some(result) = &self.result else {
+            return false;
+        };
+        if result.is_error {
+            return true;
+        }
+        if self.tool_name != "wait_agent" {
+            return false;
+        }
+        result
+            .details
+            .as_ref()
+            .and_then(|details| details.get("timedOut"))
+            .and_then(JsValue::as_bool)
+            == Some(true)
     }
 
     fn render_mode(&self) -> ToolDisplayMode {
@@ -562,7 +591,7 @@ impl ToolExecutionComponent {
             .collect::<Vec<_>>();
         let row = JsString::join(std::iter::once(title).chain(timing), " ");
         let mut lines = vec![margin.clone() + &truncate_to_width_with(&row, content_width, "", false)];
-        let show_result = self.result.as_ref().is_some_and(|result| result.is_error) || self.expanded;
+        let show_result = self.has_unreported_outcome() || self.expanded;
         if show_result
             && !self.hide_output
             && let Some(result_component) = &self.result_renderer_component
@@ -762,13 +791,15 @@ impl ToolExecutionComponent {
             expanded: self.expanded,
             is_partial: self.is_partial,
         };
-        let context = self.get_render_context(self.result_renderer_component.clone());
+        let context = self.get_render_context(self.result_renderer_last_component.clone());
         match result_renderer(&rendered_result, &options, &with_theme(Clone::clone), &context) {
             Ok(component) => {
                 self.result_renderer_component = Some(component.clone());
+                self.result_renderer_last_component = Some(component.clone());
                 Some(component)
             }
             Err(_) => {
+                self.result_renderer_last_component = None;
                 self.result_renderer_component = self.create_result_fallback();
                 self.result_renderer_component.clone()
             }
