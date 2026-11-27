@@ -1,13 +1,13 @@
 //! Worker processes, RPC framing, and session summaries for `server-worker.ts`.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
-use tokio::sync::{Mutex as AsyncMutex, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_command::{
     AnsweredDirectQuestion, BufferedEvent, Client, ClientSend, DirectQuestion, SharedWorker, Worker, WorkerProcess,
@@ -40,8 +40,8 @@ fn resumable_sessions(control_db_path: &JsString) -> Result<IndexMap<JsString, S
 }
 
 /// Summarizes resumable sessions and sessions that run now, in directory order.
-pub async fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<Vec<JsObject>, ControlDbError> {
-    let owned = collect_owned_workers(workers).await;
+pub fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<Vec<JsObject>, ControlDbError> {
+    let owned = collect_owned_workers(workers);
     let control_db_path = control_db_path()?;
     let resumable = resumable_sessions(&control_db_path)?;
     let supervisor_id = supervisor_session_id()?;
@@ -60,13 +60,14 @@ pub async fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Re
         .collect())
 }
 
-async fn collect_owned_workers(workers: &IndexMap<JsString, SharedWorker>) -> IndexMap<JsString, JsString> {
-    let mut owned = IndexMap::new();
-    for worker in workers.values() {
-        let worker = worker.lock().await;
-        owned.insert(worker.session_id.clone(), worker.runtime_instance_id.clone());
-    }
-    owned
+fn collect_owned_workers(workers: &IndexMap<JsString, SharedWorker>) -> IndexMap<JsString, JsString> {
+    workers
+        .values()
+        .map(|worker| {
+            let worker = worker.lock().expect("worker state lock");
+            (worker.session_id.clone(), worker.runtime_instance_id.clone())
+        })
+        .collect()
 }
 
 fn supervisor_session_id() -> Result<Option<JsString>, ControlDbError> {
@@ -170,7 +171,7 @@ fn session_attachment(status: SessionLiveStatus, is_owned: bool) -> &'static str
 /// Sends one RPC command and resolves its matching response frame.
 pub async fn rpc_command(worker: &SharedWorker, mut command: JsObject) -> Result<JsValue, JsString> {
     let (id, receiver, unbounded) = {
-        let mut worker = worker.lock().await;
+        let mut worker = worker.lock().expect("worker state lock");
         worker.request_number = worker.request_number.wrapping_add(1);
         let id = pi_js_compat::js_format!("server-{}", worker.request_number);
         let unbounded = command
@@ -199,7 +200,7 @@ pub async fn rpc_command(worker: &SharedWorker, mut command: JsObject) -> Result
         }
     };
     if result.is_err() {
-        worker.lock().await.pending.shift_remove(&id);
+        worker.lock().expect("worker state lock").pending.shift_remove(&id);
     }
     result
 }
@@ -208,7 +209,7 @@ pub async fn rpc_command(worker: &SharedWorker, mut command: JsObject) -> Result
 pub async fn write_worker_line(worker: &SharedWorker, frame: JsValue) -> Result<(), JsString> {
     let stdin = worker
         .lock()
-        .await
+        .expect("worker state lock")
         .stdin
         .clone()
         .ok_or_else(|| JsString::from("RPC worker stdin is closed"))?;
@@ -356,10 +357,10 @@ pub async fn start_worker(
         .current_dir(encode_node_utf8(&cwd))
         .env_clear()
         .envs(pi_js_compat::process_env::vars());
-    if let Some(resume_path) = &resume_path {
+    if let Some(resume_path) = resume_path.as_ref().filter(|path| !path.is_empty()) {
         command.arg("--session").arg(encode_node_utf8(resume_path));
     }
-    if let Some(name) = &name {
+    if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
         command.arg("--name").arg(encode_node_utf8(name));
     }
 
@@ -386,7 +387,8 @@ async fn spawn_worker_command(
         .map(JsString::from)
         .map_err(|error| JsString::from(error.to_string()))?;
     let (terminate, termination) = oneshot::channel();
-    let child_control = Arc::new(WorkerProcess::new(terminate));
+    let (exited, exit_receiver) = watch::channel(false);
+    let child_control = Arc::new(WorkerProcess::new(terminate, exit_receiver));
     let worker = build_worker_state(
         cwd,
         name,
@@ -400,7 +402,7 @@ async fn spawn_worker_command(
     if let Some(stderr) = stderr {
         spawn_stderr_reader(stderr, Arc::clone(&worker));
     }
-    spawn_exit_watcher(Some((child, termination)), Arc::clone(&worker));
+    spawn_exit_watcher(Some((child, termination)), Arc::clone(&worker), exited);
     Ok(worker)
 }
 
@@ -418,8 +420,11 @@ fn failed_worker(cwd: JsString, name: Option<JsString>, error: JsString) -> Resu
     let runtime_instance_id = pi_ai::utils::random_uuid::random_uuid()
         .map(JsString::from)
         .map_err(|failure| JsString::from(failure.to_string()))?;
-    let worker = build_worker_state(cwd, name, runtime_instance_id, None, None, error);
-    spawn_exit_watcher(None, Arc::clone(&worker));
+    let (exited, exit_receiver) = watch::channel(false);
+    let (terminate, _termination) = oneshot::channel();
+    let child_control = Arc::new(WorkerProcess::new(terminate, exit_receiver));
+    let worker = build_worker_state(cwd, name, runtime_instance_id, Some(child_control), None, error);
+    spawn_exit_watcher(None, Arc::clone(&worker), exited);
     Ok(worker)
 }
 
@@ -431,7 +436,7 @@ fn build_worker_state(
     stdin: Option<tokio::process::ChildStdin>,
     stderr: JsString,
 ) -> SharedWorker {
-    Arc::new(AsyncMutex::new(Worker {
+    Arc::new(Mutex::new(Worker {
         child,
         stdin: stdin.map(|stdin| Arc::new(AsyncMutex::new(stdin))),
         session_id: JsString::default(),
@@ -468,7 +473,7 @@ where
                         }
                     }
                     let line = String::from_utf8_lossy(&bytes);
-                    let mut worker = worker.lock().await;
+                    let mut worker = worker.lock().expect("worker state lock");
                     parse_worker_line(&mut worker, &line);
                 }
                 Err(_) => break,
@@ -489,7 +494,7 @@ where
                 Ok(0) | Err(_) => break,
                 Ok(length) => {
                     let chunk = String::from_utf8_lossy(&buffer[..length]);
-                    let mut worker = worker.lock().await;
+                    let mut worker = worker.lock().expect("worker state lock");
                     append_worker_stderr(&mut worker, &chunk);
                 }
             }
@@ -497,7 +502,11 @@ where
     });
 }
 
-fn spawn_exit_watcher(process: Option<(Child, oneshot::Receiver<()>)>, worker: SharedWorker) {
+fn spawn_exit_watcher(
+    process: Option<(Child, oneshot::Receiver<()>)>,
+    worker: SharedWorker,
+    exited: watch::Sender<bool>,
+) {
     tokio::spawn(async move {
         if let Some((mut child, terminate)) = process {
             tokio::select! {
@@ -508,7 +517,7 @@ fn spawn_exit_watcher(process: Option<(Child, oneshot::Receiver<()>)>, worker: S
                 }
             }
         }
-        let mut worker = worker.lock().await;
+        let mut worker = worker.lock().expect("worker state lock");
         worker.stdin = None;
         let response = JsValue::object([
             ("type", JsValue::String("response".into())),
@@ -519,6 +528,7 @@ fn spawn_exit_watcher(process: Option<(Child, oneshot::Receiver<()>)>, worker: S
         for (_, pending) in std::mem::take(&mut worker.pending) {
             let _ = pending.send(response.clone());
         }
+        let _ = exited.send(true);
     });
 }
 
@@ -609,16 +619,20 @@ mod tests {
                 events: Vec::new(),
             },
         );
-        worker.lock().await.clients.push(Arc::new(Mutex::new(Client {
-            send: Arc::new(move |frame| {
-                if let Some(sender) = callback_sender.lock().expect("event sender lock").take() {
-                    let _ = sender.send(frame);
-                }
-            }),
-            attachments: Mutex::new(attachments),
-            subscriptions: Mutex::new(IndexSet::new()),
-            hub_client: None,
-        })));
+        worker
+            .lock()
+            .expect("worker state lock")
+            .clients
+            .push(Arc::new(Mutex::new(Client {
+                send: Arc::new(move |frame| {
+                    if let Some(sender) = callback_sender.lock().expect("event sender lock").take() {
+                        let _ = sender.send(frame);
+                    }
+                }),
+                attachments: Mutex::new(attachments),
+                subscriptions: Mutex::new(IndexSet::new()),
+                hub_client: None,
+            })));
         receiver
     }
 
@@ -649,7 +663,7 @@ mod tests {
         });
         assert_eq!(actual, expected["result"]);
 
-        worker.lock().await.session_id = JsString::from("fixture-session");
+        worker.lock().expect("worker state lock").session_id = JsString::from("fixture-session");
         let event_receiver = attach_event_client(&worker).await;
         let pending_worker = Arc::clone(&worker);
         let pending = tokio::spawn(async move { rpc_command(&pending_worker, rpc_frame("prompt")).await });
@@ -669,7 +683,12 @@ mod tests {
             Some(&JsString::from("server-2"))
         );
 
-        let child = worker.lock().await.child.clone().expect("worker process handle");
+        let child = worker
+            .lock()
+            .expect("worker state lock")
+            .child
+            .clone()
+            .expect("worker process handle");
         assert!(child.kill(), "process termination request is accepted");
         let response = tokio::time::timeout(Duration::from_secs(5), pending)
             .await
@@ -682,13 +701,13 @@ mod tests {
         );
         assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(false));
         assert!(response.get("error").is_some());
-        assert!(worker.lock().await.pending.is_empty());
+        assert!(worker.lock().expect("worker state lock").pending.is_empty());
     }
 
     #[tokio::test(start_paused = true)]
     async fn bounded_rpc_times_out_and_removes_its_pending_entry() {
         let worker = fixture_worker("silent").await;
-        worker.lock().await.session_id = JsString::from("fixture-session");
+        worker.lock().expect("worker state lock").session_id = JsString::from("fixture-session");
         let event_receiver = attach_event_client(&worker).await;
         let pending_worker = Arc::clone(&worker);
         let pending = tokio::spawn(async move { rpc_command(&pending_worker, rpc_frame("get_state")).await });
@@ -700,8 +719,13 @@ mod tests {
             .expect("RPC task completes")
             .expect_err("unanswered bounded command times out");
         assert_eq!(error, JsString::from("RPC worker did not answer within 30 seconds"));
-        assert!(worker.lock().await.pending.is_empty());
-        let child = worker.lock().await.child.clone().expect("worker process handle");
+        assert!(worker.lock().expect("worker state lock").pending.is_empty());
+        let child = worker
+            .lock()
+            .expect("worker state lock")
+            .child
+            .clone()
+            .expect("worker process handle");
         assert!(child.kill(), "fixture process stops");
     }
 

@@ -37,6 +37,8 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [Server worker trace](../porting/traceability/server-worker.md)
 - [Server hub trace](../porting/traceability/server-hub.md)
 - [Server command trace](../porting/traceability/server-command.md)
+- [Server question-handler trace](../porting/traceability/server-question-handlers.md)
+- [Server session-admin trace](../porting/traceability/server-session-admin.md)
 - [Server question utilities trace](../porting/traceability/server-question-utils.md)
 - [Server daemon trace](../porting/traceability/server-daemon.md)
 
@@ -44,7 +46,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/src/cli/server_wire.rs`: JSONL framing, host ID, and socket path.
 - `crates/pi-coding-agent/src/cli/server_launch.rs`: worker arguments and stale-socket handling.
 - `crates/pi-coding-agent/src/cli/server_hub.rs`: spoke snapshots, request routing, and hub events.
-- `crates/pi-coding-agent/src/cli/server_command.rs`: worker and client state types; protocol command dispatch remains open.
+- `crates/pi-coding-agent/src/cli/server_command.rs` and `crates/pi-coding-agent/src/cli/server_command_handlers.rs`: protocol state, command dispatch, hub forwarding, session lifecycle, attachments, and RPC policy.
 - `crates/pi-coding-agent/src/cli/server_daemon.rs`: socket daemon and stream connectors.
 - `crates/pi-coding-agent/src/cli/server_worker.rs`: RPC worker lifecycle and session summaries.
 - `crates/pi-coding-agent/src/cli/server_spoke_link.rs`: outbound hub link and reconnection.
@@ -54,13 +56,14 @@ Pi server provides a local session host and an optional hub for remote machines.
 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/server_protocol.rs`
+- `crates/pi-coding-agent/tests/server_command.rs`
 - `crates/pi-coding-agent/tests/server_worker.rs`
 - `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs`
 - `crates/pi-coding-agent/tests/server_hub.rs`
 - `crates/pi-coding-agent/tests/server_question_utils.rs`
 
 ## Known gaps (current cycle)
-- [ ] Complete the command, daemon, worker, question, session-admin, and spoke-link proof.
+- [ ] Finish command and question-handler branch proof; port daemon and spoke-link lifecycle; verify the aggregate queued-output cap.
 
 ## Out of scope
 - Recovery of active turns after daemon or host failure; users must resume an ended transcript.

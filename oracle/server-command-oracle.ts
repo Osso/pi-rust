@@ -1,0 +1,137 @@
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+import type { ChildProcess } from "node:child_process";
+
+type Attachment = { mode: "observe" | "control"; buffering: boolean; events: Array<{ sequence: number; event: unknown }> };
+type Client = {
+	send: (frame: unknown) => void;
+	attachments: Map<string, Attachment>;
+	subscriptions: Set<string>;
+	hubClient?: unknown;
+};
+type Worker = {
+	child: ChildProcess;
+	sessionId: string;
+	sessionPath?: string;
+	cwd: string;
+	name: string | null;
+	runtimeInstanceId: string;
+	sequence: number;
+	requestNumber: number;
+	pending: Map<string, (response: unknown) => void>;
+	clients: Set<Client>;
+	directQuestions: Map<string, { dialogId: string; toolCallId: string; blocking: boolean; createdAt: string; questions: { question: string }[] }>;
+	answeredDirectQuestions: Map<string, { answers: Record<string, string>; question: Record<string, unknown> }>;
+	stderr: string;
+};
+type ServerState = {
+	workers: Map<string, Worker>;
+	serverInstanceId: string;
+	revisions: { sessions: number; questions: number };
+	publishUpdates: () => void;
+	hub?: unknown;
+};
+type Frame = Record<string, unknown>;
+type Request = {
+	id: number;
+	frame: Frame;
+	worker?: {
+		sessionId: string;
+		runtimeInstanceId: string;
+		attachmentMode?: "observe" | "control";
+		stdinWritable?: boolean;
+		directQuestion?: boolean;
+	};
+};
+type ServerCommandApi = {
+	handleCommand: (frame: Frame, client: Client, state: ServerState) => Promise<void>;
+};
+
+function readSourcePath(): string {
+	const sourcePath = process.argv[2];
+	if (sourcePath === undefined) throw new Error("server command oracle requires a source module path");
+	return sourcePath;
+}
+
+async function runRequest(api: ServerCommandApi, request: Request): Promise<Record<string, unknown>> {
+	const responses: Frame[] = [];
+	const writes: string[] = [];
+	const client: Client = {
+		send: (frame) => responses.push(frame as Frame),
+		attachments: new Map(),
+		subscriptions: new Set(),
+	};
+	const workers = new Map<string, Worker>();
+	if (request.worker) {
+		const setup = request.worker;
+		const worker: Worker = {
+			child: {
+				stdin: {
+					writable: setup.stdinWritable ?? true,
+					write: (line: string) => {
+						writes.push(line);
+						return true;
+					},
+				},
+				exitCode: null,
+				signalCode: null,
+				once: () => undefined,
+				kill: () => true,
+			} as unknown as ChildProcess,
+			sessionId: setup.sessionId,
+			sessionPath: undefined,
+			cwd: "/tmp",
+			name: null,
+			runtimeInstanceId: setup.runtimeInstanceId,
+			sequence: 0,
+			requestNumber: 0,
+			pending: new Map(),
+			clients: new Set(),
+			directQuestions: new Map(),
+			answeredDirectQuestions: new Map(),
+			stderr: "",
+		};
+		if (setup.directQuestion) {
+			worker.directQuestions.set("q1", {
+				dialogId: "dialog-1",
+				toolCallId: "tool-1",
+				blocking: true,
+				createdAt: "2026-11-27T12:00:00.000Z",
+				questions: [{ question: "Name" }],
+			});
+		}
+		workers.set(setup.sessionId, worker);
+		if (setup.attachmentMode) {
+			client.attachments.set(setup.sessionId, {
+				mode: setup.attachmentMode,
+				buffering: false,
+				events: [],
+			});
+			worker.clients.add(client);
+		}
+	}
+	const state: ServerState = {
+		workers,
+		serverInstanceId: "server-instance",
+		revisions: { sessions: 3, questions: 4 },
+		publishUpdates: () => undefined,
+	};
+	await api.handleCommand(request.frame, client, state);
+	return { responses, writes };
+}
+
+async function main(): Promise<void> {
+	const api = (await import(pathToFileURL(readSourcePath()).href)) as ServerCommandApi;
+	const input = createInterface({ input: process.stdin });
+	input.on("line", (line) => {
+		const request = JSON.parse(line) as Request;
+		void runRequest(api, request).then((result) => {
+			process.stdout.write(`${JSON.stringify({ id: request.id, result })}\n`);
+		});
+	});
+}
+
+void main().catch((error: unknown) => {
+	process.stderr.write(`server command oracle failed: ${error instanceof Error ? error.message : String(error)}\n`);
+	process.exitCode = 1;
+});

@@ -308,10 +308,9 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
     let mut workers = IndexMap::<JsString, SharedWorker>::new();
     workers.insert(
         "worker".into(),
-        Arc::new(tokio::sync::Mutex::new(empty_worker("s-owned", "r-owned"))),
+        Arc::new(Mutex::new(empty_worker("s-owned", "r-owned"))),
     );
     let actual_summaries = session_summaries(&workers)
-        .await
         .expect("session summaries load")
         .iter()
         .map(|summary| {

@@ -1,0 +1,469 @@
+#[path = "support/oracle.rs"]
+mod oracle;
+
+use std::ffi::OsString;
+use std::sync::{Arc, Mutex};
+
+use indexmap::{IndexMap, IndexSet};
+use pi_coding_agent::cli::server_command::{
+    Attachment, AttachmentMode, Client, DirectQuestion, RevisionCounters, ServerState, Worker,
+};
+use pi_coding_agent::cli::server_command_handlers::handle_command;
+use pi_coding_agent::cli::server_hub::ServerHub;
+use pi_coding_agent::core::session_control_db::{
+    PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, WritableSessionMetadata,
+    claim_next_supervisor_request, complete_supervisor_request, get_control_db_path, post_supervisor_request,
+    read_session_metadata, write_session_metadata,
+};
+use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
+use rusqlite::{Connection, params};
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy)]
+enum WorkerSetup {
+    DirectQuestion,
+    Observer,
+}
+
+#[tokio::test]
+async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
+    let requests = [
+        json!({"id":1,"frame":{"id":"u-1","type":"mystery"}}),
+        json!({"id":2,"frame":{"id":7,"type":"hello","version":2}}),
+        json!({
+            "id":3,
+            "frame":{"id":"q-1","type":"answer_question","questionId":"q1","answers":{}},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","directQuestion":true,"stdinWritable":false}
+        }),
+        json!({
+            "id":4,
+            "frame":{"id":"rpc-1","type":"session_rpc","sessionId":"s1","runtimeInstanceId":"runtime-1","command":{"type":"set_model"}},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"observe"}
+        }),
+    ];
+    let mut source = oracle::TsOracle::spawn(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+    );
+    for request in requests {
+        let expected: JsValue = source.request(&request);
+        let setup = match request.get("worker").and_then(|value| value.get("directQuestion")) {
+            Some(Value::Bool(true)) => Some(WorkerSetup::DirectQuestion),
+            _ if request.get("worker").is_some() => Some(WorkerSetup::Observer),
+            _ => None,
+        };
+        let actual = run_command(request["frame"].clone(), setup).await;
+        let expected = expected.get("result").expect("oracle result");
+        assert_eq!(actual, stringify_lossless(expected), "frozen request: {request}");
+    }
+}
+
+#[tokio::test]
+async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
+    let sent_to_spoke = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let spoke_sink = Arc::clone(&sent_to_spoke);
+    let mut hub = ServerHub::new("hub-host".into());
+    let link = hub
+        .register(
+            "spoke-host".into(),
+            "spoke-instance".into(),
+            Arc::new(move |frame| spoke_sink.lock().expect("spoke output lock").push(frame)),
+        )
+        .expect("spoke registers");
+    let hub_client = hub.add_client(Arc::new(|_| {}));
+    let output = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let output_copy = Arc::clone(&output);
+    let client = Arc::new(Mutex::new(Client {
+        send: Arc::new(move |frame| output_copy.lock().expect("client output lock").push(frame)),
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: Some(hub_client),
+    }));
+    let mut state = ServerState {
+        workers: Arc::new(Mutex::new(IndexMap::new())),
+        server_instance_id: "hub-instance".into(),
+        revisions: RevisionCounters::default(),
+        publish_updates: Arc::new(|| {}),
+        hub: Some(hub),
+    };
+
+    handle_command(
+        parse_frame(json!({"id":"sessions","type":"list_sessions","hostId":"spoke-host"})),
+        Arc::clone(&client),
+        &mut state,
+    )
+    .await;
+    assert_eq!(
+        sent_to_spoke
+            .lock()
+            .expect("spoke output lock")
+            .last()
+            .and_then(|frame| frame.get("type"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("list_sessions"))
+    );
+    assert!(
+        client
+            .lock()
+            .expect("client lock")
+            .subscriptions
+            .lock()
+            .expect("subscriptions lock")
+            .contains(&pi_coding_agent::cli::server_command::Subscription::Sessions)
+    );
+
+    state.hub.as_mut().expect("hub state").disconnect(&link);
+    client
+        .lock()
+        .expect("client lock")
+        .subscriptions
+        .lock()
+        .expect("subscriptions lock")
+        .clear();
+    let frame = parse_lossless(json!({"id":"questions","type":"list_questions","hostId":"spoke-host"}).to_string())
+        .expect("remote frame parses");
+    let JsValue::Object(frame) = frame else {
+        panic!("frame is an object")
+    };
+    handle_command(frame, Arc::clone(&client), &mut state).await;
+    let response = output
+        .lock()
+        .expect("client output lock")
+        .last()
+        .cloned()
+        .expect("offline response");
+    assert_eq!(
+        response
+            .get("error")
+            .and_then(|error| error.get("code"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("machine_offline"))
+    );
+    assert!(
+        !client
+            .lock()
+            .expect("client lock")
+            .subscriptions
+            .lock()
+            .expect("subscriptions lock")
+            .contains(&pi_coding_agent::cli::server_command::Subscription::Questions)
+    );
+}
+
+fn parse_frame(value: Value) -> JsObject {
+    match parse_lossless(value.to_string()).expect("frame parses") {
+        JsValue::Object(frame) => frame,
+        _ => panic!("frame is an object"),
+    }
+}
+
+async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
+    let frame = parse_lossless(frame.to_string()).expect("command frame parses");
+    let JsValue::Object(frame) = frame else {
+        panic!("command frame is an object");
+    };
+    let output = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let output_copy = Arc::clone(&output);
+    let client = Arc::new(Mutex::new(Client {
+        send: Arc::new(move |frame| output_copy.lock().expect("output lock").push(frame)),
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+    }));
+    let workers = Arc::new(Mutex::new(IndexMap::new()));
+    if let Some(setup) = setup {
+        let worker = Arc::new(Mutex::new(worker_state(setup)));
+        let session_id = JsString::from("s1");
+        workers
+            .lock()
+            .expect("workers lock")
+            .insert(session_id.clone(), Arc::clone(&worker));
+        match setup {
+            WorkerSetup::DirectQuestion => {}
+            WorkerSetup::Observer => {
+                client
+                    .lock()
+                    .expect("client lock")
+                    .attachments
+                    .lock()
+                    .expect("attachments lock")
+                    .insert(
+                        session_id,
+                        Attachment {
+                            mode: AttachmentMode::Observe,
+                            buffering: false,
+                            events: Vec::new(),
+                        },
+                    );
+                worker.lock().expect("worker lock").clients.push(Arc::clone(&client));
+            }
+        }
+    }
+    let mut state = ServerState {
+        workers,
+        server_instance_id: "server-instance".into(),
+        revisions: RevisionCounters {
+            sessions: 3,
+            questions: 4,
+        },
+        publish_updates: Arc::new(|| {}),
+        hub: None,
+    };
+    handle_command(frame, client, &mut state).await;
+    let responses = output.lock().expect("output lock").clone();
+    stringify_lossless(&JsValue::object([
+        ("responses", JsValue::Array(responses)),
+        ("writes", JsValue::Array(Vec::new())),
+    ]))
+}
+
+#[tokio::test]
+async fn session_admin_commands_match_frozen_responses_and_persistence() {
+    let source_state = tempfile::tempdir().expect("source state directory");
+    let source_agent = tempfile::tempdir().expect("source agent directory");
+    let native_state = tempfile::tempdir().expect("native state directory");
+    let native_agent = tempfile::tempdir().expect("native agent directory");
+    let settings = r#"{"supervisor":{"sessionId":"supervisor-local"}}"#;
+    std::fs::write(source_agent.path().join("settings.json"), settings).expect("write source settings");
+    std::fs::write(native_agent.path().join("settings.json"), settings).expect("write native settings");
+    for (root, agent) in [
+        (source_state.path(), source_agent.path()),
+        (native_state.path(), native_agent.path()),
+    ] {
+        for id in ["rename-session", "archive-session", "delete-session"] {
+            seed_ended_session(root, id);
+        }
+        seed_answered_agent_question(root);
+        assert!(agent.join("settings.json").exists());
+    }
+    let source_env = [
+        (
+            pi_coding_agent::config::env_state_dir(),
+            OsString::from(source_state.path().display().to_string()),
+        ),
+        (
+            pi_coding_agent::config::env_agent_dir(),
+            OsString::from(source_agent.path().display().to_string()),
+        ),
+    ];
+    let native_env = [
+        (
+            pi_coding_agent::config::env_state_dir().to_owned(),
+            native_state.path().display().to_string(),
+        ),
+        (
+            pi_coding_agent::config::env_agent_dir().to_owned(),
+            native_agent.path().display().to_string(),
+        ),
+    ];
+    let _environment = EnvironmentGuard::new(&native_env);
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    let mut metadata_source = oracle::TsOracle::spawn("session-storage-oracle.ts", "packages/coding-agent/src/core");
+    let source_db = get_control_db_path(source_state.path().display().to_string().into());
+    let native_db = get_control_db_path(native_state.path().display().to_string().into());
+    for frame in [
+        json!({"id":"rename","type":"rename_session","sessionId":"rename-session","name":"  New title  "}),
+        json!({"id":"archive","type":"archive_session","sessionId":"archive-session"}),
+        json!({"id":"delete","type":"delete_session","sessionId":"delete-session"}),
+        json!({"id":"answer-retry","type":"answer_question","questionId":"a1","answers":{"Name":"Alice"}}),
+        json!({"id":"answer-conflict","type":"answer_question","questionId":"a1","answers":{"Name":"Bob"}}),
+    ] {
+        let expected: JsValue = source.request(&json!({"id":1,"frame":frame}));
+        let actual = run_command(frame.clone(), None).await;
+        let expected = expected.get("result").expect("oracle result");
+        assert_eq!(actual, stringify_lossless(expected), "frozen admin frame: {frame}");
+        let (id, source_path, native_path) = match frame["type"].as_str().unwrap() {
+            "rename_session" => (
+                "rename-session",
+                source_state.path().join("sessions/rename-session.jsonl"),
+                native_state.path().join("sessions/rename-session.jsonl"),
+            ),
+            "archive_session" => (
+                "archive-session",
+                source_state.path().join("sessions/archive-session.jsonl.zst"),
+                native_state.path().join("sessions/archive-session.jsonl.zst"),
+            ),
+            _ => (
+                "delete-session",
+                source_state.path().join("sessions/delete-session.jsonl"),
+                native_state.path().join("sessions/delete-session.jsonl"),
+            ),
+        };
+        let frozen_metadata: JsValue = metadata_source.request(&json!({
+            "id":id,
+            "op":"metadata",
+            "db":source_db.to_utf8_lossy(),
+            "path":source_path.display().to_string()
+        }));
+        let frozen_metadata = frozen_metadata.get("result").expect("metadata oracle result");
+        let native_metadata = read_session_metadata(&native_db, &JsString::from(native_path.display().to_string()))
+            .expect("read native metadata");
+        if frame["type"] == "delete_session" {
+            assert!(matches!(frozen_metadata, JsValue::Null));
+            assert!(native_metadata.is_none());
+        } else {
+            let native_metadata = native_metadata.expect("native metadata row");
+            assert_eq!(
+                native_metadata.name.as_ref(),
+                frozen_metadata.get("name").and_then(JsValue::as_string),
+                "persisted name for {id}"
+            );
+            assert_eq!(
+                native_metadata.is_archived,
+                frozen_metadata.get("isArchived").and_then(JsValue::as_bool),
+                "archive flag for {id}"
+            );
+            assert_eq!(
+                &native_metadata.session_path,
+                frozen_metadata
+                    .get("sessionPath")
+                    .and_then(JsValue::as_string)
+                    .expect("persisted path"),
+                "persisted path for {id}"
+            );
+        }
+    }
+    assert!(!native_state.path().join("sessions/delete-session.jsonl").exists());
+    assert!(native_state.path().join("sessions/archive-session.jsonl.zst").exists());
+}
+
+fn seed_answered_agent_question(root: &std::path::Path) {
+    let db = get_control_db_path(root.display().to_string().into());
+    let route = SupervisorReplyRoute {
+        session_id: "requester-session".into(),
+        agent_id: None,
+        request_id: "request-1".into(),
+        host: None,
+    };
+    let request_id = post_supervisor_request(
+        db.clone(),
+        &PostSupervisorRequestInput {
+            sender_session_id: "requester-session".into(),
+            project_id: "server-command-tests".into(),
+            kind: SupervisorRequestKind::Question,
+            payload: JsValue::object([(
+                "questions",
+                JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+            )]),
+            reply_to: Some(js_json::to_value(&route).expect("serialize reply route")),
+            deadline_at: "9999-12-31T23:59:59.999Z".to_owned(),
+        },
+    )
+    .expect("post answered agent question");
+    let claim_token = JsString::from("server-command-claim");
+    let claimed = claim_next_supervisor_request(db.clone(), &claim_token)
+        .expect("claim question request")
+        .expect("question is claimable");
+    assert_eq!(claimed.id, request_id);
+    complete_supervisor_request(
+        db.clone(),
+        request_id,
+        &claim_token,
+        &js_json::to_value(&json!({
+            "kind":"answer",
+            "answers":{"Name":"Alice"},
+            "answeredBy":"user",
+            "revisedAt":"2026-11-27T12:00:00.000Z"
+        }))
+        .expect("serialize frozen response"),
+    )
+    .expect("complete question request");
+    Connection::open(&db.to_utf8_lossy())
+        .expect("open question control database")
+        .execute(
+            "UPDATE supervisor_requests SET created_at = ?1 WHERE id = ?2",
+            params!["2026-11-27T11:00:00.000Z", request_id],
+        )
+        .expect("set deterministic question timestamp");
+}
+
+fn seed_ended_session(root: &std::path::Path, id: &str) {
+    let session_dir = root.join("sessions");
+    std::fs::create_dir_all(&session_dir).expect("create session directory");
+    let path = session_dir.join(format!("{id}.jsonl"));
+    std::fs::write(
+        &path,
+        format!("{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\"}}\n"),
+    )
+    .expect("write session file");
+    let row = WritableSessionMetadata {
+        session_path: path.display().to_string().into(),
+        id: id.into(),
+        cwd: root.display().to_string().into(),
+        name: None,
+        parent_session_path: None,
+        archived_at: None,
+        is_archived: Some(false),
+        is_subagent: Some(false),
+        subagent_name: None,
+        model_provider: None,
+        model_id: None,
+        thinking_level: None,
+        created_at: "2026-11-27T12:00:00.000Z".into(),
+        modified_at: "2026-11-27T12:00:00.000Z".into(),
+        message_count: 1,
+        first_message: "frozen admin fixture".into(),
+    };
+    let db = get_control_db_path(root.display().to_string().into());
+    write_session_metadata(db, &row).expect("write session metadata");
+}
+
+struct EnvironmentGuard(Vec<(String, Option<String>)>);
+
+impl EnvironmentGuard {
+    fn new(values: &[(String, String)]) -> Self {
+        let mut previous = Vec::new();
+        for (name, value) in values {
+            previous.push((name.clone(), pi_js_compat::process_env::get(name)));
+            pi_js_compat::process_env::set(name, value);
+        }
+        Self(previous)
+    }
+}
+
+impl Drop for EnvironmentGuard {
+    fn drop(&mut self) {
+        for (name, value) in &self.0 {
+            match value {
+                Some(value) => pi_js_compat::process_env::set(name, value),
+                None => pi_js_compat::process_env::remove(name),
+            }
+        }
+    }
+}
+
+fn worker_state(setup: WorkerSetup) -> Worker {
+    let mut direct_questions = IndexMap::new();
+    if matches!(setup, WorkerSetup::DirectQuestion) {
+        direct_questions.insert(
+            JsString::from("q1"),
+            DirectQuestion {
+                dialog_id: "dialog-1".into(),
+                tool_call_id: "tool-1".into(),
+                blocking: true,
+                created_at: "2026-11-27T12:00:00.000Z".into(),
+                questions: JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+            },
+        );
+    }
+    Worker {
+        child: None,
+        stdin: None,
+        session_id: "s1".into(),
+        session_path: None,
+        cwd: "/tmp".into(),
+        name: None,
+        runtime_instance_id: "runtime-1".into(),
+        sequence: 0,
+        request_number: 0,
+        pending: IndexMap::new(),
+        clients: Vec::new(),
+        direct_questions,
+        answered_direct_questions: IndexMap::new(),
+        stderr: JsString::default(),
+    }
+}

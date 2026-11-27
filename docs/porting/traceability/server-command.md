@@ -2,12 +2,21 @@
 
 Source: `packages/coding-agent/src/cli/server-command.ts` at pin `4d836f6c5`.
 
-## Partial port — worker and client state only
+## Partial port
 
-| Frozen type | Rust mapping | Proof / remaining work |
+| Frozen behavior | Rust mapping | Proof and remaining work |
 | --- | --- | --- |
-| `Worker` | `cli::server_command::{Worker, WorkerProcess, SharedWorker}` | Maps session/runtime identity, a termination handle for the supervised child, piped stdin, RPC request state, client references, direct and answered question maps, and stderr. The question utility projection consumes its question maps through `WorkerQuestionView`. Command dispatch and protocol behavior remain unported; worker process behavior is proved in [server-worker](server-worker.md). |
-| `Client`, `Attachment`, `Subscription` | `cli::server_command::{Client, Attachment, Subscription}` | Maps the send callback, attachment buffer, subscription set, and optional hub client. No command/transport behavior is wired yet. |
-| `DirectQuestion`, answered direct question record | `cli::server_command::{DirectQuestion, AnsweredDirectQuestion}` | Their values are compared with the frozen question-update path in `server-question-utils.md`; worker-process ingress and answer delivery remain open. |
+| Worker/client/attachment/subscription state | `cli::server_command` | Lossless IDs, ordered maps, worker pipes, client links, direct-question state, and exit notification. Worker behavior is traced in [server-worker](server-worker.md). |
+| Protocol response envelope and local dispatch | `cli::server_command_handlers::{handle_command, dispatch_local}` | Frozen differential cases cover unknown commands and unsupported hello versions. Response frames preserve the frozen key order. Successful hello and list responses still need a source comparison. |
+| Hub forwarding and list subscriptions | `forward_to_spoke` | Native behavior covers an online forward and an offline failure. Hub request routing and snapshots are covered in [server-hub](server-hub.md); a combined command/hub frozen case remains. |
+| Start, stop, delete | `handle_start_session`, `handle_stop_session`, `handle_delete_session` | The process-boundary test covers worker start/stop and an ended-session delete path is included in the frozen admin test. Validation and successful delete results need final test proof. |
+| Attach, detach, session RPC | `handle_attach_session`, `handle_detach_session`, `handle_session_rpc` | Process test covers snapshot acquisition, merged `get_agents` RPC forwarding, observer rejection, and client release. The full read-only allowlist and stale-runtime matrix remain to be checked. |
+| Questions and session administration | `server_question_handlers` and `server_session_admin` | See [server-question-handlers](server-question-handlers.md) and [server-session-admin](server-session-admin.md). |
 
-This row remains partial. No command handler behavior is claimed by this type mapping.
+`server-command.rs` remains partial until the focused tests and whole-module audit pass. The socket daemon and spoke-link lifecycle are separate modules and are not part of this trace.
+
+## Tests
+
+- `crates/pi-coding-agent/tests/server_command.rs` — frozen dispatch, answer-error, admin response, and database-state comparisons; native remote-routing behavior.
+- `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs` — real worker-process start, attach snapshot, `get_agents` RPC, direct-answer stdin delivery, client release, and stop.
+- `crates/pi-coding-agent/tests/server_hub.rs` — frozen hub route, reply, event, reconnect, and cached-list behavior.
