@@ -1,7 +1,7 @@
 # coding-agent package-manager.ts traceability
 
-Source: `packages/coding-agent/src/core/package-manager.ts` (2611 lines, pinned
-revision in `docs/porting/source-lock.json`). Rust:
+Source: `packages/coding-agent/src/core/package-manager.ts` (2591 lines at
+`e731bb033`, pinned in `docs/porting/source-lock.json`). Rust:
 `crates/pi-coding-agent-packages/src/core/package_manager.rs`.
 
 Dependencies are reused, not duplicated: `utils::git::parse_git_url`,
@@ -219,3 +219,16 @@ All four failures below reproduce identically at pre-Result `a4e8fcb7` and post-
 | `differential_install_and_remove_npm_with_fake_binary` | native npm uninstall appends `--legacy-peer-deps`; source omits it | `uninstallNpm` :1764–1773 (npm argv :1773); install flag is separate at :1755 |
 
 Native focused proof after Result migration: package_manager 32/32 and lossless_package_manager 2/2 GREEN. Package-command execution 27/28; `help_and_validation_stay_synchronous` has a separate stale help-description assertion (line 645), not changed here. Logs `package-manager-behavior-tests.log` and `package-manager-native-tests.log`.
+
+## e731bb033 Git dependency repair (2026-11-26)
+
+VERIFIED (source diff): the new `git-package-dependencies.ts` helper returns false for absent/unreadable/invalid manifests and non-object `dependencies`; otherwise it resolves dependency paths under `node_modules`, ignores paths outside that directory, and reports missing entries. The `package-manager.ts` update path retries install when HEAD is unchanged but a declared dependency is missing. The new frozen-source regression covers an install failure after checkout advancement followed by a successful retry.
+
+Rust maps the predicate to `DefaultPackageManager::has_missing_git_dependencies` and `repair_missing_git_dependencies`; `ensure_git_ref` retains an update marker so a failed dependency install can retry after HEAD has already advanced. The new Rust behavior test uses a local Git remote and fake npm command; it does not use network services.
+
+VERIFIED (2026-11-26): `cargo test -p pi-coding-agent --test package_manager_git retries_failed_git_dependency_install_when_head_is_already_current` passes 1/1. Log: `/tmp/pi-rust-repin3/core-b/package-manager-git-retry-test.log`. Path containment and invalid-manifest helper details are tracked by the separate `git-package-dependencies.ts` coverage row, not closed by this row.
+
+## Re-pin e731bb033: `.agents/skills` Markdown
+
+VERIFIED (2026-11-26): source commit `ff3e14a9e` ignores direct Markdown files in `.agents/skills` and discovers Markdown skills in nested directories. Rust selects those paths only for `SkillDiscoveryMode::Agents` below the root. `package_manager::agents_skill_roots_ignore_root_markdown_and_load_nested_markdown` passes 1/1; log: `/tmp/pi-rust-repin3/core-b/package-manager-nested-md-test.log`. The source and Rust fixtures both check root exclusion, `SKILL.md` inclusion, and one- and multi-level Markdown discovery.
+

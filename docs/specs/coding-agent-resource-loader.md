@@ -18,6 +18,8 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 - [x] Treat non-string YAML `name` and `description` values as missing. Use the skill directory name when `name` is missing; emit the required-description warning and skip the skill when `description` is missing or non-string.
 - [x] Apply nested `.gitignore` rules within the subtree that contains the file. Preserve basename matching (`drafts/` matches at any depth), leading-slash anchoring (`/drafts/` matches only direct children), path-qualified rules, negation, and escaped literal `!`/`#` names.
+- [x] Treat `SKILL.md` as a declared skill. Load other Markdown files only when frontmatter has a non-empty string description; ignore their parse and missing-description diagnostics, but still report read errors.
+- [x] For auto-discovered `.agents/skills` roots, ignore direct Markdown files but include Markdown skills under nested grouping directories; retain `SKILL.md` discovery at root and nested directories.
 
 ### Package resource filters
 
