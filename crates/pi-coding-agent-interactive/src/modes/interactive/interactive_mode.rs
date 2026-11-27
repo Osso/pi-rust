@@ -10631,7 +10631,7 @@ impl InteractiveMode {
             {
                 loader.stop();
             }
-            self.status_container.borrow_mut().clear();
+            self.status_container.borrow_mut().remove_child(&loader);
             self.set_prompt_activity(PromptActivitySource::BranchSummary, false);
         }
         self.default_editor.borrow_mut().on_escape = original_on_escape;
@@ -18510,6 +18510,107 @@ mod ui_tests {
                     .first()
                     .is_some_and(|child| Rc::ptr_eq(child, &mode.editor_handle.borrow()));
                 assert!(editor_restored, "selection restores the editor");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn branch_summary_failure_preserves_concurrent_compaction_status() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, faux, _temp) = build_mode().await;
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+                let session = mode.session();
+                session.prompt("branch", PromptOptions::default()).await.unwrap();
+                session.wait_for_idle().await;
+
+                let leaf_id = session
+                    .session_manager()
+                    .get_leaf_id()
+                    .cloned()
+                    .expect("assistant entry is current");
+                let selected_entry_id = session
+                    .session_manager()
+                    .get_entry(&leaf_id)
+                    .and_then(SessionEntry::parent_id)
+                    .cloned()
+                    .expect("assistant entry has a parent user entry");
+                let summary_started = Arc::new(tokio::sync::Notify::new());
+                let release_summary = Arc::new(tokio::sync::Notify::new());
+                let summary_started_in_factory = Arc::clone(&summary_started);
+                let release_summary_in_factory = Arc::clone(&release_summary);
+                faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                    move |_, _, _, _| {
+                        let summary_started = Arc::clone(&summary_started_in_factory);
+                        let release_summary = Arc::clone(&release_summary_in_factory);
+                        Box::pin(async move {
+                            summary_started.notify_one();
+                            release_summary.notified().await;
+                            Err(CallbackError::new("branch summary failed"))
+                        })
+                    },
+                ))]);
+                let selection_mode = Rc::clone(&mode);
+                let selection = tokio::task::spawn_local(async move {
+                    selection_mode
+                        .handle_tree_selection(selected_entry_id, TreeFilterMode::Default)
+                        .await
+                });
+                let mut selector = None;
+                for _ in 0..50 {
+                    mode.handle_ui_requests().await;
+                    let children = mode.editor_container.borrow().children().to_vec();
+                    if children
+                        .first()
+                        .is_some_and(|child| !Rc::ptr_eq(child, &mode.editor_handle.borrow()))
+                    {
+                        selector = children.first().cloned();
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+                let selector = selector.expect("branch-summary choice selector mounted");
+                selector.borrow_mut().handle_input(&JsString::from("\u{1b}[B"));
+                selector.borrow_mut().handle_input(&JsString::from("\r"));
+                tokio::time::timeout(Duration::from_secs(5), summary_started.notified())
+                    .await
+                    .expect("branch summarization should start");
+
+                mode.handle_event(AgentSessionEvent::CompactionStart(
+                    crate::core::agent_session::CompactionStartEvent {
+                        event_type: "compaction_start",
+                        reason: "manual".to_owned(),
+                        source_hint: None,
+                    },
+                ))
+                .await;
+                assert!(status_text(&mode).contains("Compacting context"));
+
+                release_summary.notify_one();
+                tokio::time::timeout(Duration::from_secs(5), selection)
+                    .await
+                    .expect("tree selection should finish")
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    status_text(&mode).contains("Compacting context"),
+                    "branch-summary cleanup removed another status: {:?}",
+                    status_text(&mode)
+                );
+
+                mode.handle_event(AgentSessionEvent::CompactionEnd(Box::new(
+                    crate::core::agent_session::CompactionEndEvent {
+                        event_type: "compaction_end",
+                        reason: "manual".to_owned(),
+                        result: None,
+                        aborted: true,
+                        will_retry: false,
+                        error_message: None,
+                    },
+                )))
+                .await;
                 mode.stop().unwrap();
             })
             .await;

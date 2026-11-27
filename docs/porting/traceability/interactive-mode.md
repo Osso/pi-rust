@@ -509,7 +509,10 @@ notify-based child transcript reloads are implemented and behavior-tested.
   selector opened; `ui_tests::tree_selection_uses_the_leaf_after_a_response_finishes`
   opens the tree during a held response, completes the response, then selects
   the former leaf and verifies that navigation occurs instead of a stale-leaf
-  `Already at this point` result.
+  `Already at this point` result. Branch-summary failure cleanup removes only
+  its loader; `ui_tests::branch_summary_failure_preserves_concurrent_compaction_status`
+  injects a compaction start while navigation waits and checks that the status
+  remains after the provider fails.
 - Multi-agent child view: `selectAgentViewFromBridge` selects a store view and
   renders the child transcript in the chat container (or a lifecycle
   placeholder when no transcript exists); `/agents` opens the ported
