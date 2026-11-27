@@ -290,6 +290,10 @@ name = "server_hub"
 path = "tests/server_hub.rs"
 
 [[test]]
+name = "server_question_utils"
+path = "tests/server_question_utils.rs"
+
+[[test]]
 name = "server_protocol"
 path = "tests/server_protocol.rs"
 
