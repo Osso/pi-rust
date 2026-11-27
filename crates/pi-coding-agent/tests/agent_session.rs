@@ -1035,6 +1035,31 @@ async fn prompt_rejects_unknown_slash_command() {
 }
 
 #[tokio::test]
+async fn unknown_slash_commands_are_rejected_before_steering_or_follow_up_queueing() {
+    let fixture = fixture().await;
+    fixture.faux.set_responses(vec![
+        faux_assistant_message("should not run", Default::default()).into(),
+    ]);
+
+    let steer_error = fixture
+        .session
+        .steer("/does-not-exist steer", &[])
+        .await
+        .expect_err("unknown steering command must fail");
+    assert_eq!(steer_error.message(), "Unknown slash command: /does-not-exist");
+    let follow_up_error = fixture
+        .session
+        .follow_up("/does-not-exist follow-up", &[])
+        .await
+        .expect_err("unknown follow-up command must fail");
+    assert_eq!(follow_up_error.message(), "Unknown slash command: /does-not-exist");
+    assert_eq!(fixture.session.pending_message_count(), 0);
+    assert!(fixture.session.messages().is_empty());
+    assert_eq!(fixture.faux.get_pending_response_count(), 1);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
 async fn agent_settled_marks_provider_aborted_message() {
     let settings = serde_json::from_value(json!({"retry": {"enabled": false}})).unwrap();
     let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;

@@ -5179,7 +5179,7 @@ impl AgentSession {
         let text = text.into();
         let text = &text;
         if text.starts_with("/") {
-            self.throw_if_extension_command(text)?;
+            self.throw_if_unqueueable_slash_command(text)?;
         }
         let mut expanded = self.expand_skill_command(text);
         expanded = expand_prompt_template(&expanded, &self.prompt_templates());
@@ -5205,7 +5205,7 @@ impl AgentSession {
         let text = text.into();
         let text = &text;
         if text.starts_with("/") {
-            self.throw_if_extension_command(text)?;
+            self.throw_if_unqueueable_slash_command(text)?;
         }
         let mut expanded = self.expand_skill_command(text);
         expanded = expand_prompt_template(&expanded, &self.prompt_templates());
@@ -5213,13 +5213,18 @@ impl AgentSession {
         Ok(())
     }
 
-    fn throw_if_extension_command(&self, text: &JsString) -> Result<(), AgentSessionError> {
+    fn throw_if_unqueueable_slash_command(&self, text: &JsString) -> Result<(), AgentSessionError> {
         let (command_name, _) = split_prompt_command(text);
         if self.runner().get_command(&command_name).is_some() {
             return Err(AgentSessionError::new(
                 JsString::from("Extension command \"/")
                     + &command_name
                     + "\" cannot be queued. Use prompt() or execute the command when not streaming.",
+            ));
+        }
+        if !self.is_known_slash_command(text) {
+            return Err(AgentSessionError::new(
+                JsString::from("Unknown slash command: ") + slash_command_name(text),
             ));
         }
         Ok(())

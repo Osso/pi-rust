@@ -1,6 +1,6 @@
 # Agent session commands
 
-This spec covers the frozen `packages/coding-agent/src/core/agent-session-commands.ts` contract at pin `258073c32`: prompt-history recording, the internal `/model` command, and model/thinking access through a viewed-session command context. See the [traceability map](../porting/traceability/agent-session-commands.md) for Rust call paths and proof.
+This spec covers the internal `/model` command, viewed-session command contexts, and slash validation before steering or follow-up queueing. The command module is frozen at pin `258073c32`; queued-command validation follows the `agent-session.ts` delta at `e731bb033`. See the [traceability map](../porting/traceability/agent-session-commands.md) and [AgentSession proof](../porting/traceability/agent-session.md).
 
 ## What it must do
 
@@ -9,6 +9,10 @@ This spec covers the frozen `packages/coding-agent/src/core/agent-session-comman
 - [x] Trim the argument and do nothing when it is empty. Use the non-empty scoped-model list when present; otherwise use available models. Resolve an exact model reference and report `Model not found or not authenticated: <reference>` when no model matches.
 - [x] Report `No API key for <provider>/<model>` when the owning session's model setter returns false; do not change the active model.
 - [x] Record the original handled command text in prompt history after command handling.
+
+### Queued slash input
+
+- [ ] Reject unknown slash commands in `steer` and `followUp` before queueing or starting a provider turn; preserve existing extension-command rejection.
 
 ### Viewed-session command context
 
@@ -32,6 +36,7 @@ This spec covers the frozen `packages/coding-agent/src/core/agent-session-comman
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/agent_session_mutation_target.rs` — asserts `/model` success, empty and missing-model behavior, scoped-model authentication errors, viewed-target routing and fallback, history persistence, and best-effort history-write failure.
+- `crates/pi-coding-agent/tests/agent_session.rs` — asserts unknown slash commands fail before `steer` or `follow_up` changes the queue or calls the provider.
 
 ## Known gaps (current cycle)
 
