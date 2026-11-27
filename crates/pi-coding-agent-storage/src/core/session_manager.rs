@@ -1774,7 +1774,7 @@ pub struct LoadedSessionContextEntries {
 }
 /// Current context projection; source requires an existing actual filename here.
 pub fn load_session_context_entries(file_path: &JsString) -> Result<LoadedSessionContextEntries, SessionManagerError> {
-    let source = resolve(file_path)?;
+    let source = read_session_transcript_path(&resolve(file_path)?);
     if !Path::new(&encode_node_utf8(&source)).exists() {
         return Err(error(JsString::from("Session file does not exist: ") + source));
     }
@@ -1850,7 +1850,7 @@ pub fn find_most_recent_session(
     cwd: Option<&JsString>,
     control_db_path: Option<&JsString>,
 ) -> Result<Option<JsString>, SessionManagerError> {
-    let resolved_session_dir = normalize(session_dir)?;
+    let resolved_session_dir = resolve(session_dir)?;
     let resolved_cwd = cwd.filter(|cwd| !cwd.is_empty()).map(resolve).transpose()?;
     Ok(scan_most_recent_session(
         &resolved_session_dir,
@@ -2357,6 +2357,9 @@ pub fn build_session_info(file_path: &JsString) -> Option<SessionInfo> {
             FileEntry::Json(_) => {}
             FileEntry::Header(found) => {
                 if header.is_none() {
+                    if found.fields.get("id").and_then(JsValue::as_string).is_none() {
+                        return None;
+                    }
                     header = Some(found);
                     continue;
                 }
@@ -2850,7 +2853,7 @@ impl SessionManager {
         options: Option<NewSessionOptions>,
     ) -> Result<Self, SessionManagerError> {
         let dir = match session_dir.filter(|dir| !dir.is_empty()) {
-            Some(dir) => normalize(dir)?,
+            Some(dir) => resolve(dir)?,
             None => get_default_session_dir(cwd, None)?,
         };
         Self::new(cwd, &dir, None, true, options)
@@ -2874,7 +2877,7 @@ impl SessionManager {
                 .unwrap_or_else(current_cwd)?,
         };
         let dir = match session_dir.filter(|dir| !dir.is_empty()) {
-            Some(dir) => normalize(dir)?,
+            Some(dir) => resolve(dir)?,
             None => node_dirname(&resolved_path),
         };
         let mut manager = Self::new(&cwd, &dir, Some(&resolved_path), true, None)?;
@@ -2915,7 +2918,7 @@ impl SessionManager {
         let state_root = get_user_state_root()?;
         let control_db_path = get_control_db_path(state_root);
         let dir = match session_dir.filter(|dir| !dir.is_empty()) {
-            Some(dir) => normalize(dir)?,
+            Some(dir) => resolve(dir)?,
             None => get_default_session_dir(cwd, None)?,
         };
         let filter_cwd = session_dir.is_some() && !uses_default_session_dir_for(cwd, &dir)?;
@@ -2949,7 +2952,7 @@ impl SessionManager {
         let resolved_target_cwd = resolve(target_cwd)?;
         let source_entries = load_fork_source_entries(&resolved_source, from_entry.as_ref())?;
         let dir = match session_dir.filter(|dir| !dir.is_empty()) {
-            Some(dir) => normalize(dir)?,
+            Some(dir) => resolve(dir)?,
             None => get_default_session_dir(&resolved_target_cwd, None)?,
         };
         fs::create_dir_all(encode_node_utf8(&dir)).map_err(|cause| filesystem_error(cause, "mkdir", &dir))?;
@@ -3668,6 +3671,9 @@ impl SessionManager {
         self.cwd = resolved_target_cwd;
         self.session_dir = target_session_dir;
         if let Some(destination) = destination {
+            if self.unterminated_session_file.as_ref() == self.session_file.as_ref() {
+                self.unterminated_session_file = Some(destination.clone());
+            }
             self.session_file = Some(destination);
         }
         if should_copy
@@ -4067,7 +4073,6 @@ impl SessionManager {
             return Err(error(JsString::from("Entry ") + branch_from_id + " not found"));
         }
         let from_id = self.leaf_id.clone().unwrap_or_else(|| "root".into());
-        self.leaf_id = branch_from_id.cloned();
         let entry = SessionEntry::Known(KnownSessionEntry::BranchSummary(BranchSummaryEntry {
             id: generate_id(&self.by_id)?,
             parent_id: branch_from_id.cloned(),
@@ -4177,7 +4182,7 @@ impl SessionManager {
     ) -> Result<Vec<SessionInfo>, SessionManagerError> {
         let custom_session_dir = session_dir.filter(|dir| !dir.is_empty());
         let dir = match custom_session_dir {
-            Some(dir) => normalize(dir)?,
+            Some(dir) => resolve(dir)?,
             None => get_default_session_dir_path(cwd, &get_agent_dir()?)?,
         };
         if let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) {
@@ -4217,7 +4222,7 @@ impl SessionManager {
         let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) else {
             return Ok(Vec::new());
         };
-        let dir = session_dir.filter(|dir| !dir.is_empty()).map(normalize).transpose()?;
+        let dir = session_dir.filter(|dir| !dir.is_empty()).map(resolve).transpose()?;
         list_metadata_sessions(
             control_db_path,
             MetadataScope {
@@ -4234,7 +4239,7 @@ impl SessionManager {
         progress: Option<&mut dyn FnMut(usize, usize)>,
         control_db_path: Option<&JsString>,
     ) -> Result<Vec<SessionInfo>, SessionManagerError> {
-        if let Some(dir) = session_dir.map(normalize).transpose()?.filter(|dir| !dir.is_empty()) {
+        if let Some(dir) = session_dir.map(resolve).transpose()?.filter(|dir| !dir.is_empty()) {
             if let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) {
                 backfill_session_index(control_db_path, &dir, || {
                     Ok(list_sessions_from_dir(&dir, progress, 0, None))
@@ -4301,7 +4306,7 @@ fn list_metadata_sessions(
         .dir
         .filter(|dir| !dir.is_empty())
         .map(|dir| {
-            let mut prefix = node_join(normalize(dir)?, JsString::default());
+            let mut prefix = node_join(resolve(dir)?, JsString::default());
             if !prefix.ends_with(std::path::MAIN_SEPARATOR) {
                 prefix.push_str(std::path::MAIN_SEPARATOR);
             }

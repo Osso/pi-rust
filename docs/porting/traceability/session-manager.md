@@ -383,3 +383,18 @@ factories/parent journal. Proof: `lossless_session_projections` (RED `session-pr
 ## Fallible UUID consumer migration (2026-10-25)
 
 Parent-approved mechanical prerequisite: source :280–286 generateId and :290/:340 migration throws propagate through Result. Native generate-id/collision loop, v1 migration, branch-label construction and append/open/load preserve their exact existing ordering and partial state; only crypto failure is newly representable. Original NativeNodeError is boxed through the existing SessionManagerError authority, not converted to text or routed uncaught. System UUID uses the shared [crypto error contract](../../specs/crypto-random-failures.md). Positive caller fixtures must assert the returned Result; checkpoint proof remains open during this signature migration.
+
+## Re-pin delta: session-manager.ts at e731bb033 (2026-11-26)
+
+The source history between `258073c32` and `e731bb033` contains six manager commits:
+
+| Source commit | Frozen behavior | Rust mapping and focused proof |
+|---|---|---|
+| `a82bb8829` | Push post-compaction entries one at a time rather than spreading a very large slice into `push`. | `build_context_entries` already appends iteratively. `session_manager::very_large_compacted_histories_build_context_entries_iteratively` passes for 200,000 custom entries (`/tmp/pi-rust-repin3/core-modes/session-manager-large-context-green.log`). |
+| `1d0ef8d70` | Reject a transcript in session-info scans when the first header has no string `id`. | `build_session_info` checks the raw header field before accepting it. RED: `repin_session_storage::backfill_skips_session_headers_without_string_ids_like_frozen` (`session-manager-backfill-header-id-red.log`). |
+| `255907876` | When relocation moves a transcript, retarget its incomplete-tail marker if the marker names the moved file. | `SessionManager::relocate` retargets `unterminated_session_file` before changing `session_file`. RED: `repin_session_manager::relocation_keeps_partial_tail_repair_attached_to_moved_file_like_frozen` (`session-manager-relocation-tail-red.log`). |
+| `c436754ec` | Do not change the leaf before a branch-summary append succeeds. | `SessionManager::branch_with_summary` leaves the prior leaf for `append_entry` to replace on success. RED: `repin_session_manager::branch_summary_failed_write_preserves_leaf_like_frozen` (`session-manager-branch-write-red.log`). |
+| `a1d28c2e6` | Resolve relative session-directory paths against process CWD at create/open/continue/fork/list/find/listArchived/listAll and metadata-prefix boundaries. | The Rust entry points and indexed prefix use `resolve`. RED: `relative_session_directory_lifecycle_resolves_like_frozen`, `metadata_listings_resolve_noncanonical_session_directory_scopes_like_frozen` (`session-manager-relative-lifecycle-red.log`, `session-manager-relative-scope-existing.log`). |
+| `e33d4863e` | For context reads, resolve an original `.jsonl` input to its archive when the plain file is absent. | `load_session_context_entries` resolves through `read_session_transcript_path` before checking existence. RED: `repin_session_storage::fallible_full_loader_and_context_match_frozen_archive_preconditions` (`session-manager-archive-context-red.log`). |
+
+Implementation and tests are present; post-commit green proof and touched-crate Clippy are pending. Do not close the coverage row until they pass. VERIFIED: the pinned changed-module suite reports 67/68 tests passing across four of five files (`session-manager-source-deltas-final.log`). The remaining relative-session-directory CLI test failed; the saved summary does not contain the cause, so its failure reason is UNVERIFIED. Native frozen-oracle lifecycle and listing tests cover the relative-path boundary.
