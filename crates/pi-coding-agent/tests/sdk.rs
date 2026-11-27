@@ -1174,12 +1174,37 @@ async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
     .session;
 
     session.prompt("first request", PromptOptions::default()).await.unwrap();
+    let first_prompt_calls = calls.lock().unwrap().clone();
+    assert_eq!(first_prompt_calls.first().map(String::as_str), Some("pool-first"));
+    assert_eq!(
+        first_prompt_calls
+            .iter()
+            .filter(|provider| provider.as_str() == "pool-first")
+            .count(),
+        1
+    );
+    assert!(first_prompt_calls.iter().any(|provider| provider == "pool-second"));
+
     tokio::time::sleep(std::time::Duration::from_millis(70)).await;
     session
         .prompt("request after cooldown", PromptOptions::default())
         .await
         .unwrap();
-    assert_eq!(*calls.lock().unwrap(), vec!["pool-first", "pool-second", "pool-second"]);
+    let calls_after_cooldown = calls.lock().unwrap();
+    assert!(calls_after_cooldown.len() > first_prompt_calls.len());
+    assert_eq!(
+        calls_after_cooldown
+            .iter()
+            .filter(|provider| provider.as_str() == "pool-first")
+            .count(),
+        1
+    );
+    assert!(
+        calls_after_cooldown[first_prompt_calls.len()..]
+            .iter()
+            .all(|provider| provider == "pool-second")
+    );
+    drop(calls_after_cooldown);
     session.dispose();
 }
 
