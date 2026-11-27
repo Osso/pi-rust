@@ -27,7 +27,7 @@ or event mutation is required. See the [SDK trace](sdk.md#re-pin-258073c32-sessi
 
 ## Re-pin e731bb033: provider retry delay floor
 
-Pinned commit `418c54222` changes session retry scheduling to `max(calculated backoff, finite message.retryAfterMs or 0)`. Its frozen-source test `agent-session-retry.test.ts::waits at least the provider-requested delay before retrying` uses a 200 ms response delay and expects one retry at 200 ms. Rust `AgentSession::prepare_retry` now combines its jittered backoff with the assistant message's finite `retry_after_ms`; `auto_retry_waits_at_least_provider_retry_after_ms` exercises the session retry and verifies no second provider call before the provider delay. Native proof is pending.
+Pinned commit `418c54222` changes session retry scheduling to `max(calculated backoff, finite message.retryAfterMs or 0)`. Its frozen-source test `agent-session-retry.test.ts::waits at least the provider-requested delay before retrying` uses a 200 ms response delay and expects one retry at 200 ms. Rust `AgentSession::prepare_retry` combines its jittered backoff with the assistant message's finite `retry_after_ms`; `auto_retry_waits_at_least_provider_retry_after_ms` exercises the session retry and verifies no second provider call before the provider delay. VERIFIED (2026-11-26): the targeted test passes 1/1; log `/tmp/pi-rust-repin3/core-session/agent-session-retry-after-green.log`.
 
 ## e731 restriction validation and timeout retry state
 
