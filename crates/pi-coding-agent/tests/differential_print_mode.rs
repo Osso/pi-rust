@@ -580,14 +580,19 @@ fn print_json_waits_for_blocked_stdout_before_starting_the_next_prompt() {
     let first_started = wait_for_line_count(&starts_path, 1, PRINT_MODE_EXIT_TIMEOUT);
     let second_started_before_release = wait_for_line_count(&starts_path, 2, PRINT_BLOCKED_STDOUT_OBSERVATION);
     std::fs::write(Path::new(&fixture.rust_state).join("rpc-stdout-release"), "release").unwrap();
-    harness.close_stdin();
-    let outcome = harness.finish_with_exit_deadline(std::time::Duration::from_secs(5));
-
+    let second_started_after_release = wait_for_line_count(&starts_path, 2, std::time::Duration::from_secs(5));
     assert!(first_started, "first model turn did not start");
     assert!(
         !second_started_before_release,
         "second model turn started while stdout was blocked"
     );
+    assert!(
+        second_started_after_release,
+        "second model turn did not start after stdout drained: {}",
+        std::fs::read_to_string(&starts_path).unwrap_or_default()
+    );
+    harness.close_stdin();
+    let outcome = harness.finish_with_exit_deadline(std::time::Duration::from_secs(5));
     assert_eq!(std::fs::read_to_string(starts_path).unwrap().lines().count(), 2);
     assert_eq!(outcome.1, 0, "{}", outcome.2);
 }
