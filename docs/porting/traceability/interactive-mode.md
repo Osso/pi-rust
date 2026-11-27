@@ -496,7 +496,9 @@ notify-based child transcript reloads are implemented and behavior-tested.
   steering, compaction queueing, plain prompts. A second Bash submission during
   an active command warns with the configured `app.interrupt` key; the live
   process test `ui_tests::running_bash_warning_uses_the_interrupt_key_text`
-  verifies the rendered warning.
+  verifies the rendered warning. A prompt submitted during an active turn keeps
+  referenced clipboard files until `AgentSettled`; `ui_tests::streaming_submit_cleans_clipboard_file_after_agent_settlement`
+  proves the file remains readable by the queued prompt and is removed later.
 - Slash commands implemented: `/help`, `/hotkeys`, `/settings`, `/scoped-models`,
   `/model`, `/thinking`, `/theme`, `/session`, `/tools`, `/extensions`,
   `/changelog`, `/copy`, `/name`, `/unname`, `/compact`, `/reload`, `/export`,
