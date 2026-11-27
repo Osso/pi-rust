@@ -300,6 +300,11 @@ fn done_error_matches_frozen_rpc_session_events() {
     let ts = session.ts.wait_for(agent_end);
     let rust = session.rust.wait_for(agent_end);
     session.assert_same(&ts, &rust);
+    // agent_settled and a command response are independent producers; settle before querying.
+    let agent_settled = |line: &str| line.contains("\"type\":\"agent_settled\"");
+    let ts = session.ts.wait_for(agent_settled);
+    let rust = session.rust.wait_for(agent_settled);
+    session.assert_same(&ts, &rust);
     let (ts, rust) = session.command(json!({"id":"messages","type":"get_messages"}));
     session.assert_same(&ts, &rust);
     assert!(rust.contains("\"stopReason\":\"error\""));
@@ -1463,6 +1468,12 @@ fn rpc_mode_reports_manual_compaction_failures() {
     let rust = session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
     session.assert_same(&ts, &rust);
 
+    // get_state reports isStreaming until the run settles; query it after agent_settled on both sides.
+    let source_settled = session.ts.wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    let native_settled = session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    session.assert_same(&source_settled, &native_settled);
     let (ts, rust) = session.command(json!({"id": "c1", "type": "compact"}));
     session.assert_same(&ts, &rust);
     let (ts, rust) = session.command(json!({"id": "s1", "type": "get_state"}));
