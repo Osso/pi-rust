@@ -359,7 +359,18 @@ async fn default_session_registers_available_builtin_tools() {
     assert_eq!(names, expected_names);
     assert!(names.contains(&"read".to_owned()));
     assert!(names.contains(&"end_turn".to_owned()));
-    assert_eq!(fixture.session.get_active_tool_names(), expected);
+    // Frozen `_refreshToolRegistry` keeps DEFAULT_ACTIVE_TOOL_NAMES order, filtered to registered tools.
+    let defaults = oracle.request(&json!({
+        "id": 9,
+        "cwd": fixture._temp_dir.path().to_str().unwrap(),
+    }));
+    assert_eq!(defaults["ok"], json!(true), "{defaults}");
+    let default_order: Vec<String> = serde_json::from_value(defaults["output"]["names"].clone()).unwrap();
+    let expected_active: Vec<String> = default_order
+        .into_iter()
+        .filter(|name| expected.contains(name))
+        .collect();
+    assert_eq!(fixture.session.get_active_tool_names(), expected_active);
 }
 
 fn event_types(events: &Arc<std::sync::Mutex<Vec<String>>>) -> Vec<String> {
@@ -736,7 +747,7 @@ async fn auto_retry_waits_at_least_provider_retry_after_ms() {
         let request_started = Arc::clone(&request_started);
         Box::pin(async move {
             request_started.notify_one();
-            Ok(retry_completion_response())
+            Ok(visible_retry_completion_response())
         })
     }));
     fixture.faux.set_responses(vec![retry_error.into(), retry_response]);
@@ -5759,8 +5770,9 @@ fn completed_text_response(text: &str) -> pi_ai::providers::faux::FauxResponseSt
     .into()
 }
 
+/// A recovered reply: visible text, then end_turn (frozen end_turn rejects a main turn with no public text).
 fn completed_timeout_response(text: &str) -> pi_ai::providers::faux::FauxResponseStep {
-    tool_call_response("end_turn", json!({"reason":text}), text)
+    completed_text_response(text)
 }
 
 #[tokio::test(start_paused = true)]
