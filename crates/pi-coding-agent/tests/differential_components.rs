@@ -185,6 +185,13 @@ fn user_message_cases() -> Vec<Value> {
         .collect();
     vec![
         json!({
+            "name": "user-message-indicator-narrow",
+            "component": "user_message",
+            "props": {"messages": messages.clone(), "initialSelectedId": "m12"},
+            "width": 4,
+            "steps": [],
+        }),
+        json!({
             "name": "user-message-narrow",
             "component": "user_message",
             "props": {"messages": messages, "initialSelectedId": "m2"},

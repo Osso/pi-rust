@@ -57,6 +57,7 @@ force `trueColor` capabilities and initialize the `dark` theme.
 | Trust saved/inherited decision detection | `is_saved_option`, `format_decision` | differential `trust-*` |
 | User-message scrolling window and text truncation | `UserMessageList::render` | differential `user-message-narrow` |
 | User-message position metadata fits terminal width | `UserMessageList::render` | `tests/components.rs::user_message_metadata_fits_the_available_width` |
+| User-message scroll indicator fits terminal width | `truncate_to_width` in `UserMessageList::render` | differential `user-message-indicator-narrow` |
 | Empty user-message auto-cancel (100 ms) | `poll_auto_cancel` | `tests/components.rs` |
 | Extension countdown title updates | `CountdownTimer` + `set_text` | `tests/components.rs` |
 | Extension `app.tools.expand` toggle | `on_toggle_tools_expanded` | `tests/components.rs` |
@@ -71,6 +72,10 @@ The user-message selector truncates its `Message N of M` metadata with the same
 terminal width used to render each message. Native extension-list long/short/empty tests and the current-pin extension
 selector differential pass. The user-message metadata-width test and current-pin
 differential also pass.
+
+## Re-pin e731bb033
+
+The pinned `user-message-selector.ts` also truncates the scrolled-position indicator to the render width. Rust now applies `truncate_to_width` before styling the indicator. The current-source differential case uses 12 messages, selects `m12`, and renders at width 4 so the indicator is visible and must be truncated. Before the fix, the native output retained the full `  (12/12)` while the frozen output was width-limited. `user_message_selector_matches_typescript` and `user_message_metadata_fits_the_available_width` pass.
 
 ## Behavioral notes / deviations
 
