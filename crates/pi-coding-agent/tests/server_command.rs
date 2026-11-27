@@ -82,9 +82,9 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
     let mut state = ServerState {
         workers: Arc::new(Mutex::new(IndexMap::new())),
         server_instance_id: "hub-instance".into(),
-        revisions: RevisionCounters::default(),
+        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
-        hub: Some(hub),
+        hub: Mutex::new(Some(hub)),
     };
 
     handle_command(
@@ -112,7 +112,13 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
             .contains(&pi_coding_agent::cli::server_command::Subscription::Sessions)
     );
 
-    state.hub.as_mut().expect("hub state").disconnect(&link);
+    state
+        .hub
+        .lock()
+        .expect("server hub lock")
+        .as_mut()
+        .expect("hub state")
+        .disconnect(&link);
     client
         .lock()
         .expect("client lock")
@@ -207,12 +213,12 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
     let mut state = ServerState {
         workers,
         server_instance_id: "server-instance".into(),
-        revisions: RevisionCounters {
+        revisions: Arc::new(Mutex::new(RevisionCounters {
             sessions: 3,
             questions: 4,
-        },
+        })),
         publish_updates: Arc::new(|| {}),
-        hub: None,
+        hub: Mutex::new(None),
     };
     handle_command(frame, client, &mut state).await;
     let responses = output.lock().expect("output lock").clone();

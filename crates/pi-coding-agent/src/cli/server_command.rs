@@ -10,6 +10,8 @@ use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 use crate::cli::server_hub::{HubClient, ServerHub};
 
 pub type ClientSend = Arc<dyn Fn(JsValue) + Send + Sync>;
+pub type SharedClient = Arc<Mutex<Client>>;
+pub type ServerClients = Arc<Mutex<Vec<SharedClient>>>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DirectQuestion {
@@ -75,15 +77,15 @@ pub struct RevisionCounters {
 pub struct ServerState {
     pub workers: Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
     pub server_instance_id: JsString,
-    pub revisions: RevisionCounters,
+    pub revisions: Arc<Mutex<RevisionCounters>>,
     pub publish_updates: PublishUpdates,
-    pub hub: Option<ServerHub>,
+    pub hub: Mutex<Option<ServerHub>>,
 }
 
 pub struct CommandContext<'a> {
     pub frame: &'a JsObject,
     pub client: &'a Arc<Mutex<Client>>,
-    pub state: &'a mut ServerState,
+    pub state: &'a ServerState,
 }
 
 impl CommandContext<'_> {

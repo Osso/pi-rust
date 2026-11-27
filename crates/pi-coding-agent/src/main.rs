@@ -31,7 +31,8 @@ use crate::cli::project_trust::{CreateProjectTrustContextOptions, create_project
 use crate::cli::resident_console_command::parse_resident_console_args;
 use crate::cli::{
     ControlCommandDependencies, DebugCommandDependencies, LoginCommandDependencies, SessionsCommandDependencies,
-    handle_control_command, handle_debug_command, handle_login_command, handle_sessions_command,
+    handle_control_command, handle_debug_command, handle_login_command, handle_questions_command,
+    handle_server_command, handle_sessions_command,
 };
 use crate::config::{InstallContext, get_agent_dir, get_package_dir, get_user_state_root, package_config};
 use crate::core::agent_session::{
@@ -1978,7 +1979,11 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         return Ok(Some(login.exit_code.unwrap_or(0)));
     }
 
-    if let Some(exit_code) = crate::cli::questions_tui::handle_questions_command(args).await? {
+    if let Some(exit_code) = handle_server_command(args).await {
+        return Ok(Some(exit_code));
+    }
+
+    if let Some(exit_code) = handle_questions_command(args).await? {
         return Ok(Some(exit_code));
     }
 

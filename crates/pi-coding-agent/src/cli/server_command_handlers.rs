@@ -23,18 +23,18 @@ use crate::core::session_control_db::ControlDbError;
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
 
 /// Runs one frame locally or forwards it to a linked spoke.
-pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client>>, state: &mut ServerState) {
+pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client>>, state: &ServerState) {
     let mut context = CommandContext {
         frame: &frame,
         client: &client,
         state,
     };
-    let local_host = context
-        .state
-        .hub
-        .as_ref()
-        .map(|hub| hub.host_id.clone())
-        .unwrap_or_else(server_host_id);
+    let local_host = {
+        let hub = context.state.hub.lock().expect("server hub lock");
+        hub.as_ref()
+            .map(|hub| hub.host_id.clone())
+            .unwrap_or_else(server_host_id)
+    };
     if frame
         .get("hostId")
         .is_some_and(|host| host != &JsValue::String(local_host))
@@ -57,6 +57,8 @@ fn forward_to_spoke(context: &mut CommandContext<'_>) {
     let forwarded = context
         .state
         .hub
+        .lock()
+        .expect("server hub lock")
         .as_mut()
         .is_some_and(|hub| hub.forward(&hub_client, &JsValue::Object(context.frame.clone())));
     if !forwarded {
@@ -122,7 +124,8 @@ fn handle_hello(context: &mut CommandContext<'_>) -> Result<(), JsString> {
         "serverInstanceId".into(),
         JsValue::String(context.state.server_instance_id.clone()),
     );
-    data.insert("features".into(), feature_list(context.state.hub.is_some()));
+    let is_hub = context.state.hub.lock().expect("server hub lock").is_some();
+    data.insert("features".into(), feature_list(is_hub));
     data.insert("questionStoreHost".into(), JsValue::String(question_host));
     context.respond(JsValue::Object(data));
     Ok(())
@@ -145,9 +148,10 @@ fn handle_list_sessions(context: &mut CommandContext<'_>) -> Result<(), JsString
     subscribe(context.client, Subscription::Sessions);
     let workers = worker_snapshot(context.state);
     let sessions = session_summaries(&workers).map_err(|error| error.message().clone())?;
-    let sessions = with_machine_entries(sessions, context.frame, context.state.hub.as_ref(), |hub| {
-        hub.cached_sessions()
-    });
+    let sessions = {
+        let hub = context.state.hub.lock().expect("server hub lock");
+        with_machine_entries(sessions, context.frame, hub.as_ref(), |hub| hub.cached_sessions())
+    };
     let visible = if context.frame.get("includeEnded") == Some(&JsValue::Bool(false)) {
         sessions
             .into_iter()
@@ -163,7 +167,7 @@ fn handle_list_sessions(context: &mut CommandContext<'_>) -> Result<(), JsString
     );
     data.insert(
         "revision".into(),
-        JsValue::Number(context.state.revisions.sessions as f64),
+        JsValue::Number(context.state.revisions.lock().expect("server revisions lock").sessions as f64),
     );
     context.respond(JsValue::Object(data));
     Ok(())
@@ -307,7 +311,7 @@ async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), Js
 }
 
 async fn register_started_worker(
-    state: &mut ServerState,
+    state: &ServerState,
     worker: SharedWorker,
     resume_session_id: Option<&JsString>,
 ) -> Result<JsString, JsString> {
@@ -877,9 +881,10 @@ fn handle_list_questions(context: &mut CommandContext<'_>) -> Result<(), JsStrin
     subscribe(context.client, Subscription::Questions);
     let workers = worker_snapshot(context.state);
     let summaries = worker_question_summaries(&workers).map_err(|error| error.message().clone())?;
-    let summaries = with_machine_entries(summaries, context.frame, context.state.hub.as_ref(), |hub| {
-        hub.cached_questions()
-    });
+    let summaries = {
+        let hub = context.state.hub.lock().expect("server hub lock");
+        with_machine_entries(summaries, context.frame, hub.as_ref(), |hub| hub.cached_questions())
+    };
     let mut data = JsObject::new();
     data.insert(
         "questions".into(),
@@ -887,20 +892,27 @@ fn handle_list_questions(context: &mut CommandContext<'_>) -> Result<(), JsStrin
     );
     data.insert(
         "revision".into(),
-        JsValue::Number(context.state.revisions.questions as f64),
+        JsValue::Number(context.state.revisions.lock().expect("server revisions lock").questions as f64),
     );
     context.respond(JsValue::Object(data));
     Ok(())
 }
 
 fn handle_list_machines(context: &mut CommandContext<'_>) -> Result<(), JsString> {
-    let Some(hub) = context.state.hub.as_ref() else {
+    let Some(machines) = context
+        .state
+        .hub
+        .lock()
+        .expect("server hub lock")
+        .as_ref()
+        .map(ServerHub::machines)
+    else {
         context.fail("not_hub", "This server is not the hub");
         return Ok(());
     };
     subscribe(context.client, Subscription::Machines);
     let mut data = JsObject::new();
-    data.insert("machines".into(), JsValue::Array(hub.machines()));
+    data.insert("machines".into(), JsValue::Array(machines));
     context.respond(JsValue::Object(data));
     Ok(())
 }

@@ -17,11 +17,14 @@ pub mod questions_tui;
 pub mod resident_console_command;
 pub mod server_command;
 pub mod server_command_handlers;
+pub mod server_daemon;
 pub mod server_hub;
 pub mod server_launch;
 pub mod server_question_handlers;
 pub mod server_question_utils;
 pub mod server_session_admin;
+#[cfg(unix)]
+pub mod server_spoke_link;
 pub mod server_wire;
 pub mod server_worker;
 pub mod session_picker;
@@ -38,4 +41,6 @@ pub use login_command::{
 };
 pub use project_trust::{CreateProjectTrustContextOptions, ProjectTrustStartupUi, create_project_trust_context};
 pub use questions_control::handle_questions_control;
+pub use questions_tui::handle_questions_command;
+pub use server_daemon::handle_server_command;
 pub use sessions_command::{SessionsCommandDependencies, SessionsCommandOutcome, handle_sessions_command};

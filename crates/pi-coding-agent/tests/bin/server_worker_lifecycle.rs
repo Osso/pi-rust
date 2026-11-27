@@ -162,9 +162,9 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
     let mut state = ServerState {
         workers: Arc::clone(&workers),
         server_instance_id: "lifecycle-server".into(),
-        revisions: RevisionCounters::default(),
+        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
-        hub: None,
+        hub: Mutex::new(None),
     };
     handle_command(
         frame([

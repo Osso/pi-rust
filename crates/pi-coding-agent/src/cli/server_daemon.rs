@@ -1,0 +1,712 @@
+//! Unix-socket server daemon mapped from `coding-agent/src/cli/server-daemon.ts`.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use indexmap::{IndexMap, IndexSet};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+
+use crate::cli::server_command::{
+    Client, ClientSend, PROTOCOL_VERSION, RevisionCounters, ServerClients, ServerState, SharedClient, SharedWorker,
+    Subscription,
+};
+use crate::cli::server_command_handlers::{handle_command, release_client};
+use crate::cli::server_hub::{HubLinkToken, ServerHub};
+use crate::cli::server_launch::remove_stale_socket;
+use crate::cli::server_question_utils::{WorkerQuestionView, question_updates};
+use crate::cli::server_spoke_link::start_spoke_link;
+use crate::cli::server_wire::{DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, socket_path};
+use crate::cli::server_worker::session_summaries;
+use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
+
+const SERVER_DIR_MODE: u32 = 0o700;
+const SOCKET_MODE: u32 = 0o600;
+const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
+
+#[derive(Default)]
+struct UpdateSnapshots {
+    sessions: IndexMap<JsString, (String, JsValue)>,
+    questions: IndexMap<JsString, (String, JsValue)>,
+}
+
+struct ServerSettings {
+    hub: Option<JsString>,
+    hub_command: Option<Vec<JsString>>,
+}
+
+/// Handles the `server` command before normal CLI startup.
+pub async fn handle_server_command(args: &[String]) -> Option<i32> {
+    if args.first().map(String::as_str) != Some("server") {
+        return None;
+    }
+    let result = match args.get(1).map(String::as_str) {
+        None if args.len() == 1 => run_server().await,
+        Some("--stdio" | "--link") if args.len() == 2 => match socket_path() {
+            Ok(path) => run_stdio_connector(&path).await,
+            Err(error) => Err(JsString::from(error.to_string())),
+        },
+        _ => Err(JsString::from("Usage: pi server [--stdio|--link]")),
+    };
+    match result {
+        Ok(()) => Some(0),
+        Err(error) => {
+            eprintln!("pi server: {}", encode_node_utf8(&error));
+            Some(1)
+        }
+    }
+}
+
+/// Returns the default SSH command used by a spoke when no command override is set.
+pub fn default_hub_command(hub: &JsString) -> Vec<JsString> {
+    [
+        "ssh".to_owned(),
+        "-T".to_owned(),
+        "-o".to_owned(),
+        "BatchMode=yes".to_owned(),
+        "-o".to_owned(),
+        "ConnectTimeout=10".to_owned(),
+        encode_node_utf8(hub),
+        "~/.local/bin/pi".to_owned(),
+        "server".to_owned(),
+        "--link".to_owned(),
+    ]
+    .into_iter()
+    .map(JsString::from)
+    .collect()
+}
+
+#[cfg(unix)]
+async fn run_stdio_connector(path: &Path) -> Result<(), JsString> {
+    let socket = UnixStream::connect(path)
+        .await
+        .map_err(|error| JsString::from(error.to_string()))?;
+    let (mut reader, mut writer) = socket.into_split();
+    let mut stdin = tokio::io::stdin();
+    let mut stdout = tokio::io::stdout();
+    let input_to_socket = async {
+        tokio::io::copy(&mut stdin, &mut writer)
+            .await
+            .map_err(|error| JsString::from(error.to_string()))?;
+        writer
+            .shutdown()
+            .await
+            .map_err(|error| JsString::from(error.to_string()))
+    };
+    let socket_to_output = async {
+        tokio::io::copy(&mut reader, &mut stdout)
+            .await
+            .map_err(|error| JsString::from(error.to_string()))?;
+        stdout.flush().await.map_err(|error| JsString::from(error.to_string()))
+    };
+    tokio::try_join!(input_to_socket, socket_to_output)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+async fn run_stdio_connector(_path: &Path) -> Result<(), JsString> {
+    Err(JsString::from("pi server requires Unix domain sockets"))
+}
+
+#[cfg(unix)]
+async fn run_server() -> Result<(), JsString> {
+    let path = socket_path().map_err(|error| JsString::from(error.to_string()))?;
+    let settings = load_server_settings()?;
+    let host_id = crate::cli::server_wire::server_host_id();
+    let mut hub = (settings.hub.as_ref() == Some(&host_id)).then(|| ServerHub::new(host_id.clone()));
+    let workers = Arc::new(Mutex::new(IndexMap::new()));
+    let clients: ServerClients = Arc::new(Mutex::new(Vec::new()));
+    let revisions = Arc::new(Mutex::new(RevisionCounters::default()));
+    let publish_updates = create_update_publisher(Arc::clone(&workers), Arc::clone(&clients), Arc::clone(&revisions));
+    if let Some(hub) = hub.as_mut() {
+        let clients = Arc::clone(&clients);
+        hub.add_listener(Arc::new(move |frame| {
+            if let Some(subscription) = hub_event_scope(&frame) {
+                broadcast(&clients, subscription, &[frame]);
+            }
+        }));
+    }
+    let server_instance_id = pi_ai::utils::random_uuid::random_uuid()
+        .map(JsString::from)
+        .map_err(|error| JsString::from(error.to_string()))?;
+    let state = Arc::new(ServerState {
+        workers: Arc::clone(&workers),
+        server_instance_id: server_instance_id.clone(),
+        revisions,
+        publish_updates,
+        hub: Mutex::new(hub),
+    });
+    prepare_socket_directory(&path)?;
+    remove_stale_socket(&path).await?;
+    let listener = UnixListener::bind(&path).map_err(|error| socket_io_error("listen", &path, error))?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(SOCKET_MODE))
+        .map_err(|error| socket_io_error("chmod", &path, error))?;
+
+    let (shutdown_sender, shutdown_receiver) = watch::channel(false);
+    let mut update_task = tokio::spawn(update_timer(Arc::clone(&state)));
+    let spoke_link = match (&settings.hub, state.hub.lock().expect("server hub lock").is_none()) {
+        (Some(hub_name), true) => {
+            let command = settings
+                .hub_command
+                .clone()
+                .unwrap_or_else(|| default_hub_command(hub_name));
+            let hello = object([
+                ("type", JsValue::String("link_hello".into())),
+                ("version", JsValue::Number(PROTOCOL_VERSION as f64)),
+                ("hostId", JsValue::String(host_id)),
+                ("serverInstanceId", JsValue::String(server_instance_id)),
+            ]);
+            Some(start_spoke_link(
+                command,
+                hello,
+                Arc::clone(&state),
+                Arc::clone(&clients),
+            )?)
+        }
+        _ => None,
+    };
+
+    let result = serve_until_shutdown(listener, Arc::clone(&state), clients, shutdown_sender).await;
+    if let Some((stop, task)) = spoke_link {
+        let _ = stop.send(true);
+        let _ = task.await;
+    }
+    update_task.abort();
+    terminate_workers(&workers);
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
+#[cfg(not(unix))]
+async fn run_server() -> Result<(), JsString> {
+    Err(JsString::from("pi server requires Unix domain sockets"))
+}
+
+fn load_server_settings() -> Result<ServerSettings, JsString> {
+    let cwd = crate::utils::paths::process_cwd().map_err(|error| JsString::from(error.to_string()))?;
+    let agent_dir = crate::config::get_agent_dir().map_err(|error| error.message().clone())?;
+    let settings = SettingsManager::create(
+        &cwd,
+        Some(&agent_dir),
+        SettingsManagerCreateOptions {
+            project_trusted: Some(false),
+        },
+    )
+    .map_err(|error| error.message().clone())?
+    .get_merged_settings();
+    let server = settings.get("server").and_then(JsValue::as_object);
+    let hub = server
+        .and_then(|server| server.get("hub"))
+        .and_then(JsValue::as_string)
+        .cloned();
+    let hub_command = match server.and_then(|server| server.get("hubCommand")) {
+        None | Some(JsValue::Null) => None,
+        Some(JsValue::Array(command)) => Some(
+            command
+                .iter()
+                .map(|argument| {
+                    argument
+                        .as_string()
+                        .cloned()
+                        .ok_or_else(|| JsString::from("server.hubCommand must be an array of strings"))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        Some(_) => return Err(JsString::from("server.hubCommand must be an array of strings")),
+    };
+    Ok(ServerSettings { hub, hub_command })
+}
+
+#[cfg(unix)]
+fn prepare_socket_directory(path: &Path) -> Result<(), JsString> {
+    let directory = path
+        .parent()
+        .ok_or_else(|| JsString::from("Server socket path has no parent directory"))?;
+    std::fs::create_dir_all(directory).map_err(|error| socket_io_error("mkdir", directory, error))?;
+    std::fs::set_permissions(directory, std::fs::Permissions::from_mode(SERVER_DIR_MODE))
+        .map_err(|error| socket_io_error("chmod", directory, error))
+}
+
+#[cfg(unix)]
+async fn serve_until_shutdown(
+    listener: UnixListener,
+    state: Arc<ServerState>,
+    clients: ServerClients,
+    shutdown: watch::Sender<bool>,
+) -> Result<(), JsString> {
+    let mut connections = JoinSet::new();
+    let signal = shutdown_signal();
+    tokio::pin!(signal);
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let (socket, _) = accepted.map_err(|error| JsString::from(error.to_string()))?;
+                connections.spawn(serve_connection(socket, Arc::clone(&state), Arc::clone(&clients), shutdown.subscribe()));
+            }
+            _ = &mut signal => break,
+            Some(result) = connections.join_next(), if !connections.is_empty() => {
+                if let Err(error) = result {
+                    eprintln!("pi server connection: {error}");
+                }
+            }
+        }
+    }
+    let _ = shutdown.send(true);
+    while connections.join_next().await.is_some() {}
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let Ok(mut terminate) = signal(SignalKind::terminate()) else {
+        let _ = tokio::signal::ctrl_c().await;
+        return;
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = terminate.recv() => {}
+    }
+}
+
+#[cfg(unix)]
+async fn serve_connection(
+    socket: UnixStream,
+    state: Arc<ServerState>,
+    clients: ServerClients,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let (reader, writer) = socket.into_split();
+    let (output, mut writer_task) = FrameWriteQueue::spawn(writer);
+    let client = create_socket_client(&output, &state, &clients);
+    let mut link = None;
+    let outcome = {
+        let read = read_socket_frames(
+            reader,
+            output.clone(),
+            Arc::clone(&client),
+            Arc::clone(&state),
+            Arc::clone(&clients),
+            &mut link,
+        );
+        tokio::pin!(read);
+        tokio::select! {
+            result = &mut read => ConnectionExit::Read(result),
+            result = &mut writer_task => ConnectionExit::Writer(result),
+            _ = wait_for_shutdown(&mut shutdown) => ConnectionExit::Shutdown,
+        }
+    };
+    match &outcome {
+        ConnectionExit::Read(Err(error)) => eprintln!("pi server connection: {}", encode_node_utf8(error)),
+        ConnectionExit::Writer(Ok(Err(error))) => eprintln!("pi server connection: {error}"),
+        ConnectionExit::Writer(Err(error)) => eprintln!("pi server connection: {error}"),
+        _ => {}
+    }
+    if let Some(link) = link {
+        if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+            hub.disconnect(&link);
+        }
+    } else {
+        release_protocol_client(&client, &state, &clients);
+    }
+    drop(client);
+    drop(output);
+    if !writer_task.is_finished() {
+        if matches!(outcome, ConnectionExit::Read(Ok(()))) {
+            if let Err(error) = (&mut writer_task).await
+                && !error.is_cancelled()
+            {
+                eprintln!("pi server connection: {error}");
+            }
+        } else {
+            writer_task.abort();
+        }
+    }
+}
+
+enum ConnectionExit {
+    Read(Result<(), JsString>),
+    Writer(Result<Result<(), FrameWriteFailure>, tokio::task::JoinError>),
+    Shutdown,
+}
+
+#[cfg(unix)]
+fn create_socket_client(output: &FrameWriteQueue, state: &ServerState, clients: &ServerClients) -> SharedClient {
+    let output = output.clone();
+    let send: ClientSend = Arc::new(move |frame| {
+        let _ = output.enqueue(&frame);
+    });
+    let hub_client = state
+        .hub
+        .lock()
+        .expect("server hub lock")
+        .as_mut()
+        .map(|hub| hub.add_client(Arc::clone(&send)));
+    let client = Arc::new(Mutex::new(Client {
+        send,
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client,
+    }));
+    clients.lock().expect("server clients lock").push(Arc::clone(&client));
+    client
+}
+
+#[cfg(unix)]
+async fn read_socket_frames(
+    mut reader: tokio::net::unix::OwnedReadHalf,
+    output: FrameWriteQueue,
+    client: SharedClient,
+    state: Arc<ServerState>,
+    clients: ServerClients,
+    link: &mut Option<HubLinkToken>,
+) -> Result<(), JsString> {
+    let mut decoder = FrameDecoder::default();
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let count = reader
+            .read(&mut buffer)
+            .await
+            .map_err(|error| JsString::from(error.to_string()))?;
+        if count == 0 {
+            return Ok(());
+        }
+        for decoded in decoder
+            .push(&buffer[..count])
+            .map_err(|error| JsString::from(error.to_string()))?
+        {
+            let frame = match decoded {
+                DecodedFrame::Object(frame) => frame,
+                DecodedFrame::Invalid(_) => {
+                    let error = object([
+                        ("type", JsValue::String("response".into())),
+                        ("success", JsValue::Bool(false)),
+                        (
+                            "error",
+                            object([
+                                ("code", JsValue::String("invalid_json".into())),
+                                ("message", JsValue::String("Invalid JSON frame".into())),
+                            ]),
+                        ),
+                    ]);
+                    let _ = output.enqueue(&error);
+                    continue;
+                }
+            };
+            if let Some(link) = link.as_ref() {
+                if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+                    hub.accept(link, &frame);
+                }
+                continue;
+            }
+            if frame
+                .get("type")
+                .and_then(JsValue::as_string)
+                .is_some_and(|kind| kind == "link_hello")
+            {
+                let token = register_link(&frame, &output, &state);
+                if token.is_some() {
+                    release_protocol_client(&client, &state, &clients);
+                    *link = token;
+                } else {
+                    return Ok(());
+                }
+                continue;
+            }
+            let state = Arc::clone(&state);
+            let client = Arc::clone(&client);
+            tokio::spawn(async move {
+                handle_command(frame.as_object().cloned().unwrap_or_default(), client, &state).await;
+            });
+        }
+    }
+}
+
+#[cfg(unix)]
+fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState) -> Option<HubLinkToken> {
+    let reject = |code: &str, message: &str| {
+        let response = object([
+            ("type", JsValue::String("link_hello_rejected".into())),
+            (
+                "error",
+                object([
+                    ("code", JsValue::String(code.into())),
+                    ("message", JsValue::String(message.into())),
+                ]),
+            ),
+        ]);
+        let _ = output.enqueue(&response);
+    };
+    let mut guard = state.hub.lock().expect("server hub lock");
+    let Some(hub) = guard.as_mut() else {
+        reject("not_hub", "This server is not the hub");
+        return None;
+    };
+    let version = frame.get("version").and_then(JsValue::as_number);
+    let host_id = frame.get("hostId").and_then(JsValue::as_string);
+    let server_instance_id = frame.get("serverInstanceId").and_then(JsValue::as_string);
+    if version != Some(PROTOCOL_VERSION as f64)
+        || host_id.is_none_or(JsString::is_empty)
+        || server_instance_id.is_none()
+    {
+        reject(
+            "invalid_link_hello",
+            "version 1, hostId, and serverInstanceId are required",
+        );
+        return None;
+    }
+    let host_id = host_id.expect("validated spoke host ID");
+    if host_id == &hub.host_id {
+        reject("invalid_link_hello", "A spoke cannot use the hub's host ID");
+        return None;
+    }
+    let Some(link) = hub.register(
+        host_id.clone(),
+        server_instance_id.expect("validated instance ID").clone(),
+        Arc::new({
+            let output = output.clone();
+            move |frame| {
+                let _ = output.enqueue(&frame);
+            }
+        }),
+    ) else {
+        reject(
+            "duplicate_host",
+            &format!("A live link already exists for {}", encode_node_utf8(host_id)),
+        );
+        return None;
+    };
+    let ack = object([
+        ("type", JsValue::String("link_hello_ack".into())),
+        ("version", JsValue::Number(PROTOCOL_VERSION as f64)),
+        ("hostId", JsValue::String(hub.host_id.clone())),
+    ]);
+    let _ = output.enqueue(&ack);
+    Some(link)
+}
+
+#[cfg(unix)]
+fn release_protocol_client(client: &SharedClient, state: &ServerState, clients: &ServerClients) {
+    clients
+        .lock()
+        .expect("server clients lock")
+        .retain(|existing| !Arc::ptr_eq(existing, client));
+    let hub_client = client.lock().expect("client lock").hub_client.clone();
+    if let Some(hub_client) = hub_client
+        && let Some(hub) = state.hub.lock().expect("server hub lock").as_mut()
+    {
+        hub.remove_client(&hub_client);
+    }
+    release_client(client, &state.workers);
+}
+
+#[cfg(unix)]
+fn create_update_publisher(
+    workers: Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
+    clients: ServerClients,
+    revisions: Arc<Mutex<RevisionCounters>>,
+) -> Arc<dyn Fn() + Send + Sync> {
+    let snapshots = Arc::new(Mutex::new(UpdateSnapshots::default()));
+    Arc::new(move || {
+        if let Err(error) = publish_updates(&workers, &clients, &revisions, &snapshots) {
+            eprintln!("pi server update: {}", encode_node_utf8(&error));
+        }
+    })
+}
+
+#[cfg(unix)]
+fn publish_updates(
+    workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
+    clients: &ServerClients,
+    revisions: &Arc<Mutex<RevisionCounters>>,
+    snapshots: &Arc<Mutex<UpdateSnapshots>>,
+) -> Result<(), JsString> {
+    let (current_sessions, current_questions) = collect_update_snapshots(workers)?;
+    let mut previous = snapshots.lock().expect("server update snapshot lock");
+    let mut session_events = Vec::new();
+    let mut question_events = Vec::new();
+    {
+        let mut revisions = revisions.lock().expect("server revisions lock");
+        for (session_id, (serialized, session)) in &current_sessions {
+            if previous.sessions.get(session_id).map(|(prior, _)| prior) != Some(serialized) {
+                revisions.sessions += 1;
+                session_events.push(object([
+                    ("type", JsValue::String("session_updated".into())),
+                    ("revision", JsValue::Number(revisions.sessions as f64)),
+                    ("session", session.clone()),
+                ]));
+            }
+        }
+        for session_id in previous.sessions.keys() {
+            if !current_sessions.contains_key(session_id) {
+                revisions.sessions += 1;
+                session_events.push(object([
+                    ("type", JsValue::String("session_removed".into())),
+                    ("revision", JsValue::Number(revisions.sessions as f64)),
+                    ("sessionId", JsValue::String(session_id.clone())),
+                ]));
+            }
+        }
+        for (question_id, (serialized, question)) in &current_questions {
+            if previous.questions.get(question_id).map(|(prior, _)| prior) != Some(serialized) {
+                revisions.questions += 1;
+                question_events.push(object([
+                    ("type", JsValue::String("question_updated".into())),
+                    ("revision", JsValue::Number(revisions.questions as f64)),
+                    ("question", question.clone()),
+                ]));
+            }
+        }
+        for (question_id, (_, question)) in &previous.questions {
+            if current_questions.contains_key(question_id)
+                || question
+                    .get("state")
+                    .and_then(JsValue::as_string)
+                    .is_none_or(|state| state != "pending")
+            {
+                continue;
+            }
+            let mut cancelled = question.clone();
+            if let Some(cancelled) = cancelled.as_object_mut() {
+                cancelled.insert("state".into(), JsValue::String("cancelled".into()));
+                cancelled.insert("answerable".into(), JsValue::Bool(false));
+            }
+            revisions.questions += 1;
+            question_events.push(object([
+                ("type", JsValue::String("question_updated".into())),
+                ("revision", JsValue::Number(revisions.questions as f64)),
+                ("question", cancelled),
+            ]));
+        }
+    }
+    broadcast(clients, Subscription::Sessions, &session_events);
+    broadcast(clients, Subscription::Questions, &question_events);
+    previous.sessions = current_sessions;
+    previous.questions = current_questions;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn collect_update_snapshots(
+    workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
+) -> Result<
+    (
+        IndexMap<JsString, (String, JsValue)>,
+        IndexMap<JsString, (String, JsValue)>,
+    ),
+    JsString,
+> {
+    let workers = workers.lock().expect("server worker map lock");
+    let sessions = session_summaries(&workers).map_err(|error| error.message().clone())?;
+    let worker_states = workers
+        .values()
+        .map(|worker| worker.lock().expect("worker state lock"))
+        .collect::<Vec<_>>();
+    let worker_views = worker_states
+        .iter()
+        .map(|worker| WorkerQuestionView::from(&**worker))
+        .collect::<Vec<_>>();
+    let questions = question_updates(&worker_views).map_err(|error| error.message().clone())?;
+    Ok((
+        snapshot_entries(sessions, "sessionId"),
+        snapshot_entries(questions, "questionId"),
+    ))
+}
+
+#[cfg(unix)]
+fn snapshot_entries(entries: Vec<JsObject>, id_key: &str) -> IndexMap<JsString, (String, JsValue)> {
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let id = entry.get(id_key)?.as_string()?.clone();
+            let value = JsValue::Object(entry);
+            Some((id, (stringify_lossless(&value), value)))
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+async fn update_timer(state: Arc<ServerState>) {
+    let first_tick = tokio::time::Instant::now() + UPDATE_INTERVAL;
+    let mut interval = tokio::time::interval_at(first_tick, UPDATE_INTERVAL);
+    loop {
+        interval.tick().await;
+        (state.publish_updates)();
+    }
+}
+
+#[cfg(unix)]
+fn terminate_workers(workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>) {
+    for worker in workers.lock().expect("server worker map lock").values() {
+        if let Some(child) = worker.lock().expect("worker state lock").child.as_ref() {
+            child.kill();
+        }
+    }
+}
+
+#[cfg(unix)]
+fn broadcast(clients: &ServerClients, subscription: Subscription, frames: &[JsValue]) {
+    let clients = clients.lock().expect("server clients lock").clone();
+    for client in clients {
+        let send = {
+            let client = client.lock().expect("client lock");
+            let subscriptions = client.subscriptions.lock().expect("client subscriptions lock");
+            subscriptions.contains(&subscription).then(|| Arc::clone(&client.send))
+        };
+        if let Some(send) = send {
+            for frame in frames {
+                send(frame.clone());
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn hub_event_scope(frame: &JsValue) -> Option<Subscription> {
+    let kind = frame.get("type").and_then(JsValue::as_string)?;
+    match encode_node_utf8(kind).as_str() {
+        "machine_updated" => Some(Subscription::Machines),
+        "session_updated" | "session_removed" => Some(Subscription::Sessions),
+        "question_updated" => Some(Subscription::Questions),
+        "resync_required" => match frame
+            .get("scope")
+            .and_then(JsValue::as_string)
+            .map(encode_node_utf8)
+            .as_deref()
+        {
+            Some("sessions") => Some(Subscription::Sessions),
+            Some("questions") => Some(Subscription::Questions),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[cfg(unix)]
+async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
+    if !*shutdown.borrow() {
+        let _ = shutdown.changed().await;
+    }
+}
+
+#[cfg(unix)]
+fn socket_io_error(operation: &str, path: &Path, error: std::io::Error) -> JsString {
+    let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
+    JsString::from(pi_js_compat::node_fs::node_fs_error(&error, operation, &path))
+}
+
+#[cfg(unix)]
+fn object(fields: impl IntoIterator<Item = (&'static str, JsValue)>) -> JsValue {
+    JsValue::Object(
+        fields
+            .into_iter()
+            .map(|(key, value)| (JsString::from(key), value))
+            .collect(),
+    )
+}
