@@ -6019,12 +6019,12 @@ impl InteractiveMode {
             .into_iter()
             .filter(|command| !builtin_names.contains(&command.invocation_name))
             .collect();
-        let extension_command_names: HashSet<JsString> =
-            extension_commands.iter().map(|command| command.name.clone()).collect();
+        let mut taken_command_names = builtin_names;
+        taken_command_names.extend(extension_commands.iter().map(|command| command.invocation_name.clone()));
         let templates = self.session().prompt_templates();
         for template in templates
             .into_iter()
-            .filter(|template| !extension_command_names.contains(&template.name))
+            .filter(|template| !taken_command_names.contains(&template.name))
         {
             let mut slash = SlashCommand::new(&template.name);
             slash.description =
@@ -16091,7 +16091,7 @@ mod ui_tests {
             .run_until(async {
                 let extension_runtime = crate::core::extensions::create_extension_runtime();
                 let mut extensions = Vec::new();
-                for (index, name) in ["model", "model", "alpha"].into_iter().enumerate() {
+                for (index, name) in ["model", "model", "alpha", "alpha"].into_iter().enumerate() {
                     let name = name.to_owned();
                     let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
                         api.register_command(name.clone(), None, None, Arc::new(|_, _| Box::pin(async { Ok(()) })))
@@ -16110,7 +16110,7 @@ mod ui_tests {
                         .unwrap(),
                     );
                 }
-                let prompts = ["model", "alpha", "solo"]
+                let prompts = ["model", "alpha", "solo", "reload"]
                     .into_iter()
                     .map(|name| {
                         let file_path = JsString::from(format!("/virtual/prompts/{name}.md"));
@@ -16174,7 +16174,34 @@ mod ui_tests {
                 assert!(model.iter().any(|name| name == "model:2"), "{model:?}");
                 let alpha = suggestions(Rc::clone(&provider), "/alpha").await;
                 assert_eq!(alpha.iter().filter(|name| *name == "alpha").count(), 1, "{alpha:?}");
-                assert_eq!(suggestions(provider, "/solo").await, [JsString::from("solo")]);
+                let reload = Rc::clone(&provider)
+                    .get_suggestions(
+                        vec![JsString::from("/re")],
+                        0,
+                        3,
+                        pi_tui::autocomplete::AutocompleteOptions {
+                            signal: Default::default(),
+                            force: true,
+                        },
+                    )
+                    .await
+                    .unwrap()
+                    .items;
+                let exposes_reload_template =
+                    reload
+                        .iter()
+                        .filter_map(|item| item.description.as_ref())
+                        .any(|description| {
+                            description
+                                .to_utf8()
+                                .expect("fixture description is ASCII")
+                                .contains("reload template")
+                        });
+                assert!(!exposes_reload_template, "{reload:?}");
+                assert_eq!(
+                    suggestions(Rc::clone(&provider), "/solo").await,
+                    [JsString::from("solo")]
+                );
                 mode.stop().unwrap();
             })
             .await;

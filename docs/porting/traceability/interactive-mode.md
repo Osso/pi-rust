@@ -36,7 +36,11 @@ Frozen tool-output expansion toggles loaded resources, chat, and pending message
 
 ## Re-pin 258073c32: autocomplete command shadowing
 
-Frozen autocomplete removes prompt templates whose names an extension command takes, and filters extension commands by their resolved invocation names so aliases such as `model:1` remain available beside built-in `/model`. Rust now applies those checks in the same order. `autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases` covers built-in aliases, extension/template name collisions, and an unaffected template; VERIFIED: it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/autocomplete-shadow-test.log`.
+Frozen autocomplete removes prompt templates whose names an extension command takes, and filters extension commands by their resolved invocation names so aliases such as `model:1` remain available beside built-in `/model`. Rust now applies those checks in the same order. `autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases` covers extension/template name collisions and an unaffected template; VERIFIED: the baseline passes 1/1 at `/tmp/pi-rust-repin2/interactive2/autocomplete-shadow-test.log`.
+
+## Re-pin e731bb033: autocomplete template shadowing
+
+Frozen completions now remove templates taken by built-in commands as well as resolved extension invocation names. Rust builds the same taken-name set. The expanded `autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases` case covers `/reload` versus its template and keeps `/alpha`'s template when the extension commands resolve to `/alpha:1` and `/alpha:2`; it passes 1/1 after the added filter. The pre-fix test reproduced the missing alias-adjacent template.
 
 ## Re-pin 258073c32: live bash expansion
 
