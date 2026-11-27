@@ -46,7 +46,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 ## Known gaps (current cycle)
 - Approved deep-core/image/return-field representability gaps and runtime timer-warning gap are listed per field in [traceability](../porting/traceability/rpc-mode.md); no silent coercion or drop.
 - Rust signal registration remains Unix-only; Windows signal parity is not proven.
-- Whole-module behavior proof: the 29 actual-source/native process cases and 9 owned unit/surface/ordered-process cases are the prior checkpoint. Current re-pin tests and integration gates remain open.
+- Whole-module behavior proof: the 29 actual-source/native process cases and 9 owned unit/surface/ordered-process cases are the prior checkpoint. Row 23's EOF-dialog and session-idle deltas have focused tests; the full mode suite and workspace-level gates remain deferred to integration.
 
 ## Out of scope
 - The 2026-10-24 RPC ingress ruling supersedes a blanket typed-command parsing exclusion: apply a simple first-core JS conversion where defined; otherwise reject deep wrong-typed core inputs explicitly and list every affected field as an approved gap in traceability. RPC-local operations remain exact for all JSON values.
