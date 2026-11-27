@@ -267,11 +267,10 @@ fn runner_requests_results_and_session_keys_match_the_typescript_wire_format() {
         "#!/usr/bin/env python3\nimport sys\nsys.stdin.readline()\n",
     );
     let target = PyrunSessionProxyTarget {
-        cwd: directory.path().to_str().expect("utf-8 test path").into(),
-        pyrun_session_id: "work".into(),
         runner_options: PyrunRunnerOptions {
             command: Some(runner.to_str().expect("utf-8 test path").into()),
             args: Some(vec!["--flag".into()]),
+            cwd: Some(directory.path().to_str().expect("utf-8 test path").into()),
             ..Default::default()
         },
         session_path: directory

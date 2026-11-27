@@ -1,5 +1,6 @@
 //! Local and remote Supervisor session inspection.
 
+use std::collections::HashSet;
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -8,10 +9,17 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use tokio::sync::mpsc;
 
-use crate::core::session_control_db::{ControlDbError, SupervisorReplyRoute};
+use crate::core::session_control_db::{
+    ControlDbError, RuntimeMailboxAddress, SupervisorReplyRoute, register_temporary_runtime_mailbox_waiter,
+};
 use crate::supervisor::mail;
 
 const REMOTE_INSPECTION_TIMEOUT: Duration = Duration::from_millis(30_000);
+
+/// Return names only for requested local session IDs.
+pub fn lookup_session_names(control_db_path: &JsString, session_ids: &[JsString]) -> Result<JsObject, ControlDbError> {
+    pi_coding_agent_storage::core::session_inspection::lookup_session_names(control_db_path, session_ids)
+}
 
 /// Inputs for a remote session inspection.
 pub struct InspectRemoteSessionInput {
@@ -48,6 +56,119 @@ pub async fn inspect_remote_session(input: InspectRemoteSessionInput) -> Result<
         &input.target_host,
     )
     .await
+}
+
+/// Looks up only the requested names on a remote host; relay failures return an empty object.
+pub async fn lookup_remote_session_names(
+    control_db_path: &JsString,
+    target_host: &JsString,
+    session_ids: &[JsString],
+    signal: Option<&AbortSignal>,
+) -> Result<JsObject, ControlDbError> {
+    if session_ids.is_empty() {
+        return Ok(JsObject::new());
+    }
+    let route = generate_name_lookup_route()?;
+    let recipient = RuntimeMailboxAddress {
+        session_id: route.session_id.clone(),
+        agent_id: route.agent_id.clone(),
+    };
+    let unregister = register_temporary_runtime_mailbox_waiter(control_db_path, &recipient)?;
+    let result =
+        lookup_remote_session_names_with_route(control_db_path, target_host, session_ids, signal, &route).await;
+    unregister()?;
+    result
+}
+
+async fn lookup_remote_session_names_with_route(
+    control_db_path: &JsString,
+    target_host: &JsString,
+    session_ids: &[JsString],
+    signal: Option<&AbortSignal>,
+    route: &SupervisorReplyRoute,
+) -> Result<JsObject, ControlDbError> {
+    if signal.is_some_and(AbortSignal::aborted) {
+        return Ok(JsObject::new());
+    }
+    let timeout = tokio::time::sleep(REMOTE_INSPECTION_TIMEOUT);
+    tokio::pin!(timeout);
+    let Ok(mut watcher) = mail::watch_supervisor_replies(control_db_path, route) else {
+        return Ok(JsObject::new());
+    };
+    let (mut cancel_receiver, abort_subscription) = subscribe_to_abort(signal);
+    if mail::send_session_names_request(control_db_path, target_host, session_ids, route).is_err() {
+        return Ok(JsObject::new());
+    }
+    let has_abort_listener = abort_subscription.is_some();
+    Ok(wait_for_name_lookup_reply(
+        &mut watcher,
+        &mut timeout,
+        &mut cancel_receiver,
+        has_abort_listener,
+        target_host,
+        session_ids,
+    )
+    .await)
+}
+
+async fn wait_for_name_lookup_reply(
+    watcher: &mut mail::SupervisorReplyWatcher,
+    timeout: &mut Pin<&mut tokio::time::Sleep>,
+    cancel_receiver: &mut mpsc::UnboundedReceiver<()>,
+    has_abort_listener: bool,
+    target_host: &JsString,
+    session_ids: &[JsString],
+) -> JsObject {
+    loop {
+        tokio::select! {
+            reply = watcher.recv() => {
+                if let Some(reply) = reply {
+                    return read_name_lookup_reply(&reply, target_host, session_ids);
+                }
+            }
+            _ = timeout.as_mut() => return JsObject::new(),
+            _ = cancel_receiver.recv(), if has_abort_listener => return JsObject::new(),
+        }
+    }
+}
+
+fn read_name_lookup_reply(reply: &JsObject, target_host: &JsString, session_ids: &[JsString]) -> JsObject {
+    if reply.get("senderHost").and_then(JsValue::as_string) != Some(target_host) {
+        return JsObject::new();
+    }
+    let Some(response) = reply.get("response").and_then(JsValue::as_object) else {
+        return JsObject::new();
+    };
+    if response.get("kind").and_then(JsValue::as_string) != Some(&JsString::from("inspection")) {
+        return JsObject::new();
+    }
+    let Some(returned_names) = response.get("sessionNames").and_then(JsValue::as_object) else {
+        return JsObject::new();
+    };
+    let requested = session_ids.iter().cloned().collect::<HashSet<_>>();
+    let mut names = JsObject::new();
+    for (session_id, value) in returned_names {
+        let Some(name) = value.as_string().filter(|name| !name.trim().is_empty()) else {
+            continue;
+        };
+        if requested.contains(session_id) {
+            names.insert(session_id.clone(), JsValue::String(name.clone()));
+        }
+    }
+    names
+}
+
+fn generate_name_lookup_route() -> Result<SupervisorReplyRoute, ControlDbError> {
+    let session_suffix =
+        pi_ai::utils::random_uuid::random_uuid().map_err(|error| ControlDbError::new(error.to_string()))?;
+    let request_id =
+        pi_ai::utils::random_uuid::random_uuid().map_err(|error| ControlDbError::new(error.to_string()))?;
+    Ok(SupervisorReplyRoute {
+        session_id: js_format!("pi-questions-{}", session_suffix),
+        agent_id: Some("name-lookup".into()),
+        request_id: request_id.into(),
+        host: None,
+    })
 }
 
 fn generate_inspection_route(session_id: JsString) -> Result<SupervisorReplyRoute, ControlDbError> {

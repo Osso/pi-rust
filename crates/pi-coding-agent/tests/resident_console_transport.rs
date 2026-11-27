@@ -10,10 +10,15 @@ use pi_coding_agent::core::resident_console_transport::{
 use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
+use tokio::net::{UnixListener, UnixStream};
 
 type Snapshot = ResidentConsoleSnapshot<Value>;
 type Listeners = Arc<Mutex<Vec<(u64, Arc<dyn Fn(Value) + Send + Sync>)>>>;
+
+const UTF8_E_ACUTE_TRAILING_BYTE: u8 = 0xa9;
+const SOCKET_TEST_DELAY: Duration = Duration::from_millis(20);
+const CLIENT_REPLACEMENT_DELAY: Duration = Duration::from_millis(50);
+const DISCONNECT_CALLBACK_TIMEOUT: Duration = Duration::from_millis(200);
 
 fn snapshot() -> Snapshot {
     ResidentConsoleSnapshot {
@@ -476,6 +481,161 @@ async fn rejects_an_active_socket_and_recovers_a_stale_one() {
     let third = ResidentConsoleServer::new(options(&path, Arc::clone(&host)));
     third.start().await.expect("stale socket must be replaced");
     third.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn reads_a_snapshot_when_utf8_is_split_between_socket_reads() {
+    let (_directory, path) = socket_path();
+    let listener = UnixListener::bind(&path).unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut request = String::new();
+        reader.read_line(&mut request).await.unwrap();
+        let mut stream = reader.into_inner();
+        let frame = format!(
+            "{}\n",
+            json!({
+                "type": "attached",
+                "version": RESIDENT_CONSOLE_PROTOCOL_VERSION,
+                "service": "architect",
+                "sessionId": "supervisor",
+                "cwd": "/resident",
+                "generation": 9,
+                "branch": [{"value": "café"}],
+            })
+        );
+        let boundary = frame
+            .as_bytes()
+            .iter()
+            .position(|byte| *byte == UTF8_E_ACUTE_TRAILING_BYTE)
+            .expect("UTF-8 frame must contain the final byte of é");
+        stream.write_all(&frame.as_bytes()[..boundary]).await.unwrap();
+        tokio::time::sleep(SOCKET_TEST_DELAY).await;
+        stream.write_all(&frame.as_bytes()[boundary..]).await.unwrap();
+    });
+
+    let client: ResidentConsoleClient<Value, Value> =
+        ResidentConsoleClient::connect(&path, ResidentConsoleService::Architect)
+            .await
+            .expect("split UTF-8 snapshot must decode");
+    assert_eq!(client.snapshot().branch, vec![json!({"value": "café"})]);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn sends_a_prompt_when_utf8_is_split_between_socket_reads() {
+    let (_directory, path) = socket_path();
+    let host = TestHost::new();
+    let server = ResidentConsoleServer::new(options(&path, Arc::clone(&host)));
+    server.start().await.unwrap();
+
+    let mut stream = UnixStream::connect(&path).await.unwrap();
+    stream
+        .write_all(b"{\"type\":\"attach\",\"version\":1,\"service\":\"architect\"}\n")
+        .await
+        .unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut attached = String::new();
+    reader.read_line(&mut attached).await.unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&attached).unwrap()["type"], "attached");
+    let mut stream = reader.into_inner();
+    let frame = format!("{}\n", json!({"type": "prompt", "id": "split", "text": "café"}));
+    let boundary = frame
+        .as_bytes()
+        .iter()
+        .position(|byte| *byte == UTF8_E_ACUTE_TRAILING_BYTE)
+        .expect("UTF-8 frame must contain the final byte of é");
+    stream.write_all(&frame.as_bytes()[..boundary]).await.unwrap();
+    tokio::time::sleep(SOCKET_TEST_DELAY).await;
+    stream.write_all(&frame.as_bytes()[boundary..]).await.unwrap();
+
+    let mut accepted = String::new();
+    BufReader::new(stream).read_line(&mut accepted).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&accepted).unwrap()["type"],
+        "prompt_accepted"
+    );
+    assert_eq!(host.prompts(), vec![(JsString::from("split"), JsString::from("café"))]);
+    server.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn delivers_events_received_with_the_attach_response_after_listener_registration() {
+    let (_directory, path) = socket_path();
+    let listener = UnixListener::bind(&path).unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut request = String::new();
+        reader.read_line(&mut request).await.unwrap();
+        let mut stream = reader.into_inner();
+        let attached = json!({
+            "type": "attached",
+            "version": RESIDENT_CONSOLE_PROTOCOL_VERSION,
+            "service": "architect",
+            "sessionId": "supervisor",
+            "cwd": "/resident",
+            "generation": 9,
+            "branch": [],
+        });
+        let event = json!({"type": "event", "sequence": 1, "event": {"type": "agent_start"}});
+        stream
+            .write_all(format!("{attached}\n{event}\n").as_bytes())
+            .await
+            .unwrap();
+    });
+
+    let client: ResidentConsoleClient<Value, Value> =
+        ResidentConsoleClient::connect(&path, ResidentConsoleService::Architect)
+            .await
+            .expect("client must attach");
+    server.await.unwrap();
+    tokio::time::sleep(SOCKET_TEST_DELAY).await;
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    let _subscription = client.on_event(Arc::new(move |event| sink.lock().unwrap().push(event.clone())));
+
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![ResidentConsoleEvent {
+            sequence: 1,
+            event: json!({"type": "agent_start"}),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn notifies_disconnect_listeners_registered_after_the_client_closed() {
+    let (_directory, path) = socket_path();
+    let host = TestHost::new();
+    let server = ResidentConsoleServer::new(options(&path, Arc::clone(&host)));
+    server.start().await.unwrap();
+    let first: ResidentConsoleClient<Value, Value> =
+        ResidentConsoleClient::connect(&path, ResidentConsoleService::Architect)
+            .await
+            .unwrap();
+    let _replacement: ResidentConsoleClient<Value, Value> =
+        ResidentConsoleClient::connect(&path, ResidentConsoleService::Architect)
+            .await
+            .unwrap();
+    tokio::time::sleep(CLIENT_REPLACEMENT_DELAY).await;
+
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let sender = Arc::new(Mutex::new(Some(sender)));
+    let callback_sender = Arc::clone(&sender);
+    let _subscription = first.on_disconnect(Arc::new(move |error| {
+        if let Some(sender) = callback_sender.lock().unwrap().take() {
+            let _ = sender.send(error);
+        }
+    }));
+    let error = tokio::time::timeout(DISCONNECT_CALLBACK_TIMEOUT, receiver)
+        .await
+        .expect("late disconnect listener must be called")
+        .expect("disconnect callback must send its result");
+
+    assert_eq!(error, None);
+    server.close().await.unwrap();
 }
 
 #[test]

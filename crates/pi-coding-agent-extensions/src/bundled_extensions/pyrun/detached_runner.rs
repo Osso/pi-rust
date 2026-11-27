@@ -340,6 +340,16 @@ struct PyrunSettlement {
     error: Option<JsString>,
 }
 
+fn session_cwd(manifest: &DetachedPyrunLaunchManifestData) -> Result<JsString, JsString> {
+    manifest
+        .runner_options
+        .cwd
+        .as_ref()
+        .filter(|cwd| !cwd.is_empty())
+        .cloned()
+        .ok_or_else(|| JsString::from("Detached Pyrun launch manifest has no cwd for its named session"))
+}
+
 /// `runDetachedPyrunRunner`.
 pub async fn run_detached_pyrun_runner(manifest_path: &JsString) -> Result<Option<i64>, JsString> {
     let manifest = wait_for_detached_pyrun_launch_manifest(manifest_path).await?;
@@ -355,6 +365,7 @@ pub async fn run_detached_pyrun_runner(manifest_path: &JsString) -> Result<Optio
             let client = super::session_proxy::PyrunSessionClient::new(
                 std::path::PathBuf::from(encode_node_utf8(socket_path)),
                 manifest.data.supervisor_process_identity.clone(),
+                session_cwd(&manifest.data)?,
             );
             run_detached_pyrun_settlement(&manifest, &client).await
         }

@@ -16,6 +16,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::utils::paths::node_dirname;
+
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json;
@@ -45,8 +47,6 @@ const DISCONNECT_POLL_MS: u64 = 50;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PyrunSessionProxyTarget {
-    pub cwd: JsString,
-    pub pyrun_session_id: JsString,
     pub runner_options: PyrunRunnerOptions,
     pub session_path: JsString,
 }
@@ -61,13 +61,19 @@ struct PyrunSessionProxyConfig {
 
 #[derive(Clone)]
 pub struct PyrunSessionClient {
+    cwd: JsString,
     owner: ProcessIdentity,
     socket_path: PathBuf,
 }
 
 struct SessionPython {
     client: PyrunRunnerClient,
-    busy: Mutex<bool>,
+    state: Mutex<SessionPythonState>,
+}
+
+struct SessionPythonState {
+    busy: bool,
+    idle_since: u128,
 }
 
 struct ProxyStart {
@@ -95,8 +101,6 @@ fn session_socket_path(target: &PyrunSessionProxyTarget) -> Result<PathBuf, JsSt
     ensure_private_socket_directory(&directory)?;
     let key = js_json::to_value(&json!([
         target.session_path,
-        target.pyrun_session_id,
-        target.cwd,
         target.runner_options.command,
         target.runner_options.args
     ]))
@@ -163,10 +167,7 @@ fn start_or_join_pyrun_proxy(
     let target = target.clone();
     let worker_start = Arc::clone(&start);
     tokio::task::spawn_blocking(move || {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            start_pyrun_session_proxy(socket_path, target, executable)
-        }))
-        .unwrap_or_else(|_| Err("Pyrun session proxy start thread panicked".into()));
+        let result = start_pyrun_session_proxy(socket_path, target, executable);
         let _ = worker_start.result.set(result);
         worker_start.ready.notify_waiters();
     });
@@ -244,44 +245,59 @@ fn start_pyrun_session_proxy(
         socket_path: socket_path.clone(),
     };
     let config_json = js_json::to_value(&config).map_err(|error| JsString::from(error.to_string()))?;
-    let mut child = spawn_pyrun_session_proxy(
-        &executable,
-        &target,
-        log.try_clone().map_err(|error| JsString::from(error.to_string()))?,
-        log,
-    )?;
-    write_pyrun_session_proxy_config(&mut child, &config_json)?;
-    let child = wait_for_pyrun_session_proxy(child, &socket_path, &log_path)?;
-    reap_pyrun_session_proxy(child)
+    let mut launcher = spawn_pyrun_session_proxy(&executable, &target, &log_path, log)?;
+    write_pyrun_session_proxy_config(&mut launcher, &config_json)?;
+    let proxy_pid = read_launched_proxy_pid(&mut launcher)?;
+    wait_for_pyrun_session_proxy(proxy_pid, &socket_path, &log_path)
 }
 
-fn reap_pyrun_session_proxy(mut child: Child) -> Result<(), JsString> {
-    std::thread::Builder::new()
-        .name("pyrun-proxy-reaper".to_owned())
-        .spawn(move || {
-            let _ = child.wait();
-        })
-        .map_err(|error| JsString::from(error.to_string()))?;
-    Ok(())
-}
+const PROXY_LAUNCH_SCRIPT: &str = r#"exec 4<&0; log=$1; shift; "$@" <&4 4<&- >>"$log" 2>&1 & echo $!"#;
 
 fn spawn_pyrun_session_proxy(
     executable: &Path,
     target: &PyrunSessionProxyTarget,
-    stdout: std::fs::File,
-    stderr: std::fs::File,
+    log_path: &Path,
+    log: std::fs::File,
 ) -> Result<Child, JsString> {
-    Command::new(executable)
+    let session_directory = node_dirname(&target.session_path);
+    Command::new("/bin/sh")
+        .args([
+            "-c",
+            PROXY_LAUNCH_SCRIPT,
+            "pi-pyrun-proxy",
+            log_path
+                .to_str()
+                .ok_or_else(|| JsString::from("Pyrun log path is not UTF-8"))?,
+        ])
+        .arg(executable)
         .arg(PYRUN_SESSION_PROXY_MODE)
-        .current_dir(js_json::encode_node_utf8(&target.cwd))
+        .current_dir(js_json::encode_node_utf8(&session_directory))
         .env_clear()
         .envs(pi_js_compat::process_env::vars())
         .stdin(Stdio::piped())
-        .stdout(stdout)
-        .stderr(stderr)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(log))
         .process_group(0)
         .spawn()
         .map_err(|error| JsString::from(error.to_string()))
+}
+
+fn read_launched_proxy_pid(launcher: &mut Child) -> Result<u32, JsString> {
+    let mut output = String::new();
+    launcher
+        .stdout
+        .take()
+        .ok_or_else(|| JsString::from("Pyrun session proxy launcher stdout is unavailable"))?
+        .read_to_string(&mut output)
+        .map_err(|error| JsString::from(error.to_string()))?;
+    launcher.wait().map_err(|error| JsString::from(error.to_string()))?;
+    let pid = output
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|pid| *pid > 0)
+        .ok_or_else(|| JsString::from("Pyrun session proxy launcher reported no PID"))?;
+    Ok(pid)
 }
 
 fn write_pyrun_session_proxy_config(child: &mut Child, config: &Value) -> Result<(), JsString> {
@@ -297,14 +313,15 @@ fn write_pyrun_session_proxy_config(child: &mut Child, config: &Value) -> Result
     Ok(())
 }
 
-fn wait_for_pyrun_session_proxy(mut child: Child, socket_path: &Path, log_path: &Path) -> Result<Child, JsString> {
+fn is_proxy_process_alive(pid: u32) -> bool {
+    crate::core::runtime_process::read_process_identity(pid)
+        .is_ok_and(|identity| crate::core::detached_bash_runner::is_process_identity_alive(&identity))
+}
+
+fn wait_for_pyrun_session_proxy(pid: u32, socket_path: &Path, log_path: &Path) -> Result<(), JsString> {
     let deadline = Instant::now() + Duration::from_millis(START_TIMEOUT_MS);
     while !can_connect_blocking(socket_path) {
-        let exited = child
-            .try_wait()
-            .map_err(|error| JsString::from(error.to_string()))?
-            .is_some();
-        if exited || Instant::now() >= deadline {
+        if !is_proxy_process_alive(pid) || Instant::now() >= deadline {
             let diagnostic = std::fs::read_to_string(log_path).map_err(|error| JsString::from(error.to_string()))?;
             let suffix = if diagnostic.trim().is_empty() {
                 String::new()
@@ -315,7 +332,7 @@ fn wait_for_pyrun_session_proxy(mut child: Child, socket_path: &Path, log_path: 
         }
         std::thread::sleep(Duration::from_millis(START_POLL_MS));
     }
-    Ok(child)
+    Ok(())
 }
 
 /// Reads the private config from stdin and serves until its owner exits or the idle timeout expires.
@@ -337,14 +354,26 @@ pub async fn run_pyrun_session_proxy_async() -> Result<(), JsString> {
     let listener = bind_pyrun_session_listener(&config.socket_path)?;
     let idle_exit_ms = read_pyrun_session_idle_ms();
     let owner = Arc::new(Mutex::new(config.owner));
-    let session = Arc::new(SessionPython {
-        client: PyrunRunnerClient::new(config.runner_options),
-        busy: Mutex::new(false),
-    });
-    serve_pyrun_session_listener(listener, Arc::clone(&session), owner, idle_exit_ms).await?;
-    session.client.dispose();
+    let pythons = Arc::new(Mutex::new(HashMap::new()));
+    let result = serve_pyrun_session_listener(
+        listener,
+        Arc::clone(&pythons),
+        config.runner_options,
+        owner,
+        idle_exit_ms,
+    )
+    .await;
+    for python in pythons
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .drain()
+        .map(|(_, python)| python)
+    {
+        python.client.dispose();
+    }
     remove_socket_artifact(&config.socket_path)?;
     remove_socket_artifact(&config.socket_path.with_extension("log"))?;
+    result?;
     Ok(())
 }
 
@@ -376,21 +405,34 @@ fn bind_pyrun_session_listener(socket_path: &Path) -> Result<tokio::net::UnixLis
 
 async fn serve_pyrun_session_listener(
     listener: tokio::net::UnixListener,
-    session: Arc<SessionPython>,
+    pythons: Arc<Mutex<HashMap<String, Arc<SessionPython>>>>,
+    runner_options: PyrunRunnerOptions,
     owner: Arc<Mutex<ProcessIdentity>>,
     idle_exit_ms: u64,
 ) -> Result<(), JsString> {
-    let connections = Arc::new(tokio::sync::Mutex::new(ConnectionState::new()));
+    let connections = Arc::new(tokio::sync::Mutex::new(ConnectionState::default()));
     let mut lifecycle = Box::pin(tokio::time::sleep(Duration::from_millis(OWNER_POLL_MS)));
     loop {
         tokio::select! {
             accepted = listener.accept() => {
                 let (socket, _) = accepted.map_err(|error| JsString::from(error.to_string()))?;
                 connections.lock().await.count += 1;
-                spawn_pyrun_session_connection(socket, Arc::clone(&session), Arc::clone(&owner), Arc::clone(&connections));
+                spawn_pyrun_session_connection(
+                    socket,
+                    Arc::clone(&pythons),
+                    runner_options.clone(),
+                    Arc::clone(&owner),
+                    Arc::clone(&connections),
+                );
             }
             () = &mut lifecycle => {
-                if should_exit_pyrun_session(&connections, &owner, idle_exit_ms).await {
+                let owner_alive = crate::core::detached_bash_runner::is_process_identity_alive(
+                    &owner.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                );
+                stop_idle_pythons(&pythons, if owner_alive { idle_exit_ms } else { 0 });
+                let has_connections = connections.lock().await.count != 0;
+                let has_pythons = !pythons.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty();
+                if !has_connections && !has_pythons {
                     break;
                 }
                 lifecycle = Box::pin(tokio::time::sleep(Duration::from_millis(OWNER_POLL_MS)));
@@ -400,52 +442,44 @@ async fn serve_pyrun_session_listener(
     Ok(())
 }
 
+#[derive(Default)]
 struct ConnectionState {
     count: usize,
-    idle_since: u128,
-}
-
-impl ConnectionState {
-    fn new() -> Self {
-        Self {
-            count: 0,
-            idle_since: now_millis(),
-        }
-    }
 }
 
 fn spawn_pyrun_session_connection(
     socket: tokio::net::UnixStream,
-    session: Arc<SessionPython>,
+    pythons: Arc<Mutex<HashMap<String, Arc<SessionPython>>>>,
+    runner_options: PyrunRunnerOptions,
     owner: Arc<Mutex<ProcessIdentity>>,
     connections: Arc<tokio::sync::Mutex<ConnectionState>>,
 ) {
     tokio::spawn(async move {
-        let _ = serve_pyrun_connection(session, owner, socket).await;
-        let mut connections = connections.lock().await;
-        connections.count -= 1;
-        connections.idle_since = now_millis();
+        let _ = serve_pyrun_connection(pythons, runner_options, owner, socket).await;
+        connections.lock().await.count -= 1;
     });
 }
 
-async fn should_exit_pyrun_session(
-    connections: &tokio::sync::Mutex<ConnectionState>,
-    owner: &Mutex<ProcessIdentity>,
-    idle_exit_ms: u64,
-) -> bool {
-    let connections = connections.lock().await;
-    if connections.count != 0 {
-        return false;
+fn stop_idle_pythons(pythons: &Mutex<HashMap<String, Arc<SessionPython>>>, idle_exit_ms: u64) {
+    let now = now_millis();
+    let mut pythons = pythons.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let expired: Vec<_> = pythons
+        .iter()
+        .filter_map(|(key, python)| {
+            let state = python.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            (!state.busy && now.saturating_sub(state.idle_since) >= u128::from(idle_exit_ms)).then(|| key.clone())
+        })
+        .collect();
+    for key in expired {
+        if let Some(python) = pythons.remove(&key) {
+            python.client.dispose();
+        }
     }
-    let idle_expired = now_millis() - connections.idle_since >= u128::from(idle_exit_ms);
-    let owner_alive = crate::core::detached_bash_runner::is_process_identity_alive(
-        &owner.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
-    );
-    idle_expired || !owner_alive
 }
 
 async fn serve_pyrun_connection(
-    session: Arc<SessionPython>,
+    pythons: Arc<Mutex<HashMap<String, Arc<SessionPython>>>>,
+    runner_options: PyrunRunnerOptions,
     owner: Arc<Mutex<ProcessIdentity>>,
     socket: tokio::net::UnixStream,
 ) -> Result<(), JsString> {
@@ -460,9 +494,16 @@ async fn serve_pyrun_connection(
     *owner.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = request.owner;
     let reply_lines = Arc::new(tokio::sync::Mutex::new(lines));
     let writer = Arc::new(tokio::sync::Mutex::new(writer));
-    let pi_reply = create_pyrun_session_pi_relay(Arc::clone(&writer), Arc::clone(&reply_lines));
-    let progress = create_pyrun_session_progress_relay(Arc::clone(&writer));
-    let reply = evaluate_in_session(&session, request.params, Some(progress), abort.signal(), pi_reply).await;
+    let reply = evaluate_pyrun_session_request(
+        &pythons,
+        runner_options,
+        request.params,
+        request.cwd,
+        Arc::clone(&writer),
+        reply_lines,
+        abort.signal(),
+    )
+    .await;
     disconnect.abort();
     let value = match reply {
         Ok(result) => js_json::to_value(&result).map_err(|error| JsString::from(error.to_string()))?,
@@ -470,6 +511,60 @@ async fn serve_pyrun_connection(
     };
     write_json_line(&writer, &value).await?;
     Ok(())
+}
+
+async fn evaluate_pyrun_session_request(
+    pythons: &Mutex<HashMap<String, Arc<SessionPython>>>,
+    runner_options: PyrunRunnerOptions,
+    params: CanonicalPyrunEvalParams,
+    cwd: JsString,
+    writer: SharedWriter,
+    reply_lines: Arc<tokio::sync::Mutex<BufReader<OwnedReadHalf>>>,
+    signal: AbortSignal,
+) -> Result<CanonicalPyrunEvalResult, JsString> {
+    let pi_reply = create_pyrun_session_pi_relay(writer.clone(), reply_lines);
+    let progress = create_pyrun_session_progress_relay(writer);
+    let session_id = params.session_id.clone().unwrap_or_default();
+    let session_key = pyrun_session_key(&params, &cwd);
+    let session = acquire_pyrun_session(pythons, runner_options, session_key, cwd);
+    match session {
+        Some(session) => evaluate_in_session(&session, params, Some(progress), signal, pi_reply).await,
+        None => Err(pyrun_session_busy_error(&session_id)),
+    }
+}
+
+fn pyrun_session_key(params: &CanonicalPyrunEvalParams, cwd: &JsString) -> String {
+    js_json::stringify_lossless(&Value::Array(vec![
+        params.session_id.clone().map_or(Value::Null, Value::String),
+        Value::String(cwd.clone()),
+    ]))
+}
+
+fn acquire_pyrun_session(
+    pythons: &Mutex<HashMap<String, Arc<SessionPython>>>,
+    runner_options: PyrunRunnerOptions,
+    session_key: String,
+    cwd: JsString,
+) -> Option<Arc<SessionPython>> {
+    let mut pythons = pythons.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let session = Arc::clone(pythons.entry(session_key).or_insert_with(|| {
+        let mut options = runner_options;
+        options.cwd = Some(cwd);
+        Arc::new(SessionPython {
+            client: PyrunRunnerClient::new(options),
+            state: Mutex::new(SessionPythonState {
+                busy: false,
+                idle_since: now_millis(),
+            }),
+        })
+    }));
+    let mut state = session.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if state.busy {
+        None
+    } else {
+        state.busy = true;
+        Some(Arc::clone(&session))
+    }
 }
 
 fn spawn_pyrun_disconnect_watcher(socket: OwnedFd, abort: AbortController) -> JoinHandle<()> {
@@ -522,6 +617,7 @@ async fn read_pyrun_session_request(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionRequest {
+    cwd: JsString,
     owner: ProcessIdentity,
     params: CanonicalPyrunEvalParams,
 }
@@ -580,28 +676,14 @@ async fn evaluate_in_session(
     signal: AbortSignal,
     on_pi_request: PiRequestHandler,
 ) -> Result<CanonicalPyrunEvalResult, JsString> {
-    let session_id = params.session_id.clone().unwrap_or_default();
-    if !try_start_pyrun_session_evaluation(session)? {
-        return Err(pyrun_session_busy_error(&session_id));
-    }
     let result = session
         .client
         .evaluate_with_async_progress(params, on_progress, Some(signal), Some(on_pi_request))
         .await;
-    *session.busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+    let mut state = session.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    state.busy = false;
+    state.idle_since = now_millis();
     result.map_err(|error| error.message().clone())
-}
-
-fn try_start_pyrun_session_evaluation(session: &SessionPython) -> Result<bool, JsString> {
-    let mut busy = session
-        .busy
-        .lock()
-        .map_err(|_| JsString::from("Pyrun session lock is poisoned"))?;
-    if *busy {
-        return Ok(false);
-    }
-    *busy = true;
-    Ok(true)
 }
 
 fn pyrun_session_busy_error(session_id: &JsString) -> JsString {
@@ -624,8 +706,12 @@ async fn write_json_line(writer: &SharedWriter, value: &Value) -> Result<(), JsS
 }
 
 impl PyrunSessionClient {
-    pub fn new(socket_path: PathBuf, owner: ProcessIdentity) -> Self {
-        Self { owner, socket_path }
+    pub fn new(socket_path: PathBuf, owner: ProcessIdentity, cwd: JsString) -> Self {
+        Self {
+            cwd,
+            owner,
+            socket_path,
+        }
     }
 
     pub async fn evaluate(
@@ -643,17 +729,18 @@ impl PyrunSessionClient {
             .await
             .map_err(|error| pi_js_compat::node_fs::node_unix_connect_error(&error, &socket_path))?;
         let (reader, mut writer) = socket.into_split();
-        write_pyrun_session_request(&mut writer, &self.owner, &params).await?;
+        write_pyrun_session_request(&mut writer, &self.cwd, &self.owner, &params).await?;
         read_pyrun_session_replies(reader, writer, on_progress, signal, on_pi_request).await
     }
 }
 
 async fn write_pyrun_session_request(
     writer: &mut OwnedWriteHalf,
+    cwd: &JsString,
     owner: &ProcessIdentity,
     params: &CanonicalPyrunEvalParams,
 ) -> Result<(), JsString> {
-    let request = js_json::to_value(&json!({"owner": owner, "params": params}))
+    let request = js_json::to_value(&json!({"cwd": cwd, "owner": owner, "params": params}))
         .map_err(|error| JsString::from(error.to_string()))?;
     writer
         .write_all(format!("{}\n", js_json::stringify_lossless(&request)).as_bytes())

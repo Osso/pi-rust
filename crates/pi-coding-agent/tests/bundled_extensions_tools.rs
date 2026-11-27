@@ -384,8 +384,8 @@ async fn browser_cli_matches_typescript() {
             ]},
             {"op": "tool", "name": "browser-cli", "params": {"commands": [["click", "#search"], ["wait", "3000"], ["get", "title"]]},
              "runCommandResults": [
-                {"stdout": "Clicked\n", "stderr": "", "exitCode": 0},
-                {"stdout": "", "stderr": "denied", "exitCode": 7}
+                {"stdout": "Clicked\n", "stderr": "Warning\n", "exitCode": 0},
+                {"stdout": "Partial\n", "stderr": "denied\n", "exitCode": 7}
             ]}
         ]
     }));
@@ -485,12 +485,12 @@ async fn browser_cli_matches_typescript() {
     let failing_queue = Arc::new(std::sync::Mutex::new(vec![
         BrowserCliCommandResult {
             stdout: "Clicked\n".into(),
-            stderr: JsString::default(),
+            stderr: "Warning\n".into(),
             exit_code: Some(0),
         },
         BrowserCliCommandResult {
-            stdout: JsString::default(),
-            stderr: "denied".into(),
+            stdout: "Partial\n".into(),
+            stderr: "denied\n".into(),
             exit_code: Some(7),
         },
     ]));
@@ -510,10 +510,9 @@ async fn browser_cli_matches_typescript() {
     )
     .await
     .unwrap_err();
-    assert_eq!(
-        pi_js_compat::js_json::JsValue::String(error.message),
-        steps[2]["error"]["message"]
-    );
+    let expected_error = json!("Clicked\nWarning\nPartial\ndenied\nbrowser-cli command 2 exited with code 7");
+    assert_eq!(pi_js_compat::js_json::JsValue::String(error.message), expected_error);
+    assert_eq!(steps[2]["error"]["message"], expected_error);
 }
 
 #[tokio::test]

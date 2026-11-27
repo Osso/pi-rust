@@ -300,6 +300,49 @@ async fn session_archive_matches_typescript() {
 }
 
 #[tokio::test]
+async fn session_archive_requires_transcript_file_before_handling_commands() {
+    let temp = TempDir::new().unwrap();
+    let cwd = temp.path().to_str().expect("utf-8 test path").to_owned();
+    let cwd_value = JsString::from(&cwd);
+    let manager = SessionManager::create(&cwd_value, Some(&cwd_value), None).unwrap();
+    let session_file = manager.get_session_file().unwrap().to_owned();
+    let encoded_session_file = pi_js_compat::js_json::encode_node_utf8(&session_file);
+    assert!(
+        !std::path::Path::new(&encoded_session_file).exists(),
+        "new session should have a path before its first transcript write"
+    );
+    let db_path = temp.path().join("control.sqlite").to_str().unwrap().to_owned();
+
+    let harness = Harness::load_full(
+        &cwd,
+        Arc::new(Mutex::new(manager)),
+        Arc::new(RecordingUi::default()),
+        Some(db_path),
+        pi_coding_agent::bundled_extensions::session_archive::session_archive_extension,
+    )
+    .await;
+
+    for command in ["archive", "delete", "unarchive"] {
+        harness.run_command(command, "").await.unwrap();
+        let calls = harness.take_calls();
+        assert_eq!(
+            calls.notify,
+            vec![(
+                JsString::from("The current session is not persisted."),
+                Some(NotifyType::Warning)
+            )],
+            "{command}"
+        );
+        assert_eq!(calls.shutdown, 0, "{command}");
+        assert!(calls.confirms.is_empty(), "{command}");
+    }
+    assert!(
+        !std::path::Path::new(&encoded_session_file).exists(),
+        "commands must not create the transcript"
+    );
+}
+
+#[tokio::test]
 async fn session_archive_delete_waits_for_transcript_close_before_deleting() {
     use pi_coding_agent::core::extensions::types::{ExtensionEvent, SessionShutdownEvent, SessionShutdownReason};
 

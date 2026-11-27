@@ -589,13 +589,12 @@ fn read_checklist_interval(checklist: &Path) -> Result<u64, String> {
 }
 
 fn parse_checklist_interval(content: &str) -> Result<u64, String> {
-    let yaml = extract_frontmatter_yaml(content).ok_or_else(|| "Missing or malformed YAML frontmatter".to_owned())?;
-    let header = format!("---\n{yaml}\n---\n");
-    let parsed =
-        pi_coding_agent_core::utils::frontmatter::parse_frontmatter(header).map_err(|error| error.to_string())?;
-    let frontmatter = parsed.frontmatter;
-    if frontmatter.as_object().is_none() {
-        return Err("YAML frontmatter must be a mapping".to_owned());
+    let frontmatter = pi_coding_agent_core::utils::frontmatter::parse_frontmatter(content)
+        .map_err(|error| error.to_string())?
+        .frontmatter;
+    let has_metadata = frontmatter.as_object().is_some_and(|record| !record.is_empty());
+    if !has_metadata {
+        return Err("Missing or malformed YAML frontmatter".to_owned());
     }
     let valid_type = frontmatter
         .get("type")
@@ -616,28 +615,6 @@ fn parse_checklist_interval(content: &str) -> Result<u64, String> {
         ));
     }
     Ok(seconds as u64 * MILLIS_PER_SECOND)
-}
-
-fn extract_frontmatter_yaml(content: &str) -> Option<&str> {
-    let after_open = content
-        .strip_prefix("---\r\n")
-        .or_else(|| content.strip_prefix("---\n"))?;
-    let mut offset = 0;
-    while offset <= after_open.len() {
-        let line_end = after_open[offset..]
-            .find('\n')
-            .map_or(after_open.len(), |relative| offset + relative);
-        let line = &after_open[offset..line_end];
-        if line.strip_suffix('\r').unwrap_or(line) == "---" {
-            let yaml_end = if offset == 0 { 0 } else { offset - 1 };
-            return Some(&after_open[..yaml_end]);
-        }
-        if line_end == after_open.len() {
-            return None;
-        }
-        offset = line_end + 1;
-    }
-    None
 }
 
 fn audit_prompt(checklist: &Path, parent_session_id: &JsString) -> String {
@@ -952,6 +929,29 @@ mod tests {
             "---\n- checks\n- 60\n---\n",
         ] {
             assert!(parse_checklist_interval(content).is_err(), "accepted {content:?}");
+        }
+    }
+
+    #[test]
+    fn checklist_frontmatter_accepts_bom_and_whitespace_delimiters() {
+        assert_eq!(
+            parse_checklist_interval("\u{feff}---\r\ntype: checks\r\ninterval_seconds: 60\r\n---\r\nbody"),
+            Ok(60_000)
+        );
+        assert_eq!(
+            parse_checklist_interval("--- \ntype: checks\ninterval_seconds: 60\n---\t\nbody"),
+            Ok(60_000)
+        );
+    }
+
+    #[test]
+    fn empty_or_non_mapping_frontmatter_uses_missing_metadata_error() {
+        for content in ["---\n---\n", "---\n- checks\n- 60\n---\n", "---\nchecks\n---\n"] {
+            assert_eq!(
+                parse_checklist_interval(content),
+                Err("Missing or malformed YAML frontmatter".to_owned()),
+                "{content:?}"
+            );
         }
     }
 

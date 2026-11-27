@@ -788,6 +788,15 @@ mod tests {
     }
 
     #[test]
+    fn claude_bridge_tool_args_keep_object_prototype_member_names() {
+        let args = js_json::parse_lossless(r#"{"toString":"decimal","constructor":"Money","format":"short"}"#).unwrap();
+        assert_eq!(
+            map_tool_args("inspect_schema", args.as_object().unwrap()),
+            *args.as_object().unwrap()
+        );
+    }
+
+    #[test]
     fn claude_bridge_result_failure_is_error_not_success_text() {
         let mut decoder = decoder();
         let events = frames(

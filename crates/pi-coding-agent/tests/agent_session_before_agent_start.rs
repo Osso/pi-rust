@@ -19,7 +19,10 @@ struct CapturedRequest {
 
 fn end_turn_response() -> pi_ai::types::AssistantMessage {
     faux_assistant_message(
-        vec![end_turn_tool_call("before-agent-start-test")],
+        vec![
+            pi_ai::providers::faux::faux_text("Done."),
+            end_turn_tool_call("before-agent-start-test"),
+        ],
         FauxAssistantMessageOptions {
             stop_reason: Some(pi_ai::types::StopReason::ToolUse),
             ..Default::default()

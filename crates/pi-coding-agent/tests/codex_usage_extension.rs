@@ -10,6 +10,11 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use bundled::{Harness, HarnessOptions, StubFetch, test_model};
+use pi_ai::auth::AuthError;
+use pi_ai::auth::types::OAuthCredential;
+use pi_ai::oauth::{
+    OAuthCredentials, OAuthLoginCallbacks, OAuthProviderInterface, register_oauth_provider, unregister_oauth_provider,
+};
 use pi_ai::request::{BoxFuture as FetchFuture, CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse};
 use pi_coding_agent::core::extensions::types::{CustomMessageContent, ExtensionApi, NotifyType};
 use pi_coding_agent::core::extensions::{Extension, ExtensionRuntime, create_extension_runtime};
@@ -89,6 +94,38 @@ fn api_key_auth(entries: &[(&str, &str)]) -> Option<JsObject> {
         .map(|(provider, key)| ((*provider).to_owned(), json!({"type":"api_key", "key":key})))
         .collect();
     JsValue::from(Value::Object(providers)).as_object().cloned()
+}
+
+const REFRESH_FAILURE_PROVIDER_ID: &str = "codex-usage-refresh-failure";
+
+struct RefreshFailureOAuthProvider;
+
+impl OAuthProviderInterface for RefreshFailureOAuthProvider {
+    fn id(&self) -> &str {
+        REFRESH_FAILURE_PROVIDER_ID
+    }
+
+    fn name(&self) -> &str {
+        "Codex usage refresh failure fixture"
+    }
+
+    fn login(
+        &self,
+        _: Arc<dyn OAuthLoginCallbacks>,
+    ) -> pi_ai::request::BoxFuture<'static, Result<OAuthCredentials, AuthError>> {
+        Box::pin(async { Ok(OAuthCredential::new("unused-access", "unused-refresh", 0.0)) })
+    }
+
+    fn refresh_token(
+        &self,
+        _: OAuthCredential,
+    ) -> pi_ai::request::BoxFuture<'static, Result<OAuthCredentials, AuthError>> {
+        Box::pin(async { Err(AuthError::failed("refresh rejected by fixture")) })
+    }
+
+    fn get_api_key(&self, credentials: &OAuthCredentials) -> Result<JsString, CallbackError> {
+        Ok(credentials.access.clone())
+    }
 }
 
 struct RoutedResponse {
@@ -475,6 +512,176 @@ async fn reset_consumes_credit_and_reports_new_usage() {
     };
     assert!(text.starts_with("Consumed reset credit. Windows reset: 2\n\n"));
     assert!(text.contains("Reset credits: 2 available"));
+}
+
+#[tokio::test]
+async fn reset_keeps_the_provider_selected_before_confirmation() {
+    let primary_token = token_with_claims(json!({
+        "https://api.openai.com/auth": {"chatgpt_account_id": "acct_primary"}
+    }));
+    let alternate_token = token_with_claims(json!({
+        "https://api.openai.com/auth": {"chatgpt_account_id": "acct_alternate"}
+    }));
+    let fetch = Arc::new(StubFetch::new(vec![
+        (200, "", &usage_payload(json!({})).to_string()),
+        (200, "", &json!({"code": "reset", "windows_reset": 2}).to_string()),
+        (200, "", &usage_payload(json!({})).to_string()),
+    ]));
+    let runtime = create_extension_runtime();
+    let extension = load(&runtime, Arc::clone(&fetch)).await;
+    let mut options = HarnessOptions::new("/repo");
+    options.model = Some(test_model(false));
+    options.auth = api_key_auth(&[("openai-codex", &primary_token), ("openai-codex-alt", &alternate_token)]);
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    harness.ui.confirm_result(true);
+    let selected_model = Arc::clone(&harness.model);
+    harness.ui.on_confirm(move || {
+        let mut model = test_model(false);
+        model.provider = "openai-codex-alt".to_owned();
+        *selected_model.lock().unwrap() = Some(model);
+    });
+    let handler = extension
+        .read()
+        .commands
+        .get(&pi_js_compat::js_json::JsString::from("usage"))
+        .expect("usage command")
+        .handler
+        .clone();
+
+    handler("reset".to_owned().into(), harness.command_context())
+        .await
+        .expect("reset");
+
+    let requests = fetch.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    for request in requests.iter() {
+        let authorization = request
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+            .expect("Codex authorization header");
+        assert_eq!(authorization.1, format!("Bearer {primary_token}"));
+    }
+}
+
+#[tokio::test]
+async fn reset_reports_consumption_when_usage_refresh_fails_and_redacts_token() {
+    let token = token_with_claims(json!({
+        "https://api.openai.com/auth": {"chatgpt_account_id": "acct_123"}
+    }));
+    let echoed_token = format!("upstream echoed {token}");
+    let fetch = Arc::new(StubFetch::new(vec![
+        (200, "", &usage_payload(json!({})).to_string()),
+        (200, "", &json!({"code": "reset", "windows_reset": 2}).to_string()),
+        (503, "Service Unavailable", &echoed_token),
+    ]));
+    let runtime = create_extension_runtime();
+    let extension = load(&runtime, Arc::clone(&fetch)).await;
+    let mut options = HarnessOptions::new("/repo");
+    options.model = Some(test_model(false));
+    options.auth = auth(&token);
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    harness.ui.confirm_result(true);
+    let handler = extension
+        .read()
+        .commands
+        .get(&pi_js_compat::js_json::JsString::from("usage"))
+        .expect("usage command")
+        .handler
+        .clone();
+
+    handler("reset".to_owned().into(), harness.command_context())
+        .await
+        .expect("consumed reset is reported despite a failed usage refresh");
+
+    assert_eq!(fetch.requests.lock().unwrap().len(), 3);
+    let messages = harness.actions.messages.lock().unwrap();
+    let CustomMessageContent::Text(text) = &messages[0].content else {
+        panic!("text message");
+    };
+    let text = text.to_utf8().expect("UTF-8 fixture report");
+    assert!(text.starts_with("Consumed reset credit. Windows reset: 2\n\n"));
+    assert!(text.contains("Usage refresh failed:"));
+    assert!(text.contains("[redacted]"));
+    assert!(!text.contains(&token));
+}
+
+#[tokio::test]
+async fn reset_redacts_token_from_consumption_response_error() {
+    let token = token_with_claims(json!({
+        "https://api.openai.com/auth": {"chatgpt_account_id": "acct_123"}
+    }));
+    let echoed_token = format!("upstream echoed {token}");
+    let fetch = Arc::new(StubFetch::new(vec![
+        (200, "", &usage_payload(json!({})).to_string()),
+        (502, "Bad Gateway", &echoed_token),
+    ]));
+    let runtime = create_extension_runtime();
+    let extension = load(&runtime, Arc::clone(&fetch)).await;
+    let mut options = HarnessOptions::new("/repo");
+    options.model = Some(test_model(false));
+    options.auth = auth(&token);
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    harness.ui.confirm_result(true);
+    let handler = extension
+        .read()
+        .commands
+        .get(&pi_js_compat::js_json::JsString::from("usage"))
+        .expect("usage command")
+        .handler
+        .clone();
+
+    let error = handler("reset".to_owned().into(), harness.command_context())
+        .await
+        .expect_err("failed reset response");
+
+    assert_eq!(fetch.requests.lock().unwrap().len(), 2);
+    let message = error.message.to_utf8().expect("UTF-8 fixture error");
+    assert!(message.contains("[redacted]"));
+    assert!(!message.contains(&token));
+    assert!(harness.actions.messages.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn usage_reports_oauth_refresh_failure_instead_of_missing_login() {
+    register_oauth_provider(Arc::new(RefreshFailureOAuthProvider));
+    let credentials = json!({
+        "type": "oauth",
+        "refresh": "expired-refresh-token",
+        "access": "expired-access-token",
+        "expires": 0
+    });
+    let auth = JsValue::from(Value::Object(Map::from_iter([(
+        REFRESH_FAILURE_PROVIDER_ID.to_owned(),
+        credentials,
+    )])))
+    .as_object()
+    .cloned();
+    let fetch = Arc::new(StubFetch::new(Vec::new()));
+    let runtime = create_extension_runtime();
+    let extension = load(&runtime, Arc::clone(&fetch)).await;
+    let mut model = test_model(false);
+    model.provider = REFRESH_FAILURE_PROVIDER_ID.to_owned();
+    let mut options = HarnessOptions::new("/repo");
+    options.model = Some(model);
+    options.auth = auth;
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let handler = extension
+        .read()
+        .commands
+        .get(&pi_js_compat::js_json::JsString::from("usage"))
+        .expect("usage command")
+        .handler
+        .clone();
+
+    let result = handler(String::new().into(), harness.command_context()).await;
+    unregister_oauth_provider(REFRESH_FAILURE_PROVIDER_ID);
+    let error = result.expect_err("failed OAuth refresh");
+
+    assert!(fetch.requests.lock().unwrap().is_empty());
+    let message = error.message.to_utf8().expect("UTF-8 fixture error");
+    assert!(message.contains("refresh rejected by fixture"));
+    assert!(!message.contains("is not logged in"));
 }
 
 #[tokio::test]

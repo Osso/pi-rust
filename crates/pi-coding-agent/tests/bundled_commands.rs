@@ -720,6 +720,63 @@ async fn fast_shares_authority_and_blocks_child_commands() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn fast_restores_the_branch_selected_by_session_tree() {
+    let cwd = "/repo";
+    let mut session =
+        pi_coding_agent::core::session_manager::SessionManager::in_memory(Some(&JsString::from(cwd)), None)
+            .expect("session");
+    let ultra_branch = session
+        .append_custom_entry(
+            &JsString::from("codex-fast-mode"),
+            Some(json!({"serviceTier": "ultrafast"})),
+        )
+        .expect("ultrafast entry");
+    let off_branch = session
+        .append_custom_entry(&JsString::from("codex-fast-mode"), Some(json!({"serviceTier": null})))
+        .expect("off entry");
+    let session_manager = Arc::new(std::sync::Mutex::new(session));
+    let authority = pi_coding_agent::bundled_extensions::codex_fast::FastModeAuthority::new();
+    let runtime = create_extension_runtime();
+    let extension = load_fast(&runtime, cwd, &authority).await;
+    let mut options = HarnessOptions::new(cwd);
+    options.model = Some(test_model(true));
+    options.session_manager = Arc::clone(&session_manager);
+    let harness = build_harness(extension, runtime, options).await;
+
+    let mut start = ExtensionEvent::SessionStart(SessionStartEvent {
+        reason: SessionStartReason::Resume,
+        previous_session_file: None,
+    });
+    harness.runner.emit(&mut start).await;
+    assert_eq!(authority.service_tier(), None);
+
+    session_manager
+        .lock()
+        .unwrap()
+        .branch(&ultra_branch)
+        .expect("select ultrafast branch");
+    let mut tree = ExtensionEvent::SessionTree(SessionTreeEvent {
+        new_leaf_id: Some(ultra_branch),
+        old_leaf_id: Some(off_branch),
+        summary_entry: None,
+        from_extension: None,
+    });
+    harness.runner.emit(&mut tree).await;
+
+    assert_eq!(
+        authority.service_tier(),
+        Some(pi_coding_agent::bundled_extensions::codex_fast::FastServiceTier::Ultrafast)
+    );
+    assert_eq!(
+        harness
+            .runner
+            .emit_before_provider_request(json!({"model": "test-model"}), test_model(true))
+            .await,
+        json!({"model": "test-model", "service_tier": "ultrafast"})
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn fast_restores_persisted_and_configured_modes() {
     let cwd = "/repo";
     let mut session =
@@ -1041,7 +1098,7 @@ async fn effort_restores_mode_from_branch() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn effort_restores_compacted_disabled_mode_and_hides_rename_agent() {
+async fn effort_restores_compacted_disabled_mode_and_hides_subagent_tools() {
     let temp = tempfile::tempdir().expect("temporary session directory");
     let cwd = JsString::from(temp.path().to_str().expect("UTF-8 test path"));
     let entry_type = JsString::from("multi-agent-mode");
@@ -1062,8 +1119,12 @@ async fn effort_restores_compacted_disabled_mode_and_hides_rename_agent() {
     options.thinking_level = ThinkingLevel::Ultra;
     options.session_manager = session;
     let harness = build_harness(extension, runtime, options).await;
-    *harness.actions.active_tools.lock().unwrap() =
-        vec!["spawn_agent".to_owned(), "rename_agent".to_owned(), "read".to_owned()];
+    *harness.actions.active_tools.lock().unwrap() = vec![
+        "spawn_agent".to_owned(),
+        "rename_agent".to_owned(),
+        "set_agent_model".to_owned(),
+        "read".to_owned(),
+    ];
 
     let mut start = ExtensionEvent::SessionStart(SessionStartEvent {
         reason: SessionStartReason::Resume,
@@ -1085,8 +1146,12 @@ async fn effort_restores_compacted_disabled_mode_and_hides_rename_agent() {
     assert_eq!(prompt.system_prompt.expect("system prompt"), "base");
 
     *harness.thinking.lock().unwrap() = ThinkingLevel::Ultra;
-    *harness.actions.active_tools.lock().unwrap() =
-        vec!["spawn_agent".to_owned(), "rename_agent".to_owned(), "read".to_owned()];
+    *harness.actions.active_tools.lock().unwrap() = vec![
+        "spawn_agent".to_owned(),
+        "rename_agent".to_owned(),
+        "set_agent_model".to_owned(),
+        "read".to_owned(),
+    ];
     let mut tree = ExtensionEvent::SessionTree(SessionTreeEvent {
         new_leaf_id: None,
         old_leaf_id: None,

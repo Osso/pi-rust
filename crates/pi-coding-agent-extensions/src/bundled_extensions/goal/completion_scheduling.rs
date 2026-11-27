@@ -80,13 +80,17 @@ impl CompletionWaitScheduler {
         let callbacks = completion_wait_callbacks(
             &self.options,
             &ctx,
-            JsString::from("Waiting: ") + status_reason,
+            completion_wait_message(status_reason, &waiting.completion_report),
             display_id,
         );
         self.scheduler
             .wait_for_agents_or_schedule_review(ctx, waiting, Vec::new(), callbacks)
             .await
     }
+}
+
+fn completion_wait_message(reason: &JsString, completion_report: &JsString) -> JsString {
+    JsString::from("Waiting: ") + reason + "\n\nSubmitted report:\n" + completion_report
 }
 
 fn completion_wait_callbacks(
@@ -125,7 +129,12 @@ async fn apply_completion_decision(
         GoalSupervisorResponse::Complete { .. } => (options.on_complete)(waiting.clone(), ctx.clone())?,
         GoalSupervisorResponse::Continue { instructions, .. } => (options.on_continue)(&ctx, instructions, display_id)?,
         GoalSupervisorResponse::Wait { reason, .. } => {
-            let callbacks = completion_wait_callbacks(options, &ctx, JsString::from("Waiting: ") + reason, display_id);
+            let callbacks = completion_wait_callbacks(
+                options,
+                &ctx,
+                completion_wait_message(reason, &waiting.completion_report),
+                display_id,
+            );
             scheduler
                 .wait_for_agents_or_schedule_review(ctx.clone(), waiting.clone(), Vec::new(), callbacks)
                 .await?;

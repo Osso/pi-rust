@@ -7,6 +7,7 @@ Match frozen `coding-agent/extensions/ask-secret/src/index.ts` at the [common pi
 - [x] Accept exactly one of path/label or record/fields; validate strings and browser field types with frozen messages.
 - [x] Require an interactive TUI; mask file secrets and password fields, preserve field order, and return no secret values.
 - [x] Provision browser credentials with `--fields-json` and a JSON values array on stdin.
+- [x] When `authsudo` is missing, return `Secrets Broker provisioning failed` without a process crash or an `authsudo` child start.
 - [x] Save file secrets with a trailing newline, owner-only directories/files, sync-before-rename and temporary-file cleanup. Reject symlink/non-regular destinations.
 - [x] Match cancellation, unavailable results and errors; keep existing destination contents when persistence fails before rename.
 
@@ -21,10 +22,11 @@ Match frozen `coding-agent/extensions/ask-secret/src/index.ts` at the [common pi
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/bundled_extensions_tools.rs`: current-pin tool/UI differential and actual file byte/permission differential.
+- `crates/pi-coding-agent/tests/ask_secret_process.rs`: default-process protocol, cancellation, and missing-executable behavior.
 
 ## Known gaps (current cycle)
 
-Current-pin tool/UI/file matrices and actual default process proofs pass. The missing-authsudo crash remains an explicitly approved OS-fault discrepancy.
+None. The current frozen-source and native missing-executable test passes.
 
 ## Out of scope
 

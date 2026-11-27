@@ -83,8 +83,18 @@ pub type EventListener<Event> = Arc<dyn Fn(&ResidentConsoleEvent<Event>) + Send 
 /// Disconnect listener handed to [`ResidentConsoleClient::on_disconnect`].
 pub type DisconnectListener = Arc<dyn Fn(Option<JsString>) + Send + Sync>;
 
-type EventListeners<Event> = Arc<Mutex<Vec<(u64, EventListener<Event>)>>>;
-type DisconnectListeners = Arc<Mutex<Vec<(u64, DisconnectListener)>>>;
+struct EventDispatchState<Event> {
+    listeners: Vec<(u64, EventListener<Event>)>,
+    unheard_events: Vec<ResidentConsoleEvent<Event>>,
+}
+
+enum DisconnectState {
+    Open(Vec<(u64, DisconnectListener)>),
+    Closed(Option<JsString>),
+}
+
+type EventListeners<Event> = Arc<Mutex<EventDispatchState<Event>>>;
+type DisconnectListeners = Arc<Mutex<DisconnectState>>;
 type HostFuture = Pin<Box<dyn Future<Output = Result<(), JsString>> + Send>>;
 
 /// Host services the transport calls into.
@@ -510,6 +520,7 @@ struct ClientState<Event> {
     pending: Mutex<HashMap<JsString, oneshot::Sender<Result<(), JsString>>>>,
     listeners: EventListeners<Event>,
     close_listeners: DisconnectListeners,
+    runtime: tokio::runtime::Handle,
     next_listener: AtomicU64,
     closed: AtomicBool,
     finish_guard: AtomicBool,
@@ -528,6 +539,7 @@ where
     Event: DeserializeOwned + Send + 'static,
 {
     pub async fn connect(socket_path: impl Into<JsString>, service: ResidentConsoleService) -> Result<Self, JsString> {
+        let runtime = tokio::runtime::Handle::try_current().map_err(|error| JsString::from(error.to_string()))?;
         let socket_path = socket_path.into();
         assert_unix_socket_support()?;
         let stream = connect_resident_console(&socket_path).await?;
@@ -547,8 +559,12 @@ where
         let (finished, _finished_rx) = tokio::sync::watch::channel(false);
         let state = Arc::new(ClientState {
             pending: Mutex::new(HashMap::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-            close_listeners: Arc::new(Mutex::new(Vec::new())),
+            listeners: Arc::new(Mutex::new(EventDispatchState {
+                listeners: Vec::new(),
+                unheard_events: Vec::new(),
+            })),
+            close_listeners: Arc::new(Mutex::new(DisconnectState::Open(Vec::new()))),
+            runtime,
             next_listener: AtomicU64::new(1),
             closed: AtomicBool::new(false),
             finish_guard: AtomicBool::new(false),
@@ -594,19 +610,52 @@ where
 
     pub fn on_event(&self, listener: EventListener<Event>) -> Unsubscribe {
         let id = self.state.next_listener.fetch_add(1, Ordering::SeqCst);
-        self.state.listeners().push((id, listener));
-        let listeners = Arc::clone(&self.state.listeners);
+        {
+            let mut events = self.state.listeners();
+            events.listeners.push((id, listener));
+            let unheard_events = std::mem::take(&mut events.unheard_events);
+            for event in unheard_events {
+                for (_, listener) in &events.listeners {
+                    listener(&event);
+                }
+            }
+        }
+        let events = Arc::clone(&self.state.listeners);
         Box::new(move || {
-            listeners.lock().unwrap().retain(|(listener_id, _)| *listener_id != id);
+            events
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .listeners
+                .retain(|(listener_id, _)| *listener_id != id);
         })
     }
 
     pub fn on_disconnect(&self, listener: DisconnectListener) -> Unsubscribe {
         let id = self.state.next_listener.fetch_add(1, Ordering::SeqCst);
-        self.state.close_listeners().push((id, listener));
-        let listeners = Arc::clone(&self.state.close_listeners);
+        let late_error = {
+            let mut state = self.state.close_listeners();
+            match &mut *state {
+                DisconnectState::Open(listeners) => {
+                    listeners.push((id, Arc::clone(&listener)));
+                    None
+                }
+                DisconnectState::Closed(error) => Some(error.clone()),
+            }
+        };
+        if let Some(error) = late_error {
+            self.state.runtime.spawn(async move {
+                tokio::task::yield_now().await;
+                listener(error);
+            });
+        }
+        let close_listeners = Arc::clone(&self.state.close_listeners);
         Box::new(move || {
-            listeners.lock().unwrap().retain(|(listener_id, _)| *listener_id != id);
+            if let DisconnectState::Open(listeners) = &mut *close_listeners
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            {
+                listeners.retain(|(listener_id, _)| *listener_id != id);
+            }
         })
     }
 
@@ -626,14 +675,25 @@ impl<Event> ClientState<Event> {
         self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn listeners(&self) -> MutexGuard<'_, Vec<(u64, EventListener<Event>)>> {
+    fn listeners(&self) -> MutexGuard<'_, EventDispatchState<Event>> {
         self.listeners.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn close_listeners(&self) -> MutexGuard<'_, Vec<(u64, DisconnectListener)>> {
+    fn close_listeners(&self) -> MutexGuard<'_, DisconnectState> {
         self.close_listeners
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn emit_event(&self, event: ResidentConsoleEvent<Event>) {
+        let mut events = self.listeners();
+        if events.listeners.is_empty() {
+            events.unheard_events.push(event);
+            return;
+        }
+        for (_, listener) in &events.listeners {
+            listener(&event);
+        }
     }
 
     fn finish(&self, error: Option<JsString>) {
@@ -645,7 +705,14 @@ impl<Event> ClientState<Event> {
         for (_, sender) in self.pending().drain() {
             let _ = sender.send(Err(failure.clone()));
         }
-        for (_, listener) in self.close_listeners().iter() {
+        let listeners = {
+            let mut state = self.close_listeners();
+            match std::mem::replace(&mut *state, DisconnectState::Closed(error.clone())) {
+                DisconnectState::Open(listeners) => listeners,
+                DisconnectState::Closed(_) => return,
+            }
+        };
+        for (_, listener) in listeners {
             listener(error.clone());
         }
         let _ = self.finished.send(true);
@@ -709,7 +776,8 @@ fn spawn_client_reader<Event>(reader: BufReader<tokio::net::unix::OwnedReadHalf>
 where
     Event: DeserializeOwned + Send + 'static,
 {
-    tokio::spawn(async move {
+    let runtime = state.runtime.clone();
+    runtime.spawn(async move {
         let mut lines = reader.lines();
         loop {
             match lines.next_line().await {
@@ -750,9 +818,7 @@ where
                 sequence: message["sequence"].as_u64().unwrap_or_default(),
                 event,
             };
-            for (_, listener) in state.listeners().iter() {
-                listener(&event);
-            }
+            state.emit_event(event);
         }
         Some(kind) if kind == "prompt_accepted" || kind == "error" => {
             let Some(id) = message["id"].as_string() else {

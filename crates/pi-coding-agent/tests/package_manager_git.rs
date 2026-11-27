@@ -322,6 +322,46 @@ fn absolute_git_dependency_name_does_not_trigger_repair() {
 }
 
 #[test]
+fn retries_failed_git_dependency_install_when_head_is_already_current() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.remote.join("package.json"),
+        r#"{"name":"ext","dependencies":{"runtime-dep":"1.0.0"}}"#,
+    )
+    .unwrap();
+    git(&["add", "package.json"], &fixture.remote);
+    commit(&fixture.remote, "ext.ts", "v2", "Add runtime dependency");
+
+    let npm_log = fixture.temp.path().join("npm.log");
+    let first_attempt = fixture.temp.path().join("npm-first-attempt");
+    let npm = fixture.write_fake_npm(&format!(
+        "#!/bin/sh\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> \"{}\"\nif [ ! -e \"{}\" ]; then\n  touch \"{}\"\n  exit 1\nfi\nmkdir -p \"$PWD/node_modules/runtime-dep\"\nprintf '{{}}' > \"$PWD/node_modules/runtime-dep/package.json\"\n",
+        npm_log.display(),
+        first_attempt.display(),
+        first_attempt.display(),
+    ));
+    let manager = fixture.manager_with(SOURCE, Some(vec![JsString::from(&npm)]));
+    let update_error = block(manager.update(None)).expect_err("the first dependency install must fail");
+
+    assert!(!update_error.to_string().is_empty());
+    assert_eq!(fs::read_to_string(fixture.installed.join("ext.ts")).unwrap(), "v2");
+    let update_marker = fixture
+        .installed
+        .parent()
+        .unwrap()
+        .join(".extension.pi-update-incomplete");
+    assert!(update_marker.exists());
+
+    block(manager.update(None)).expect("retry must install dependencies at the current HEAD");
+
+    assert!(fixture.installed.join("node_modules/runtime-dep/package.json").exists());
+    assert!(!update_marker.exists());
+    let calls = fs::read_to_string(npm_log).unwrap();
+    assert_eq!(calls.lines().count(), 2);
+    assert!(calls.lines().all(|call| call.ends_with("|install")));
+}
+
+#[test]
 fn git_dependencies_install_without_dev_dependencies_by_default() {
     if !env_probe::in_probe() {
         let root = TempDir::new().unwrap();

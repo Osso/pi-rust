@@ -6,9 +6,7 @@ Rust: `crates/pi-coding-agent/src/cli/debug_command.rs`.
 
 ## Current-pin delta
 
-**VERIFIED (pinned source diff):** The only change adds a throw when `args[2]` is `undefined` after the command has passed the three-element shape check.
-
-**INFERRED (CLI path):** The production CLI passes arguments derived from `process.argv.slice(2)`, so this guard does not change normal command-line behavior. Rust takes `&[String]`; it cannot represent an `undefined` element, and its length check still rejects a missing session ID before indexing. The guard affects only a direct JavaScript call that violates the declared `string[]` shape. No Rust behavior change was needed.
+**VERIFIED (pinned source diff):** On the first socket data event, `attachDebugRepl` records a trimmed rejection line when it starts with `Debug attachment rejected: `. It still pipes that line to stdout, then rejects when the socket closes. Rust now preserves both observable effects.
 
 ## Observable behavior mapping
 
@@ -18,14 +16,12 @@ Rust: `crates/pi-coding-agent/src/cli/debug_command.rs`.
 | Invalid command shapes write usage to stderr and return exit 1 | `handle_debug_command`; `reports_missing_sessions_and_invalid_usage` |
 | Require a health row with a PID and `checkStatus: "ok"`; otherwise write `Session <id> is not running.` and return exit 1 | `handle_debug_command`; `reports_missing_sessions_and_invalid_usage` |
 | Build `<agentDir>/debug/<pid>.sock`; wrap attach failures and return exit 1 | `get_debug_socket_path`, `handle_debug_command`; `attaches_to_the_debug_socket_owned_by_the_exact_live_session`, `reports_attach_failures_with_the_source_message` |
-| Send a JSON handshake, copy stdin to the Unix socket, and copy socket data to stdout until close | `attach_debug_repl_with_io`; `attach_returns_when_socket_closes_while_input_remains_open` |
+| Send a JSON handshake, copy stdin to the Unix socket, forward socket data to stdout until close, and reject with the forwarded session-rejection line | `attach_debug_repl_with_io`; `attach_returns_when_socket_closes_while_input_remains_open`, `attach_returns_the_server_rejection_after_forwarding_its_output` |
 | Propagate control-database read errors | `handle_debug_command`; `control_db_read_failures_propagate_instead_of_reporting_not_running` |
 
 ## Test evidence
 
-**VERIFIED (Node v26.11.1):** The pinned `test/debug-command.test.ts` suite passes 2/2 (`/tmp/pi-rust-repin2/cli/logs/debug-command-source-node-26.11.1.log`).
-
-**VERIFIED (Rust):** `cargo test -p pi-coding-agent --test suite_core_1 debug_command:: -- --nocapture` passes 5/5, and `cargo test -p pi-coding-agent --lib cli::debug_command::tests::attach_returns_when_socket_closes_while_input_remains_open -- --exact --nocapture` passes 1/1 (`/tmp/pi-rust-repin2/cli-console/debug-five-final.log`, `/tmp/pi-rust-repin2/cli-console/debug-live-final.log`). The live test asserts the exact `{pid,sessionId}` handshake line, stdin payload, socket reply, and return before stdin EOF.
+**VERIFIED (Rust, 2026-11-26):** The rejection process-lifetime regression passes 1/1 (`/tmp/pi-rust-repin3/cli-ext3/debug-rejection-fixed.log`). It asserts the exact error string and that the same rejection line reaches stdout. The existing live socket test still covers the exact `{pid,sessionId}` handshake, stdin payload, normal socket reply, and return before stdin EOF (`/tmp/pi-rust-repin2/cli-console/debug-live-final.log`).
 
 **VERIFIED (Clippy):** `cargo clippy -p pi-coding-agent --all-targets --no-deps -- -D warnings` passes. The same command without `--no-deps` is blocked by the pre-existing `clippy::result_large_err` at `crates/pi-ai/src/api/openai_codex_responses.rs:1222`; this lane does not change that dependency.
 

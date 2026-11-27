@@ -36,6 +36,7 @@ async function runCase(register: (api: Api) => void, input: Case): Promise<unkno
 	let revision = hasNameState ? 1 : 0;
 	let fail = false;
 	const writes: string[] = [];
+	const entries: Array<{ type: "message"; message: Record<string, unknown> }> = [];
 	register({
 		registerTool(value) { tool = value; },
 		setSessionName(name, expectedRevision) {
@@ -61,6 +62,7 @@ async function runCase(register: (api: Api) => void, input: Case): Promise<unkno
 			getSessionId: () => "session-name-oracle",
 			getSessionName: () => currentName,
 			hasSessionNameState: () => hasNameState,
+			getEntries: () => entries,
 		},
 	};
 	const results: unknown[] = [];
@@ -72,10 +74,20 @@ async function runCase(register: (api: Api) => void, input: Case): Promise<unkno
 			continue;
 		}
 		fail = step.fail ?? false;
-		try { results.push(await tool.execute("name", { name: step.name ?? "" }, undefined, undefined, ctx)); }
-		catch (error) {
+		try {
+			const result = await tool.execute("name", { name: step.name ?? "" }, undefined, undefined, ctx);
+			results.push(result);
+			entries.push({
+				type: "message",
+				message: { role: "toolResult", toolName: "set_session_name", isError: result.isError ?? false, details: result.details },
+			});
+		} catch (error) {
 			if (!(error instanceof Error)) throw error;
 			results.push({ error: error.message });
+			entries.push({
+				type: "message",
+				message: { role: "toolResult", toolName: "set_session_name", isError: true },
+			});
 		}
 	}
 	const { execute, ...metadata } = tool;

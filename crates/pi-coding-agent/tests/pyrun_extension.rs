@@ -9,8 +9,9 @@ use std::time::Duration;
 use pi_agent_core::AgentToolResult;
 use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_coding_agent::bundled_extensions::pyrun::eval_tool::{
-    STREAMED_CONSOLE_BYTE_LIMIT, append_capped_console_text, cap_console_history, cap_console_text,
-    format_canonical_pyrun_eval_result, format_progress_text, format_result_value,
+    PyrunEvalExecutorOptions, PyrunEvalParams, STREAMED_CONSOLE_BYTE_LIMIT, append_capped_console_text,
+    cap_console_history, cap_console_text, create_pyrun_eval_executor, format_canonical_pyrun_eval_result,
+    format_progress_text, format_result_value,
 };
 use pi_coding_agent::bundled_extensions::pyrun::index::{
     PyrunExtensionOptions, create_pyrun_pi_dispatcher, create_pyrun_tool_definition, install_pyrun_extension,
@@ -279,6 +280,79 @@ sys.exit(3)
         .await
         .unwrap_err();
     assert_eq!(error.to_string(), "Pyrun runner exited with exit code 3\nboom");
+}
+
+#[tokio::test]
+async fn rejects_large_request_when_runner_exits_before_reading_stdin() {
+    let dir = temp_dir("early-exit");
+    write_runner(&dir, "fake-pyrun", "import sys\nsys.exit(3)\n");
+    let runner = runner_for(&dir);
+    let code = "x".repeat(4 * 1024 * 1024);
+
+    let result = tokio::time::timeout(Duration::from_secs(5), runner.evaluate(params(&code), None, None, None))
+        .await
+        .expect("early runner exit must settle the pending write");
+    assert!(!result.unwrap_err().to_string().is_empty());
+}
+
+#[tokio::test]
+async fn streamed_console_is_preserved_in_final_results_and_runner_errors() {
+    let dir = temp_dir("streamed-console-results");
+    write_runner(
+        &dir,
+        "fake-pyrun",
+        r#"
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    if request["code"] == "runner-exits":
+        print(json.dumps({"type":"console","stream":"stdout","text":"BEFORE_EXIT"}), flush=True)
+        sys.stderr.write("runner failed\n")
+        sys.exit(7)
+    print(json.dumps({"type":"console","stream":"stdout","text":"CHECK"}), flush=True)
+    print(json.dumps({"type":"console","stream":"stdout","text":"POINT"}), flush=True)
+    print(json.dumps({"type":"error","executed":request["code"],"console":None,"error":"maximum recursion depth exceeded"}), flush=True)
+"#,
+    );
+    let runner = runner_for(&dir);
+    let evaluator = create_pyrun_eval_executor(runner, None, PyrunEvalExecutorOptions::default());
+    let harness = harness().await;
+    let params = PyrunEvalParams {
+        code: "a = []; a.append(a)".into(),
+        session_id: None,
+    };
+    let result = evaluator(params.clone(), harness.runner.create_context(), None, None, None)
+        .await
+        .unwrap();
+    let visible = match &result.content[0] {
+        TextOrImageContent::Text(text) => text.text.clone(),
+        TextOrImageContent::Image(_) => panic!("expected text result"),
+    };
+    assert_eq!(
+        visible,
+        "a = []; a.append(a)\n\nCHECKPOINT\nError: maximum recursion depth exceeded"
+    );
+    assert_eq!(
+        js_json::stringify_lossless(result.details.as_ref().unwrap()),
+        r#"{"type":"error","executed":"a = []; a.append(a)","console":["CHECKPOINT"],"error":"maximum recursion depth exceeded"}"#
+    );
+
+    let exit = evaluator(
+        PyrunEvalParams {
+            code: "runner-exits".into(),
+            session_id: None,
+        },
+        harness.runner.create_context(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        exit.message,
+        "BEFORE_EXIT\n\nPyrun runner exited with exit code 7\nrunner failed"
+    );
 }
 
 #[tokio::test]
@@ -675,6 +749,15 @@ async fn registers_pyrun_eval_with_the_canonical_schema() {
         ))
     );
     assert_eq!(tool.prompt_guidelines.as_ref().unwrap().len(), 18);
+    assert!(tool.prompt_guidelines.as_ref().unwrap().iter().any(|line| {
+        line == "Each pyrun_eval runs in a fresh Python with an empty ctx. To keep ctx across calls, pass the same session_id; only ctx persists, other globals start empty on each call. A call to a session that is still running fails at once. Omit session_id for one-off calls; never use it to label or describe a call, because each distinct name keeps a Python process alive for up to an hour."
+    }));
+    assert_eq!(
+        tool.parameters["properties"]["session_id"]["description"],
+        serde_json::json!(
+            "Name of a Pyrun session whose Python process and ctx persist across calls in this Pi session; other globals start empty on each call, so keep values in ctx. Omit unless a later call reuses this ctx: it is not a label, and each name keeps a Python process for up to an hour."
+        )
+    );
     assert!(tool.parameters["properties"].get("code").is_some());
     assert!(tool.parameters["properties"].get("session_id").is_some());
     assert_eq!(tool.parameters["required"], serde_json::json!(["code"]));

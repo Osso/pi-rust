@@ -21,10 +21,7 @@ pub fn claude_memory_session_end_extension(pi: &ExtensionApi) -> Result<(), Hand
               ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             Box::pin(async move {
-                let session_file = ctx.session_manager()?.get_session_file();
-                if let Some(session_file) = session_file {
-                    launch_index(&session_file)?;
-                }
+                launch_index_if_transcript_exists(ctx.session_manager()?.get_session_file(), launch_index)?;
                 Ok(None)
             })
         },
@@ -59,6 +56,16 @@ fn report_launch_failure(log_path: &Path, session_path: &JsString, executable: &
             error_message(&log_error)
         );
     }
+}
+
+fn launch_index_if_transcript_exists(
+    session_file: Option<JsString>,
+    launch: impl FnOnce(&JsString) -> Result<(), HandlerError>,
+) -> Result<(), HandlerError> {
+    let Some(session_file) = session_file.filter(|path| Path::new(&encode_node_utf8(path)).exists()) else {
+        return Ok(());
+    };
+    launch(&session_file)
 }
 
 fn launch_index(session_path: &JsString) -> Result<(), HandlerError> {
@@ -127,6 +134,31 @@ mod tests {
         let path = directory.join("fake-claude-memory");
         crate::executable_script::write_executable_script(&path, body);
         path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn skips_missing_transcripts_and_launches_for_existing_files() {
+        use std::cell::Cell;
+
+        let temp = TempDir::new().unwrap();
+        let launches = Cell::new(0);
+        let missing = JsString::from(temp.path().join("missing.jsonl").to_str().unwrap());
+        launch_index_if_transcript_exists(Some(missing), |_| {
+            launches.set(launches.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(launches.get(), 0);
+
+        let existing = temp.path().join("existing.jsonl");
+        fs::write(&existing, "").unwrap();
+        let existing = JsString::from(existing.to_str().unwrap());
+        launch_index_if_transcript_exists(Some(existing), |_| {
+            launches.set(launches.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(launches.get(), 1);
     }
 
     #[test]

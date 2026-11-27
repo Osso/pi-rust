@@ -1,17 +1,18 @@
 # Pyrun named sessions
 
-Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/pyrun/src/`. A named evaluation keeps one Python interpreter for its Pi session, session name, working directory and runner command. An unnamed evaluation uses a fresh interpreter. The transport and proof map are in [Pyrun traceability](../porting/traceability/pyrun-extension.md#session-proxy).
+Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/pyrun/src/`. A named evaluation keeps Python context for a Pi session, `session_id` and working directory. Named interpreters share a proxy for the persisted session and runner command/arguments; an unnamed evaluation uses a fresh interpreter. The transport and proof map are in [Pyrun traceability](../porting/traceability/pyrun-extension.md#session-proxy).
 
 ## What it must do
 
 ### Session identity and lifetime
 
-- [x] Scope a named interpreter by session path, session name, cwd, runner command and runner arguments; exclude the environment from the key.
-- [x] Reuse Python `ctx` for repeated calls with the same named identity and isolate different names.
+- [x] Key the shared proxy by persisted session path, runner command and arguments; exclude environment, session name and cwd from the proxy key.
+- [x] Key each Python interpreter by `session_id` and request cwd; reuse `ctx` for the same key and isolate different names or working directories.
 - [x] Give unnamed calls fresh Python interpreters and separate runner processes.
 - [x] Run Python in the evaluation context's cwd, including bwrap-wrapped runners.
 - [x] Transfer proxy ownership to a live Pi process that resumes the session.
-- [x] Exit a proxy after its owner exits or after the configured idle interval, and remove its socket and log.
+- [x] Expire each idle Python after the configured idle interval; after owner exit, expire idle Python processes and remove the proxy socket and log when no connection or Python remains.
+- [x] Start the proxy outside the owner's process tree so Pi restarts do not leave an unreaped child.
 - [x] Reject a second evaluation of a busy named session immediately with the supported wait, cancel or alternate-session guidance.
 - [x] Cancel Python when the requesting socket disconnects, and do not connect for an already-aborted request.
 
@@ -19,13 +20,14 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 
 - [x] Write at most one request to a runner until that request's final result, parse failure, callback failure or abort completes.
 - [x] Preserve omitted fields, explicit JSON `null`, JavaScript number formatting and final-result key order across runner and proxy messages.
-- [x] Relay progress messages and Pi bridge requests over the same connection.
+- [x] Send the evaluation cwd on each session request and relay progress messages and Pi bridge requests over the same connection.
 - [x] Return explicit `null` as a handled Pi result, omit `result` for an unhandled request, and return bridge errors as error replies.
 - [x] Keep runner startup serialized and share one proxy startup among concurrent ensures.
 
 ### Detached evaluation
 
 - [x] Start or reuse a named proxy before launching a detached named evaluation; launch unnamed evaluations without a socket.
+- [x] Reject an already-aborted durable evaluation before starting its runner.
 - [x] Write version-4 launch manifests with an optional `sessionSocketPath` and validate their checksum, version and required field shapes.
 - [x] Match a restored tool call while ignoring only its volatile `params.pi` snapshot.
 - [x] Dispatch foreground Pi bridge requests without blocking detached-job observation, and stop response polling when the evaluation has settled.
@@ -49,7 +51,7 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/pyrun_session_proxy.rs` — identity, reuse, isolation, cwd, startup, owner transfer, idle restart, busy rejection, cancellation and bridge relay.
+- `crates/pi-coding-agent/tests/pyrun_session_proxy.rs` — shared proxy, per-name/cwd contexts, process-tree ownership, startup, owner transfer, idle restart, busy rejection, cancellation and bridge relay.
 - `crates/pi-coding-agent/tests/pyrun_extension.rs` — FIFO, cwd, JSON semantics, bridge replies and abort behavior.
 - `crates/pi-coding-agent/tests/bin/pyrun_detached_lifecycle.rs` — real named and unnamed detached launches, cwd, context reuse and Pi bridge relay through production dispatch.
 - `crates/pi-coding-agent/tests/differential_pyrun_detached.rs` — bidirectional version-4 manifest, runner wire and socket-key proof.

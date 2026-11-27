@@ -2,7 +2,7 @@
 //! (`extensions/agents-core/src/session-factories.ts`).
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use pi_agent_core::agent::types::{AgentEvent, AgentMessage};
 use pi_agent_core::harness::types::ThinkingLevel;
@@ -18,14 +18,16 @@ use crate::core::extensions::types::{
     ExtensionContext, HandlerError, SessionMutationTarget, SessionStartEvent, SessionStartReason,
     ViewedSessionMutationTarget,
 };
-use crate::core::multi_agent_store::{AgentSnapshot, AgentTranscriptMetadata, MultiAgentStore};
+use crate::core::multi_agent_store::{AgentOrigin, AgentSnapshot, AgentTranscriptMetadata, MultiAgentStore};
 use crate::core::resource_loader::InlineExtension;
 use crate::core::sdk::CreateAgentSessionOptions;
 use crate::core::session_manager::{
     ForkEntrySelection, KnownSessionEntry, NewSessionOptions, SessionEntry, SessionManager, SharedSessionManager,
     lock_session_manager,
 };
+use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use crate::core::tool_capabilities::{CHILD_DISABLED_AGENT_TOOL_NAMES, SUPERVISOR_ONLY_TOOL_NAMES};
+use crate::core::trust_manager::{ProjectTrustDecision, ProjectTrustStore, has_trust_requiring_project_resources};
 
 use super::shared::{
     AttachedSessionDispatchInput, AttachedSessionFactory, ChildAgentDispatchInput, ChildAgentSession,
@@ -625,6 +627,7 @@ fn resolve_child_agent_profile(agent: &AgentSnapshot, ctx: &ExtensionContext) ->
         }
         None => None,
     };
+    reject_unavailable_recorded_attached_model(agent, configured_model.as_ref())?;
     let thinking_level = agent
         .model
         .as_ref()
@@ -647,6 +650,70 @@ fn resolve_child_agent_profile(agent: &AgentSnapshot, ctx: &ExtensionContext) ->
         tools,
         implement_as,
     })
+}
+
+fn reject_unavailable_recorded_attached_model(
+    agent: &AgentSnapshot,
+    configured_model: Option<&pi_ai::types::Model>,
+) -> Result<(), JsString> {
+    if agent.origin != Some(AgentOrigin::Attached) || configured_model.is_some() {
+        return Ok(());
+    }
+    let Some(model) = agent.model.as_ref() else {
+        return Ok(());
+    };
+    Err(js_format!(
+        "Recorded session model is unavailable: {}/{}",
+        model.provider_id,
+        model.model_id
+    ))
+}
+
+fn create_child_settings_manager(
+    cwd: &JsString,
+    ctx: &ExtensionContext,
+    configured_agent_dir: Option<&JsString>,
+) -> Result<Arc<Mutex<SettingsManager>>, JsString> {
+    let agent_dir = match configured_agent_dir {
+        Some(agent_dir) => agent_dir.clone(),
+        None => crate::config::get_agent_dir().map_err(|error| error.message().clone())?,
+    };
+    let project_trusted = resolve_child_project_trusted(cwd, ctx, &agent_dir)?;
+    let settings = SettingsManager::create(
+        cwd,
+        Some(&agent_dir),
+        SettingsManagerCreateOptions {
+            project_trusted: Some(project_trusted),
+        },
+    )
+    .map_err(|error| error.message().clone())?;
+    Ok(Arc::new(Mutex::new(settings)))
+}
+
+fn resolve_child_project_trusted(
+    cwd: &JsString,
+    ctx: &ExtensionContext,
+    agent_dir: &JsString,
+) -> Result<bool, JsString> {
+    if cwd == &ctx.cwd().map_err(|error| error.message)?
+        && let Some(settings) = ctx.settings_manager().map_err(|error| error.message)?
+    {
+        return settings
+            .lock()
+            .map(|settings| settings.is_project_trusted())
+            .map_err(|_| "Child project trust settings are unavailable".into());
+    }
+    match ProjectTrustStore::new(agent_dir)
+        .map_err(|error| error.message().clone())?
+        .get(cwd)
+        .map_err(|error| error.message().clone())?
+    {
+        ProjectTrustDecision::Trusted => Ok(true),
+        ProjectTrustDecision::Untrusted => Ok(false),
+        ProjectTrustDecision::Unknown => {
+            Ok(!has_trust_requiring_project_resources(cwd).map_err(|error| error.message().clone())?)
+        }
+    }
 }
 
 fn read_configured_implement_as(profile: &JsValue) -> Option<JsString> {
@@ -773,6 +840,8 @@ fn create_child_agent_session_options(
     let profile = resolve_child_agent_profile(&input.agent, &input.ctx)?;
     let session_manager = input.ctx.session_manager().map_err(|error| error.message)?;
     let parent_session_id = session_manager.get_session_id().to_owned();
+    let settings_manager =
+        create_child_settings_manager(&input.agent.cwd, &input.ctx, input.options.agent_dir.as_ref())?;
     Ok(CreateAgentSessionOptions {
         agent_dir: input.options.agent_dir.clone(),
         cwd: Some(input.agent.cwd.clone()),
@@ -802,6 +871,7 @@ fn create_child_agent_session_options(
         multi_agent_runtime_role: Some(crate::core::agent_session::MultiAgentRuntimeRole::Child),
         multi_agent_store: input.options.multi_agent_store.clone(),
         session_manager: Some(input.session_manager.clone()),
+        settings_manager: Some(settings_manager),
         session_start_event: Some(input.session_start_event.clone()),
         thinking_level: profile.thinking_level,
         ..Default::default()

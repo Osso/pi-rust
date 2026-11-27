@@ -411,6 +411,108 @@ async fn claude_bridge_one_off_summary_uses_executable_from_summary_cwd_config()
 }
 
 #[tokio::test]
+async fn claude_bridge_one_off_summary_rotates_after_nonzero_exit_after_quota_result() {
+    let (dir, config, _) = setup().await;
+    std::fs::write(dir.path().join(".fixture-summary-quota-throws"), "").unwrap();
+    let home = dir.path().join("summary-rotation-home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    for name in ["a", "b"] {
+        std::fs::write(
+            home.join(format!(".claude/{name}.credentials.json")),
+            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
+        )
+        .unwrap();
+    }
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    *bridge.accounts.lock().unwrap() = Ok(Some(
+        account_state::AccountManager::new(home.clone(), vec!["a".into(), "b".into()]).unwrap(),
+    ));
+    let mut stream_options = options(&dir);
+    stream_options.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+
+    let output = bridge
+        .stream(model(&config), context("summary-quota"), Some(stream_options))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+
+    assert_eq!(output.stop_reason, StopReason::Stop, "{:?}", output.error_message);
+    let AssistantContent::Text(text) = &output.content[0] else {
+        panic!("summary text");
+    };
+    assert_eq!(text.text, "Claude: summary-quota");
+    let mut peer = account_state::AccountManager::new(home, vec!["a".into(), "b".into()]).unwrap();
+    assert_eq!(peer.selected_profile().unwrap().as_deref(), Some("b"));
+}
+
+#[tokio::test]
+async fn claude_bridge_one_off_summary_omits_retry_after_when_accounts_are_exhausted() {
+    let (dir, config, _) = setup().await;
+    std::fs::write(dir.path().join(".fixture-summary-quota-throws"), "").unwrap();
+    let home = dir.path().join("summary-exhaustion-home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(
+        home.join(".claude/a.credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
+    )
+    .unwrap();
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    *bridge.accounts.lock().unwrap() = Ok(Some(
+        account_state::AccountManager::new(home, vec!["a".into()]).unwrap(),
+    ));
+    let mut stream_options = options(&dir);
+    stream_options.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+
+    let output = bridge
+        .stream(model(&config), context("summary-quota"), Some(stream_options))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+
+    assert_eq!(output.stop_reason, StopReason::Error);
+    assert_eq!(output.retry_after_ms, None);
+    assert_eq!(output.error_message.unwrap(), account_state::ACCOUNTS_EXHAUSTED);
+}
+
+#[tokio::test]
+async fn claude_bridge_one_off_summary_error_preserves_quota_retry_after() {
+    let (dir, config, _) = setup().await;
+    let marker = dir.path().join(".fixture-summary-retry-after");
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+
+    for delay_seconds in [5.0, 18_000.0] {
+        std::fs::write(&marker, delay_seconds.to_string()).unwrap();
+        let mut stream_options = options(&dir);
+        stream_options.stream.cache_retention = Some(pi_ai::types::CacheRetention::None);
+        let output = bridge
+            .stream(model(&config), context("summary-retry-after"), Some(stream_options))
+            .unwrap()
+            .result()
+            .await
+            .unwrap();
+
+        assert_eq!(output.stop_reason, StopReason::Error);
+        let retry_after_ms = output.retry_after_ms.expect("rate-limit retry delay");
+        let resets_at: f64 = std::fs::read_to_string(dir.path().join(".fixture-summary-retry-after-reset"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+            * 1000.0;
+        let expected = (resets_at * 1000.0 - now_ms).max(0.0);
+        assert!(
+            retry_after_ms.is_finite() && (retry_after_ms - expected).abs() < 5_000.0,
+            "{retry_after_ms} vs {expected} for {delay_seconds} seconds"
+        );
+    }
+}
+
+#[tokio::test]
 async fn claude_bridge_one_off_summary_uses_raw_system_prompt_and_does_not_touch_session_mirrors() {
     let (dir, config, _) = setup().await;
     let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
@@ -1217,6 +1319,35 @@ async fn claude_bridge_debug_primary_query_is_not_a_remaining_reentrant_query() 
         })
         .unwrap();
     assert_eq!(row.get("reentrantUserQuery"), Some(&JsValue::Bool(false)));
+}
+
+#[tokio::test]
+async fn claude_bridge_provider_error_preserves_quota_retry_after() {
+    let (dir, config, _) = setup().await;
+    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let output = bridge
+        .stream(model(&config), context("provider-retry-after"), Some(options(&dir)))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+
+    assert_eq!(output.stop_reason, StopReason::Error);
+    let retry_after_ms = output.retry_after_ms.expect("provider quota reset delay");
+    let resets_at: f64 = std::fs::read_to_string(dir.path().join(".fixture-provider-retry-after-reset"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+        * 1000.0;
+    let expected = (resets_at * 1000.0 - now_ms).max(0.0);
+    assert!(
+        retry_after_ms.is_finite() && (retry_after_ms - expected).abs() < 5_000.0,
+        "{retry_after_ms} vs {expected}"
+    );
 }
 
 #[tokio::test]

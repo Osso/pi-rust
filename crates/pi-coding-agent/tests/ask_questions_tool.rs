@@ -6,6 +6,7 @@ use crate::shared_tool_context as tool_context;
 mod env_probe;
 use futures_util::FutureExt;
 use pi_ai::request::BoxFuture;
+use pi_coding_agent::core::desktop_notification::{DesktopNotification, DesktopNotificationHandle, DesktopNotifier};
 use pi_coding_agent::core::extensions::types::ContextTool;
 use pi_coding_agent::core::extensions::types::*;
 use pi_coding_agent::core::session_control_db::{
@@ -15,8 +16,8 @@ use pi_coding_agent::core::session_control_db::{
 };
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent::core::tools::ask_questions::{
-    AskQuestionsTool, Question, ask_questions_in_ui, desktop_notification_session, read_queued_question_answers,
-    read_queued_question_request_id,
+    AskQuestionsTool, Question, ask_questions_in_ui, desktop_notification_session, notify_ask_questions_waiting,
+    read_queued_question_answers, read_queued_question_request_id,
 };
 use pi_coding_agent::supervisor::mail::send_supervisor_reply;
 use pi_js_compat::abort::AbortController;
@@ -999,8 +1000,21 @@ async fn nonblocking_supervisor_answer_uses_inbox_title_and_is_not_cancelled_by_
     );
 }
 
+#[derive(Default)]
+struct CapturedNotification(Mutex<Option<JsString>>);
+
+impl DesktopNotifier for CapturedNotification {
+    fn notify(
+        &self,
+        notification: &DesktopNotification,
+    ) -> Result<Option<Box<dyn DesktopNotificationHandle>>, pi_js_compat::callback_error::CallbackError> {
+        *self.0.lock().unwrap() = Some(notification.title.clone());
+        Ok(None)
+    }
+}
+
 #[tokio::test]
-async fn notification_session_reads_the_live_session_name() {
+async fn waiting_notification_session_uses_the_live_session_name() {
     let session = tool_context::in_memory_session("/repo", "session");
     let context = tool_context::TestContextBuilder::new("/repo", session.clone())
         .build()
@@ -1013,10 +1027,12 @@ async fn notification_session_reads_the_live_session_name() {
 
     let renamed = JsString::from("Named SDK Session");
     session.lock().unwrap().set_session_name(Some(&renamed), None).unwrap();
-    assert_eq!(
-        desktop_notification_session(&context).unwrap().session_name,
-        Some(renamed)
-    );
+    let notification_session = desktop_notification_session(&context).unwrap();
+    assert_eq!(notification_session.session_name, Some(renamed));
+
+    let notifier = CapturedNotification::default();
+    assert!(notify_ask_questions_waiting(&notifier, 1).is_none());
+    assert_eq!(*notifier.0.lock().unwrap(), Some("Pi question needs input".into()));
 }
 
 #[tokio::test]

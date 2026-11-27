@@ -177,6 +177,45 @@ pub fn queue_session_inspection_request(
     )
 }
 
+/// Queues a name-only lookup for the requested remote session IDs.
+pub fn queue_session_names_request(
+    control_db_path: &JsString,
+    target_host: &JsString,
+    session_ids: &[JsString],
+    route: &SupervisorReplyRoute,
+) -> Result<Option<i64>, ControlDbError> {
+    if session_ids.is_empty() {
+        return Ok(None);
+    }
+    let mut body = JsObject::new();
+    body.insert("type".into(), JsValue::String("supervisor_inspect_names".into()));
+    body.insert(
+        "replyTo".into(),
+        js_json::to_value(route).map_err(|error| ControlDbError::new(error.to_string()))?,
+    );
+    body.insert(
+        "sessionIds".into(),
+        JsValue::Array(session_ids.iter().cloned().map(JsValue::String).collect()),
+    );
+    let message_id = js_format!("{}{}", INSPECT_NAMES_PREFIX, supervisor_route_key(route));
+    enqueue_mail(
+        control_db_path,
+        RuntimeMailboxMessageKind::System,
+        message_id,
+        JsValue::Object(body),
+        RuntimeMailboxAddress {
+            session_id: route.session_id.clone(),
+            agent_id: route.agent_id.clone(),
+        },
+        RuntimeMailboxAddress {
+            session_id: js_format!("name-lookup-{}", route.request_id),
+            agent_id: None,
+        },
+        Some(target_host.clone()),
+    )
+    .map(Some)
+}
+
 /// Queues an inspection response without waking the inspected session.
 pub fn queue_session_inspection_answer(
     control_db_path: &JsString,

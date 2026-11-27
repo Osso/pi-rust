@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 use bundled::{Harness, HarnessOptions, test_model};
 use pi_agent_core::harness::ThinkingLevel;
 use pi_coding_agent::bundled_extensions::default_footer::{
-    DefaultFooterAgentLifecycleCounts, DefaultFooterComponentInput, PullRequest, PullRequestChecks, PullRequestState,
-    count_default_footer_agents, create_default_footer_component, default_footer_extension,
+    DefaultFooterAgentLifecycleCounts, DefaultFooterComponentInput, DefaultFooterExtensionOptions, PullRequest,
+    PullRequestChecks, PullRequestState, count_default_footer_agents, create_default_footer_component,
+    default_footer_extension,
 };
 use pi_coding_agent::core::extensions::create_extension_runtime;
 use pi_coding_agent::core::extensions::types::{
@@ -918,12 +919,31 @@ async fn selected_agent_shows_slot_and_state() {
 }
 
 #[tokio::test]
-async fn extension_registers_default_footer_factory_on_session_start() {
+async fn default_footer_factory_numbers_unpinned_agents_by_active_order() {
+    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions {
+        now: Some(Arc::new(|| Ok("2026-06-27T00:00:00.000Z".into()))),
+    }));
+    let first_id = spawn_agent(&store, "First", None);
+    let second_id = spawn_agent(&store, "Second", None);
+    for (agent_id, lifecycle) in [
+        (first_id, AgentLifecycle::Completed),
+        (second_id.clone(), AgentLifecycle::WaitingForInput),
+    ] {
+        let mut agent = store.get_agent(&agent_id).expect("agent");
+        agent.lifecycle = lifecycle;
+        agent.revision += 1;
+        store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
+    }
+    assert_eq!(store.select_agent_slot(1).unwrap().id, second_id);
+
+    let store_for_extension = Arc::clone(&store);
     let runtime = create_extension_runtime();
-    let extension = support::extension(&runtime, "/tmp/project", "<first-party:default-footer>", |pi| {
+    let extension = support::extension(&runtime, "/tmp/project", "<first-party:default-footer>", move |pi| {
         default_footer_extension(
             pi,
-            &pi_coding_agent::bundled_extensions::default_footer::DefaultFooterExtensionOptions::default(),
+            &DefaultFooterExtensionOptions {
+                multi_agent_store: Some(Arc::clone(&store_for_extension)),
+            },
         )
         .expect("default footer extension")
     })
@@ -978,6 +998,7 @@ async fn extension_registers_default_footer_factory_on_session_start() {
     let line = strip_ansi(&component.render(160)[1]);
     assert!(line.contains("reasoner • effort high"), "{line:?}");
     assert!(line.contains("tok/s"), "{line:?}");
+    assert!(line.contains("selected #1 Second waiting for input"), "{line:?}");
 }
 
 #[path = "support/footer_callable_source.rs"]

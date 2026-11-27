@@ -118,8 +118,12 @@ fn register_run_plan_command(
             let active_plan = Arc::clone(&active_plan);
             let command_api = command_api.clone();
             Box::pin(async move {
+                let had_active_plan = active_plan.lock().unwrap().is_some();
                 let plan = run_plan(&args, &ctx, &command_api).await?;
-                *active_plan.lock().unwrap() = plan;
+                *active_plan.lock().unwrap() = plan.clone();
+                if had_active_plan && plan.is_none() {
+                    persist_active_plan(&command_api, None)?;
+                }
                 Ok(())
             })
         }),

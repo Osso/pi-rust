@@ -1,6 +1,6 @@
 # Session-bound Supervisor
 
-The `supervisor-session` extension serves Supervisor requests inside the session selected by `supervisor.sessionId`. The pinned source is `packages/coding-agent/extensions/supervisor-session/src/`. See [traceability](../porting/traceability/supervisor-session.md) for the source-to-Rust map.
+The `supervisor-session` extension serves Supervisor requests inside the session selected by `supervisor.sessionId`. The pinned source is `packages/coding-agent/extensions/supervisor-session/src/` at `e731bb033`. See [traceability](../porting/traceability/supervisor-session.md) for the source-to-Rust map.
 
 ## What it must do
 
@@ -9,11 +9,15 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - [x] Serve durable requests between chat turns, allow `supervisor_response` only during a request turn, and resume a chat interrupted by a pending approval.
 - [x] Map each escalated-question answer to the original requester.
 - [x] Send escalated questions to the configured TUI panel and suppress the answer reply after cancellation (`escalated_question_opens_tui_panel_and_cancel_sends_no_reply`).
+- [x] Open and reopen panels only for recent question rows with `escalated` status; store the user's answer before sending its reply (`reopens_only_persisted_escalated_questions_at_startup`, `user_answer_completes_escalation_and_reaches_the_asking_mailbox`).
 - [x] Ingest Supervisor request mail in the configured session and deliver other Supervisor mail through the runtime mailbox handler.
 - [x] Register `inspect_session` for local read-only session inspection.
+- [x] Register `/ask`. Direct mode must resolve one session-ID prefix and preserve the question text. Bare mode must select a target and ask for a question (`ask_command_stores_prefixed_question_and_queues_remote_delivery`, `ask_command_picks_a_local_session_and_reads_the_question`).
+- [x] Exclude the current session and configured Supervisor from local targets; include eligible local sessions and remote sessions found in stored agent or user questions. Do not store a question after cancelled or blank input (`ask_command_rejects_empty_ambiguous_unknown_and_invalid_targets`, `ask_command_finds_remote_targets_in_stored_user_questions`, `ask_command_does_nothing_when_target_selection_or_input_is_cancelled`).
+- [x] Reject a question store configured on another host. Store accepted questions, queue delivery with `answer_user_question` instructions, and report the `u<id>` reference (`ask_command_reports_when_question_store_is_on_a_remote_supervisor`, `ask_command_stores_prefixed_question_and_queues_remote_delivery`).
 - [x] Route remote `inspect_session` calls through the relay and propagate cancellation (`inspect_session_tool_dispatches_remote_host_requests_through_the_relay`).
 - [x] Render request messages as readable summaries while hiding `objective` and `userMessages` from the display.
-- [x] Poll configured due-task URLs through the existing Fetch boundary, deliver reminders as follow-up turns, acknowledge written reminders, accept stale `409` acknowledgements, and release unwritten reminders after a run settles.
+- [x] Poll configured due-task URLs through the existing Fetch boundary, deliver reminders as follow-up turns, acknowledge written reminders, accept stale `409` acknowledgements, and release unwritten reminders after a run settles. If one acknowledgement fails, keep only that reminder pending, report the error, and continue other acknowledgements and later due polls.
 
 ## How it works
 
@@ -24,6 +28,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 ## Implementation inventory
 
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/mod.rs`: extension registration and lifecycle hooks.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/ask_command.rs`: `/ask` target selection, question storage, and mailbox enqueue.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/server.rs`: session-bound request service, tool gate, mailbox handling, and escalation reply mapping.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/inspect_session_tool.rs`: read-only local and remote inspection tool.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/request_message.rs`: request prompt summary and renderer.
@@ -32,7 +37,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/supervisor_session.rs`, including the TUI cancellation and remote inspection dispatch tests
+- `crates/pi-coding-agent/tests/supervisor_session.rs`, including `/ask` prefix, picker, error, cancellation, store, and mailbox tests; due-task acknowledgement isolation; TUI cancellation; and remote inspection dispatch
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/server.rs` unit tests
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/request_message.rs` unit tests
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/due_tasks.rs` unit tests

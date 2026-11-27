@@ -44,7 +44,7 @@ async function runCase(register: (pi: Api) => void, input: Case): Promise<unknow
 			const handler = handlers.get(op.kind);
 			if (handler === undefined) throw new Error(`missing ${op.kind}`);
 			if (op.kind === "model_select") ctx.model = op.model;
-			const result = await handler({ model: op.model, payload: op.payload }, ctx);
+			const result = await handler({ model: op.model ?? ctx.model, payload: op.payload }, ctx);
 			if (op.kind === "before_provider_request") payloads.push(result ?? null);
 		}
 	}

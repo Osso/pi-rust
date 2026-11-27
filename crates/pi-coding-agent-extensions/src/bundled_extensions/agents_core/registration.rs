@@ -310,7 +310,7 @@ fn register_spawn_agent_tool(
             "In main sessions, use agentType \"implement\" for scoped code changes, \"verifier\" for proof commands before completion, and \"reviewer\" for final code review or second opinions.".into(),
         ]),
         spawn_agent_schema(),
-        Arc::new(move |tool_call_id, params, _signal, _on_update, ctx| {
+        Arc::new(move |tool_call_id, params, signal, _on_update, ctx| {
             let store = Arc::clone(&store);
             let create_child_session = create_child_session.clone();
             let dispatches = Arc::clone(&dispatches);
@@ -326,6 +326,7 @@ fn register_spawn_agent_tool(
                 }
                 spawn_agent(SpawnAgentRuntimeInput {
                     active_tool_call_id: Some(tool_call_id),
+                    signal,
                     create_child_session,
                     ctx,
                     desktop_notifier,

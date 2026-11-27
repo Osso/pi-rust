@@ -510,6 +510,25 @@ async fn session_argument_opens_other_project_without_fork_or_prompt() {
     assert_eq!(opened.get_cwd(), &cwd_a);
 }
 
+#[tokio::test]
+async fn session_argument_for_new_file_uses_resolved_startup_cwd() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("feature");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let sessions = JsString::from(root.path().join("sessions").to_str().unwrap());
+    let cwd = JsString::from(worktree.to_str().unwrap());
+    let session_path = JsString::from(root.path().join("new-session.jsonl").to_str().unwrap());
+    let parsed = parse_args(&args(&["--session", &session_path.to_utf8().unwrap()]));
+    let settings = SettingsManager::in_memory(Default::default(), Default::default());
+
+    let opened = create_session_manager(&parsed, &cwd, Some(&sessions), &settings, None)
+        .await
+        .expect("open new session file");
+
+    assert_eq!(opened.get_cwd(), &cwd);
+    assert_eq!(opened.get_session_file(), Some(&session_path));
+}
+
 #[test]
 fn compressed_transcript_argument_is_a_path_even_when_missing() {
     let root = tempfile::tempdir().unwrap();
@@ -662,7 +681,7 @@ fn first_party_factory_list_partitions_the_source_names() {
         Some(FirstPartyOrchestration {
             store,
             runtime_handles: handles,
-            select_agent_view: Arc::new(Mutex::new(None)),
+            is_agent_view_user_owned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }),
         fetch,
         JsString::from("/tmp/pi-test-agent"),
@@ -704,7 +723,7 @@ async fn first_party_factories_load_and_register_agent_tools() {
         Some(FirstPartyOrchestration {
             store,
             runtime_handles: handles,
-            select_agent_view: Arc::new(Mutex::new(None)),
+            is_agent_view_user_owned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }),
         fetch,
         agent_dir.clone(),
@@ -790,7 +809,7 @@ async fn runtime_factory_creates_services_and_reports_missing_models() {
             store: Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default())),
             runtime_handles:
                 pi_coding_agent::bundled_extensions::agents_core::runtime::create_multi_agent_runtime_handles(),
-            select_agent_view: Arc::new(Mutex::new(None)),
+            is_agent_view_user_owned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }),
     });
     let result = factory(CreateAgentSessionRuntimeOptions {

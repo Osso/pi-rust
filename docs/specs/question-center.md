@@ -1,0 +1,58 @@
+# Question center
+
+The question center reads and updates agent questions and user questions through the host control database. Its pinned TypeScript modules are `packages/coding-agent/src/questions/question-center.ts` and `packages/coding-agent/src/cli/questions-{control,list,tui}.ts`. See the [user-question system notes](../wiki/systems/user-questions.md) and [question-center traceability](../porting/traceability/question-center.md) for implementation detail.
+
+## What it must do
+
+### Stored questions
+
+- [x] List agent and user questions newest first, preserve optional fields, and address entries as `a<id>` or `u<id>`.
+- [x] Read an entry by reference and reject invalid, missing, or wrong-kind references.
+- [x] Answer an open agent question, revise an answered question, or answer a cancelled question late; require a nonblank answer for every exact question key.
+- [x] Route user answers and revisions to the asking session through stored mailbox messages.
+- [x] Ask a session a nonblank question and send a follow-up to the original target recorded by its parent question.
+
+### Script interface
+
+- [x] `pi control questions list` prints stored entries; `--json` emits the lossless entry shape.
+- [x] `answer`, `ask`, and `follow-up` report the created or updated reference and route errors to stderr.
+- [x] Help goes to stdout for `--help` and stderr when no action is supplied.
+
+### Interactive view
+
+- [x] Render the question table within the terminal width, with aligned columns, compact age values, and a session-name or short-ID label.
+- [x] The unanswered filter includes open user questions and open or Supervisor-owned agent questions; answered and cancelled agent questions appear in all-history mode.
+- [x] Move the selection with the question-list keys, confirm a row, and retain the selected reference when rows are inserted.
+- [x] Parse a manual `host:session-id` target at the last separator and preserve Unicode session text.
+
+## How it works
+
+- [User-question storage and delivery](user-questions.md)
+- [Supervisor question escalation and answer routing](ask-questions-supervisor.md)
+- [Supervisor mail](../porting/traceability/supervisor-mail.md)
+
+## Implementation inventory
+
+- `crates/pi-coding-agent/src/questions/question_center.rs` — shared question listing, references, answers, target selection, and session names.
+- `crates/pi-coding-agent-tools/src/supervisor/question_answers.rs` — user answer/revision persistence and routed mail.
+- `crates/pi-coding-agent-tools/src/user_questions.rs` — user-question persistence and delivery to a target session.
+- `crates/pi-coding-agent/src/cli/questions_control.rs` — non-interactive commands.
+- `crates/pi-coding-agent/src/cli/questions_list.rs` — question table and keyboard input.
+- `crates/pi-coding-agent/src/cli/questions_tui.rs` — interactive view and command dispatch.
+
+## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/question_center.rs` — frozen-source listing, reference reads, answers, revisions, follow-ups, and stored-mail effects.
+- `crates/pi-coding-agent/src/cli/questions_control.rs` — help, list, answer, ask, and follow-up command behavior.
+- `crates/pi-coding-agent/src/cli/questions_list.rs` — age formatting, row contents, bounded rendering, selection, and selection retention.
+- `crates/pi-coding-agent/src/cli/questions_tui.rs` — unanswered filtering, manual-target parsing, and command routing.
+- `crates/pi-coding-agent/tests/supervisor_mail.rs` — frozen mail bodies and remote-name lookup route cleanup.
+
+## Known gaps (current cycle)
+
+No known gaps remain for the checked requirements above.
+
+## Out of scope
+
+- The `answer_user_question` tool, remote user-answer ingestion, and child-agent tool restrictions remain in the separate user-question tool slice.
+- Remote session discovery is not performed; remote names come only from stored question entries and the host relay.

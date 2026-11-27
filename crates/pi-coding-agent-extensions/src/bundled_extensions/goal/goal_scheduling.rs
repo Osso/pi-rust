@@ -557,29 +557,42 @@ where
         scheduled: &ScheduledWait,
         callbacks: &GoalWaitCallbacks,
     ) -> Result<(), HandlerError> {
-        let result = self
-            .inner
-            .options
-            .pi
-            .call_tool(
-                "wait_agent".to_owned(),
-                Value::Object(Map::new()),
-                Some(signal.clone()),
-                None,
-            )
-            .await?;
-        if signal.aborted() || !self.is_epoch_current(&ctx, scheduled.epoch)? {
-            return Ok(());
-        }
-        if let Some(error) = tool_error(&result, "wait_agent") {
-            return Err(error);
-        }
+        let result = loop {
+            let result = self
+                .inner
+                .options
+                .pi
+                .call_tool(
+                    "wait_agent".to_owned(),
+                    Value::Object(Map::new()),
+                    Some(signal.clone()),
+                    None,
+                )
+                .await?;
+            if signal.aborted() || !self.is_epoch_current(&ctx, scheduled.epoch)? {
+                return Ok(());
+            }
+            if let Some(error) = tool_error(&result, "wait_agent") {
+                return Err(error);
+            }
+            let timed_out = matches!(
+                &result.details,
+                Some(Value::Object(details)) if details.get("timedOut") == Some(&Value::Bool(true))
+            );
+            if !timed_out {
+                break result;
+            }
+        };
         if !self.claim_wait_review(&ctx, scheduled.epoch)? {
             return Ok(());
         }
         (callbacks.on_agent_wake)()?;
-        self.review_and_apply(ctx, goal, terminal_turn, Some(wait_wake_evidence(&result)?))
-            .await
+        let wake_evidence = Some(wait_wake_evidence(&result)?);
+        if !ctx.is_idle()? {
+            self.schedule_review_retry(ctx, goal, terminal_turn, wake_evidence)?;
+            return Ok(());
+        }
+        self.review_and_apply(ctx, goal, terminal_turn, wake_evidence).await
     }
 
     fn apply_deferred_decision(

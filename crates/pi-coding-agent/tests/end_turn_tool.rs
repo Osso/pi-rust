@@ -3,6 +3,10 @@
 use crate::shared_oracle as oracle;
 use crate::shared_tool_context as tool_context;
 
+use pi_agent_core::AgentMessage;
+use pi_ai::types::{
+    AssistantContent, AssistantMessage, TextContent, ThinkingContent, UserContent, UserMessage, UserRole,
+};
 use pi_coding_agent::core::extensions::ExtensionContext;
 use pi_coding_agent::core::extensions::types::ContextTool;
 use pi_coding_agent::core::tools::end_turn::{EndTurnTool, parameters};
@@ -12,6 +16,30 @@ use serde_json::json;
 async fn context() -> ExtensionContext {
     let session = tool_context::in_memory_session("/repo", "session");
     tool_context::TestContextBuilder::new("/repo", session).build().await.1
+}
+
+async fn context_with_messages(messages: Vec<AgentMessage>) -> ExtensionContext {
+    let session = tool_context::in_memory_session("/repo", "session");
+    for message in messages {
+        session.lock().unwrap().append_message(message).unwrap();
+    }
+    tool_context::TestContextBuilder::new("/repo", session).build().await.1
+}
+
+fn user_message(text: &str) -> AgentMessage {
+    AgentMessage::User(UserMessage {
+        role: UserRole::Tag,
+        content: UserContent::Text(text.into()),
+        input_source: None,
+        provider_native: None,
+        timestamp: 0.0,
+    })
+}
+
+fn assistant_message(content: Vec<AssistantContent>) -> AgentMessage {
+    let mut message = AssistantMessage::empty("faux", "faux", "faux-1", 0.0);
+    message.content = content;
+    AgentMessage::Assistant(Box::new(message))
 }
 
 #[test]
@@ -95,6 +123,99 @@ async fn context_abort_and_update_arguments_do_not_change_the_frozen_result() {
         .unwrap();
     assert_eq!(js_json::to_value(&result).unwrap(), expected["output"]["result"]);
     assert_eq!(updates.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn rejects_thinking_only_end_turn_after_the_latest_user_prompt() {
+    let context = context_with_messages(vec![
+        user_message("First question"),
+        assistant_message(vec![AssistantContent::Text(TextContent::new("Old answer"))]),
+        user_message("Current question"),
+        assistant_message(vec![AssistantContent::Thinking(ThinkingContent::new(
+            "Private reasoning",
+        ))]),
+    ])
+    .await;
+    let error = EndTurnTool::new()
+        .execute(
+            "end-private".into(),
+            pi_js_compat::js_json!({ "reason": "Done" }),
+            None,
+            None,
+            Some(context),
+            None,
+        )
+        .await
+        .expect_err("private thinking must not count as a visible reply");
+    assert_eq!(
+        error.message,
+        "Cannot end the main turn without a visible reply to the latest user prompt. Thinking is never shown; write the reply as assistant text, then call end_turn again."
+    );
+}
+
+#[tokio::test]
+async fn accepts_signed_public_narration_after_the_latest_user_prompt() {
+    let mut narration = ThinkingContent::new("Visible signed answer");
+    narration.thinking_signature = Some("Eg0KC0IJbmFycmF0aW9u".to_owned());
+    let context = context_with_messages(vec![
+        user_message("Question"),
+        assistant_message(vec![AssistantContent::Thinking(narration)]),
+    ])
+    .await;
+    let result = EndTurnTool::new()
+        .execute(
+            "end-public".into(),
+            pi_js_compat::js_json!({ "reason": "Answered" }),
+            None,
+            None,
+            Some(context),
+            None,
+        )
+        .await
+        .expect("signed narration is public assistant text");
+    assert_eq!(result.terminate, Some(true));
+}
+
+#[tokio::test]
+async fn accepts_end_turn_without_a_user_prompt_in_the_branch() {
+    let context = context_with_messages(vec![assistant_message(vec![AssistantContent::Text(TextContent::new(
+        "Assistant-only history",
+    ))])])
+    .await;
+    let result = EndTurnTool::new()
+        .execute(
+            "end-no-prompt".into(),
+            pi_js_compat::js_json!({ "reason": "No prompt" }),
+            None,
+            None,
+            Some(context),
+            None,
+        )
+        .await
+        .expect("a branch without a user prompt skips the visible-reply check");
+    assert_eq!(result.terminate, Some(true));
+}
+
+#[tokio::test]
+async fn accepts_textless_continuation_after_a_visible_reply() {
+    let context = context_with_messages(vec![
+        user_message("Question"),
+        assistant_message(vec![AssistantContent::Text(TextContent::new("Visible answer"))]),
+        assistant_message(Vec::new()),
+    ])
+    .await;
+    let result = EndTurnTool::new()
+        .execute(
+            "end-continuation".into(),
+            pi_js_compat::js_json!({ "reason": "Continuation complete" }),
+            None,
+            None,
+            Some(context),
+            None,
+        )
+        .await
+        .expect("earlier public text in the current prompt turn is sufficient");
+    assert_eq!(result.terminate, Some(true));
 }
 
 #[tokio::test]

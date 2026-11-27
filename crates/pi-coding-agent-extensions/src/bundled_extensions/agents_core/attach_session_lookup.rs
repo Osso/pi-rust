@@ -54,14 +54,21 @@ fn read_matching_session_metadata(
         return Ok(sessions);
     };
     let metadata = list_active_session_metadata(control_db_path).map_err(|error| HandlerError::new(error.message()))?;
-    for session in metadata
-        .into_iter()
-        .filter(|session| session.id.starts_with(session_id))
-        .map(attach_session_info_from_metadata)
-    {
+    for session in metadata {
+        if !session.id.starts_with(session_id) {
+            continue;
+        }
+        if !session_transcript_exists(&session.session_path) {
+            continue;
+        }
+        let session = attach_session_info_from_metadata(session);
         sessions.insert(session.path.clone(), session);
     }
     Ok(sessions)
+}
+
+fn session_transcript_exists(session_path: &JsString) -> bool {
+    Path::new(&js_json::encode_node_utf8(session_path)).exists()
 }
 
 fn list_candidate_session_directories(custom_dir: Option<&JsString>) -> Result<Vec<JsString>, HandlerError> {

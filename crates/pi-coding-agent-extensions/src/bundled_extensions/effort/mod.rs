@@ -22,13 +22,14 @@ const POLICY_START: &str = "<multi_agent_mode>";
 const POLICY_END: &str = "</multi_agent_mode>";
 
 const PROACTIVE_POLICY: &str = "Proactive multi-agent delegation is active. Use sub-agents when parallel work would materially improve speed or quality. This mode remains active until a later multi-agent mode message changes it.";
-const SUBAGENT_TOOLS: [&str; 11] = [
+const SUBAGENT_TOOLS: [&str; 12] = [
     "spawn_agent",
     "list_agents",
     "attach_session_agent",
     "wait_agent",
     "close_agent",
     "rename_agent",
+    "set_agent_model",
     "steer_agent",
     "agent_viewer",
     "send_agent_message",

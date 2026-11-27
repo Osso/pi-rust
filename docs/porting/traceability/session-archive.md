@@ -20,4 +20,8 @@ The old refusal-and-warning path for active transcript-writing children is remov
 
 Current-pin behavioral proof: `session_archive_delete_closes_transcript_child_before_quit` compares the exact event request, confirmation and eventual deletion with the TypeScript oracle; `session_archive_keeps_session_when_closed_children_still_run` compares the nonempty response and refusal. `session_archive_command_branches_match_frozen` covers the unclaimed event case. The focused target passed 7/7 tests. The native agents-core listener closes a persisted idle child in `agents_core_runtime::close_all_agents_event_claim_closes_idle_transcript_child` (1/1).
 
+## Re-pin delta: e731bb033
+
+VERIFIED: source commit `4440a58bf` adds `existsSync` to the shared current-session validation. A session path assigned before the first message does not count as persisted until its transcript file exists. `/archive`, `/delete`, and `/unarchive` must each warn `The current session is not persisted.` and stop before command-specific work. The source test covers `/archive` before the first message. Rust regression test `session_archive_requires_transcript_file_before_handling_commands` passes 1/1 for all three commands.
+
 Initial registration differential RED; ten command-target tests GREEN at `d6b4bed5` (one subprocess entry point). Quit-gate inversion mutant killed by file-state assertion. No immediate metadata-only archival remains. [Deletion trace](session-delete.md), [storage trace](session-archive-storage.md), [proof limits](../session-archive-history-proof.md).

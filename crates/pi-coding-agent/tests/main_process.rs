@@ -418,6 +418,66 @@ fn missing_session_differential() {
 }
 
 #[test]
+fn indexed_session_without_transcript_fails_instead_of_recreating_it() {
+    let fixture = fixture(&source_lock());
+    let session_dir = fixture.work.join("sessions");
+    std::fs::create_dir_all(&session_dir).expect("session directory");
+    let transcript = session_dir.join("stale-id.jsonl");
+    let session_path = transcript.display().to_string();
+    let cwd = fixture.work.display().to_string();
+    let timestamp = "2026-11-26T12:00:00.000Z";
+    let message_timestamp = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after Unix epoch")
+            .as_millis(),
+    )
+    .expect("message timestamp fits u64");
+    let entries = [
+        serde_json::json!({"type":"session","version":3,"id":"stale-id","timestamp":timestamp,"cwd":cwd}),
+        serde_json::json!({"type":"message","id":"m1","parentId":null,"timestamp":timestamp,"message":{"role":"user","content":"hello","timestamp":message_timestamp}}),
+    ];
+    let contents = entries
+        .iter()
+        .map(|entry| entry.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    std::fs::write(&transcript, contents).expect("seed indexed transcript");
+    let session_dir = session_dir.display().to_string();
+    let args = [
+        "--offline",
+        "--session-dir",
+        &session_dir,
+        "--session",
+        "stale-id",
+        "--model",
+        "missing-model",
+        "-p",
+        "hi",
+    ];
+    let first = run_rust(&fixture, &args);
+    assert!(
+        first.stderr.contains("Model \"missing-model\" not found"),
+        "{}",
+        first.stderr
+    );
+    std::fs::remove_file(&transcript).expect("remove indexed transcript");
+
+    let result = run_rust(&fixture, &args);
+
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains(&format!("Error: Session transcript is missing: {session_path}")),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(std::fs::read_dir(&session_dir).expect("session directory").count(), 0);
+}
+
+#[test]
 fn fork_conflict_differential() {
     assert_matches(&source_lock(), &["--fork", "--session", "x"]);
 }
@@ -870,12 +930,121 @@ fn startup_reports_runtime_diagnostics_before_list_and_print_dispatch() {
             "--offline",
             "--no-supervisor",
             "--no-session",
+            "--api-key",
+            "fixture",
+            "--list-tools",
+        ],
+    );
+    assert_matches(
+        &lock,
+        &[
+            "--offline",
+            "--no-supervisor",
+            "--no-session",
+            "--api-key",
+            "fixture",
+            "--list-extensions",
+        ],
+    );
+    assert_matches(
+        &lock,
+        &[
+            "--offline",
+            "--no-supervisor",
+            "--no-session",
             "--print",
             "--api-key",
             "fixture",
             "hello",
         ],
     );
+}
+
+#[test]
+fn self_restart_does_not_apply_a_cli_session_name_override() {
+    use pi_ai::types::{UserContent, UserMessage, UserRole};
+    use pi_coding_agent::core::session_control_db::{
+        get_control_db_path, list_session_metadata, read_session_name_state,
+    };
+    use pi_coding_agent::core::session_manager::{
+        SessionManager, SetMetadataControlDbPathOptions, get_default_session_dir,
+    };
+    use pi_js_compat::js_json::JsString;
+
+    let lock = source_lock();
+    let exercise = |fixture: &Fixture, typescript: bool| {
+        let cwd = JsString::from(fixture.work.to_str().unwrap());
+        let agent_dir = JsString::from(fixture.agent_dir.to_str().unwrap());
+        let directory = get_default_session_dir(&cwd, Some(&agent_dir)).unwrap();
+        let control_db_path = get_control_db_path(JsString::from(fixture.state_dir.to_str().unwrap()));
+        let mut manager = SessionManager::create(&cwd, Some(&directory), None).unwrap();
+        manager
+            .set_metadata_control_db_path(Some(&control_db_path), SetMetadataControlDbPathOptions::default())
+            .unwrap();
+        manager
+            .append_message(pi_agent_core::agent::AgentMessage::User(UserMessage {
+                role: UserRole::Tag,
+                content: UserContent::Text("Existing session content".into()),
+                input_source: None,
+                provider_native: None,
+                timestamp: 1.0,
+            }))
+            .unwrap();
+        manager
+            .set_session_name(Some(&JsString::from("Keep this name")), None)
+            .unwrap();
+        manager.persist_for_recovery().unwrap();
+        let path = manager.get_session_file().unwrap().to_utf8().unwrap();
+        assert_eq!(
+            read_session_name_state(&control_db_path, JsString::from(path.as_str()))
+                .unwrap()
+                .name,
+            Some(JsString::from("Keep this name"))
+        );
+
+        let mut command = if typescript {
+            let mut command = Command::new(lock.worktree.join("node_modules/.bin/tsx"));
+            command
+                .arg("--tsconfig")
+                .arg(lock.worktree.join("tsconfig.json"))
+                .arg(lock.worktree.join("packages/coding-agent/src/cli.ts"));
+            command
+        } else {
+            Command::new(env!("CARGO_BIN_EXE_pi"))
+        };
+        command
+            .args(["--print", "--name", "Do not replace", "hello"])
+            .current_dir(&fixture.work)
+            .env("PI_SELF_RESTART_REQUEST", "1")
+            .env("PI_SELF_RESTART_SESSION", &path)
+            .env("PI_SELF_RESTART_PROMPT", "Reopened.")
+            .env_remove("PI_SELF_RESTART_OLD_PID");
+        let package = if typescript {
+            lock.worktree.join("packages/coding-agent")
+        } else {
+            fixture.package_dir.clone()
+        };
+        let output = run(&mut command, &environment(fixture, &package));
+        assert!(!output.stderr.contains("Unknown option"), "{}", output.stderr);
+        let saved_name = read_session_name_state(&control_db_path, JsString::from(path.as_str()))
+            .unwrap()
+            .name;
+        let metadata = list_session_metadata(control_db_path.clone()).unwrap();
+        assert_eq!(
+            saved_name,
+            Some(JsString::from("Keep this name")),
+            "restart output: code={} stdout={} stderr={}; metadata={metadata:?}",
+            output.code,
+            output.stdout,
+            output.stderr
+        );
+        saved_name
+    };
+
+    let source = exercise(&fixture(&lock), true);
+    let native = exercise(&fixture(&lock), false);
+    assert_eq!(source, Some(JsString::from("Keep this name")));
+    assert_eq!(native, source);
 }
 
 /// `pi extensions` loads the first-party factories registered by `main.ts`.

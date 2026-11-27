@@ -42,6 +42,7 @@ struct QueryHandle {
     stop: pi_js_compat::abort::AbortController,
     tool_ids: Arc<Mutex<HashSet<String>>>,
     session: JsString,
+    cwd: PathBuf,
     settled: tokio::sync::watch::Receiver<bool>,
     observations: Arc<Mutex<QueryObservations>>,
     stale: bool,
@@ -365,6 +366,7 @@ impl BridgeProvider {
                 stop,
                 tool_ids: tool_ids.clone(),
                 session: session_key,
+                cwd: cwd.clone(),
                 settled: completion,
                 observations: observations.clone(),
                 stale: false,
@@ -1016,6 +1018,9 @@ impl QueryActor {
         let rejection = self.rate_limit_rejection.take();
         let result_error = super::stream::result_error(frame);
         if let (Some(error), Some(rejection)) = (&result_error, &rejection) {
+            if let Some(retry_after_ms) = super::rate_limit::retry_after_ms_from_rejection(rejection)? {
+                self.decoder.output.retry_after_ms = Some(retry_after_ms);
+            }
             let labeled = super::rate_limit::label(rejection, error);
             if let JsValue::Object(fields) = frame {
                 fields.insert("subtype".into(), JsValue::String("success".into()));
@@ -1738,7 +1743,7 @@ fn mark_local_rebuild(
             .session_id
             .clone()
         {
-            store.seed_live_session(session, id);
+            store.seed_live_session(session, id, &query.cwd);
         }
     }
     store.mark_rebuild(session, rotate || active);

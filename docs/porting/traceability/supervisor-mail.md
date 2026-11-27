@@ -25,12 +25,14 @@ VERIFIED: the pinned source adds optional `localAnswers` to `supervisor_cancel`.
 
 ## Frozen-source proof
 
-VERIFIED: the mail module passes 7/7 focused tests (`/tmp/pi-rust-repin2/storage2/test-mail-final8.log`); routed persistence/cancellation passes 1/1 (`test-routes-final1.log`); parser cases pass 4/4 (`test-question-parser-final3.log`); and the existing request validator passes 1/1 (`test-supervisor-db-final1.log`). The session-inspection differential and bidirectional relay tests pass 3/3 (`test-inspection-final4.log`); expiry/inspection/not-running store tests pass 10/10 (`test-host-relay-store-final2.log`). Touched-crate all-target Clippy, Cargo check, formatting, source inventory, and `git diff --check` pass (`clippy-inspection-final4.log`, `check-inspection-final2.log`, `source-inventory-final3.log`).
+VERIFIED: current re-pin mail tests pass 9/9 (`/tmp/pi-rust-repin3/cli-ext3/supervisor-mail-final.log`), including the callback pair for inspection answers and targeted session-name lookup with temporary-route cleanup. Session descriptions and bidirectional inspection pass 3/3 (`inspect-session-final.log`). The question-center answer/revision source differential passes 4/4 (`question-center-final.log`).
 
 - `repin_control_requests::supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways` — TypeScript and Rust create/read routed rows; source and native cancellation cover pending and completed-question states; exact route JSON with an unknown nested property is compared.
 - `supervisor_mail::remote_mail_producer_bodies_match_frozen_source` — source and native remote request/cancel/reply producers write byte-identical JSON bodies.
 - `supervisor_mail::request_ingestion_persists_routes_created_by_source_and_native_mail` — each runtime ingests the other's request envelope and cancellation; request ingestion restores the relay host in `replyTo`.
 - `supervisor_mail::inspection_mail_and_answer_bodies_match_frozen_source` — inspection request/answer envelopes and the prefix predicate match source.
+- `supervisor_mail::session_name_inspection_mail_matches_frozen_source` — `answer_session_inspection_request` forwards both `describe` and `lookup_session_names` callbacks; name-only replies match the frozen relay body and do not read a transcript.
+- `supervisor_mail::remote_session_name_lookup_filters_and_cleans_temporary_route` — the remote query includes only requested session IDs, ignores blank/unrequested names, and removes the temporary mailbox listener.
 - `supervisor_inspect_session::local_session_descriptions_match_frozen_metadata_and_transcript_rules` — metadata, UTF-16 clipping, transcript-tail formatting, and unreadable-transcript errors compare with the frozen module.
 - `supervisor_inspect_session::remote_inspection_crosses_frozen_and_native_relays_in_both_directions` — each runtime sends an inspection request through the other runtime's relay-store import and receives the reply.
 - `supervisor_inspect_session::remote_inspection_timeout_and_abort_return_pinned_errors` — the timeout and cancellation paths return their pinned error text.
@@ -42,6 +44,6 @@ VERIFIED: the mail module passes 7/7 focused tests (`/tmp/pi-rust-repin2/storage
 
 ## Boundaries
 
-VERIFIED: an earlier `--test supervisor` run had five oracle-import failures because the pinned tree has no `packages/coding-agent/src/supervisor/main.ts`. Those detached-main tests are retired; the isolated `supervisor` target now retains the current stateless instruction-evaluator proof. Extension-level mailbox ingestion is covered by `supervisor_session.rs` and its result is pending focused verification.
+VERIFIED: an earlier `--test supervisor` run had five oracle-import failures because the pinned tree has no `packages/coding-agent/src/supervisor/main.ts`. Those detached-main tests are retired; the isolated `supervisor` target retains the current stateless instruction-evaluator proof. `supervisor_session::escalated_question_opens_tui_panel_and_cancel_sends_no_reply` passes 1/1 for the escalation handoff.
 
 VERIFIED: the local description and relay-store inspection/not-running/expiry branches are implemented and their focused tests pass. Rust `response_tool.rs` still lacks the pinned `answer`, `answers`, and `escalate` schema fields; that separate source row is not included here. The caller rows `ask-supervisor` and `ask-questions` remain in the tools lane.

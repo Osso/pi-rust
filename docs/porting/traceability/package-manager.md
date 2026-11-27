@@ -1,7 +1,7 @@
 # coding-agent package-manager.ts traceability
 
-Source: `packages/coding-agent/src/core/package-manager.ts` (2611 lines, pinned
-revision in `docs/porting/source-lock.json`). Rust:
+Source: `packages/coding-agent/src/core/package-manager.ts` (2591 lines at
+`e731bb033`, pinned in `docs/porting/source-lock.json`). Rust:
 `crates/pi-coding-agent-packages/src/core/package_manager.rs`.
 
 Dependencies are reused, not duplicated: `utils::git::parse_git_url`,
@@ -224,12 +224,10 @@ Native focused proof after Result migration: package_manager 32/32 and lossless_
 
 VERIFIED (source diff): the new `git-package-dependencies.ts` helper returns false for absent/unreadable/invalid manifests and non-object `dependencies`; otherwise it resolves dependency paths under `node_modules`, ignores paths outside that directory, and reports missing entries. The `package-manager.ts` update path retries install when HEAD is unchanged but a declared dependency is missing. The new frozen-source regression covers an install failure after checkout advancement followed by a successful retry.
 
-Rust maps the predicate to `DefaultPackageManager::has_missing_git_dependencies` and its caller `repair_missing_git_dependencies`. The re-pin uses `node_resolve` for both the node_modules root and each dependency name, matching source `resolve` before the containment check; path-resolution errors propagate, while manifest read/parse failures remain non-fatal.
+Rust maps the predicate to `DefaultPackageManager::has_missing_git_dependencies` and `repair_missing_git_dependencies`; `ensure_git_ref` retains an update marker so a failed dependency install can retry after HEAD has already advanced. The re-pin uses `node_resolve` for both the `node_modules` root and each dependency name, matching source `resolve` before the containment check; path-resolution errors propagate, while manifest read/parse failures remain non-fatal. The behavior tests use a local Git remote and fake npm command, not network services.
 
-VERIFIED: `cargo test -p pi-coding-agent --test package_manager_git` passes 10 tests with 2 ignored probes. The target includes `missing_git_dependencies_run_npm_install`, `git_dependency_install_retries_after_failed_update`, `unusable_git_dependency_manifests_do_not_trigger_npm_install`, and `absolute_git_dependency_name_does_not_trigger_repair`. Log: `/tmp/pi-rust-repin3/core-modes/package-manager-git-058cbfc96.log`.
-
-`rust-code-analysis-cli` is unavailable. Manual changed-line review found no readability violations: the production helper has shallow early-return and loop flow, descriptive names, and no warning suppressions. The broader `package-manager.ts` row remains open. UNVERIFIED: current Clippy and parent integration gate have not run for this checkpoint. VERIFIED (source inventory 2026-11-26): 866 rows / 205,667 lines pass with zero mismatches; log `/tmp/pi-rust-repin3/core-modes/source-inventory-goal-preview.log`. Rerun after the remaining coverage changes.
+VERIFIED (2026-11-26): the pre-merge `package_manager_git` target passed 10 tests with 2 ignored probes, including install retry after update, invalid manifests, and paths outside `node_modules` (`/tmp/pi-rust-repin3/core-modes/package-manager-git-058cbfc96.log`). The core-b current-HEAD retry test passes 1/1 (`/tmp/pi-rust-repin3/core-b/package-manager-git-retry-test.log`). VERIFIED (post-merge): `cargo test -p pi-coding-agent --test package_manager_git` passes 11 tests, 2 ignored; package Clippy and full `pi-coding-agent` Clippy pass. Logs: `/tmp/pi-rust-repin3/core-modes/merge-package-manager-git.log`, `/tmp/pi-rust-repin3/core-modes/merge-clippy-pi-coding-agent-packages.log`, `/tmp/pi-rust-repin3/core-modes/merge-clippy-pi-coding-agent-final.log`.
 
 ## Re-pin e731bb033: `.agents/skills` Markdown
 
-VERIFIED (2026-11-26): source commit `ff3e14a9e` ignores direct Markdown files in `.agents/skills` and discovers Markdown skills in nested directories. Rust now selects those paths only for `SkillDiscoveryMode::Agents` below the root. `package_manager::agents_skill_roots_ignore_root_markdown_and_load_nested_markdown` reproduces the missing nested entries before the change (`/tmp/pi-rust-repin3/core-session/package-manager-nested-markdown-red.log`); green proof is pending.
+VERIFIED (2026-11-26): source commit `ff3e14a9e` ignores direct Markdown files in `.agents/skills` and discovers Markdown skills in nested directories. Rust selects those paths only for `SkillDiscoveryMode::Agents` below the root. `package_manager::agents_skill_roots_ignore_root_markdown_and_load_nested_markdown` passes 1/1; log: `/tmp/pi-rust-repin3/core-b/package-manager-nested-md-test.log`. The source and Rust fixtures both check root exclusion, `SKILL.md` inclusion, and one- and multi-level Markdown discovery.

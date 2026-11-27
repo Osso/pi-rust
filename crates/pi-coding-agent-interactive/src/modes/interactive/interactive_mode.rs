@@ -1814,8 +1814,6 @@ pub type InputCallback = Rc<dyn Fn(JsString)>;
 pub type SteerMultiAgent =
     Arc<dyn Fn(JsString, JsString, JsString) -> BoxFuture<'static, Result<(), JsString>> + Send + Sync>;
 pub type CancelMultiAgent = Arc<dyn Fn(JsString) -> BoxFuture<'static, Result<(), JsString>> + Send + Sync>;
-pub type AgentViewSelectorSlot =
-    Arc<std::sync::Mutex<Option<crate::bundled_extensions::agents_core::runtime::SelectAgentView>>>;
 
 #[derive(Default)]
 pub struct InteractiveModeOptions {
@@ -1838,8 +1836,6 @@ pub struct InteractiveModeOptions {
     pub steer_multi_agent: Option<SteerMultiAgent>,
     /// Request cancellation of the selected agent's runtime.
     pub cancel_multi_agent: Option<CancelMultiAgent>,
-    /// Slot filled with the bridge selector used by `agent_viewer`.
-    pub agent_view_selector_slot: Option<AgentViewSelectorSlot>,
 }
 
 /// `PromptActivitySource`: non-streaming work that keeps the prompt animated.
@@ -1901,10 +1897,6 @@ enum UiRequest {
     RendererCompletion(pi_ai::request::BoxFuture<'static, ()>),
     BashOutput(JsString),
     ClipboardTempFilesSettled(u64),
-    SelectAgentView {
-        agent_id: JsString,
-        respond: tokio::sync::oneshot::Sender<bool>,
-    },
     Select {
         title: JsString,
         options: Vec<JsString>,
@@ -3245,21 +3237,6 @@ impl InteractiveMode {
         let id = register_mode(&mode);
         mode.ui_id.set(id);
         mode.install_runtime_hooks();
-
-        if let Some(slot) = mode.options.agent_view_selector_slot.as_ref() {
-            let sender = mode.ui_sender.clone();
-            *slot.lock().expect("agent view selector") = Some(Arc::new(move |agent_id: &JsString| {
-                let sender = sender.clone();
-                let agent_id = agent_id.to_owned();
-                Box::pin(async move {
-                    let (respond, receiver) = tokio::sync::oneshot::channel();
-                    if sender.send(UiRequest::SelectAgentView { agent_id, respond }).is_err() {
-                        return Some(false);
-                    }
-                    receiver.await.ok()
-                })
-            }));
-        }
 
         mode.editor_container
             .borrow_mut()
@@ -11968,10 +11945,6 @@ impl InteractiveMode {
         match request {
             UiRequest::LifecycleTransition(transition) | UiRequest::RendererCompletion(transition) => {
                 tokio::task::spawn_local(transition);
-            }
-            UiRequest::SelectAgentView { agent_id, respond } => {
-                let selected = self.select_agent_view_from_bridge(&agent_id);
-                let _ = respond.send(selected);
             }
             UiRequest::Select {
                 title,
@@ -22114,9 +22087,7 @@ mod tests {
             "Follow-up from helper: Please check the build now"
         );
         assert_eq!(
-            format_follow_up_preview(
-                "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text."
-            ),
+            format_follow_up_preview(GENERIC_GOAL_CONTINUATION),
             "Follow-up from goal: Continue working toward the active goal. Ask quest…"
         );
         assert_eq!(

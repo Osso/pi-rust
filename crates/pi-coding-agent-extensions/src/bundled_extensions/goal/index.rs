@@ -1,11 +1,7 @@
 //! Port of `packages/coding-agent/extensions/goal/src/index.ts`.
 
-use std::sync::Arc;
-
-use pi_agent_core::AgentToolResult;
-use pi_ai::types::{TextContent, TextOrImageContent};
-use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value};
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::core::extensions::loader::ExtensionFactory;
 use crate::core::extensions::types::{
@@ -14,6 +10,9 @@ use crate::core::extensions::types::{
     SessionStartReason, ToolResultEvent,
 };
 use crate::core::session_manager::read_session_header;
+use pi_agent_core::AgentToolResult;
+use pi_ai::types::{TextContent, TextOrImageContent};
+use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value};
 
 use super::completion_scheduling::{CompletionWaitScheduler, create_goal_completion_scheduler};
 use super::empty_response_scheduling::{EmptyResponseScheduler, create_empty_response_scheduler};
@@ -388,9 +387,11 @@ async fn apply_completion_decision(
         return Ok(text_result(text, Value::Object(details)));
     }
     if matches!(decision, GoalSupervisorResponse::Pause { .. }) {
+        let mut details = Map::new();
+        details.insert("completionPaused".into(), Value::Bool(true));
         return Ok(text_result(
             JsString::from("Goal remains active: ") + &reason,
-            empty_details(),
+            Value::Object(details),
         ));
     }
     if matches!(decision, GoalSupervisorResponse::Wait { .. }) {
@@ -678,6 +679,7 @@ struct GoalExtensionRuntime {
     apply_decision: ApplyIdleDecision,
     clear_goal_schedules: Arc<dyn Fn(&JsString) + Send + Sync>,
     clear_all_goal_schedules: Arc<dyn Fn() + Send + Sync>,
+    completion_paused_goals: Arc<Mutex<HashMap<JsString, Goal>>>,
 }
 
 fn same_running_goal(ctx: &ExtensionContext, goal: &Goal) -> Result<bool, HandlerError> {
@@ -918,6 +920,7 @@ fn create_goal_extension_runtime(
         apply_decision,
         clear_goal_schedules,
         clear_all_goal_schedules,
+        completion_paused_goals: Arc::new(Mutex::new(HashMap::new())),
     }
 }
 
@@ -934,6 +937,7 @@ fn register_manage_goal(
     let evidence = evidence.clone();
     let goal_work_for_tool = runtime.goal_work.clone();
     let mission_for_tool = runtime.mission.clone();
+    let completion_paused_goals = Arc::clone(&runtime.completion_paused_goals);
     register_manage_goal_tool(
         pi,
         Arc::new(move |params: ManageGoalParams, ctx: ExtensionContext| {
@@ -941,6 +945,8 @@ fn register_manage_goal(
             let evidence = evidence.clone();
             let goal_work = goal_work_for_tool.clone();
             let mission = mission_for_tool.clone();
+            let completion_paused_goals = Arc::clone(&completion_paused_goals);
+            let runtime_scheduler = runtime_scheduler.clone();
             let is_completion_review_current = { runtime_scheduler.create_review_guard(&ctx) };
             let on_completion_wait: OnCompletionWait = {
                 let scheduler = runtime_scheduler.clone();
@@ -968,9 +974,10 @@ fn register_manage_goal(
                     as Arc<dyn Fn(&ExtensionContext, &Goal, usize) -> Result<(), HandlerError> + Send + Sync>
             };
             Box::pin(async move {
+                let session_id = ctx.session_manager()?.get_session_id().clone();
                 let is_completion_review_current = Arc::from(is_completion_review_current?);
-                manage_goal(ManageGoalContext {
-                    ctx,
+                let result = manage_goal(ManageGoalContext {
+                    ctx: ctx.clone(),
                     params,
                     goal_work,
                     mission,
@@ -981,7 +988,23 @@ fn register_manage_goal(
                     is_completion_review_current,
                     before_goal_save: Some(before_goal_save),
                 })
-                .await
+                .await?;
+                let completion_paused = matches!(
+                    &result.details,
+                    Some(Value::Object(details)) if details.get("completionPaused") == Some(&Value::Bool(true))
+                );
+                if completion_paused {
+                    let cwd = ctx.cwd()?;
+                    let session = ctx.session_manager()?;
+                    if let Some(goal) = load_or_migrate_active_goal(&cwd, &session)? {
+                        runtime_scheduler.clear_session(&session_id);
+                        completion_paused_goals
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .insert(session_id, goal);
+                    }
+                }
+                Ok(result)
             }) as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
         }),
     )
@@ -1094,6 +1117,7 @@ fn register_agent_goal_handlers(
     let status = Arc::clone(&runtime.status);
     let error_scheduler = runtime.error_status_scheduler.clone();
     let completion_scheduler = runtime.completion_scheduler.clone();
+    let completion_paused_goals = Arc::clone(&runtime.completion_paused_goals);
     let goal_work = runtime.goal_work.clone();
     pi.on_agent_end(move |event: AgentEndEvent, ctx: ExtensionContext| {
         let review_goal = Arc::clone(&review_goal);
@@ -1103,12 +1127,26 @@ fn register_agent_goal_handlers(
         let status = Arc::clone(&status);
         let error_scheduler = error_scheduler.clone();
         let completion_scheduler = completion_scheduler.clone();
+        let completion_paused_goals = Arc::clone(&completion_paused_goals);
         let goal_work = goal_work.clone();
         Box::pin(async move {
             if event.session_continuation.is_some() {
                 return Ok(None);
             }
-            if completion_scheduler.is_waiting(&ctx.session_manager()?.get_session_id()) {
+            let session_id = ctx.session_manager()?.get_session_id().clone();
+            let paused_goal = completion_paused_goals
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&session_id);
+            if let Some(paused_goal) = paused_goal {
+                let cwd = ctx.cwd()?;
+                let session = ctx.session_manager()?;
+                let current_goal = load_or_migrate_active_goal(&cwd, &session)?;
+                if goal_matches_review(current_goal.as_ref(), &paused_goal) {
+                    return Ok(None);
+                }
+            }
+            if completion_scheduler.is_waiting(&session_id) {
                 return Ok(None);
             }
             let select_goal = {
@@ -1166,11 +1204,18 @@ fn register_agent_goal_handlers(
     })?;
 
     let clear_for_before = Arc::clone(&runtime.clear_goal_schedules);
+    let paused_for_before = Arc::clone(&runtime.completion_paused_goals);
     pi.on_before_agent_start(move |event: BeforeAgentStartEvent, ctx: ExtensionContext| {
         let clear = Arc::clone(&clear_for_before);
+        let paused_goals = Arc::clone(&paused_for_before);
         Box::pin(async move {
             if let Ok(session) = ctx.session_manager() {
-                clear(&session.get_session_id());
+                let session_id = session.get_session_id();
+                clear(&session_id);
+                paused_goals
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&session_id);
             }
             inject_goal_context(&event, &ctx)
         }) as BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>

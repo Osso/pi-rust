@@ -429,11 +429,6 @@ fn resolve_codex_provider_id(ctx: &ExtensionCommandContext) -> Result<String, Ha
     Ok(DEFAULT_CODEX_PROVIDER_ID.to_owned())
 }
 
-async fn read_codex_access_token(ctx: &ExtensionCommandContext) -> Result<JsString, HandlerError> {
-    let provider_id = resolve_codex_provider_id(ctx)?;
-    read_codex_access_token_for_provider(ctx, &provider_id).await
-}
-
 async fn read_codex_access_token_for_provider(
     ctx: &ExtensionCommandContext,
     provider_id: &str,
@@ -445,7 +440,7 @@ async fn read_codex_access_token_for_provider(
             provider_id,
             crate::core::auth_storage::GetApiKeyOptions {
                 include_fallback: false,
-                ..Default::default()
+                throw_on_refresh_failure: true,
             },
         )
         .await
@@ -512,7 +507,11 @@ async fn read_codex_usage_for_provider(
     let token = read_codex_access_token_for_provider(ctx, provider_id).await?;
     read_codex_usage_with_token(ctx, fetch, provider_id, &token)
         .await
-        .map_err(|error| HandlerError::new(error.message.replace(token, "[redacted]")))
+        .map_err(|error| redact_codex_token(error, &token))
+}
+
+fn redact_codex_token(error: HandlerError, token: &JsString) -> HandlerError {
+    HandlerError::new(error.message.replace(token, "[redacted]"))
 }
 
 async fn read_stored_codex_email(
@@ -557,8 +556,9 @@ async fn read_codex_usage_with_token(
 async fn consume_codex_usage_reset_credit(
     ctx: &ExtensionCommandContext,
     fetch: &dyn Fetch,
+    provider_id: &str,
 ) -> Result<ConsumeResetCreditResponse, HandlerError> {
-    let token = read_codex_access_token(ctx).await?;
+    let token = read_codex_access_token_for_provider(ctx, provider_id).await?;
     let body = serde_json::to_vec(&json!({
         "redeem_request_id": pi_ai::utils::random_uuid::random_uuid()?,
     }))
@@ -578,7 +578,9 @@ async fn consume_codex_usage_reset_credit(
         )
         .await
         .map_err(callback_error)?;
-    let value = read_json_response(response).await?;
+    let value = read_json_response(response)
+        .await
+        .map_err(|error| redact_codex_token(error, &token))?;
     js_json::from_value(&value).map_err(|error| HandlerError::new(error.to_string()))
 }
 
@@ -595,13 +597,39 @@ async fn read_and_send_codex_usage(
     send_codex_usage_message(ctx, pi, format_codex_usage(&usage))
 }
 
+async fn read_post_reset_usage(ctx: &ExtensionCommandContext, fetch: &dyn Fetch, provider_id: &str) -> JsString {
+    match read_codex_usage_for_provider(ctx, fetch, provider_id).await {
+        Ok(usage) => format_codex_usage(&usage),
+        Err(error) => pi_js_compat::js_format!("Usage refresh failed: {}", error.message),
+    }
+}
+
+async fn confirm_codex_usage_reset(
+    ctx: &ExtensionCommandContext,
+    available_credits: f64,
+) -> Result<bool, HandlerError> {
+    ctx.ui()?
+        .confirm(
+            &"Are you sure you want to reset OpenAI Codex usage?".into(),
+            &pi_js_compat::js_format!(
+                "This will consume 1 of {} available reset credits.",
+                js_number_to_string(available_credits)
+            ),
+            None,
+        )
+        .await
+        .map_err(HandlerError::from)
+}
+
 async fn reset_codex_usage_and_send_result(
     ctx: &ExtensionCommandContext,
     pi: &ExtensionApi,
     fetch: &dyn Fetch,
 ) -> Result<(), HandlerError> {
-    let usage_before_reset = read_codex_usage(ctx, fetch).await?;
-    if usage_before_reset.reset_credits_available.unwrap_or(0.0) <= 0.0 {
+    let provider_id = resolve_codex_provider_id(ctx)?;
+    let usage_before_reset = read_codex_usage_for_provider(ctx, fetch, &provider_id).await?;
+    let available_credits = usage_before_reset.reset_credits_available.unwrap_or(0.0);
+    if available_credits <= 0.0 {
         send_codex_usage_message(
             ctx,
             pi,
@@ -609,27 +637,13 @@ async fn reset_codex_usage_and_send_result(
         )?;
         return Ok(());
     }
-
-    let reset_confirmed = ctx
-        .ui()?
-        .confirm(
-            &"Are you sure you want to reset OpenAI Codex usage?".into(),
-            &pi_js_compat::js_format!(
-                "This will consume 1 of {} available reset credits.",
-                js_number_to_string(usage_before_reset.reset_credits_available.unwrap_or(0.0))
-            ),
-            None,
-        )
-        .await
-        .map_err(HandlerError::from)?;
-    if !reset_confirmed {
+    if !confirm_codex_usage_reset(ctx, available_credits).await? {
         return Ok(());
     }
 
-    let reset_response = consume_codex_usage_reset_credit(ctx, fetch).await?;
-    let usage_after_reset = read_codex_usage(ctx, fetch).await?;
-    let message =
-        JsString::from(format_reset_response(&reset_response)) + "\n\n" + format_codex_usage(&usage_after_reset);
+    let reset_response = consume_codex_usage_reset_credit(ctx, fetch, &provider_id).await?;
+    let usage_after_reset = read_post_reset_usage(ctx, fetch, &provider_id).await;
+    let message = JsString::from(format_reset_response(&reset_response)) + "\n\n" + usage_after_reset;
     send_codex_usage_message(ctx, pi, message)
 }
 

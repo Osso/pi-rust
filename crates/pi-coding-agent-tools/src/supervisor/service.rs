@@ -10,9 +10,9 @@ use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::core::session_control_db::{
-    ControlDbError, SupervisorQuestionAnswer, SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus,
-    SupervisorResponse, complete_supervisor_request, has_pending_supervisor_approval_request, read_supervisor_request,
-    requeue_supervisor_request,
+    ControlDbError, QuestionAnswerSource, SupervisorQuestionAnswer, SupervisorRequest, SupervisorRequestKind,
+    SupervisorRequestStatus, SupervisorResponse, complete_supervisor_request, has_pending_supervisor_approval_request,
+    read_supervisor_request, requeue_supervisor_request,
 };
 use pi_js_compat::{js_format, js_json};
 
@@ -160,7 +160,7 @@ Preserve the grounded unfinished parent objective, not unsupported additions cop
 Detect narrowed or lost goals; dropped requirements, exclusions, or completion criteria; contradictions between claims and evidence; repeated or circular work; and missing completion proof.
 Return complete only when evidence proves every requirement and completion criterion of the full parent objective.
 A child-slice completion that lacks that proof must return continue with the smallest corrective instruction.
-When the agent is making competent progress or can determine its own next step, use continue with instructions exactly "Continue working toward the active goal."
+When the agent is making competent progress or can determine its own next step, use continue with instructions exactly "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text."
 Use different continue instructions only when evidence identifies a concrete omission or another listed exception. Name only the exception and smallest corrective action.
 Do not prescribe routine decomposition, sequencing, implementation details, or oversight when evidence is uncertain.
 Use wait when a pending asynchronous result or recheckable external condition blocks all remaining goal work, including when the only remaining work needs that result.
@@ -289,7 +289,7 @@ fn parse_question_answers(response: &JsObject, payload: &JsObject) -> Option<Sup
     }
     Some(SupervisorResponse::Answer {
         answers,
-        answered_by: None,
+        answered_by: Some(QuestionAnswerSource::Supervisor),
         revised_at: None,
     })
 }

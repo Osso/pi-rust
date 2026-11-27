@@ -19,9 +19,26 @@ fn association_io_error(error: &std::io::Error, syscall: &str, path: &Path) -> C
     ))
 }
 
+fn remove_session_transcript(path: &Path) -> Result<(), CallbackError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CallbackError::new(error.to_string())),
+    }
+}
+
+fn remove_session_companion_dir(path: &Path) -> Result<(), CallbackError> {
+    match std::fs::remove_dir_all(path.with_extension("")) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CallbackError::new(error.to_string())),
+    }
+}
+
 struct Mirror {
     id: String,
     cursor: usize,
+    cwd: PathBuf,
     rebuild: bool,
     rotate: bool,
 }
@@ -150,6 +167,7 @@ impl SessionStore {
             Mirror {
                 id: id.clone(),
                 cursor,
+                cwd: cwd.to_path_buf(),
                 rebuild: false,
                 rotate: false,
             },
@@ -216,10 +234,11 @@ impl SessionStore {
         Ok(())
     }
 
-    pub fn seed_live_session(&mut self, key: &JsString, id: String) {
+    pub fn seed_live_session(&mut self, key: &JsString, id: String, cwd: &Path) {
         self.mirrors.entry(key.clone()).or_insert(Mirror {
             id,
             cursor: 0,
+            cwd: cwd.to_path_buf(),
             rebuild: true,
             rotate: true,
         });
@@ -253,11 +272,7 @@ impl SessionStore {
             return Ok(());
         }
         let path = session_records::session_path(&self.claude_dir, cwd, id)?;
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(CallbackError::new(e.to_string())),
-        }
+        remove_session_transcript(&path)?;
         if let Some(logs) = &self.verification_logs {
             logs.debug(pi_js_compat::js_format!(
                 "provider: query done, deleted ephemeral session {} to preserve shared session",
@@ -268,12 +283,7 @@ impl SessionStore {
                 super::logging::truncate_session_id(id)
             ))?;
         }
-        let companion = path.with_extension("");
-        match std::fs::remove_dir_all(companion) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(CallbackError::new(e.to_string())),
-        }
+        remove_session_companion_dir(&path)
     }
 
     pub(super) fn mirror_id(&self, key: &JsString) -> Option<&str> {
@@ -321,7 +331,8 @@ impl SessionStore {
         }
         let prior = &context.messages[..start];
         let mirror = self.mirrors.get(key);
-        if let Some(mirror) = mirror.filter(|m| !m.rebuild && prior.len() >= m.cursor) {
+        let mirror_in_cwd = mirror.filter(|mirror| mirror.cwd == cwd);
+        if let Some(mirror) = mirror_in_cwd.filter(|mirror| !mirror.rebuild && prior.len() >= mirror.cursor) {
             let missed = &prior[mirror.cursor..];
             if missed.is_empty() || matches!(missed, [Message::Assistant(_)]) {
                 let id = mirror.id.clone();
@@ -383,11 +394,18 @@ impl SessionStore {
             Some(mirror) => Some(mirror.id.clone()),
             None => self.read_recorded_session(key, cwd)?,
         };
+        let previous_cwd = mirror.map_or(cwd, |mirror| mirror.cwd.as_path());
         let native = old_id
             .as_ref()
-            .map(|id| self.read_previous_session(id, cwd))
+            .map(|id| self.read_previous_session(id, previous_cwd))
             .transpose()?
             .unwrap_or_default();
+        let mirror_preserving_id = mirror.filter(|mirror| !mirror.rotate);
+        if let Some(mirror) = mirror_preserving_id.filter(|mirror| mirror.cwd != cwd) {
+            let previous_path = session_records::session_path(&self.claude_dir, &mirror.cwd, &mirror.id)?;
+            remove_session_transcript(&previous_path)?;
+            remove_session_companion_dir(&previous_path)?;
+        }
         let id = match mirror.filter(|m| !m.rotate) {
             Some(m) => m.id.clone(),
             None => session_records::new_id()?,
@@ -451,11 +469,8 @@ impl SessionStore {
         }
         let path = session_records::session_path(&self.claude_dir, cwd, &id)?;
         if path.exists() {
-            std::fs::remove_file(&path).map_err(|e| CallbackError::new(e.to_string()))?;
-            let companion = path.with_extension("");
-            if companion.exists() {
-                std::fs::remove_dir_all(companion).map_err(|e| CallbackError::new(e.to_string()))?;
-            }
+            remove_session_transcript(&path)?;
+            remove_session_companion_dir(&path)?;
         }
         session_records::write_records(&path, &writer.records)?;
         for warning in super::session_verify::verify_written_session(&path, &id, writer.records.len())? {

@@ -9,15 +9,10 @@ use crate::core::model_registry::ModelRegistry;
 
 /// Runtime surface used by [`list_models`] (the source accepts any duck-typed runtime).
 pub trait ListModelsRuntime {
-    fn get_error(&self) -> Option<JsString>;
     fn get_available(&self) -> Result<Vec<Model>, pi_js_compat::node_error::NativeNodeError>;
 }
 
 impl ListModelsRuntime for ModelRegistry {
-    fn get_error(&self) -> Option<JsString> {
-        ModelRegistry::get_error(self)
-    }
-
     fn get_available(&self) -> Result<Vec<Model>, pi_js_compat::node_error::NativeNodeError> {
         ModelRegistry::get_available(self)
     }

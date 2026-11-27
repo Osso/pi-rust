@@ -15,8 +15,6 @@ type ReadCase = {
 };
 
 type SessionTarget = {
-	cwd: string;
-	pyrunSessionId: string;
 	runnerOptions: { args: string[]; command: string };
 	sessionPath: string;
 };
@@ -69,13 +67,7 @@ function readInvalidCases(api: PyrunArtifactApi, cases: unknown[]): unknown[] {
 function runnerWireCases(cases: unknown[]): unknown[] {
 	return (cases as RunnerWireCase[]).map((input) => {
 		const target = input.target;
-		const key = JSON.stringify([
-			target.sessionPath,
-			target.pyrunSessionId,
-			target.cwd,
-			target.runnerOptions.command,
-			target.runnerOptions.args,
-		]);
+		const key = JSON.stringify([target.sessionPath, target.runnerOptions.command, target.runnerOptions.args]);
 		return {
 			params: JSON.stringify(input.params),
 			piError: JSON.stringify({ error: input.piError }),

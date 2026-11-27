@@ -9,7 +9,7 @@ Common pin: `4f9e6f8a4`. Source: `packages/coding-agent/extensions/effort/src/in
 | `getEffortLevels` (`getSupportedThinkingLevels`) | `get_effort_levels` reusing `agent_session::thinking_level_from_model` | differential `select-high`, `unsupported`; behavioral tests |
 | `formatEffortLevels` | `format_effort_levels` | differential `unsupported` message |
 | `findSelectedEffort` (`level === effort.toLowerCase()`) | `find_selected_effort` | differential `set-high`, `unsupported` |
-| `updateDelegationTools`: remove eleven tool names including `rename_agent`, remember/dedupe/restore in insertion order | `update_delegation_tools` | differential `disable-tools`, `restore-tools`, `disabled-reactivate-thinking`; compacted restore test |
+| `updateDelegationTools`: remove twelve tool names including `rename_agent` and `set_agent_model`, remember/dedupe/restore in insertion order | `update_delegation_tools` | differential `disable-tools`, `restore-tools`, `disabled-reactivate-thinking`; compacted restore test |
 | `parseMultiAgentMode` | `parse_multi_agent_mode` | differential `explicit-policy`, `invalid-mode` |
 | `restoreDelegationMode` (newest valid custom entry wins across compacted ancestors, default proactive) | `restore_delegation_mode` | differential `restore-explicit`; branch and compacted-history behavioral tests |
 | `persistDelegationMode` (`multi-agent-mode`, `{mode}`) | `persist_delegation_mode` | differential `explicit-policy`, `ultra` |
@@ -54,4 +54,8 @@ GREEN at `56bf2bcc6`: 13 focused tests pass (23 frozen handler cases plus 12 nat
 
 ## Re-pin to `258073c32` (2026-11-24)
 
-Restoration now uses `read_session_history_reverse` and returns the newest valid saved mode across compacted ancestors. `SUBAGENT_TOOLS` adds `rename_agent`. `set_delegation_mode` reads/sets the owning `ExtensionApi` thinking level, while `set_effort` first writes to `ExtensionContext` and enables proactive mode only when the owner is ultra. Restored disabled mode maps owner ultra to max on both session start and session tree. `effort_restores_compacted_disabled_mode_and_hides_rename_agent` checks reopened history, tool removal, owner `ultra`→`max`, and both session-start/tree restoration. `effort_uses_owner_thinking_level_when_command_targets_a_viewed_child` distinguishes owner and child state. Both pass with the 23-case frozen differential and the 29-test `bundled_commands` module.
+Restoration now uses `read_session_history_reverse` and returns the newest valid saved mode across compacted ancestors. `SUBAGENT_TOOLS` adds `rename_agent`. `set_delegation_mode` reads/sets the owning `ExtensionApi` thinking level, while `set_effort` first writes to `ExtensionContext` and enables proactive mode only when the owner is ultra. Restored disabled mode maps owner ultra to max on both session start and session tree. `effort_restores_compacted_disabled_mode_and_hides_subagent_tools` checks reopened history, tool removal, owner `ultra`→`max`, and both session-start/tree restoration. `effort_uses_owner_thinking_level_when_command_targets_a_viewed_child` distinguishes owner and child state. Both pass with the 23-case frozen differential and the 29-test `bundled_commands` module.
+
+## Re-pin to `e731bb033` (2026-11-26)
+
+**VERIFIED (pinned source diff + Rust differential/native tests):** disabled delegation also removes `set_agent_model` from active tools and restores it when proactive mode returns. The `disable-tools`/`restore-tools` differential cases and compacted disabled-mode test now include the tool.

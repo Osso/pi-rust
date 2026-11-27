@@ -36,7 +36,7 @@ pub struct DeepseekUsageData {
     pub day: Option<DeepseekWindow>,
     pub week: Option<DeepseekWindow>,
     pub month: Option<DeepseekWindow>,
-    pub balance: Option<String>,
+    pub balance: Option<JsString>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -45,7 +45,7 @@ pub struct DeepseekRow {
     pub day: Option<DeepseekWindow>,
     pub week: Option<DeepseekWindow>,
     pub month: Option<DeepseekWindow>,
-    pub balance: Option<String>,
+    pub balance: Option<JsString>,
     pub status: Option<JsString>,
 }
 
@@ -157,26 +157,41 @@ pub fn map_openrouter_usage(key_payload: &JsValue, credits_payload: &JsValue) ->
     let credits = record(credits_payload.get("data"));
     let total = credits.and_then(|credits| finite_number(credits.get("total_credits")));
     let spent = credits.and_then(|credits| finite_number(credits.get("total_usage")));
-    usage.balance = total.zip(spent).map(|(total, spent)| format_usd(total - spent));
+    usage.balance = total.zip(spent).map(|(total, spent)| format_usd(total - spent).into());
     usage
+}
+
+fn has_usd_balance(info: &JsValue) -> bool {
+    info.get("currency")
+        .and_then(JsValue::as_string)
+        .is_some_and(|currency| currency == "USD")
+}
+
+fn format_deepseek_balance(info: &JsValue) -> Option<JsString> {
+    let balance_text = info.get("total_balance")?.as_string()?;
+    let balance = parse_float_utf16(balance_text.units());
+    if !balance.is_finite() {
+        return None;
+    }
+    if has_usd_balance(info) {
+        return Some(format_usd(balance).into());
+    }
+    let currency = match info.get("currency") {
+        Some(currency) => pi_js_compat::js_json::to_js_string(currency).ok()?,
+        None => "undefined".into(),
+    };
+    Some(pi_js_compat::js_format!("{} {}", to_fixed(balance, 2), currency))
 }
 
 pub fn map_deepseek_balance(payload: &JsValue) -> DeepseekUsageData {
     let infos = payload.get("balance_infos").and_then(JsValue::as_array);
-    let balance = infos
+    let info = infos
         .into_iter()
         .flatten()
-        .find(|info| {
-            info.get("currency")
-                .and_then(JsValue::as_string)
-                .is_some_and(|value| value == "USD")
-        })
-        .and_then(|info| info.get("total_balance").and_then(JsValue::as_string))
-        .map(|text| parse_float_utf16(text.units()))
-        .filter(|number| number.is_finite())
-        .map(format_usd);
+        .find(|info| has_usd_balance(info))
+        .or_else(|| infos.and_then(|entries| entries.first()));
     DeepseekUsageData {
-        balance,
+        balance: info.and_then(format_deepseek_balance),
         ..DeepseekUsageData::default()
     }
 }
@@ -204,11 +219,7 @@ pub fn map_command_code_usage(
     let summary = record(Some(summary_payload));
     let remaining = monthly.and_then(|credits| finite_number(credits.get("monthlyCredits")));
     let used = summary.and_then(|summary| finite_number(summary.get("totalMonthlyCredits")));
-    let period_end = subscription
-        .and_then(|subscription| subscription.get("currentPeriodEnd"))
-        .and_then(JsValue::as_string)
-        .map(|text| pi_js_compat::date::date_parse_utf16(text.units()))
-        .filter(|millis| millis.is_finite());
+    let period_end = subscription.and_then(|subscription| iso_epoch_seconds(subscription.get("currentPeriodEnd")));
     let allowance = remaining.zip(used).map(|(remaining, used)| remaining + used);
 
     DeepseekUsageData {
@@ -219,9 +230,9 @@ pub fn map_command_code_usage(
             .zip(used)
             .map(|(allowance, used)| DeepseekWindow {
                 percent: (used / allowance) * 100.0,
-                resets_at: period_end.map(|millis| (millis / 1000.0).round()),
+                resets_at: period_end,
             }),
-        balance: remaining.map(format_usd),
+        balance: remaining.map(|remaining| format_usd(remaining).into()),
     }
 }
 
@@ -242,7 +253,7 @@ fn display_reset(window: Option<DeepseekWindow>) -> JsString {
 pub fn format_deepseek_usage(rows: &[DeepseekRow]) -> JsString {
     let balance_width = rows
         .iter()
-        .map(|row| row.balance.as_deref().unwrap_or("-").len())
+        .map(|row| row.balance.as_ref().map_or(0, |balance| balance.units().len()))
         .max()
         .unwrap_or(0)
         .max("Balance".len());
@@ -284,7 +295,7 @@ fn format_deepseek_row(row: &DeepseekRow, balance_width: usize, provider_width: 
             display_percent(row.day),
             display_percent(row.week),
             display_percent(row.month),
-            row.balance.clone().unwrap_or_else(|| "-".to_owned()).into(),
+            row.balance.clone().unwrap_or_else(|| "-".into()),
             row.provider.clone().into(),
             status,
         ],
@@ -595,7 +606,7 @@ mod tests {
         let week = usage.week.expect("missing reset defaults to weekly");
         assert!((week.percent - 0.001).abs() < 0.000_001);
         assert_eq!(week.resets_at, Some(epoch_seconds("2026-11-09T00:00:00.000Z")));
-        assert_eq!(usage.balance.as_deref(), Some("$176.69"));
+        assert_eq!(usage.balance, Some(JsString::from("$176.69")));
 
         let monthly = value(json!({"data": {"limit": 100.0, "limit_remaining": 75.0, "limit_reset": "monthly"}}));
         let mapped = map_openrouter_usage(&monthly, &credits);
@@ -614,7 +625,7 @@ mod tests {
                     percent: 25.0,
                     resets_at: Some(reset)
                 }),
-                balance: Some("$176.69".to_owned()),
+                balance: Some("$176.69".into()),
                 ..DeepseekUsageData::default()
             }
         );
@@ -623,7 +634,7 @@ mod tests {
         assert_eq!(
             map_openrouter_usage(&unknown, &credits),
             DeepseekUsageData {
-                balance: Some("$176.69".to_owned()),
+                balance: Some("$176.69".into()),
                 ..DeepseekUsageData::default()
             }
         );
@@ -661,7 +672,15 @@ mod tests {
             usage.month.expect("monthly window").resets_at,
             Some(epoch_seconds("2026-12-04T21:58:11.000Z"))
         );
-        assert_eq!(usage.balance.as_deref(), Some("$10.00"));
+        let epoch_zero = value(json!({"data": {"currentPeriodEnd": "1970-01-01T00:00:00.000Z"}}));
+        assert_eq!(
+            map_command_code_usage(&credits, &epoch_zero, &summary)
+                .month
+                .expect("monthly window")
+                .resets_at,
+            None
+        );
+        assert_eq!(usage.balance, Some(JsString::from("$10.00")));
     }
 
     #[test]
@@ -685,8 +704,19 @@ mod tests {
             {"currency": "CNY", "total_balance": "500"},
             {"currency": "USD", "total_balance": "50.00"}
         ]}));
-        assert_eq!(map_deepseek_balance(&balance).balance.as_deref(), Some("$50.00"));
+        assert_eq!(map_deepseek_balance(&balance).balance, Some(JsString::from("$50.00")));
         assert_eq!(map_deepseek_balance(&value(json!({"balance_infos": []}))).balance, None);
+
+        let cny_balance = value(json!({"balance_infos": [{"currency": "CNY", "total_balance": "500"}]}));
+        assert_eq!(
+            map_deepseek_balance(&cny_balance).balance,
+            Some(JsString::from("500.00 CNY"))
+        );
+        let unicode_currency = value(json!({"balance_infos": [{"currency": "💴", "total_balance": "12"}]}));
+        assert_eq!(
+            map_deepseek_balance(&unicode_currency).balance,
+            Some(JsString::from("12.00 💴"))
+        );
         let rows = [
             DeepseekRow {
                 provider: "opencode-go".to_owned(),

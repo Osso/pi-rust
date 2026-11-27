@@ -119,15 +119,13 @@ impl MultiAgentRuntimeHandles {
     }
 }
 
-pub type SelectAgentView = Arc<dyn Fn(&JsString) -> BoxFuture<'static, Option<bool>> + Send + Sync>;
-
 #[derive(Clone, Default)]
 pub struct MultiAgentExtensionOptions {
     pub create_attached_session: Option<AttachedSessionFactory>,
     pub create_child_session: Option<ChildAgentSessionFactory>,
     pub desktop_notifier: Option<Arc<dyn DesktopNotifier>>,
     pub runtime_handles: Option<MultiAgentRuntimeHandles>,
-    pub select_agent_view: Option<SelectAgentView>,
+    pub is_agent_view_user_owned: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     pub on_session_message_sent: Option<OnSessionMessageSent>,
     pub store: Option<Arc<MultiAgentStore>>,
 }
@@ -383,6 +381,7 @@ impl MultiAgentPiRequestHandler {
                 let result =
                     super::spawn_attach_runtime::spawn_agent(super::spawn_attach_runtime::SpawnAgentRuntimeInput {
                         active_tool_call_id,
+                        signal: signal.clone(),
                         create_child_session: self.runtime.options.create_child_session.clone(),
                         ctx: ctx.clone(),
                         desktop_notifier: Arc::clone(&self.runtime.desktop_notifier),
@@ -399,21 +398,10 @@ impl MultiAgentPiRequestHandler {
             }
             Ok("agents.wait") => {
                 assert_no_wait_agents_params(&params, "pi.agents.wait")?;
-                let waited = wait_agents(&self.runtime.store, &self.runtime.runtime_handles, signal, Some(ctx)).await?;
-                if let Some(delivery) = waited
-                    .details
-                    .as_ref()
-                    .and_then(|details| details.get("runtimeMailboxDelivery"))
-                {
-                    let delivery: crate::core::runtime_mailbox_acceptance::RuntimeMailboxToolDelivery =
-                        js_json::from_value(delivery).map_err(|error| HandlerError::new(error.to_string()))?;
-                    for message in delivery.messages {
-                        crate::core::session_control_db::release_runtime_mailbox_message_claim(
-                            &delivery.control_db_path,
-                            message.id,
-                        )
-                        .map_err(|error| HandlerError::new(error.message()))?;
-                    }
+                let wake =
+                    wait_notifications(&self.runtime.store, &self.runtime.runtime_handles, signal, Some(ctx)).await?;
+                if !matches!(wake, super::wait_runtime::WaitNotificationsWake::Coordination { .. }) {
+                    consume_notifications(&self.runtime.store, &wake, Some(ctx))?;
                 }
                 Ok(Value::Null)
             }
@@ -446,14 +434,15 @@ impl MultiAgentPiRequestHandler {
                 Ok(result.details.unwrap_or(Value::Null))
             }
             Ok("agents.current") => select_current_agent(&self.runtime.store),
-            Ok("agents.select") => {
-                select_agent(
-                    &self.runtime.store,
-                    &params,
-                    self.runtime.options.select_agent_view.as_ref(),
-                )
-                .await
-            }
+            Ok("agents.select") => select_agent(
+                &self.runtime.store,
+                &params,
+                self.runtime
+                    .options
+                    .is_agent_view_user_owned
+                    .as_ref()
+                    .is_some_and(|is_user_owned| is_user_owned()),
+            ),
             Ok("messages.last") => {
                 let session_manager = ctx.session_manager()?;
                 let manager = session_manager;
@@ -508,43 +497,23 @@ fn select_current_agent(store: &MultiAgentStore) -> Result<Value, HandlerError> 
     })
 }
 
-fn select_agent<'a>(
-    store: &'a MultiAgentStore,
-    params: &'a Value,
-    select_agent_view: Option<&'a SelectAgentView>,
-) -> BoxFuture<'a, Result<Value, HandlerError>> {
-    Box::pin(async move {
-        let agent_id = normalize_select_agent_id(params)?;
-        let rendered = match select_agent_view {
-            Some(callback) => callback(&agent_id).await,
-            None => None,
-        };
-        if rendered == Some(true) {
-            if agent_id == MAIN_THREAD_AGENT_ID {
-                return Ok(json!({"agent": create_main_thread_snapshot()}));
-            }
-            if let Some(selected) = store.get_agent(&agent_id) {
-                return Ok(json!({"agent": selected}));
-            }
-            return select_current_agent(store);
+fn select_agent(store: &MultiAgentStore, params: &Value, is_user_owned: bool) -> Result<Value, HandlerError> {
+    let agent_id = normalize_select_agent_id(params)?;
+    if is_user_owned {
+        return Err(HandlerError::new(
+            "pi.agents.select is unavailable in interactive mode; only the user can switch the agent view",
+        ));
+    }
+    if agent_id == MAIN_THREAD_AGENT_ID {
+        store.clear_selected_agent_view();
+        return Ok(json!({"agent": create_main_thread_snapshot()}));
+    }
+    match store.select_agent_view_with_status(&agent_id) {
+        crate::core::multi_agent_store::AgentViewSelectionResult::Ok(agent) => Ok(json!({"agent": agent})),
+        crate::core::multi_agent_store::AgentViewSelectionResult::NotFound { .. } => {
+            Err(HandlerError::new(js_format!("Agent not found: {}", agent_id)))
         }
-        if rendered == Some(false) {
-            return Err(HandlerError::new(js_format!(
-                "Agent view selection failed: {}",
-                agent_id
-            )));
-        }
-        if agent_id == MAIN_THREAD_AGENT_ID {
-            store.clear_selected_agent_view();
-            return Ok(json!({"agent": create_main_thread_snapshot()}));
-        }
-        match store.select_agent_view_with_status(&agent_id) {
-            crate::core::multi_agent_store::AgentViewSelectionResult::Ok(agent) => Ok(json!({"agent": agent})),
-            crate::core::multi_agent_store::AgentViewSelectionResult::NotFound { .. } => {
-                Err(HandlerError::new(js_format!("Agent not found: {}", agent_id)))
-            }
-        }
-    })
+    }
 }
 
 fn normalize_select_agent_id(params: &Value) -> Result<JsString, HandlerError> {

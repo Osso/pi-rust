@@ -1,5 +1,22 @@
 # `coding-agent/src/core/session-control-db.ts`
 
+Pinned source: `packages/coding-agent/src/core/session-control-db.ts` at `e731bb033` (234 lines). Rust parent: `crates/pi-coding-agent-storage/src/core/session_control_db/mod.rs`.
+
+## Re-pin e731bb033 facade exports
+
+VERIFIED: the pin adds re-exports only; the parent file still contains no database implementation or runtime branches. Each added symbol maps to an existing Rust API or typed error classification.
+
+| TypeScript export | Rust mapping | Current behavioral proof |
+|---|---|---|
+| `registerTemporaryRuntimeMailboxWaiter` | `register_temporary_runtime_mailbox_waiter` | `repin_storage_control_eligibility::temporary_runtime_mailbox_waiters_match_frozen_agent_scope_and_cleanup_identity`; suite 4/4 |
+| `SessionOpenElsewhereError` | `ControlDbError::session_open_elsewhere`; `ControlDbErrorKind::SessionOpenElsewhere` | `live_runtime_owner_replacement_refusal_matches_frozen_and_preserves_state`; same suite |
+| `answerEscalatedQuestion`, `listQuestionRequests`, `reviseQuestionAnswer` | `answer_escalated_question`, `list_question_requests`, `revise_question_answer` in `requests.rs` | `repin_control_question_requests`; suite 3/3, including reciprocal answer/list/revision behavior |
+| `QuestionAnswerSource` | `requests::QuestionAnswerSource` | `question_answer_source_and_revision_fields_round_trip` |
+| `UserQuestion` | `user_questions::UserQuestion` | `repin_control_user_questions`; suite 5/5, including schema and reciprocal reads/writes |
+| `listUserQuestions`, `postUserQuestion`, `readUserQuestion`, `recordUserQuestionAnswer` | `list_user_questions`, `post_user_question`, `read_user_question`, `record_user_question_answer` | same user-question suite |
+
+`SessionOpenElsewhereError` is represented by the typed Rust `ControlDbErrorKind` rather than a same-named class. The interactive-mode consumer catch/rethrow belongs to the core-modes lane; this row closes only the storage facade/export mapping.
+
 ## Current-pin parent barrel audit (`258073c32`)
 
 The 220-line parent file contains only re-export declarations; it has no database initialization or runtime branches. It names 173 unique values and types. The baseline name-level comparison found 167 direct identifier mappings and 6 unresolved exports. This lane maps `hasPendingRuntimeMailboxMessage` and the five formerly unresolved child exports below. The baseline symbol list is `/tmp/pi-rust-repin2/storage/session-control-db-barrel-audit-final.log`. Name comparison is not behavioral proof for child modules; their rows carry the behavior evidence.
