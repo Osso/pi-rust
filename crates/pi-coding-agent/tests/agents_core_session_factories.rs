@@ -1860,7 +1860,7 @@ fn assistant_with_tool_call(name: &str, id: &str) -> AgentMessage {
 }
 
 #[tokio::test]
-async fn attached_session_opens_the_transcript_without_overriding_settings() {
+async fn attached_session_opens_the_transcript_with_child_settings() {
     let env = test_env().await;
     let target_dir = env._dir.path().join("target").display().to_string();
     std::fs::create_dir_all(&target_dir).expect("target dir");
