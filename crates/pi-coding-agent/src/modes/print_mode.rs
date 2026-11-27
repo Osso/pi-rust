@@ -160,30 +160,34 @@ async fn run_prompts(state: &Arc<PrintState>, options: &PrintModeOptions) -> Res
     rebind_session(state).await?;
     let mut last_prompt_added_messages = true;
     if let Some(message) = options.initial_message.as_ref().filter(|message| !message.is_empty()) {
-        let previous_message = last_message_identity(&state.current_session());
-        state
-            .current_session()
-            .prompt(
-                message,
-                PromptOptions {
-                    images: options.initial_images.clone(),
-                    ..PromptOptions::default()
-                },
-            )
-            .await
-            .map_err(CallbackError::from)?;
-        last_prompt_added_messages = last_message_identity(&state.current_session()) != previous_message;
+        last_prompt_added_messages = prompt_and_track_last_message(
+            state,
+            message,
+            PromptOptions {
+                images: options.initial_images.clone(),
+                ..PromptOptions::default()
+            },
+        )
+        .await?;
     }
     for message in &options.messages {
-        let previous_message = last_message_identity(&state.current_session());
-        state
-            .current_session()
-            .prompt(message, PromptOptions::default())
-            .await
-            .map_err(CallbackError::from)?;
-        last_prompt_added_messages = last_message_identity(&state.current_session()) != previous_message;
+        last_prompt_added_messages = prompt_and_track_last_message(state, message, PromptOptions::default()).await?;
     }
     Ok(last_prompt_added_messages)
+}
+
+async fn prompt_and_track_last_message(
+    state: &Arc<PrintState>,
+    message: &JsString,
+    options: PromptOptions,
+) -> Result<bool, CallbackError> {
+    let previous_message = last_message_identity(&state.current_session());
+    state
+        .current_session()
+        .prompt(message, options)
+        .await
+        .map_err(CallbackError::from)?;
+    Ok(last_message_identity(&state.current_session()) != previous_message)
 }
 
 fn last_message_identity(session: &AgentSession) -> Option<AgentMessageIdentity> {
