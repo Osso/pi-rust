@@ -2,463 +2,7 @@
   [
     "M",
     [
-      "packages/agent-core/CHANGELOG.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/agent-core/src/agent-loop.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/agent-core/src/agent.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/agent-core/src/steering-interruption.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/agent-core/test/agent-continue-queue.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/agent-core/test/agent-loop-resume-termination.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/agent-core/test/agent-loop-steering-continuation.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/agent-core/test/agent-loop.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/agent-core/test/agent.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/agent-core/test/steer-after-thinking.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/CHANGELOG.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/README.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/anthropic-messages.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/azure-openai-responses.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/bedrock-converse-stream.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/google-generative-ai.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/google-shared.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/google-vertex.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/mistral-conversations.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/openai-codex-responses.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/openai-completions.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/src/api/openai-responses-reasoning-backfill.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/openai-responses-shared.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/src/api/openai-responses-usage.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/openai-responses.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/simple-options.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/api/transform-messages.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/compat.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/images-models.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/providers/cloudflare-auth.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/utils/estimate.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/src/utils/openrouter-cost.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/utils/overflow.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/utils/retry-after.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/utils/retry.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/src/utils/typebox-helpers.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/anthropic-eager-tool-input-compat.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/anthropic-error-tool-result-images.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/anthropic-retry-after.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/anthropic-sse-parsing.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/azure-openai-responses-reasoning-replay.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/bedrock-cache-write-1h-cost.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/bedrock-convert-messages.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/bedrock-endpoint-resolution.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/bedrock-unhandled-stop-reason.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/clamp-max-tokens.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/context-estimate.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/google-request-timeout.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/google-retry-after.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/google-shared-convert-tools.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/google-shared-gemini3-unsigned-tool-call.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/google-thinking-level-map.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/images-models.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/mistral-empty-delta.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/mistral-finish-reason.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/mistral-request-headers.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/mistral-request-timeout.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/openai-codex-request-id.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/openai-codex-stream.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/openai-completions-empty-tools.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/openai-completions-openrouter-cost.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/openai-completions-tool-choice.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/openai-responses-image-generation.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/openai-responses-service-tier-cost.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/openai-responses-terminal-event.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/openai-responses-tool-call-replay.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/openai-responses-trailing-reasoning.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/overflow.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/providers.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/retry-after.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/ai/test/retry.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/ai/test/string-enum.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
       "packages/coding-agent/CHANGELOG.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/docs/compaction.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/docs/extensions.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/docs/keybindings.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/docs/prompt-templates.md"
     ]
   ],
   [
@@ -468,189 +12,15 @@
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/docs/sessions.md"
+      "packages/coding-agent/docs/server.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/docs/settings.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/docs/skills.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/docs/usage.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/agents-core/src/attach-session-lookup.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/agents-core/src/attachment.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/agents-core/src/child-report.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/agents-core/src/contracts.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/agents-core/src/dispatch.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/agents-core/src/runtime.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/agents-core/src/session-factories.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/agents-status/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/ask-secret/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/browser-cli/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/claude-bash-hook/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/claude-bridge/src/extension-registration.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/claude-bridge/src/isolated-summary.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/claude-bridge/src/session-mirror.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/claude-bridge/src/stream-events.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/claude-memory-enrich/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/claude-memory-session-end/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/codex-daybreak/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/codex-fast/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/codex-image-generation/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/codex-usage/src/codex-usage.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/codex-usage/src/deepseek-usage.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/codex-web-search/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/default-footer/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/effort/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/goal/src/completion-scheduling.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/goal/src/goal-objective.ts"
+      "packages/coding-agent/extensions/goal/src/goal-review-evidence.ts"
     ]
   ],
   [
@@ -662,67 +32,7 @@
   [
     "M",
     [
-      "packages/coding-agent/extensions/goal/src/goal-work.ts"
-    ]
-  ],
-  [
-    "M",
-    [
       "packages/coding-agent/extensions/goal/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/loop/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/periodic-checks/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/pyrun/README.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/pyrun/src/detached-evaluation.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/pyrun/src/detached-runner.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/pyrun/src/eval-tool.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/pyrun/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/pyrun/src/runner.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/pyrun/src/session-proxy.ts"
     ]
   ],
   [
@@ -734,37 +44,13 @@
   [
     "M",
     [
-      "packages/coding-agent/extensions/session-archive/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/session-autoname/src/index.ts"
+      "packages/coding-agent/extensions/supervisor-session/src/index.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/extensions/supervisor-session/src/ask-command.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/supervisor-session/src/due-tasks.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/supervisor-session/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/cli/args.ts"
+      "packages/coding-agent/extensions/supervisor-session/src/interrupt-session-tool.ts"
     ]
   ],
   [
@@ -776,97 +62,73 @@
   [
     "M",
     [
-      "packages/coding-agent/src/cli/debug-command.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/cli/list-models.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/cli/login-command.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/cli/open-session.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/cli/questions-control.ts"
-    ]
-  ],
-  [
-    "A",
-    [
       "packages/coding-agent/src/cli/questions-list.ts"
     ]
   ],
   [
-    "A",
+    "M",
     [
       "packages/coding-agent/src/cli/questions-tui.ts"
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/cli/resident-console-command.ts"
+      "packages/coding-agent/src/cli/server-command.ts"
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/cli/sessions-command.ts"
+      "packages/coding-agent/src/cli/server-daemon.ts"
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/core/agent-activity-detail.ts"
+      "packages/coding-agent/src/cli/server-hub.ts"
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/core/agent-session-background-compaction.ts"
+      "packages/coding-agent/src/cli/server-launch.ts"
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/core/agent-session-continuation.ts"
+      "packages/coding-agent/src/cli/server-question-handlers.ts"
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/core/agent-session-restriction-recovery.ts"
+      "packages/coding-agent/src/cli/server-question-utils.ts"
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/core/agent-session-runtime.ts"
+      "packages/coding-agent/src/cli/server-session-admin.ts"
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/core/agent-session-services.ts"
+      "packages/coding-agent/src/cli/server-spoke-link.ts"
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/core/agent-session-tool-call.ts"
+      "packages/coding-agent/src/cli/server-wire.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/src/cli/server-worker.ts"
     ]
   ],
   [
@@ -876,27 +138,9 @@
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/core/bash-executor.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/compaction-retry.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/compaction/compaction.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/compaction/summarization-retry.ts"
+      "packages/coding-agent/src/core/blocked-turn-mailbox.ts"
     ]
   ],
   [
@@ -908,217 +152,13 @@
   [
     "M",
     [
-      "packages/coding-agent/src/core/debug-repl.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/desktop-notification.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/detached-bash-runner.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/detached-job-cleanup.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/core/end-turn-public-text.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/event-bus.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/export-html/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/extensions/runner.ts"
-    ]
-  ],
-  [
-    "M",
-    [
       "packages/coding-agent/src/core/extensions/types.ts"
     ]
   ],
   [
-    "M",
-    [
-      "packages/coding-agent/src/core/extensions/wrapper.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/external-session-importer.ts"
-    ]
-  ],
-  [
     "A",
     [
-      "packages/coding-agent/src/core/git-package-dependencies.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/host-relay-store.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/keybindings.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/model-catalog-cache.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/model-pool.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/model-registry.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/model-resolver.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/multi-agent-agent-selection.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/package-manager.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/permissions/presets.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/provider-attribution.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/resident-console-transport.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/resolve-config-value.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/resource-loader.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/runtime-process.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/sdk.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-control-db.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-control-db/connection.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-control-db/runtime-mailbox-registration.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-control-db/schema.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-control-db/supervisor.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-control-db/types.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/core/session-control-db/user-questions.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-health.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/session-manager.ts"
+      "packages/coding-agent/src/core/extensions/ui-dialogs.ts"
     ]
   ],
   [
@@ -1130,43 +170,7 @@
   [
     "M",
     [
-      "packages/coding-agent/src/core/skills.ts"
-    ]
-  ],
-  [
-    "M",
-    [
       "packages/coding-agent/src/core/sqlite.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/system-prompt.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tool-capabilities.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/core/tools/answer-user-question.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/ask-questions-panel.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/ask-questions-supervisor.ts"
     ]
   ],
   [
@@ -1178,109 +182,13 @@
   [
     "M",
     [
-      "packages/coding-agent/src/core/tools/bash.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/change-working-directory.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/edit-diff.ts"
-    ]
-  ],
-  [
-    "M",
-    [
       "packages/coding-agent/src/core/tools/end-turn.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/tools/grep-glob.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/grep.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/ls.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/output-accumulator.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/read.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/render-utils.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/tool-definition-wrapper.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/core/tools/truncate.ts"
-    ]
-  ],
-  [
-    "M",
-    [
       "packages/coding-agent/src/main.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/modes/interactive/compaction-queue-delivery.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/interactive/components/agent-switcher.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/interactive/components/bash-execution.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/interactive/components/config-selector.ts"
     ]
   ],
   [
@@ -1292,91 +200,13 @@
   [
     "M",
     [
-      "packages/coding-agent/src/modes/interactive/components/model-selector.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/interactive/components/scoped-models-selector.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/interactive/components/session-selector.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/interactive/components/tool-execution.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/interactive/components/tree-selector.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/interactive/components/user-message-selector.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/interactive/hotkeys-help.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/interactive/interactive-mode.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/modes/interactive/interactive-session-mutation-target.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/interactive/loaded-resources-format.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/interactive/model-search.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/modes/interactive/report-failure.ts"
-    ]
-  ],
-  [
-    "M",
-    [
       "packages/coding-agent/src/modes/interactive/share-gist.ts"
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/modes/interactive/theme/theme.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/modes/print-mode.ts"
+      "packages/coding-agent/src/modes/rpc/rpc-agents.ts"
     ]
   ],
   [
@@ -1386,9 +216,9 @@
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/src/modes/rpc/rpc-input.ts"
+      "packages/coding-agent/src/modes/rpc/rpc-info.ts"
     ]
   ],
   [
@@ -1400,19 +230,49 @@
   [
     "A",
     [
-      "packages/coding-agent/src/questions/question-center.ts"
+      "packages/coding-agent/src/modes/rpc/rpc-selectors.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/src/supervisor/goal-continuation.ts"
+      "packages/coding-agent/src/modes/rpc/rpc-sessions.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/src/modes/rpc/rpc-tree.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/modes/rpc/rpc-types.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/questions/question-center.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/supervisor/ensure-running.ts"
     ]
   ],
   [
     "M",
     [
       "packages/coding-agent/src/supervisor/inspect-session.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/src/supervisor/interrupt.ts"
     ]
   ],
   [
@@ -1424,115 +284,13 @@
   [
     "M",
     [
-      "packages/coding-agent/src/supervisor/project-resolver.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/supervisor/question-answers.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/supervisor/request-evaluation.ts"
-    ]
-  ],
-  [
-    "M",
-    [
       "packages/coding-agent/src/supervisor/service.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/src/user-questions/ask.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/utils/changelog.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/utils/clipboard-image.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/utils/clipboard.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/utils/git-worktree.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/utils/paths.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/utils/version-check.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/agent-session-retry.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/agent-session-runtime-events.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/agent-switcher-selector.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/agents-status-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/approval-selector.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/ask-command-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/ask-questions-async.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/ask-questions-panel-free-text.test.ts"
+      "packages/coding-agent/systemd/pi-server.service"
     ]
   ],
   [
@@ -1542,303 +300,27 @@
     ]
   ],
   [
+    "A",
+    [
+      "packages/coding-agent/test/blocked-turn-mailbox.test.ts"
+    ]
+  ],
+  [
     "M",
     [
-      "packages/coding-agent/test/ask-secret.test.ts"
+      "packages/coding-agent/test/compaction-serialization.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/bash-card-single-duration.test.ts"
+      "packages/coding-agent/test/custom-editor-followup-autocomplete.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/bash-execution-width.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/bash-output-accumulator.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/bash-tool-detach.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/browser-cli-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/changelog.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/child-agent-project-trust.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/claude-bash-hook-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/claude-bridge-account-rotation.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/claude-bridge-delivered-message.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/claude-bridge-provider.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/claude-bridge-session.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/claude-bridge-tool-args.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/claude-memory-enrich-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/claude-memory-enrich-real-child.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/claude-memory-session-end-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/cli-runtime-inventory.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/clipboard-image.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/clipboard-writer-process-group.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/code-index-tools.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/codex-daybreak-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/codex-fast-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/codex-image-generation-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/codex-usage-routing.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/codex-web-search-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/compaction-materialization.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/compaction-retry.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/compaction-strip-file-operations.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/compaction-summarization-retry.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/compaction-threshold-tokens.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/compaction.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/control-command.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/custom-editor-history.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/debug-command.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/debug-repl.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/deepseek-usage.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/default-footer-extension.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/desktop-notification-session-name.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/detached-bash-runner.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/detached-job-cleanup.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/detached-pyrun-log-cap.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/detached-pyrun-resume-cancelling.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/edit-tool-line-ending-boundary.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/effort-extension.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/extension-editor-repaint.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/external-session-importer.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/fixtures/periodic-checks/test_periodic_scheduler.mjs"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/git-update.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/git-worktree.test.ts"
+      "packages/coding-agent/test/end-turn-tool.test.ts"
     ]
   ],
   [
@@ -1850,217 +332,19 @@
   [
     "M",
     [
-      "packages/coding-agent/test/goal-mission.test.ts"
+      "packages/coding-agent/test/goal-review-user-evidence.test.ts"
     ]
   ],
   [
     "M",
-    [
-      "packages/coding-agent/test/host-relay.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/hotkeys-help.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/idle-session-archive.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/interactive-mode-command-completion.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/interactive-mode-follow-up-preview.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/interactive-mode-hide-thinking-setting.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/interactive-mode-idle-notification.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/interactive-mode-status.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/interactive-mode-streaming-render-throttle.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/interactive-mode-tool-timing.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/interactive-mode-tree-navigation-streaming.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/language-from-path.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/loaded-resources-format.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/login-command.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/loop-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/model-catalog-cache.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/model-pool.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/model-registry.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/model-resolver.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/model-search.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/models-json-error-diagnostic.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/multi-agent-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/multi-agent-store.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/package-manager.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/print-mode.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/pyrun-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/pyrun-runner-concurrency.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/questions-control.test.ts"
-    ]
-  ],
-  [
-    "A",
     [
       "packages/coding-agent/test/questions-session-names.test.ts"
     ]
   ],
   [
-    "A",
+    "M",
     [
       "packages/coding-agent/test/questions-tui.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/resident-console-client.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/resident-console-command.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/resource-loader-event-bus-reload.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/resource-loader.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/rpc-client-process-exit.test.ts"
     ]
   ],
   [
@@ -2070,159 +354,21 @@
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/test/runtime-lifecycle-mirror-scope.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/runtime-mailbox.test.ts"
+      "packages/coding-agent/test/runtime-mailbox-heartbeat-contention.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/runtime-process-rpc-title.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/sdk-openrouter-attribution.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/session-archive-extension.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/session-autoname-extension.test.ts"
+      "packages/coding-agent/test/server-hub.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/session-autoname-reload.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/session-directory.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/session-manager/build-context.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/session-manager/file-operations.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/session-manager/partial-trailing-line.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/session-manager/session-load-parity.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/sessions-command.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/share-gist.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/shorten-home-path.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/skills.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/sqlite.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/stdout-cleanliness.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/agent-session-codex-restriction-recovery.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/agent-session-model-extension.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/agent-session-pool-retry-delay.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/agent-session-prompt.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/agent-session-runtime.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/agent-session-thinking-recovery.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/before-agent-start-run-starts.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/change-working-directory-follow-up.test.ts"
+      "packages/coding-agent/test/server-worker-launch.test.ts"
     ]
   ],
   [
@@ -2234,19 +380,7 @@
   [
     "M",
     [
-      "packages/coding-agent/test/suite/claude-memory-enrich-restart.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/compaction-wait-agent-steering.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/disabled-model-picker.test.ts"
+      "packages/coding-agent/test/suite/child-ask-questions.test.ts"
     ]
   ],
   [
@@ -2256,27 +390,9 @@
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/test/suite/final-steering.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/fixtures/headless-supervisor.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/goal-extension-runtime.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/headless-codex-restriction-recovery.test.ts"
+      "packages/coding-agent/test/suite/fixtures/extension-state-cli.ts"
     ]
   ],
   [
@@ -2292,519 +408,105 @@
     ]
   ],
   [
-    "A",
+    "M",
     [
-      "packages/coding-agent/test/suite/headless-supervisor-orphan.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/headless-supervisor-question-restart.test.ts"
+      "packages/coding-agent/test/suite/regressions/sigint-kills-foreground-bash.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/suite/headless-supervisor-systems.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/interactive-compaction-wait-steering.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/live-compaction-boundary.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/live-compaction-restart.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/loop-extension-runtime.test.ts"
+      "packages/coding-agent/test/suite/relay-autostart-runtime.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/loop-retry.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/manual-compaction-postrun-race.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/manual-compaction-steering.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/model-request-extension-events.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/model-scope-cli.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/11746-11752-rpc-print-shutdown.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/12119-copy-after-abort-or-error.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/3592-no-builtin-tools-keeps-extension-tools.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/4167-thinking-toggle-pending-tool-render.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/5109-exclude-tools.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/7421-resume-session-tool.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/agent-report-ordering.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/attach-session-stored-model.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/background-compaction-after-tool-result.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/child-report-required.test.ts"
+      "packages/coding-agent/test/suite/rpc-agents.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/class-tool-prepare-arguments.test.ts"
+      "packages/coding-agent/test/suite/rpc-ask-questions.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/cli-thinking-override-persists.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/codex-daybreak-restart.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/codex-fast-restart.test.ts"
+      "packages/coding-agent/test/suite/rpc-clear-queue.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/compaction-queue-unknown-command.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/compaction-thinking-timeout.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/delete-closes-running-agents.test.ts"
+      "packages/coding-agent/test/suite/rpc-extension-state.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/edit-large-file-line-join.test.ts"
+      "packages/coding-agent/test/suite/rpc-info.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/export-html-template-dollars.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/goal-single-continuation.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/grep-gitignore-outside-git.test.ts"
+      "packages/coding-agent/test/suite/rpc-selectors.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/grep-posix-backslash.test.ts"
+      "packages/coding-agent/test/suite/rpc-session-controls.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/interactive-queued-clipboard-cleanup.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/interactive-unknown-slash-command.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/interactive-usage-all.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/interactive-usage-busy.test.ts"
+      "packages/coding-agent/test/suite/rpc-sessions.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/ls-rtk-capture-limit.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/mailbox-closed-child.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/mailbox-explicit-body-headless.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/mission-compaction-restart.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/multi-agent-mode-restart.test.ts"
+      "packages/coding-agent/test/suite/rpc-share-session.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/nested-tool-preflight-abort.test.ts"
+      "packages/coding-agent/test/suite/rpc-tree.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/output-temp-file-failure.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/pyrun-session-context-persistence.test.ts"
+      "packages/coding-agent/test/suite/rpc-working-status.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/read-bounded-pagination.test.ts"
+      "packages/coding-agent/test/suite/server-process.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/regressions/restart-keeps-session-rename.test.ts"
+      "packages/coding-agent/test/suite/supervisor-interrupt-runtime.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/suite/regressions/restart-self-auto-continuation.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/regressions/restored-terminal-tool-hook-context.test.ts"
+      "packages/coding-agent/test/suite/supervisor-session.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/suite/regressions/rpc-shutdown-after-dialog.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/rpc-switch-session-continuation.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/regressions/session-dir-relative-lookup.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/regressions/session-id-missing-transcript.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/session-listener-isolation-process.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/session-listener-isolation.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/session-sandbox-profile-restart.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/shared-channel-end-turn-queue.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/regressions/spawn-abort-during-construction.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/startup-resume-failure-input.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/regressions/supervisor-rules-scope.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/regressions/tree-summary-abort-extension.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/regressions/worktree-empty-name.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/runtime-mailbox-terminal-deletion.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/standalone-worker-runtime.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/supervisor-due-tasks.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/supervisor-questions.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/t3-approval-authority.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/user-questions.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/suite/wait-agent-deadline.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/supervisor-instruction-veto.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/supervisor-project-resolver.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/supervisor-question-store.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/supervisor-service.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/syntax-highlight.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/tool-definition-wrapper.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/tool-execution-compact.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/tool-execution-component.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/tools.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/user-message-selector-width.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/user-questions.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/version-check.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/test/worktree-startup.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/orchestrator/CHANGELOG.md"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/orchestrator/src/supervisor.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/orchestrator/test/supervisor-stop.test.ts"
+      "packages/coding-agent/test/supervisor-inspect-session.test.ts"
     ]
   ],
   [
@@ -2814,57 +516,9 @@
     ]
   ],
   [
-    "A",
-    [
-      "packages/tui/src/autocomplete-tokens.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/autocomplete.ts"
-    ]
-  ],
-  [
     "M",
     [
       "packages/tui/src/components/editor.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/components/input.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/components/markdown.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/components/settings-list.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/root-compositor.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/scrollback.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/terminal-controls.ts"
     ]
   ],
   [
@@ -2877,60 +531,6 @@
     "M",
     [
       "packages/tui/src/tui.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/utils.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/test/autocomplete.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/test/editor-stale-state.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/test/editor.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/test/input.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/test/markdown.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/test/root-compositor.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/tui/test/scrollback.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/test/settings-list.test.ts"
     ]
   ],
   [

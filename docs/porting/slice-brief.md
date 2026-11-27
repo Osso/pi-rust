@@ -1,6 +1,6 @@
 # Slice brief (for porting agents)
 
-Read `AGENTS.md` first. Use absolute paths and `.cwd(<worktree>)`. Read-only source: use `worktree` and full revision from [source-lock.json](source-lock.json), currently `e731bb033` (catch-up re-pin from `258073c32` on 2026-11-26). Prior approvals carry forward only where the change does not alter their applicability; see [re-pin boundary](repin-infra.md).
+Read `AGENTS.md` first. Use absolute paths and `.cwd(<worktree>)`. Read-only source: use `worktree` and full revision from [source-lock.json](source-lock.json), currently `4d836f6c5` (re-pin from `e731bb033` on 2026-11-27). Prior approvals carry forward only where the change does not alter their applicability; see [re-pin boundary](repin-infra.md).
 
 ## Workflow per module
 1. Read the TS module and its tests (`packages/<pkg>/test/*`) to learn observable behavior.
@@ -24,11 +24,11 @@ Branch + commit hashes, modules ported, tests added (counts, pass/fail), differe
 
 - Test processes run through `scripts/cargo-runner.sh` (cargo `runner`), which gives each test binary a private `PI_CODING_AGENT_STATE_DIR` like TS `test/global-setup.ts`. Tests must never resolve the real `~/.local/state/pi` or `~/.config/pi/agent`; pass temp `agent_dir`/`control_db_path` explicitly where the TS test does.
 
-## Re-pin delta workflow (current: 258073c32 → e731bb033)
+## Re-pin delta workflow (current: e731bb033 → 4d836f6c5)
 
-Rows marked `todo` in [coverage](coverage.md) changed between the previous pin (read-only `/home/osso/.worktrees/pi-rust-source-258073c32`) and the current pin. Both checkouts share Git objects with `/home/osso/Repos/pi`.
+Rows marked `todo` in [coverage](coverage.md) changed between the previous pin (read-only `/home/osso/.worktrees/pi-rust-source-e731bb033`) and the current pin. Both checkouts share Git objects with `/home/osso/Repos/pi`.
 
-1. For each row, read `git -C /home/osso/Repos/pi diff 258073c32 e731bb033 -- packages/<row>` and the commits that touched it (`git log --oneline 258073c32..e731bb033 -- packages/<row>`). Commit messages and changed TS tests state the intended behavior.
+1. For each row, read `git -C /home/osso/Repos/pi diff e731bb033 4d836f6c5 -- packages/<row>` and the commits that touched it (`git log --oneline e731bb033..4d836f6c5 -- packages/<row>`). Commit messages and changed TS tests state the intended behavior.
 2. Port the delta into the existing Rust module named in the row's notes (`old Rust:`); add a new module for `new on master` rows. Removed TS behavior is removed in Rust (no fallback).
 3. Port changed/added TS tests that cover the delta as Rust behavioral tests. Persistence, IPC and wire-format changes keep bidirectional frozen proof against the new pin; other changes use the lighter proof in AGENTS.md.
 4. Existing differential tests and oracles for your rows must pass against the new pin. Oracles that hard-code an old checkout, or depend on a superseded `delta-lock.json` entry, move to the common lock.
