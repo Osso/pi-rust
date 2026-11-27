@@ -35,23 +35,26 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [Server wire trace](../porting/traceability/server-wire.md)
 - [Server launch trace](../porting/traceability/server-launch.md)
 - [Server hub trace](../porting/traceability/server-hub.md)
+- [Server command trace](../porting/traceability/server-command.md)
+- [Server question utilities trace](../porting/traceability/server-question-utils.md)
 - [Server daemon trace](../porting/traceability/server-daemon.md)
 
 ## Implementation inventory
 - `crates/pi-coding-agent/src/cli/server_wire.rs`: JSONL framing, host ID, and socket path.
 - `crates/pi-coding-agent/src/cli/server_launch.rs`: worker arguments and stale-socket handling.
 - `crates/pi-coding-agent/src/cli/server_hub.rs`: spoke snapshots, request routing, and hub events.
-- `crates/pi-coding-agent/src/cli/server_command.rs`: protocol command dispatch.
+- `crates/pi-coding-agent/src/cli/server_command.rs`: worker and client state types; protocol command dispatch remains open.
 - `crates/pi-coding-agent/src/cli/server_daemon.rs`: socket daemon and stream connectors.
 - `crates/pi-coding-agent/src/cli/server_worker.rs`: RPC worker lifecycle and session summaries.
 - `crates/pi-coding-agent/src/cli/server_spoke_link.rs`: outbound hub link and reconnection.
-- `crates/pi-coding-agent/src/cli/server_question_utils.rs`: question-store and summary helpers.
+- `crates/pi-coding-agent/src/cli/server_question_utils.rs`: host selection, question-store access, and question summaries.
 - `crates/pi-coding-agent/src/cli/server_question_handlers.rs`: answer validation and delivery.
 - `crates/pi-coding-agent/src/cli/server_session_admin.rs`: session rename and archive commands.
 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/server_protocol.rs`
 - `crates/pi-coding-agent/tests/server_hub.rs`
+- `crates/pi-coding-agent/tests/server_question_utils.rs`
 
 ## Known gaps (current cycle)
 - [ ] Complete the command, daemon, worker, question, session-admin, and spoke-link proof.
