@@ -17,9 +17,7 @@ use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, get_control_db_path,
     post_supervisor_request,
 };
-use pi_coding_agent::questions::question_center::{
-    AgentQuestionEntry, AgentQuestionState, QuestionCenter, SessionAddress,
-};
+use pi_coding_agent::questions::question_center::{AgentQuestionEntry, AgentQuestionState, SessionAddress};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -295,8 +293,8 @@ fn stored_and_direct_question_updates_match_frozen_source() {
     let expected: JsValue = source.request(&frame(json!({
         "id":2,"operation":"updates","workers":worker_fixture()
     })));
-    let actual_updates = wire_array(question_updates(&workers).expect("stored and direct updates"));
-    let actual_pending = wire_array(question_summaries(&workers).expect("pending question summaries"));
+    let actual_updates = array_wire(question_updates(&workers).expect("stored and direct updates"));
+    let actual_pending = array_wire(question_summaries(&workers).expect("pending question summaries"));
     assert_eq!(
         stringify_lossless(&actual_updates),
         stringify_lossless(expected.get("updates").expect("frozen updates"))
@@ -315,8 +313,8 @@ fn stored_and_direct_question_updates_match_frozen_source() {
     let remote_expected: JsValue = source.request(&frame(json!({
         "id":3,"operation":"updates","workers":worker_fixture()
     })));
-    let remote_updates = wire_array(question_updates(&workers).expect("remote direct updates"));
-    let remote_pending = wire_array(question_summaries(&workers).expect("remote pending summaries"));
+    let remote_updates = array_wire(question_updates(&workers).expect("remote direct updates"));
+    let remote_pending = array_wire(question_summaries(&workers).expect("remote pending summaries"));
     assert_eq!(
         stringify_lossless(&remote_updates),
         stringify_lossless(remote_expected.get("updates").expect("remote frozen updates"))
@@ -364,7 +362,7 @@ fn stored_question_projection_and_answer_comparison_match_frozen_source() {
             {"right":{"question":"vitest"}}
         ]
     })));
-    let actual = wire_array([make_question_summary(&open), make_question_summary(&answered)]);
+    let actual = array_wire([make_question_summary(&open), make_question_summary(&answered)]);
     assert_eq!(
         stringify_lossless(&actual),
         stringify_lossless(expected.get("summaries").expect("frozen projections"))
