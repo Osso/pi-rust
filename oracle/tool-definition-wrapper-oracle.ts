@@ -26,13 +26,17 @@ void runOracle(async (api, request) => {
 	};
 	const tool = (api.wrapToolDefinition as Function)(definition);
 	const result = await tool.execute("call", {});
-	const path = result.details?.fullOutputPath;
+	const outputText = result.content[0]?.type === "text" ? result.content[0].text : undefined;
+	const footerPath = typeof outputText === "string" ? /Full output: (.+)\]$/.exec(outputText)?.[1] : undefined;
+	const path = result.details?.fullOutputPath ?? footerPath;
 	let spilled;
 	if (path && path !== "existing") {
 		spilled = readFileSync(path).toString("hex");
 		unlinkSync(path);
 		result.content[0].text = result.content[0].text.replaceAll(path, "<spill>");
-		result.details.fullOutputPath = "<spill>";
+		if (result.details && typeof result.details === "object" && !Array.isArray(result.details)) {
+			result.details.fullOutputPath = "<spill>";
+		}
 	}
 	return { result, spilled, constrainedSampling: tool.constrainedSampling ?? null };
 }).catch((error: unknown) => { console.error(error); process.exitCode = 1; });
