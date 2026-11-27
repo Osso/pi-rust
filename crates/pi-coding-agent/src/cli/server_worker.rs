@@ -6,7 +6,7 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdout, Command};
+use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_command::{
@@ -398,12 +398,23 @@ async fn spawn_worker_command(
         JsString::default(),
     );
 
-    spawn_stdout_reader(stdout, Arc::clone(&worker));
-    if let Some(stderr) = stderr {
-        spawn_stderr_reader(stderr, Arc::clone(&worker));
-    }
-    spawn_exit_watcher(Some((child, termination)), Arc::clone(&worker), exited);
+    supervise_worker_process(child, stdout, stderr, termination, exited, &worker);
     Ok(worker)
+}
+
+fn supervise_worker_process(
+    child: Child,
+    stdout: ChildStdout,
+    stderr: Option<ChildStderr>,
+    termination: oneshot::Receiver<()>,
+    exited: watch::Sender<bool>,
+    worker: &SharedWorker,
+) {
+    spawn_stdout_reader(stdout, Arc::clone(worker));
+    if let Some(stderr) = stderr {
+        spawn_stderr_reader(stderr, Arc::clone(worker));
+    }
+    spawn_exit_watcher(Some((child, termination)), Arc::clone(worker), exited);
 }
 
 fn take_worker_stdout(child: &mut Child) -> Result<ChildStdout, JsString> {
