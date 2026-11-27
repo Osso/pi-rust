@@ -520,6 +520,12 @@ notify-based child transcript reloads are implemented and behavior-tested.
   configured `Fetch`; new-entry changelog rendering with collapse setting.
 - Prompt activity: `bash`, `branch-summary`, `compaction`, `retry` and
   `summary-materialization` sources drive the working editor prompt.
+- [Settings-selector contract](../../specs/interactive-settings-selector.md):
+  disabling `showTerminalProgress` persists the setting and immediately sends
+  `set_progress(false)` to clear an active terminal indicator. The live-selector
+  test `ui_tests::disabling_terminal_progress_clears_the_active_indicator`
+  toggles the setting during an agent turn and checks both persisted state and
+  the terminal progress output.
 - Compaction UI: `compaction_start` sets terminal progress, stores the source
   hint, replaces the editor Escape handler with `session.abortCompaction()`, and
   renders a `Loader` whose label is

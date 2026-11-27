@@ -8539,6 +8539,9 @@ impl InteractiveMode {
             }),
             on_show_terminal_progress_change: callback!(|mode: Rc<InteractiveMode>, enabled: bool| {
                 mode.settings_mut(|settings| settings.set_show_terminal_progress(enabled));
+                if !enabled {
+                    mode.ui.terminal().borrow_mut().set_progress(false);
+                }
             }),
             on_warnings_change: callback!(
                 |mode: Rc<InteractiveMode>, warnings: crate::core::settings_manager::Settings| {
@@ -22158,6 +22161,43 @@ mod ui_tests {
 
                 mode.handle_ui_request(UiRequest::RemoveTerminalInput(listener_id))
                     .await;
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn disabling_terminal_progress_clears_the_active_indicator() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let settings = stop_settings(serde_json::json!({
+                    "terminal": {"showTerminalProgress": true}
+                }));
+                let (mode, terminal, _temp) = build_mode_for_stop(settings).await;
+                let _events = start(&mode).await;
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::AgentStart))
+                    .await;
+                assert_eq!(terminal.borrow().progress.last(), Some(&true));
+
+                mode.show_settings_selector();
+                let settings_component = mode.editor_container.borrow().children()[0].clone();
+                settings_component
+                    .borrow_mut()
+                    .handle_input(&JsString::from("Terminal progress"));
+                let selected = settings_component
+                    .borrow_mut()
+                    .render(120)
+                    .iter()
+                    .map(pi_tui::utils::strip_terminal_sequences)
+                    .find(|line| line.starts_with("→"));
+                assert!(
+                    selected.as_ref().is_some_and(|line| line.contains("Terminal progress")),
+                    "terminal-progress setting is selected: {selected:?}"
+                );
+                settings_component.borrow_mut().handle_input(&JsString::from("\r"));
+
+                assert!(!mode.settings(|settings| settings.get_show_terminal_progress()));
+                assert_eq!(terminal.borrow().progress.last(), Some(&false));
                 mode.stop().unwrap();
             })
             .await;
