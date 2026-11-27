@@ -16913,6 +16913,25 @@ mod ui_tests {
         }).await;
     }
 
+    // The source and native processes choose independent mkdtemp suffixes.
+    fn is_share_temp_directory(path: &JsString) -> bool {
+        let Ok(path) = path.to_utf8() else {
+            return false;
+        };
+        let Some(name) = std::path::Path::new(&path).file_name().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        let Some(suffix) = name.strip_prefix("pi-share-") else {
+            return false;
+        };
+        suffix.len() == 6 && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    }
+
+    fn matches_frozen_share_temp_directory(actual: &JsString, expected: &JsString) -> bool {
+        let same_parent = crate::utils::paths::node_dirname(actual) == crate::utils::paths::node_dirname(expected);
+        same_parent && is_share_temp_directory(actual) && is_share_temp_directory(expected)
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn tmpdir_clipboard_and_share_consumers_match_frozen_mutable_environment() {
         const CHILD: &str = "PI_TMPDIR_CONSUMER_CHILD";
@@ -17056,7 +17075,12 @@ mod ui_tests {
                     };
                     let actual = crate::utils::paths::node_dirname(&path);
                     let expected = JsString::from(expected["output"]["root"].as_str().unwrap());
-                    if actual != expected {
+                    let matches = if operation == "share" {
+                        matches_frozen_share_temp_directory(&actual, &expected)
+                    } else {
+                        actual == expected
+                    };
+                    if !matches {
                         mismatches.push(format!("env={environment},actual={actual:?},expected={expected:?}"));
                     }
                 }

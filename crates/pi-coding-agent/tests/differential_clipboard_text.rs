@@ -93,8 +93,8 @@ async fn run_native_child(root: &Path) {
         // Avoid a later libtest status write becoming a different broken-pipe fault.
         std::process::exit(0);
     }
-    if config.get("tools").unwrap().get("wl-copy").is_some()
-        && config.get("asyncError").and_then(JsValue::as_bool) != Some(true)
+    if config.get("asyncError").and_then(JsValue::as_bool) != Some(true)
+        && configured_tool_is_executable(&config, "wl-copy")
     {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !root.join("wl-copy.finished").exists() {
@@ -168,8 +168,17 @@ fn assert_detached_writers(root: &Path, config: &Value) {
     }
 }
 
+fn configured_tool_is_executable(config: &Value, tool: &str) -> bool {
+    let configured = config["tools"].get(tool).is_some();
+    let marked_non_executable = config["nonExecutable"]
+        .as_array()
+        .is_some_and(|tools| tools.iter().any(|name| name == tool));
+    configured && !marked_non_executable
+}
+
 fn await_tools(root: &Path, config: &Value) {
-    if config["asyncError"] != true && config["tools"]["which"] == 0 && config["tools"].get("wl-copy").is_some() {
+    let should_wait_for_wl_copy = config["asyncError"] != true && configured_tool_is_executable(config, "wl-copy");
+    if should_wait_for_wl_copy {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !root.join("wl-copy.finished").exists() {
             assert!(Instant::now() < deadline, "private wl-copy must finish");
@@ -426,7 +435,6 @@ fn cases() -> Vec<(&'static str, Value)> {
         false,
         false,
     );
-    missing["asyncError"] = json!(true);
     cases.push(("async-spawn-noent", missing));
     let mut denied = case(
         "linux",
@@ -435,7 +443,6 @@ fn cases() -> Vec<(&'static str, Value)> {
         false,
         false,
     );
-    denied["asyncError"] = json!(true);
     denied["nonExecutable"] = json!(["wl-copy"]);
     cases.push(("async-spawn-access", denied));
     let mut broken_stdout = case("linux", json!({}), json!({}), false, false);
@@ -537,8 +544,8 @@ async fn run_matrix(selected: Option<&str>) {
     }
     let lock = mode_harness::read_source_lock();
     mode_harness::verify_source_head(&lock);
-    // Frozen clipboard.ts:113-127 never awaits wl-copy's status. Nonzero exit
-    // must not trigger X11 fallback after successful spawn/stdin/end/unref.
+    // Frozen clipboard.ts:16-32 waits for each writer's exit status. A failed
+    // wl-copy spawn or nonzero exit permits the existing X11 fallback.
     for (name, config) in cases().into_iter().filter(|(name, _)| {
         selected.map_or(
             *name != "execsync-whole-call-timeout"

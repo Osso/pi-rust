@@ -93,8 +93,7 @@ async fn copy_on_linux(text: &str, environment: &ClipboardEnvironment) -> bool {
         .is_some_and(|value| !value.is_empty());
     let has_x11_display = environment.variable("DISPLAY").is_some_and(|value| !value.is_empty());
     if is_wayland_session(environment) && has_wayland_display {
-        let wl_copy_succeeded = run_shell("which wl-copy", None, None)
-            && run_detached_clipboard_writer("wl-copy", &["-t", "text/plain"], text).await;
+        let wl_copy_succeeded = run_detached_clipboard_writer("wl-copy", &["-t", "text/plain"], text).await;
         if wl_copy_succeeded {
             return true;
         }

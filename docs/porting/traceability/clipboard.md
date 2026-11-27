@@ -9,7 +9,7 @@ Frozen `packages/coding-agent/src/utils/clipboard.ts`, `e731bb033` (re-pin from 
 | isRemoteSession:43–45 | three truthy env fields; empty strings remain false; native/tool successes still emit OSC52 remotely |
 | copyToClipboard:56–145 | Linux skips native; nonLinux native success/error and local/remote ordering; injected addon boundary and OS-platform seam, not copy-method replacement |
 | execSync dispatch:85–114 | pbcopy/clip/Termux and Wayland/X11 environment truthiness; shared sync input/stdio timeout authority for synchronous commands |
-| which/wl-copy:110–114 | preflight, then detached `wl-copy -t text/plain` through the five-second writer helper; wait for exit status; writer failure permits X11 fallback |
+| Wayland/wl-copy:110–114 | direct detached `wl-copy -t text/plain` spawn, with no `which` preflight; wait for exit status; spawn/write/timeout/nonzero failure permits X11 fallback |
 | final OSC52/failure:137–145 | exact payload/terminator, copied-or-OSC result, original failure message; stdout Error fields remain uncaught |
 
 ## Re-pin delta: report wl-copy failures
@@ -30,11 +30,11 @@ VERIFIED (behavioral proof): `cargo test -p pi-coding-agent --test clipboard` pa
 
 Artifacts under `/tmp/pi-rust-repin-lossless-interactive/`:
 
-| Observation | Artifact |
+| Historical observation at `258073c32` | Artifact |
 |---|---|
-| wl-copy exits27: frozen only invokes which/wl-copy; native additionally invokes xclip | clipboard-text-wl-copy-red.log |
+| wl-copy exits27: that pin invoked `which`/wl-copy without waiting for writer status; native additionally invoked xclip | clipboard-text-wl-copy-red.log |
 |2MiB input blocked6s: frozen whole-call5000ms timeout fails copy; native starts its timer after stdin delivery and succeeds | clipboard-text-timeout-behavior-red.log |
-| which reports a missing wl-copy available: frozen emits uncaught spawn ENOENT/exit1; native silently falls back/exit0 | clipboard-text-async-spawn-red.log |
+| which reports a missing wl-copy available: that pin emitted uncaught spawn ENOENT/exit1; native silently fell back/exit0 | clipboard-text-async-spawn-red.log |
 | closed stdout at the actual copy boundary: source uncaught EPIPE/exit1; native ignores write failure/exit0 | clipboard-text-stdout-error-behavior-red.log |
 | no image, but text clipboard available: frozen image-only handler leaves editor unchanged; native inserts old-only text | clipboard-text-image-only-behavior-red.log |
 
