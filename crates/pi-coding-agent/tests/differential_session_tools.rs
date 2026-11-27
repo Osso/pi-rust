@@ -1919,8 +1919,6 @@ async fn change_working_directory_rejects_missing_recorded_cwd_without_relocatio
     )
     .unwrap();
     let db = cwd.clone() + "/control.sqlite";
-    let setup = vec![json!({"op": "metadata", "id": "no-cwd-session", "cwd": cwd, "sessionPath": broken_path})];
-    apply_setup(&pi_js_compat::js_json::encode_node_utf8(&db), &setup);
     let mut oracle = Oracle::new();
     let response = oracle.request(tool_request(
         "core/tools/change-working-directory.ts", "createChangeWorkingDirectoryToolDefinition",
