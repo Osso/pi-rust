@@ -12812,6 +12812,8 @@ impl InteractiveMode {
                 self.executing_tool_started_at
                     .borrow_mut()
                     .insert((tool_call_id.clone()).into(), *started_at);
+                self.start_tool_waiting_timer();
+                self.set_working_message_for_active_tools();
             }
             AgentSessionEvent::Agent(AgentEvent::ToolExecutionEnd {
                 tool_call_id,
@@ -19751,6 +19753,68 @@ mod ui_tests {
                 mode.poll_timers();
                 let status = status_text(&mode);
                 assert!(status.contains("Waiting for command... Elapsed: 2s"), "{status:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn hidden_main_tool_wait_timer_updates_after_returning_from_child_view() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = test_store();
+                let child_id = spawn_agent(&store, "Child", Some(1), None, None);
+                let (mode, terminal, faux, _temp) = build_mode_with_store(store).await;
+                let mut events = start(&mode).await;
+
+                let entered = Arc::new(tokio::sync::Notify::new());
+                let release = Arc::new(tokio::sync::Notify::new());
+                let response_entered = Arc::clone(&entered);
+                let response_release = Arc::clone(&release);
+                faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                    move |_, _, _, _| {
+                        let entered = Arc::clone(&response_entered);
+                        let release = Arc::clone(&response_release);
+                        Box::pin(async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            Ok(faux_assistant_message("Finished", Default::default()))
+                        })
+                    },
+                ))]);
+
+                let session = mode.session();
+                let initial =
+                    tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("main response should start");
+                pump(&mode, &mut events, &terminal, |_| mode.session().is_streaming()).await;
+
+                let clock = FakeClock::new(1_000_000.0);
+                clock.install(&mode);
+                assert!(mode.select_agent_view(&child_id).unwrap());
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ToolExecutionStart {
+                    tool_call_id: "main-tool-1".into(),
+                    tool_name: "bash".into(),
+                    args: JsValue::from(serde_json::json!({"command": "sleep 10"})),
+                    started_at: clock.0.get(),
+                }))
+                .await;
+
+                clock.advance(2_000.0);
+                mode.poll_timers();
+                assert!(mode.select_agent_view(&"main".into()).unwrap());
+                let status = status_text(&mode);
+                assert!(status.contains("Waiting for command... Elapsed: 2s"), "{status:?}");
+
+                release.notify_one();
+                pump(&mode, &mut events, &terminal, |output| output.contains("Finished")).await;
+                tokio::time::timeout(Duration::from_secs(5), initial)
+                    .await
+                    .expect("main response should settle")
+                    .expect("prompt task")
+                    .expect("prompt result");
+                mode.stop().unwrap();
             })
             .await;
     }
