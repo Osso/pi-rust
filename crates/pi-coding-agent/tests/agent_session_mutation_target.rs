@@ -62,6 +62,10 @@ impl pi_coding_agent::core::extensions::types::ViewedSessionMutationTarget for T
         Box::pin(async { panic!("this fixture does not cycle models") })
     }
 
+    fn cycle_thinking_level(&self) -> Result<Option<pi_agent_core::harness::types::ThinkingLevel>, HandlerError> {
+        Ok(None)
+    }
+
     fn set_model_with_thinking_level(
         &self,
         _model: pi_ai::types::Model,

@@ -1304,6 +1304,12 @@ impl pi_coding_agent::core::extensions::types::ViewedSessionMutationTarget for V
         Box::pin(async { Ok(None) })
     }
 
+    fn cycle_thinking_level(
+        &self,
+    ) -> Result<Option<ThinkingLevel>, pi_coding_agent::core::extensions::types::HandlerError> {
+        Ok(None)
+    }
+
     fn set_model_with_thinking_level(
         &self,
         _model: pi_ai::types::Model,

@@ -16,7 +16,7 @@ Frozen transcript rebuilds omit assistant messages tagged as duplicate turns. Na
 
 ## Re-pin e731bb033: model-cycle status
 
-When cycling cannot select another model, frozen interactive mode shows `No other model in scope; use /scoped-models to choose models to cycle` for both scoped and unscoped targets. Native now uses that exact status; `cycle_model_with_no_alternative_reports_scoped_model_guidance` passes 1/1.
+When cycling cannot select another model, frozen interactive mode shows `No other model in scope; use /scoped-models to choose models to cycle` for both scoped and unscoped targets. Native now uses that exact status; `cycle_model_with_no_alternative_reports_scoped_model_guidance` passes 1/1. Thinking-level cycling calls the viewed target's own `cycle_thinking_level` operation; its capability contract is tracked in [interactive-session-mutation-target](interactive-session-mutation-target.md).
 
 ## Re-pin 258073c32: shared model selection
 

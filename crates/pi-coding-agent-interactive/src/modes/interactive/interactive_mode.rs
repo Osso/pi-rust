@@ -18,7 +18,6 @@ use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 use pi_agent_core::agent::types::{AgentEvent, AgentMessage};
-use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::auth::types::{AuthEvent, AuthInteraction, AuthPrompt, AuthPromptKind};
 use pi_ai::request::{CallbackError, Fetch, HttpRequest};
 use pi_ai::types::{AssistantMessage, ImageContent, Model};
@@ -6508,21 +6507,6 @@ impl InteractiveMode {
         }
     }
 
-    fn next_thinking_level(model: &Model, current: ThinkingLevel) -> Option<ThinkingLevel> {
-        if !model.reasoning {
-            return None;
-        }
-        let levels: Vec<_> = pi_ai::models::get_supported_thinking_levels(model)
-            .into_iter()
-            .map(crate::core::agent_session::thinking_level_from_model)
-            .collect();
-        let next_index = levels
-            .iter()
-            .position(|level| *level == current)
-            .map_or(0, |index| (index + 1) % levels.len());
-        levels.get(next_index).copied()
-    }
-
     fn cycle_thinking_level(&self) {
         let target = match self.resolve_viewed_session_target() {
             Ok(target) => target,
@@ -6531,18 +6515,17 @@ impl InteractiveMode {
                 return;
             }
         };
-        let Some(model) = target.model() else {
-            self.show_status("Current model does not support thinking");
-            return;
+        let level = match target.cycle_thinking_level().map_err(CallbackError::from) {
+            Ok(Some(level)) => level,
+            Ok(None) => {
+                self.show_status("Current model does not support thinking");
+                return;
+            }
+            Err(error) => {
+                self.show_error(error.message);
+                return;
+            }
         };
-        let Some(level) = Self::next_thinking_level(&model, target.thinking_level()) else {
-            self.show_status("Current model does not support thinking");
-            return;
-        };
-        if let Err(error) = target.set_thinking_level(level).map_err(CallbackError::from) {
-            self.show_error(error.message);
-            return;
-        }
         if let Err(error) = self.refresh_selected_agent_footer_override() {
             self.show_error(error.message);
             return;
@@ -15908,10 +15891,9 @@ mod ui_tests {
                     *mode.child_view.borrow_mut() = Some(ChildAgentView { transcript_path: None, agent_id: child_id, live_session: None, live_event_subscription: None, session_manager: None, watcher: None, watch_path: None, reload_deadline: None, watch_retry_deadline: None, reload_retries: 0 });
                 }
                 let child_target = Arc::new(AgentSessionMutationTarget::new(child_session.clone()));
-                if target == "core" {
+                if target == "core" || target == "interactive" {
+                    // The frozen interactive fixture lacks cycleThinkingLevel, so its type guard rejects it.
                     bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Ok(Some(ResolvedMutationTarget::Core(child_target.clone())))));
-                } else if target == "interactive" {
-                    bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Ok(Some(ResolvedMutationTarget::Interactive(child_target.clone())))));
                 }
                 mode.cycle_model(CycleDirection::Forward).await;
                 let lines = mode.chat_container.borrow_mut().render(100).into_iter().map(|line| pi_tui::utils::strip_terminal_sequences(&line).trim()).filter(|line| !line.is_empty()).collect::<Vec<_>>();
@@ -15949,7 +15931,8 @@ mod ui_tests {
                 } else if kind == "core" {
                     bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Ok(Some(ResolvedMutationTarget::Core(target.clone())))));
                 } else if kind == "interactive" {
-                    bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Ok(Some(ResolvedMutationTarget::Interactive(target.clone())))));
+                    // The frozen candidate fixture lacks cycleThinkingLevel, so its type guard rejects it.
+                    bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Ok(Some(ResolvedMutationTarget::Core(target.clone())))));
                 }
                 let actual = match mode.get_model_candidates() {
                     Ok(models) => serde_json::json!({"models":models.iter().map(|model| model.id.clone()).collect::<Vec<_>>()}),
