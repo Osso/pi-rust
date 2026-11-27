@@ -184,6 +184,32 @@ pub fn app_keybindings() -> Vec<(JsString, KeybindingDefinition)> {
             "app.questions.previous",
             definition(&["left", "shift+tab"], "Previous question in ask_questions"),
         ),
+        (
+            "app.questions.toggleAll",
+            definition(&["tab"], "pi questions: switch between unanswered and all questions"),
+        ),
+        (
+            "app.questions.refresh",
+            definition(&["ctrl+r"], "pi questions: refresh questions and session names"),
+        ),
+        (
+            "app.questions.new",
+            definition(&["ctrl+n"], "pi questions: ask a session a question"),
+        ),
+        (
+            "app.questions.listUp",
+            definition(
+                &["k"],
+                "pi questions: move the selection up (in addition to tui.select.up)",
+            ),
+        ),
+        (
+            "app.questions.listDown",
+            definition(
+                &["j"],
+                "pi questions: move the selection down (in addition to tui.select.down)",
+            ),
+        ),
     ];
     entries
         .into_iter()

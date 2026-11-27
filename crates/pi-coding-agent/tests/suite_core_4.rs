@@ -52,6 +52,8 @@ pub mod project_resolver;
 pub mod project_trust;
 #[path = "prompt_templates.rs"]
 pub mod prompt_templates;
+#[path = "question_center.rs"]
+pub mod question_center;
 #[path = "question_relay.rs"]
 pub mod question_relay;
 #[path = "raw_app_keybindings.rs"]

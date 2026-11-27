@@ -68,13 +68,14 @@ function runSupervisorMailOracle(api: Api, request: Request): unknown {
 }
 
 function answerSupervisorInspectionMail(api: Api, request: Request): true {
-    const [path, peer, data, description] = JSON.parse(request.args) as [
+    const [path, peer, data, description, names = {}] = JSON.parse(request.args) as [
         string,
         string,
         Record<string, unknown>,
         string,
+        Record<string, string>,
     ];
-    api.mail.answerSessionInspectionRequest(path, peer, data, () => description);
+    api.mail.answerSessionInspectionRequest(path, peer, data, () => description, () => names);
     return true;
 }
 

@@ -30,6 +30,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - [x] No-wait default child launch errors remain uncaught after the zero return; preserve native code/errno/syscall/path/spawnargs and exit 1.
 - [x] Unobserved native Error events retain their constructor/properties; raw JSON events become Node's ERR_UNHANDLED_ERROR with original context.
 - [x] Actual successful default spawn runs without injected process hooks, creates another kernel PID and preserves env/cwd/session; deleted environment entries stay deleted.
+- [x] A startup self-restart opens the existing session and preserves its stored name, even when the restart argv contains `--name`.
 
 ## How it works
 
@@ -50,6 +51,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - `crates/pi-coding-agent/tests/self_restart_exec_env.rs`: explicit-environment exec safety and non-Unicode environment spawn.
 - `crates/pi-coding-agent/tests/support/runtime_restart.rs`: actual constructor-default source/native process restart and isolated systemd command boundary.
 - `crates/pi-coding-agent/tests/self_restart_sighup_process.rs`: held-turn Linux SIGHUP process regression with a private local provider.
+- `crates/pi-coding-agent/tests/main_process.rs::self_restart_does_not_apply_a_cli_session_name_override`: source and native subprocesses preserve the persisted session name.
 - `crates/pi-coding-agent/src/main.rs`: restart lifecycle event mapping test.
 - `crates/pi-coding-agent-storage/src/core/self_restart.rs::process_tests`: real spawn backend failures.
 

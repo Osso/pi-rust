@@ -7,6 +7,8 @@ pub mod provider_restriction_recovery;
 pub mod sdk;
 
 pub use pi_coding_agent_tools::core::*;
+pub use pi_coding_agent_tools::supervisor::question_answers;
+pub use pi_coding_agent_tools::user_questions;
 
 // `core/index.ts` barrel: the public core surface re-exported from one place.
 pub use agent_session::{

@@ -11,6 +11,9 @@ pub mod list_models;
 pub mod list_tools;
 pub mod login_command;
 pub mod project_trust;
+pub mod questions_control;
+pub mod questions_list;
+pub mod questions_tui;
 pub mod resident_console_command;
 pub mod session_picker;
 pub mod sessions_command;
@@ -25,4 +28,5 @@ pub use login_command::{
     handle_login_command, run_login_command,
 };
 pub use project_trust::{CreateProjectTrustContextOptions, ProjectTrustStartupUi, create_project_trust_context};
+pub use questions_control::handle_questions_control;
 pub use sessions_command::{SessionsCommandDependencies, SessionsCommandOutcome, handle_sessions_command};

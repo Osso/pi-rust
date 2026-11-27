@@ -31,13 +31,15 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions-supervisor.ts` at `e7
 - `crates/pi-coding-agent/tests/ask_questions_tool.rs`
 - `crates/pi-coding-agent/tests/repin_control_question_requests.rs`
 - `crates/pi-coding-agent/tests/supervisor_mail.rs`
+- `crates/pi-coding-agent/tests/question_center.rs`
+- `crates/pi-coding-agent/tests/supervisor_session.rs`
+- `crates/pi-coding-agent/tests/differential_supervisor_service.rs`
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_panel.rs` (unit tests)
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_supervisor.rs` (unit tests)
 
 ## Known gaps (current cycle)
 
-- [ ] Verify local-answer persistence, escalation, answer, revision, and relay behavior with the new reciprocal tests.
-- [ ] Rust reply dispatch and the Supervisor-session panel still require `Completed`; cli-ext owns the `Escalated` integration. The Rust service also needs to tag model answers `answeredBy: supervisor`.
+No known gaps remain in escalated question delivery, user answer/revision mail, or Supervisor answer attribution for this slice.
 
 ## Out of scope
 
