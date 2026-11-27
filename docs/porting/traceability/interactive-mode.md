@@ -504,7 +504,12 @@ notify-based child transcript reloads are implemented and behavior-tested.
   `/trust`, `/login`, `/logout`, `/resume`, extension commands, prompt templates.
 - Key actions: clear/exit/suspend, thinking cycle/toggle, model cycle, tools
   expand, external editor, copy, follow-up, dequeue, new session, tree, fork,
-  resume, and the agent switcher (`/agents`, `app.agent.select`).
+  resume, and the agent switcher (`/agents`, `app.agent.select`). Tree activation
+  compares against the session's current leaf, not the leaf captured when the
+  selector opened; `ui_tests::tree_selection_uses_the_leaf_after_a_response_finishes`
+  opens the tree during a held response, completes the response, then selects
+  the former leaf and verifies that navigation occurs instead of a stale-leaf
+  `Already at this point` result.
 - Multi-agent child view: `selectAgentViewFromBridge` selects a store view and
   renders the child transcript in the chat container (or a lifecycle
   placeholder when no transcript exists); `/agents` opens the ported

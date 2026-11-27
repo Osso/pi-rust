@@ -10437,9 +10437,7 @@ impl InteractiveMode {
         }
 
         let mode_id = self.ui_id.get();
-        let leaf_for_select = real_leaf_id.clone();
         let on_select: Rc<dyn Fn(JsString, FilterMode)> = Rc::new(move |entry_id: JsString, selected_filter_mode| {
-            let leaf = leaf_for_select.clone();
             let selected_filter_mode = match selected_filter_mode {
                 FilterMode::Default => TreeFilterMode::Default,
                 FilterMode::NoTools => TreeFilterMode::NoTools,
@@ -10449,7 +10447,7 @@ impl InteractiveMode {
             };
             with_mode(mode_id, |mode| {
                 tokio::task::spawn_local(async move {
-                    mode.handle_tree_selection(entry_id, leaf, selected_filter_mode)
+                    mode.handle_tree_selection(entry_id, selected_filter_mode)
                         .await
                         .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                 });
@@ -10488,7 +10486,6 @@ impl InteractiveMode {
     async fn handle_tree_selection(
         &self,
         entry_id: JsString,
-        real_leaf_id: Option<JsString>,
         initial_filter_mode: TreeFilterMode,
     ) -> Result<(), CallbackError> {
         let selected_entry = self.session().session_manager().get_entry(&entry_id).cloned();
@@ -10506,7 +10503,7 @@ impl InteractiveMode {
             }
             return Ok(());
         }
-        if real_leaf_id.as_ref() == Some(&entry_id) {
+        if self.session().session_manager().get_leaf_id() == Some(&entry_id) {
             self.restore_editor();
             self.show_status("Already at this point");
             return Ok(());
@@ -18415,6 +18412,105 @@ mod ui_tests {
                 assert!(output.contains("Navigated to selected point"));
                 assert_eq!(mode.session().messages().len(), 2);
                 assert_eq!(mode.session().get_last_assistant_text(), Some("hello from faux".into()));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tree_selection_uses_the_leaf_after_a_response_finishes() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let mut settings_map = serde_json::Map::new();
+                settings_map.insert("branchSummary".to_owned(), serde_json::json!({"skipPrompt": true}));
+                let settings = SettingsManager::in_memory(
+                    settings_map
+                        .into_iter()
+                        .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
+                        .collect::<pi_js_compat::js_json::JsObject>(),
+                    SettingsManagerCreateOptions::default(),
+                );
+                let (mode, terminal, faux, _temp) = build_mode_with_settings(
+                    StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                    None,
+                    settings,
+                )
+                .await;
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+
+                let response_started = Arc::new(tokio::sync::Notify::new());
+                let release_response = Arc::new(tokio::sync::Notify::new());
+                let response_started_in_factory = Arc::clone(&response_started);
+                let release_response_in_factory = Arc::clone(&release_response);
+                faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                    move |_, _, _, _| {
+                        let response_started = Arc::clone(&response_started_in_factory);
+                        let release_response = Arc::clone(&release_response_in_factory);
+                        Box::pin(async move {
+                            response_started.notify_one();
+                            release_response.notified().await;
+                            Ok(faux_assistant_message("late reply", Default::default()))
+                        })
+                    },
+                ))]);
+                let session = mode.session();
+                let prompt =
+                    tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
+                response_started.notified().await;
+                let leaf_when_tree_opened = mode
+                    .session()
+                    .session_manager()
+                    .get_leaf_id()
+                    .cloned()
+                    .expect("user entry is current while response is open");
+                mode.show_tree_selector(None, None);
+                let selector = mode.editor_container.borrow().children()[0].clone();
+                assert!(!Rc::ptr_eq(&selector, &mode.editor_handle.borrow()));
+
+                release_response.notify_one();
+                let output = pump(&mode, &mut events, &terminal, |output| output.contains("late reply")).await;
+                assert!(output.contains("late reply"), "{output:?}");
+                prompt.await.unwrap().unwrap();
+                mode.session().wait_for_idle().await;
+                let response_chat = chat_text(&mode);
+                assert!(response_chat.contains("late reply"), "{response_chat:?}");
+                let leaf_after_response = mode
+                    .session()
+                    .session_manager()
+                    .get_leaf_id()
+                    .cloned()
+                    .expect("assistant entry is current after response");
+                assert_ne!(leaf_after_response, leaf_when_tree_opened);
+
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                let selection_status = tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let chat = chat_text(&mode);
+                        if chat.contains("Already at this point") || chat.contains("Navigated to selected point") {
+                            return chat;
+                        }
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("tree selection should finish");
+                assert!(
+                    selection_status.contains("Navigated to selected point"),
+                    "selection status: {selection_status:?}"
+                );
+                assert!(
+                    !selection_status.contains("Already at this point"),
+                    "selection used the leaf captured before the response: {selection_status:?}"
+                );
+                let editor_restored = mode
+                    .editor_container
+                    .borrow()
+                    .children()
+                    .first()
+                    .is_some_and(|child| Rc::ptr_eq(child, &mode.editor_handle.borrow()));
+                assert!(editor_restored, "selection restores the editor");
+                mode.stop().unwrap();
             })
             .await;
     }
