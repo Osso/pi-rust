@@ -25,7 +25,7 @@ pub const MISSING_VISIBLE_REPLY_ERROR: &str = "Cannot end the main turn without 
 pub const PROMPT_GUIDELINES: [&str; 3] = [
     "Call end_turn only when the task is complete, progress requires user input, or the user explicitly asks you to stop. If work remains and progress is possible, continue working instead of calling end_turn. Assistant text alone does not finish the turn.",
     "Provide one concise, non-empty reason.",
-    "Thinking is never shown to the user. When responding to the user, write the reply as assistant text before calling end_turn; never leave an answer only in thinking.",
+    "Private thinking is never shown to the user. When responding to the user, write the reply as assistant text before calling end_turn.",
 ];
 
 #[derive(Debug, Deserialize)]

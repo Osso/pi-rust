@@ -1,6 +1,6 @@
 # End turn — re-pin map
 
-`packages/coding-agent/src/core/tools/end-turn.ts` at immutable `e731bb033`; native `core/tools/end_turn.rs` (`EndTurnTool: ContextTool<Option<ExtensionContext>>`). [Contract](../../specs/end-turn.md).
+`packages/coding-agent/src/core/tools/end-turn.ts` at pin `4d836f6c5`; native `core/tools/end_turn.rs` (`EndTurnTool: ContextTool<Option<ExtensionContext>>`). [Contract](../../specs/end-turn.md).
 
 | Frozen symbol/branch | Native | Proof |
 |---|---|---|
@@ -14,7 +14,7 @@
 | Tool-call ID/signal/update/execution arguments do not affect the result | Existing function ignores them | Frozen extra-argument call with pre-aborted signal/update recorder vs native None context/pre-aborted signal/failing callback; successful exact result and zero updates |
 | No renderCall/renderResult | ToolDefinition has no custom renderers | Entire frozen factory inventory and native factory audit; not a gap or a missing port |
 
-The re-pin main-scope gate and child-scope exemption are covered by current-pin behavioral tests. The existing raw-unit implementation and reason handling remain unchanged.
+The re-pin main-scope gate and child-scope exemption are covered by current-pin behavioral tests. The pinned rejection message now says `Private thinking is never shown` and gives the full assistant-text instruction; `end_turn_tool::prompt_guideline_marks_thinking_as_private` asserts the exact guideline. The existing raw-unit implementation and reason handling remain unchanged.
 
 ## Earlier current-pin corrections retained
 
