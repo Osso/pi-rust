@@ -223,7 +223,6 @@ pub(super) struct PanelResult {
 #[derive(Default)]
 struct RpcQuestionDialogState {
     controller: Option<AbortController>,
-    settled: bool,
 }
 
 #[derive(Default)]
@@ -240,7 +239,6 @@ impl QuestionRace {
         }
         let dialog_controller = {
             let mut dialog = self.rpc_dialog.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            dialog.settled = true;
             dialog.controller.take()
         };
         if let Some(controller) = dialog_controller {
@@ -260,8 +258,7 @@ impl QuestionRace {
     fn set_rpc_dialog_controller(&self, controller: AbortController) {
         let abort_now = {
             let mut dialog = self.rpc_dialog.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            if dialog.settled || self.current().is_some() {
-                dialog.settled = true;
+            if self.current().is_some() {
                 true
             } else {
                 dialog.controller = Some(controller.clone());
