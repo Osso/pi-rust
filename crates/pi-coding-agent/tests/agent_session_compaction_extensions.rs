@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::providers::faux::{
     FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions,
-    faux_assistant_message, faux_provider, faux_tool_call,
+    faux_assistant_message, faux_provider, faux_text, faux_tool_call,
 };
 use pi_coding_agent::core::agent_session::{AgentSession, AgentSessionEvent};
 use pi_coding_agent::core::auth_storage::AuthStorage;
@@ -174,14 +174,17 @@ fn append_usage_anchor(session: &AgentSession, tokens: f64) -> pi_ai::AssistantM
 
 fn background_tool_use_response() -> pi_ai::AssistantMessage {
     let mut response = faux_assistant_message(
-        vec![faux_tool_call(
-            "end_turn",
-            pi_js_compat::js_json!({"reason": "done"})
-                .as_object()
-                .expect("end-turn arguments")
-                .clone(),
-            Some("background-compaction-trigger".to_owned()),
-        )],
+        vec![
+            faux_text("Done."),
+            faux_tool_call(
+                "end_turn",
+                pi_js_compat::js_json!({"reason": "done"})
+                    .as_object()
+                    .expect("end-turn arguments")
+                    .clone(),
+                Some("background-compaction-trigger".to_owned()),
+            ),
+        ],
         FauxAssistantMessageOptions {
             stop_reason: Some(pi_ai::StopReason::ToolUse),
             ..Default::default()
