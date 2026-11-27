@@ -143,6 +143,7 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
         expected["directQuestionsAfterRequest"][index][1]["createdAt"] =
             actual["directQuestionsAfterRequest"][index][1]["createdAt"].clone();
     }
+    expected["directQuestions"][0][1]["createdAt"] = actual["directQuestions"][0][1]["createdAt"].clone();
     assert_eq!(actual, expected);
 
     let sent = sent.lock().expect("sent frames lock");
