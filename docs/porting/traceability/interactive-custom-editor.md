@@ -1,6 +1,6 @@
 # `components/custom-editor.ts`
 
-Authority: whole 138-line [common-pin](../source-lock.json) module; [contract](../../specs/custom-editor.md).
+Authority: whole 155-line `custom-editor.ts` at pin `4d836f6c5` ([source lock](../source-lock.json)); [contract](../../specs/custom-editor.md).
 Rust: `crates/pi-coding-agent-ui/src/modes/interactive/components/custom_editor.rs`.
 
 | Export / branch | Rust representation | Proof |

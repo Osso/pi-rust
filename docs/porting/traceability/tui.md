@@ -1,6 +1,6 @@
 # tui.ts frozen traceability
 
-Reference: immutable `4f9e6f8a4`, `packages/tui/src/tui.ts` (2388 lines).
+Reference: immutable `4d836f6c5`, `packages/tui/src/tui.ts` (2374 lines).
 Rust frozen-mapped implementation: `crates/pi-tui/src/tui.rs::TuiRenderer`, exported as concrete root `TUI`. Frozen has one TUI class, not the later TuiBase/TuiMainScreen hierarchy. Internal later renderers remain for Q2/Q13 consumers; they are not frozen root exports. [Q1 proof](../q1-tui-core-proof.md).
 
 | Frozen exports/function group | Rust representation | Current proof |

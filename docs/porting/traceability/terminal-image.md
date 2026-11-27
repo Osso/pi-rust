@@ -1,6 +1,6 @@
 # terminal-image.ts — re-pin 258073c32
 
-Authority: [258073c32](../source-lock.json), 507 lines. Rust: `crates/pi-tui/src/terminal_image.rs`. Contract/proof: [components](../../specs/tui-components.md), [Q2](../q2-tui-components-proof.md).
+Authority: [source lock](../source-lock.json), `4d836f6c5`, 544 lines. Rust: `crates/pi-tui/src/terminal_image.rs`. Contract/proof: [components](../../specs/tui-components.md), [Q2](../q2-tui-components-proof.md).
 
 | Frozen exports / branches | Rust / proof |
 |---|---|
