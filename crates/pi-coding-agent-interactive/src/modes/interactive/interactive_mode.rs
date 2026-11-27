@@ -13942,7 +13942,7 @@ mod ui_tests {
                 assert!(file.exists(), "the queued prompt still needs the clipboard file");
 
                 release.notify_one();
-                pump(&mode, &mut events, &terminal, |output| output.contains("Described")).await;
+                pump(&mode, &mut events, &terminal, |_| !file.exists()).await;
                 tokio::time::timeout(Duration::from_secs(5), initial)
                     .await
                     .expect("agent run should settle")
