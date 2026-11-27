@@ -34,8 +34,8 @@ This spec covers file-operation tracking and summary text helpers in `packages/c
 
 ## Known gaps (current cycle)
 
-- [x] Focused frozen differentials, compaction tests, and the length-stop test pass; see the [traceability map](../porting/traceability/coding-agent-compaction-utils.md).
-- [ ] Parent integration gate, source inventory, touched-crate Clippy, and all-target compilation of the updated handoff example remain pending.
+- [x] Current-pin differentials and focused behavior tests pass. Source inventory and touched-crate all-target Clippy pass; the latter compiles the updated handoff example. See the [traceability map](../porting/traceability/coding-agent-compaction-utils.md).
+- [ ] Parent integration-gate status is external to this module row and was not verified in this lane.
 
 ## Out of scope
 
