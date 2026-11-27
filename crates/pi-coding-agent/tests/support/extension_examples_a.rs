@@ -187,9 +187,25 @@ pub async fn compare(name: &str, factory: impl FnOnce(Trace) -> ExtensionFactory
                 .collect::<Vec<_>>()
         );
     }
+    if name == "file-trigger" {
+        // The native watcher stays alive like the frozen one (never closed), so the oracle needs its own
+        // trigger file; sharing it lets the native watcher consume and clear the oracle's writes. A missing
+        // file starts no watcher and its error text names the path, so that case keeps the shared path.
+        if let Some(path) = oracle_trigger_path(&request["triggerPath"]) {
+            request["triggerPath"] = json!(path);
+        }
+    }
     let expected = run_oracle(name, &request);
     assert_eq!(actual, expected, "{name}: {request}");
     actual
+}
+
+fn oracle_trigger_path(native: &Value) -> Option<std::path::PathBuf> {
+    let native = std::path::Path::new(native.as_str().expect("trigger path"));
+    let bytes = std::fs::read(native).ok()?;
+    let oracle = native.with_file_name("oracle-agent-trigger.txt");
+    std::fs::write(&oracle, bytes).expect("seed oracle trigger");
+    Some(oracle)
 }
 
 pub fn run_oracle(name: &str, request: &Value) -> Value {
