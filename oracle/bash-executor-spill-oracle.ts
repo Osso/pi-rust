@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import {
 	existsSync,
 	readdirSync,
@@ -51,6 +52,25 @@ const spillNames = (directory: string) =>
 				/^pi-bash-[0-9a-f]{16}\.log$/.test(name),
 			)
 		: [];
+// Node 26's stream close path bypasses the fixture's interposed close symbols.
+function installSpillCloseFailureHook(): void {
+	const prototype = fs.WriteStream.prototype;
+	const originalDestroy = prototype._destroy;
+	prototype._destroy = function (error, callback) {
+		const isSpillWriter = String(this.path).includes("pi-bash-");
+		const injectCloseFailure =
+			process.env.PI_BASH_SPILL_FAIL === "close" && isSpillWriter;
+		originalDestroy.call(this, error, (closeError) => {
+			if (closeError || !injectCloseFailure) {
+				callback(closeError);
+				return;
+			}
+			callback(Object.assign(new Error("injected spill close failure"), { code: "EIO" }));
+		});
+	};
+}
+installSpillCloseFailureHook();
+
 async function waitForFile(path: string, size: number): Promise<void> {
 	const deadline = Date.now() + SPILL_WAIT_TIMEOUT_MS;
 	while (!existsSync(path) || statSync(path).size !== size) {
