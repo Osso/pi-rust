@@ -18,6 +18,8 @@ VERIFIED (e731bb033 diff, commits `8dbbb1204` and `5f10b2716`): Wayland copy pas
 
 VERIFIED (behavioral proof): `cargo test -p pi-coding-agent --test clipboard` passes 11 tests, including exact wl-copy MIME argv/stdin and fallback after nonzero exit. No dependency was added.
 
+VERIFIED (e731 pin): `clipboard_text_process_matrix`, `clipboard_text_async_spawn_errors`, and `copy_commands_match_frozen_frames_and_private_effects` pass with direct `wl-copy` spawn. The transfer test sets a failing fake `which` and a successful fake `wl-copy`, proving the preflight is absent.
+
 ## Re-pin proof at 258073c32
 
 - The current-pin `clipboard_text_process_matrix` passes with detached X11 and Wayland process-group assertions, early xclip EPIPE fallback, and full source/native argv and byte comparison. `clipboard_text_detached_writer_timeout` passes the five-second xclip timeout followed by xsel; `clipboard_text_async_spawn_errors` passes both deferred wl-copy spawn-error cases; native `clipboard` tests pass11/11.

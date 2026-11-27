@@ -17,6 +17,8 @@ Accumulator prerequisite follow-up replaces raw error-reporting threads with the
 | Temp-file open/write/close failures; late writes after end | A spill failure preserves the rolling in-memory tail, marks `SpillFile::Failed`, and omits `fullOutputPath`; a late error cannot change a result already returned | VERIFIED (2026-11-26): the 19-history `executor_spill_lifetime_environment_and_reentrant_callbacks_match_frozen` differential passes 1/1 at `/tmp/pi-rust-repin3/core-modes/bash-spill-d029-877f57838.log`; it checks no path for open/write/close failures and compares late-write results. |
 | Simultaneous write EIO/close EBADF | Both mark the spill as failed; the executor does not expose a spill path or file error | VERIFIED (2026-11-26): case 17 in the same differential passes with a truncated result and no returned path. |
 
+The pinned Node 26 close-failure oracle injects an error through `WriteStream._destroy`: Node's stream close path bypasses the fixture's LD_PRELOAD `close`/`uv_fs_close` hooks. The Rust child keeps the existing syscall fault injection. Retire the oracle hook if a deterministic source-side close-error seam becomes available.
+
 ## Proof lineage
 
 - Actual spill RED8: `bash-executor-spill-red-5.log`. Later valid RED6: `bash-executor-spill-red-6.log`; initial close fixtures and async file-observation race are explicitly invalid, not acceptance evidence.
