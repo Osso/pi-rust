@@ -96,7 +96,7 @@ VERIFIED: hunk 109's startup continuation flow matches Rust's `run` → `start_r
 
 VERIFIED: Local source oracles now follow the pinned helper layout: auth completion uses `LoginFlow`, share cases call `shareSessionAsGist`, header tests import `ExpandableText` from `loaded-resources.ts`, and loaded-resource fixtures provide `sessionManager` through the session. Auth completion, header expansion, and loaded-diagnostic tests pass 1/1 at `/tmp/pi-rust-repin2/interactive2/source-oracle-refresh-auth-default.log`, `/tmp/pi-rust-repin2/interactive2/source-oracle-refresh2-startup-header.log`, and `/tmp/pi-rust-repin2/interactive2/source-oracle-refresh2-loaded-diagnostics.log`.
 
-VERIFIED: Pinned hunk 114 and `share-gist.ts` distinguish a `gh` spawn error from a nonzero `gh auth status` exit. Rust now reports “GitHub CLI (gh) is not installed” for a spawn error and keeps “GitHub CLI is not logged in” for a nonzero exit. `share_commands_match_frozen_frames_and_private_effects` covers missing `gh`, auth failure, success, upload error, and cancellation; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/share-missing-gh-parity-green.log`.
+VERIFIED: Pinned hunk 114 and `share-gist.ts` distinguish a `gh` spawn error from a nonzero `gh auth status` exit. Rust now reports “GitHub CLI (gh) is not installed” for a spawn error and keeps “GitHub CLI is not logged in” for a nonzero exit. `share_commands_match_frozen_frames_and_private_effects` covers missing `gh`, auth failure, success, upload error, and cancellation; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/share-missing-gh-parity-green.log`. The e731 private-temp-directory delta and concurrency regression are tracked in [share-gist](share-gist.md).
 
 ## Extracted interactive helper moves
 

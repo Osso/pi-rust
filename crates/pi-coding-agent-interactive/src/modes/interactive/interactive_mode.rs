@@ -7143,6 +7143,16 @@ fn read_pipe_text(pipe: Option<impl std::io::Read>) -> JsString {
     String::from_utf8_lossy(&bytes).as_ref().into()
 }
 
+fn remove_share_directory(path: &JsString) -> Result<(), pi_js_compat::node_error::NativeNodeError> {
+    match std::fs::remove_dir_all(encode_node_utf8(path)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(pi_js_compat::node_error::NativeNodeError::from(
+            pi_js_compat::node_fs::node_rm_recursive_error_record(&error, path),
+        )),
+    }
+}
+
 struct GhGistRun {
     status: std::process::ExitStatus,
     stdout: JsString,
@@ -9956,8 +9966,16 @@ impl InteractiveMode {
             Ok(_) => {}
         }
 
-        let tmp_path = node_join(pi_js_compat::node_os::tmpdir(), "session.html");
+        let tmp_prefix = node_join(pi_js_compat::node_os::tmpdir(), "pi-share-");
+        let tmp_dir = match pi_js_compat::node_fs::mkdtemp(&tmp_prefix) {
+            Ok(path) => path,
+            Err(error) => crate::utils::uncaught::throw_native_uncaught(*error),
+        };
+        let tmp_path = node_join(tmp_dir.clone(), "session.html");
         if let Err(error) = self.session().export_to_html(Some(&tmp_path)).await {
+            if let Err(cleanup_error) = remove_share_directory(&tmp_dir) {
+                crate::utils::uncaught::throw_native_uncaught(cleanup_error);
+            }
             self.show_error(&(JsString::from("Failed to export session: ") + error.message()));
             return;
         }
@@ -9985,7 +10003,7 @@ impl InteractiveMode {
         let mode_id = self.ui_id.get();
         let abort_pid = Arc::clone(&pid);
         let abort_loader = Rc::downgrade(&loader);
-        let abort_tmp = tmp_path.clone();
+        let abort_tmp_dir = tmp_dir.clone();
         loader.borrow_mut().set_on_abort(Some(Rc::new(move || {
             let child_pid = abort_pid.swap(0, std::sync::atomic::Ordering::SeqCst);
             if child_pid != 0
@@ -9996,9 +10014,11 @@ impl InteractiveMode {
             if let Some(loader) = abort_loader.upgrade() {
                 loader.borrow_mut().dispose();
             }
-            let _ = std::fs::remove_file(encode_node_utf8(&abort_tmp));
             with_mode(mode_id, |mode| {
                 mode.restore_editor();
+                if let Err(error) = remove_share_directory(&abort_tmp_dir) {
+                    crate::utils::uncaught::throw_native_uncaught(error);
+                }
                 mode.show_status("Share cancelled");
             });
         })));
@@ -10007,7 +10027,9 @@ impl InteractiveMode {
             Ok(run) => run,
             Err(message) => {
                 if !signal.aborted() {
-                    self.finish_share_loader(&loader, &tmp_path);
+                    if let Err(error) = self.finish_share_loader(&loader, &tmp_dir) {
+                        crate::utils::uncaught::throw_native_uncaught(error);
+                    }
                     self.show_error(&js_format!("Failed to create gist: {}", message));
                 }
                 return;
@@ -10016,7 +10038,9 @@ impl InteractiveMode {
         if signal.aborted() {
             return;
         }
-        self.finish_share_loader(&loader, &tmp_path);
+        if let Err(error) = self.finish_share_loader(&loader, &tmp_dir) {
+            crate::utils::uncaught::throw_native_uncaught(error);
+        }
 
         if !run.status.success() {
             let stderr = run.stderr.trim();
@@ -10040,10 +10064,14 @@ impl InteractiveMode {
         self.show_status(&js_format!("Share URL: {}\nGist: {}", preview_url, gist_url));
     }
 
-    fn finish_share_loader(&self, loader: &Rc<RefCell<BorderedLoader>>, tmp_path: &JsString) {
-        self.restore_editor();
+    fn finish_share_loader(
+        &self,
+        loader: &Rc<RefCell<BorderedLoader>>,
+        tmp_dir: &JsString,
+    ) -> Result<(), pi_js_compat::node_error::NativeNodeError> {
         loader.borrow_mut().dispose();
-        let _ = std::fs::remove_file(encode_node_utf8(tmp_path));
+        self.restore_editor();
+        remove_share_directory(tmp_dir)
     }
 
     async fn handle_copy_command(&self) {
@@ -19621,7 +19649,131 @@ mod ui_tests {
                     rendered.contains("Gist: https://gist.github.com/alice/abc123"),
                     "{rendered:?}"
                 );
-                assert!(!std::env::temp_dir().join("session.html").exists());
+                let temp_dir = encode_node_utf8(&pi_js_compat::node_os::tmpdir());
+                let leaked: Vec<_> = std::fs::read_dir(temp_dir)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with("pi-share-"))
+                    .collect();
+                assert!(leaked.is_empty(), "share temp directories remain: {leaked:?}");
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn concurrent_share_commands_keep_exports_separate() {
+        const CHILD: &str = "PI_CONCURRENT_SHARE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let sandbox = tempfile::tempdir().unwrap();
+            let gh = sandbox.path().join("gh");
+            let uploads = sandbox.path().join("uploads.jsonl");
+            std::fs::write(
+                &gh,
+                "#!/usr/bin/env python3\nimport base64, json, os, sys, time\nif sys.argv[1:3] == ['auth', 'status']:\n    raise SystemExit(0)\ntime.sleep(0.3)\npath = sys.argv[4]\ntry:\n    with open(path, encoding='utf-8') as source:\n        html = source.read()\n    encoded = html.split('<script id=\\\"session-data\\\" type=\\\"application/json\\\">', 1)[1].split('</script>', 1)[0]\n    data = base64.b64decode(encoded).decode('utf-8')\n    record = {'path': path, 'length': len(html), 'markers': [marker for marker in ('share-session-a', 'share-session-b') if marker in data]}\nexcept OSError as error:\n    record = {'path': path, 'error': str(error)}\nwith open(os.environ['PI_SHARE_UPLOADS'], 'a', encoding='utf-8') as output:\n    output.write(json.dumps(record) + '\\n')\nprint('https://gist.github.com/alice/id')\n",
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "modes::interactive::interactive_mode::ui_tests::concurrent_share_commands_keep_exports_separate",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("TMPDIR", sandbox.path())
+                .env("PI_SHARE_GH", &gh)
+                .env("PI_SHARE_UPLOADS", &uploads)
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success(),
+                "child stdout: {}\\nchild stderr: {}",
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr)
+            );
+            let uploaded: Vec<serde_json::Value> = std::fs::read_to_string(&uploads)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            let mut paths: Vec<_> = uploaded
+                .iter()
+                .map(|record| record["path"].as_str().unwrap().to_owned())
+                .collect();
+            paths.sort();
+            assert_eq!(paths.len(), 2, "{uploaded:?}");
+            assert_ne!(paths[0], paths[1], "each share uses its own export path: {uploaded:?}");
+            assert!(
+                uploaded.iter().all(|record| {
+                    record["length"].as_u64().is_some_and(|length| length > 0) && record.get("error").is_none()
+                }),
+                "{uploaded:?}"
+            );
+            let mut markers: Vec<Vec<String>> = uploaded
+                .iter()
+                .map(|record| serde_json::from_value(record["markers"].clone()).unwrap())
+                .collect();
+            markers.sort();
+            assert_eq!(
+                markers,
+                vec![vec!["share-session-a".to_owned()], vec!["share-session-b".to_owned()]],
+                "each gist must read its own session export: {uploaded:?}"
+            );
+            let mut leftovers: Vec<_> = std::fs::read_dir(sandbox.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            leftovers.sort();
+            assert_eq!(leftovers, ["gh", "uploads.jsonl"]);
+            return;
+        }
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                init_dark_theme();
+                let gh = JsString::from(std::env::var("PI_SHARE_GH").unwrap());
+                let (first, first_terminal, _first_faux, _first_temp) = build_mode_with_persisted_session().await;
+                let (second, second_terminal, _second_faux, _second_temp) = build_mode_with_persisted_session().await;
+                let mut first_events = start(&first).await;
+                let mut second_events = start(&second).await;
+                pump(&first, &mut first_events, &first_terminal, |output| {
+                    output.contains("faux-1")
+                })
+                .await;
+                pump(&second, &mut second_events, &second_terminal, |output| {
+                    output.contains("faux-1")
+                })
+                .await;
+                for (mode, message) in [(&first, "share-session-a"), (&second, "share-session-b")] {
+                    let session = mode.session();
+                    let mut manager = session.session_manager();
+                    manager
+                        .append_message(pi_agent_core::agent::types::AgentMessage::User(
+                            pi_ai::types::UserMessage {
+                                role: pi_ai::types::UserRole::default(),
+                                content: pi_ai::types::UserContent::Text(message.into()),
+                                timestamp: 0.0,
+                                input_source: None,
+                                provider_native: None,
+                            },
+                        ))
+                        .unwrap();
+                    manager.persist_for_recovery().unwrap();
+                    let (context, identities) = manager.build_session_context_with_identities();
+                    session
+                        .agent()
+                        .set_messages_with_identities(context.messages, identities)
+                        .unwrap();
+                }
+
+                tokio::join!(
+                    first.handle_share_command_with_program(&gh),
+                    second.handle_share_command_with_program(&gh),
+                );
+                first.stop().unwrap();
+                second.stop().unwrap();
             })
             .await;
     }

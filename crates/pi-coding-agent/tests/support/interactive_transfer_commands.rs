@@ -143,7 +143,7 @@ async fn transfer_command_child() {
             "chat": mode.chat_container.borrow_mut().render(120).into_iter().map(|line| line.units().to_vec()).collect::<Vec<_>>(),
             "loaderFrame": *loader_frame.borrow(),
             "editorFocused": mode.ui.get_focused_component().is_some_and(|focus| Rc::ptr_eq(&focus, &mode.editor_handle.borrow())),
-            "temporaryExists": tmp.join("session.html").exists(), "terminated": root.join("terminated").exists(),
+            "temporaryExists": tmp.read_dir().unwrap().next().is_some(), "terminated": root.join("terminated").exists(),
             "clipboard": std::fs::read(root.join("clipboard")).unwrap_or_default(), "artifact": artifact, "html": html,
         });
         let request = serde_json::json!({"cwd":cwd,"case":case,"sessionPath":mode.session().session_file(),"model":faux.get_model(None).unwrap(),"exportPath":export_path,"clock":clock});
