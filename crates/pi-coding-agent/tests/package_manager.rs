@@ -735,6 +735,55 @@ fn discovers_ancestor_agents_and_tool_skill_directories() {
 }
 
 #[test]
+fn agents_skill_roots_ignore_root_markdown_and_load_nested_markdown() {
+    let fixture = Fixture::new();
+    let skill_root = fixture.cwd.join(".agents/skills");
+    let nested_skill = skill_root.join("nested-skill");
+    let vendor_skills = skill_root.join("third-party/vendor/pack");
+    fs::create_dir_all(&nested_skill).unwrap();
+    fs::create_dir_all(skill_root.join("third-party")).unwrap();
+    fs::create_dir_all(&vendor_skills).unwrap();
+    fs::write(
+        skill_root.join("root-file.md"),
+        "---\nname: root-file\ndescription: Root markdown file\n---\n",
+    )
+    .unwrap();
+    fs::write(
+        nested_skill.join("SKILL.md"),
+        "---\nname: nested-skill\ndescription: Nested skill\n---\n",
+    )
+    .unwrap();
+    fs::write(
+        skill_root.join("third-party/child-skill.md"),
+        "---\nname: child-skill\ndescription: Nested markdown skill\n---\n",
+    )
+    .unwrap();
+    fs::write(
+        vendor_skills.join("deep-skill.md"),
+        "---\nname: deep-skill\ndescription: Deep markdown skill\n---\n",
+    )
+    .unwrap();
+
+    let settings = FakeSettings::new(snapshot(Vec::new()), snapshot(Vec::new()), true);
+    let manager = fixture.manager(settings);
+    let resolved = futures_block(manager.resolve(None)).unwrap();
+    let skills = enabled_paths(&resolved.skills);
+
+    assert_eq!(skills.len(), 3);
+    assert!(!skills.iter().any(|path| ends_with(path, "root-file.md")));
+    for expected in [
+        "nested-skill/SKILL.md",
+        "third-party/child-skill.md",
+        "third-party/vendor/pack/deep-skill.md",
+    ] {
+        assert!(
+            skills.iter().any(|path| ends_with(path, expected)),
+            "missing {expected}"
+        );
+    }
+}
+
+#[test]
 fn nested_skill_ignore_patterns_filter_package_manager_discovery() {
     let ignore_cases: [(&str, &[&str]); 5] = [
         ("drafts/", &["bang", "hash", "kept", "outside"]),

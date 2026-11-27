@@ -219,3 +219,18 @@ All four failures below reproduce identically at pre-Result `a4e8fcb7` and post-
 | `differential_install_and_remove_npm_with_fake_binary` | native npm uninstall appends `--legacy-peer-deps`; source omits it | `uninstallNpm` :1764–1773 (npm argv :1773); install flag is separate at :1755 |
 
 Native focused proof after Result migration: package_manager 32/32 and lossless_package_manager 2/2 GREEN. Package-command execution 27/28; `help_and_validation_stay_synchronous` has a separate stale help-description assertion (line 645), not changed here. Logs `package-manager-behavior-tests.log` and `package-manager-native-tests.log`.
+
+## e731bb033 Git dependency repair (2026-11-26)
+
+VERIFIED (source diff): the new `git-package-dependencies.ts` helper returns false for absent/unreadable/invalid manifests and non-object `dependencies`; otherwise it resolves dependency paths under `node_modules`, ignores paths outside that directory, and reports missing entries. The `package-manager.ts` update path retries install when HEAD is unchanged but a declared dependency is missing. The new frozen-source regression covers an install failure after checkout advancement followed by a successful retry.
+
+Rust maps the predicate to `DefaultPackageManager::has_missing_git_dependencies` and its caller `repair_missing_git_dependencies`. The re-pin uses `node_resolve` for both the node_modules root and each dependency name, matching source `resolve` before the containment check; path-resolution errors propagate, while manifest read/parse failures remain non-fatal.
+
+VERIFIED: `cargo test -p pi-coding-agent --test package_manager_git` passes 10 tests with 2 ignored probes. The target includes `missing_git_dependencies_run_npm_install`, `git_dependency_install_retries_after_failed_update`, `unusable_git_dependency_manifests_do_not_trigger_npm_install`, and `absolute_git_dependency_name_does_not_trigger_repair`. Log: `/tmp/pi-rust-repin3/core-modes/package-manager-git-058cbfc96.log`.
+
+`rust-code-analysis-cli` is unavailable. Manual changed-line review found no readability violations: the production helper has shallow early-return and loop flow, descriptive names, and no warning suppressions. The broader `package-manager.ts` row remains open. UNVERIFIED: current Clippy and parent integration gate have not run for this checkpoint. VERIFIED (source inventory 2026-11-26): 866 rows / 205,667 lines pass with zero mismatches; log `/tmp/pi-rust-repin3/core-modes/source-inventory-goal-preview.log`. Rerun after the remaining coverage changes.
+
+## Re-pin e731bb033: `.agents/skills` Markdown
+
+VERIFIED (2026-11-26): source commit `ff3e14a9e` ignores direct Markdown files in `.agents/skills` and discovers Markdown skills in nested directories. Rust now selects those paths only for `SkillDiscoveryMode::Agents` below the root. `package_manager::agents_skill_roots_ignore_root_markdown_and_load_nested_markdown` reproduces the missing nested entries before the change (`/tmp/pi-rust-repin3/core-session/package-manager-nested-markdown-red.log`); green proof is pending.
+
