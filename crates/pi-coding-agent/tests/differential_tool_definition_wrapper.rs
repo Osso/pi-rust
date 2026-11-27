@@ -35,13 +35,9 @@ fn result_cap_matches_frozen_for_json_details_and_raw_text() {
             if let TextOrImageContent::Text(content) = &mut actual.content[0] {
                 content.text = content.text.replace(path, "<spill>");
             }
-            actual
-                .details
-                .as_mut()
-                .expect("details")
-                .as_object_mut()
-                .expect("object")
-                .insert("fullOutputPath".into(), pi_js_compat::js_json!("<spill>"));
+            if let Some(JsValue::Object(details)) = actual.details.as_mut() {
+                details.insert("fullOutputPath".into(), pi_js_compat::js_json!("<spill>"));
+            }
             bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
         });
         assert_eq!(json::to_value(&actual).unwrap(), expected["output"]["result"]);
