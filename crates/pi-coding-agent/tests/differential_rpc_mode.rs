@@ -27,11 +27,11 @@ impl Session {
         Self::start_with(&[])
     }
 
-    fn start_with(extra_env: &[(&'static str, &'static str)]) -> (Self, TempDir) {
+    fn start_with(extra_env: &[(&'static str, &str)]) -> (Self, TempDir) {
         Self::start_with_responses(extra_env, RESPONSES)
     }
 
-    fn start_with_responses(extra_env: &[(&'static str, &'static str)], responses: &str) -> (Self, TempDir) {
+    fn start_with_responses(extra_env: &[(&'static str, &str)], responses: &str) -> (Self, TempDir) {
         let root = tempfile::tempdir().expect("temp dir");
         let cwd = root.path().join("cwd");
         for directory in [
@@ -49,6 +49,8 @@ impl Session {
         verify_source_head(&lock);
         let ts_package = lock.worktree.join("packages/coding-agent");
         let package_dir = create_package_dir(ts_package.display().to_string().len());
+        std::fs::copy(ts_package.join("CHANGELOG.md"), package_dir.join("CHANGELOG.md"))
+            .expect("copy pinned changelog to native package fixture");
         let cwd_string = cwd.display().to_string();
         let normalizer = Normalizer::new()
             .path(&cwd_string, "<cwd>")
@@ -875,6 +877,139 @@ fn rpc_ui_empty_replies_resolve_missing_field_defaults() {
         ],
         r#"{"values":[null,false,null,null]}"#,
     );
+}
+
+fn respond_to_rpc_select(session: &mut Session, title: &str, value: &str) -> Value {
+    let matches_request = |line: &str| {
+        serde_json::from_str::<Value>(line).is_ok_and(|request| {
+            request["type"] == "extension_ui_request" && request["method"] == "select" && request["title"] == title
+        })
+    };
+    let source = session.ts.wait_for(matches_request);
+    let native = session.rust.wait_for(matches_request);
+    session.assert_same(&source, &native);
+    let request: Value = serde_json::from_str(&source).expect("select request");
+    assert!(
+        request["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|option| option == value)
+    );
+    session
+        .ts
+        .send(&json!({"type":"extension_ui_response","id":request["id"],"value":value}).to_string());
+    let native_request: Value = serde_json::from_str(&native).expect("native select request");
+    session
+        .rust
+        .send(&json!({"type":"extension_ui_response","id":native_request["id"],"value":value}).to_string());
+    request
+}
+
+fn respond_to_rpc_notification(session: &mut Session, expected_message: &str, expected_type: &str) {
+    let is_notification = |line: &str| {
+        serde_json::from_str::<Value>(line)
+            .is_ok_and(|request| request["type"] == "extension_ui_request" && request["method"] == "notify")
+    };
+    let source = session.ts.wait_for(is_notification);
+    let native = session.rust.wait_for(is_notification);
+    session.assert_same(&source, &native);
+    let notification: Value = serde_json::from_str(&source).expect("notification request");
+    assert_eq!(notification["message"], expected_message);
+    assert_eq!(notification["notifyType"], expected_type);
+}
+
+#[test]
+fn rpc_approval_selector_saves_preset_from_client_dialogs() {
+    let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"selectorProbe":"approval"}"#)]);
+    session.send_both(r#"{"id":"selectors","type":"prompt","message":"/rpc-selectors-fixture"}"#);
+    respond_to_rpc_select(&mut session, "Save approval preset to", "global");
+    respond_to_rpc_select(&mut session, "Approval preset", "Auto Approve");
+    respond_to_rpc_notification(
+        &mut session,
+        "Saved approval preset Auto Approve to global settings. Restart pi for this to take effect.",
+        "info",
+    );
+    assert!(
+        session
+            .ts
+            .collected
+            .iter()
+            .any(|line| line.contains("\"id\":\"selectors\""))
+    );
+    assert!(
+        session
+            .rust
+            .collected
+            .iter()
+            .any(|line| line.contains("\"id\":\"selectors\""))
+    );
+    let source_settings = wait_for_json_field(
+        &root.path().join("ts/agent/settings.json"),
+        "approvalPreset",
+        "auto-approve",
+    );
+    let native_settings = wait_for_json_field(
+        &root.path().join("rust/agent/settings.json"),
+        "approvalPreset",
+        "auto-approve",
+    );
+    assert_eq!(source_settings["approvalPreset"], "auto-approve");
+    assert_eq!(source_settings, native_settings);
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
+}
+
+#[test]
+fn rpc_sandbox_selector_saves_session_profile_from_client_dialogs() {
+    let (mut session, _root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"selectorProbe":"sandbox"}"#)]);
+    session.send_both(r#"{"id":"seed","type":"prompt","message":"create a persisted session"}"#);
+    let (source, native) = session.response("seed");
+    session.assert_same(&source, &native);
+    let source_settled = session.ts.wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    let native_settled = session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    session.assert_same(&source_settled, &native_settled);
+    session.send_both(r#"{"id":"selectors","type":"prompt","message":"/rpc-selectors-fixture"}"#);
+    respond_to_rpc_select(&mut session, "Save sandbox profile to", "session");
+    let profile_request = respond_to_rpc_select(&mut session, "Sandbox profile", "Workspace Write");
+    assert_eq!(profile_request["options"][0], "Inherit global/project (current)");
+    respond_to_rpc_notification(&mut session, "Theme not initialized. Call initTheme() first.", "error");
+    assert!(
+        !session
+            .ts
+            .collected
+            .iter()
+            .any(|line| line.contains("\"method\":\"setStatus\""))
+    );
+    assert!(
+        !session
+            .rust
+            .collected
+            .iter()
+            .any(|line| line.contains("\"method\":\"setStatus\""))
+    );
+    assert!(
+        session
+            .ts
+            .collected
+            .iter()
+            .any(|line| line.contains("\"id\":\"selectors\""))
+    );
+    assert!(
+        session
+            .rust
+            .collected
+            .iter()
+            .any(|line| line.contains("\"id\":\"selectors\""))
+    );
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
 }
 
 #[test]
@@ -1944,11 +2079,61 @@ fn rpc_mode_continues_an_interrupted_restored_session() {
     let (ts, rust) = session.command(json!({"id": "m1", "type": "get_messages"}));
     session.assert_same(&ts, &rust);
 
+    let (ts, rust) = session.command(json!({"id": "c1", "type": "continue"}));
+    session.assert_same(&ts, &rust);
+    let source_settled = session.ts.wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    let native_settled = session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    session.assert_same(&source_settled, &native_settled);
+
     let normalizer = session.normalizer.clone();
     let (_, ts_code, ts_stderr) = session.ts.finish();
     let (_, rust_code, rust_stderr) = session.rust.finish();
     assert_eq!(ts_code, rust_code);
     assert_eq!(normalizer.normalize(&ts_stderr), normalizer.normalize(&rust_stderr));
+}
+
+fn assert_rpc_session_list_matches(session: &Session, source: &str, native: &str) {
+    let source_value: Value = serde_json::from_str(source).expect("source sessions response");
+    let native_value: Value = serde_json::from_str(native).expect("native sessions response");
+    let source_sessions = source_value["data"]["sessions"].as_array().expect("source sessions");
+    let native_sessions = native_value["data"]["sessions"].as_array().expect("native sessions");
+    assert_eq!(source_sessions.len(), 1);
+    assert_eq!(source_sessions.len(), native_sessions.len());
+    let source_session = &source_sessions[0];
+    let native_session = &native_sessions[0];
+    let source_modified = source_session["modified"].as_str().expect("source modified time");
+    let native_modified = native_session["modified"].as_str().expect("native modified time");
+    let source_path = source_session["path"].as_str().expect("source session path");
+    let native_path = native_session["path"].as_str().expect("native session path");
+    session.assert_same(
+        &source
+            .replace(source_modified, "<modified>")
+            .replace(source_path, "<sessionPath>"),
+        &native
+            .replace(native_modified, "<modified>")
+            .replace(native_path, "<sessionPath>"),
+    );
+}
+
+fn wait_for_json_field(path: &Path, key: &str, expected_value: &str) -> Value {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let expected_value = Value::String(expected_value.to_owned());
+    loop {
+        if let Ok(contents) = std::fs::read_to_string(path)
+            && let Ok(value) = serde_json::from_str::<Value>(&contents)
+            && value.get(key) == Some(&expected_value)
+        {
+            return value;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {key} in {}",
+            path.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 fn first_entry_id(response: &str) -> String {
@@ -1959,4 +2144,173 @@ fn first_entry_id(response: &str) -> String {
 fn second_entry_id(response: &str) -> String {
     let value: Value = serde_json::from_str(response).expect("response json");
     value["data"]["entries"][1]["id"].as_str().expect("entry id").to_owned()
+}
+
+#[test]
+fn rpc_info_commands_match_frozen_wire_data() {
+    let (mut session, root) = Session::start();
+    for command in [
+        json!({"id":"tools","type":"get_tools"}),
+        json!({"id":"extensions","type":"get_extensions"}),
+        json!({"id":"keybindings","type":"get_keybindings"}),
+        json!({"id":"scoped-empty","type":"get_scoped_models"}),
+    ] {
+        let (source, native) = session.command(command);
+        session.assert_same(&source, &native);
+    }
+
+    let (source, native) = session.command(json!({"id":"available","type":"get_available_models"}));
+    session.assert_same(&source, &native);
+    let available: Value = serde_json::from_str(&source).expect("available models response");
+    let model = available["data"]["models"][0]
+        .as_object()
+        .expect("faux model must be available");
+    let pattern = format!(
+        "{}/{}",
+        model["provider"].as_str().unwrap(),
+        model["id"].as_str().unwrap()
+    );
+    let (source, native) = session.command(json!({
+        "id":"scoped-set",
+        "type":"set_scoped_models",
+        "models":[pattern]
+    }));
+    session.assert_same(&source, &native);
+    let (source, native) = session.command(json!({"id":"scoped-read","type":"get_scoped_models"}));
+    session.assert_same(&source, &native);
+
+    let (source, native) = session.command(json!({"id":"sessions","type":"list_sessions"}));
+    assert_rpc_session_list_matches(&session, &source, &native);
+    let (source, native) = session.command(json!({"id":"sessions-all","type":"list_sessions","scope":"all"}));
+    assert_rpc_session_list_matches(&session, &source, &native);
+
+    for command in [
+        json!({"id":"trust-read","type":"get_project_trust"}),
+        json!({"id":"trust-set","type":"set_project_trust","trusted":true}),
+        json!({"id":"trust-read-after","type":"get_project_trust"}),
+        json!({"id":"continue-empty","type":"continue"}),
+        json!({"id":"reload","type":"reload"}),
+    ] {
+        let (source, native) = session.command(command);
+        session.assert_same(&source, &native);
+    }
+
+    std::fs::create_dir_all(root.path().join("cwd/other")).expect("alternate cwd");
+    let (source, native) = session.command(json!({"id":"set-cwd","type":"set_cwd","cwd":"other"}));
+    session.assert_same(&source, &native);
+
+    let imported_cwd = root.path().join("cwd/other").display().to_string();
+    let import_path = root.path().join("import.jsonl");
+    let imported_lines = [
+        json!({
+            "type":"session",
+            "version":3,
+            "id":"rpc-imported-session",
+            "timestamp":"2026-11-27T00:00:00.000Z",
+            "cwd":imported_cwd
+        }),
+        json!({
+            "type":"message",
+            "id":"rpc-imported-message",
+            "parentId":null,
+            "timestamp":"2026-11-27T00:00:01.000Z",
+            "message":{"role":"user","content":[{"type":"text","text":"imported"}],"timestamp":1795737601000.0}
+        }),
+    ];
+    std::fs::write(
+        &import_path,
+        imported_lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .expect("import fixture");
+    let (source, native) = session.command(json!({
+        "id":"import",
+        "type":"import_session",
+        "path":import_path.display().to_string()
+    }));
+    session.assert_same(&source, &native);
+    assert_eq!(
+        serde_json::from_str::<Value>(&source).unwrap()["data"]["cancelled"],
+        false
+    );
+
+    let (source, native) = session.command(json!({"id":"changelog","type":"get_changelog"}));
+    session.assert_same(&source, &native);
+    let response: Value = serde_json::from_str(&source).expect("changelog response");
+    assert!(response["data"]["changelog"].as_str().is_some());
+
+    let normalizer = session.normalizer.clone();
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(normalizer.normalize(&source_error), normalizer.normalize(&native_error));
+}
+
+#[cfg(unix)]
+#[test]
+fn rpc_share_session_uses_frozen_gh_flow_and_viewer_url() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = tempfile::tempdir().expect("fake gh directory");
+    let gh = bin.path().join("gh");
+    let fake_gh = r#"#!/usr/bin/python3
+import sys
+
+args = sys.argv[1:]
+if args == ["auth", "status"]:
+    raise SystemExit(0)
+if args[:3] == ["gist", "create", "--public=false"]:
+    print("https://gist.github.com/frozen-id")
+    raise SystemExit(0)
+raise SystemExit(64)
+"#;
+    std::fs::write(&gh, fake_gh).expect("fake gh script");
+    let mut permissions = std::fs::metadata(&gh).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&gh, permissions).expect("make fake gh executable");
+    let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").expect("PATH"));
+    let (mut session, _root) = Session::start_with(&[("PATH", &path)]);
+    let (source, native) = session.command(json!({"id":"prompt","type":"prompt","message":"share this"}));
+    session.assert_same(&source, &native);
+    let source_settled = session.ts.wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    let native_settled = session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    session.assert_same(&source_settled, &native_settled);
+    let (source, native) = session.command(json!({"id":"share","type":"share_session"}));
+    session.assert_same(&source, &native);
+    let response: Value = serde_json::from_str(&source).expect("share response");
+    assert_eq!(response["success"], true, "share response: {source}");
+    assert!(response["data"]["url"].as_str().unwrap().ends_with("#frozen-id"));
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
+}
+
+#[test]
+fn rpc_agent_commands_without_controls_match_frozen_errors() {
+    let (mut session, _root) = Session::start();
+    for command in [
+        json!({"id":"agents","type":"get_agents"}),
+        json!({"id":"messages","type":"get_agent_messages","agentId":"agent-missing"}),
+        json!({"id":"steer","type":"steer_agent","agentId":"agent-missing","message":"hello"}),
+    ] {
+        let (source, native) = session.command(command);
+        session.assert_same(&source, &native);
+        let response: Value = serde_json::from_str(&source).expect("RPC response");
+        assert_eq!(response["success"], false);
+        assert_eq!(
+            response["error"],
+            "Agents are unavailable in this session (started with --no-supervisor)"
+        );
+    }
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
 }

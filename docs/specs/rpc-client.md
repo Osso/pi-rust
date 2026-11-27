@@ -14,6 +14,7 @@ The client follows frozen `packages/coding-agent/src/modes/rpc/rpc-client.ts` an
 - [x] Propagate unsuccessful RPC responses from void command helpers. Send extension UI responses without an RPC acknowledgment and wait for the stdin write callback.
 - [x] Accept binary64 millisecond timeouts and normalize them through the shared Node timer authority. Callback failures use `Result<(), CallbackError>`; frozen's encompassing line-dispatch catch swallows them literally, without uncaught routing.
 - [x] Expose only the frozen declared commands and return types; retain unknown properties and order in declared model reference/info records.
+- [x] Deliver every RPC event as a raw event record, including `agent_updated` and optional-message `working_status` events.
 
 ## How it works
 
@@ -29,7 +30,7 @@ The client follows frozen `packages/coding-agent/src/modes/rpc/rpc-client.ts` an
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/differential_rpc_client.rs`: actual frozen client and native client against identical private stdio fixtures. Current-pin cases cover `agent_settled`, malformed line filtering, listener snapshots, failed void commands and all extension UI response payloads.
+- `crates/pi-coding-agent/tests/differential_rpc_client.rs`: actual frozen client and native client against identical private stdio fixtures. Current-pin cases cover `agent_settled`, `agent_updated`, `working_status`, malformed line filtering, listener snapshots, failed void commands and all extension UI response payloads.
 - `crates/pi-coding-agent/tests/rpc_client.rs`: native process/lifecycle and command behavior.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_client.rs`: inline source-backed process tests, including `signal_only_startup_rejects_and_caches_send_error`.
 - `crates/pi-coding-agent/tests/rpc_types.rs`: declared DTO wire contracts.

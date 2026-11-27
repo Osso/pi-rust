@@ -92,6 +92,7 @@ export async function configureRpcResources(
 		fireProbe?: boolean;
 		shutdownCommand?: boolean;
 		uiTimeout?: number;
+		selectorProbe?: "approval" | "sandbox";
 	};
 	const root = process.env.PI_HARNESS_RPC_ROOT;
 	if (root === undefined) throw new Error("RPC fixture root required");
@@ -142,6 +143,13 @@ export async function configureRpcResources(
 							JSON.stringify({ editor: context.ui.getEditorText() }),
 						);
 					},
+				});
+			if (config.selectorProbe)
+				api.registerCommand("rpc-selectors-fixture", {
+					handler: (_args, context) => {
+						if (config.selectorProbe === "approval") context.showApprovalSelector();
+					else context.showSandboxSelector();
+				},
 				});
 			if (config.uiProbe)
 				api.registerCommand("rpc-ui-fixture", {

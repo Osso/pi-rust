@@ -28,6 +28,8 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
     let pending_shutdown = config.get("pendingShutdown").and_then(JsValue::as_bool) == Some(true);
     let shutdown_flood = config.get("shutdownFlood").and_then(JsValue::as_bool) == Some(true);
     let ui_probe = config.get("uiProbe").and_then(JsValue::as_bool) == Some(true);
+    let approval_selector_probe = config.get("selectorProbe").and_then(JsValue::as_string) == Some(&"approval".into());
+    let sandbox_selector_probe = config.get("selectorProbe").and_then(JsValue::as_string) == Some(&"sandbox".into());
     let questions_probe = config.get("questionsProbe").and_then(JsValue::as_bool) == Some(true);
     let questions_timeout = config.get("questionsTimeout").and_then(JsValue::as_f64);
     let state_probe = config.get("stateProbe").and_then(JsValue::as_bool) == Some(true);
@@ -142,6 +144,34 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
                             stringify_lossless(&pi_js_compat::js_json!({"editor":ui.get_editor_text()?})),
                         )
                         .unwrap();
+                        Ok(())
+                    })
+                }),
+            )
+            .unwrap();
+        }
+        if approval_selector_probe {
+            api.register_command(
+                "rpc-selectors-fixture",
+                None,
+                None,
+                Arc::new(|_, context| {
+                    Box::pin(async move {
+                        context.show_approval_selector()?;
+                        Ok(())
+                    })
+                }),
+            )
+            .unwrap();
+        }
+        if sandbox_selector_probe {
+            api.register_command(
+                "rpc-selectors-fixture",
+                None,
+                None,
+                Arc::new(|_, context| {
+                    Box::pin(async move {
+                        context.show_sandbox_selector()?;
                         Ok(())
                     })
                 }),
