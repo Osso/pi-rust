@@ -24,6 +24,14 @@
 
 **Native mapping:** `RpcUiContext` sends question requests, maps answers/cancellation, emits dismiss events from the abort/timeout settlement path, and writes `working_status` records. **VERIFIED (Node v26.11.1 + Rust):** question answer roundtrip/timeout pass 2/2; working-status events pass in `rpc_fire_and_forget_ui_methods_emit_exact_requests_without_editor_state` 1/1.
 
+## Re-pin 4d836f6c5: information, session, and selector dispatch
+
+**VERIFIED (pinned source diff):** `rpc-mode.ts` delegates RPC information commands, session listing, and approval/sandbox selectors to the current-pin `rpc-info.ts`, `rpc-sessions.ts`, and `rpc-selectors.ts` modules.
+
+**Native mapping:** `rpc_mode/input.rs` dispatches to `info.rs`, `sessions.rs`, or `selectors.rs`; `rpc_command_context_actions` binds both first-party selector flows to RPC UI dialogs. Module maps: [information commands](rpc-info.md), [session listing](rpc-sessions.md), and [selectors](rpc-selectors.md).
+
+**VERIFIED (Node v26.11.1 + Rust):** the final `differential_rpc_mode::rpc_` filter passes 50/50. It includes information/session responses, private-gist success, approval persistence, the sandbox theme-error notification with no status frame, and restored-session `continue`.
+
 Historical whole-module checkpoint before the current re-pin deltas: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 were GREEN at that checkpoint; it is not current-pin acceptance. Approved gaps are enumerated per field below.
 
 ## Re-pin e731bb033: closed stdin state

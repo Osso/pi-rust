@@ -5,7 +5,10 @@
 //! the process exactly like `process.exit`.
 
 mod agents;
+mod info;
 mod input;
+mod selectors;
+mod sessions;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -524,10 +527,7 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
                 .map(|_| get_user_state_root().map(|root| get_control_db_path(&root)))
                 .transpose()
                 .map_err(CallbackError::from)?,
-            command_context_actions: Some(command_context_actions(
-                Arc::new(Mutex::new(session.clone())),
-                state.runtime.clone(),
-            )),
+            command_context_actions: Some(rpc_command_context_actions(session.clone(), state.runtime.clone())),
             shutdown_handler: Some(Arc::new(move || {
                 if let Some(state) = shutdown_state.upgrade() {
                     state.shutdown_requested.store(true, Ordering::SeqCst);
@@ -550,6 +550,35 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
         .map_err(CallbackError::from)?;
 
     Ok(())
+}
+
+fn rpc_command_context_actions(
+    session: AgentSession,
+    runtime: AgentSessionRuntime,
+) -> crate::core::extensions::types::ExtensionCommandContextActions {
+    let shared_session = Arc::new(Mutex::new(session));
+    let mut actions = command_context_actions(Arc::clone(&shared_session), runtime);
+    let approval_session = Arc::clone(&shared_session);
+    actions.show_approval_selector = Arc::new(move || {
+        let session = lock(&approval_session).clone();
+        tokio::task::spawn_local(async move {
+            if let Err(error) = selectors::select_approval_preset(session).await {
+                crate::utils::uncaught::throw_uncaught("Error", error.message);
+            }
+        });
+        Ok(())
+    });
+    let sandbox_session = shared_session;
+    actions.show_sandbox_selector = Arc::new(move || {
+        let session = lock(&sandbox_session).clone();
+        tokio::task::spawn_local(async move {
+            if let Err(error) = selectors::select_sandbox_profile(session).await {
+                crate::utils::uncaught::throw_uncaught("Error", error.message);
+            }
+        });
+        Ok(())
+    });
+    actions
 }
 
 async fn check_shutdown_requested(state: &Arc<RpcState>) {
@@ -693,6 +722,11 @@ impl RpcUiContext {
 }
 
 impl ExtensionUiContext for RpcUiContext {
+    // Frozen RPC sandbox selection reports this error after saving the profile.
+    fn theme(&self) -> Result<Arc<crate::modes::interactive::theme::Theme>, CallbackError> {
+        Err("Theme not initialized. Call initTheme() first.".into())
+    }
+
     fn select<'a>(
         &'a self,
         title: &JsString,
