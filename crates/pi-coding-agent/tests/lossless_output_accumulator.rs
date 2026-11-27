@@ -24,11 +24,12 @@ fn spill_error_snapshot(output: Output) -> Value {
         "spill failure must be recorded, not uncaught: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    String::from_utf8_lossy(&output.stdout)
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    stdout
         .lines()
         .find_map(|line| line.strip_prefix("SPILL_SNAPSHOT:"))
         .map(|json| serde_json::from_str(json).expect("snapshot JSON"))
-        .expect("child prints its spill snapshot")
+        .unwrap_or_else(|| panic!("child must print spill snapshot, stdout={stdout:?}"))
 }
 
 #[test]
