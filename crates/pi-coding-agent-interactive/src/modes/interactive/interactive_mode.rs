@@ -11792,13 +11792,13 @@ impl InteractiveMode {
                             crate::core::settings_manager::SettingsScope::Project
                         }
                     };
+                    mode.restore_editor();
                     if let Err(error) =
                         mode.settings_mut(|settings| settings.set_approval_preset(selection.preset, scope))
                     {
                         mode.show_error(error.message());
                         return;
                     }
-                    mode.restore_editor();
                     mode.show_status(&js_format!(
                         "Saved approval preset to {} settings. Restart pi for this to take effect.",
                         selection.scope.as_str()
@@ -11855,11 +11855,11 @@ impl InteractiveMode {
                         ),
                         SandboxSelectorSelection::Session { profile } => (profile, SandboxProfileScope::Session),
                     };
+                    mode.restore_editor();
                     if let Err(error) = mode.session().set_sandbox_profile(profile, scope) {
                         mode.show_error(error.message());
                         return;
                     }
-                    mode.restore_editor();
                     mode.update_bwrap_status_for_sandbox_profile();
                     mode.show_status(&js_format!(
                         "Saved sandbox profile {} to {} scope.",
@@ -18197,6 +18197,53 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn sandbox_selector_closes_when_project_save_is_rejected() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                init_dark_theme();
+                let agent_dir = tempfile::tempdir().expect("agent dir");
+                let cwd = tempfile::tempdir().expect("cwd");
+                let settings = SettingsManager::create(
+                    &js_path(cwd.path()),
+                    Some(&js_path(agent_dir.path())),
+                    SettingsManagerCreateOptions {
+                        project_trusted: Some(false),
+                    },
+                )
+                .expect("settings manager");
+                let (mode, terminal, _faux, _temp) = build_mode_with_settings(
+                    StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                    None,
+                    settings,
+                )
+                .await;
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+
+                mode.show_sandbox_selector();
+                pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Sandbox profiles")
+                })
+                .await;
+                terminal.borrow_mut().send_input("\t");
+                mode.ui.process_events();
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                let output = pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Project is not trusted; refusing to write project settings")
+                })
+                .await;
+
+                assert!(output.contains("Project is not trusted; refusing to write project settings"));
+                let editor = JsString::join(mode.editor_container.borrow_mut().render(100), "\n");
+                assert!(!editor.contains("Sandbox profiles"), "{editor:?}");
+                assert!(!chat_text(&mode).contains("Saved sandbox profile"));
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn sandbox_selector_saves_profile_and_updates_bwrap_status() {
         let local = tokio::task::LocalSet::new();
         local
@@ -18236,6 +18283,53 @@ mod ui_tests {
 
                 let value = settings_file(agent_dir.path());
                 assert_eq!(value.get("sandboxProfile"), Some(&serde_json::json!("full-access")));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn approval_selector_closes_when_project_save_is_rejected() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                init_dark_theme();
+                let agent_dir = tempfile::tempdir().expect("agent dir");
+                let cwd = tempfile::tempdir().expect("cwd");
+                let settings = SettingsManager::create(
+                    &js_path(cwd.path()),
+                    Some(&js_path(agent_dir.path())),
+                    SettingsManagerCreateOptions {
+                        project_trusted: Some(false),
+                    },
+                )
+                .expect("settings manager");
+                let (mode, terminal, _faux, _temp) = build_mode_with_settings(
+                    StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                    None,
+                    settings,
+                )
+                .await;
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+
+                mode.show_approval_selector();
+                pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Approval presets")
+                })
+                .await;
+                terminal.borrow_mut().send_input("\t");
+                mode.ui.process_events();
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                let output = pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Project is not trusted; refusing to write project settings")
+                })
+                .await;
+
+                assert!(output.contains("Project is not trusted; refusing to write project settings"));
+                let editor = JsString::join(mode.editor_container.borrow_mut().render(100), "\n");
+                assert!(!editor.contains("Approval presets"), "{editor:?}");
+                assert!(!chat_text(&mode).contains("Saved approval preset"));
+                mode.stop().unwrap();
             })
             .await;
     }
