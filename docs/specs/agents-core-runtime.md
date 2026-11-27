@@ -55,7 +55,7 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - [x] Each store uses its factory agentDir for terminal artifact delivery and dead-detached reconciliation. Descendant settlement and detached cleanup remain ordered before terminalization.
 - [x] Lifecycle mirror observer errors use the store's frozen diagnostic boundary. Background construction-failure notifications preserve exact UTF-16; terminal notification UI is resolved at completion and rejects through the existing uncaught boundary when stale.
 - [x] Deliver fresh shared-channel posts before advancing past a newer relay tail that expires before drain; advance the recipient cursor through that captured tail.
-- [ ] Deliver `after_tool_result` steering from the idle drain when the turn ends without a tool result.
+- [x] Deliver `after_tool_result` steering from the idle drain when the turn ends without a tool result; `idle_drain_delivers_after_tool_result_steer_when_turn_ended_without_tool_result` passes 1/1.
 
 ## How it works
 
