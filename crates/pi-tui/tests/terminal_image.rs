@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use pi_tui::terminal_image::{
     CellDimensions, ImageCellSize, ImageDimensions, ImageProtocol, ImageRenderOptions, Iterm2Size,
-    TerminalCapabilities, TerminalEnvironment, calculate_image_cell_size, calculate_image_rows,
+    TerminalCapabilities, TerminalEnvironment, allocate_image_id, calculate_image_cell_size, calculate_image_rows,
     delete_all_kitty_images, delete_kitty_image, detect_capabilities_in, encode_iterm2, encode_kitty,
     get_cell_dimensions, get_gif_dimensions, get_image_dimensions, get_jpeg_dimensions, get_png_dimensions,
     get_webp_dimensions, hyperlink, image_fallback, is_image_line, render_image, reset_capabilities_cache,
@@ -672,10 +672,10 @@ fn fallback_keeps_literal_absolute_filename_even_with_hyperlinks() {
 }
 
 #[test]
-fn allocate_image_id_stays_in_range() {
+fn allocate_image_id_stays_in_signed_32_bit_range() {
     for _ in 0..64 {
-        let id = pi_tui::terminal_image::allocate_image_id();
-        assert!((1..=0xffff_fffe).contains(&id));
+        let id = allocate_image_id();
+        assert!((1..=i32::MAX as u32).contains(&id));
     }
 }
 

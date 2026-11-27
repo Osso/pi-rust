@@ -334,7 +334,7 @@ pub fn is_image_line(line: impl Into<pi_js_compat::js_json::JsString>) -> bool {
         || line.contains(ITERM2_PREFIX)
 }
 
-/// Generate a random image ID in `[1, 0xffffffff]`.
+/// Generate a Kitty image ID in the signed 32-bit range `[1, 0x7fffffff]`.
 pub fn allocate_image_id() -> u32 {
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     let timestamp = SystemTime::now()
@@ -343,7 +343,7 @@ pub fn allocate_image_id() -> u32 {
         .unwrap_or(0);
     hasher.write_u64(timestamp);
     hasher.write_u32(std::process::id());
-    ((hasher.finish() % 0xffff_fffe) + 1) as u32
+    ((hasher.finish() % 0x7fff_ffff) + 1) as u32
 }
 
 pub fn encode_kitty(base64_data: impl Into<JsString>, options: &KittyEncodeOptions) -> JsString {

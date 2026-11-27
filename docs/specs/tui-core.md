@@ -31,6 +31,10 @@ Real terminal lifetimes preserve partial UTF8 across OS reads, reclaim the old s
 
 Tests: Markdown 93 native + 2 differential; utility 5 filtered `suite_core` tests; root-compositor mounted-focus 1 test; scrollback 4 unit + 1 TUI render integration test. Crate check/Clippy, format, and inventory proof is recorded in the linked [TUI traceability](../porting/traceability/tui.md), [scrollback traceability](../porting/traceability/scrollback.md), and leaf traces.
 
+## 4d836f6c5 re-pin requirements
+
+- [x] An appended Kitty image that fits the terminal scrolls into view without a full redraw; a Kitty image taller than the screen uses the full-redraw fallback. See the [TUI traceability](../porting/traceability/tui.md).
+
 ## Core identity and failure contracts
 
 Overwidth changed-line errors restore end-of-content position, show the cursor and stop the terminal before propagating the descriptive error. RenderRegion.try_render never schedules a root render when it fails. Removing a child removes only its first identical reference. Input/color callbacks use Rc-pointer identity (JS function identity), deduplicate registration, and follow live Set iteration order. Every returned unsubscribe handle removes that callback's current registration whenever invoked, including after removal/re-registration or a previous invocation of the same handle. TERMUX_VERSION is dynamically read and only nonempty values enable its height-resize policy. Nested/restarted CSI extraction retains the frozen unanchored SGR match and carries its style across wraps.

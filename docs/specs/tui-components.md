@@ -17,6 +17,10 @@ The paragraph above records the earlier Q2 baseline. The current re-pin must als
 
 Tests: `crates/pi-tui/tests/differential_autocomplete.rs`, `editor_history.rs`, `editor_autocomplete.rs`, `input.rs`, `settings_list.rs`, `markdown.rs`, `differential_markdown.rs`, `terminal_image.rs`, `differential_terminal_image.rs`, and `suite_core`'s utility tests. Proof: autocomplete differential 4, native autocomplete 29, editor history 28, editor autocomplete 26, input/settings tests passed; Markdown 93 plus differential 2, terminal image 36 plus differential 1, and the filtered utility proof 5 passed. `cargo check` and Clippy with `-D warnings` pass for `pi-tui`; formatting and source inventory pass.
 
+## 4d836f6c5 re-pin requirements
+
+- [x] Allocate Kitty image IDs in the signed 32-bit range `[1, 0x7fffffff]`; see `terminal_image::allocate_image_id_stays_in_signed_32_bit_range` and the [terminal-image traceability](../porting/traceability/terminal-image.md).
+
 Remaining Q2 component/deletion work is tracked in the [Q2 proof](../porting/q2-tui-components-proof.md). Cell/image dimensions remain u32 (approved numeric-domain gap); typed invalid-JS inputs remain excluded. No claim of complete component parity until the module proofs finish.
 
 Markdown exports only frozen options (ordered-list markers/backslash escapes); LaTeX and source transforms are absent. Streaming render caches top-level tokens by next token type, width and serialized fingerprint. Same text/padding/theme retains caches; invalidate/theme replacement clears token caches. Default style prefixes are lazy and cached, with theme replacement invalidation.
