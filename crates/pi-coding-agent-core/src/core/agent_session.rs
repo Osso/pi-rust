@@ -7699,6 +7699,15 @@ impl AgentSession {
                         summary_entry: None,
                     });
                 }
+                if abort.aborted() {
+                    *lock(&self.inner.branch_summary_abort_controller) = None;
+                    return Ok(NavigateTreeResult {
+                        editor_text: None,
+                        cancelled: true,
+                        aborted: Some(true),
+                        summary_entry: None,
+                    });
+                }
                 if let Some(summary) = result.summary
                     && options.summarize == Some(true)
                 {

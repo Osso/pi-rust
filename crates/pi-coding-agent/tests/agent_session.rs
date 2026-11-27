@@ -1898,6 +1898,72 @@ async fn navigate_tree_empty_extension_summary_and_label_match_frozen() {
 }
 
 #[tokio::test]
+async fn navigate_tree_reports_abort_during_before_tree_and_keeps_branch_unchanged() {
+    use pi_coding_agent::core::extensions::ExtensionFactory;
+    use pi_coding_agent::core::extensions::types::{HandlerError, SessionBeforeTreeResult, SessionTreeSummary};
+
+    let handler_started = Arc::new(tokio::sync::Notify::new());
+    let release_handler = Arc::new(tokio::sync::Notify::new());
+    let started = Arc::clone(&handler_started);
+    let release = Arc::clone(&release_handler);
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let started = Arc::clone(&started);
+        let release = Arc::clone(&release);
+        let registered = api.on_session_before_tree(move |_event, _context| {
+            let started = Arc::clone(&started);
+            let release = Arc::clone(&release);
+            Box::pin(async move {
+                started.notify_one();
+                release.notified().await;
+                Ok(Some(SessionBeforeTreeResult {
+                    summary: Some(SessionTreeSummary {
+                        summary: "Late extension summary".into(),
+                        details: None,
+                        usage: None,
+                    }),
+                    ..Default::default()
+                }))
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<SessionBeforeTreeResult>, HandlerError>>
+        });
+        Box::pin(async move { registered.map_err(HandlerError::new) })
+    });
+    let fixture = fixture_with_timeout_extension(factory).await;
+    let (target_id, _, original_leaf) = append_tree_navigation_history(&fixture.session);
+    let initial_entries = fixture.session.session_manager().get_entries().len();
+    let session = fixture.session.clone();
+    let navigation = tokio::spawn(async move {
+        session
+            .navigate_tree(
+                &target_id,
+                NavigateTreeOptions {
+                    summarize: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), handler_started.notified())
+        .await
+        .expect("session_before_tree handler started");
+
+    fixture.session.abort_branch_summary();
+    release_handler.notify_one();
+    let result = navigation
+        .await
+        .expect("navigation task")
+        .expect("cancellation is a result");
+
+    assert!(result.cancelled);
+    assert_eq!(result.aborted, Some(true));
+    let manager = fixture.session.session_manager();
+    assert_eq!(manager.get_leaf_id(), Some(&original_leaf));
+    assert_eq!(manager.get_entries().len(), initial_entries);
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 0);
+    drop(manager);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
 async fn navigate_tree_current_leaf_is_noop_during_streaming_like_frozen() {
     let fixture = fixture().await;
     let started = Arc::new(tokio::sync::Notify::new());
