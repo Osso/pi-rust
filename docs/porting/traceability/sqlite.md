@@ -1,6 +1,6 @@
 # `coding-agent/src/core/sqlite.ts`
 
-Source: `packages/coding-agent/src/core/sqlite.ts` (165 lines) at the pinned revision `258073c32`.
+Source: `packages/coding-agent/src/core/sqlite.ts` (170 lines) at `e731bb033`, pinned in `docs/porting/source-lock.json`.
 Rust: `crates/pi-coding-agent-storage/src/core/sqlite.rs`.
 
 ## Exported symbols
@@ -34,6 +34,10 @@ The pinned source raises the default busy timeout from 5000 to 10000 ms and retr
 because SQLite does not invoke the busy handler for concurrent journal-mode changes. Rust uses
 `getrandom` for delay jitter and `Instant` for elapsed time; exact Node `Math.random()`/`Date.now()`
 waits differ. Random-source failure and runtime timing remain recorded gaps.
+
+## Re-pin e731bb033 — Bun missing-row result
+
+VERIFIED (2026-11-26): source commit `a88b78d98` wraps Bun `statement.get` and converts its no-row `null` result to `undefined`, matching `node:sqlite` and callers. Rust uses `rusqlite::Connection` directly; missing rows are represented by `Option::None`, so no Bun-driver branch is required. `repin_control_exports::session_root_index_markers_cross_read_between_frozen_and_native` exercises the same behavior: both runtimes report an unmarked root as false, then each writes a marker that the other reads as true. It passes 1/1 (`/tmp/pi-rust-repin3/core-b/sqlite-missing-row-behavior.log`). This is a behavioral proof of the read contract; it does not claim to execute Bun.
 
 ## Common-pin open-error prerequisite (2026-10-24)
 
