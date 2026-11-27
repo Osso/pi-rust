@@ -1126,10 +1126,10 @@ async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
                 api: Some(API.to_owned()),
                 stream_simple: Some(Arc::new(move |model, _context, _options| {
                     capture_calls.lock().unwrap().push(model.provider.clone());
-                    let mut message =
-                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
                     let (sender, stream) = create_assistant_message_event_stream();
                     if model.provider == "pool-first" {
+                        let mut message =
+                            AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
                         message.stop_reason = StopReason::Error;
                         message.error_message = Some("429 rate limit reached".into());
                         message.retry_after_ms = Some(40.0);
@@ -1138,6 +1138,10 @@ async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
                             error: message,
                         });
                     } else {
+                        let mut message = faux_assistant_message("ok", FauxAssistantMessageOptions::default());
+                        message.api = model.api.clone();
+                        message.provider = model.provider.clone();
+                        message.model = model.id.clone();
                         sender.push(AssistantMessageEvent::Done {
                             reason: DoneReason::Stop,
                             message,
