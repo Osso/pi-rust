@@ -932,7 +932,8 @@ impl ExtensionUiContext for RpcUiContext {
         let Some(state) = self.state() else {
             return;
         };
-        output_working_status(&state, message).unwrap_or_else(crate::utils::uncaught::throw_callback_uncaught);
+        output_working_status(&state, message)
+            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
     }
 
     fn set_working_visible(&self, _visible: bool) {}
