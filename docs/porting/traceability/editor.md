@@ -80,6 +80,7 @@ converts TS columns to bytes.
 | `getText` / `setText` / `getLines` / `getCursor` / `getExpandedText` | same names | accessor/normalization/paste tests |
 | `insertTextAtCursor` | `insert_text_at_cursor` | insert-text tests |
 | `isShowingAutocomplete` | `is_showing_autocomplete` | autocomplete tests |
+| `confirmAutocomplete` | `confirm_autocomplete` | custom-editor follow-up regression |
 | `isHistorySearchActive` | `is_history_search_active` | reverse-search tests |
 
 ## Internal behavior map
@@ -194,3 +195,7 @@ each language; GREEN: 3 passed each. Removing each progress guard kills all
 three regressions (3 failed each). Logs and revision/diff proof ledger:
 `/tmp/pi-editor-wide-wrap/ledger.md`. Existing pinned editor differentials
 remain applicable only to non-defective inputs.
+
+## Re-pin 4d836f6c5: confirm autocomplete before follow-up
+
+`Editor::confirm_autocomplete` reports whether confirmation submitted a slash command or only applied a completion. `CustomEditor` invokes it before dispatching the follow-up action: slash-command completion queues on the same keypress, while file completion is inserted and requires a second keypress. `differential_custom_editor::follow_up_confirms_autocomplete_before_queuing` reproduces both paths; its file case types one candidate into the `@` autocomplete menu before pressing follow-up.
