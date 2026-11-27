@@ -10,6 +10,7 @@ pub mod supervisor {
     pub mod client;
     pub mod ensure_running;
     pub mod inspect_session;
+    pub mod interrupt;
     pub mod mail;
     pub mod project_resolver;
     pub mod question_answers;

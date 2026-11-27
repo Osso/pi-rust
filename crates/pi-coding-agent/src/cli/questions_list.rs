@@ -38,9 +38,7 @@ pub struct QuestionListOptions {
     pub entries: Vec<QuestionEntry>,
     pub session_names: IndexMap<JsString, JsString>,
     pub now_ms: i64,
-    pub closing_actions: Vec<JsString>,
     pub keybindings: KeybindingsManager,
-    pub on_action: Rc<dyn Fn(JsString)>,
     pub on_entry: Rc<dyn Fn(QuestionEntry)>,
     pub on_cancel: Rc<dyn Fn()>,
     pub on_toggle_all: Rc<dyn Fn()>,
@@ -76,17 +74,11 @@ impl QuestionListComponent {
     }
 
     pub fn update(&mut self, entries: Vec<QuestionEntry>, names: IndexMap<JsString, JsString>, now_ms: i64) {
-        let old_row = self.selected_index;
-        let had_entries = !self.options.entries.is_empty();
-        let selected_action = if had_entries && old_row >= self.options.entries.len() {
-            self.options
-                .closing_actions
-                .get(old_row - self.options.entries.len())
-                .cloned()
-        } else {
-            None
-        };
-        let selected_ref = self.options.entries.get(old_row).map(|entry| entry.ref_id().clone());
+        let selected_ref = self
+            .options
+            .entries
+            .get(self.selected_index)
+            .map(|entry| entry.ref_id().clone());
         self.options.entries = entries;
         self.options.session_names = names;
         self.options.now_ms = now_ms;
@@ -98,29 +90,19 @@ impl QuestionListComponent {
                 .iter()
                 .position(|entry| entry.ref_id() == reference)
         });
-        let selected_action_index = selected_action.as_ref().and_then(|action| {
-            self.options
-                .closing_actions
-                .iter()
-                .position(|candidate| candidate == action)
-        });
-        self.selected_index = selected_entry_index
-            .or_else(|| selected_action_index.map(|index| self.options.entries.len() + index))
-            .unwrap_or(0);
+        self.selected_index = selected_entry_index.unwrap_or(0);
         self.scroll_top = self.scroll_top.min(self.rows.len().saturating_sub(MAX_VISIBLE_ROWS));
         self.keep_selected_visible();
     }
 
-    fn item_count(&self) -> usize {
-        self.rows.len() + self.options.closing_actions.len()
-    }
-
     fn move_selection(&mut self, delta: isize) {
-        let item_count = self.item_count();
-        if item_count == 0 {
+        if self.rows.is_empty() {
             return;
         }
-        self.selected_index = self.selected_index.saturating_add_signed(delta).min(item_count - 1);
+        self.selected_index = self
+            .selected_index
+            .saturating_add_signed(delta)
+            .min(self.rows.len() - 1);
         self.keep_selected_visible();
     }
 
@@ -136,11 +118,7 @@ impl QuestionListComponent {
     }
 
     fn confirm(&self) {
-        if let Some(action_index) = self.selected_index.checked_sub(self.rows.len())
-            && let Some(action) = self.options.closing_actions.get(action_index)
-        {
-            (self.options.on_action)(action.clone());
-        } else if let Some(entry) = self.options.entries.get(self.selected_index) {
+        if let Some(entry) = self.options.entries.get(self.selected_index) {
             (self.options.on_entry)(entry.clone());
         }
     }
@@ -194,15 +172,6 @@ impl QuestionListComponent {
         lines
     }
 
-    fn action_line(&self, label: &JsString, index: usize, width: usize) -> JsString {
-        let text = if index == self.selected_index {
-            with_theme(|theme| theme.fg(ThemeColor::Accent, js_format!("→ {}", label)))
-        } else {
-            with_theme(|theme| theme.fg(ThemeColor::Text, js_format!("  {}", label)))
-        };
-        truncate_to_width_with(js_format!(" {}", text), width, "…", false)
-    }
-
     fn hints(&self, width: usize) -> Vec<JsString> {
         let hints = [
             raw_key_hint("↑↓", "navigate"),
@@ -225,10 +194,6 @@ impl Component for QuestionListComponent {
         lines.extend(self.render_notice(width));
         lines.push(JsString::default());
         lines.extend(self.render_table(width));
-        lines.push(JsString::default());
-        for (index, action) in self.options.closing_actions.iter().enumerate() {
-            lines.push(self.action_line(action, self.rows.len() + index, width));
-        }
         lines.push(JsString::default());
         lines.extend(self.hints(width));
         lines.push(JsString::default());
@@ -580,6 +545,36 @@ mod tests {
     }
 
     #[test]
+    fn empty_list_has_no_quit_action_and_escape_cancels() {
+        crate::modes::interactive::theme::init_theme(None, false).unwrap();
+        let actions = Rc::new(std::cell::RefCell::new(Vec::<JsString>::new()));
+        let cancel_callback = Rc::clone(&actions);
+        let mut list = QuestionListComponent::new(QuestionListOptions {
+            heading: "Questions".into(),
+            notice: JsString::default(),
+            empty_text: "Nothing is waiting.".into(),
+            toggle_label: "all questions".into(),
+            entries: Vec::new(),
+            session_names: IndexMap::new(),
+            now_ms: 0,
+            keybindings: KeybindingsManager::new(Default::default(), None),
+            on_entry: Rc::new(|_| {}),
+            on_cancel: Rc::new(move || cancel_callback.borrow_mut().push("cancel".into())),
+            on_toggle_all: Rc::new(|| {}),
+            on_refresh: Rc::new(|| {}),
+            on_new_question: Rc::new(|| {}),
+        });
+
+        let output = JsString::join(list.render(140), "\n");
+        assert!(output.contains("Nothing is waiting."));
+        assert!(!output.contains("Quit"));
+        list.handle_input(&"j".into());
+        list.handle_input(&"\r".into());
+        list.handle_input(&"\x1b".into());
+        assert_eq!(*actions.borrow(), [JsString::from("cancel")]);
+    }
+
+    #[test]
     fn selection_uses_question_keys_and_survives_inserted_rows() {
         let selected = Rc::new(std::cell::RefCell::new(None));
         let selected_callback = Rc::clone(&selected);
@@ -608,9 +603,7 @@ mod tests {
             entries: vec![row("u1"), row("u2")],
             session_names: IndexMap::new(),
             now_ms: 0,
-            closing_actions: vec!["Quit".into()],
             keybindings,
-            on_action: Rc::new(|_| {}),
             on_entry: Rc::new(move |entry| *selected_callback.borrow_mut() = Some(entry.ref_id().clone())),
             on_cancel: Rc::new(|| {}),
             on_toggle_all: Rc::new(|| {}),
@@ -651,9 +644,7 @@ mod tests {
             entries: vec![entry],
             session_names: IndexMap::new(),
             now_ms: pi_js_compat::date::date_parse("2026-11-26T10:05:00.000Z") as i64,
-            closing_actions: vec!["Quit".into()],
             keybindings,
-            on_action: Rc::new(|_| {}),
             on_entry: Rc::new(|_| {}),
             on_cancel: Rc::new(|| {}),
             on_toggle_all: Rc::new(|| {}),

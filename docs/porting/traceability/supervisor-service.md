@@ -1,6 +1,6 @@
 # Supervisor service
 
-Current pinned module: `packages/coding-agent/src/supervisor/service.ts` at `258073c32c31095f6c887f64585f3820893aa130`. Rust implementation: `crates/pi-coding-agent-tools/src/supervisor/service.rs`; the coding-agent module re-exports it. Model selection, veto evaluation, and reply dispatch are mapped separately in [request-evaluation traceability](supervisor-request-evaluation.md). [Contract](../../specs/supervisor-service.md).
+Current pinned module: `packages/coding-agent/src/supervisor/service.ts` at `4d836f6c5`. Rust implementation: `crates/pi-coding-agent-tools/src/supervisor/service.rs`; the coding-agent module re-exports it. Model selection, veto evaluation, and reply dispatch are mapped separately in [request-evaluation traceability](supervisor-request-evaluation.md). [Contract](../../specs/supervisor-service.md).
 
 | Frozen export / branch | Rust / proof |
 | --- | --- |
@@ -9,7 +9,7 @@ Current pinned module: `packages/coding-agent/src/supervisor/service.ts` at `258
 | `parseSupervisorInstructionReviewDecision` | Exact six-token table; all tokens plus padded/case/empty/non-string inputs. |
 | `supervisorInstructionRejectionFeedback` | Five exact feedback strings. |
 | `buildSupervisorInstructionReviewContext` | Stateless system prompt, one native user message, supplied fractional timestamp; raw UTF-16 differential. |
-| `SUPERVISOR_REQUEST_POLICY` | Standing request policy for the Supervisor session system prompt. VERIFIED: exact current-pin differential passes. |
+| `SUPERVISOR_REQUEST_POLICY` | Standing request policy for the Supervisor session system prompt, including the rule that active child-agent claims must match `payload.activeAgents` evidence. VERIFIED: exact current-pin differential passes. |
 | `responseShapeForRequest`, `buildSupervisorPrompt` | Request prompt starts with `[Supervisor request]`, names the response shape and policy location, then serializes `deadlineAt`, `kind`, `payload`, `projectId`, and `senderSessionId` in source order. VERIFIED: all six request-kind prompts match. Log: `/tmp/pi-rust-repin2/ext-a2/supervisor-service-prompt-final2.log`. |
 | `parseSupervisorResponse` and object/content/JSON helpers | Existing scalar/native parse differentials; Whole scalar/native parser branch audit; empty first text falls through exactly, nonempty invalid text does not. |
 | `runSupervisorRequest`, `waitForEvaluation` and claim/deadline helpers | Six actual-source real-DB lifecycle differentials; cancelled/deadline/preemption priority, abort cleanup, and propagated rejection. |
@@ -27,6 +27,10 @@ The current-pin `question` response-shape and payload-validation branches preser
 ## Re-pin e731bb033 question attribution
 
 The pinned parser tags completed question answers with `answeredBy: "supervisor"`; the policy imports the shared goal-continuation string rather than embedding a second TypeScript literal. Rust's `parse_question_response` preserves the Supervisor answer source, and its policy text matches the exact continuation string. **VERIFIED:** `suite_core_2 differential_supervisor_service::` passes 5/5, including policy text and parsed response shapes. User answers and later corrections use the distinct `user` attribution in [question-answer traceability](supervisor-question-answers.md).
+
+## Re-pin 4d836f6c5: active-agent evidence in Supervisor policy
+
+The policy now states that `payload.activeAgents` lists running child agents, absence of both `activeAgents` and `activeAgentsError` means none is running, and a claim of waiting is supported only when that agent is listed. `differential_supervisor_service::request_policy_and_prompts_match_the_pinned_typescript_module` compares the complete policy text.
 
 ## Durable evaluator lifecycle re-pin
 

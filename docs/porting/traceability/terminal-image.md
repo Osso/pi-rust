@@ -1,6 +1,6 @@
 # terminal-image.ts — re-pin 258073c32
 
-Authority: [258073c32](../source-lock.json), 507 lines. Rust: `crates/pi-tui/src/terminal_image.rs`. Contract/proof: [components](../../specs/tui-components.md), [Q2](../q2-tui-components-proof.md).
+Authority: [source lock](../source-lock.json), `4d836f6c5`, 544 lines. Rust: `crates/pi-tui/src/terminal_image.rs`. Contract/proof: [components](../../specs/tui-components.md), [Q2](../q2-tui-components-proof.md).
 
 | Frozen exports / branches | Rust / proof |
 |---|---|
@@ -8,7 +8,7 @@ Authority: [258073c32](../source-lock.json), 507 lines. Rust: `crates/pi-tui/src
 | get/setCellDimensions; get/set/resetCapabilitiesCache | process-global mutex state; terminal_image native/differential and Image component tests |
 | detectCapabilities; probeTmuxHyperlinks | ordered tmux/screen/Kitty/Ghostty/WezTerm/Warp/iTerm/WT/VSCode/Alacritty/JetBrains/default matrix; Alacritty recognizes `TERM_PROGRAM`, `TERM` prefix, and `ALACRITTY_WINDOW_ID`; `differential_terminal_image`; private real executable exit0/exit1 probe in `terminal_image::tmux_probe_requires_a_successful_exit` |
 | isImageLine | beginning/embedded/very-long/nonimage lines; native plus frozen differential |
-| allocateImageId | nondeterministic allocation; range 1..=0xfffffffe native assertion, not cross-process RNG identity |
+| allocateImageId | nondeterministic allocation in the signed 32-bit range 1..=0x7fffffff; not cross-process RNG identity |
 | encodeKitty | flags, optional dimensions/id/C=1, empty/single/chunked data; native plus frozen differential |
 | deleteKittyImage; deleteAllKittyImages | exact control bytes native/frozen differential; forced redraw regression proves retained IDs are deleted before full clear |
 | encodeITerm2 | inline/width/height/name/aspect; JS numeric string formatting including exponent/-0; native/frozen differential |
@@ -31,6 +31,10 @@ Removed because absent from the pin: metadata/placement/crop registry, deleteAll
 - Node ASCII decoding masks high bits even for invalid image headers; preserved, not tightened.
 
 Mutation evidence: restored iTerm size, wrong filename, dropped GIF/WebP masks, wrong numeric formatter, forced-redraw ID clearing, unsuccessful tmux acceptance are killed by behavioral tests. See Q2 mutation ledger.
+
+## Re-pin 4d836f6c5 delta
+
+Kitty image IDs fit a signed 32-bit integer. `terminal_image::allocate_image_id_stays_in_signed_32_bit_range` checks the generated range; exact random identity is not compared.
 
 ## Re-pin e731bb033 delta (2026-11-26)
 

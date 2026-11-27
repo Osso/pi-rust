@@ -4,7 +4,7 @@ type Step = { op: string; event?: unknown; goal?: unknown; payload?: Record<stri
 type Input = { ctx: unknown; payload: Record<string, unknown>; kind: string };
 type Reviewed = { decision: unknown; evidenceCount: number };
 type Controller = { appendInput(event: unknown, ctx: unknown): void; appendToolResult(event: unknown, ctx: unknown): void; appendMailboxMessage(event: unknown, ctx: unknown): void; consume(ctx: unknown, goal: unknown, count: number): void; review(input: Input): Promise<Reviewed> };
-type Store = { loadActiveGoal(ctx: unknown): unknown; saveGoal(ctx: unknown, goal: unknown): void };
+type Store = { loadActiveGoal(ctx: unknown): unknown; saveGoal(ctx: unknown, goal: unknown): void; listActiveAgents(): Promise<unknown[]> };
 type Create = (store: Store, review: (input: Input) => Promise<unknown>) => Controller;
 
 async function runCase(create: Create, steps: Step[]): Promise<unknown> {
@@ -14,10 +14,13 @@ async function runCase(create: Create, steps: Step[]): Promise<unknown> {
 	const payloads: unknown[] = [];
 	const snapshots: unknown[] = [];
 	const ctx = { sessionManager: { getSessionId: () => "session-one" } };
-	const controller = create({ loadActiveGoal: () => goal, saveGoal(_ctx, value) { goal = value; } }, async input => {
+	const controller = create(
+		{ loadActiveGoal: () => goal, saveGoal(_ctx, value) { goal = value; }, listActiveAgents: async () => [] },
+		async input => {
 		payloads.push(input.payload);
-		return { kind: "error", reason: "fixture" };
-	});
+			return { kind: "error", reason: "fixture" };
+		},
+	);
 	for (const step of steps) {
 		let review: Reviewed | null = null;
 		if (step.op === "goal") goal = step.goal ?? null;

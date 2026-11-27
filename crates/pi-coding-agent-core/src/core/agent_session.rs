@@ -1376,7 +1376,14 @@ enum MailboxDeliveryMode {
     Prompt,
 }
 
-fn is_runtime_mailbox_message_due(message: &RuntimeMailboxMessage, options: DrainCoordinationOptions) -> bool {
+fn is_runtime_mailbox_message_due(
+    message: &RuntimeMailboxMessage,
+    options: DrainCoordinationOptions,
+    is_streaming: bool,
+) -> bool {
+    if crate::supervisor::interrupt::is_supervisor_interrupt(message) {
+        return options.trigger_if_idle && !is_streaming;
+    }
     if message.kind != crate::core::session_control_db::RuntimeMailboxMessageKind::Steer {
         return options.checkpoint != Some(SteeringCheckpoint::AfterToolResult) || options.include_next_model_call;
     }
@@ -2835,11 +2842,7 @@ impl AgentSession {
         }
         // Frozen agent-session.ts:3492-3495 catches and logs this drain only.
         if let Err(error) = self.drain_terminal_outbox_projections() {
-            let message = error.error_or_string_message()?;
-            eprintln!(
-                "Failed to drain terminal outbox projections: {}",
-                encode_node_utf8(&message)
-            );
+            crate::core::sqlite::report_background_sqlite_error("Failed to drain terminal outbox projections:", &error);
         }
         let mailbox_queued = self.drain_runtime_mailbox_messages(options).await?;
         let channel_queued = if options.checkpoint == Some(SteeringCheckpoint::AfterToolResult) {
@@ -2857,29 +2860,21 @@ impl AgentSession {
         }
     }
 
-    fn detach_running_tools_for_pending_steer(&self) -> Result<(), AgentSessionError> {
-        if !self.has_detachable_tool() {
-            return Ok(());
-        }
+    fn read_blocked_turn_mailbox_action(&self) -> Result<bool, AgentSessionError> {
         let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
-            return Ok(());
+            return Ok(false);
         };
         let recipient = self.runtime_mailbox_recipient();
-        let steer_pending = crate::core::session_control_db::has_pending_runtime_mailbox_message(
-            control_db_path,
+        let messages = self.messages();
+        let global_settings = lock(&self.inner.settings_manager).get_global_settings();
+        crate::core::blocked_turn_mailbox::read_blocked_turn_mailbox_action(
+            &control_db_path,
             &recipient,
-            |message| {
-                Ok(
-                    message.kind == crate::core::session_control_db::RuntimeMailboxMessageKind::Steer
-                        && message.target_checkpoint != Some(SteeringCheckpoint::WhenWaiting),
-                )
-            },
+            &messages,
+            &global_settings,
+            self.inner.tool_detach_registry.as_deref(),
         )
-        .map_err(|cause| AgentSessionError::new(cause.message()))?;
-        if steer_pending {
-            self.detach_all_running_tools()?;
-        }
-        Ok(())
+        .map_err(AgentSessionError::from)
     }
 
     async fn drain_runtime_mailbox_messages(
@@ -2889,8 +2884,11 @@ impl AgentSession {
         let can_steer_active_turn = self.is_streaming() && options.checkpoint.is_some();
         if self.is_streaming() {
             if !can_steer_active_turn {
-                self.detach_running_tools_for_pending_steer()?;
-                return Ok(false);
+                if !self.read_blocked_turn_mailbox_action()? {
+                    return Ok(false);
+                }
+                self.stop_agent_run().await;
+                return Box::pin(self.drain_runtime_mailbox_messages(options)).await;
             }
         } else if !options.trigger_if_idle {
             return Ok(false);
@@ -2951,7 +2949,7 @@ impl AgentSession {
         let mut messages = crate::core::session_control_db::take_runtime_mailbox_messages_for_delivery(
             control_db_path,
             &recipient,
-            |message| Ok(is_runtime_mailbox_message_due(message, options)),
+            |message| Ok(is_runtime_mailbox_message_due(message, options, self.is_streaming())),
             i64::MAX as usize,
         )
         .map_err(|cause| AgentSessionError::new(cause.message()))?;
@@ -3387,7 +3385,10 @@ impl AgentSession {
                             })
                             .await
                         {
-                            eprintln!("Failed to drain runtime coordination messages: {error}");
+                            crate::core::sqlite::report_background_sqlite_error(
+                                "Failed to drain runtime coordination messages:",
+                                &error,
+                            );
                         }
                     }
                 }
@@ -3440,7 +3441,7 @@ impl AgentSession {
             session_file.as_ref(),
             options,
         ) {
-            eprintln!("Failed to refresh runtime mailbox listeners: {error}");
+            crate::core::sqlite::report_background_sqlite_error("Failed to refresh runtime mailbox listeners:", &error);
         }
     }
 
@@ -3537,7 +3538,10 @@ impl AgentSession {
                                 })
                                 .await
                             {
-                                eprintln!("Failed to drain runtime coordination messages: {error}");
+                                crate::core::sqlite::report_background_sqlite_error(
+                                    "Failed to drain runtime coordination messages:",
+                                    &error,
+                                );
                             }
                         }
                     }

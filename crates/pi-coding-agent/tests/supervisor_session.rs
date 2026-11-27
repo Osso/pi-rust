@@ -720,6 +720,7 @@ async fn due_tasks_are_delivered_and_acknowledged_through_a_local_server() {
                 .contains("authorization: bearer local-test-token")
         }));
         assert!(SUPERVISOR_SESSION_TOOL_NAMES.contains(&"inspect_session"));
+        assert!(SUPERVISOR_SESSION_TOOL_NAMES.contains(&"interrupt_session"));
         assert!(
             requests
                 .iter()
@@ -870,6 +871,107 @@ async fn supervisor_mailbox_request_is_ingested_and_served() {
         completed.response.unwrap().get("kind").and_then(JsValue::as_string),
         Some(&JsString::from("advisory"))
     );
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn interrupt_session_tool_queues_a_remote_interrupt_with_the_reason() {
+    let harness = build_harness(true, None, DueTaskOptions::default()).await;
+    harness.start().await;
+    let tool = harness
+        .runner
+        .get_tool_definition("interrupt_session")
+        .expect("configured Supervisor registers interrupt_session");
+    let host = JsString::from(remote_ask_host());
+    let result = (tool.execute)(
+        "interrupt-call".to_owned(),
+        JsValue::object([
+            ("sessionId", JsValue::String("worker-session".into())),
+            ("host", JsValue::String(host.clone())),
+            ("reason", JsValue::String("  stuck build  ".into())),
+        ]),
+        None,
+        None,
+        Some(harness.runner.create_context()),
+    )
+    .await
+    .unwrap();
+    let text = result
+        .content
+        .iter()
+        .find_map(|content| match content {
+            pi_ai::types::TextOrImageContent::Text(content) => Some(content.text.clone()),
+            pi_ai::types::TextOrImageContent::Image(_) => None,
+        })
+        .expect("interrupt tool returns text");
+    assert_eq!(
+        text,
+        JsString::from(format!(
+            "Interrupt queued for session worker-session on host {}; the relay delivers it.",
+            host.to_utf8().unwrap()
+        ))
+    );
+    let relay = next_relay_mailbox(&harness.control_db_path, &host)
+        .unwrap()
+        .expect("remote interrupt is queued for relay");
+    assert!(relay.message_id.starts_with("supervisor_interrupt:worker-session:"));
+    assert_eq!(relay.session_path, "supervisor-mail");
+    let messages = list_runtime_mailbox_messages(&harness.control_db_path).unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].recipient.session_id, "worker-session");
+    assert_eq!(
+        messages[0].sender.session_id,
+        harness.session.lock().unwrap().get_session_id().clone()
+    );
+    assert_eq!(
+        messages[0].body,
+        "Supervisor interrupt: stuck build\nIf a tool call or turn was running, the Supervisor stopped it. Continue your work with this in mind."
+    );
+
+    let empty_reason = (tool.execute)(
+        "empty-reason".to_owned(),
+        JsValue::object([
+            ("sessionId", JsValue::String("remote-session".into())),
+            ("host", JsValue::String(host.clone())),
+            ("reason", JsValue::String("  ".into())),
+        ]),
+        None,
+        None,
+        Some(harness.runner.create_context()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(empty_reason.message, "interrupt_session requires a reason");
+
+    let supervisor_session_id = harness.session.lock().unwrap().get_session_id().clone();
+    let self_interrupt = (tool.execute)(
+        "self-interrupt".to_owned(),
+        JsValue::object([
+            ("sessionId", JsValue::String(supervisor_session_id)),
+            ("reason", JsValue::String("stop".into())),
+        ]),
+        None,
+        None,
+        Some(harness.runner.create_context()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(self_interrupt.message, "The Supervisor cannot interrupt itself");
+
+    let stopped_session = (tool.execute)(
+        "stopped-session".to_owned(),
+        JsValue::object([
+            ("sessionId", JsValue::String("missing-session".into())),
+            ("reason", JsValue::String("stop".into())),
+        ]),
+        None,
+        None,
+        Some(harness.runner.create_context()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(stopped_session.message, "Session missing-session is not running here");
+    assert!(SUPERVISOR_SESSION_TOOL_NAMES.contains(&"interrupt_session"));
     harness.shutdown().await;
 }
 

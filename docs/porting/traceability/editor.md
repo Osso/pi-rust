@@ -12,6 +12,10 @@ Behavioral REDs: `editor-bottom-frozen-red.log` observes actual frozen TS bottom
 
 Scoped pi-tui clippy exits0 with0 warnings/errors (`editor-bottom-clippy-final.{jsonl,log}`); workspace/all-targets JSON0 errors/0 warnings (`editor-bottom-workspace.{jsonl,log}`); fmt PASS. Manual changed-line Rust/TS readability audit retains the existing source render method and only mirrors its top-border branch. Inventory PASS686 rows/186679 lines with statuses399/19/88/180 (`editor-bottom-inventory.log`); no locked count/status changes. Parentf9167bc9 is merged. This is the approved width correction, not a new whole-TUI parity claim.
 
+## Re-pin 4d836f6c5: follow-up autocomplete
+
+Before a matching `app.message.followUp` action runs, `CustomEditor` confirms the selected completion. A slash-command completion submits on that follow-up; a file completion inserts text and waits for the next follow-up before queueing. `differential_custom_editor::follow_up_confirms_autocomplete_before_queuing` compares both behaviors with the pinned source.
+
 ## Q13 AbortSignal request ordering (2026-10-22)
 
 Frozen editor.ts:2478–2483 serializes provider tasks by awaiting the previous task before creating the next controller. Cancellation at :2601–2608 aborts that task with the default DOMException; it does not permit overlapping providers. Native `begin_autocomplete_request` now waits for `poll_autocomplete` to drain cancelled tasks before starting another provider.
@@ -80,6 +84,7 @@ converts TS columns to bytes.
 | `getText` / `setText` / `getLines` / `getCursor` / `getExpandedText` | same names | accessor/normalization/paste tests |
 | `insertTextAtCursor` | `insert_text_at_cursor` | insert-text tests |
 | `isShowingAutocomplete` | `is_showing_autocomplete` | autocomplete tests |
+| `confirmAutocomplete` | `confirm_autocomplete` | custom-editor follow-up regression |
 | `isHistorySearchActive` | `is_history_search_active` | reverse-search tests |
 
 ## Internal behavior map
@@ -121,6 +126,10 @@ Native regressions are in `editor_history.rs` (pasted query and same-text cursor
 | `updateAutocomplete` after edits/cursor movement | `update_autocomplete`, `update_autocomplete_after_insert`, `update_autocomplete_after_edit` | autocomplete re-query/backspace tests |
 | `restartWorkingAnimation`, `getWorkingPromptFrame`, prompt cell placement | `restart_working_animation`, `get_working_prompt_frame`, `update_prompt_cell_placement`, `poll_working` | working prompt tests |
 | `createScrollBorder` | `create_scroll_border` | scroll indicator tests |
+
+## Re-pin 4d836f6c5: follow-up autocomplete
+
+`CustomEditor` confirms the selected suggestion before handling `app.message.followUp`. A slash-command completion continues into the follow-up handler; a non-command completion is inserted and the current follow-up is not queued. `differential_custom_editor::follow_up_confirms_autocomplete_before_queuing` covers both paths, including a later follow-up after file completion.
 
 ## Typed Rust exclusions
 
@@ -194,3 +203,7 @@ each language; GREEN: 3 passed each. Removing each progress guard kills all
 three regressions (3 failed each). Logs and revision/diff proof ledger:
 `/tmp/pi-editor-wide-wrap/ledger.md`. Existing pinned editor differentials
 remain applicable only to non-defective inputs.
+
+## Re-pin 4d836f6c5: confirm autocomplete before follow-up
+
+`Editor::confirm_autocomplete` reports whether confirmation submitted a slash command or only applied a completion. `CustomEditor` invokes it before dispatching the follow-up action: slash-command completion queues on the same keypress, while file completion is inserted and requires a second keypress. `differential_custom_editor::follow_up_confirms_autocomplete_before_queuing` reproduces both paths; its file case types one candidate into the `@` autocomplete menu before pressing follow-up.

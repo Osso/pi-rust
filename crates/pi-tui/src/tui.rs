@@ -2950,16 +2950,13 @@ pub(crate) fn commit_rendered_frame(
             1
         };
         if image_reserved_rows > 1 {
-            let image_start_screen_row = index - viewport_top;
-            if image_start_screen_row < 0 || image_start_screen_row + image_reserved_rows as i64 > height as i64 {
+            if image_reserved_rows > height {
                 if !allow_full_render {
                     return Ok(false);
                 }
                 log_redraw(
                     base,
-                    &format!(
-                        "kitty image pre-clear would scroll ({image_start_screen_row} + {image_reserved_rows} > {height})"
-                    ),
+                    &format!("kitty image taller than screen ({image_reserved_rows} > {height})"),
                     state.previous_lines.len(),
                     new_lines.len(),
                     height,

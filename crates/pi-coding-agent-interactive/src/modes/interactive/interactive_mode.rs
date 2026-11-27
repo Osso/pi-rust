@@ -9947,6 +9947,10 @@ impl InteractiveMode {
         self.handle_share_command_with_program(&JsString::from("gh")).await;
     }
 
+    fn share_export_failure_message(error: &JsString) -> JsString {
+        JsString::from("Failed to create gist: ") + error
+    }
+
     /// Share flow with an explicit `gh` program; production passes `"gh"`.
     async fn handle_share_command_with_program(&self, gh_program: &JsString) {
         let auth = std::process::Command::new(encode_node_utf8(gh_program))
@@ -9976,7 +9980,7 @@ impl InteractiveMode {
             if let Err(cleanup_error) = remove_share_directory(&tmp_dir) {
                 crate::utils::uncaught::throw_native_uncaught(cleanup_error);
             }
-            self.show_error(&(JsString::from("Failed to export session: ") + error.message()));
+            self.show_error(Self::share_export_failure_message(error.message()));
             return;
         }
 
@@ -19632,6 +19636,14 @@ mod ui_tests {
                 assert!(mode.chat_container.borrow().children().is_empty());
             })
             .await;
+    }
+
+    #[test]
+    fn share_export_failure_message_matches_frozen_gist_error_text() {
+        assert_eq!(
+            InteractiveMode::share_export_failure_message(&JsString::from("HTML export failed")),
+            JsString::from("Failed to create gist: HTML export failed")
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

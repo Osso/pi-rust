@@ -23,8 +23,10 @@ use super::goal_idle_selection::{GoalIdleSelection, select_goal_for_idle_review}
 use super::goal_objective::deduplicate_current_goal_scope;
 use super::goal_parsing::parse_goal_json;
 use super::goal_presentation::{goal_startup_message, goal_system_block, goal_view_message};
-use super::goal_review_evidence::{GoalReviewEvidenceController, create_goal_review_evidence_controller};
-use super::goal_scheduling::{GoalScheduler, GoalSchedulingOptions, create_goal_scheduler};
+use super::goal_review_evidence::{
+    ActiveAgentEvidenceReader, GoalReviewEvidenceController, create_goal_review_evidence_controller,
+};
+use super::goal_scheduling::{GoalScheduler, GoalSchedulingOptions, create_goal_scheduler, list_active_child_agents};
 use super::goal_state::{
     USER_PAUSE_REASON, clear_goal, create_goal, goal_matches_review, load_or_migrate_active_goal, load_or_migrate_goal,
     load_or_migrate_running_goal, load_previous_goal_file, mark_goal_complete, pause_goal, record_continuation_turn,
@@ -1361,7 +1363,12 @@ pub fn install_goal_extension(pi: &ExtensionApi, options: GoalExtensionOptions) 
         .review_goal
         .unwrap_or_else(|| Arc::new(|input| review_goal_with_resident_supervisor(input)));
     let supervisor_review = with_supervisor_review_status(status.append_callback(), review_goal);
-    let evidence = create_goal_review_evidence_controller(supervisor_review);
+    let pi_for_agent_evidence = pi.clone();
+    let list_active_agents: ActiveAgentEvidenceReader = Arc::new(move || {
+        let pi = pi_for_agent_evidence.clone();
+        Box::pin(async move { list_active_child_agents(pi).await })
+    });
+    let evidence = create_goal_review_evidence_controller(supervisor_review, list_active_agents);
     pi.register_entry_renderer(
         super::rendering::SUPERVISOR_STATUS_TYPE,
         create_supervisor_status_entry_renderer(refresher),

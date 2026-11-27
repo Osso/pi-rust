@@ -1,11 +1,11 @@
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
-const root = process.argv[2];
-if (!root) throw new Error("coding-agent source root required");
+const sourceRoot = process.argv[2];
+if (!sourceRoot) throw new Error("coding-agent source root required");
 let operation = "";
 let observed: string | undefined;
 const savedSpawn = childProcess.spawnSync;
@@ -28,13 +28,16 @@ childProcess.spawnSync = ((program: string, args: string[]) => {
 }) as typeof childProcess.spawnSync;
 syncBuiltinESMExports();
 const { InteractiveMode } = await import(
-	pathToFileURL(`${root}/modes/interactive/interactive-mode.ts`).href
+	pathToFileURL(`${sourceRoot}/modes/interactive/interactive-mode.ts`).href
 );
 const { readClipboardImage } = await import(
-	pathToFileURL(`${root}/utils/clipboard-image.ts`).href
+	pathToFileURL(`${sourceRoot}/utils/clipboard-image.ts`).href
 );
 const { shareSessionAsGist } = await import(
-	pathToFileURL(`${root}/modes/interactive/share-gist.ts`).href
+	pathToFileURL(`${sourceRoot}/modes/interactive/share-gist.ts`).href
+);
+const { initTheme, loadThemeFromPath, setRegisteredThemes } = await import(
+	pathToFileURL(`${sourceRoot}/modes/interactive/theme/theme.ts`).href
 );
 const fs = await import("node:fs");
 for await (const line of createInterface({ input: process.stdin })) {
@@ -65,6 +68,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 			});
 			await InteractiveMode.prototype.handleClipboardImagePaste.call(receiver);
 		} else {
+			setRegisteredThemes([
+				loadThemeFromPath(join(sourceRoot, "modes/interactive/theme/dark.json"), "256color"),
+			]);
+			initTheme("dark", false);
 			const session = {
 				exportToHtml: async (path: string) => {
 					observed = path;
@@ -73,9 +80,13 @@ for await (const line of createInterface({ input: process.stdin })) {
 			};
 			await shareSessionAsGist({
 				session,
-				ui: {},
+				ui: {
+					requestComponentRender() {},
+					requestRender() {},
+					setFocus() {},
+				},
 				editor: {},
-				editorContainer: {},
+				editorContainer: { clear() {}, addChild() {} },
 				showStatus() {},
 				showError() {},
 			});

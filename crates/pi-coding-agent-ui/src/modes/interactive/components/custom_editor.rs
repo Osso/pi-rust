@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsString, JsValue as Value, encode_node_utf8, parse_lossless};
-use pi_tui::components::editor::{Editor, EditorHost, EditorOptions, EditorTheme};
+use pi_tui::components::editor::{AutocompleteConfirm, Editor, EditorHost, EditorOptions, EditorTheme};
 use pi_tui::editor_component::{EditorHistoryError, EditorInput};
 use pi_tui::tui::Component;
 
@@ -252,12 +252,34 @@ impl CustomEditor {
             return EditorInput::Complete;
         }
 
+        if self.keybindings.matches(data, "app.message.followUp")
+            && let Some(index) = self.action_handlers.get_index_of("app.message.followUp")
+        {
+            if self.editor.confirm_autocomplete() == AutocompleteConfirm::Applied {
+                return EditorInput::Complete;
+            }
+            if let Some(handler) = self.action_handlers.get("app.message.followUp").cloned() {
+                let data = data.clone();
+                return EditorInput::Callback(Box::new(move || {
+                    if handler() {
+                        EditorInput::Complete
+                    } else {
+                        resume_custom_editor(move |editor| editor.dispatch_action(&data, index + 1))
+                    }
+                }));
+            }
+        }
+
         self.dispatch_action(data, 0)
     }
 
     fn dispatch_action(&mut self, data: &JsString, start: usize) -> EditorInput {
         for (index, (action, handler)) in self.action_handlers.iter().enumerate().skip(start) {
-            if action == "app.interrupt" || action == "app.exit" || !self.keybindings.matches(data, action) {
+            if action == "app.interrupt"
+                || action == "app.exit"
+                || action == "app.message.followUp"
+                || !self.keybindings.matches(data, action)
+            {
                 continue;
             }
             let handler = handler.clone();

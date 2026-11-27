@@ -6,6 +6,14 @@ Bounded [terminal-outbox slice](terminal-outbox-delivery.md#stage2-numericclock-
 
 Historical Q15 correction (2026-10-23) applied to `4f9e6f8a4`: `agent_settled` was absent, so the old-only session/extension event, mode consumers, and exports were removed. The locked re-pin `258073c32` includes upstream `e9fa5a68a` and restores this behavior. See the [AgentSettled contract](../../specs/agent-settled.md).
 
+## Re-pin 4d836f6c5: blocked-turn Supervisor interrupts and background diagnostics
+
+`AgentSession` now checks the blocked-turn mailbox while a turn streams. It stops the active run only for a fresh interrupt from the configured Supervisor, drains the interrupt as the next prompt, and keeps queued follow-up input; ordinary steering still detaches running tools. `supervisor_interrupt_stops_a_blocked_bash_turn_and_keeps_queued_follow_up`, `blocked_turn_interrupt_requires_a_fresh_message_from_the_configured_supervisor`, and the relay authorization test cover these paths ([blocked-turn trace](blocked-turn-mailbox.md)).
+
+**VERIFIED (Rust, 2026-11-27):** without a checkpoint, an eligible pending steer detaches registered running tools unless it targets `when_waiting`; the mailbox row remains pending and is not delivered yet. `pending_steer_detaches_running_tools_without_delivering_before_a_checkpoint` and `when_waiting_steer_does_not_detach_tools_during_streaming` pass in `agent_session_runtime_mailbox` (22/22).
+
+Periodic control-database tasks now suppress contention errors, which retry at the next tick, while reporting other errors to stderr. `background_sqlite_contention_reporting_is_silent_but_reports_other_errors` checks both outcomes in a child process ([SQLite trace](sqlite.md)). Assistant text extraction also uses the shared public-text helper, so signed narration remains visible while private thinking stays out.
+
 ## Re-pin AgentSettled event (258073c32)
 
 Frozen `agent-session.ts:2183–2203` calls `_finishThinkingTimeoutDispatch` from `finally`, after `_continuePostAgentRuns` completes or fails. The finalizer reports retry completion, rejects a stale dispatch, resets dispatch state, flushes pending run messages, and schedules idle compaction. It starts the extension event `{type: "agent_settled"}`; the first handler runs through its synchronous prefix before the public `{type: "agent_settled", aborted}` event, while later handler work remains fire-and-forget. `aborted` is true when the dispatch was cancelled, or when there is no final error and the last assistant message has stop reason `aborted`.

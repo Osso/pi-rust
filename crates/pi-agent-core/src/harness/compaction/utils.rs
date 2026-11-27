@@ -142,7 +142,12 @@ fn format_section(tag: &str, entries: &[JsString]) -> JsString {
 
 /// Serialize LLM messages to plain text for agent-core summarization prompts.
 pub fn serialize_conversation(messages: &[Message]) -> JsString {
-    serialize_conversation_inner(messages, &serialize_agent_tool_call_argument, truncate_summary_head)
+    serialize_conversation_inner(
+        messages,
+        &serialize_agent_tool_call_argument,
+        truncate_summary_head,
+        &assistant_text_only,
+    )
 }
 
 /// [`serialize_conversation`] with caller-supplied argument and tool-result serializers.
@@ -151,13 +156,24 @@ pub fn serialize_conversation_with_arguments(
     serialize_argument: &dyn Fn(&Value) -> JsString,
     truncate_text: fn(&JsString, usize) -> JsString,
 ) -> JsString {
-    serialize_conversation_inner(messages, serialize_argument, truncate_text)
+    serialize_conversation_inner(messages, serialize_argument, truncate_text, &assistant_text_only)
+}
+
+/// [`serialize_conversation_with_arguments`] with caller-supplied assistant text extraction.
+pub fn serialize_conversation_with_assistant_text(
+    messages: &[Message],
+    serialize_argument: &dyn Fn(&Value) -> JsString,
+    truncate_text: fn(&JsString, usize) -> JsString,
+    assistant_text: &dyn Fn(&AssistantContent) -> Option<JsString>,
+) -> JsString {
+    serialize_conversation_inner(messages, serialize_argument, truncate_text, assistant_text)
 }
 
 fn serialize_conversation_inner(
     messages: &[Message],
     serialize_argument: &dyn Fn(&Value) -> JsString,
     truncate_text: SummaryTruncation,
+    assistant_text: &dyn Fn(&AssistantContent) -> Option<JsString>,
 ) -> JsString {
     let mut parts = Vec::new();
 
@@ -173,7 +189,7 @@ fn serialize_conversation_inner(
                 }
             }
             Message::Assistant(assistant) => {
-                serialize_assistant_message(&assistant.content, serialize_argument, &mut parts);
+                serialize_assistant_message(&assistant.content, serialize_argument, assistant_text, &mut parts);
             }
             Message::ToolResult(result) => {
                 let content = text_blocks(&result.content);
@@ -206,23 +222,20 @@ fn text_blocks(blocks: &[TextOrImageContent]) -> JsString {
 fn serialize_assistant_message(
     content: &[AssistantContent],
     serialize_argument: &dyn Fn(&Value) -> JsString,
+    assistant_text: &dyn Fn(&AssistantContent) -> Option<JsString>,
     parts: &mut Vec<JsString>,
 ) {
     let mut text_parts = Vec::new();
     let mut tool_calls = Vec::new();
 
     for block in content {
-        match block {
-            AssistantContent::Text(text) => text_parts.push(text.text.clone()),
-            AssistantContent::ToolCall(call) => {
-                tool_calls.push(
-                    JsString::from(&call.name)
-                        + "("
-                        + serialize_tool_arguments(&call.arguments, serialize_argument)
-                        + ")",
-                );
-            }
-            AssistantContent::Thinking(_) => {}
+        if let Some(text) = assistant_text(block) {
+            text_parts.push(text);
+        }
+        if let AssistantContent::ToolCall(call) = block {
+            tool_calls.push(
+                JsString::from(&call.name) + "(" + serialize_tool_arguments(&call.arguments, serialize_argument) + ")",
+            );
         }
     }
 
@@ -234,6 +247,13 @@ fn serialize_assistant_message(
     }
     if !tool_calls.is_empty() {
         parts.push(JsString::from("[Assistant tool calls]: ") + JsString::join(tool_calls, "; "));
+    }
+}
+
+fn assistant_text_only(block: &AssistantContent) -> Option<JsString> {
+    match block {
+        AssistantContent::Text(text) => Some(text.text.clone()),
+        _ => None,
     }
 }
 

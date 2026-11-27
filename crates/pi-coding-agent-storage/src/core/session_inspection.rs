@@ -8,6 +8,8 @@ use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, encode_node_utf8}
 use pi_js_compat::node_fs::{decode_node_path, node_fs_error_record, node_path_argument_error};
 use pi_js_compat::string::is_js_whitespace_unit;
 
+use pi_coding_agent_data::core::assistant_narration::is_server_narration_signature;
+
 use super::session_control_db::{ControlDbError, list_session_metadata};
 
 const TAIL_ENTRIES: usize = 30;
@@ -153,17 +155,41 @@ fn text_of(content: Option<&JsValue>) -> JsString {
         Some(JsValue::Array(parts)) => {
             let text = parts
                 .iter()
-                .filter_map(|part| {
-                    let part = part.as_object()?;
-                    if part.get("type").and_then(JsValue::as_string) != Some(&JsString::from("text")) {
-                        return None;
-                    }
-                    part.get("text").and_then(JsValue::as_string).cloned()
-                })
+                .filter_map(|part| part.as_object().map(public_part_text))
                 .collect::<Vec<_>>();
             JsString::join(text, " ")
         }
         _ => JsString::default(),
+    }
+}
+
+fn public_part_text(part: &JsObject) -> JsString {
+    let Some(kind) = part.get("type").and_then(JsValue::as_string) else {
+        return JsString::default();
+    };
+    if kind == "text" {
+        return part
+            .get("text")
+            .and_then(JsValue::as_string)
+            .cloned()
+            .unwrap_or_default();
+    }
+    if kind != "thinking" {
+        return JsString::default();
+    }
+    let Some(thinking) = part.get("thinking").and_then(JsValue::as_string) else {
+        return JsString::default();
+    };
+    let Some(signature) = part.get("thinkingSignature").and_then(JsValue::as_string) else {
+        return JsString::default();
+    };
+    let Ok(signature) = signature.to_utf8() else {
+        return JsString::default();
+    };
+    if is_server_narration_signature(Some(&signature)) {
+        thinking.clone()
+    } else {
+        JsString::default()
     }
 }
 

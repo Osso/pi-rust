@@ -200,6 +200,14 @@ enum AutocompleteState {
     Force,
 }
 
+/// Result of confirming the selected autocomplete suggestion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutocompleteConfirm {
+    None,
+    Applied,
+    Submit,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CursorPlacement {
     Start,
@@ -2040,6 +2048,60 @@ impl Editor {
         self.clear_autocomplete_ui();
     }
 
+    /// Apply the selected suggestion and report whether the caller should submit it.
+    pub fn confirm_autocomplete(&mut self) -> AutocompleteConfirm {
+        let current_line = self
+            .state
+            .lines
+            .get(self.state.cursor_line)
+            .cloned()
+            .unwrap_or_default();
+        let before_cursor = current_line.slice(0, self.state.cursor_col);
+        let submits_command =
+            self.autocomplete_prefix.starts_with("/") && self.is_in_slash_command_name_context(&before_cursor);
+        if !self.apply_selected_completion() {
+            return AutocompleteConfirm::None;
+        }
+        if submits_command {
+            AutocompleteConfirm::Submit
+        } else {
+            self.emit_change();
+            AutocompleteConfirm::Applied
+        }
+    }
+
+    fn apply_selected_completion(&mut self) -> bool {
+        let selected = self
+            .autocomplete_list
+            .as_ref()
+            .and_then(|list| list.get_selected_item().cloned());
+        let Some(selected) = selected else {
+            return false;
+        };
+        let Some(provider) = self.autocomplete_provider.clone() else {
+            return false;
+        };
+        let item = AutocompleteItem {
+            value: selected.value.clone(),
+            label: selected.label.clone(),
+            description: selected.description.clone(),
+        };
+        self.push_undo_snapshot();
+        self.last_action = None;
+        let result = provider.apply_completion(
+            &self.state.lines,
+            self.state.cursor_line,
+            self.state.cursor_col,
+            &item,
+            &self.autocomplete_prefix,
+        );
+        self.state.lines = result.lines;
+        self.state.cursor_line = result.cursor_line;
+        self.set_cursor_col(result.cursor_col);
+        self.cancel_autocomplete();
+        true
+    }
+
     fn update_autocomplete(&mut self) {
         let Some(state) = self.autocomplete_state else {
             return;
@@ -2331,68 +2393,15 @@ impl Component for Editor {
                 return;
             }
             if keybindings.matches(&data, "tui.input.tab") {
-                let selected = self
-                    .autocomplete_list
-                    .as_ref()
-                    .and_then(|list| list.get_selected_item().cloned());
-                if let (Some(selected), Some(provider)) = (selected, self.autocomplete_provider.clone()) {
-                    let item = AutocompleteItem {
-                        value: selected.value.clone(),
-                        label: selected.label.clone(),
-                        description: selected.description.clone(),
-                    };
-                    self.push_undo_snapshot();
-                    self.last_action = None;
-                    let result = provider.apply_completion(
-                        &self.state.lines,
-                        self.state.cursor_line,
-                        self.state.cursor_col,
-                        &item,
-                        &self.autocomplete_prefix,
-                    );
-                    self.state.lines = result.lines;
-                    self.state.cursor_line = result.cursor_line;
-                    self.set_cursor_col(result.cursor_col);
-                    self.cancel_autocomplete();
+                if self.apply_selected_completion() {
                     self.emit_change();
                 }
                 return;
             }
-            if keybindings.matches(&data, "tui.select.confirm") {
-                let selected = self
-                    .autocomplete_list
-                    .as_ref()
-                    .and_then(|list| list.get_selected_item().cloned());
-                if let (Some(selected), Some(provider)) = (selected, self.autocomplete_provider.clone()) {
-                    let item = AutocompleteItem {
-                        value: selected.value.clone(),
-                        label: selected.label.clone(),
-                        description: selected.description.clone(),
-                    };
-                    let current_line = &self.state.lines[self.state.cursor_line];
-                    let before_cursor = current_line.slice(0, self.state.cursor_col);
-                    let submits_command = self.autocomplete_prefix.starts_with("/")
-                        && self.is_in_slash_command_name_context(&before_cursor);
-                    self.push_undo_snapshot();
-                    self.last_action = None;
-                    let result = provider.apply_completion(
-                        &self.state.lines,
-                        self.state.cursor_line,
-                        self.state.cursor_col,
-                        &item,
-                        &self.autocomplete_prefix,
-                    );
-                    self.state.lines = result.lines;
-                    self.state.cursor_line = result.cursor_line;
-                    self.set_cursor_col(result.cursor_col);
-                    if submits_command {
-                        self.cancel_autocomplete();
-                    } else {
-                        self.cancel_autocomplete();
-                        self.emit_change();
-                        return;
-                    }
-                }
+            if keybindings.matches(&data, "tui.select.confirm")
+                && self.confirm_autocomplete() == AutocompleteConfirm::Applied
+            {
+                return;
             }
         }
 

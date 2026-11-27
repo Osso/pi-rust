@@ -1,7 +1,9 @@
 use crate::shared_bundled as bundled;
 use crate::shared_oracle as oracle;
 
-use pi_coding_agent::bundled_extensions::goal::goal_review_evidence::create_goal_review_evidence_controller;
+use pi_coding_agent::bundled_extensions::goal::goal_review_evidence::{
+    ActiveAgentEvidenceReader, create_goal_review_evidence_controller,
+};
 use pi_coding_agent::bundled_extensions::goal::goal_state::{clear_goal, load_or_migrate_active_goal, save_goal};
 use pi_coding_agent::bundled_extensions::goal::goal_types::{
     Goal, GoalReviewInput, GoalReviewKind, GoalSupervisorResponse,
@@ -24,15 +26,19 @@ async fn run_case(steps: &Value) -> Value {
     let manager = ctx.session_manager().unwrap();
     let payloads = Arc::new(Mutex::new(Vec::<Value>::new()));
     let recorded = payloads.clone();
-    let controller = create_goal_review_evidence_controller(Arc::new(move |input| {
-        recorded.lock().unwrap().push(Value::Object(input.payload));
-        Box::pin(async {
-            Ok(GoalSupervisorResponse::Error {
-                display_id: None,
-                reason: "fixture".into(),
+    let list_active_agents: ActiveAgentEvidenceReader = Arc::new(|| Box::pin(async { Ok(Vec::new()) }));
+    let controller = create_goal_review_evidence_controller(
+        Arc::new(move |input| {
+            recorded.lock().unwrap().push(Value::Object(input.payload));
+            Box::pin(async {
+                Ok(GoalSupervisorResponse::Error {
+                    display_id: None,
+                    reason: "fixture".into(),
+                })
             })
-        })
-    }));
+        }),
+        list_active_agents,
+    );
     let mut snapshots = Vec::new();
     let mut reviewed_goal: Option<Goal> = None;
     let mut count = 0;

@@ -955,6 +955,10 @@ impl ExtensionUiContext for RpcUiContext {
         })
     }
 
+    fn supports_questions(&self) -> bool {
+        true
+    }
+
     fn set_theme(&self, _theme: &JsString) -> ThemeSetResult {
         reject_rpc_theme_switch()
     }

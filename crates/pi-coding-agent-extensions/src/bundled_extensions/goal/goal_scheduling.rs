@@ -12,11 +12,20 @@ use pi_js_compat::js_json::{self, JsObject as Map, JsString, JsValue as Value};
 use tokio::task::JoinHandle;
 
 use crate::core::extensions::types::{BoxFuture, ExtensionApi, ExtensionContext, HandlerError};
+use crate::core::multi_agent_store::{AgentLifecycle, is_active_lifecycle};
 
 const PENDING_DECISION_RETRY_DELAY_MS: u64 = 1_000;
 const WAIT_REVIEW_DELAY_MS: u64 = 55 * 60 * 1_000;
 
 pub type TerminalTurn = Vec<AgentMessage>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveAgentEvidence {
+    pub id: JsString,
+    pub name: JsString,
+    pub agent_type: JsString,
+    pub lifecycle: JsString,
+}
 
 pub type GoalScheduledStatus = Arc<dyn Fn(&str) -> Result<(), HandlerError> + Send + Sync>;
 
@@ -95,6 +104,62 @@ fn active_agent_count(details: Option<&Value>) -> f64 {
         return 0.0;
     };
     details.get("activeCount").and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+fn active_agent_evidence(agent: &Value) -> Result<Option<ActiveAgentEvidence>, HandlerError> {
+    let lifecycle = agent_text_field(agent, "lifecycle")?;
+    let lifecycle_value = Value::String(lifecycle.clone());
+    let lifecycle_kind: AgentLifecycle =
+        js_json::from_value(&lifecycle_value).map_err(|error| HandlerError::new(error.to_string()))?;
+    if !is_active_lifecycle(lifecycle_kind) {
+        return Ok(None);
+    }
+    Ok(Some(ActiveAgentEvidence {
+        id: agent_text_field(agent, "id")?,
+        name: agent_text_field(agent, "displayName")?,
+        agent_type: agent_text_field(agent, "agentType")?,
+        lifecycle,
+    }))
+}
+
+fn agent_text_field(agent: &Value, field: &str) -> Result<JsString, HandlerError> {
+    agent
+        .get(field)
+        .and_then(Value::as_string)
+        .cloned()
+        .ok_or_else(|| HandlerError::new(format!("list_agents returned an agent without {field}")))
+}
+
+/// Read the active child agents that the main session can include as review evidence.
+pub async fn list_active_child_agents(pi: ExtensionApi) -> Result<Vec<ActiveAgentEvidence>, HandlerError> {
+    let result = pi
+        .call_tool(
+            "list_agents".to_owned(),
+            serde_json::json!({"parentId":"main"}).into(),
+            None,
+            None,
+        )
+        .await?;
+    if let Some(error) = tool_error(&result, "list_agents") {
+        return Err(error);
+    }
+    let Some(details) = result.details.as_ref() else {
+        return Ok(Vec::new());
+    };
+    let Some(agents) = details.get("agents") else {
+        return Ok(Vec::new());
+    };
+    if agents == &Value::Null {
+        return Ok(Vec::new());
+    }
+    let Some(agents) = agents.as_array() else {
+        return Err(HandlerError::new("list_agents returned invalid agent data"));
+    };
+    agents
+        .iter()
+        .map(active_agent_evidence)
+        .filter_map(Result::transpose)
+        .collect()
 }
 
 fn wait_wake_evidence(result: &AgentToolResult) -> Result<Value, HandlerError> {

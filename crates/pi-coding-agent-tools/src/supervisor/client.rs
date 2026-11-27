@@ -12,7 +12,9 @@ use pi_js_compat::{js_format, node_timers::normalize_timeout_delay};
 use crate::core::session_control_db::{
     ControlDbError, SupervisorReplyRoute, SupervisorRequestKind, SupervisorResponse,
 };
-use crate::supervisor::ensure_running::{EnsureSupervisorAvailabilityError, ensure_supervisor_available};
+use crate::supervisor::ensure_running::{
+    EnsureSupervisorAvailabilityError, EnsureSupervisorAvailableInput, ensure_supervisor_available,
+};
 use crate::supervisor::mail::{
     SupervisorAddress, SupervisorReplyWatcher, SupervisorRequestInput, cancel_submitted_supervisor_request,
     submit_supervisor_request, watch_supervisor_replies,
@@ -130,10 +132,17 @@ async fn resolve_supervisor(
     input: &RequestSupervisorDecisionInput,
     dependencies: &SupervisorClientDependencies,
 ) -> Result<(SupervisorAddress, Option<JsString>), SupervisorResponse> {
-    let ensure_running = dependencies
-        .ensure_running
-        .clone()
-        .unwrap_or_else(|| Arc::new(|path| Box::pin(async move { ensure_supervisor_available(&path) })));
+    let ensure_running = dependencies.ensure_running.clone().unwrap_or_else(|| {
+        Arc::new(|path| {
+            Box::pin(async move {
+                ensure_supervisor_available(EnsureSupervisorAvailableInput {
+                    control_db_path: path,
+                    start_relay: None,
+                })
+                .await
+            })
+        })
+    });
     match ensure_running(input.control_db_path.clone()).await {
         Ok(address) => Ok((address, None)),
         Err(EnsureSupervisorAvailabilityError::NotRunning(address)) => {

@@ -38,7 +38,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Accept optional shared multi-agent controls and emit `agent_updated` snapshots when the store changes.
 - [x] Use session-level `waitForIdle` for command contexts, including retry backoff and queued continuation work.
 - [x] Emit exact fire-and-forget UI requests without retaining editor state; check asynchronous shutdown after command/prompt completion or agent settlement, defer while commands are in flight or the session is streaming, and let an active disposal finish on repeated requests.
-- [x] Send `questions` requests with blocking/tool-call options, parse answers, and emit `extension_ui_dismiss` when an abort or timeout settles the dialog.
+- [x] Send `questions` requests with blocking/tool-call options, preserve optional option `preview`, parse answers, and emit `extension_ui_dismiss` when an abort or timeout settles the dialog.
 - [x] Emit `working_status` events for `setWorkingMessage` calls, including omission when the message is undefined.
 
 ## How it works
