@@ -80,9 +80,13 @@ for await (const line of createInterface({ input: process.stdin })) {
 			};
 			await shareSessionAsGist({
 				session,
-				ui: {},
+				ui: {
+					requestComponentRender() {},
+					requestRender() {},
+					setFocus() {},
+				},
 				editor: {},
-				editorContainer: {},
+				editorContainer: { clear() {}, addChild() {} },
 				showStatus() {},
 				showError() {},
 			});
