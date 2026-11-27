@@ -257,3 +257,7 @@ Source reads with `readFileSync(path, "utf-8")` (settings-manager.ts:282); nativ
 - `supervisorModel` is exposed from merged settings. Sandbox reads honor runtime overrides; a higher-scope approval policy replaces an inherited preset that names a different policy. `setWarnings` merges supplied warning keys and marks only those children as modified.
 - Added native persistence/behavior cases: `repinned_settings_merge_recursively_and_keep_runtime_overrides`, `removed_compaction_percentage_is_reported_on_load`, `higher_scope_approval_policy_replaces_a_conflicting_preset`, and `empty_and_non_object_settings_files_are_reported`.
 - Updated reciprocal `differential_settings_manager` fixtures and TS oracle observations to cover the new compaction keys, nested values, supervisor model, retained legacy percentage data, and project/global file writes. `threshold_helper` now compares both token-count exports against the common pin.
+
+## Re-pin 4d836f6c5 settings type
+
+The frozen `Settings` interface adds optional `server.hub: string` and `server.hubCommand: string[]`. Rust keeps settings as an ordered lossless `JsObject`, so this type-only delta needs no new typed Rust fields. The reciprocal `settings_manager_bidirectional_stale_writers_preserve_unknown_fields` fixture verifies both values survive TypeScript and Rust reloads, unrelated writes, and saves.
