@@ -11,6 +11,16 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Echo an unknown string command and its error text without losing raw UTF-16 units.
 - [x] Dispatch external JSON using literal frozen JsValue semantics; preserve raw ids/types and RPC-local strict equality, truthiness and ToString throws. Retain typed native client APIs.
 - [x] Interrupt resubmits queued RPC text and images, including image-only follow-ups, through the session interrupt path.
+- [x] `clear_session_name` clears the display name, and a later `get_state` omits `sessionName`.
+- [x] `clear_queue` returns and removes queued steering/follow-up text.
+- [x] Tree commands filter custom entries, report the branch-summary prompt setting, navigate to an entry, and abort an active branch summary.
+- [x] With shared controls, list agents, read their transcript messages, and steer by agent id. Without controls, return the frozen unavailable error; unknown agents return the frozen unknown-agent error.
+- [x] Return active tool descriptions, loaded extension paths/errors, effective keybindings/shortcuts, changelog text, and scoped model records. Set scoped models from string IDs and return the updated records.
+- [x] Read and set project trust for the current cwd, relocate to a valid cwd, import a valid JSONL session, and reload an idle runtime.
+- [x] Continue an empty or restored session and return when the run starts. Return successful private-gist viewer URLs from the session-share flow.
+- [x] List session summaries for the current project or all projects, with `path`, `id`, `cwd`, optional `name`, ISO `modified`, `messageCount`, and `firstMessage`.
+- [x] Let extension command contexts open the approval-preset and sandbox-profile selectors through RPC select requests; mark current choices, save selected values, and send notifications.
+- [x] Match the frozen RPC sandbox-selector theme failure: after a profile update, report `Theme not initialized. Call initTheme() first.` as an error notification.
 
 ### Lifecycle
 - [x] Take over stdout before extension binding, using the shared output authority.
@@ -24,22 +34,32 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Evaluate callable statuses immediately with no session override; emit an omitted statusText for undefined, and propagate the original throw. See [status contract](extension-status.md).
 - [x] Preserve dialog response/abort/timeout notification order, cancellation precedence and empty-reply defaults; ignore unsupported factories and reject both theme-setter overloads consistently.
 - [x] If stdin is already closed, resolve a new extension UI dialog to its default without emitting a request.
+- [x] Include current extension footer statuses in `get_state`, including status clearing.
+- [x] Accept optional shared multi-agent controls and emit `agent_updated` snapshots when the store changes.
 - [x] Use session-level `waitForIdle` for command contexts, including retry backoff and queued continuation work.
 - [x] Emit exact fire-and-forget UI requests without retaining editor state; check asynchronous shutdown after command/prompt completion or agent settlement, defer while commands are in flight or the session is streaming, and let an active disposal finish on repeated requests.
+- [x] Send `questions` requests with blocking/tool-call options, parse answers, and emit `extension_ui_dismiss` when an abort or timeout settles the dialog.
+- [x] Emit `working_status` events for `setWorkingMessage` calls, including omission when the message is undefined.
 
 ## How it works
 - [Source/branch traceability](../porting/traceability/rpc-mode.md)
 - [JSONL framing](rpc-jsonl.md)
 
 ## Implementation inventory
-- `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: RPC lifecycle, commands, extension UI and output.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: RPC lifecycle, command routing, optional multi-agent controls, extension UI and output.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_mode/agents.rs`: agent listing, read-only transcript reads, and steering commands.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_mode/info.rs`: TUI information, scoped models, session controls, project trust, and session sharing.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_mode/selectors.rs`: approval and sandbox selector flows.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_mode/sessions.rs`: RPC session listing and summary projection.
 - `crates/pi-coding-agent/src/modes/rpc/jsonl.rs`: input framing, serialization authority, and startup-input EOF notification.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode/input.rs`: startup input queue/dialog routing, RPC Bash routing, literal command ingress, and approved per-field core boundary checks.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_types.rs`: RPC command and event wire records, including UI-question and session-state fields.
 - `crates/pi-coding-agent-base/src/core/output_guard.rs`: shared takeover/output/backpressure authority.
 
 ## Tests asserting this spec
-- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes, including `rpc_interrupt_preserves_queued_images_like_frozen`, startup-dialog response/EOF, runtime diagnostics, RPC Bash results/operations/failures, and shared signal handling. Targeted re-pin tests pass: startup reply/EOF 2/2, diagnostics 1/1, Bash 5/5, signals 6/6. The full mode suite and workspace Clippy remain at the integration gate.
-- `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: `dialog_after_stdin_eof_returns_default_without_emitting_request` and dialog behavior tests.
+- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes, including `rpc_interrupt_preserves_queued_images_like_frozen`, startup-dialog response/EOF, runtime diagnostics, RPC Bash results/operations/failures, shared signal handling, information/session commands, and selector flows. The final `differential_rpc_mode::rpc_` filter passes 50/50.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: `rpc_agent_controls_accept_server_steering_and_a_shared_store`, `rpc_agent_store_updates_emit_the_current_snapshot`, `agent_commands_list_transcripts_and_route_steering`, `dialog_after_stdin_eof_returns_default_without_emitting_request`, and dialog behavior tests.
+- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: `rpc_agent_commands_without_controls_match_frozen_errors` compares all three unavailable-command responses; `rpc_clear_session_name_matches_frozen_and_clears_the_state` checks the clear response and its effect on `get_state`; `rpc_tree_commands_match_frozen_state_and_navigation` covers custom-entry filtering, tree state, navigation, and branch-summary abort; `rpc_clear_queue_returns_and_removes_queued_messages` proves queue removal against frozen with state and transcript checks; `rpc_questions_dialog_round_trips_answers_and_request_options` and `rpc_question_timeout_dismisses_the_client_dialog` cover the new question UI flow; `rpc_extension_state_filters_custom_entries_and_keeps_live_statuses` checks non-empty status snapshots and custom-type filtering; `rpc_fire_and_forget_ui_methods_emit_exact_requests_without_editor_state` checks exact working-status events.
 - `crates/pi-coding-agent/tests/agent_session.rs`: `wait_for_idle_spans_retry_backoff_and_queued_continuation` covers the shared session-level wait used by the RPC command context.
 - `oracle/rpc-mode-fixture.mts`: actual-source extension fixture.
 

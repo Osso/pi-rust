@@ -412,6 +412,24 @@ async fn rpc_client_line_dispatch_ignores_non_object_or_untyped_frames() {
 }
 
 #[tokio::test]
+async fn rpc_client_forwards_new_rpc_event_variants_as_raw_values() {
+    let mut source = oracle::TsOracle::spawn("rpc-client-oracle.mts", SOURCE);
+    let events = pi_js_compat::js_json!([
+        {"type":"agent_updated","agent":{"id":"agent-1","displayName":"helper"}},
+        {"type":"working_status","message":"Waiting for Supervisor"}
+    ]);
+    let request = pi_js_compat::js_json!({
+        "operation":"collect",
+        "events":events.clone(),
+        "reply":{"type":"response","success":true,"command":"prompt"}
+    });
+    let expected = source.request(&request);
+    let collected = expected["value"].as_array().expect("collected events");
+    assert_eq!(&collected[..2], events.as_array().expect("fixture events"));
+    assert_eq!(native(&request).await, expected);
+}
+
+#[tokio::test]
 async fn rpc_client_honors_the_runtime_executable_and_argument_order() {
     // Frozen rpc-client.ts:98-106 uses executablePath, then nodeArgs/cliPath/mode/provider/model/args.
     use std::os::unix::fs::PermissionsExt;

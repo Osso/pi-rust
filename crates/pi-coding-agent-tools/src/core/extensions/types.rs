@@ -201,6 +201,35 @@ pub struct ExtensionUiDialogOptions {
     /// Timeout in milliseconds.
     pub timeout: Option<f64>,
     pub secret: Option<bool>,
+    pub blocking: Option<bool>,
+    pub tool_call_id: Option<JsString>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionUiQuestionOption {
+    pub label: JsString,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<JsString>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionUiQuestion {
+    pub question: JsString,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header: Option<JsString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<ExtensionUiQuestionOption>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub multi_select: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionUiQuestionsResult {
+    pub answers: JsObject,
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -657,6 +686,19 @@ pub trait ExtensionUiContext: Send + Sync {
         _prefill: Option<&JsString>,
     ) -> BoxFuture<'a, Result<Option<JsString>, CallbackError>> {
         Box::pin(async { Ok(None) })
+    }
+
+    fn questions<'a>(
+        &'a self,
+        _questions: &'a [ExtensionUiQuestion],
+        _opts: Option<&ExtensionUiDialogOptions>,
+    ) -> BoxFuture<'a, Result<ExtensionUiQuestionsResult, CallbackError>> {
+        Box::pin(async {
+            Ok(ExtensionUiQuestionsResult {
+                answers: JsObject::new(),
+                cancelled: true,
+            })
+        })
     }
 
     fn get_all_themes(&self) -> Vec<ThemeInfo> {

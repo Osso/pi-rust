@@ -28,6 +28,11 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
     let pending_shutdown = config.get("pendingShutdown").and_then(JsValue::as_bool) == Some(true);
     let shutdown_flood = config.get("shutdownFlood").and_then(JsValue::as_bool) == Some(true);
     let ui_probe = config.get("uiProbe").and_then(JsValue::as_bool) == Some(true);
+    let approval_selector_probe = config.get("selectorProbe").and_then(JsValue::as_string) == Some(&"approval".into());
+    let sandbox_selector_probe = config.get("selectorProbe").and_then(JsValue::as_string) == Some(&"sandbox".into());
+    let questions_probe = config.get("questionsProbe").and_then(JsValue::as_bool) == Some(true);
+    let questions_timeout = config.get("questionsTimeout").and_then(JsValue::as_f64);
+    let state_probe = config.get("stateProbe").and_then(JsValue::as_bool) == Some(true);
     let fire_probe = config.get("fireProbe").and_then(JsValue::as_bool) == Some(true);
     let shutdown_command = config.get("shutdownCommand").and_then(JsValue::as_bool) == Some(true);
     let ui_timeout = config.get("uiTimeout").and_then(JsValue::as_f64);
@@ -110,6 +115,8 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
                         let ui = context.ui()?;
                         let high = JsString::from_utf16(vec![0xd800]);
                         let low = JsString::from_utf16(vec![0xdc00]);
+                        ui.set_working_message(Some(&"working".into()));
+                        ui.set_working_message(None);
                         ui.notify(&(JsString::from("notice-") + &high), None)?;
                         ui.notify(
                             &"warning".into(),
@@ -137,6 +144,34 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
                             stringify_lossless(&pi_js_compat::js_json!({"editor":ui.get_editor_text()?})),
                         )
                         .unwrap();
+                        Ok(())
+                    })
+                }),
+            )
+            .unwrap();
+        }
+        if approval_selector_probe {
+            api.register_command(
+                "rpc-selectors-fixture",
+                None,
+                None,
+                Arc::new(|_, context| {
+                    Box::pin(async move {
+                        context.show_approval_selector()?;
+                        Ok(())
+                    })
+                }),
+            )
+            .unwrap();
+        }
+        if sandbox_selector_probe {
+            api.register_command(
+                "rpc-selectors-fixture",
+                None,
+                None,
+                Arc::new(|_, context| {
+                    Box::pin(async move {
+                        context.show_sandbox_selector()?;
                         Ok(())
                     })
                 }),
@@ -177,6 +212,80 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
                         let editor = ui.editor(&"editor".into(), None).await.map_err(HandlerError::from)?;
                         let report = pi_js_compat::js_json!({"values":[selected,confirmed,input,editor]});
                         std::fs::write(root.join("ui-report.json"), stringify_lossless(&report)).unwrap();
+                        Ok(())
+                    })
+                }),
+            )
+            .unwrap();
+        }
+        if state_probe {
+            let state_api = api.clone();
+            api.register_command(
+                "rpc-state-fixture",
+                None,
+                None,
+                Arc::new(move |_, context| {
+                    let state_api = state_api.clone();
+                    Box::pin(async move {
+                        let ui = context.ui()?;
+                        ui.set_status(
+                            &"goal".into(),
+                            Some(ExtensionStatus::Text("Goal: fix the footer".into())),
+                        )?;
+                        ui.set_status(&"bwrap".into(), Some(ExtensionStatus::Text("bwrap: workspace".into())))?;
+                        ui.set_status(&"old".into(), Some(ExtensionStatus::Text("remove me".into())))?;
+                        ui.set_status(&"old".into(), None)?;
+                        state_api.append_entry(
+                            &"supervisor-status".into(),
+                            Some(pi_js_compat::js_json!({"message":"Waiting for Supervisor…","displayId":"d1"})),
+                        )?;
+                        state_api.append_entry(&"other-entry".into(), Some(pi_js_compat::js_json!({"value":1})))?;
+                        state_api.append_entry(
+                            &"supervisor-status".into(),
+                            Some(pi_js_compat::js_json!({"message":"Continue.","displayId":"d1"})),
+                        )?;
+                        Ok(())
+                    })
+                }),
+            )
+            .unwrap();
+        }
+        if questions_probe {
+            let root = root.clone();
+            api.register_command(
+                "rpc-questions-fixture",
+                None,
+                None,
+                Arc::new(move |_, context| {
+                    let root = root.clone();
+                    Box::pin(async move {
+                        let ui = context.ui()?;
+                        let questions = [pi_coding_agent::core::extensions::types::ExtensionUiQuestion {
+                            question: "Favorite color?".into(),
+                            header: Some("Color".into()),
+                            options: Some(vec![
+                                pi_coding_agent::core::extensions::types::ExtensionUiQuestionOption {
+                                    label: "Blue".into(),
+                                    description: Some("Cool".into()),
+                                },
+                            ]),
+                            multi_select: Some(false),
+                        }];
+                        let options = pi_coding_agent::core::extensions::types::ExtensionUiDialogOptions {
+                            timeout: questions_timeout,
+                            blocking: Some(true),
+                            tool_call_id: Some("tool-42".into()),
+                            ..Default::default()
+                        };
+                        let result = ui
+                            .questions(&questions, Some(&options))
+                            .await
+                            .map_err(HandlerError::from)?;
+                        let report = JsValue::object([
+                            ("answers", JsValue::Object(result.answers)),
+                            ("cancelled", JsValue::Bool(result.cancelled)),
+                        ]);
+                        std::fs::write(root.join("questions-report.json"), stringify_lossless(&report)).unwrap();
                         Ok(())
                     })
                 }),

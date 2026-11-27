@@ -9,10 +9,10 @@ pub use rpc_client::{
     ExportHtmlResult, ForkMessage, ForkResult, ModelInfo, RpcClient, RpcClientError, RpcClientOptions,
     RpcEventListener, RpcEventSubscription, TreeResult,
 };
-pub use rpc_mode::run_rpc_mode;
+pub use rpc_mode::{RpcAgentControls, run_rpc_mode};
 pub use rpc_types::{
-    ExtensionUiRequestTag, ExtensionUiResponseTag, NotifyType, QueueMode, RpcCommand, RpcCommandBody,
-    RpcExtensionUiRequest, RpcExtensionUiRequestPayload, RpcExtensionUiResponse, RpcExtensionUiResponsePayload,
-    RpcResponse, RpcResponseTag, RpcSessionState, RpcSlashCommand, RpcSlashCommandSource, StreamingBehavior,
-    WidgetPlacement,
+    ExtensionUiRequestTag, ExtensionUiResponseTag, NotifyType, QueueMode, RpcAgentUpdatedEvent, RpcCommand,
+    RpcCommandBody, RpcExtensionUiDismiss, RpcExtensionUiRequest, RpcExtensionUiRequestPayload, RpcExtensionUiResponse,
+    RpcExtensionUiResponsePayload, RpcResponse, RpcResponseTag, RpcSessionScope, RpcSessionState, RpcSessionSummary,
+    RpcSlashCommand, RpcSlashCommandSource, RpcWorkingStatusEvent, StreamingBehavior, WidgetPlacement,
 };
