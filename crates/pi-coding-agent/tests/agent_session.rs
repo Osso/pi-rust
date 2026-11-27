@@ -421,6 +421,15 @@ fn retry_completion_response() -> pi_ai::types::AssistantMessage {
     )
 }
 
+fn visible_retry_completion_response() -> pi_ai::types::AssistantMessage {
+    let mut response = retry_completion_response();
+    response.content.insert(
+        0,
+        pi_ai::types::AssistantContent::Text(pi_ai::types::TextContent::new("Done.")),
+    );
+    response
+}
+
 fn signed_narration_block(text: &str) -> pi_ai::types::AssistantContent {
     let mut narration = pi_ai::types::ThinkingContent::new(text);
     narration.thinking_signature = Some("CAQSEwoRCBIYAjgBQgluYXJyYXRpb24=".to_owned());
@@ -817,7 +826,7 @@ async fn wait_for_idle_spans_retry_backoff_and_queued_continuation() {
             let started = Arc::clone(&retry_request_started_factory);
             Box::pin(async move {
                 started.notify_one();
-                Ok(retry_completion_response())
+                Ok(visible_retry_completion_response())
             })
         })),
         pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, snapshot, _| {
@@ -830,7 +839,7 @@ async fn wait_for_idle_spans_retry_backoff_and_queued_continuation() {
             Box::pin(async move {
                 started.notify_one();
                 release.notified().await;
-                Ok(retry_completion_response())
+                Ok(visible_retry_completion_response())
             })
         })),
     ]);
