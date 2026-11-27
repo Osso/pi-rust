@@ -344,7 +344,7 @@ fn supervisor_interrupt_persistence_matches_frozen_source_bidirectionally() {
         source_relay
             .get("messageId")
             .and_then(JsValue::as_string)
-            .is_some_and(|message_id| message_id.starts_with(&JsString::from("supervisor_interrupt:worker-session:")))
+            .is_some_and(|message_id| message_id.starts_with(JsString::from("supervisor_interrupt:worker-session:")))
     );
     assert!(
         native_relay
