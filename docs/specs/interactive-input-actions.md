@@ -4,6 +4,7 @@ Frozen `interactive-mode.ts` defines these visible input results:
 
 - Ctrl+C clears the editor unless the previous Ctrl+C was less than 500ms ago. Only that shorter interval requests shutdown. Update the remembered press time after successful clearing.
 - Thinking visibility toggles its saved setting, rebuilds restored messages, and updates the live assistant tail without discarding it. Report `Thinking blocks: hidden` or `Thinking blocks: visible`.
+- Thinking-level cycling mutates the currently viewed session. In a child view, it must not change the main session.
 - Queue restoration clears session and compaction queues. Restore session steering followed by compaction steering, then session follow-ups followed by compaction follow-ups. Join queued input before current editor input with double newlines; omit whitespace-only combined sections without trimming retained text.
 - Dequeue reports `No queued messages to restore`, `Restored 1 queued message to editor`, or `Restored N queued messages to editor`. Clear the pending-message display even when no queued input remains.
 - Tree selection compares the selected entry with the current session leaf when the user activates it. If the leaf moved while the selector was open, navigate to the selected entry instead of reporting `Already at this point` from the stale opening leaf.

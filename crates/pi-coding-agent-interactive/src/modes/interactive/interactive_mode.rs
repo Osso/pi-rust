@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 use pi_agent_core::agent::types::{AgentEvent, AgentMessage};
+use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::auth::types::{AuthEvent, AuthInteraction, AuthPrompt, AuthPromptKind};
 use pi_ai::request::{CallbackError, Fetch, HttpRequest};
 use pi_ai::types::{AssistantMessage, ImageContent, Model};
@@ -6471,17 +6472,48 @@ impl InteractiveMode {
         ));
     }
 
-    fn cycle_thinking_level(&self) {
-        let result = self.session().cycle_thinking_level();
-        match result {
-            Ok(None) => self.show_status("Current model does not support thinking"),
-            Ok(Some(level)) => {
-                self.footer.borrow_mut().invalidate();
-                self.update_editor_border_color();
-                self.show_status(&js_format!("Thinking level: {}", level.as_str()));
-            }
-            Err(error) => self.show_error(error.message()),
+    fn next_thinking_level(model: &Model, current: ThinkingLevel) -> Option<ThinkingLevel> {
+        if !model.reasoning {
+            return None;
         }
+        let levels: Vec<_> = pi_ai::models::get_supported_thinking_levels(model)
+            .into_iter()
+            .map(crate::core::agent_session::thinking_level_from_model)
+            .collect();
+        let next_index = levels
+            .iter()
+            .position(|level| *level == current)
+            .map_or(0, |index| (index + 1) % levels.len());
+        levels.get(next_index).copied()
+    }
+
+    fn cycle_thinking_level(&self) {
+        let target = match self.resolve_viewed_session_target() {
+            Ok(target) => target,
+            Err(error) => {
+                self.show_error(error.message);
+                return;
+            }
+        };
+        let Some(model) = target.model() else {
+            self.show_status("Current model does not support thinking");
+            return;
+        };
+        let Some(level) = Self::next_thinking_level(&model, target.thinking_level()) else {
+            self.show_status("Current model does not support thinking");
+            return;
+        };
+        if let Err(error) = target.set_thinking_level(level).map_err(CallbackError::from) {
+            self.show_error(error.message);
+            return;
+        }
+        if let Err(error) = self.refresh_selected_agent_footer_override() {
+            self.show_error(error.message);
+            return;
+        }
+        self.footer.borrow_mut().invalidate();
+        self.update_editor_border_color();
+        self.show_status(&js_format!("Thinking level: {}", level.as_str()));
         self.ui.request_render();
     }
 
@@ -16046,6 +16078,49 @@ mod ui_tests {
                 let footer = mode.build_selected_agent_footer_override().unwrap().unwrap();
                 assert_eq!(footer.context_usage.unwrap().tokens, Some(fresh_usage_tokens));
 
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn thinking_cycle_mutates_the_viewed_child_not_main() {
+        use crate::bundled_extensions::agents_core::session_factories::AgentSessionMutationTarget;
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let (child_mode, _child_terminal, _child_faux, _child_temp) = build_mode_with_persisted_session().await;
+                let child_session = child_mode.session();
+                child_session
+                    .set_thinking_level(pi_agent_core::harness::types::ThinkingLevel::Off)
+                    .unwrap();
+                let main_level = mode.session().thinking_level();
+                let child_target = Arc::new(AgentSessionMutationTarget::new(child_session.clone()));
+                bind_interactive_mode_session_mutation_target_resolver(
+                    &mode,
+                    Arc::new(move || Ok(Some(ResolvedMutationTarget::Interactive(child_target.clone())))),
+                );
+                *mode.child_view.borrow_mut() = Some(ChildAgentView {
+                    transcript_path: None,
+                    agent_id: "child".into(),
+                    live_session: None,
+                    live_event_subscription: None,
+                    session_manager: Some(child_session.session_manager_handle()),
+                    watcher: None,
+                    watch_path: None,
+                    reload_deadline: None,
+                    watch_retry_deadline: None,
+                    reload_retries: 0,
+                });
+
+                mode.cycle_thinking_level();
+
+                assert_eq!(mode.session().thinking_level(), main_level);
+                assert_eq!(
+                    child_session.thinking_level(),
+                    pi_agent_core::harness::types::ThinkingLevel::Minimal
+                );
                 mode.stop().unwrap();
             })
             .await;
