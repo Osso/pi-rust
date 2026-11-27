@@ -113,7 +113,16 @@ impl ServerHub {
             return None;
         }
 
-        let (sessions, questions) = self.links.get_mut(&host_id).map_or_else(
+        let (sessions, questions) = self.take_cached_inventory(&host_id);
+        let token = self.insert_link(host_id, server_instance_id, write, sessions, questions);
+        self.request_snapshot(&token, "list_sessions");
+        self.request_snapshot(&token, "list_questions");
+        self.publish_machine_for(&token.host_id);
+        Some(token)
+    }
+
+    fn take_cached_inventory(&mut self, host_id: &str) -> (IndexMap<String, JsValue>, IndexMap<String, JsValue>) {
+        self.links.get_mut(host_id).map_or_else(
             || (IndexMap::new(), IndexMap::new()),
             |previous| {
                 (
@@ -121,9 +130,23 @@ impl ServerHub {
                     std::mem::take(&mut previous.questions),
                 )
             },
-        );
+        )
+    }
+
+    fn insert_link(
+        &mut self,
+        host_id: String,
+        server_instance_id: JsString,
+        write: HubWrite,
+        sessions: IndexMap<String, JsValue>,
+        questions: IndexMap<String, JsValue>,
+    ) -> HubLinkToken {
         self.next_link_generation = self.next_link_generation.wrapping_add(1);
         let generation = self.next_link_generation;
+        let token = HubLinkToken {
+            host_id: host_id.clone(),
+            generation,
+        };
         let link = HubLink {
             host_id: host_id.clone(),
             server_instance_id,
@@ -136,21 +159,8 @@ impl ServerHub {
             sessions,
             questions,
         };
-        self.links.insert(host_id.clone(), link);
-        let token = HubLinkToken {
-            host_id: host_id.clone(),
-            generation,
-        };
-        self.request_snapshot(&token, "list_sessions");
-        self.request_snapshot(&token, "list_questions");
-        if let Some(link) = self.links.get(&host_id) {
-            let machine = self.machine(link);
-            self.publish(object([
-                ("type", JsValue::String("machine_updated".into())),
-                ("machine", machine),
-            ]));
-        }
-        Some(token)
+        self.links.insert(host_id, link);
+        token
     }
 
     pub fn disconnect(&mut self, token: &HubLinkToken) {
@@ -313,60 +323,61 @@ impl ServerHub {
         let Some(id) = string_field(frame, "id") else {
             return;
         };
-        let Some(link) = self.current_link_mut(token) else {
+        let Some((host_id, pending)) = self.take_pending_response(token, &id) else {
             return;
         };
-        let Some(pending) = link.pending.shift_remove(&id) else {
-            return;
-        };
-        let host_id = link.host_id.clone();
-        if let Some(client_id) = pending.client_id {
-            if let Some(client) = self.clients.get(&client_id) {
-                let mut response = frame.clone();
-                if frame.get("success").and_then(JsValue::as_bool) == Some(true)
-                    && let Some(data) = frame.get("data")
-                {
-                    set_field(&mut response, "data", tag_list_entries(data, &host_id));
-                }
-                if let Some(request_id) = pending.request_id {
-                    set_field(&mut response, "id", request_id);
-                } else {
-                    remove_field(&mut response, "id");
-                }
-                set_field(&mut response, "hostId", JsValue::String(host_id.into()));
-                client.send(response);
-            }
+        let PendingRequest {
+            request_id,
+            command,
+            client_id,
+        } = pending;
+        if let Some(client_id) = client_id {
+            self.forward_client_response(&client_id, request_id, frame, &host_id);
             return;
         }
+        self.replace_snapshot(token, &command, frame, &host_id);
+    }
+
+    fn take_pending_response(&mut self, token: &HubLinkToken, id: &str) -> Option<(String, PendingRequest)> {
+        let link = self.current_link_mut(token)?;
+        let pending = link.pending.shift_remove(id)?;
+        Some((link.host_id.clone(), pending))
+    }
+
+    fn forward_client_response(&self, client_id: &str, request_id: Option<JsValue>, frame: &JsValue, host_id: &str) {
+        let Some(client) = self.clients.get(client_id) else {
+            return;
+        };
+        let mut response = frame.clone();
+        if frame.get("success").and_then(JsValue::as_bool) == Some(true)
+            && let Some(data) = frame.get("data")
+        {
+            set_field(&mut response, "data", tag_list_entries(data, host_id));
+        }
+        if let Some(request_id) = request_id {
+            set_field(&mut response, "id", request_id);
+        } else {
+            remove_field(&mut response, "id");
+        }
+        set_field(&mut response, "hostId", JsValue::String(host_id.into()));
+        client.send(response);
+    }
+
+    fn replace_snapshot(&mut self, token: &HubLinkToken, command: &str, frame: &JsValue, host_id: &str) {
         if frame.get("success").and_then(JsValue::as_bool) != Some(true) {
             let error = frame.get("error").map(stringify_lossless).unwrap_or_default();
-            eprintln!("pi server hub: {} on {} failed: {}", pending.command, host_id, error);
+            eprintln!("pi server hub: {command} on {host_id} failed: {error}");
             return;
         }
-        let data = frame.get("data").and_then(JsValue::as_object);
-        let Some(entries) = data.and_then(|data| {
-            let key = if pending.command == "list_sessions" {
-                "sessions"
-            } else {
-                "questions"
-            };
-            data.get(&JsString::from(key)).and_then(JsValue::as_array)
-        }) else {
-            return;
-        };
-        let scope = if pending.command == "list_sessions" {
+        let scope = if command == "list_sessions" {
             "sessions"
         } else {
             "questions"
         };
-        if let Some(link) = self.current_link_mut(token) {
-            let snapshot = entries_by_id(entries, if scope == "sessions" { "sessionId" } else { "questionId" });
-            if scope == "sessions" {
-                link.sessions = snapshot;
-            } else {
-                link.questions = snapshot;
-            }
-        }
+        let Some(snapshot) = snapshot_entries(frame, scope) else {
+            return;
+        };
+        self.store_snapshot(token, scope, snapshot);
         self.publish(object([
             ("type", JsValue::String("resync_required".into())),
             ("scope", JsValue::String(scope.into())),
@@ -374,41 +385,54 @@ impl ServerHub {
         ]));
     }
 
+    fn store_snapshot(&mut self, token: &HubLinkToken, scope: &str, snapshot: IndexMap<String, JsValue>) {
+        let Some(link) = self.current_link_mut(token) else {
+            return;
+        };
+        if scope == "sessions" {
+            link.sessions = snapshot;
+        } else {
+            link.questions = snapshot;
+        }
+    }
+
     fn apply_snapshot_event(&mut self, token: &HubLinkToken, frame: &JsValue) {
-        let event_type = string_field(frame, "type").unwrap_or_default();
-        let host_id = {
-            let Some(link) = self.current_link_mut(token) else {
-                return;
-            };
-            match event_type.as_str() {
-                "session_updated" => {
-                    if let Some(session) = frame.get("session")
-                        && let Some(session_id) = string_field(session, "sessionId")
-                    {
-                        link.sessions.insert(session_id, session.clone());
-                    }
-                }
-                "session_removed" => {
-                    if let Some(session_id) = string_field(frame, "sessionId") {
-                        link.sessions.shift_remove(&session_id);
-                    }
-                }
-                "question_updated" => {
-                    if let Some(question) = frame.get("question")
-                        && let Some(question_id) = string_field(question, "questionId")
-                    {
-                        if string_field(question, "state").as_deref() == Some("pending") {
-                            link.questions.insert(question_id, question.clone());
-                        } else {
-                            link.questions.shift_remove(&question_id);
-                        }
-                    }
-                }
-                _ => return,
-            }
-            link.host_id.clone()
+        let Some(host_id) = self.update_snapshot_from_event(token, frame) else {
+            return;
         };
         self.publish(add_host_id(frame.clone(), &host_id));
+    }
+
+    fn update_snapshot_from_event(&mut self, token: &HubLinkToken, frame: &JsValue) -> Option<String> {
+        let event_type = string_field(frame, "type").unwrap_or_default();
+        let link = self.current_link_mut(token)?;
+        match event_type.as_str() {
+            "session_updated" => {
+                if let Some(session) = frame.get("session")
+                    && let Some(session_id) = string_field(session, "sessionId")
+                {
+                    link.sessions.insert(session_id, session.clone());
+                }
+            }
+            "session_removed" => {
+                if let Some(session_id) = string_field(frame, "sessionId") {
+                    link.sessions.shift_remove(&session_id);
+                }
+            }
+            "question_updated" => {
+                if let Some(question) = frame.get("question")
+                    && let Some(question_id) = string_field(question, "questionId")
+                {
+                    if string_field(question, "state").as_deref() == Some("pending") {
+                        link.questions.insert(question_id, question.clone());
+                    } else {
+                        link.questions.shift_remove(&question_id);
+                    }
+                }
+            }
+            _ => return None,
+        }
+        Some(link.host_id.clone())
     }
 
     fn machine(&self, link: &HubLink) -> JsValue {
@@ -459,6 +483,16 @@ fn track(link: &mut HubLink, pending: PendingRequest) -> String {
     let id = format!("hub-{}", link.next_id);
     link.pending.insert(id.clone(), pending);
     id
+}
+
+fn snapshot_entries(frame: &JsValue, scope: &str) -> Option<IndexMap<String, JsValue>> {
+    let id_key = if scope == "sessions" { "sessionId" } else { "questionId" };
+    let entries = frame
+        .get("data")
+        .and_then(JsValue::as_object)
+        .and_then(|data| data.get(&JsString::from(scope)))
+        .and_then(JsValue::as_array)?;
+    Some(entries_by_id(entries, id_key))
 }
 
 fn entries_by_id(entries: &[JsValue], key: &str) -> IndexMap<String, JsValue> {

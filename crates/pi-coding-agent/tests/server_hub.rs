@@ -77,6 +77,101 @@ fn hub_routes_requests_replies_and_events_with_host_tags() {
 }
 
 #[test]
+fn hub_tags_spoke_session_and_question_list_responses() {
+    let mut source = oracle::TsOracle::spawn("server-hub-oracle.ts", "packages/coding-agent/src/cli/server-hub.ts");
+    let expected: Value = source.request(&json!({"id":5,"operation":"listResponses"}));
+
+    let mut hub = ServerHub::new("agent-server".into());
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let sent_copy = Arc::clone(&sent);
+    let link = hub
+        .register(
+            "travel-laptop".into(),
+            "travel-instance".into(),
+            Arc::new(move |value| sent_copy.lock().expect("sent frames lock").push(value)),
+        )
+        .expect("register spoke");
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let received_copy = Arc::clone(&received);
+    let client = hub.add_client(Arc::new(move |value| {
+        received_copy.lock().expect("received frames lock").push(value);
+    }));
+    assert!(hub.forward(
+        &client,
+        &frame(json!({"id":"client-sessions","type":"list_sessions","hostId":"travel-laptop"}))
+    ));
+    assert!(hub.forward(
+        &client,
+        &frame(json!({"id":"client-questions","type":"list_questions","hostId":"travel-laptop"}))
+    ));
+    let forwarded = sent
+        .lock()
+        .expect("sent frames lock")
+        .iter()
+        .skip(2)
+        .cloned()
+        .collect::<Vec<_>>();
+    hub.accept(
+        &link,
+        &frame(json!({
+            "type":"response","id":wire(&forwarded[0])["id"],"command":"list_sessions","success":true,
+            "data":{"sessions":[{"sessionId":"s1","status":"idle"}]}
+        })),
+    );
+    hub.accept(
+        &link,
+        &frame(json!({
+            "type":"response","id":wire(&forwarded[1])["id"],"command":"list_questions","success":true,
+            "data":{"questions":[{"questionId":"q1","state":"pending"}]}
+        })),
+    );
+    let actual = json!({
+        "forwarded": forwarded.iter().map(wire).collect::<Vec<_>>(),
+        "received": received.lock().expect("received frames lock").iter().map(wire).collect::<Vec<_>>(),
+    });
+    assert_eq!(actual, expected["result"]);
+}
+
+#[test]
+fn hub_session_inventory_events_update_cache_and_publish_host_tags() {
+    let mut source = oracle::TsOracle::spawn("server-hub-oracle.ts", "packages/coding-agent/src/cli/server-hub.ts");
+    let expected: Value = source.request(&json!({"id":6,"operation":"sessionEvents"}));
+
+    let mut hub = ServerHub::new("agent-server".into());
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let events_copy = Arc::clone(&events);
+    hub.add_listener(Arc::new(move |value| {
+        events_copy.lock().expect("events lock").push(value)
+    }));
+    let link = hub
+        .register("travel-laptop".into(), "travel-instance".into(), Arc::new(|_| {}))
+        .expect("register spoke");
+    hub.accept(
+        &link,
+        &frame(json!({
+            "type":"session_updated","client":"hub",
+            "session":{"sessionId":"s1","status":"running"}
+        })),
+    );
+    hub.accept(
+        &link,
+        &frame(json!({
+            "type":"session_updated","client":"hub",
+            "session":{"sessionId":"s2","status":"idle"}
+        })),
+    );
+    hub.accept(
+        &link,
+        &frame(json!({"type":"session_removed","client":"hub","sessionId":"s1"})),
+    );
+    let actual = json!({
+        "sessions": hub.cached_sessions().iter().map(wire).collect::<Vec<_>>(),
+        "events": events.lock().expect("events lock").iter().skip(1).map(wire).collect::<Vec<_>>(),
+    });
+    assert_eq!(actual, expected["result"]);
+}
+
+#[test]
 fn hub_keeps_snapshots_stale_offline_and_refreshes_after_reconnect() {
     let mut source = oracle::TsOracle::spawn("server-hub-oracle.ts", "packages/coding-agent/src/cli/server-hub.ts");
     let expected: Value = source.request(&json!({"id":2,"operation":"snapshot"}));

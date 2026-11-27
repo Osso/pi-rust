@@ -21,7 +21,17 @@ type ServerHubApi = {
 	ServerHub: new (hostId?: string) => ServerHub;
 	reconnectDelay: (attempt: number, random?: () => number) => number;
 };
-type Request = { id: number; operation: "routing" | "snapshot" | "disconnect" | "removeClient" | "delay" };
+type Request = {
+	id: number;
+	operation:
+		| "routing"
+		| "snapshot"
+		| "listResponses"
+		| "sessionEvents"
+		| "disconnect"
+		| "removeClient"
+		| "delay";
+};
 
 function readSourcePath(): string {
 	const sourcePath = process.argv[2];
@@ -40,6 +50,67 @@ function routeFrames(api: ServerHubApi): Record<string, unknown> {
 	hub.accept(link, { type: "response", id: "hub-3", command: "attach_session", success: true, data: {} });
 	hub.accept(link, { type: "session_event", sessionId: "s1", sequence: 1, client: client.id });
 	return { forwarded: sent.at(-1), received };
+}
+
+function forwardListRequest(
+	hub: ServerHub,
+	client: HubClient,
+	sent: Frame[],
+	requestId: string,
+	command: "list_sessions" | "list_questions",
+): Frame | undefined {
+	if (!hub.forward(client, { id: requestId, type: command, hostId: "travel-laptop" })) {
+		throw new Error(`source hub refused ${command}`);
+	}
+	return sent.at(-1);
+}
+
+function acceptListResponse(
+	hub: ServerHub,
+	link: HubLink,
+	request: Frame | undefined,
+	command: "list_sessions" | "list_questions",
+	data: Frame,
+): void {
+	hub.accept(link, { type: "response", id: request?.id, command, success: true, data });
+}
+
+function listResponsesState(api: ServerHubApi): Record<string, unknown> {
+	const hub = new api.ServerHub("agent-server");
+	const sent: Frame[] = [];
+	const link = hub.register("travel-laptop", "travel-instance", (frame) => sent.push(frame));
+	if (link === undefined) throw new Error("source hub refused the first link");
+	const received: Frame[] = [];
+	const client = hub.addClient((frame) => received.push(frame));
+	const sessionsRequest = forwardListRequest(hub, client, sent, "client-sessions", "list_sessions");
+	const questionsRequest = forwardListRequest(hub, client, sent, "client-questions", "list_questions");
+	acceptListResponse(hub, link, sessionsRequest, "list_sessions", {
+		sessions: [{ sessionId: "s1", status: "idle" }],
+	});
+	acceptListResponse(hub, link, questionsRequest, "list_questions", {
+		questions: [{ questionId: "q1", state: "pending" }],
+	});
+	return { forwarded: sent.slice(2), received };
+}
+
+function sessionEventsState(api: ServerHubApi): Record<string, unknown> {
+	const hub = new api.ServerHub("agent-server");
+	const events: Frame[] = [];
+	hub.addListener((frame) => events.push(frame));
+	const link = hub.register("travel-laptop", "travel-instance", () => {});
+	if (link === undefined) throw new Error("source hub refused the first link");
+	hub.accept(link, {
+		type: "session_updated",
+		client: "hub",
+		session: { sessionId: "s1", status: "running" },
+	});
+	hub.accept(link, {
+		type: "session_updated",
+		client: "hub",
+		session: { sessionId: "s2", status: "idle" },
+	});
+	hub.accept(link, { type: "session_removed", client: "hub", sessionId: "s1" });
+	return { sessions: hub.cachedSessions(), events: events.slice(1) };
 }
 
 function snapshotState(api: ServerHubApi): Record<string, unknown> {
@@ -121,6 +192,8 @@ function removeClientState(api: ServerHubApi): Record<string, unknown> {
 function runRequest(api: ServerHubApi, request: Request): Record<string, unknown> {
 	if (request.operation === "routing") return routeFrames(api);
 	if (request.operation === "snapshot") return snapshotState(api);
+	if (request.operation === "listResponses") return listResponsesState(api);
+	if (request.operation === "sessionEvents") return sessionEventsState(api);
 	if (request.operation === "disconnect") return disconnectedRequest(api);
 	if (request.operation === "removeClient") return removeClientState(api);
 	return {
