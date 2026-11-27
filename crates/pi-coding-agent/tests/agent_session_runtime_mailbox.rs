@@ -647,6 +647,98 @@ async fn idle_mailbox_prompt_completes_tool_result_and_next_assistant_turn() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn idle_drain_delivers_after_tool_result_steer_when_turn_ended_without_tool_result() {
+    use pi_coding_agent::core::session_control_db::{
+        EnqueueStoredRuntimeMailboxMessageInput, enqueue_stored_runtime_mailbox_message,
+        register_runtime_mailbox_listener,
+    };
+    use pi_js_compat::js_json::encode_node_utf8;
+
+    let env = test_env(false).await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .expect("bind runtime mailbox extensions");
+    let recipient = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: session_id(&env),
+    };
+    let session_file = session_path(&env);
+    register_runtime_mailbox_listener(
+        &env.control_db,
+        &recipient,
+        std::process::id(),
+        Some(&session_file),
+        Default::default(),
+    )
+    .expect("listener ready for idle drain");
+
+    let message_id = JsString::from("after-tool-result-steer");
+    let id = enqueue_stored_runtime_mailbox_message(
+        &env.control_db,
+        &EnqueueStoredRuntimeMailboxMessageInput {
+            recipient_host: None,
+            recipient: recipient.clone(),
+            sender: RuntimeMailboxAddress {
+                agent_id: Some("supervisor".into()),
+                session_id: "parent-session".into(),
+            },
+            kind: RuntimeMailboxMessageKind::Steer,
+            store_ref: RuntimeMailboxStoreRef {
+                session_path: session_file,
+                message_id: message_id.clone(),
+            },
+            message: json!({
+                "id": message_id,
+                "fromAgentId": "supervisor",
+                "toAgentId": "main",
+                "kind": "steer",
+                "status": "pending",
+                "body": "Apply the second correction after a tool result",
+                "targetCheckpoint": "after_tool_result",
+            }),
+            updated_at: None,
+        },
+    )
+    .expect("enqueue after-tool-result steer");
+    env.faux.set_responses(vec![
+        faux_assistant_message("applied the second correction", Default::default()).into(),
+    ]);
+
+    env.session
+        .drain_runtime_coordination()
+        .await
+        .expect("idle coordination drain");
+    env.session.agent().wait_for_idle().await;
+
+    let prompts = user_texts(&env.session)
+        .iter()
+        .map(encode_node_utf8)
+        .collect::<Vec<_>>();
+    assert!(
+        prompts
+            .iter()
+            .any(|prompt| prompt.contains("Apply the second correction after a tool result")),
+        "after-tool-result steer was not delivered: {prompts:?}"
+    );
+    assert!(
+        env.session.messages().iter().any(|message| matches!(message,
+            AgentMessage::Assistant(assistant) if assistant.content.iter().any(|block| matches!(
+                block,
+                pi_ai::types::AssistantContent::Text(text) if text.text == "applied the second correction"
+            ))
+        )),
+        "steered response was not recorded: {:#?}",
+        env.session.messages()
+    );
+    assert!(read_runtime_mailbox_message(&env.control_db, id).unwrap().is_none());
+    assert_eq!(user_texts(&env.session).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn polling_claims_mailbox_messages_only_after_listener_binding() {
     let env = test_env(false).await;
     let message_id = enqueue_stored_message(&env, "Constructor poll wake", "runtime_test_poll", None);
