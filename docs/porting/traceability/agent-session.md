@@ -31,7 +31,7 @@ Pinned commit `418c54222` changes session retry scheduling to `max(calculated ba
 
 ## Re-pin e731bb033: signed narration in session copy and duplicate detection
 
-Pinned commits `fcbe2fa5a` and `c27598c33` make `/copy` use public prose and include signed narration in the duplicate-turn fingerprint. Rust now uses the existing `assistant_narration::get_assistant_content_text` authority for both paths. `get_last_assistant_text` searches backward past textless non-normal assistant messages, then returns trimmed text and signed public narration. Tests `get_last_assistant_text_includes_signed_public_narration`, `get_last_assistant_text_skips_textless_errors_and_end_turns`, and `duplicate_turn_fingerprint_includes_signed_public_narration` exercise these boundaries. VERIFIED (2026-11-26): getter tests pass 3/3 (`/tmp/pi-rust-repin3/core-session/agent-session-copy-narration-green2.log`); the duplicate-fingerprint test passes 1/1 (`/tmp/pi-rust-repin3/core-session/agent-session-duplicate-narration-green3.log`).
+Pinned commits `fcbe2fa5a` and `c27598c33` make `/copy` use public prose and include signed narration in the duplicate-turn fingerprint. Rust now uses the existing `assistant_narration::get_assistant_content_text` authority for both paths. `get_last_assistant_text` searches backward past textless non-normal assistant messages, then returns trimmed text and signed public narration. Tests `get_last_assistant_text_includes_signed_public_narration`, `get_last_assistant_text_skips_textless_errors_and_end_turns`, and `duplicate_turn_fingerprint_includes_signed_public_narration` exercise these boundaries. VERIFIED (2026-11-26): getter tests pass 3/3 (`/tmp/pi-rust-repin3/core-session/agent-session-copy-narration-green2.log`); the duplicate-fingerprint test passes 1/1 (`/tmp/pi-rust-repin3/core-session/agent-session-duplicate-narration-green4.log`).
 
 ## Re-pin e731bb033: queued slash command validation
 
@@ -44,6 +44,10 @@ Frozen `ThinkingTimeoutDispatch.recoveryUsed` distinguishes `false`, `"retry"`, 
 ## Re-pin e731bb033: reload code-index availability
 
 Pinned commit `6d7ee9247` re-evaluates code-index tool availability on reload and preserves initial/explicit tool selection. **VERIFIED (pinned source test):** `code-index-tools.test.ts` checks newly available tools, disabled tools, executable removal, and an explicit initial profile. **VERIFIED (Rust source):** `AgentSession::reload` rebuilds the registry through `create_tool_definitions_for_available_executables`, which checks the current `PATH`; the reload-name helper test covers the initial-selection boundary. **VERIFIED (2026-11-26):** `session_updates_code_index_tools_when_executable_availability_changes` passes 1/1 in a child process with a fixed `PATH`; it checks initial absence, registry and active-tool addition on install, disabled-tool preservation, and registry/active removal after executable deletion. Log: `/tmp/pi-rust-repin3/core-session/session-code-index-reload-green.log`.
+
+## Re-pin e731bb033: fresh shared-channel posts before expired relay tails
+
+Pinned commit `59eb4a249` keeps the captured channel snapshot when a later page is empty because newer relay rows expired; the drain then delivers earlier fresh messages and advances the cursor to the captured tail. **VERIFIED (pinned source test):** `runtime-mailbox.test.ts::delivers fresh shared channel messages when a newer-ID relay message expired first` passes 1/1 on Node v26.13.0 (84 skipped); log `/tmp/pi-rust-repin3/core-session/shared-channel-expired-tail-source.log`. **VERIFIED (Rust source):** AgentSession reads eligible messages through the captured tail in one query and advances the cursor after delivery. **VERIFIED (Rust integration):** `delivery::delivers_fresh_channel_post_before_newer_expired_relay_tail` passes 1/1; log `/tmp/pi-rust-repin3/core-session/shared-channel-expired-tail-rust-green3.log`.
 
 ## Q13 working-directory recovery hooks (4b checkpoint)
 
