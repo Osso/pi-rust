@@ -6,7 +6,7 @@ This module resolves the configured Supervisor session and checks whether its lo
 
 - [x] Read merged settings with project settings disabled when the project is untrusted.
 - [x] Return an error when `supervisor.sessionId` is missing or empty.
-- [x] For a local Supervisor, require a session-health PID that is a verified live Pi runtime. Otherwise return the typed not-running error with the configured address.
+- [x] For a local Supervisor, require a session-health PID that is a verified live Pi runtime, including Linux `pi-rpc` process titles. Otherwise return the typed not-running error with the configured address.
 - [x] For a remote Supervisor, require a live relay identity. Return the configured session and host only when the relay is live.
 - [x] Return an explicit error when the remote relay is not running.
 - [x] Never launch, attach to, replace, or terminate a Supervisor process.

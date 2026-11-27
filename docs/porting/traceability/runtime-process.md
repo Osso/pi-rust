@@ -1,6 +1,6 @@
 # coding-agent runtime-process traceability
 
-Pinned source: `packages/coding-agent/src/core/runtime-process.ts` at `258073c32`. VERIFIED: the re-pin delta from `4f9e6f8a4` is only `isRuntimeExecutableReplaced`, added by `d7dc42007`. The whole-module Linux audit completed 2026-10-25; current-pin proofs below retain that coverage.
+Pinned source: `packages/coding-agent/src/core/runtime-process.ts` at `e731bb033`. VERIFIED (2026-11-26): the pin adds Linux `pi-rpc` process-title recognition in commit `cc3d75a69`, in addition to the existing `isRuntimeExecutableReplaced` branch. The whole-module Linux audit completed 2026-10-25; current-pin proofs below retain that coverage.
 
 Differential proof: request `27012` compares `commandLineIsPiRuntime` across 13 command lines (basenames, entrypoint suffixes, backslash paths, near-miss extensions, empty argv). Behavioral proof: `crates/pi-coding-agent/tests/runtime_process.rs` runs against real `/proc` entries, a real zombie, and real child processes.
 
@@ -18,7 +18,7 @@ Differential proof: request `27012` compares `commandLineIsPiRuntime` across 13 
 | `isVerifiedPiRuntimeProcess` | Unreadable cmdline → false | `is_verified_pi_runtime_process`; same test |
 | `processExists` | `kill(pid, 0)`; `EPERM` counts as existing | `test_kill_process` + `Errno::PERM`; `reports_missing_processes_as_dead` |
 | `tryReadProcessCommandLine` | Linux `/proc/<pid>/cmdline`, NUL-split, empty parts dropped | `try_read_process_command_line` |
-| `commandLineIsPiRuntime` | `pi`/`pi.exe` basename or a normalized argument equal to/ending with an entrypoint suffix | `command_line_is_pi_runtime`; focused cases and differential `27012` |
+| `commandLineIsPiRuntime` | `pi`, `pi-rpc`, or `pi.exe` basename, or a normalized argument equal to/ending with an entrypoint suffix | `command_line_is_pi_runtime`; focused cases, differential `27012`, and the Linux `pi-rpc` process-title test |
 
 ## Q18 native identity/error checkpoint
 
@@ -42,6 +42,10 @@ Differential proof: request `27012` compares `commandLineIsPiRuntime` across 13 
 None.
 
 The changed module tests all pass. The 16-test core-leaf batch also exposed an unrelated project-resolver fixture failure (`key must be a string` at differential_core_leaves.rs:641); its proof is not claimed here. Empty-executable RED: `/tmp/runtime-services-red-empty-executable.log`.
+
+## Re-pin e731bb033
+
+VERIFIED (2026-11-26): the source test `runtime-process-rpc-title.test.ts` sets a live Node process title to `pi-rpc` and expects `isVerifiedPiRuntimeProcess` to accept its PID. Rust adds the same executable-name case. `runtime_process::recognizes_a_live_pi_rpc_process_title_as_a_pi_runtime` reproduces the false result before the fix (`/tmp/pi-rust-repin3/core-session/runtime-process-pi-rpc-red.log`); green proof is pending.
 
 ## Retained UTF-8 boundary (2026-10-26)
 
