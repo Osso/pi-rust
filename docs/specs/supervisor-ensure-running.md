@@ -7,8 +7,8 @@ This module resolves the configured Supervisor session and checks whether its lo
 - [x] Read merged settings with project settings disabled when the project is untrusted.
 - [x] Return an error when `supervisor.sessionId` is missing or empty.
 - [x] For a local Supervisor, require a session-health PID that is a verified live Pi runtime, including Linux `pi-rpc` process titles. Otherwise return the typed not-running error with the configured address.
-- [x] For a remote Supervisor, require a live relay identity. Return the configured session and host only when the relay is live.
-- [x] Return an explicit error when the remote relay is not running.
+- [x] For a remote Supervisor, start this host's relay with global relay settings when it is stopped, then require a live relay identity. Return the configured session and host only when the relay is live.
+- [x] Return an explicit error when the relay remains unavailable after startup.
 - [x] Never launch, attach to, replace, or terminate a Supervisor process.
 
 ## How it works
@@ -17,7 +17,7 @@ This module resolves the configured Supervisor session and checks whether its lo
 - [Host relay](../wiki/systems/host-relay.md)
 
 ## Implementation inventory
-- `crates/pi-coding-agent-tools/src/supervisor/ensure_running.rs` — settings lookup and local/remote availability checks.
+- `crates/pi-coding-agent-tools/src/supervisor/ensure_running.rs` — settings lookup, local availability checks, and remote relay startup.
 - `crates/pi-coding-agent-settings/src/core/settings_manager.rs` — merged settings with untrusted project settings disabled.
 - `crates/pi-coding-agent-storage/src/core/session_control_db/health.rs` — Supervisor session-health lookup.
 - `crates/pi-coding-agent-storage/src/core/runtime_process.rs` — verified process identity.

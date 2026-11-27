@@ -34,6 +34,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::bundled_extensions::supervisor_session::inspect_session_tool::create_inspect_session_tool;
+use crate::bundled_extensions::supervisor_session::interrupt_session_tool::create_interrupt_session_tool;
 use crate::bundled_extensions::supervisor_session::{SUPERVISOR_REQUEST_MESSAGE_TYPE, SUPERVISOR_RESUME_MESSAGE_TYPE};
 use crate::core::extensions::types::{
     BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionApi, ExtensionContext, ExtensionMode, HandlerError,
@@ -44,12 +45,13 @@ pub const CHAT_RESPONSE_BLOCK: &str =
     "supervisor_response answers [Supervisor request] messages only. Answer the user's message in plain text.";
 const RESUME_INTERRUPTED_TURN: &str =
     "Your previous turn was interrupted so a Supervisor approval request could be answered. Continue that turn.";
-pub const SUPERVISOR_SESSION_TOOL_NAMES: [&str; 8] = [
+pub const SUPERVISOR_SESSION_TOOL_NAMES: [&str; 9] = [
     "read",
     "edit",
     "write",
     SUPERVISOR_RESPONSE_TOOL_NAME,
     "inspect_session",
+    "interrupt_session",
     "send_agent_message",
     "ask_questions",
     "end_turn",
@@ -430,6 +432,9 @@ impl SupervisorSessionServer {
             .map_err(|error| HandlerError::new(error.to_string()))?;
         self.pi
             .register_tool(create_inspect_session_tool())
+            .map_err(|error| HandlerError::new(error.to_string()))?;
+        self.pi
+            .register_tool(create_interrupt_session_tool())
             .map_err(|error| HandlerError::new(error.to_string()))
     }
 

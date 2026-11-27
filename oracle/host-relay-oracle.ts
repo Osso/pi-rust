@@ -38,6 +38,7 @@ async function loadApi(root: string) {
         resident: await load("core/host-relay-resident"),
         process: await load("core/runtime-process"),
         mail: await load("supervisor/mail"),
+        interrupt: await load("supervisor/interrupt"),
         inspection: await load("supervisor/inspect-session"),
         config: await load("config"),
     };
@@ -65,6 +66,12 @@ function runSupervisorMailOracle(api: Api, request: Request): unknown {
         default:
             throw new Error(`unknown Supervisor mail oracle operation: ${request.op}`);
     }
+}
+
+function runSupervisorInterruptOracle(api: Api, request: Request): true {
+    const target = api.interrupt as Record<string, (...args: unknown[]) => unknown>;
+    Reflect.apply(target[request.fn], undefined, JSON.parse(request.args));
+    return true;
 }
 
 function answerSupervisorInspectionMail(api: Api, request: Request): true {
@@ -204,6 +211,7 @@ async function runClient(api: Api, request: Request): Promise<unknown> {
 }
 
 async function execute(api: Api, request: Request): Promise<unknown> {
+    if (request.op === "interrupt") return runSupervisorInterruptOracle(api, request);
     if (request.op.startsWith("mail")) return runSupervisorMailOracle(api, request);
     if (request.op.startsWith("inspect")) return runInspectionOracle(api, request);
     if (request.op === "protocol") return runProtocol(api, request);

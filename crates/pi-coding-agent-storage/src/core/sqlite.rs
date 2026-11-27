@@ -255,6 +255,28 @@ pub fn is_sqlite_contention_error(error: &ControlDbError) -> bool {
     error.is_contention()
 }
 
+/// Report a failed periodic SQLite task, but keep contention retries out of the interactive stderr stream.
+pub fn report_background_sqlite_error(message: &str, error: &(dyn std::error::Error + 'static)) {
+    if !contains_sqlite_contention(error) {
+        eprintln!("{message} {error}");
+    }
+}
+
+fn contains_sqlite_contention(mut error: &(dyn std::error::Error + 'static)) -> bool {
+    loop {
+        if error
+            .downcast_ref::<ControlDbError>()
+            .is_some_and(ControlDbError::is_contention)
+        {
+            return true;
+        }
+        let Some(source) = error.source() else {
+            return false;
+        };
+        error = source;
+    }
+}
+
 fn read_pragma_value(db: &Connection, sql: &str) -> Result<String, ControlDbError> {
     let value: rusqlite::types::Value = db.query_row(sql, [], |row| row.get(0))?;
     Ok(match value {

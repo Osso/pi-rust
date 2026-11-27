@@ -5,7 +5,7 @@ This contract covers request policy, prompt construction, response parsing, and 
 ## What it must do
 
 ### Policy and prompt
-- [x] Expose the pinned standing policy for injection into the configured Supervisor session's system prompt.
+- [x] Expose the pinned standing policy for injection into the configured Supervisor session's system prompt, including the active-child-agent evidence rule: claims about waiting agents must match `payload.activeAgents`.
 - [x] Build each request message with the exact response shape for its kind, a reference to the standing policy, and the five request fields in source order as two-space JSON. Do not repeat the standing policy in each request message.
 
 ### Instruction review
