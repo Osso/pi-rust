@@ -977,6 +977,12 @@ fn rpc_switch_session_restores_the_original_session_and_rebinds_events() {
     session.assert_same(&source, &native);
     session.ts.wait_for(|line| line.contains("\"type\":\"agent_end\""));
     session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
+    // get_state reports isStreaming until the run settles; query it after agent_settled on both sides.
+    let source_settled = session.ts.wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    let native_settled = session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    session.assert_same(&source_settled, &native_settled);
     let (source_state, native_state) = session.command(json!({"id":"saved-state","type":"get_state"}));
     session.assert_same(&source_state, &native_state);
     let source_state: Value = serde_json::from_str(&source_state).unwrap();
@@ -1494,6 +1500,13 @@ fn rpc_mode_routes_extension_ui_dialogs() {
     let rust = session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
     session.assert_same(&ts, &rust);
 
+    // get_state reports isStreaming until the run settles; query it after agent_settled on both sides.
+    let source_settled = session.ts.wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    let native_settled = session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    session.assert_same(&source_settled, &native_settled);
+
     let (ts, rust) = session.command(json!({"id": "s1", "type": "get_state"}));
     session.assert_same(&ts, &rust);
 
@@ -1575,6 +1588,13 @@ fn rpc_mode_continues_an_interrupted_restored_session() {
     let ts = session.ts.wait_for(|line| line.contains("\"type\":\"agent_end\""));
     let rust = session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
     session.assert_same(&ts, &rust);
+
+    // get_state reports isStreaming until the run settles; query it after agent_settled on both sides.
+    let source_settled = session.ts.wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    let native_settled = session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    session.assert_same(&source_settled, &native_settled);
 
     let (ts, rust) = session.command(json!({"id": "s1", "type": "get_state"}));
     session.assert_same(&ts, &rust);
