@@ -4034,15 +4034,19 @@ impl InteractiveMode {
                     mode.ui.request_render();
                     return true;
                 }
-                if !mode.session().is_streaming() {
-                    return false;
-                }
-                tokio::task::spawn_local(async move {
-                    if let Err(error) = mode.cancel_streaming_and_submit_queued_messages().await {
-                        mode.show_error(&error.message);
-                    }
-                });
-                true
+                let session = mode.session();
+                InteractiveMode::dispatch_streaming_interrupt(
+                    session.is_streaming(),
+                    session.is_compacting(),
+                    || session.abort_compaction(),
+                    || {
+                        tokio::task::spawn_local(async move {
+                            if let Err(error) = mode.cancel_streaming_and_submit_queued_messages().await {
+                                mode.show_error(&error.message);
+                            }
+                        });
+                    },
+                )
             })
             .unwrap_or(false);
             TuiInputListenerResult {
@@ -4051,6 +4055,23 @@ impl InteractiveMode {
             }
         }));
         self.interrupt_input_listener.set(Some(listener));
+    }
+
+    fn dispatch_streaming_interrupt(
+        is_streaming: bool,
+        is_compacting: bool,
+        abort_compaction: impl FnOnce(),
+        cancel_turn: impl FnOnce(),
+    ) -> bool {
+        if !is_streaming {
+            return false;
+        }
+        if is_compacting {
+            abort_compaction();
+        } else {
+            cancel_turn();
+        }
+        true
     }
 
     fn restore_previous_agent_selection(&self, agent_id: Option<&JsString>) {
@@ -17652,6 +17673,27 @@ mod ui_tests {
             .await;
     }
 
+    #[test]
+    fn streaming_escape_aborts_compaction_before_turn_cancellation() {
+        let compaction_aborted = Cell::new(false);
+        let turn_cancelled = Cell::new(false);
+        let consumed = InteractiveMode::dispatch_streaming_interrupt(
+            true,
+            true,
+            || compaction_aborted.set(true),
+            || turn_cancelled.set(true),
+        );
+
+        assert!(consumed);
+        assert!(compaction_aborted.get());
+        assert!(!turn_cancelled.get());
+
+        let turn_cancelled = Cell::new(false);
+        let consumed = InteractiveMode::dispatch_streaming_interrupt(true, false, || {}, || turn_cancelled.set(true));
+        assert!(consumed);
+        assert!(turn_cancelled.get());
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn running_bash_warning_uses_the_interrupt_key_text() {
         tokio::task::LocalSet::new()
@@ -19939,7 +19981,7 @@ mod ui_tests {
                 let _events = start(&mode).await;
                 mode.set_tools_expanded(true).unwrap();
 
-                let output = (1..=8)
+                let output = (1..=40)
                     .map(|line| format!("line-{line}"))
                     .collect::<Vec<_>>()
                     .join("\n");
@@ -19957,8 +19999,25 @@ mod ui_tests {
                     "expanded output should include its first line: {chat:?}"
                 );
                 assert!(
-                    chat.contains("line-8"),
+                    chat.contains("line-40"),
                     "expanded output should include its last line: {chat:?}"
+                );
+
+                mode.chat_container.borrow_mut().clear();
+                mode.set_tools_expanded(false).unwrap();
+                mode.add_custom_message_to_chat(entry.as_object().expect("bash execution object"));
+                let chat = chat_text(&mode);
+                assert!(
+                    !chat.contains("line-1"),
+                    "collapsed output hides its first line: {chat:?}"
+                );
+                assert!(
+                    chat.contains("line-40"),
+                    "collapsed output keeps its last line: {chat:?}"
+                );
+                assert!(
+                    chat.contains("to expand"),
+                    "collapsed output shows the expansion hint: {chat:?}"
                 );
                 mode.stop().unwrap();
             })
@@ -22303,20 +22362,30 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn rebuilding_chat_preserves_live_tool_output() {
+    async fn rebuilding_chat_preserves_live_tool_output_and_stops_timer_after_completion() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let (mode, _terminal, _faux, _temp) = build_mode().await;
                 let _events = start(&mode).await;
                 let call_id = "call-live";
-                mode.ensure_tool_component(
-                    "bash",
-                    call_id,
-                    JsValue::Object(JsObject::from_iter([(
-                        "command".into(),
-                        JsValue::String("echo live".into()),
-                    )])),
-                );
+                let args = JsValue::Object(JsObject::from_iter([(
+                    "command".into(),
+                    JsValue::String("echo live".into()),
+                )]));
+                let clock = FakeClock::new(1_000_000.0);
+                clock.install(&mode);
+                let loader = mode.create_working_loader(mode.get_working_loader_indicator(WorkingLoaderView::Main));
+                *mode.loading_animation.borrow_mut() = Some(Rc::clone(&loader));
+                *mode.working_loader_view.borrow_mut() = Some(WorkingLoaderView::Main);
+                mode.status_container.borrow_mut().add_child(loader);
+                mode.ensure_tool_component("bash", call_id, args.clone());
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ToolExecutionStart {
+                    tool_call_id: call_id.to_owned(),
+                    tool_name: "bash".to_owned(),
+                    args,
+                    started_at: clock.0.get(),
+                }))
+                .await;
                 let component_ref = mode
                     .pending_tools
                     .borrow()
@@ -22371,6 +22440,28 @@ mod ui_tests {
                 mode.render_session_entries(&entries);
                 let chat = chat_text(&mode);
                 assert!(chat.contains("partial live output"), "{chat:?}");
+
+                clock.advance(2_000.0);
+                mode.poll_timers();
+                let active_status = status_text(&mode);
+                assert!(active_status.contains("Elapsed: 2s"), "{active_status:?}");
+                let finished_at = clock.0.get();
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ToolExecutionEnd {
+                    tool_call_id: call_id.to_owned(),
+                    tool_name: "bash".to_owned(),
+                    result: pi_agent_core::agent::types::AgentToolResult::text("final live output"),
+                    is_error: false,
+                    started_at: 1_000_000.0,
+                    finished_at,
+                }))
+                .await;
+
+                let completed_chat = chat_text(&mode);
+                assert!(completed_chat.contains("final live output"), "{completed_chat:?}");
+                let completed_status = status_text(&mode);
+                clock.advance(3_000.0);
+                mode.poll_timers();
+                assert_eq!(status_text(&mode), completed_status);
                 mode.stop().unwrap();
             })
             .await;
