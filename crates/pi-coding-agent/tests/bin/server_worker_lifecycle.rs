@@ -148,11 +148,8 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
         message_count: 1,
         first_message: "process fixture".into(),
     };
-    write_session_metadata(
-        get_control_db_path(state_dir.path().display().to_string().into()),
-        &metadata,
-    )
-    .expect("write session metadata");
+    write_session_metadata(get_control_db_path(state_dir.path().display().to_string()), &metadata)
+        .expect("write session metadata");
     let workers = Arc::new(Mutex::new(IndexMap::new()));
     let sent = Arc::new(Mutex::new(Vec::<JsValue>::new()));
     let sent_copy = Arc::clone(&sent);
@@ -416,14 +413,15 @@ fn frame(entries: impl IntoIterator<Item = (&'static str, JsValue)>) -> JsObject
 }
 
 struct ProcessEnvironment {
-    name: &'static str,
+    name: String,
     previous: Option<String>,
 }
 
 impl ProcessEnvironment {
-    fn set(name: &'static str, value: &str) -> Self {
-        let previous = pi_js_compat::process_env::get(name);
-        pi_js_compat::process_env::set(name, value);
+    fn set(name: impl Into<String>, value: &str) -> Self {
+        let name = name.into();
+        let previous = pi_js_compat::process_env::get(&name);
+        pi_js_compat::process_env::set(&name, value);
         Self { name, previous }
     }
 }
@@ -431,8 +429,8 @@ impl ProcessEnvironment {
 impl Drop for ProcessEnvironment {
     fn drop(&mut self) {
         match &self.previous {
-            Some(value) => pi_js_compat::process_env::set(self.name, value),
-            None => pi_js_compat::process_env::remove(self.name),
+            Some(value) => pi_js_compat::process_env::set(&self.name, value),
+            None => pi_js_compat::process_env::remove(&self.name),
         }
     }
 }

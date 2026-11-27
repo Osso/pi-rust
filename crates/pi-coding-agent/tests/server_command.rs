@@ -46,7 +46,7 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
         "packages/coding-agent/src/cli/server-command.ts",
     );
     for request in requests {
-        let expected: JsValue = source.request(&request);
+        let expected = source_request(&mut source, &request);
         let setup = match request.get("worker").and_then(|value| value.get("directQuestion")) {
             Some(Value::Bool(true)) => Some(WorkerSetup::DirectQuestion),
             _ if request.get("worker").is_some() => Some(WorkerSetup::Observer),
@@ -150,6 +150,11 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
     );
 }
 
+fn source_request(source: &mut oracle::TsOracle, request: &Value) -> JsValue {
+    let request = parse_lossless(request.to_string()).expect("source request parses");
+    source.request(&request)
+}
+
 fn parse_frame(value: Value) -> JsObject {
     match parse_lossless(value.to_string()).expect("frame parses") {
         JsValue::Object(frame) => frame,
@@ -236,25 +241,21 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         seed_answered_agent_question(root);
         assert!(agent.join("settings.json").exists());
     }
+    let state_env_name = pi_coding_agent::config::env_state_dir();
+    let agent_env_name = pi_coding_agent::config::env_agent_dir();
     let source_env = [
         (
-            pi_coding_agent::config::env_state_dir(),
+            state_env_name.as_str(),
             OsString::from(source_state.path().display().to_string()),
         ),
         (
-            pi_coding_agent::config::env_agent_dir(),
+            agent_env_name.as_str(),
             OsString::from(source_agent.path().display().to_string()),
         ),
     ];
     let native_env = [
-        (
-            pi_coding_agent::config::env_state_dir().to_owned(),
-            native_state.path().display().to_string(),
-        ),
-        (
-            pi_coding_agent::config::env_agent_dir().to_owned(),
-            native_agent.path().display().to_string(),
-        ),
+        (state_env_name.clone(), native_state.path().display().to_string()),
+        (agent_env_name.clone(), native_agent.path().display().to_string()),
     ];
     let _environment = EnvironmentGuard::new(&native_env);
     let mut source = oracle::TsOracle::spawn_with_environment(
@@ -263,8 +264,8 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         &source_env,
     );
     let mut metadata_source = oracle::TsOracle::spawn("session-storage-oracle.ts", "packages/coding-agent/src/core");
-    let source_db = get_control_db_path(source_state.path().display().to_string().into());
-    let native_db = get_control_db_path(native_state.path().display().to_string().into());
+    let source_db = get_control_db_path(source_state.path().display().to_string());
+    let native_db = get_control_db_path(native_state.path().display().to_string());
     for frame in [
         json!({"id":"rename","type":"rename_session","sessionId":"rename-session","name":"  New title  "}),
         json!({"id":"archive","type":"archive_session","sessionId":"archive-session"}),
@@ -272,10 +273,13 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         json!({"id":"answer-retry","type":"answer_question","questionId":"a1","answers":{"Name":"Alice"}}),
         json!({"id":"answer-conflict","type":"answer_question","questionId":"a1","answers":{"Name":"Bob"}}),
     ] {
-        let expected: JsValue = source.request(&json!({"id":1,"frame":frame}));
+        let expected = source_request(&mut source, &json!({"id":1,"frame":frame}));
         let actual = run_command(frame.clone(), None).await;
         let expected = expected.get("result").expect("oracle result");
         assert_eq!(actual, stringify_lossless(expected), "frozen admin frame: {frame}");
+        if frame["type"] == "answer_question" {
+            continue;
+        }
         let (id, source_path, native_path) = match frame["type"].as_str().unwrap() {
             "rename_session" => (
                 "rename-session",
@@ -293,13 +297,16 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
                 native_state.path().join("sessions/delete-session.jsonl"),
             ),
         };
-        let frozen_metadata: JsValue = metadata_source.request(&json!({
-            "id":id,
-            "op":"metadata",
-            "db":source_db.to_utf8_lossy(),
-            "path":source_path.display().to_string()
-        }));
-        let frozen_metadata = frozen_metadata.get("result").expect("metadata oracle result");
+        let frozen_metadata = source_request(
+            &mut metadata_source,
+            &json!({
+                "id":id,
+                "op":"metadata",
+                "db":source_db.to_utf8_lossy(),
+                "path":source_path.display().to_string()
+            }),
+        );
+        let frozen_metadata = frozen_metadata.get("output").expect("metadata oracle output");
         let native_metadata = read_session_metadata(&native_db, &JsString::from(native_path.display().to_string()))
             .expect("read native metadata");
         if frame["type"] == "delete_session" {
@@ -317,14 +324,19 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
                 frozen_metadata.get("isArchived").and_then(JsValue::as_bool),
                 "archive flag for {id}"
             );
-            assert_eq!(
-                &native_metadata.session_path,
-                frozen_metadata
-                    .get("sessionPath")
-                    .and_then(JsValue::as_string)
-                    .expect("persisted path"),
-                "persisted path for {id}"
-            );
+            let frozen_path = frozen_metadata
+                .get("sessionPath")
+                .and_then(JsValue::as_string)
+                .expect("persisted path")
+                .to_utf8_lossy();
+            let native_path = native_metadata.session_path.to_utf8_lossy();
+            let frozen_relative = std::path::Path::new(&frozen_path)
+                .strip_prefix(source_state.path())
+                .expect("source path is under its state root");
+            let native_relative = std::path::Path::new(&native_path)
+                .strip_prefix(native_state.path())
+                .expect("native path is under its state root");
+            assert_eq!(frozen_relative, native_relative, "persisted path for {id}");
         }
     }
     assert!(!native_state.path().join("sessions/delete-session.jsonl").exists());
@@ -332,7 +344,7 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
 }
 
 fn seed_answered_agent_question(root: &std::path::Path) {
-    let db = get_control_db_path(root.display().to_string().into());
+    let db = get_control_db_path(root.display().to_string());
     let route = SupervisorReplyRoute {
         session_id: "requester-session".into(),
         agent_id: None,
@@ -345,8 +357,8 @@ fn seed_answered_agent_question(root: &std::path::Path) {
             sender_session_id: "requester-session".into(),
             project_id: "server-command-tests".into(),
             kind: SupervisorRequestKind::Question,
-            payload: JsValue::object([(
-                "questions",
+            payload: IndexMap::from([(
+                JsString::from("questions"),
                 JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
             )]),
             reply_to: Some(js_json::to_value(&route).expect("serialize reply route")),
@@ -408,7 +420,7 @@ fn seed_ended_session(root: &std::path::Path, id: &str) {
         message_count: 1,
         first_message: "frozen admin fixture".into(),
     };
-    let db = get_control_db_path(root.display().to_string().into());
+    let db = get_control_db_path(root.display().to_string());
     write_session_metadata(db, &row).expect("write session metadata");
 }
 
