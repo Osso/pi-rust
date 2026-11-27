@@ -288,14 +288,16 @@ async fn supervisor_interrupt_stops_a_blocked_bash_turn_and_keeps_queued_follow_
 
     let delivered_interrupt = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let contexts = captured_contexts.lock().unwrap();
-            if contexts
-                .iter()
-                .any(|context| context.contains("Supervisor interrupt: skip the stuck build"))
-            {
-                return contexts.clone();
+            let delivered = {
+                let contexts = captured_contexts.lock().unwrap();
+                let interrupt_received = contexts
+                    .iter()
+                    .any(|context| context.contains("Supervisor interrupt: skip the stuck build"));
+                interrupt_received.then(|| contexts.clone())
+            };
+            if let Some(contexts) = delivered {
+                return contexts;
             }
-            drop(contexts);
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
