@@ -1960,3 +1960,26 @@ fn second_entry_id(response: &str) -> String {
     let value: Value = serde_json::from_str(response).expect("response json");
     value["data"]["entries"][1]["id"].as_str().expect("entry id").to_owned()
 }
+
+#[test]
+fn rpc_agent_commands_without_controls_match_frozen_errors() {
+    let (mut session, _root) = Session::start();
+    for command in [
+        json!({"id":"agents","type":"get_agents"}),
+        json!({"id":"messages","type":"get_agent_messages","agentId":"agent-missing"}),
+        json!({"id":"steer","type":"steer_agent","agentId":"agent-missing","message":"hello"}),
+    ] {
+        let (source, native) = session.command(command);
+        session.assert_same(&source, &native);
+        let response: Value = serde_json::from_str(&source).expect("RPC response");
+        assert_eq!(response["success"], false);
+        assert_eq!(
+            response["error"],
+            "Agents are unavailable in this session (started with --no-supervisor)"
+        );
+    }
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
+}

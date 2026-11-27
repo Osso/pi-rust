@@ -4,6 +4,7 @@
 //! session events on stdout. The TypeScript mode never resolves; shutdown exits
 //! the process exactly like `process.exit`.
 
+mod agents;
 mod input;
 
 use std::collections::HashMap;

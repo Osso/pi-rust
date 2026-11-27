@@ -158,7 +158,7 @@ fn boundary_error(field: &str, expected: &str) -> CallbackError {
     ))
 }
 
-fn core_field<T: DeserializeOwned>(
+pub(super) fn core_field<T: DeserializeOwned>(
     command: &JsValue,
     key: &str,
     field: &str,
@@ -258,6 +258,17 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
         return Ok(None);
     }
     let session = state.current_session();
+    if let Some(tag @ ("get_agents" | "get_agent_messages" | "steer_agent")) = tag {
+        let (session_id, session_dir) = {
+            let session_manager = session.session_manager();
+            (
+                session_manager.get_session_id().clone(),
+                session_manager.get_session_dir().clone(),
+            )
+        };
+        return super::agents::dispatch_agent_command(state.agents.as_ref(), &session_id, &session_dir, command, tag)
+            .await;
+    }
     let data = match tag {
         Some(tag @ ("steer" | "follow_up" | "abort" | "interrupt")) => {
             dispatch_prompting(&session, command, tag).await?
