@@ -356,6 +356,17 @@ async function main(): Promise<void> {
 			},
 		];
 	}
+	if (process.env.PI_HARNESS_MARK_DUPLICATE_TURN_GUARD === "1") {
+		const guardMessage = created.session.agent.state.messages.at(-1);
+		if (guardMessage === undefined)
+			throw new Error("duplicate-turn guard fixture requires an initial message");
+		const messageMarkers = await import(
+			pathToFileURL(
+				resolve(codingAgentRoot, "core/runtime-message-markers.ts"),
+			).href,
+		);
+		messageMarkers.markDuplicateTurnGuardMessage(guardMessage);
+	}
 	const runtime = new runtimeModule.AgentSessionRuntime(
 		created.session,
 		services,

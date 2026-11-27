@@ -55,12 +55,18 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoade
         .get("shutdownEntry")
         .and_then(pi_js_compat::js_json::JsValue::as_bool)
         == Some(true);
+    let local_command = config.get("localCommand").and_then(JsValue::as_bool) == Some(true);
+    let local_input = config.get("localInput").and_then(JsValue::as_bool) == Some(true);
+    let trace_agent_starts = config.get("traceAgentStarts").and_then(JsValue::as_bool) == Some(true);
     if probe.is_none()
         && !rebind
         && early_signal.is_none()
         && !pending_shutdown
         && !session_start_entries
         && !shutdown_entry
+        && !local_command
+        && !local_input
+        && !trace_agent_starts
     {
         return resources::StaticResourceLoader::new();
     }
@@ -131,6 +137,57 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoade
                             .unwrap();
                         writeln!(trace, "shutdown").unwrap();
                         append.append_entry(&"shutdown-marker".into(), Some(JsValue::String("shutdown".into())))?;
+                        Ok(None)
+                    })
+                        as BoxFuture<
+                            'static,
+                            Result<Option<()>, pi_coding_agent::core::extensions::types::HandlerError>,
+                        >
+                },
+            )
+            .unwrap();
+        }
+        if local_command {
+            api.register_command("local-only", None, None, Arc::new(|_, _| Box::pin(async { Ok(()) })))
+                .unwrap();
+        }
+        if local_input {
+            api.on_input(
+                |event: pi_coding_agent::core::extensions::types::InputEvent,
+                 _context: pi_coding_agent::core::extensions::types::ExtensionContext| {
+                    Box::pin(async move {
+                        if event.text == "ping" {
+                            Ok(Some(
+                                pi_coding_agent::core::extensions::types::InputEventResult::Handled,
+                            ))
+                        } else {
+                            Ok(None)
+                        }
+                    })
+                        as BoxFuture<
+                            'static,
+                            Result<
+                                Option<pi_coding_agent::core::extensions::types::InputEventResult>,
+                                pi_coding_agent::core::extensions::types::HandlerError,
+                            >,
+                        >
+                },
+            )
+            .unwrap();
+        }
+        if trace_agent_starts {
+            let starts = command_root.join("print-agent-starts.jsonl");
+            api.on_agent_start(
+                move |_event: pi_coding_agent::core::extensions::types::AgentStartEvent,
+                      _context: pi_coding_agent::core::extensions::ExtensionContext| {
+                    let starts = starts.clone();
+                    Box::pin(async move {
+                        let mut file = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(starts)
+                            .unwrap();
+                        writeln!(file, "started").unwrap();
                         Ok(None)
                     })
                         as BoxFuture<

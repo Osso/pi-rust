@@ -19,6 +19,8 @@ type Config = {
 	rebindProbe?: boolean;
 	earlySignal?: "SIGTERM" | "SIGHUP";
 	pendingShutdown?: boolean;
+	localCommand?: boolean;
+	localInput?: boolean;
 };
 type Runtime = {
 	reload(): Promise<void>;
@@ -64,6 +66,10 @@ type FixtureApi = {
 		event: "session_start" | "session_shutdown",
 		handler: () => Promise<void>,
 	): void;
+	on(
+		event: "input",
+		handler: (event: { text: string }) => { action: "handled" } | undefined,
+	): void;
 	registerCommand(
 		name: string,
 		options: { handler(args: string, context: ReloadContext): Promise<void> },
@@ -82,7 +88,9 @@ export async function configurePrintResources(
 		config.reloadProbe === undefined &&
 		config.rebindProbe !== true &&
 		config.earlySignal === undefined &&
-		config.pendingShutdown !== true
+		config.pendingShutdown !== true &&
+		config.localCommand !== true &&
+		config.localInput !== true
 	)
 		return;
 	const root = process.env.PI_HARNESS_PRINT_ROOT;
@@ -101,6 +109,12 @@ export async function configurePrintResources(
 					writeFileSync(join(root, "print-shutdown-ready"), "ready");
 					await new Promise<never>(() => {});
 				});
+			if (config.localCommand === true)
+				api.registerCommand("local-only", { handler: async () => {} });
+			if (config.localInput === true)
+				api.on("input", (event) =>
+					event.text === "ping" ? { action: "handled" } : undefined,
+				);
 			api.registerCommand("print-rebind-probe", {
 				handler: async (_args, context) => {
 					await context.newSession();

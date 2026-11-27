@@ -6084,7 +6084,8 @@ fn stored_runtime_message_marker(message: &AgentMessage) -> Option<RuntimeMessag
     }
 }
 
-fn is_duplicate_turn_guard_message(message: &AgentMessage) -> bool {
+/// Returns whether the session recognizes this message as its duplicate-turn guard.
+pub fn is_duplicate_turn_guard_message(message: &AgentMessage) -> bool {
     is_duplicate_turn_guard_message_marker(stored_runtime_message_marker(message), None)
 }
 
