@@ -1817,8 +1817,6 @@ pub type InputCallback = Rc<dyn Fn(JsString)>;
 pub type SteerMultiAgent =
     Arc<dyn Fn(JsString, JsString, JsString) -> BoxFuture<'static, Result<(), JsString>> + Send + Sync>;
 pub type CancelMultiAgent = Arc<dyn Fn(JsString) -> BoxFuture<'static, Result<(), JsString>> + Send + Sync>;
-pub type AgentViewSelectorSlot =
-    Arc<std::sync::Mutex<Option<crate::bundled_extensions::agents_core::runtime::SelectAgentView>>>;
 
 #[derive(Default)]
 pub struct InteractiveModeOptions {
@@ -1841,8 +1839,6 @@ pub struct InteractiveModeOptions {
     pub steer_multi_agent: Option<SteerMultiAgent>,
     /// Request cancellation of the selected agent's runtime.
     pub cancel_multi_agent: Option<CancelMultiAgent>,
-    /// Slot filled with the bridge selector used by `agent_viewer`.
-    pub agent_view_selector_slot: Option<AgentViewSelectorSlot>,
 }
 
 /// `PromptActivitySource`: non-streaming work that keeps the prompt animated.
@@ -1904,10 +1900,6 @@ enum UiRequest {
     RendererCompletion(pi_ai::request::BoxFuture<'static, ()>),
     BashOutput(JsString),
     ClipboardTempFilesSettled(u64),
-    SelectAgentView {
-        agent_id: JsString,
-        respond: tokio::sync::oneshot::Sender<bool>,
-    },
     Select {
         title: JsString,
         options: Vec<JsString>,
@@ -3300,21 +3292,6 @@ impl InteractiveMode {
         mode.ui_id.set(id);
         mode.install_runtime_hooks();
 
-        if let Some(slot) = mode.options.agent_view_selector_slot.as_ref() {
-            let sender = mode.ui_sender.clone();
-            *slot.lock().expect("agent view selector") = Some(Arc::new(move |agent_id: &JsString| {
-                let sender = sender.clone();
-                let agent_id = agent_id.to_owned();
-                Box::pin(async move {
-                    let (respond, receiver) = tokio::sync::oneshot::channel();
-                    if sender.send(UiRequest::SelectAgentView { agent_id, respond }).is_err() {
-                        return Some(false);
-                    }
-                    receiver.await.ok()
-                })
-            }));
-        }
-
         mode.editor_container
             .borrow_mut()
             .add_child(Rc::clone(&mode.editor_handle.borrow()));
@@ -3918,12 +3895,6 @@ impl InteractiveMode {
 
     fn cwd(&self) -> JsString {
         self.session().cwd().to_owned()
-    }
-
-    /// `selectAgentViewFromBridge`.
-    pub fn select_agent_view_from_bridge(&self, agent_id: &JsString) -> bool {
-        self.select_agent_view(agent_id)
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
     }
 
     /// `selectAgentView`.
@@ -4690,7 +4661,8 @@ impl InteractiveMode {
                 current.lifecycle,
                 AgentLifecycle::Completed | AgentLifecycle::Failed | AgentLifecycle::Aborted
             ) {
-                self.select_agent_view_from_bridge(&"main".into());
+                self.select_agent_view(&"main".into())
+                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                 continue;
             }
             let transcript_path = current
@@ -8643,7 +8615,8 @@ impl InteractiveMode {
         let mode = self.ui_id.get();
         let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |agent_id| {
             with_mode(mode, |mode| {
-                mode.select_agent_view_from_bridge(&agent_id);
+                mode.select_agent_view(&agent_id)
+                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                 mode.restore_editor();
             });
         });
@@ -12108,10 +12081,6 @@ impl InteractiveMode {
         match request {
             UiRequest::LifecycleTransition(transition) | UiRequest::RendererCompletion(transition) => {
                 tokio::task::spawn_local(transition);
-            }
-            UiRequest::SelectAgentView { agent_id, respond } => {
-                let selected = self.select_agent_view_from_bridge(&agent_id);
-                let _ = respond.send(selected);
             }
             UiRequest::Select {
                 title,
@@ -16092,7 +16061,7 @@ mod ui_tests {
                 .await;
 
                 mode.tool_output_expanded.set(true);
-                assert!(mode.select_agent_view_from_bridge(&child_id));
+                assert!(mode.select_agent_view(&child_id).unwrap());
                 assert_eq!(mode.pending_tools.borrow().len(), 1);
                 assert!(mode.pending_tools.borrow().contains_key(&JsString::from("call-2")));
                 assert_eq!(live_session.listener_count(), 1);
@@ -16105,7 +16074,7 @@ mod ui_tests {
                 assert!(rendered.contains("first live result"));
                 assert!(rendered.contains("second live result"));
 
-                assert!(mode.select_agent_view_from_bridge(&"main".into()));
+                assert!(mode.select_agent_view(&"main".into()).unwrap());
                 assert_eq!(live_session.listener_count(), 0);
                 mode.stop().unwrap();
             })
@@ -20374,7 +20343,7 @@ mod ui_tests {
                 let chat = chat_text(&mode);
                 assert!(chat.contains("child prompt"), "{chat:?}");
 
-                assert!(mode.select_agent_view_from_bridge(&JsString::from("main")));
+                assert!(mode.select_agent_view(&JsString::from("main")).unwrap());
                 let footer =
                     pi_tui::utils::strip_terminal_sequences(JsString::join(mode.footer.borrow_mut().render(200), "\n"));
                 assert!(footer.contains("faux-1"), "{footer:?}");

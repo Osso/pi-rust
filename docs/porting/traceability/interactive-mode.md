@@ -387,7 +387,7 @@ Frozen interactive-mode.ts:1561 uses `path.posix.parse`, whose bare-file directo
 
 ## Native extension bridge checkpoint
 
-`UiRequest` and `InteractiveUiContext` dialog arguments/results, widget/status keys/content, title/editor text, custom errors and working/hidden labels retain `JsString` through queues and mounted dispatch. SelectAgentView IDs are native. No encoding adapter is added. In-module `lossless_ui_bridge_tests` covers raw status/widget/title/selection request-response units; compilation was RED in `/tmp/q18-ui-context-red.{jsonl,log}` and execution remains blocked by incomplete whole-mode/coding migration. Theme names and remaining scalar host callers are separate pending work; this checkpoint is not whole-mode acceptance.
+`UiRequest` and `InteractiveUiContext` dialog arguments/results, widget/status keys/content, title/editor text, custom errors and working/hidden labels retain `JsString` through queues and mounted dispatch. No encoding adapter is added. The e731 re-pin removes agent selection from this extension UI request bridge; `lossless_ui_bridge_tests` covers the remaining raw status/widget/title/editor units. Compilation was RED in `/tmp/q18-ui-context-red.{jsonl,log}` and execution remains blocked by incomplete whole-mode/coding migration. Theme names and remaining scalar host callers are separate pending work; this checkpoint is not whole-mode acceptance.
 
 ## Lossless checkpoint (2026-10-21)
 
@@ -521,14 +521,18 @@ notify-based child transcript reloads are implemented and behavior-tested.
   its loader; `ui_tests::branch_summary_failure_preserves_concurrent_compaction_status`
   injects a compaction start while navigation waits and checks that the status
   remains after the provider fails.
-- Multi-agent child view: `selectAgentViewFromBridge` selects a store view and
-  renders the child transcript in the chat container (or a lifecycle
-  placeholder when no transcript exists); `/agents` opens the ported
-  `AgentSwitcherComponent`; the selection banner is mounted above the widgets;
-  plain-text submissions steer the selected agent; Escape requests cancellation;
+- Multi-agent child view: internal TUI actions select a store view and render
+  the child transcript in the chat container (or a lifecycle placeholder when
+  no transcript exists); `/agents` opens the ported `AgentSwitcherComponent`;
+  the selection banner is mounted above the widgets; plain-text submissions
+  steer the selected agent; Escape requests cancellation;
   `steering_message_queued` wakes waiting agents. Proof:
   `interactive_child_view` (transcript boundary), `interactive_components`
-  (banner/switcher), `agents_core_runtime` (async selector routing).
+  (banner/switcher), and `agents_core_runtime` (request routing).
+
+## Re-pin e731bb033: user-owned interactive agent view
+
+Frozen `main.ts` marks the interactive view as user-owned after it creates the mode. The agents-core request handler rejects `agents.select` with the frozen error instead of switching that view; non-interactive modes continue to select through the shared store. Rust uses a shared atomic flag from `main.rs`, removes the obsolete `UiRequest::SelectAgentView` bridge, and keeps internal `/agents` and lifecycle selection on `select_agent_view`. `agents_core_runtime::request_handler_rejects_agent_selection_for_user_owned_interactive_view` and `request_handler_selects_agent_in_noninteractive_mode` pass in the 5-test `suite_core_1` request-handler subset; the interactive agent-slot regression and main factory tests also pass.
 - Tool timers: `ToolExecutionStart.startedAt` / `ToolExecutionEnd.finishedAt`
   epoch milliseconds flow into `ToolExecutionComponent`; elapsed text is
   `finishedAt ?? Date.now() - startedAt` (`pi_js_compat::date::js_now_millis`).
@@ -659,9 +663,6 @@ render-region callbacks.
   exists). Rethrown terminal stream errors use Node's `<syscall> <CODE>`
   message (`terminal_error_message`, tested by
   `interactive_crash::rethrown_terminal_errors_use_the_node_stream_message`).
-- `SelectAgentView` is async (`BoxFuture<Option<bool>>`) because the TUI lives on
-  a `LocalSet` thread; the bridge selector sends a `UiRequest` and awaits the
-  UI-thread result instead of calling the mode synchronously.
 - **OPEN viewed-child UI target:** the session-level resolver bound in `main.rs` serves extension command contexts; direct UI model candidates/set_model still target the main session. Frozen `resolveViewedSessionTarget` :651–659 requires the selected live child or an explicit throw. This is a separate queued integration slice, not covered by main-session host proof.
 - `toLocaleString()` token counts are rendered with `en-US` grouping. The
   TypeScript output depends on the host locale; this port pins `en-US`

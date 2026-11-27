@@ -17,6 +17,10 @@ The pinned implementation is present and focused proof passes. Whole-workspace i
 | Allow an external-alias-shaped argument when its resolved filesystem path exists; keep missing aliases read-only and rejected. | `cli/export_terminal.rs` resolves the candidate before applying the alias rejection. | **VERIFIED (Node v26.11.1 + Rust):** `main_process::existing_external_alias_path_export_matches_pinned_cli` passes 1/1. **VERIFIED (Rust):** `export_terminal::` passes 6/6, including existing-path and missing-alias cases. Logs: `main-alias-path-current-pin-node-26.11.1.log`, `export-terminal-current-pin.log`. |
 | Preserve the already-matched startup session ID for incoming control claims, main rules scope, trust fallback, empty model-scope result, API-key unauthenticated scope, and restart event. | Existing Rust startup and runtime code. Interactive live child lookup uses `multi_agent_runtime_handles`, and cancellation binds to the owner session ID. | **VERIFIED (source-diff audit):** no new interactive-mode algorithms were added in this row; existing session-ID, rules, trust, model-scope, API-key, restart-event, and live-child behavior remains in place. This re-pin does not change those paths. |
 
+## Re-pin e731bb033: interactive view ownership
+
+The frozen startup path replaces the interactive view-selection callback with `isAgentViewUserOwned`. Rust shares an `AtomicBool` with the agents-core extension runtime, leaves it false for non-interactive modes, and sets it true after `InteractiveMode` construction and mutation-target binding. This lets `agents.select` reject before changing the selected store view. The request-handler behavior is covered by `suite_core_1::agents_core_runtime::request_handler_rejects_agent_selection_for_user_owned_interactive_view` and `request_handler_selects_agent_in_noninteractive_mode`; `tests/main.rs::first_party_factory_list_partitions_the_source_names` and `first_party_factories_load_and_register_agent_tools` pass 2/2.
+
 ## Exports
 
 - `MainOptions` → `main_runner::MainOptions`: native inline extension factories; factory/load and runtime tests in `tests/main.rs`.

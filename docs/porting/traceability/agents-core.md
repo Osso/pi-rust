@@ -18,6 +18,10 @@ The 4f9e6f8a4 whole-module audit completed 2026-10-25 under the approved lighter
 
 The source extraction itself adds no separate Rust boundary. The changed TypeScript behavior is represented in the mapped Rust modules; persistence and IPC claims continue to use their reciprocal proofs, not this lighter module audit. The current-pin differential resolves `validateGoalObjective`, tool results and runtime registration from their extracted source modules rather than treating `runtime.ts` as the old aggregator.
 
+## Re-pin e731bb033: user-owned interactive agent view
+
+Frozen `agents.select` checks `isAgentViewUserOwned` before changing the store. When the interactive TUI owns the view, it throws `pi.agents.select is unavailable in interactive mode; only the user can switch the agent view`; otherwise it selects through `MultiAgentStore`. Rust replaces the view-selection callback with `MultiAgentExtensionOptions::is_agent_view_user_owned`. `main.rs` sets the shared flag after interactive-mode construction. The obsolete `UiRequest::SelectAgentView` route and `selectAgentViewFromBridge` wrapper are removed; internal TUI selection remains available. `agents_core_runtime::request_handler_rejects_agent_selection_for_user_owned_interactive_view` proves the exact error and unchanged current selection for child selection; `request_handler_selects_agent_in_noninteractive_mode` proves store selection outside interactive mode.
+
 ## Re-pin delta: `control.ts` and close-all IPC (258073c32)
 
 `control.ts` extracts the existing cancellation/steering helpers and adds three observable cancellation branches: an inactive agent succeeds with the frozen “already <lifecycle>; nothing to cancel” text; an active `waiting_for_input` agent without a local runtime acquires attached ownership and is marked aborted; `/delete` can ask the runtime to close active transcript-backed agents. Rust maps these to `cancel_owned_agent_runtime`, `close_idle_agent_without_runtime`, `describe_cancellation`, `running_child_agents`, `close_all_agents`, and `register_close_all_agents_event`.
@@ -75,9 +79,9 @@ Proof: all 19 `agents_core_session_factories` tests; accessed-model/context/gett
 
 `createMultiAgentPiRequestHandler`, current/select helpers, wait-argument validation, child/supervisor predicates, main snapshot and last-message helpers map to `runtime.rs`.
 
-The audit covers disposal; mirror binding; child orchestration guards; spawn/wait/attach/list/current/select/messages.last/messages.send; null/absent list parameters; callback true/false/undefined selection; main selection; no-message null; string/block/custom content; newline joining; absent/empty text; exact 2,000-unit clipping. The native slice retains a split surrogate. Bridge waits release mailbox claims because bridge results are not accepted session input; bridge send does not run the model-tool-only callback.
+The audit covers disposal; mirror binding; child orchestration guards; spawn/wait/attach/list/current/select/messages.last/messages.send; null/absent list parameters; selection normalization, interactive user-owned-view rejection, and non-interactive main/child store selection; no-message null; string/block/custom content; newline joining; absent/empty text; exact 2,000-unit clipping. The native slice retains a split surrogate. Bridge waits release mailbox claims because bridge results are not accepted session input; bridge send does not run the model-tool-only callback.
 
-Proof: request-handler runtime tests, wait receipt/bridge-release test, tool-only callback-scope test, empty-parent list differential and existing lossless runtime tests. SelectAgentView is an awaited native UI bridge; no JS synchronous callback timing or shared-return-reference contract is claimed.
+Proof: request-handler runtime tests cover the exact interactive rejection without store mutation and non-interactive store selection, plus wait receipt/bridge-release, tool-only callback scope, empty-parent listing, and existing lossless runtime behavior. The e731 bridge removal has no remaining `UiRequest::SelectAgentView` path.
 
 ### Spawn, attachment and recovery (1076–1680)
 

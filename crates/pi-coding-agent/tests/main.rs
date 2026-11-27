@@ -662,7 +662,7 @@ fn first_party_factory_list_partitions_the_source_names() {
         Some(FirstPartyOrchestration {
             store,
             runtime_handles: handles,
-            select_agent_view: Arc::new(Mutex::new(None)),
+            is_agent_view_user_owned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }),
         fetch,
         JsString::from("/tmp/pi-test-agent"),
@@ -704,7 +704,7 @@ async fn first_party_factories_load_and_register_agent_tools() {
         Some(FirstPartyOrchestration {
             store,
             runtime_handles: handles,
-            select_agent_view: Arc::new(Mutex::new(None)),
+            is_agent_view_user_owned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }),
         fetch,
         agent_dir.clone(),
@@ -790,7 +790,7 @@ async fn runtime_factory_creates_services_and_reports_missing_models() {
             store: Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default())),
             runtime_handles:
                 pi_coding_agent::bundled_extensions::agents_core::runtime::create_multi_agent_runtime_handles(),
-            select_agent_view: Arc::new(Mutex::new(None)),
+            is_agent_view_user_owned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }),
     });
     let result = factory(CreateAgentSessionRuntimeOptions {

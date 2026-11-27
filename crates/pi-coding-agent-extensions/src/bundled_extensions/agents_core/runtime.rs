@@ -119,15 +119,13 @@ impl MultiAgentRuntimeHandles {
     }
 }
 
-pub type SelectAgentView = Arc<dyn Fn(&JsString) -> BoxFuture<'static, Option<bool>> + Send + Sync>;
-
 #[derive(Clone, Default)]
 pub struct MultiAgentExtensionOptions {
     pub create_attached_session: Option<AttachedSessionFactory>,
     pub create_child_session: Option<ChildAgentSessionFactory>,
     pub desktop_notifier: Option<Arc<dyn DesktopNotifier>>,
     pub runtime_handles: Option<MultiAgentRuntimeHandles>,
-    pub select_agent_view: Option<SelectAgentView>,
+    pub is_agent_view_user_owned: Arc<AtomicBool>,
     pub on_session_message_sent: Option<OnSessionMessageSent>,
     pub store: Option<Arc<MultiAgentStore>>,
 }
@@ -447,12 +445,8 @@ impl MultiAgentPiRequestHandler {
             }
             Ok("agents.current") => select_current_agent(&self.runtime.store),
             Ok("agents.select") => {
-                select_agent(
-                    &self.runtime.store,
-                    &params,
-                    self.runtime.options.select_agent_view.as_ref(),
-                )
-                .await
+                let view_is_user_owned = self.runtime.options.is_agent_view_user_owned.load(Ordering::SeqCst);
+                select_agent(&self.runtime.store, &params, view_is_user_owned).await
             }
             Ok("messages.last") => {
                 let session_manager = ctx.session_manager()?;
@@ -511,28 +505,14 @@ fn select_current_agent(store: &MultiAgentStore) -> Result<Value, HandlerError> 
 fn select_agent<'a>(
     store: &'a MultiAgentStore,
     params: &'a Value,
-    select_agent_view: Option<&'a SelectAgentView>,
+    view_is_user_owned: bool,
 ) -> BoxFuture<'a, Result<Value, HandlerError>> {
     Box::pin(async move {
         let agent_id = normalize_select_agent_id(params)?;
-        let rendered = match select_agent_view {
-            Some(callback) => callback(&agent_id).await,
-            None => None,
-        };
-        if rendered == Some(true) {
-            if agent_id == MAIN_THREAD_AGENT_ID {
-                return Ok(json!({"agent": create_main_thread_snapshot()}));
-            }
-            if let Some(selected) = store.get_agent(&agent_id) {
-                return Ok(json!({"agent": selected}));
-            }
-            return select_current_agent(store);
-        }
-        if rendered == Some(false) {
-            return Err(HandlerError::new(js_format!(
-                "Agent view selection failed: {}",
-                agent_id
-            )));
+        if view_is_user_owned {
+            return Err(HandlerError::new(
+                "pi.agents.select is unavailable in interactive mode; only the user can switch the agent view",
+            ));
         }
         if agent_id == MAIN_THREAD_AGENT_ID {
             store.clear_selected_agent_view();
