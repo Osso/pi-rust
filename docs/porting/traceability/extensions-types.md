@@ -9,6 +9,12 @@ Rust: `crates/pi-coding-agent-tools/src/core/extensions/types.rs`.
 Approved deviation: TypeScript extension files are not loaded (AGENTS.md). The
 event/API contracts are Rust-native; factories receive `ExtensionApi`.
 
+## Re-pin 4d836f6c5: RPC question dialogs
+
+**VERIFIED (pinned source diff):** `ui-dialogs.ts` defines `blocking` and `toolCallId` dialog options plus `ExtensionUIQuestion` and `ExtensionUIQuestionsResult`; `ExtensionUIContext.questions` is optional for RPC-capable UIs.
+
+**VERIFIED (native mapping):** `ExtensionUiDialogOptions`, question/option/result records, and the `ExtensionUiContext::questions` method are added. Existing `ask_secret` struct literals receive mechanical default fields. The RPC request/answer/dismissal behavior remains in progress in the RPC mode trace.
+
 ## Re-pin 258073c32 audit (2026-11-25)
 
 - `Model<any>` becomes `Model<Api>`; native `Model` already carries the API tag. Tool render/definition defaults and tool-event arguments become `unknown`; native `JsValue`, `AgentToolResult`, and `ToolRenderContext` preserve those boundaries.

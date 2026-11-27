@@ -1179,6 +1179,22 @@ fn rpc_bash_response_preserves_raw_request_id_without_chunk_events() {
 }
 
 #[test]
+fn rpc_clear_session_name_matches_frozen_and_clears_the_state() {
+    let (mut session, _root) = Session::start();
+    for command in [
+        json!({"id":"set-name","type":"set_session_name","name":"temporary"}),
+        json!({"id":"clear-name","type":"clear_session_name"}),
+    ] {
+        let (source, native) = session.command(command);
+        session.assert_same(&source, &native);
+    }
+    let (source, native) = session.command(json!({"id":"state","type":"get_state"}));
+    session.assert_same(&source, &native);
+    let state: Value = serde_json::from_str(&source).expect("state response");
+    assert!(state["data"].get("sessionName").is_none());
+}
+
+#[test]
 fn rpc_mode_matches_the_pinned_typescript_source() {
     let (mut session, _root) = Session::start();
 

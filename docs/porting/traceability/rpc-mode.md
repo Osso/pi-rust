@@ -8,6 +8,12 @@
 
 **VERIFIED (Rust tests):** `rpc_agent_controls_accept_server_steering_and_a_shared_store` and `rpc_agent_store_updates_emit_the_current_snapshot` pass 2/2. Full agent commands and transcript reads remain in progress under [RPC agents coverage](../coverage.md).
 
+## Re-pin 4d836f6c5: clear session name and state snapshot
+
+**VERIFIED (pinned source diff):** `rpc-info.ts` adds `clear_session_name`; `rpc-mode.ts` returns current extension statuses in every `get_state` snapshot.
+
+**VERIFIED (Rust tests):** `rpc_clear_session_name_matches_frozen_and_clears_the_state` compares the command and following state response against frozen; it passes 1/1. The native state keeps an insertion-ordered status map; status mutation/clearing proof remains pending.
+
 Historical whole-module checkpoint before the current re-pin deltas: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 were GREEN at that checkpoint; it is not current-pin acceptance. Approved gaps are enumerated per field below.
 
 ## Re-pin e731bb033: closed stdin state

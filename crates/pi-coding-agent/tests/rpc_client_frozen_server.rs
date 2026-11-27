@@ -126,7 +126,13 @@ async fn every_typed_getter_decodes_actual_frozen_server_responses_without_loss(
                 check!("switch_session", None, client.switch_session(path));
             }
             "fork" => {
-                let entries = client.send(RpcCommandBody::GetEntries { since: None }).await.unwrap();
+                let entries = client
+                    .send(RpcCommandBody::GetEntries {
+                        since: None,
+                        custom_type: None,
+                    })
+                    .await
+                    .unwrap();
                 let id = entries["data"]["entries"]
                     .as_array()
                     .unwrap()

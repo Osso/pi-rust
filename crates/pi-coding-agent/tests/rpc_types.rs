@@ -1,5 +1,6 @@
 use pi_agent_core::harness::ThinkingLevel;
 use pi_ai::types::{ImageContent, Modality, Model, ModelCost, ProviderId};
+use pi_coding_agent::core::extensions::types::{ExtensionUiQuestion, ExtensionUiQuestionOption};
 use pi_coding_agent::core::source_info::{SourceInfo, SourceOrigin, SourceScope};
 use pi_coding_agent::modes::rpc::{
     ExtensionUiRequestTag, ExtensionUiResponseTag, NotifyType, QueueMode, RpcCommand, RpcCommandBody,
@@ -202,11 +203,15 @@ fn parses_every_session_message_and_command_query() {
         parse(r#"{"type":"get_entries","since":"e0"}"#).body,
         RpcCommandBody::GetEntries {
             since: Some("e0".into()),
+            custom_type: None,
         }
     );
     assert_eq!(
         parse(r#"{"type":"get_entries"}"#).body,
-        RpcCommandBody::GetEntries { since: None }
+        RpcCommandBody::GetEntries {
+            since: None,
+            custom_type: None,
+        }
     );
     assert_eq!(parse(r#"{"type":"get_tree"}"#).body, RpcCommandBody::GetTree);
     assert_eq!(
@@ -292,6 +297,7 @@ fn serializes_session_state_in_ts_field_order_and_omits_undefined_fields() {
         auto_compaction_enabled: true,
         message_count: 3.0,
         pending_message_count: 2.0,
+        extension_statuses: Default::default(),
     };
     let value: Value = serde_json::to_value(&full).expect("state must serialize");
     let keys: Vec<&str> = value
@@ -315,6 +321,7 @@ fn serializes_session_state_in_ts_field_order_and_omits_undefined_fields() {
             "autoCompactionEnabled",
             "messageCount",
             "pendingMessageCount",
+            "extensionStatuses",
         ]
     );
     assert_eq!(value["thinkingLevel"], json!("medium"));
@@ -330,7 +337,7 @@ fn serializes_session_state_in_ts_field_order_and_omits_undefined_fields() {
         ..full
     };
     let value: Value = serde_json::to_value(&minimal).expect("state must serialize");
-    assert_eq!(value.as_object().expect("state must be an object").keys().len(), 9);
+    assert_eq!(value.as_object().expect("state must be an object").keys().len(), 10);
     assert!(value.get("model").is_none());
     assert!(value.get("sessionFile").is_none());
     assert!(value.get("sessionName").is_none());
@@ -543,7 +550,7 @@ fn declared_ui_strings_preserve_every_utf16_unit_when_decoded() {
 #[test]
 fn session_count_numbers_follow_the_declared_number_type() {
     // Frozen rpc-types.ts:115-116 declares number, not integer counts.
-    let wire = pi_js_compat::js_json::parse_lossless(r#"{"thinkingLevel":"off","isStreaming":false,"isCompacting":false,"steeringMode":"all","followUpMode":"all","sessionId":"s","autoCompactionEnabled":true,"messageCount":1.5,"pendingMessageCount":-2}"#).unwrap();
+    let wire = pi_js_compat::js_json::parse_lossless(r#"{"thinkingLevel":"off","isStreaming":false,"isCompacting":false,"steeringMode":"all","followUpMode":"all","sessionId":"s","autoCompactionEnabled":true,"messageCount":1.5,"pendingMessageCount":-2,"extensionStatuses":{}}"#).unwrap();
     let state: RpcSessionState = pi_js_compat::js_json::from_value(&wire).unwrap();
     assert_eq!(pi_js_compat::js_json::to_value(&state).unwrap(), wire);
 }
@@ -574,5 +581,77 @@ fn parses_every_extension_ui_response_shape() {
     assert_eq!(
         cancelled.payload,
         RpcExtensionUiResponsePayload::Cancelled { cancelled: true }
+    );
+}
+
+#[test]
+fn parses_new_rpc_commands_and_serializes_questions_ui_frames() {
+    assert_eq!(parse(r#"{"type":"get_tools"}"#).body, RpcCommandBody::GetTools);
+    assert_eq!(
+        parse(r#"{"type":"clear_session_name"}"#).body,
+        RpcCommandBody::ClearSessionName
+    );
+    assert_eq!(
+        parse(r#"{"type":"list_sessions","scope":"all"}"#).body,
+        RpcCommandBody::ListSessions {
+            scope: Some(pi_coding_agent::modes::rpc::RpcSessionScope::All),
+        }
+    );
+    assert_eq!(
+        parse(r#"{"type":"get_entries","customType":"supervisor-status"}"#).body,
+        RpcCommandBody::GetEntries {
+            since: None,
+            custom_type: Some("supervisor-status".into()),
+        }
+    );
+    assert_eq!(
+        parse(r#"{"type":"navigate_tree","entryId":"entry-1","summarize":true,"customInstructions":"focus"}"#).body,
+        RpcCommandBody::NavigateTree {
+            entry_id: "entry-1".into(),
+            summarize: Some(true),
+            custom_instructions: Some("focus".into()),
+        }
+    );
+    assert_eq!(
+        parse(r#"{"type":"steer_agent","agentId":"agent-1","message":"hello"}"#).body,
+        RpcCommandBody::SteerAgent {
+            agent_id: "agent-1".into(),
+            message: "hello".into(),
+        }
+    );
+
+    let question = ExtensionUiQuestion {
+        question: "Pick one?".into(),
+        header: Some("Choice".into()),
+        options: Some(vec![ExtensionUiQuestionOption {
+            label: "yes".into(),
+            description: Some("Do it".into()),
+        }]),
+        multi_select: Some(false),
+    };
+    let request = RpcExtensionUiRequest {
+        kind: ExtensionUiRequestTag::ExtensionUiRequest,
+        id: "dialog-1".into(),
+        payload: RpcExtensionUiRequestPayload::Questions {
+            questions: vec![question],
+            blocking: Some(true),
+            tool_call_id: Some("call-1".into()),
+        },
+    };
+    assert_eq!(
+        serde_json::to_string(&request).expect("question request must serialize"),
+        r#"{"type":"extension_ui_request","id":"dialog-1","method":"questions","questions":[{"question":"Pick one?","header":"Choice","options":[{"label":"yes","description":"Do it"}],"multiSelect":false}],"blocking":true,"toolCallId":"call-1"}"#
+    );
+
+    let mut answers = pi_js_compat::js_json::JsObject::new();
+    answers.insert("Pick one?".into(), JsValue::String("yes".into()));
+    let response = RpcExtensionUiResponse {
+        kind: ExtensionUiResponseTag::ExtensionUiResponse,
+        id: "dialog-1".into(),
+        payload: RpcExtensionUiResponsePayload::Answers { answers },
+    };
+    assert_eq!(
+        serde_json::to_string(&response).expect("question response must serialize"),
+        r#"{"type":"extension_ui_response","id":"dialog-1","answers":{"Pick one?":"yes"}}"#
     );
 }

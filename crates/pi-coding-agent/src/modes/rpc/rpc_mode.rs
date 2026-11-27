@@ -16,7 +16,7 @@ use pi_ai::request::{BoxFuture, CallbackError};
 use pi_ai::types::InputSource;
 use pi_ai::utils::random_uuid::random_uuid;
 use pi_js_compat::abort::AbortSignal;
-use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use serde::Serialize;
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, LocalSet};
@@ -123,6 +123,7 @@ struct RpcState {
     agent_dir: Option<JsString>,
     agents: Option<RpcAgentControls>,
     agent_subscription: Mutex<Option<AgentSubscription>>,
+    extension_statuses: Mutex<JsObject>,
     dialogs: DialogBroker,
     shutdown_requested: AtomicBool,
     shutting_down: AtomicBool,
@@ -167,6 +168,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
         agent_dir,
         agents,
         agent_subscription: Mutex::new(None),
+        extension_statuses: Mutex::new(JsObject::new()),
         runtime,
         dialogs: DialogBroker::default(),
         shutdown_requested: AtomicBool::new(false),
@@ -311,7 +313,7 @@ fn to_session_streaming_behavior(behavior: crate::core::extensions::types::Strea
     }
 }
 
-fn session_state(session: &AgentSession) -> RpcSessionState {
+fn session_state(session: &AgentSession, extension_statuses: &JsObject) -> RpcSessionState {
     RpcSessionState {
         model: Some(session.model()),
         thinking_level: session.thinking_level(),
@@ -325,6 +327,7 @@ fn session_state(session: &AgentSession) -> RpcSessionState {
         auto_compaction_enabled: session.auto_compaction_enabled(),
         message_count: session.messages().len() as f64,
         pending_message_count: session.pending_message_count() as f64,
+        extension_statuses: extension_statuses.clone(),
     }
 }
 
@@ -781,6 +784,13 @@ impl ExtensionUiContext for RpcUiContext {
             return Ok(());
         };
         let text = text.map(|status| status.evaluate(None)).transpose()?.flatten();
+        let mut statuses = lock(&state.extension_statuses);
+        if let Some(text) = &text {
+            statuses.insert(key.clone(), JsValue::String(text.clone()));
+        } else {
+            statuses.shift_remove(key);
+        }
+        drop(statuses);
         output_ui_request(
             &state,
             RpcExtensionUiRequestPayload::SetStatus {
