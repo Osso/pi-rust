@@ -739,23 +739,23 @@ async fn aborts_while_waiting_for_an_sse_chunk() {
     );
 }
 
+/// Frozen `openMistralStream` always passes its own controller signal when `timeoutMs` is set, and the SDK
+/// arms its default deadline only without a supplied signal, so a stalled body is never cut off.
 #[tokio::test(start_paused = true)]
-async fn custom_header_timeout_does_not_change_the_sdk_body_deadline() {
+async fn custom_header_timeout_disables_the_sdk_body_deadline() {
     let mut response = scripted_response(Vec::new());
     response.hang = true;
     let (fetch, _) = fetch_with(response);
     let mut options = options(fetch, "test");
     options.stream.request.timeout_ms = Some(5.0);
 
-    let before = tokio::time::Instant::now();
-    let (_, message) = collect(stream(model("mistral-large-latest", false), context(), options)).await;
+    let pending = tokio::time::timeout(
+        std::time::Duration::from_secs(24 * 60 * 60),
+        collect(stream(model("mistral-large-latest", false), context(), options)),
+    )
+    .await;
 
-    assert_eq!(before.elapsed(), std::time::Duration::from_secs(60));
-    assert_eq!(message.stop_reason, StopReason::Error);
-    assert_eq!(
-        message.error_message,
-        Some("The operation was aborted due to timeout".into())
-    );
+    assert!(pending.is_err(), "stalled body must not hit an SDK deadline");
 }
 
 #[tokio::test(start_paused = true)]
