@@ -1,4 +1,5 @@
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use pi_coding_agent::core::runtime_process::{
     ProcessIdentity, command_line_is_pi_runtime, is_pi_runtime_process_alive, is_process_identity_alive,
@@ -78,8 +79,9 @@ fn read_ready_pid(stdout: &mut impl std::io::BufRead) -> u32 {
 
 #[test]
 fn recognizes_pi_runtime_command_lines() {
-    let accepted: [&[&str]; 7] = [
+    let accepted: [&[&str]; 8] = [
         &["pi"],
+        &["pi-rpc"],
         &["/usr/local/bin/pi"],
         &["/opt/Pi.EXE"],
         &["node", "/home/osso/Projects/pi/packages/coding-agent/src/cli.ts"],
@@ -106,6 +108,46 @@ fn recognizes_pi_runtime_command_lines() {
             !command_line_is_pi_runtime(&command_line.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>()),
             "{command_line:?}"
         );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn recognizes_a_live_pi_rpc_process_title_as_a_pi_runtime() {
+    let mut process = Command::new("node")
+        .args(["-e", "process.title = 'pi-rpc'; setInterval(() => {}, 1000);"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("Node process must start");
+    let pid = process.id();
+    let title_visible = wait_for_command_line_prefix(pid, b"pi-rpc", Duration::from_secs(5));
+    let recognized = is_verified_pi_runtime_process(pid);
+    process.kill().expect("stop Node process");
+    process.wait().expect("reap Node process");
+
+    assert!(
+        title_visible.expect("read child command line"),
+        "Node must publish its pi-rpc process title"
+    );
+    assert!(recognized, "a live pi-rpc process title must identify a Pi runtime");
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_command_line_prefix(pid: u32, prefix: &[u8], timeout: Duration) -> std::io::Result<bool> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match std::fs::read(format!("/proc/{pid}/cmdline")) {
+            Ok(command_line) if command_line.starts_with(prefix) => return Ok(true),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
