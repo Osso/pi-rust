@@ -41,6 +41,10 @@ Pinned commit `103271854` rejects unknown slash commands passed to `steer` or `f
 
 Frozen `ThinkingTimeoutDispatch.recoveryUsed` distinguishes `false`, `"retry"`, and `"validation"`. Validation spends the dispatch allowance but is not a retry; only `"retry"` emits `auto_retry_start` and `auto_retry_end`. Rust now models `None`, `Retry`, and `Validation` explicitly. VERIFIED (2026-11-26): the 24-scenario actual-source restriction matrix passes, including the approved, blocked, already-used, and validation-error cases; the seven thinking-timeout tests pass.
 
+## Re-pin thinking deadline restarts on every model request (e731bb033)
+
+Pinned commit `823b574b1` restarts the session thinking deadline at each `model_request_start`, not only at `agent_start`. Native `update_thinking_phase_deadline` already handles both events. `thinking_phase_deadline_restarts_for_each_model_request` gates two provider requests across the deadline boundary and proves the second request receives a fresh deadline (1/1, `/tmp/pi-rust-repin3/core-modes/thinking-deadline-every-request.log`). The pinned `agent-session-thinking-recovery.test.ts` passes 11/11 within the changed AgentSession source suite (`/tmp/pi-rust-repin3/core-modes/source-agent-session-remaining-tests.log`).
+
 ## Re-pin e731bb033: reload code-index availability
 
 Pinned commit `6d7ee9247` re-evaluates code-index tool availability on reload and preserves initial/explicit tool selection. **VERIFIED (pinned source test):** `code-index-tools.test.ts` checks newly available tools, disabled tools, executable removal, and an explicit initial profile. **VERIFIED (Rust source):** `AgentSession::reload` rebuilds the registry through `create_tool_definitions_for_available_executables`, which checks the current `PATH`; the reload-name helper test covers the initial-selection boundary. **VERIFIED (2026-11-26):** `session_updates_code_index_tools_when_executable_availability_changes` passes 1/1 in a child process with a fixed `PATH`; it checks initial absence, registry and active-tool addition on install, disabled-tool preservation, and registry/active removal after executable deletion. Log: `/tmp/pi-rust-repin3/core-session/session-code-index-reload-green.log`.
@@ -122,7 +126,7 @@ Actual first RED `compact-callback-success-red.log` proves the prior TODO droppe
 
 VERIFIED (pinned source): `getReloadActiveToolNames` starts with current active names, then appends default active names absent from the pre-reload tool registry. If initial names are `undefined`, every eligible default can return; if they are supplied, only names in that list can return. A default name present in the old registry stays inactive if it was not active.
 
-Rust `AgentSession::reload` now computes the same ordered selection before rebuilding the tool registry. VERIFIED (2026-11-26): `reload_active_tool_names_add_only_new_defaults_allowed_by_initial_configuration` passes 1/1 for missing/default names, order, duplicates, and the `None` versus `Some([])` distinction. `idle_compaction_arms_restored_context_at_startup_but_not_reload_observer_or_error` passes 1/1 and exercises the reload caller. The first test targets the deterministic name-selection boundary; the existing reload fixture does not simulate a built-in tool appearing dynamically.
+Rust `AgentSession::reload` now computes the same ordered selection before rebuilding the tool registry. VERIFIED (2026-11-26): `reload_active_tool_names_add_only_new_defaults_allowed_by_initial_configuration` passes 1/1 for missing/default names, order, duplicates, and the `None` versus `Some([])` distinction. `idle_compaction_arms_restored_context_at_startup_but_not_reload_observer_or_error` passes 1/1 and exercises the reload caller. The helper test targets the deterministic name-selection boundary; `session_updates_code_index_tools_when_executable_availability_changes` separately exercises a built-in tool appearing and disappearing under controlled `PATH`, covering the caller integration.
 
 ## Exported symbols
 
@@ -364,9 +368,13 @@ Behavioral RED: `q15b-differential_agent_session-current-4.log`, all pre-navigat
 
 ## Re-pin model/thinking audit (2026-10-25)
 
-Frozen :4120–4326 audited against native model selection, scope cycling, thinking and queue-mode setters. Explicit scopes filter only configured auth, not catalog membership. Scope coverage and current position compare provider/id via `modelsAreEqual`, not whole model metadata. Cycle now uses the same selection path as direct set: child model publication precedes mutation, settings defaults stay unchanged for child agents, session model/thinking persistence and `model_select` source remain exact. Actual frozen `cycle_model_matches_frozen_for_unregistered_scope_and_changed_metadata` covers forward/backward cycling with an authenticated saved model absent from the current catalog and with changed display metadata. RED `/tmp/repin-agent-session-cycle-red.log` returned two nulls instead of the frozen selections. Existing thinking tests cover clamping, persistence and child publication.
+Frozen :4120–4326 at the 4f baseline was audited against native model selection, scope cycling, thinking and queue-mode setters. Explicit scopes then filtered only configured auth; the e731 re-pin below adds current catalog membership before cycling. Scope coverage and current position compare provider/id via `modelsAreEqual`, not whole model metadata. Cycle uses the same selection path as direct set: child model publication precedes mutation, settings defaults stay unchanged for child agents, session model/thinking persistence and `model_select` source remain exact. Existing thinking tests cover clamping, persistence and child publication.
 
 Whole-module re-pin remains partial: prompting/queues/hooks, compaction/retry, branching/tree, bash/export and event audit still open; runtime helper wiring awaits the activity-detail lane. Runtime scheduling and adversarial input gaps follow the repository parity bar.
+
+## Re-pin model cycle excludes catalog-removed models (e731bb033)
+
+Pinned commit `f290fcf83` filters a saved scope against current registry membership before checking auth. Native `cycle_scoped_model` now uses `ModelRegistry::find` and configured auth; the order and model metadata stay unchanged. `cycle_model_matches_frozen_for_unregistered_scope_and_changed_metadata` compares both directions with the pinned SDK and covers a saved model absent from the current catalog. The pinned `agent-session-model-extension.test.ts` passes 49/49 in the changed source suite. Native RED `/tmp/pi-rust-repin3/core-modes/cycle-skips-removed-model.log` selected the removed model; GREEN `/tmp/pi-rust-repin3/core-modes/cycle-skips-removed-model-green.log` passes 1/1.
 
 ## Session-level Codex quota fallback removed (2026-11-23)
 

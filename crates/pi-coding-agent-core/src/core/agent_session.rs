@@ -5666,26 +5666,31 @@ impl AgentSession {
         direction: CycleDirection,
         models: &[ScopedModel],
     ) -> Result<Option<ModelCycleResult>, AgentSessionError> {
-        let mut authed = Vec::new();
+        let mut eligible_models = Vec::new();
         for scoped in models {
-            if self.inner.model_registry.has_configured_auth(&scoped.model)? {
-                authed.push(scoped.clone());
+            let is_available = self
+                .inner
+                .model_registry
+                .find(scoped.model.provider.as_str(), scoped.model.id.as_str())
+                .is_some();
+            if is_available && self.inner.model_registry.has_configured_auth(&scoped.model)? {
+                eligible_models.push(scoped.clone());
             }
         }
-        if authed.len() <= 1 {
+        if eligible_models.len() <= 1 {
             return Ok(None);
         }
         let current_model = self.inner.agent.model();
-        let mut current_index = authed
+        let mut current_index = eligible_models
             .iter()
             .position(|scoped| pi_ai::models::models_are_equal(Some(&scoped.model), Some(&current_model)))
             .unwrap_or(0);
-        let length = authed.len();
+        let length = eligible_models.len();
         current_index = match direction {
             CycleDirection::Forward => (current_index + 1) % length,
             CycleDirection::Backward => (current_index + length - 1) % length,
         };
-        let next = authed[current_index].clone();
+        let next = eligible_models[current_index].clone();
         let thinking_level = self.get_thinking_level_for_model_switch(next.thinking_level);
         self.select_model(next.model.clone(), ModelSelectSource::Cycle, thinking_level)
             .await?;
