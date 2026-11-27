@@ -35,6 +35,7 @@ use crate::core::extensions::types::{
     ThemeSetResult, WorkingIndicatorOptions,
 };
 use crate::core::footer_data_provider::ExtensionStatus;
+use crate::core::multi_agent_store::{AgentSubscription, MultiAgentStore};
 use crate::core::output_guard::{
     flush_raw_stdout, take_over_stdout, wait_for_raw_stdout_backpressure, write_raw_stdout,
 };
@@ -42,14 +43,22 @@ use crate::core::session_control_db::get_control_db_path;
 use crate::core::session_manager::{SessionEntry, SessionTreeNode};
 use crate::core::slash_commands::{SlashCommandInfo, SlashCommandSource};
 use crate::modes::extension_actions::command_context_actions;
+use crate::modes::interactive::interactive_mode::SteerMultiAgent;
 use crate::modes::rpc::jsonl::{JsonlLineReader, attach_jsonl_line_reader_with_end, serialize_json_line};
 use crate::modes::rpc::rpc_types::{
-    ExtensionUiRequestTag, RpcExtensionUiRequest, RpcExtensionUiRequestPayload, RpcResponse, RpcSessionState,
-    RpcSlashCommand,
+    ExtensionUiRequestTag, RpcAgentUpdatedEvent, RpcExtensionUiRequest, RpcExtensionUiRequestPayload, RpcResponse,
+    RpcSessionState, RpcSlashCommand,
 };
 use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
 use crate::utils::shell::{kill_tracked_detached_children, shutdown_signals, signal_exit_code};
 use pi_js_compat::js_json;
+
+/// Shared multi-agent controls exposed to RPC clients when a Supervisor is enabled.
+#[derive(Clone)]
+pub struct RpcAgentControls {
+    pub store: Arc<MultiAgentStore>,
+    pub steer: SteerMultiAgent,
+}
 
 type PendingSender = oneshot::Sender<Option<JsValue>>;
 
@@ -112,6 +121,8 @@ struct RpcState {
     session: Mutex<AgentSession>,
     runtime: AgentSessionRuntime,
     agent_dir: Option<JsString>,
+    agents: Option<RpcAgentControls>,
+    agent_subscription: Mutex<Option<AgentSubscription>>,
     dialogs: DialogBroker,
     shutdown_requested: AtomicBool,
     shutting_down: AtomicBool,
@@ -145,7 +156,7 @@ impl RpcState {
 }
 
 /// Runs RPC mode until shutdown exits the process.
-pub async fn run_rpc_mode(runtime: AgentSessionRuntime) -> Result<(), CallbackError> {
+pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentControls>) -> Result<(), CallbackError> {
     take_over_stdout();
     let (session, agent_dir) = {
         let runtime = runtime.clone();
@@ -154,6 +165,8 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime) -> Result<(), CallbackEr
     let state = Arc::new(RpcState {
         session: Mutex::new(session),
         agent_dir,
+        agents,
+        agent_subscription: Mutex::new(None),
         runtime,
         dialogs: DialogBroker::default(),
         shutdown_requested: AtomicBool::new(false),
@@ -179,6 +192,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime) -> Result<(), CallbackEr
     *lock(&state.input) = Some(reader);
 
     rebind_session(&state).await?;
+    forward_agent_updates(&state);
     let signal_tasks = register_signal_handlers(Arc::clone(&state))?;
     startup_input.start()?;
 
@@ -408,6 +422,34 @@ fn start_prompt(
     });
 }
 
+fn subscribe_agent_updates(
+    store: &MultiAgentStore,
+    output: impl Fn(JsValue) + Send + Sync + 'static,
+) -> AgentSubscription {
+    store.subscribe_agent_updates(move |_previous, agent| {
+        let event = RpcAgentUpdatedEvent {
+            kind: "agent_updated",
+            agent: agent.clone(),
+        };
+        let value = js_json::to_value(&event).map_err(|error| CallbackError::new(error.to_string()))?;
+        output(value);
+        Ok(())
+    })
+}
+
+fn forward_agent_updates(state: &Arc<RpcState>) {
+    let Some(agents) = state.agents.as_ref() else {
+        return;
+    };
+    let weak_state = Arc::downgrade(state);
+    let subscription = subscribe_agent_updates(&agents.store, move |event| {
+        if let Some(state) = weak_state.upgrade() {
+            state.output(&event);
+        }
+    });
+    *lock(&state.agent_subscription) = Some(subscription);
+}
+
 async fn set_rebind_session(state: &Arc<RpcState>) {
     let handler_state = Arc::downgrade(state);
     let handler: crate::core::agent_session_runtime::RebindSessionHandler = Arc::new(move |session| {
@@ -526,6 +568,7 @@ async fn shutdown(state: &Arc<RpcState>, exit_code: i32, signal: Option<&str>) {
     if signal != Some("SIGTERM") && signal != Some("SIGINT") {
         flush_raw_stdout().await;
     }
+    drop(lock(&state.agent_subscription).take());
     std::process::exit(exit_code);
 }
 
@@ -967,6 +1010,80 @@ mod tests {
 
     fn value_response(id: &str, value: &str) -> JsValue {
         pi_js_compat::js_json!({"type":"extension_ui_response","id":id,"value":value})
+    }
+
+    #[tokio::test]
+    async fn rpc_agent_controls_accept_server_steering_and_a_shared_store() {
+        let controls = RpcAgentControls {
+            store: Arc::new(crate::core::multi_agent_store::MultiAgentStore::new(Default::default())),
+            steer: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+        };
+        assert!(controls.store.list_agents().is_empty());
+        (controls.steer)("agent-1".into(), "hello".into(), "session-1".into())
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn rpc_agent_store_updates_emit_the_current_snapshot() {
+        use crate::core::multi_agent_store::{AgentLifecycle, AgentPermission, AgentSnapshot};
+
+        let store = MultiAgentStore::new(Default::default());
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let received = Arc::clone(&events);
+        let _subscription = subscribe_agent_updates(&store, move |event| lock(&received).push(event));
+        let id = store
+            .allocate_agent_id_for_lifecycle_coordinator("agent")
+            .expect("agent id");
+        let agent = AgentSnapshot {
+            key_order: Vec::new(),
+            copy_extras: Vec::new(),
+            id,
+            parent_id: Some("root".into()),
+            display_name: "helper".into(),
+            agent_type: "helper".into(),
+            origin: None,
+            lifecycle: AgentLifecycle::Running,
+            revision: 1,
+            created_at: "2026-11-27T00:00:00.000Z".into(),
+            updated_at: "2026-11-27T00:00:00.000Z".into(),
+            cwd: "/repo".into(),
+            worktree: None,
+            model: None,
+            account: None,
+            permission: AgentPermission {
+                policy: "on-request".into(),
+                inherited_from: None,
+                narrowed: true,
+            },
+            slot: None,
+            transcript: None,
+            event_stream: None,
+            worker: None,
+            detached: None,
+            current_activity: None,
+            last_activity: None,
+            result: None,
+            error: None,
+            extra: pi_js_compat::js_json::JsObject::new(),
+        };
+        store
+            .publish_lifecycle_coordinator_snapshot(&agent)
+            .expect("publish agent");
+        store
+            .update_agent_transcript(
+                &agent.id,
+                &crate::core::multi_agent_store::AgentTranscriptMetadata {
+                    path: Some("/tmp/helper.jsonl".into()),
+                    session_id: "helper-session".into(),
+                },
+            )
+            .expect("update transcript");
+
+        let events = lock(&events);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["type"], pi_js_compat::js_json!("agent_updated"));
+        assert_eq!(events[0]["agent"]["displayName"], pi_js_compat::js_json!("helper"));
     }
 
     #[tokio::test]

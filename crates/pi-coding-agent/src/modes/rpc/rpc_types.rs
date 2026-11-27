@@ -4,6 +4,7 @@
 //! session events leave as JSON lines on stdout. Field order follows the
 //! TypeScript object literals so serialized lines stay byte-identical.
 
+use crate::core::multi_agent_store::AgentSnapshot;
 pub use pi_agent_core::harness::QueueMode;
 use pi_agent_core::harness::ThinkingLevel;
 use pi_ai::types::{ImageContent, Model};
@@ -320,6 +321,15 @@ pub struct RpcSessionState {
     pub message_count: f64,
     #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub pending_message_count: f64,
+}
+
+/// Event sent when a shared multi-agent snapshot changes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RpcAgentUpdatedEvent {
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub agent: AgentSnapshot,
 }
 
 /// `type` discriminator of an RPC response line.
