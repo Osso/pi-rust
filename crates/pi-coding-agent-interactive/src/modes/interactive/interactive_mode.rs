@@ -7988,7 +7988,10 @@ impl InteractiveMode {
             };
             if !command.is_empty() {
                 if self.session().is_bash_running() {
-                    self.show_warning("A bash command is already running. Press Esc to cancel it first.");
+                    self.show_warning(&js_format!(
+                        "A bash command is running. Press {} to cancel it first.",
+                        key_text("app.interrupt")
+                    ));
                     self.editor().borrow_mut().set_text(&text)?;
                     return Ok(());
                 }
@@ -17478,6 +17481,45 @@ mod ui_tests {
                 let output = pump(&mode, &mut events, &terminal, |output| output.contains("bash-ok")).await;
                 assert!(output.contains("printf bash-ok"));
                 assert!(output.contains("bash-ok"));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn running_bash_warning_uses_the_interrupt_key_text() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let bash_mode = Rc::clone(&mode);
+                let bash_task = tokio::task::spawn_local(async move {
+                    bash_mode.handle_bash_command("sleep 60".into(), false).await;
+                });
+                let started = tokio::time::timeout(Duration::from_secs(5), async {
+                    while !mode.session().is_bash_running() {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .is_ok();
+                if !started {
+                    mode.session().abort_bash();
+                    bash_task.abort();
+                    let _ = bash_task.await;
+                    panic!("bash command did not start");
+                }
+
+                mode.submit("!printf ignored".into()).await.unwrap();
+                let rendered = chat_text(&mode);
+                let expected_warning = js_format!(
+                    "A bash command is running. Press {} to cancel it first.",
+                    key_text("app.interrupt")
+                );
+                mode.session().abort_bash();
+                bash_task.await.expect("bash command task");
+
+                assert!(rendered.contains(&expected_warning), "{rendered:?}");
+                mode.stop().unwrap();
             })
             .await;
     }

@@ -493,7 +493,10 @@ notify-based child transcript reloads are implemented and behavior-tested.
   start/end, auto-retry start/end, provider stream retry, session info/thinking
   level changes, bash-message commits.
 - Editor submission: slash-command dispatch, bash mode (`!`/`!!`), streaming
-  steering, compaction queueing, plain prompts.
+  steering, compaction queueing, plain prompts. A second Bash submission during
+  an active command warns with the configured `app.interrupt` key; the live
+  process test `ui_tests::running_bash_warning_uses_the_interrupt_key_text`
+  verifies the rendered warning.
 - Slash commands implemented: `/help`, `/hotkeys`, `/settings`, `/scoped-models`,
   `/model`, `/thinking`, `/theme`, `/session`, `/tools`, `/extensions`,
   `/changelog`, `/copy`, `/name`, `/unname`, `/compact`, `/reload`, `/export`,

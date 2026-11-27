@@ -17,7 +17,7 @@ The frozen mode stores Output padding but omits that argument when constructing 
 
 ## Bash and manual compaction
 
-Bash input invokes `user_bash` interception before execution. Replacement results render and record through the session authority; custom operations reach normal execution. While a command runs, its cancel hint names the configured `app.interrupt` key. Output streams into the active component. Idle executions appear in chat; streaming executions remain pending until normal input flushes them to chat. Completion keeps queued-message previews intact and refreshes the footer only when idle and included in context.
+Bash input invokes `user_bash` interception before execution. Replacement results render and record through the session authority; custom operations reach normal execution. Output streams into the active component. Idle executions appear in chat; streaming executions remain pending until normal input flushes them to chat. While a command runs, both its indicator and a warning for a second Bash submission name the configured `app.interrupt` key. Completion keeps queued-message previews intact and refreshes the footer only when idle and included in context.
 
 Manual compaction clears the old working status and relies on compaction events for its normal display. Only an error after a saved compaction is reported again by the command handler. Global interrupt respects focused dialog cancellation and key releases, and cancels a Supervisor review even when the editor does not handle Escape itself.
 
@@ -29,4 +29,4 @@ Normal main-loop submission uses the trimmed editor value, while selected-child 
 
 Alt+Enter reads expanded, trimmed editor text and ignores empty input. During compaction, extension commands execute immediately and other text queues as follow-up input. During streaming, submit through the session prompt API with follow-up behavior and show prompt failures. While idle, use the installed editor submit callback, not the session follow-up queue; clear the editor only if that callback exists. Custom editors inherit the default submit callback.
 
-Proof compares actual frozen/native modes, saved and live assistant content, complete UTF-16 frames at widths25/120, editor text, pending previews and settings. The Ctrl+C case uses two actual presses750ms apart. Other editor/submission/cancellation paths remain under audit.
+Proof compares actual frozen/native modes, saved and live assistant content, complete UTF-16 frames at widths25/120, editor text, pending previews and settings. The Ctrl+C case uses two actual presses750ms apart. The live Bash-warning path is covered by `ui_tests::running_bash_warning_uses_the_interrupt_key_text` in `interactive_mode.rs`. Other editor/submission/cancellation paths remain under audit.
