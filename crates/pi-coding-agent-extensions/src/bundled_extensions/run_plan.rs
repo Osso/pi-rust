@@ -17,7 +17,6 @@ use crate::core::tools::node_fs::node_fs_error;
 use crate::utils::paths::node_resolve;
 
 const ACTIVE_PLAN_ENTRY_TYPE: &str = "run-plan:active";
-const RUN_PLAN_AGENT_INSTRUCTION: &str = "[run-plan: Do not read PLAN.md. Work on this selected item, then check off that exact item in PLAN.md when it is resolved.]";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ActivePlan {
@@ -198,8 +197,13 @@ fn resolve_plan_file(cwd: &JsString, args: &JsString) -> Result<ActivePlan, Hand
     })
 }
 
-fn build_plan_prompt(item: &JsString) -> JsString {
-    pi_js_compat::js_format!("{}\n\n{}", item, RUN_PLAN_AGENT_INSTRUCTION)
+fn build_plan_prompt(item: &JsString, plan_file: &JsString) -> JsString {
+    pi_js_compat::js_format!(
+        "{}\n\n[run-plan: Do not read {}. Work on this selected item, then check off that exact item in {} when it is resolved.]",
+        item,
+        plan_file,
+        plan_file
+    )
 }
 
 fn plan_file_env_value(plan: &ActivePlan) -> JsString {
@@ -256,7 +260,7 @@ async fn submit_next_plan_item(
         return Ok(false);
     }
 
-    let prompt = build_plan_prompt(&next_item);
+    let prompt = build_plan_prompt(&next_item, &plan.file);
     let options = follow_up.then_some(SendUserMessageOptions {
         deliver_as: Some(UserMessageDelivery::FollowUp),
         expand_prompt_templates: None,
