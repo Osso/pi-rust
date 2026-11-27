@@ -85,6 +85,8 @@ struct Harness {
     idle: Arc<AtomicBool>,
     pending: Arc<AtomicBool>,
     active_agents: Arc<Mutex<f64>>,
+    listed_agents: Arc<Mutex<Vec<Value>>>,
+    list_agents_error: Arc<Mutex<Option<String>>>,
     cwd: String,
 }
 
@@ -198,6 +200,8 @@ async fn harness_with_session(
     let idle = Arc::new(AtomicBool::new(true));
     let pending = Arc::new(AtomicBool::new(false));
     let active_agents = Arc::new(Mutex::new(0.0));
+    let listed_agents = Arc::new(Mutex::new(Vec::new()));
+    let list_agents_error = Arc::new(Mutex::new(None));
     let review_payloads_for_review = Arc::clone(&review_payloads);
     let review_decision = Arc::new(Mutex::new(default_decision));
     let decision_for_review = Arc::clone(&review_decision);
@@ -286,6 +290,8 @@ async fn harness_with_session(
     });
     let records_for_tools = Arc::clone(&records);
     let active_agents_for_tools = Arc::clone(&active_agents);
+    let listed_agents_for_tools = Arc::clone(&listed_agents);
+    let list_agents_error_for_tools = Arc::clone(&list_agents_error);
     actions.call_tool = Arc::new(move |name, params, _signal, _id| {
         records_for_tools
             .lock()
@@ -293,7 +299,25 @@ async fn harness_with_session(
             .call_tools
             .push((name.clone(), params.clone()));
         let active = *active_agents_for_tools.lock().unwrap();
+        let agents = listed_agents_for_tools.lock().unwrap().clone();
+        let list_error = list_agents_error_for_tools.lock().unwrap().clone();
         Box::pin(async move {
+            if name == "list_agents" {
+                if let Some(error) = list_error {
+                    return Ok(AgentToolResult {
+                        content: vec![TextOrImageContent::Text(TextContent::new(error))],
+                        details: None,
+                        is_error: Some(true),
+                        terminate: None,
+                    });
+                }
+                return Ok(AgentToolResult {
+                    content: vec![TextOrImageContent::Text(TextContent::new("ok"))],
+                    details: Some(json!({"activeCount": active, "agents": agents})),
+                    is_error: None,
+                    terminate: None,
+                });
+            }
             Ok(AgentToolResult {
                 content: vec![TextOrImageContent::Text(TextContent::new("ok"))],
                 details: Some(json!({"activeCount": active, "agents": []})),
@@ -318,6 +342,8 @@ async fn harness_with_session(
         idle,
         pending,
         active_agents,
+        listed_agents,
+        list_agents_error,
         cwd,
     }
 }
@@ -1587,6 +1613,54 @@ async fn session_start_restores_running_goal_and_requests_continuation() {
 }
 
 #[tokio::test]
+async fn goal_reviews_include_active_agents_and_report_listing_errors() {
+    let harness = harness(
+        "active-agent-evidence",
+        GoalSupervisorResponse::Pause {
+            display_id: None,
+            reason: "checked".into(),
+        },
+    )
+    .await;
+    *harness.listed_agents.lock().unwrap() = vec![
+        json!({
+            "id": "agent_7",
+            "displayName": "fix-footer",
+            "agentType": "implement",
+            "lifecycle": "running"
+        }),
+        json!({
+            "id": "agent_3",
+            "displayName": "old-probe",
+            "agentType": "implement",
+            "lifecycle": "completed"
+        }),
+    ];
+    harness.run_command("set wait for footer fix").await;
+    harness.run_agent_end(vec![assistant_message("waiting", "stop")]).await;
+
+    let active_agents = harness.review_payloads.lock().unwrap().last().unwrap().1["activeAgents"].clone();
+    assert_eq!(
+        active_agents,
+        json!([{
+            "id": "agent_7",
+            "name": "fix-footer",
+            "type": "implement",
+            "lifecycle": "running"
+        }])
+    );
+
+    *harness.list_agents_error.lock().unwrap() = Some("store locked".to_owned());
+    harness.run_command("resume").await;
+    harness.run_agent_end(vec![assistant_message("waiting", "stop")]).await;
+
+    let payloads = harness.review_payloads.lock().unwrap();
+    let failed_payload = &payloads.last().unwrap().1;
+    assert_eq!(failed_payload["activeAgentsError"], json!("store locked"));
+    assert!(failed_payload.get("activeAgents").is_none());
+}
+
+#[tokio::test]
 async fn idle_review_with_wait_schedules_a_fifty_five_minute_review_status() {
     let harness = harness(
         "wait",
@@ -1602,6 +1676,13 @@ async fn idle_review_with_wait_schedules_a_fifty_five_minute_review_status() {
         .run_agent_end(vec![assistant_message("still working", "stop")])
         .await;
     let records = harness.records.lock().unwrap();
+    assert_eq!(
+        records.call_tools,
+        vec![
+            ("list_agents".to_owned(), json!({"parentId": "main"})),
+            ("list_agents".to_owned(), json!({"parentId": "main"})),
+        ]
+    );
     let statuses: Vec<_> = records
         .entries
         .iter()
