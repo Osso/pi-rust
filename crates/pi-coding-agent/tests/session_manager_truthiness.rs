@@ -192,12 +192,18 @@ fn session_manager_truthiness_matches_frozen_for_every_discovered_site() {
         }
         let expected = source.request(&request);
         assert_eq!(expected["ok"], true, "{case}, source: {expected}");
-        if matches!(case, "list" | "list-empty-db" | "list-all") {
-            assert_eq!(
+        match case {
+            "list" | "list-empty-db" => assert_eq!(
                 expected["output"],
                 json!(["fixture-id"]),
-                "source fixture must contain the requested session"
-            );
+                "{case}: source fixture must contain the requested session"
+            ),
+            "list-all" => assert_eq!(
+                expected["output"],
+                json!([]),
+                "an empty listAll directory resolves to the oracle process cwd"
+            ),
+            _ => {}
         }
         let actual = match run_native(case, &fixture, &dir) {
             Ok(output) => json!({"ok":true,"output":output}),
