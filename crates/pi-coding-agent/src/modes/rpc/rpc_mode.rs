@@ -1070,6 +1070,15 @@ mod tests {
         store
             .publish_lifecycle_coordinator_snapshot(&agent)
             .expect("publish agent");
+        store
+            .update_agent_transcript(
+                &agent.id,
+                &crate::core::multi_agent_store::AgentTranscriptMetadata {
+                    path: Some("/tmp/helper.jsonl".into()),
+                    session_id: "helper-session".into(),
+                },
+            )
+            .expect("update transcript");
 
         let events = lock(&events);
         assert_eq!(events.len(), 1);
