@@ -5385,7 +5385,7 @@ impl InteractiveMode {
         source_cwd: Option<&JsString>,
         populate_history: bool,
     ) {
-        self.clear_pending_tools();
+        let live_pending_tools = std::mem::take(&mut *self.pending_tools.borrow_mut());
         let tool_cwd = source_cwd.cloned().unwrap_or_else(|| self.cwd());
         let mut rendered_pending_tools: IndexMap<JsString, ComponentRef> = IndexMap::new();
         for entry in entries {
@@ -5394,7 +5394,13 @@ impl InteractiveMode {
                 continue;
             }
             for message in crate::core::session_manager::session_entry_to_context_messages(entry) {
-                self.render_session_message(message, &mut rendered_pending_tools, &tool_cwd, populate_history);
+                self.render_session_message(
+                    message,
+                    &mut rendered_pending_tools,
+                    &live_pending_tools,
+                    &tool_cwd,
+                    populate_history,
+                );
             }
         }
         for (tool_call_id, component_ref) in rendered_pending_tools {
@@ -5421,6 +5427,7 @@ impl InteractiveMode {
         &self,
         message: AgentMessage,
         rendered_pending_tools: &mut IndexMap<JsString, ComponentRef>,
+        live_pending_tools: &IndexMap<JsString, ComponentRef>,
         tool_cwd: &JsString,
         populate_history: bool,
     ) {
@@ -5431,12 +5438,15 @@ impl InteractiveMode {
                     let pi_ai::types::AssistantContent::ToolCall(call) = content else {
                         continue;
                     };
-                    let component_ref = self.create_tool_component(
-                        &call.name,
-                        &call.id,
-                        JsValue::Object(call.arguments.clone()),
-                        tool_cwd,
-                    );
+                    let tool_call_id: JsString = call.id.clone().into();
+                    let component_ref = live_pending_tools.get(&tool_call_id).cloned().unwrap_or_else(|| {
+                        self.create_tool_component(
+                            &call.name,
+                            &call.id,
+                            JsValue::Object(call.arguments.clone()),
+                            tool_cwd,
+                        )
+                    });
                     if let Some(component_value) = component_ref
                         .borrow_mut()
                         .as_any_mut()
@@ -22216,6 +22226,80 @@ mod ui_tests {
                 mode.render_session_entries(&entries);
                 let chat = chat_text(&mode);
                 assert!(chat.contains("replayed tool output"), "{chat:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn rebuilding_chat_preserves_live_tool_output() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let call_id = "call-live";
+                mode.ensure_tool_component(
+                    "bash",
+                    call_id,
+                    JsValue::Object(JsObject::from_iter([(
+                        "command".into(),
+                        JsValue::String("echo live".into()),
+                    )])),
+                );
+                let component_ref = mode
+                    .pending_tools
+                    .borrow()
+                    .get(&JsString::from(call_id))
+                    .cloned()
+                    .expect("live tool component");
+                if let Some(component_value) = component_ref
+                    .borrow_mut()
+                    .as_any_mut()
+                    .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
+                {
+                    component_value.mark_execution_started(
+                        1_000_000.0,
+                        ToolExecutionStartOptions {
+                            show_live_elapsed: true,
+                        },
+                    );
+                    component_value.update_result(
+                        ToolExecutionResult {
+                            content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
+                                "partial live output",
+                            ))],
+                            details: None,
+                            is_error: false,
+                        },
+                        true,
+                        None,
+                    );
+                }
+                mode.set_tools_expanded(true).unwrap();
+
+                let mut assistant = faux_assistant_message(
+                    pi_ai::providers::faux::FauxContent::Blocks(vec![pi_ai::providers::faux::faux_tool_call(
+                        "bash",
+                        JsObject::from_iter([("command".into(), JsValue::String("echo live".into()))]),
+                        Some(call_id.to_owned()),
+                    )]),
+                    pi_ai::providers::faux::FauxAssistantMessageOptions::default(),
+                );
+                assistant.stop_reason = pi_ai::types::StopReason::ToolUse;
+                let entries = vec![SessionEntry::Known(KnownSessionEntry::Message(
+                    crate::core::session_manager::SessionMessageEntry {
+                        mailbox_store_refs: None,
+                        id: JsString::from("m-live"),
+                        parent_id: None,
+                        timestamp: JsString::from("2026-06-27T00:00:00.000Z"),
+                        message: Box::new(AgentMessage::Assistant(Box::new(assistant))),
+                    },
+                ))];
+
+                mode.chat_container.borrow_mut().clear();
+                mode.render_session_entries(&entries);
+                let chat = chat_text(&mode);
+                assert!(chat.contains("partial live output"), "{chat:?}");
+                mode.stop().unwrap();
             })
             .await;
     }
