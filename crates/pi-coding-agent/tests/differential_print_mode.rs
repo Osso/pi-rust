@@ -14,7 +14,8 @@ use serde_json::json;
 use tempfile::TempDir;
 
 const PRINT_MODE_MODULE: &str = "packages/coding-agent/src/modes/print-mode.ts";
-const PRINT_BLOCKED_TEXT_LENGTH: usize = 110_000;
+// Faux emits cumulative message snapshots; this fills the pipe without a slow multi-megabyte drain.
+const PRINT_BLOCKED_TEXT_LENGTH: usize = 2_000;
 const PRINT_BLOCKED_STDOUT_OBSERVATION: std::time::Duration = std::time::Duration::from_millis(500);
 const PRINT_MODE_EXIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
