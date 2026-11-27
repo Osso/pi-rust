@@ -878,6 +878,90 @@ fn rpc_ui_empty_replies_resolve_missing_field_defaults() {
 }
 
 #[test]
+fn rpc_questions_dialog_round_trips_answers_and_request_options() {
+    let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"questionsProbe":true}"#)]);
+    session.send_both(r#"{"id":"questions","type":"prompt","message":"/rpc-questions-fixture"}"#);
+    let is_questions_request = |line: &str| {
+        serde_json::from_str::<Value>(line)
+            .is_ok_and(|request| request["type"] == "extension_ui_request" && request["method"] == "questions")
+    };
+    let source = session.ts.wait_for(is_questions_request);
+    let native = session.rust.wait_for(is_questions_request);
+    session.assert_same(&source, &native);
+    let source_request: Value = serde_json::from_str(&source).expect("source questions request");
+    let native_request: Value = serde_json::from_str(&native).expect("native questions request");
+    assert_eq!(source_request["blocking"], true);
+    assert_eq!(source_request["toolCallId"], "tool-42");
+    assert_eq!(source_request["questions"][0]["question"], "Favorite color?");
+    for (harness, request) in [(&mut session.ts, source_request), (&mut session.rust, native_request)] {
+        harness.send(&format!(
+            r#"{{"type":"extension_ui_response","id":{},"answers":{{"Favorite color?":"Blue"}}}}"#,
+            request["id"]
+        ));
+    }
+    let (source, native) = session.response("questions");
+    session.assert_same(&source, &native);
+    let expected = r#"{"answers":{"Favorite color?":"Blue"},"cancelled":false}"#;
+    for runtime in ["ts", "rust"] {
+        let report = std::fs::read_to_string(root.path().join(runtime).join("state/questions-report.json")).unwrap();
+        assert_eq!(report, expected);
+    }
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
+}
+
+#[test]
+fn rpc_question_timeout_dismisses_the_client_dialog() {
+    let (mut session, root) = Session::start_with(&[(
+        "PI_HARNESS_RPC_FIXTURE",
+        r#"{"questionsProbe":true,"questionsTimeout":25}"#,
+    )]);
+    session.send_both(r#"{"id":"questions-timeout","type":"prompt","message":"/rpc-questions-fixture"}"#);
+    let is_questions_request = |line: &str| {
+        serde_json::from_str::<Value>(line)
+            .is_ok_and(|event| event["type"] == "extension_ui_request" && event["method"] == "questions")
+    };
+    let source_request = session.ts.wait_for(is_questions_request);
+    let native_request = session.rust.wait_for(is_questions_request);
+    session.assert_same(&source_request, &native_request);
+    let source_id = serde_json::from_str::<Value>(&source_request).unwrap()["id"].clone();
+    let native_id = serde_json::from_str::<Value>(&native_request).unwrap()["id"].clone();
+    let is_dismiss = |id: Value| {
+        move |line: &str| {
+            serde_json::from_str::<Value>(line)
+                .is_ok_and(|event| event["type"] == "extension_ui_dismiss" && event["id"] == id)
+        }
+    };
+    let source_dismiss = session.ts.wait_for(is_dismiss(source_id));
+    let native_dismiss = session.rust.wait_for(is_dismiss(native_id));
+    session.assert_same(&source_dismiss, &native_dismiss);
+
+    let (source_lines, source_code, source_error) = session.ts.finish();
+    let (native_lines, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
+    let request_then_dismiss = |lines: &[String]| {
+        let request = lines
+            .iter()
+            .position(|line| is_questions_request(line))
+            .expect("questions request");
+        let dismiss = lines
+            .iter()
+            .position(|line| line.contains("\"type\":\"extension_ui_dismiss\""))
+            .expect("dismiss event");
+        assert!(request < dismiss);
+    };
+    request_then_dismiss(&source_lines);
+    request_then_dismiss(&native_lines);
+    for runtime in ["ts", "rust"] {
+        let report = std::fs::read_to_string(root.path().join(runtime).join("state/questions-report.json")).unwrap();
+        assert_eq!(report, r#"{"answers":{},"cancelled":true}"#);
+    }
+}
+
+#[test]
 fn rpc_ui_overflow_timeout_uses_node_delay_normalization() {
     let (mut session, root) =
         Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"uiProbe":true,"uiTimeout":2147483648}"#)]);
@@ -942,17 +1026,71 @@ fn rpc_fire_and_forget_ui_methods_emit_exact_requests_without_editor_state() {
     let (native, native_code, native_error) = session.rust.finish();
     assert_eq!(source_code, native_code);
     assert_eq!(source_error, native_error);
-    assert_eq!(source.len(), 10);
+    assert_eq!(source.len(), 12);
     assert_eq!(source.len(), native.len());
     for (source, native) in source.iter().zip(&native) {
         assert_eq!(normalizer.normalize(source), normalizer.normalize(native));
     }
+    let working_statuses = source
+        .iter()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|event| event["type"] == "working_status")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        working_statuses,
+        vec![
+            json!({"type":"working_status","message":"working"}),
+            json!({"type":"working_status"})
+        ]
+    );
     for runtime in ["ts", "rust"] {
         assert_eq!(
             std::fs::read_to_string(root.path().join(runtime).join("state/fire-report.json")).unwrap(),
             "{\"editor\":\"\"}"
         );
     }
+}
+
+#[test]
+fn rpc_extension_state_filters_custom_entries_and_keeps_live_statuses() {
+    let (mut session, _root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"stateProbe":true}"#)]);
+    session.send_both(r#"{"id":"state-fixture","type":"prompt","message":"/rpc-state-fixture"}"#);
+    let (source, native) = session.response("state-fixture");
+    session.assert_same(&source, &native);
+
+    let (source, native) = session.command(json!({
+        "id":"custom-entries",
+        "type":"get_entries",
+        "customType":"supervisor-status"
+    }));
+    session.assert_same(&source, &native);
+    let response: Value = serde_json::from_str(&source).expect("custom entries response");
+    let data = response["data"]["entries"]
+        .as_array()
+        .expect("entry array")
+        .iter()
+        .map(|entry| entry["data"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        data,
+        vec![
+            json!({"message":"Waiting for Supervisor…","displayId":"d1"}),
+            json!({"message":"Continue.","displayId":"d1"}),
+        ]
+    );
+
+    let (source, native) = session.command(json!({"id":"state","type":"get_state"}));
+    session.assert_same(&source, &native);
+    let state: Value = serde_json::from_str(&source).expect("state response");
+    assert_eq!(
+        state["data"]["extensionStatuses"],
+        json!({"goal":"Goal: fix the footer","bwrap":"bwrap: workspace"})
+    );
+
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
 }
 
 #[test]

@@ -18,6 +18,12 @@
 
 **Native mapping:** `rpc_mode/input.rs` dispatches those tree/queue commands; `rpc_mode.rs` adds the response field. **VERIFIED (Node v26.11.1 + Rust):** `rpc_tree_commands_match_frozen_state_and_navigation` and `rpc_clear_queue_returns_and_removes_queued_messages` pass 1/1 each; the queue test checks exact removal, zero pending messages after abort settlement, and no transcript delivery.
 
+## Re-pin 4d836f6c5: extension question UI and working status
+
+**VERIFIED (pinned source diff):** `rpc-mode.ts` adds `questions` requests with `blocking` and `toolCallId`, converts answer frames to the typed result, emits `extension_ui_dismiss` on abort/timeout, and streams `working_status` for `setWorkingMessage`.
+
+**Native mapping:** `RpcUiContext` sends question requests, maps answers/cancellation, emits dismiss events from the abort/timeout settlement path, and writes `working_status` records. The frozen answer, timeout, and working-status process tests are added but not yet run.
+
 Historical whole-module checkpoint before the current re-pin deltas: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 were GREEN at that checkpoint; it is not current-pin acceptance. Approved gaps are enumerated per field below.
 
 ## Re-pin e731bb033: closed stdin state

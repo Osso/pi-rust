@@ -25,6 +25,16 @@ type RpcContext = {
 		confirm(title: string, message: string): Promise<boolean>;
 		input(title: string): Promise<string | undefined>;
 		editor(title: string): Promise<string | undefined>;
+		questions(
+			questions: Array<{
+				question: string;
+				header?: string;
+				options?: Array<{ label: string; description?: string }>;
+				multiSelect?: boolean;
+			}>,
+			options?: { timeout?: number; blocking?: boolean; toolCallId?: string },
+		): Promise<{ answers: Record<string, string>; cancelled: boolean }>;
+		setWorkingMessage(message?: string): void;
 		setStatus(
 			key: string,
 			status: string | undefined | ((view: undefined) => string | undefined),
@@ -36,6 +46,7 @@ type FixtureApi = {
 		event: "input",
 		handler: (event: { images?: unknown }) => Promise<{ action: "handled" }>,
 	): void;
+	appendEntry(customType: string, data?: unknown): void;
 	registerCommand(
 		name: string,
 		command: { handler(args: string, context: RpcContext): Promise<void> },
@@ -75,6 +86,9 @@ export async function configureRpcResources(
 		pendingShutdown?: boolean;
 		shutdownFlood?: boolean;
 		uiProbe?: boolean;
+		questionsProbe?: boolean;
+		questionsTimeout?: number;
+		stateProbe?: boolean;
 		fireProbe?: boolean;
 		shutdownCommand?: boolean;
 		uiTimeout?: number;
@@ -110,6 +124,8 @@ export async function configureRpcResources(
 			if (config.fireProbe)
 				api.registerCommand("rpc-fire-fixture", {
 					handler: async (_args, context) => {
+						context.ui.setWorkingMessage("working");
+						context.ui.setWorkingMessage(undefined);
 						context.ui.notify("notice-\ud800");
 						context.ui.notify("warning", "warning");
 						context.ui.setStatus("clear", undefined);
@@ -144,6 +160,35 @@ export async function configureRpcResources(
 							join(root, "ui-report.json"),
 							JSON.stringify({ values: [selected, confirmed, input, editor] }),
 						);
+					},
+				});
+			if (config.stateProbe)
+				api.registerCommand("rpc-state-fixture", {
+					handler: async (_args, context) => {
+						context.ui.setStatus("goal", "Goal: fix the footer");
+						context.ui.setStatus("bwrap", "bwrap: workspace");
+						context.ui.setStatus("old", "remove me");
+						context.ui.setStatus("old", undefined);
+						api.appendEntry("supervisor-status", { message: "Waiting for Supervisor…", displayId: "d1" });
+						api.appendEntry("other-entry", { value: 1 });
+						api.appendEntry("supervisor-status", { message: "Continue.", displayId: "d1" });
+					},
+				});
+			if (config.questionsProbe)
+				api.registerCommand("rpc-questions-fixture", {
+					handler: async (_args, context) => {
+						const result = await context.ui.questions(
+							[
+								{
+									question: "Favorite color?",
+									header: "Color",
+									options: [{ label: "Blue", description: "Cool" }],
+									multiSelect: false,
+								},
+							],
+							{ blocking: true, toolCallId: "tool-42", timeout: config.questionsTimeout },
+						);
+						writeFileSync(join(root, "questions-report.json"), JSON.stringify(result));
 					},
 				});
 			if (config.shutdownFlood)
