@@ -27,7 +27,10 @@ void runOracle(async (api, request) => {
 	const tool = (api.wrapToolDefinition as Function)(definition);
 	const result = await tool.execute("call", {});
 	const outputText = result.content[0]?.type === "text" ? result.content[0].text : undefined;
-	const footerPath = typeof outputText === "string" ? /Full output: (.+)\]$/.exec(outputText)?.[1] : undefined;
+	// Only a footer the wrapper appended names a spill; input text may already end with a footer.
+	const inputText = request.result?.content?.[0]?.type === "text" ? request.result.content[0].text : undefined;
+	const footerPath =
+		typeof outputText === "string" && outputText !== inputText ? /Full output: (.+)\]$/.exec(outputText)?.[1] : undefined;
 	const path = result.details?.fullOutputPath ?? footerPath;
 	let spilled;
 	if (path && path !== "existing") {

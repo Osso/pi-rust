@@ -107,12 +107,16 @@ async fn fixture() -> Fixture {
 }
 
 fn completed_timeout_response(text: &str) -> FauxResponseStep {
+    // e731 end_turn rejects a main turn without visible assistant text.
     faux_assistant_message(
-        vec![faux_tool_call(
-            "end_turn",
-            JsObject::from_iter([("reason".into(), JsValue::String(text.into()))]),
-            Some(format!("end-{text}")),
-        )],
+        vec![
+            pi_ai::providers::faux::faux_text(text),
+            faux_tool_call(
+                "end_turn",
+                JsObject::from_iter([("reason".into(), JsValue::String(text.into()))]),
+                Some(format!("end-{text}")),
+            ),
+        ],
         FauxAssistantMessageOptions::default(),
     )
     .into()
