@@ -10,6 +10,10 @@ VERIFIED: each queued delivery error is reported without dropping adjacent messa
 
 The pinned `addCompletedThinkingDurationBeforeToolCall` omits `wait_agent` when checking for a visible tool row. Native now uses the same name filter. `wait_agent_only_turn_omits_thinking_duration` reproduces the pre-fix extra `Thought for 6s` line and passes alongside the ordinary read-tool duration regression.
 
+## Re-pin e731bb033: duplicate-turn reply filtering
+
+Frozen transcript rebuilds omit assistant messages tagged as duplicate turns. Native records each `DuplicateTurnAssistant` message-end marker for its session and consumes one matching stored assistant message per marker during each rebuild. `render_session_entries_excludes_marked_duplicate_assistant_turn` verifies that two value-identical stored replies still render once; the marker copy is local to each rebuild so later rebuilds remain filtered.
+
 ## Re-pin 258073c32: shared model selection
 
 `/model` argument completions and exact model lookup now use the shared `list_selectable_models` helper. With no scoped models, it reads available registry models. With a scope, it preserves order and cached model values but omits provider/model pairs disabled by the current registry. `model_completions_and_exact_lookup_share_selectable_models` passes 1/1 for completion and exact-lookup IDs; `viewed_child_candidates_preserve_target_errors_before_registry_catch` passes 1/1 after updating its fake registry for the new method. [Helper trace](interactive-model-search.md).

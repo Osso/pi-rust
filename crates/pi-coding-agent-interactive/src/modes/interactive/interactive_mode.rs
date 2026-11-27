@@ -60,7 +60,7 @@ use crate::core::keybindings::KeybindingsManager;
 use crate::core::model_resolver::{find_exact_model_reference_match, resolve_model_scope_from_models};
 use crate::core::multi_agent_store::{AgentLifecycle, AgentSnapshot, MultiAgentStore, lifecycle_name};
 use crate::core::permissions::presets::{SandboxProfileName, SandboxProfileScope};
-use crate::core::runtime_message_markers::is_duplicate_turn_assistant_message;
+use crate::core::runtime_message_markers::{RuntimeMessageMarker, is_duplicate_turn_assistant_message};
 use crate::core::session_control_db::{ControlDbError, ControlDbErrorKind};
 use crate::core::session_manager::{CompactionEntry, KnownSessionEntry, SessionEntry, SessionManager};
 use crate::core::settings_manager::TreeFilterMode;
@@ -2885,6 +2885,7 @@ pub struct InteractiveMode {
     is_bash_mode: Cell<bool>,
     streaming_component: RefCell<Option<ComponentRef>>,
     streaming_message: RefCell<Option<AssistantMessage>>,
+    duplicate_turn_assistant_messages: RefCell<Vec<(JsString, pi_ai::types::AssistantMessage)>>,
     pending_tools: RefCell<IndexMap<JsString, ComponentRef>>,
     executing_tool_names: RefCell<IndexMap<JsString, String>>,
     executing_tool_started_at: RefCell<IndexMap<JsString, f64>>,
@@ -3228,6 +3229,7 @@ impl InteractiveMode {
             is_bash_mode: Cell::new(false),
             streaming_component: RefCell::new(None),
             streaming_message: RefCell::new(None),
+            duplicate_turn_assistant_messages: RefCell::new(Vec::new()),
             pending_tools: RefCell::new(IndexMap::new()),
             executing_tool_names: RefCell::new(IndexMap::new()),
             executing_tool_started_at: RefCell::new(IndexMap::new()),
@@ -5386,6 +5388,8 @@ impl InteractiveMode {
         populate_history: bool,
     ) {
         let live_pending_tools = std::mem::take(&mut *self.pending_tools.borrow_mut());
+        let session_id = self.session().session_manager().get_session_id().to_owned();
+        let mut duplicate_turn_assistant_messages = self.duplicate_turn_assistant_messages.borrow().clone();
         let tool_cwd = source_cwd.cloned().unwrap_or_else(|| self.cwd());
         let mut rendered_pending_tools: IndexMap<JsString, ComponentRef> = IndexMap::new();
         for entry in entries {
@@ -5394,6 +5398,13 @@ impl InteractiveMode {
                 continue;
             }
             for message in crate::core::session_manager::session_entry_to_context_messages(entry) {
+                if Self::take_marked_duplicate_turn_assistant(
+                    &message,
+                    &session_id,
+                    &mut duplicate_turn_assistant_messages,
+                ) {
+                    continue;
+                }
                 self.render_session_message(
                     message,
                     &mut rendered_pending_tools,
@@ -5420,6 +5431,23 @@ impl InteractiveMode {
             self.pending_tools.borrow_mut().insert(tool_call_id, component_ref);
         }
         self.ui.request_render();
+    }
+
+    fn take_marked_duplicate_turn_assistant(
+        message: &AgentMessage,
+        session_id: &JsString,
+        marked_messages: &mut Vec<(JsString, pi_ai::types::AssistantMessage)>,
+    ) -> bool {
+        let AgentMessage::Assistant(assistant) = message else {
+            return false;
+        };
+        let Some(index) = marked_messages.iter().position(|(marked_session_id, duplicate)| {
+            marked_session_id == session_id && duplicate == assistant.as_ref()
+        }) else {
+            return false;
+        };
+        marked_messages.remove(index);
+        true
     }
 
     /// `renderSessionItems` message branch.
@@ -12868,6 +12896,16 @@ impl InteractiveMode {
             }
             other => (other, None),
         };
+        if runtime_message_marker == Some(RuntimeMessageMarker::DuplicateTurnAssistant)
+            && let AgentSessionEvent::Agent(AgentEvent::MessageEnd {
+                message: AgentMessage::Assistant(assistant),
+            }) = &event
+        {
+            let session_id = self.session().session_manager().get_session_id().to_owned();
+            self.duplicate_turn_assistant_messages
+                .borrow_mut()
+                .push((session_id, (**assistant).clone()));
+        }
         match &event {
             AgentSessionEvent::Agent(AgentEvent::ModelRequestStart) => self.start_thinking_timer(),
             AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd) => self.stop_thinking_timer(),
@@ -13156,7 +13194,7 @@ impl InteractiveMode {
                     self.ui.request_render();
                 }
             }
-            AgentSessionEvent::AgentEnd(event) => {
+            AgentSessionEvent::AgentEnd(_) => {
                 self.stop_thinking_timer();
                 self.executing_tool_names.borrow_mut().clear();
                 self.executing_tool_started_at.borrow_mut().clear();
@@ -22194,6 +22232,49 @@ mod ui_tests {
                     !chat.contains("Cache miss"),
                     "removed setting must not create old-only notices: {chat:?}"
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn render_session_entries_excludes_marked_duplicate_assistant_turn() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let mut first = faux_assistant_message("repeated answer", Default::default());
+                first.timestamp = 1_000.0;
+                let duplicate = first.clone();
+                let first_message = AgentMessage::Assistant(Box::new(first));
+                let duplicate_message = AgentMessage::Assistant(Box::new(duplicate));
+                mode.session().session_manager().append_message(first_message).unwrap();
+                mode.session()
+                    .session_manager()
+                    .append_message(duplicate_message.clone())
+                    .unwrap();
+
+                mode.handle_event(AgentSessionEvent::Message(
+                    crate::core::agent_session::AgentMessageEvent {
+                        event: AgentEvent::MessageEnd {
+                            message: duplicate_message,
+                        },
+                        runtime_message_marker: Some(RuntimeMessageMarker::DuplicateTurnAssistant),
+                    },
+                ))
+                .await;
+                mode.chat_container.borrow_mut().clear();
+                mode.rebuild_chat_from_messages();
+
+                let chat = chat_text(&mode);
+                assert_eq!(
+                    chat.to_utf8()
+                        .expect("rendered chat fixture is valid UTF-8")
+                        .matches("repeated answer")
+                        .count(),
+                    1,
+                    "{chat:?}"
+                );
+                mode.stop().unwrap();
             })
             .await;
     }
