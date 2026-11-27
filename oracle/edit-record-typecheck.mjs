@@ -36,7 +36,7 @@ const appliedEmpty: AppliedEditsResult = {
 	newContent: "",
 	affectedLineGroups: [],
 };
-const affectedLineGroup = { startLine: 0, endLine: 1, editedContent: "after" };
+const affectedLineGroup = { startLine: 0, endLine: 1, editedContent: "after", preservesFinalEnding: true };
 const appliedPopulated: AppliedEditsResult = {
 	baseContent: "before",
 	newContent: "after",
@@ -47,10 +47,12 @@ appliedPopulated.newContent = "🙂\\r\\n";
 affectedLineGroup.startLine = 1;
 affectedLineGroup.endLine = 2;
 affectedLineGroup.editedContent = "updated";
+affectedLineGroup.preservesFinalEnding = false;
 appliedPopulated.affectedLineGroups.push({
 	startLine: 2,
 	endLine: 3,
 	editedContent: "again",
+	preservesFinalEnding: true,
 });
 const fuzzyEmpty: FuzzyMatchResult = {
 	found: false,
@@ -359,7 +361,7 @@ function assertAppliedEditsResultFields(checker, symbol, sourceFile) {
 		throw new Error("AppliedEditsResult.affectedLineGroups must have an element type");
 	}
 	const groupProperties = groupType.getProperties();
-	const expectedGroupNames = ["startLine", "endLine", "editedContent"];
+	const expectedGroupNames = ["startLine", "endLine", "editedContent", "preservesFinalEnding"];
 	const groupNames = groupProperties.map((property) => property.name);
 	if (groupNames.join("\\0") !== expectedGroupNames.join("\\0")) {
 		throw new Error(`affectedLineGroups element properties differ: ${groupNames.join(",")}`);
@@ -385,6 +387,14 @@ function assertAppliedEditsResultFields(checker, symbol, sourceFile) {
 		groupProperties[2],
 		sourceFile,
 		"AppliedEditsResult.affectedLineGroups[].editedContent",
+	);
+	assertRequiredWritableType(
+		checker,
+		groupProperties[3],
+		sourceFile,
+		ts.TypeFlags.BooleanLike,
+		"boolean",
+		"AppliedEditsResult.affectedLineGroups[].preservesFinalEnding",
 	);
 }
 
@@ -555,7 +565,7 @@ try {
 	console.log("Edit export: direct edit-diff module only");
 	console.log("Edit properties: oldText, newText; required, writable strings");
 	console.log("AppliedEditsResult properties: baseContent/newContent are required writable strings");
-	console.log("AppliedEditsResult.affectedLineGroups: required writable array of writable {startLine:number,endLine:number,editedContent:string}");
+	console.log("AppliedEditsResult.affectedLineGroups: required writable array of writable {startLine:number,endLine:number,editedContent:string,preservesFinalEnding:boolean}");
 	console.log("FuzzyMatchResult properties: found, index, matchLength, usedFuzzyMatch, contentForReplacement; required, writable boolean/number/number/boolean/string");
 	console.log("Edit package boundaries: coding-agent core/tools and package indexes omit Edit and AppliedEditsResult");
 	console.log("FuzzyMatchResult package boundaries: coding-agent core/tools and package indexes omit FuzzyMatchResult");
