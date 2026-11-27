@@ -5275,6 +5275,7 @@ impl InteractiveMode {
                     }),
                     full_output_path,
                 );
+                component_value.set_expanded(self.tool_output_expanded.get());
                 self.chat_container.borrow_mut().add_child(component(component_value));
             }
             role if role == "compactionSummary" => {
@@ -19915,6 +19916,40 @@ mod ui_tests {
                     .expect("main response should settle")
                     .expect("prompt task")
                     .expect("prompt result");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn persisted_bash_output_uses_the_current_expansion_setting() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                mode.set_tools_expanded(true).unwrap();
+
+                let output = (1..=8)
+                    .map(|line| format!("line-{line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let entry = pi_js_compat::js_json!({
+                    "role": "bashExecution",
+                    "command": "echo saved",
+                    "output": output,
+                    "exitCode": 0.0
+                });
+                mode.add_custom_message_to_chat(entry.as_object().expect("bash execution object"));
+
+                let chat = chat_text(&mode);
+                assert!(
+                    chat.contains("line-1"),
+                    "expanded output should include its first line: {chat:?}"
+                );
+                assert!(
+                    chat.contains("line-8"),
+                    "expanded output should include its last line: {chat:?}"
+                );
                 mode.stop().unwrap();
             })
             .await;
