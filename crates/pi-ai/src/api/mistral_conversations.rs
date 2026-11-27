@@ -447,7 +447,10 @@ async fn request_mistral_stream(
     let headers = build_mistral_headers(model, api_key, options);
     let wire_payload = to_mistral_wire_payload(payload)?;
     let body = serde_json::to_vec(&wire_payload).map_err(|error| MistralError::message(error.to_string()))?;
-    let signal = RequestSignal::start(options.stream.request.signal.clone())?;
+    let signal = RequestSignal::start(
+        options.stream.request.signal.clone(),
+        options.stream.request.timeout_ms.is_some(),
+    )?;
     let fetch = options
         .stream
         .request
@@ -1880,14 +1883,17 @@ fn format_mistral_request_rejection(error: crate::request::CallbackError) -> Mis
 }
 
 /// WHATWG Request's dependent signal; a supplied signal disables the SDK's default deadline.
+/// With `timeoutMs`, frozen `openMistralStream` always supplies its header-wait controller signal,
+/// so the SDK deadline is disabled even without a caller signal and the body has no deadline.
 struct RequestSignal {
     token: AbortSignal,
 }
 
 impl RequestSignal {
-    fn start(user: Option<AbortSignal>) -> Result<Self, MistralError> {
+    fn start(user: Option<AbortSignal>, header_timeout: bool) -> Result<Self, MistralError> {
         let token = match user {
             Some(user) => AbortSignal::any(&[user]),
+            None if header_timeout => AbortController::new().signal(),
             None => AbortSignal::timeout(DEFAULT_TIMEOUT_MS).map_err(|error| MistralError::message(error.message))?,
         };
         Ok(Self { token })

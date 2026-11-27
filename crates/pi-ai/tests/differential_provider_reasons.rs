@@ -204,7 +204,6 @@ async fn google_and_mistral_reason_boundaries_match_frozen_whole_providers() {
         let mut provider_cases = cases.as_array().unwrap().clone();
         if provider == "mistral" {
             provider_cases.push(pi_js_compat::js_json!({"mode":"timeout","caller":false,"timeoutMs":5}));
-            provider_cases.push(pi_js_compat::js_json!({"mode":"body-timeout","caller":false,"timeoutMs":5}));
         }
         for case in &provider_cases {
             let mut input = case.clone();
@@ -224,11 +223,10 @@ async fn google_and_mistral_reason_boundaries_match_frozen_whole_providers() {
                 pi_js_compat::js_json::from_value(&context).unwrap(),
             )
             .await;
-            if input["mode"] == JsValue::String("timeout".into())
-                || input["mode"] == JsValue::String("body-timeout".into())
-            {
-                assert_eq!(source["output"]["delays"], pi_js_compat::js_json!([60000]));
-                assert_eq!(before.elapsed(), std::time::Duration::from_secs(60));
+            if input["mode"] == JsValue::String("timeout".into()) {
+                // timeoutMs bounds only the header wait and replaces the SDK default deadline.
+                assert_eq!(source["output"]["delays"], pi_js_compat::js_json!([]));
+                assert_eq!(before.elapsed(), std::time::Duration::from_millis(5));
             }
             let mut expected = source["output"].clone();
             expected
@@ -246,4 +244,24 @@ async fn google_and_mistral_reason_boundaries_match_frozen_whole_providers() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Frozen `openMistralStream` clears its header timer once headers arrive and its supplied signal
+/// disables the SDK default deadline, so a stalled body is never cut off (the frozen oracle would hang).
+#[tokio::test(start_paused = true)]
+async fn mistral_header_timeout_does_not_bound_a_stalled_body() {
+    let input = pi_js_compat::js_json!({"mode":"body-timeout","caller":false,"timeoutMs":5});
+    let model = pi_js_compat::js_json!({"id":"test","name":"test","api":"mistral-conversations","provider":"mistral","baseUrl":"https://example.test","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":100,"maxTokens":10});
+    let context = pi_js_compat::js_json!({"messages":[{"role":"user","content":"Hi","timestamp":1}]});
+    let actual = observe(
+        "mistral",
+        &input,
+        pi_js_compat::js_json::from_value(&model).unwrap(),
+        pi_js_compat::js_json::from_value(&context).unwrap(),
+    )
+    .await;
+    assert_eq!(
+        actual,
+        pi_js_compat::js_json!({"stopReason":"error","errorMessage":"test harness deadline","invoked":true,"signal":{"aborted":false,"reason":{"kind":"undefined"}}})
+    );
 }
