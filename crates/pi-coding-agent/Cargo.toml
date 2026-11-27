@@ -294,6 +294,15 @@ name = "server_question_utils"
 path = "tests/server_question_utils.rs"
 
 [[test]]
+name = "server_worker"
+path = "tests/server_worker.rs"
+
+[[test]]
+name = "server_worker_lifecycle"
+path = "tests/bin/server_worker_lifecycle.rs"
+harness = false
+
+[[test]]
 name = "server_protocol"
 path = "tests/server_protocol.rs"
 

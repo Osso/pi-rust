@@ -34,6 +34,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 ## How it works
 - [Server wire trace](../porting/traceability/server-wire.md)
 - [Server launch trace](../porting/traceability/server-launch.md)
+- [Server worker trace](../porting/traceability/server-worker.md)
 - [Server hub trace](../porting/traceability/server-hub.md)
 - [Server command trace](../porting/traceability/server-command.md)
 - [Server question utilities trace](../porting/traceability/server-question-utils.md)
@@ -53,6 +54,8 @@ Pi server provides a local session host and an optional hub for remote machines.
 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/server_protocol.rs`
+- `crates/pi-coding-agent/tests/server_worker.rs`
+- `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs`
 - `crates/pi-coding-agent/tests/server_hub.rs`
 - `crates/pi-coding-agent/tests/server_question_utils.rs`
 

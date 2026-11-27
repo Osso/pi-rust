@@ -20,6 +20,7 @@ pub mod server_hub;
 pub mod server_launch;
 pub mod server_question_utils;
 pub mod server_wire;
+pub mod server_worker;
 pub mod session_picker;
 pub mod sessions_command;
 pub mod startup_ui;

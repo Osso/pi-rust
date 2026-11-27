@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::{IndexMap, IndexSet};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
-use tokio::process::Child;
-use tokio::sync::oneshot;
+use tokio::process::ChildStdin;
+use tokio::sync::{Mutex as AsyncMutex, oneshot};
 
 use crate::cli::server_hub::HubClient;
 
@@ -60,8 +60,32 @@ pub struct Client {
 }
 
 /// One worker process and the server-owned question and attachment state associated with it.
+pub type SharedWorker = Arc<AsyncMutex<Worker>>;
+pub type ServerSessionSummary = JsObject;
+
+pub struct WorkerProcess {
+    terminate: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+impl WorkerProcess {
+    pub fn new(terminate: oneshot::Sender<()>) -> Self {
+        Self {
+            terminate: Mutex::new(Some(terminate)),
+        }
+    }
+
+    pub fn kill(&self) -> bool {
+        self.terminate
+            .lock()
+            .expect("worker termination lock")
+            .take()
+            .is_some_and(|terminate| terminate.send(()).is_ok())
+    }
+}
+
 pub struct Worker {
-    pub child: Child,
+    pub child: Option<Arc<WorkerProcess>>,
+    pub stdin: Option<Arc<AsyncMutex<ChildStdin>>>,
     pub session_id: JsString,
     pub session_path: Option<JsString>,
     pub cwd: JsString,

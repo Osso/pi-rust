@@ -166,7 +166,7 @@ pub fn same_answers(left: Option<&JsObject>, right: &JsObject) -> bool {
             .all(|(question, answer)| left.get(question) == Some(answer))
 }
 
-fn create_settings_manager() -> Result<SettingsManager, ControlDbError> {
+pub(crate) fn create_settings_manager() -> Result<SettingsManager, ControlDbError> {
     let cwd = crate::utils::paths::process_cwd().map_err(|error| ControlDbError::new(error.to_string()))?;
     let agent_dir = get_agent_dir().map_err(|error| ControlDbError::new(error.message().clone()))?;
     SettingsManager::create(

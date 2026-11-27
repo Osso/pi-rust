@@ -1,0 +1,738 @@
+//! Worker processes, RPC framing, and session summaries for `server-worker.ts`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use indexmap::IndexMap;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdout, Command};
+use tokio::sync::{Mutex as AsyncMutex, oneshot};
+
+use crate::cli::server_command::{
+    AnsweredDirectQuestion, BufferedEvent, Client, ClientSend, DirectQuestion, SharedWorker, Worker, WorkerProcess,
+};
+use crate::core::resident_session::is_resident_session_identity;
+use crate::core::session_control_db::{
+    ControlDbError, ResumeSessionMetadataOptions, SessionMetadata, get_control_db_path, list_resume_session_metadata,
+};
+use crate::core::session_directory::{SessionDirectoryOptions, list_sessions};
+use crate::core::session_health::{SessionDirectoryEntry, SessionLiveStatus};
+use crate::utils::iso_time::format_iso_millis;
+
+const WORKER_STDERR_LIMIT: usize = 16_384;
+const RPC_WORKER_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The `pi -r` sessions that have messages and are not resident sessions.
+fn resumable_sessions(control_db_path: &JsString) -> Result<IndexMap<JsString, SessionMetadata>, ControlDbError> {
+    let options = ResumeSessionMetadataOptions {
+        archived: false,
+        cwd: None,
+        session_path_prefix: None,
+    };
+    Ok(list_resume_session_metadata(control_db_path.clone(), &options)?
+        .into_iter()
+        .filter(|session| {
+            session.message_count > 0 && !is_resident_session_identity(&session.id, &session.session_path)
+        })
+        .map(|session| (session.id.clone(), session))
+        .collect())
+}
+
+/// Summarizes resumable sessions and sessions that run now, in directory order.
+pub async fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<Vec<JsObject>, ControlDbError> {
+    let owned = collect_owned_workers(workers).await;
+    let control_db_path = control_db_path()?;
+    let resumable = resumable_sessions(&control_db_path)?;
+    let supervisor_id = supervisor_session_id()?;
+    let listed = list_sessions(
+        &control_db_path,
+        &SessionDirectoryOptions {
+            include_ended: Some(true),
+            ..SessionDirectoryOptions::default()
+        },
+    )?;
+
+    Ok(listed
+        .iter()
+        .filter(|entry| should_summarize(entry, &owned, &resumable))
+        .map(|entry| make_session_summary(entry, &owned, &resumable, supervisor_id.as_ref()))
+        .collect())
+}
+
+async fn collect_owned_workers(workers: &IndexMap<JsString, SharedWorker>) -> IndexMap<JsString, JsString> {
+    let mut owned = IndexMap::new();
+    for worker in workers.values() {
+        let worker = worker.lock().await;
+        owned.insert(worker.session_id.clone(), worker.runtime_instance_id.clone());
+    }
+    owned
+}
+
+fn supervisor_session_id() -> Result<Option<JsString>, ControlDbError> {
+    let settings = super::server_question_utils::create_settings_manager()?;
+    Ok(settings
+        .get_merged_settings()
+        .get("supervisor")
+        .and_then(|value| value.get("sessionId"))
+        .and_then(JsValue::as_string)
+        .cloned())
+}
+
+fn should_summarize(
+    entry: &SessionDirectoryEntry,
+    owned: &IndexMap<JsString, JsString>,
+    resumable: &IndexMap<JsString, SessionMetadata>,
+) -> bool {
+    owned.contains_key(&entry.session_id)
+        || entry.status != SessionLiveStatus::Ended
+        || resumable.contains_key(&entry.session_id)
+}
+
+fn make_session_summary(
+    entry: &SessionDirectoryEntry,
+    owned: &IndexMap<JsString, JsString>,
+    resumable: &IndexMap<JsString, SessionMetadata>,
+    supervisor_id: Option<&JsString>,
+) -> JsObject {
+    let worker_instance = owned.get(&entry.session_id);
+    let mut summary = JsObject::new();
+    insert_summary_identity(&mut summary, entry, resumable, supervisor_id);
+    insert_summary_status(&mut summary, entry);
+    insert_summary_owner(&mut summary, entry, worker_instance);
+    summary
+}
+
+fn insert_summary_identity(
+    summary: &mut JsObject,
+    entry: &SessionDirectoryEntry,
+    resumable: &IndexMap<JsString, SessionMetadata>,
+    supervisor_id: Option<&JsString>,
+) {
+    if let Some(first_message) = resumable
+        .get(&entry.session_id)
+        .map(|session| &session.first_message)
+        .filter(|message| !message.is_empty())
+    {
+        summary.insert("firstMessage".into(), JsValue::String(first_message.clone()));
+    }
+    summary.insert("sessionId".into(), JsValue::String(entry.session_id.clone()));
+    let name = entry
+        .name
+        .clone()
+        .or_else(|| (supervisor_id == Some(&entry.session_id)).then(|| JsString::from("Supervisor")));
+    summary.insert("name".into(), name.map(JsValue::String).unwrap_or(JsValue::Null));
+    let cwd = entry.cwd.clone().map(JsValue::String).unwrap_or(JsValue::Null);
+    summary.insert("cwd".into(), cwd);
+}
+
+fn insert_summary_status(summary: &mut JsObject, entry: &SessionDirectoryEntry) {
+    summary.insert("status".into(), JsValue::String(entry.status.as_str().into()));
+    summary.insert(
+        "checkStatus".into(),
+        JsValue::String(entry.check_status.as_str().into()),
+    );
+    summary.insert("eligibleToReceive".into(), JsValue::Bool(entry.eligible_to_receive));
+    summary.insert("agentGeneration".into(), JsValue::Number(entry.agent_generation as f64));
+    let last_active_at = entry
+        .last_active_at
+        .as_ref()
+        .map(|value| JsValue::String(value.clone().into()))
+        .unwrap_or(JsValue::Null);
+    summary.insert("lastActiveAt".into(), last_active_at);
+}
+
+fn insert_summary_owner(summary: &mut JsObject, entry: &SessionDirectoryEntry, worker_instance: Option<&JsString>) {
+    let owner = if worker_instance.is_some() {
+        "server"
+    } else {
+        "external"
+    };
+    summary.insert("owner".into(), JsValue::String(owner.into()));
+    let attachment = session_attachment(entry.status, worker_instance.is_some());
+    summary.insert("attachment".into(), JsValue::String(attachment.into()));
+    if let Some(runtime_instance_id) = worker_instance {
+        summary.insert("runtimeInstanceId".into(), JsValue::String(runtime_instance_id.clone()));
+    }
+    summary.insert("sessionPath".into(), JsValue::String(entry.session_path.clone()));
+}
+
+fn session_attachment(status: SessionLiveStatus, is_owned: bool) -> &'static str {
+    if is_owned {
+        "rpc"
+    } else if matches!(status, SessionLiveStatus::Running | SessionLiveStatus::Idle) {
+        "terminal"
+    } else {
+        "none"
+    }
+}
+
+/// Sends one RPC command and resolves its matching response frame.
+pub async fn rpc_command(worker: &SharedWorker, mut command: JsObject) -> Result<JsValue, JsString> {
+    let (id, receiver, unbounded) = {
+        let mut worker = worker.lock().await;
+        worker.request_number = worker.request_number.wrapping_add(1);
+        let id = pi_js_compat::js_format!("server-{}", worker.request_number);
+        let unbounded = command
+            .get("type")
+            .and_then(JsValue::as_string)
+            .is_some_and(|kind| matches!(kind.to_utf8_lossy().as_str(), "prompt" | "steer" | "follow_up"));
+        command.insert("id".into(), JsValue::String(id.clone()));
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        worker.pending.insert(id.clone(), sender);
+        (id, receiver, unbounded)
+    };
+
+    let outgoing = JsValue::Object(command);
+    let wait_for_response = async {
+        write_worker_line(worker, outgoing).await?;
+        receiver
+            .await
+            .map_err(|_| JsString::from("RPC worker exited without a response"))
+    };
+    let result = if unbounded {
+        wait_for_response.await
+    } else {
+        match tokio::time::timeout(RPC_WORKER_TIMEOUT, wait_for_response).await {
+            Ok(result) => result,
+            Err(_) => Err(JsString::from("RPC worker did not answer within 30 seconds")),
+        }
+    };
+    if result.is_err() {
+        worker.lock().await.pending.shift_remove(&id);
+    }
+    result
+}
+
+/// Writes one newline-delimited JSON frame to a worker.
+pub async fn write_worker_line(worker: &SharedWorker, frame: JsValue) -> Result<(), JsString> {
+    let stdin = worker
+        .lock()
+        .await
+        .stdin
+        .clone()
+        .ok_or_else(|| JsString::from("RPC worker stdin is closed"))?;
+    let mut stdin = stdin.lock().await;
+    let mut line = stringify_lossless(&frame);
+    line.push('\n');
+    stdin
+        .write_all(line.as_bytes())
+        .await
+        .map_err(|error| JsString::from(error.to_string()))
+}
+
+/// Parses one worker stdout line, resolves response ids, and forwards other frames as events.
+pub fn parse_worker_line(worker: &mut Worker, line: &str) {
+    let Some(frame) = parse_worker_frame(worker, line) else {
+        return;
+    };
+    let Some(frame_type) = frame.get("type").and_then(JsValue::as_string).cloned() else {
+        return;
+    };
+    if resolve_worker_response(worker, &frame, &frame_type) {
+        return;
+    }
+    update_direct_question_state(worker, &frame, &frame_type);
+    forward_worker_event(worker, frame);
+}
+
+fn parse_worker_frame(worker: &mut Worker, line: &str) -> Option<JsValue> {
+    match parse_lossless(line) {
+        Ok(frame) => Some(frame),
+        Err(_) => {
+            worker.stderr.push_str(format!("\nInvalid RPC worker frame: {line}"));
+            None
+        }
+    }
+}
+
+fn resolve_worker_response(worker: &mut Worker, frame: &JsValue, frame_type: &JsString) -> bool {
+    if frame_type != "response" {
+        return false;
+    }
+    if let Some(id) = frame.get("id").and_then(JsValue::as_string) {
+        if let Some(sender) = worker.pending.shift_remove(id) {
+            let _ = sender.send(frame.clone());
+        }
+    }
+    true
+}
+
+fn update_direct_question_state(worker: &mut Worker, frame: &JsValue, frame_type: &JsString) {
+    if is_direct_question_request(frame_type, frame) {
+        if let Some(dialog_id) = frame.get("id").and_then(JsValue::as_string) {
+            store_direct_question(worker, frame, dialog_id);
+        }
+        return;
+    }
+    if frame_type == "extension_ui_dismiss"
+        && let Some(dialog_id) = frame.get("id").and_then(JsValue::as_string)
+    {
+        worker
+            .direct_questions
+            .shift_remove(&question_key(&worker.session_id, dialog_id));
+    }
+}
+
+fn is_direct_question_request(frame_type: &JsString, frame: &JsValue) -> bool {
+    frame_type == "extension_ui_request"
+        && frame.get("method").and_then(JsValue::as_string) == Some(&JsString::from("questions"))
+        && frame.get("questions").is_some_and(JsValue::is_array)
+}
+
+fn store_direct_question(worker: &mut Worker, frame: &JsValue, dialog_id: &JsString) {
+    let tool_call_id = frame
+        .get("toolCallId")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .unwrap_or_else(|| dialog_id.clone());
+    let question = DirectQuestion {
+        dialog_id: dialog_id.clone(),
+        tool_call_id,
+        blocking: frame.get("blocking").and_then(JsValue::as_bool) == Some(true),
+        created_at: now_iso(),
+        questions: frame.get("questions").cloned().expect("validated question array"),
+    };
+    worker
+        .direct_questions
+        .insert(question_key(&worker.session_id, dialog_id), question);
+}
+
+fn question_key(session_id: &JsString, dialog_id: &JsString) -> JsString {
+    JsString::join([session_id.clone(), dialog_id.clone()], ":")
+}
+
+fn forward_worker_event(worker: &mut Worker, event: JsValue) {
+    worker.sequence = worker.sequence.wrapping_add(1);
+    let sequence = worker.sequence;
+    let packet = session_event_packet(worker, sequence, event.clone());
+    for client in worker.clients.clone() {
+        if let Some(send) = prepare_client_event(&client, &worker.session_id, sequence, &event) {
+            send(packet.clone());
+        }
+    }
+}
+
+fn session_event_packet(worker: &Worker, sequence: u64, event: JsValue) -> JsValue {
+    JsValue::object([
+        ("type", JsValue::String("session_event".into())),
+        ("sessionId", JsValue::String(worker.session_id.clone())),
+        ("runtimeInstanceId", JsValue::String(worker.runtime_instance_id.clone())),
+        ("sequence", JsValue::Number(sequence as f64)),
+        ("event", event),
+    ])
+}
+
+fn prepare_client_event(
+    client: &Arc<std::sync::Mutex<Client>>,
+    session_id: &JsString,
+    sequence: u64,
+    event: &JsValue,
+) -> Option<ClientSend> {
+    let client = client.lock().expect("worker client lock");
+    let mut attachments = client.attachments.lock().expect("client attachments lock");
+    let attachment = attachments.get_mut(session_id)?;
+    if attachment.buffering {
+        attachment.events.push(BufferedEvent {
+            sequence,
+            event: event.clone(),
+        });
+        return None;
+    }
+    Some(Arc::clone(&client.send))
+}
+
+/// Starts a native `pi --mode rpc` worker and supervises its standard streams and exit.
+pub async fn start_worker(
+    cwd: JsString,
+    resume_path: Option<JsString>,
+    name: Option<JsString>,
+) -> Result<SharedWorker, JsString> {
+    let executable = std::env::current_exe().map_err(|error| JsString::from(error.to_string()))?;
+    let mut command = Command::new(executable);
+    command
+        .arg("--mode")
+        .arg("rpc")
+        .current_dir(encode_node_utf8(&cwd))
+        .env_clear()
+        .envs(pi_js_compat::process_env::vars());
+    if let Some(resume_path) = &resume_path {
+        command.arg("--session").arg(encode_node_utf8(resume_path));
+    }
+    if let Some(name) = &name {
+        command.arg("--name").arg(encode_node_utf8(name));
+    }
+
+    spawn_worker_command(&mut command, cwd, name).await
+}
+
+async fn spawn_worker_command(
+    command: &mut Command,
+    cwd: JsString,
+    name: Option<JsString>,
+) -> Result<SharedWorker, JsString> {
+    command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return failed_worker(cwd, name, JsString::from(error.to_string())),
+    };
+    let stdout = take_worker_stdout(&mut child)?;
+    let stdin = child.stdin.take();
+    let stderr = child.stderr.take();
+    let runtime_instance_id = pi_ai::utils::random_uuid::random_uuid()
+        .map(JsString::from)
+        .map_err(|error| JsString::from(error.to_string()))?;
+    let (terminate, termination) = oneshot::channel();
+    let child_control = Arc::new(WorkerProcess::new(terminate));
+    let worker = build_worker_state(
+        cwd,
+        name,
+        runtime_instance_id,
+        Some(child_control),
+        stdin,
+        JsString::default(),
+    );
+
+    spawn_stdout_reader(stdout, Arc::clone(&worker));
+    if let Some(stderr) = stderr {
+        spawn_stderr_reader(stderr, Arc::clone(&worker));
+    }
+    spawn_exit_watcher(Some((child, termination)), Arc::clone(&worker));
+    Ok(worker)
+}
+
+fn take_worker_stdout(child: &mut Child) -> Result<ChildStdout, JsString> {
+    match child.stdout.take() {
+        Some(stdout) => Ok(stdout),
+        None => {
+            let _ = child.start_kill();
+            Err(JsString::from("RPC worker stdout is not piped"))
+        }
+    }
+}
+
+fn failed_worker(cwd: JsString, name: Option<JsString>, error: JsString) -> Result<SharedWorker, JsString> {
+    let runtime_instance_id = pi_ai::utils::random_uuid::random_uuid()
+        .map(JsString::from)
+        .map_err(|failure| JsString::from(failure.to_string()))?;
+    let worker = build_worker_state(cwd, name, runtime_instance_id, None, None, error);
+    spawn_exit_watcher(None, Arc::clone(&worker));
+    Ok(worker)
+}
+
+fn build_worker_state(
+    cwd: JsString,
+    name: Option<JsString>,
+    runtime_instance_id: JsString,
+    child: Option<Arc<WorkerProcess>>,
+    stdin: Option<tokio::process::ChildStdin>,
+    stderr: JsString,
+) -> SharedWorker {
+    Arc::new(AsyncMutex::new(Worker {
+        child,
+        stdin: stdin.map(|stdin| Arc::new(AsyncMutex::new(stdin))),
+        session_id: JsString::default(),
+        session_path: None,
+        cwd,
+        name,
+        runtime_instance_id,
+        sequence: 0,
+        request_number: 0,
+        pending: IndexMap::new(),
+        clients: Vec::new(),
+        direct_questions: IndexMap::new(),
+        answered_direct_questions: IndexMap::<JsString, AnsweredDirectQuestion>::new(),
+        stderr,
+    }))
+}
+
+fn spawn_stdout_reader<R>(stdout: R, worker: SharedWorker)
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stdout);
+        let mut bytes = Vec::new();
+        loop {
+            bytes.clear();
+            match reader.read_until(b'\n', &mut bytes).await {
+                Ok(0) => break,
+                Ok(_) => {
+                    if bytes.last() == Some(&b'\n') {
+                        bytes.pop();
+                        if bytes.last() == Some(&b'\r') {
+                            bytes.pop();
+                        }
+                    }
+                    let line = String::from_utf8_lossy(&bytes);
+                    let mut worker = worker.lock().await;
+                    parse_worker_line(&mut worker, &line);
+                }
+                Err(_) => break,
+            }
+        }
+    });
+}
+
+fn spawn_stderr_reader<R>(stderr: R, worker: SharedWorker)
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stderr);
+        let mut buffer = [0; 4096];
+        loop {
+            match reader.read(&mut buffer).await {
+                Ok(0) | Err(_) => break,
+                Ok(length) => {
+                    let chunk = String::from_utf8_lossy(&buffer[..length]);
+                    let mut worker = worker.lock().await;
+                    append_worker_stderr(&mut worker, &chunk);
+                }
+            }
+        }
+    });
+}
+
+fn spawn_exit_watcher(process: Option<(Child, oneshot::Receiver<()>)>, worker: SharedWorker) {
+    tokio::spawn(async move {
+        if let Some((mut child, terminate)) = process {
+            tokio::select! {
+                _ = child.wait() => {}
+                _ = terminate => {
+                    let _ = child.start_kill();
+                    let _ = child.wait().await;
+                }
+            }
+        }
+        let mut worker = worker.lock().await;
+        worker.stdin = None;
+        let response = JsValue::object([
+            ("type", JsValue::String("response".into())),
+            ("command", JsValue::String("get_state".into())),
+            ("success", JsValue::Bool(false)),
+            ("error", JsValue::String(worker.stderr.clone())),
+        ]);
+        for (_, pending) in std::mem::take(&mut worker.pending) {
+            let _ = pending.send(response.clone());
+        }
+    });
+}
+
+fn append_worker_stderr(worker: &mut Worker, text: &str) {
+    worker.stderr.push_str(text);
+    let length = worker.stderr.len();
+    if length > WORKER_STDERR_LIMIT {
+        worker.stderr = worker.stderr.slice(length - WORKER_STDERR_LIMIT, length);
+    }
+}
+
+fn now_iso() -> JsString {
+    JsString::from(format_iso_millis(pi_js_compat::date::js_now_millis() as i64))
+}
+
+fn control_db_path() -> Result<JsString, ControlDbError> {
+    let root = crate::config::get_user_state_root().map_err(|error| ControlDbError::new(error.message().clone()))?;
+    Ok(get_control_db_path(root))
+}
+
+/// Finds the session path using the same complete, ended-inclusive inventory as the server.
+pub fn session_path_for_id(session_id: &JsString) -> Result<Option<JsString>, ControlDbError> {
+    let control_db_path = control_db_path()?;
+    let sessions = list_sessions(
+        &control_db_path,
+        &SessionDirectoryOptions {
+            include_ended: Some(true),
+            ..SessionDirectoryOptions::default()
+        },
+    )?;
+    Ok(sessions
+        .into_iter()
+        .find(|session| &session.session_id == session_id)
+        .map(|session| session.session_path))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, Write};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use indexmap::{IndexMap, IndexSet};
+    use pi_js_compat::js_json::{JsObject, JsString, JsValue, stringify_lossless};
+    use tokio::process::Command;
+    use tokio::sync::oneshot;
+
+    use crate::cli::server_command::{Attachment, AttachmentMode, Client, SharedWorker};
+
+    use super::{rpc_command, spawn_worker_command};
+
+    fn rpc_frame(kind: &str) -> JsObject {
+        let mut frame = JsObject::new();
+        frame.insert("type".into(), JsValue::String(kind.into()));
+        if kind == "get_state" {
+            frame.insert("probe".into(), JsValue::String("round-trip".into()));
+        }
+        frame
+    }
+
+    async fn fixture_worker(mode: &str) -> SharedWorker {
+        let executable = std::env::current_exe().expect("test executable path");
+        let cwd = std::env::current_dir().expect("test current directory");
+        let mut command = Command::new(executable);
+        command
+            .args([
+                "--exact",
+                "cli::server_worker::tests::worker_process_fixture",
+                "--nocapture",
+            ])
+            .env("PI_SERVER_WORKER_FIXTURE", mode)
+            .current_dir(&cwd);
+        spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None)
+            .await
+            .expect("fixture worker starts")
+    }
+
+    async fn attach_event_client(worker: &SharedWorker) -> oneshot::Receiver<JsValue> {
+        let (sender, receiver) = oneshot::channel();
+        let sender = Arc::new(Mutex::new(Some(sender)));
+        let callback_sender = Arc::clone(&sender);
+        let mut attachments = IndexMap::new();
+        attachments.insert(
+            JsString::from("fixture-session"),
+            Attachment {
+                mode: AttachmentMode::Observe,
+                buffering: false,
+                events: Vec::new(),
+            },
+        );
+        worker.lock().await.clients.push(Arc::new(Mutex::new(Client {
+            send: Arc::new(move |frame| {
+                if let Some(sender) = callback_sender.lock().expect("event sender lock").take() {
+                    let _ = sender.send(frame);
+                }
+            }),
+            attachments: Mutex::new(attachments),
+            subscriptions: Mutex::new(IndexSet::new()),
+            hub_client: None,
+        })));
+        receiver
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rpc_round_trip_and_process_exit_match_the_worker_contract() {
+        let mut source = crate::test_oracle::TsOracle::spawn(
+            "server-worker-oracle.ts",
+            "packages/coding-agent/src/cli/server-worker.ts",
+        );
+        let expected: serde_json::Value = source.request(&serde_json::json!({"id": 2, "operation": "rpc"}));
+        let worker = fixture_worker("interactive").await;
+
+        let response = rpc_command(&worker, rpc_frame("get_state"))
+            .await
+            .expect("RPC response arrives");
+        let response_value: serde_json::Value =
+            serde_json::from_str(&stringify_lossless(&response)).expect("RPC response is JSON");
+        let sent_frame = response.get("data").expect("worker echoes request");
+        assert_eq!(
+            stringify_lossless(sent_frame),
+            r#"{"type":"get_state","probe":"round-trip","id":"server-1"}"#
+        );
+        let sent_frame: serde_json::Value =
+            serde_json::from_str(&stringify_lossless(sent_frame)).expect("request frame is JSON");
+        let actual = serde_json::json!({
+            "sent": [sent_frame],
+            "response": response_value,
+        });
+        assert_eq!(actual, expected["result"]);
+
+        worker.lock().await.session_id = JsString::from("fixture-session");
+        let event_receiver = attach_event_client(&worker).await;
+        let pending_worker = Arc::clone(&worker);
+        let pending = tokio::spawn(async move { rpc_command(&pending_worker, rpc_frame("prompt")).await });
+        let event = tokio::time::timeout(Duration::from_secs(5), event_receiver)
+            .await
+            .expect("worker receives prompt")
+            .expect("worker emits receipt event");
+        assert_eq!(
+            event.get("type").and_then(JsValue::as_string),
+            Some(&JsString::from("session_event"))
+        );
+        assert_eq!(
+            event
+                .get("event")
+                .and_then(|value| value.get("id"))
+                .and_then(JsValue::as_string),
+            Some(&JsString::from("server-2"))
+        );
+
+        let child = worker.lock().await.child.clone().expect("worker process handle");
+        assert!(child.kill(), "process termination request is accepted");
+        let response = tokio::time::timeout(Duration::from_secs(5), pending)
+            .await
+            .expect("process exit resolves unbounded command")
+            .expect("RPC task completes")
+            .expect("exit is represented as an RPC failure response");
+        assert_eq!(
+            response.get("command").and_then(JsValue::as_string),
+            Some(&JsString::from("get_state"))
+        );
+        assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(false));
+        assert!(response.get("error").is_some());
+        assert!(worker.lock().await.pending.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn bounded_rpc_times_out_and_removes_its_pending_entry() {
+        let worker = fixture_worker("silent").await;
+        worker.lock().await.session_id = JsString::from("fixture-session");
+        let event_receiver = attach_event_client(&worker).await;
+        let pending_worker = Arc::clone(&worker);
+        let pending = tokio::spawn(async move { rpc_command(&pending_worker, rpc_frame("get_state")).await });
+        let _event = event_receiver.await.expect("worker received bounded command");
+        tokio::time::advance(Duration::from_secs(30)).await;
+        tokio::task::yield_now().await;
+        let error = pending
+            .await
+            .expect("RPC task completes")
+            .expect_err("unanswered bounded command times out");
+        assert_eq!(error, JsString::from("RPC worker did not answer within 30 seconds"));
+        assert!(worker.lock().await.pending.is_empty());
+        let child = worker.lock().await.child.clone().expect("worker process handle");
+        assert!(child.kill(), "fixture process stops");
+    }
+
+    #[test]
+    fn worker_process_fixture() {
+        let Some(mode) = std::env::var_os("PI_SERVER_WORKER_FIXTURE") else {
+            return;
+        };
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines() {
+            let line = line.expect("read worker frame");
+            let frame = pi_js_compat::js_json::parse_lossless(line).expect("request frame is valid JSON");
+            let kind = frame
+                .get("type")
+                .and_then(JsValue::as_string)
+                .map(JsString::to_utf8_lossy)
+                .unwrap_or_default();
+            let id = frame.get("id").cloned().unwrap_or(JsValue::Null);
+            let response = if mode == "interactive" && kind == "get_state" {
+                JsValue::object([
+                    ("type", JsValue::String("response".into())),
+                    ("id", id),
+                    ("command", JsValue::String(kind.into())),
+                    ("success", JsValue::Bool(true)),
+                    ("data", frame),
+                ])
+            } else {
+                JsValue::object([("type", JsValue::String("fixture_waiting".into())), ("id", id)])
+            };
+            writeln!(std::io::stdout(), "{}", stringify_lossless(&response)).expect("write worker frame");
+            std::io::stdout().flush().expect("flush worker frame");
+        }
+    }
+}
