@@ -1,10 +1,11 @@
 # Coding-agent keybindings
 
-Match the user-visible catalog, migration and file-loading behavior of frozen `coding-agent/src/core/keybindings.ts` at `258073c32`. [Module map](../porting/traceability/coding-agent-keybindings.md).
+Match the user-visible catalog, migration and file-loading behavior of frozen `coding-agent/src/core/keybindings.ts` at `e731bb033`. [Module map](../porting/traceability/coding-agent-keybindings.md).
 
 ## What it must do
 
 - [x] Expose the complete frozen ordered TUI/app catalog with exact default keys and visible descriptions; do not add an `app.message.copy` action. Tree fold/unfold ordering is platform-independent.
+- [x] Include the five question-list actions with their frozen keys and descriptions: toggle all (`tab`), refresh (`ctrl+r`), new (`ctrl+n`), list up (`k`), and list down (`j`).
 - [x] Rename legacy keys, preserve an explicitly configured namespaced value, retain unknown extra values and order keys like JavaScript objects.
 - [x] Load valid string/array overrides; absent, malformed or non-object files produce empty overrides as in the frozen loader.
 - [x] When `pi config` opens, load and install the user's agent-directory keybindings before the selector TUI starts; custom selector navigation and cancel bindings must take effect.

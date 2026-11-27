@@ -1,6 +1,6 @@
 # Coding-agent keybindings
 
-Source: current pin `258073c32`, `coding-agent/src/core/keybindings.ts`, all 455 lines. Native: `crates/pi-coding-agent-data/src/core/keybindings.rs`. [Contract](../../specs/coding-agent-keybindings.md). The underlying registry is independently mapped in [TUI keybindings](keybindings.md).
+Source: current pin `e731bb033`, `coding-agent/src/core/keybindings.ts`, all 480 lines. Native: `crates/pi-coding-agent-data/src/core/keybindings.rs`. [Contract](../../specs/coding-agent-keybindings.md). The underlying registry is independently mapped in [TUI keybindings](keybindings.md).
 
 ## Whole-module map (2026-11-24; baseline audited 2026-10-25)
 
@@ -54,3 +54,7 @@ Source `KeybindingsManager.loadError` survives file read, JSON parse and non-obj
 ## File decoding (compat re-audit 2026-10-26)
 
 Source reads with `readFileSync(path, "utf-8")` (keybindings.ts:404-408); native reads bytes and decodes with U+FFFD replacement of invalid sequences (same rule as Node), so a stray Latin-1 byte no longer drops the file. RED/GREEN: `differential_keybindings::invalid_utf8_bytes_decode_like_node_and_keep_overrides` (/tmp/config-utf8-red*.log, /tmp/config-utf8-green.log).
+
+## Re-pin e731bb033
+
+VERIFIED (2026-11-26): pinned commits `efa171f6c`, `6e0c89456`, and `0e7dcee14` add `app.questions.toggleAll`, `refresh`, `new`, `listUp`, and `listDown` with their exact defaults and descriptions. Rust now exposes those five definitions from `app_keybindings()`. The existing `keybindings_match_the_pinned_typescript_source` differential failed before the port; its current proof is pending.
