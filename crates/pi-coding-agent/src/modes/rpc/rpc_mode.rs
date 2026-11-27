@@ -4,7 +4,11 @@
 //! session events on stdout. The TypeScript mode never resolves; shutdown exits
 //! the process exactly like `process.exit`.
 
+mod agents;
+mod info;
 mod input;
+mod selectors;
+mod sessions;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -23,16 +27,16 @@ use tokio::task::{JoinHandle, LocalSet};
 
 use crate::config::get_user_state_root;
 use crate::core::agent_session::{
-    AgentSession, AgentSessionEvent, CycleDirection, ExecuteBashOptions, ExtensionBindings, PromptOptions,
-    StreamingBehavior,
+    AgentSession, AgentSessionEvent, CycleDirection, ExecuteBashOptions, ExtensionBindings, NavigateTreeOptions,
+    PromptOptions, StreamingBehavior,
 };
 use crate::core::agent_session_runtime::{
     AgentSessionRuntime, ForkPosition, NewSessionOptions as RuntimeNewSessionOptions,
 };
 use crate::core::compaction::CompactionResult;
 use crate::core::extensions::types::{
-    ExtensionError, ExtensionMode, ExtensionUiContext, ExtensionUiDialogOptions, ExtensionWidgetOptions, NotifyType,
-    ThemeSetResult, WorkingIndicatorOptions,
+    ExtensionError, ExtensionMode, ExtensionUiContext, ExtensionUiDialogOptions, ExtensionUiQuestion,
+    ExtensionUiQuestionsResult, ExtensionWidgetOptions, NotifyType, ThemeSetResult, WorkingIndicatorOptions,
 };
 use crate::core::footer_data_provider::ExtensionStatus;
 use crate::core::multi_agent_store::{AgentSubscription, MultiAgentStore};
@@ -46,8 +50,8 @@ use crate::modes::extension_actions::command_context_actions;
 use crate::modes::interactive::interactive_mode::SteerMultiAgent;
 use crate::modes::rpc::jsonl::{JsonlLineReader, attach_jsonl_line_reader_with_end, serialize_json_line};
 use crate::modes::rpc::rpc_types::{
-    ExtensionUiRequestTag, RpcAgentUpdatedEvent, RpcExtensionUiRequest, RpcExtensionUiRequestPayload, RpcResponse,
-    RpcSessionState, RpcSlashCommand,
+    ExtensionUiRequestTag, RpcAgentUpdatedEvent, RpcExtensionUiDismiss, RpcExtensionUiRequest,
+    RpcExtensionUiRequestPayload, RpcResponse, RpcSessionState, RpcSlashCommand, RpcWorkingStatusEvent,
 };
 use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
 use crate::utils::shell::{kill_tracked_detached_children, shutdown_signals, signal_exit_code};
@@ -97,7 +101,17 @@ impl DialogBroker {
     fn settle(&self, id: &str, response: Option<JsValue>) -> bool {
         let sender = lock(&self.pending).remove(id);
         match sender {
-            Some(sender) => sender.send(response).is_ok(),
+            Some(sender) => {
+                if response.is_none() {
+                    let dismiss = RpcExtensionUiDismiss {
+                        kind: "extension_ui_dismiss",
+                        id: id.into(),
+                    };
+                    let value = js_json::to_value(&dismiss).expect("extension UI dismissal must serialize");
+                    write_json_line(&value);
+                }
+                sender.send(response).is_ok()
+            }
             None => false,
         }
     }
@@ -513,10 +527,7 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
                 .map(|_| get_user_state_root().map(|root| get_control_db_path(&root)))
                 .transpose()
                 .map_err(CallbackError::from)?,
-            command_context_actions: Some(command_context_actions(
-                Arc::new(Mutex::new(session.clone())),
-                state.runtime.clone(),
-            )),
+            command_context_actions: Some(rpc_command_context_actions(session.clone(), state.runtime.clone())),
             shutdown_handler: Some(Arc::new(move || {
                 if let Some(state) = shutdown_state.upgrade() {
                     state.shutdown_requested.store(true, Ordering::SeqCst);
@@ -539,6 +550,35 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
         .map_err(CallbackError::from)?;
 
     Ok(())
+}
+
+fn rpc_command_context_actions(
+    session: AgentSession,
+    runtime: AgentSessionRuntime,
+) -> crate::core::extensions::types::ExtensionCommandContextActions {
+    let shared_session = Arc::new(Mutex::new(session));
+    let mut actions = command_context_actions(Arc::clone(&shared_session), runtime);
+    let approval_session = Arc::clone(&shared_session);
+    actions.show_approval_selector = Arc::new(move || {
+        let session = lock(&approval_session).clone();
+        tokio::task::spawn_local(async move {
+            if let Err(error) = selectors::select_approval_preset(session).await {
+                crate::utils::uncaught::throw_uncaught("Error", error.message);
+            }
+        });
+        Ok(())
+    });
+    let sandbox_session = shared_session;
+    actions.show_sandbox_selector = Arc::new(move || {
+        let session = lock(&sandbox_session).clone();
+        tokio::task::spawn_local(async move {
+            if let Err(error) = selectors::select_sandbox_profile(session).await {
+                crate::utils::uncaught::throw_uncaught("Error", error.message);
+            }
+        });
+        Ok(())
+    });
+    actions
 }
 
 async fn check_shutdown_requested(state: &Arc<RpcState>) {
@@ -652,6 +692,16 @@ struct TreeResponseData {
     tree: Vec<SessionTreeNode>,
     /// `getLeafId()` returns `null` for an empty session.
     leaf_id: Option<JsString>,
+    branch_summary_skip_prompt: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NavigateTreeResponseData {
+    cancelled: bool,
+    aborted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    editor_text: Option<JsString>,
 }
 
 #[derive(Serialize)]
@@ -672,6 +722,11 @@ impl RpcUiContext {
 }
 
 impl ExtensionUiContext for RpcUiContext {
+    // Frozen RPC sandbox selection reports this error after saving the profile.
+    fn theme(&self) -> Result<Arc<crate::modes::interactive::theme::Theme>, CallbackError> {
+        Err("Theme not initialized. Call initTheme() first.".into())
+    }
+
     fn select<'a>(
         &'a self,
         title: &JsString,
@@ -867,6 +922,39 @@ impl ExtensionUiContext for RpcUiContext {
         })
     }
 
+    fn questions<'a>(
+        &'a self,
+        questions: &'a [ExtensionUiQuestion],
+        opts: Option<&ExtensionUiDialogOptions>,
+    ) -> BoxFuture<'a, Result<ExtensionUiQuestionsResult, CallbackError>> {
+        let state = self.state();
+        let request = RpcExtensionUiRequestPayload::Questions {
+            questions: questions.to_vec(),
+            blocking: opts.and_then(|opts| opts.blocking),
+            tool_call_id: opts.and_then(|opts| opts.tool_call_id.clone()),
+        };
+        let opts = opts.cloned();
+        let default = ExtensionUiQuestionsResult {
+            answers: JsObject::new(),
+            cancelled: true,
+        };
+        Box::pin(async move {
+            let Some(state) = state else {
+                return Ok(default);
+            };
+            create_dialog_promise(
+                &state.dialogs,
+                |value| state.output(value),
+                opts,
+                Ok(default),
+                request,
+                parse_dialog_questions,
+            )
+            .await?
+            .map_err(CallbackError::from)
+        })
+    }
+
     fn set_theme(&self, _theme: &JsString) -> ThemeSetResult {
         reject_rpc_theme_switch()
     }
@@ -875,7 +963,13 @@ impl ExtensionUiContext for RpcUiContext {
         reject_rpc_theme_switch()
     }
 
-    fn set_working_message(&self, _message: Option<&JsString>) {}
+    fn set_working_message(&self, message: Option<&JsString>) {
+        let Some(state) = self.state() else {
+            return;
+        };
+        output_working_status(&state, message)
+            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+    }
 
     fn set_working_visible(&self, _visible: bool) {}
 
@@ -928,6 +1022,29 @@ fn parse_dialog_confirm(response: &JsValue) -> Result<bool, JsString> {
             "RPC field confirm.extension_ui_response.confirmed requires a boolean at the typed core boundary".into(),
         ),
     }
+}
+
+fn parse_dialog_questions(response: &JsValue) -> Result<ExtensionUiQuestionsResult, JsString> {
+    match response.get("answers").and_then(JsValue::as_object) {
+        Some(answers) => Ok(ExtensionUiQuestionsResult {
+            answers: answers.clone(),
+            cancelled: false,
+        }),
+        None => Ok(ExtensionUiQuestionsResult {
+            answers: JsObject::new(),
+            cancelled: true,
+        }),
+    }
+}
+
+fn output_working_status(state: &RpcState, message: Option<&JsString>) -> Result<(), CallbackError> {
+    let event = RpcWorkingStatusEvent {
+        kind: "working_status",
+        message: message.cloned(),
+    };
+    let value = js_json::to_value(&event).map_err(|error| CallbackError::from(error.to_string()))?;
+    state.output(&value);
+    Ok(())
 }
 
 async fn create_dialog_promise<T, P, F>(

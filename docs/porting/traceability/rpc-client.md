@@ -1,6 +1,14 @@
 # RPC client traceability
 
-Frozen source: `packages/coding-agent/src/modes/rpc/rpc-client.ts` at current pin `e731bb033` in [source-lock.json](../source-lock.json). [Contract](../../specs/rpc-client.md); [protocol declarations](rpc-types.md). The prior `4f9e6f8a4` and `258073c32` audits remain historical; the re-pin runtime changes and current tests are mapped below. [Checkpoint proof](../rpc-client-proof.md) records the earlier command scopes, accepted boundaries and integration evidence.
+Frozen source: `packages/coding-agent/src/modes/rpc/rpc-client.ts` at current pin `4d836f6c5` in [source-lock.json](../source-lock.json). [Contract](../../specs/rpc-client.md); [protocol declarations](rpc-types.md). The prior `4f9e6f8a4` and `258073c32` audits remain historical; the re-pin runtime changes and current tests are mapped below. [Checkpoint proof](../rpc-client-proof.md) records the earlier command scopes, accepted boundaries and integration evidence.
+
+## Re-pin 4d836f6c5: expanded event union
+
+**VERIFIED (pinned source diff):** `RpcEventListener`, `collectEvents`, and `promptAndWait` now use `RpcEvent` from `rpc-types.ts`, which includes `agent_updated` and `working_status` in addition to session events. This is a declaration-only client change; the line-dispatch logic is unchanged.
+
+**Native mapping:** `RpcEventListener` receives the original `JsValue` event record. The client does not filter or project these event types.
+
+**VERIFIED (Node + Rust):** `rpc_client_forwards_new_rpc_event_variants_as_raw_values` compares the pinned client and native client with both records in the collected event list.
 
 ## Re-pin e731bb033: signal-terminated child startup
 

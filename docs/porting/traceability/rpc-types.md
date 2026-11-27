@@ -8,17 +8,17 @@ Frozen source: `packages/coding-agent/src/modes/rpc/rpc-types.ts` at pin `4d836f
 
 **VERIFIED (native mapping):** `RpcCommandBody`, `RpcSessionState`, `RpcExtensionUiRequestPayload`, `RpcExtensionUiResponsePayload`, and event records now carry these declared shapes. `RpcClient` already forwards event lines as raw `JsValue`.
 
-**UNVERIFIED (focused type test pending):** current-pin command and question-frame serialization tests are in `suite_modes::rpc_types`.
+**VERIFIED (Node v26.11.1 + Rust):** current-pin command and question-frame serialization tests pass in `suite_modes::rpc_types` (16/16); the mode and client traces prove the response/event wire use.
 
 | Frozen lines/type | Native capability | Behavioral proof |
 |---|---|---|
-|20–80 `RpcCommand` | All53 declared variants, every required/optional field, raw message/path/id strings, client id appended last | `rpc_types::parses_every_*`, current-pin command test pending; old-only `get_available_thinking_levels` remains explicitly rejected |
+|20–80 `RpcCommand` | All53 declared variants, every required/optional field, raw message/path/id strings, client id appended last | `rpc_types::parses_every_*` and current-pin command tests pass in `suite_modes::rpc_types` (16/16); old-only `get_available_thinking_levels` remains explicitly rejected |
 |89–99 `RpcSlashCommand` | Shared `SlashCommandInfo` and source enum; description omission, source metadata | `serializes_slash_commands_and_omits_absent_descriptions`; real frozen-server `get_commands` getter proof |
-|105–117 `RpcSessionState` | All13 fields, including ordered `extensionStatuses`; raw names/paths/id; declared `number` counts are f64, not u64; shared number serialization | State field-order/omission test; `session_count_numbers_follow_the_declared_number_type` RED→GREEN; current-pin state differential includes the empty status map |
+|105–117 `RpcSessionState` | All13 fields, including ordered `extensionStatuses`; raw names/paths/id; declared `number` counts are f64, not u64; shared number serialization | State field-order/omission test; `session_count_numbers_follow_the_declared_number_type` RED→GREEN; `rpc_extension_state_filters_custom_entries_and_keeps_live_statuses` proves a non-empty status map and clearing |
 |125–225 `RpcResponse` | Native known-envelope construction; raw JsString ids/commands/errors and optional raw JsValue data distinguish null from omission | Envelope serialization/parsing tests; lossless unit tests; actual process RPC mode. Client correlation now returns raw JsValue without this DTO conversion |
-|234–266 `RpcExtensionUIRequest` | All10 methods, including questions; raw UTF-16 in every string/id; optional fields omitted; numeric timeouts use shared formatting | Exact-wire question serialization test pending; previous request method tests and raw-unit coverage remain |
-|274–277 `RpcExtensionUIResponse` | Value, confirmed, answers, and cancelled branches; raw id/value and answer keys; `cancelled:false` rejects on decode/serialize because declaration requires true | Question answers serialization test pending; prior response branch parsing, raw-unit test, and cancellation-literal test remain |
-|Former `RpcCommandType` alias (removed at 258073c32) | No wire/runtime counterpart; Rust retains an internal `command_type` helper and 53-entry `COMMAND_TYPES` for serialization | Current declaration and command-body coverage is in progress; runtime behavior maps to the mode trace |
+|234–266 `RpcExtensionUIRequest` | All10 methods, including questions; raw UTF-16 in every string/id; optional fields omitted; numeric timeouts use shared formatting | Exact-wire question request serialization passes in `rpc_types::parses_new_rpc_commands_and_serializes_questions_ui_frames`; previous request method tests and raw-unit coverage remain |
+|274–277 `RpcExtensionUIResponse` | Value, confirmed, answers, and cancelled branches; raw id/value and answer keys; `cancelled:false` rejects on decode/serialize because declaration requires true | Question answers serialization passes in `rpc_types::parses_new_rpc_commands_and_serializes_questions_ui_frames`; prior response branch parsing, raw-unit test, and cancellation-literal test remain |
+|Former `RpcCommandType` alias (removed at 258073c32) | No wire/runtime counterpart; Rust retains an internal `command_type` helper and 53-entry `COMMAND_TYPES` for serialization | Current declaration tests pass in `suite_modes::rpc_types`; runtime behavior maps to the mode trace |
 
 ## Boundaries and exclusions
 

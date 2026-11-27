@@ -449,6 +449,10 @@ pub struct RpcSessionState {
     pub message_count: f64,
     #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub pending_message_count: f64,
+    #[serde(
+        serialize_with = "serialize_js_object",
+        deserialize_with = "pi_js_compat::js_json::deserialize_object"
+    )]
     pub extension_statuses: JsObject,
 }
 
@@ -792,12 +796,17 @@ pub enum RpcExtensionUiResponsePayload {
         confirmed: bool,
     },
     Answers {
+        #[serde(serialize_with = "serialize_js_object")]
         answers: JsObject,
     },
     Cancelled {
         #[serde(serialize_with = "serialize_cancelled")]
         cancelled: bool,
     },
+}
+
+fn serialize_js_object<S: serde::Serializer>(object: &JsObject, serializer: S) -> Result<S::Ok, S::Error> {
+    pi_js_compat::js_json::serialize_object(object, serializer)
 }
 
 fn serialize_cancelled<S: serde::Serializer>(cancelled: &bool, serializer: S) -> Result<S::Ok, S::Error> {
