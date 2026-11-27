@@ -163,9 +163,9 @@ A child-slice completion that lacks that proof must return continue with the sma
 When the agent is making competent progress or can determine its own next step, use continue with instructions exactly "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text."
 Use different continue instructions only when evidence identifies a concrete omission or another listed exception. Name only the exception and smallest corrective action.
 Do not prescribe routine decomposition, sequencing, implementation details, or oversight when evidence is uncertain.
-payload.activeAgents lists the session's running child agents; when it and payload.activeAgentsError are absent, no child agent is running. A claim of waiting on an agent is evidence only when that agent is listed there.
 Use wait when a pending asynchronous result or recheckable external condition blocks all remaining goal work, including when the only remaining work needs that result.
 Do not use wait while other authorized goal work can proceed without that result; use continue.
+payload.activeAgents lists the session's running child agents; when it and payload.activeAgentsError are absent, no child agent is running. A claim of waiting on an agent is evidence only when that agent is listed there.
 Use pause only when progress requires user action or input and cannot advance automatically.
 payload.openQuestions lists the session's unanswered nonblocking ask_questions requests; a question not listed there is answered, cancelled, or closed by a restart.
 
