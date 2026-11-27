@@ -1,7 +1,10 @@
 use super::*;
-use pi_coding_agent::core::extensions::types::{CompactionEvent, CompactionEventResult, ExtensionContext};
+use pi_coding_agent::core::extensions::types::{
+    BeforeAgentStartEvent, BeforeAgentStartEventResult, CompactionEvent, CompactionEventResult, ExtensionContext,
+};
 use pi_coding_agent::core::extensions::{ExtensionFactory, HandlerError};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[tokio::test]
 async fn manual_compaction_during_tool_execution_resumes_and_reports_retry_like_frozen() {
@@ -10,8 +13,31 @@ async fn manual_compaction_during_tool_execution_resumes_and_reports_retry_like_
     let signal = Arc::new(Mutex::new(None));
     let saved_retry = Arc::new(Mutex::new(Vec::new()));
     let saved_capture = Arc::clone(&saved_retry);
+    let request_prompts = Arc::new(Mutex::new(Vec::<String>::new()));
+    let prompt_capture = Arc::clone(&request_prompts);
+    let marker_count = Arc::new(AtomicUsize::new(0));
+    let marker_capture = Arc::clone(&marker_count);
+    let hook_prompts = Arc::new(Mutex::new(Vec::<JsString>::new()));
+    let hook_prompt_capture = Arc::clone(&hook_prompts);
     let (tool_started, tool_release, tool_signal) = (Arc::clone(&started), Arc::clone(&release), Arc::clone(&signal));
     let factory: ExtensionFactory = Arc::new(move |api| {
+        let marker_capture = Arc::clone(&marker_capture);
+        let hook_prompt_capture = Arc::clone(&hook_prompt_capture);
+        api.on_before_agent_start(move |event: BeforeAgentStartEvent, _ctx: ExtensionContext| {
+            let marker_capture = Arc::clone(&marker_capture);
+            let hook_prompt_capture = Arc::clone(&hook_prompt_capture);
+            Box::pin(async move {
+                hook_prompt_capture.lock().unwrap().push(event.prompt.clone());
+                let marker = marker_capture.fetch_add(1, Ordering::SeqCst) + 1;
+                let system_prompt = pi_js_compat::js_format!("{}\n\nEXTENSION-BLOCK-{}", event.system_prompt, marker);
+                Ok(Some(BeforeAgentStartEventResult {
+                    message: None,
+                    system_prompt: Some(system_prompt),
+                }))
+            })
+                as pi_ai::request::BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
+        })
+        .unwrap();
         let saved_capture = Arc::clone(&saved_capture);
         api.on_session_compact(
             move |event: pi_coding_agent::core::extensions::types::SessionCompactEvent, _ctx: ExtensionContext| {
@@ -99,20 +125,35 @@ async fn manual_compaction_during_tool_execution_resumes_and_reports_retry_like_
             capture.lock().unwrap().push(end.will_retry);
         }
     }));
+    let first_prompt_capture = Arc::clone(&prompt_capture);
+    let second_prompt_capture = Arc::clone(&prompt_capture);
     fixture.faux.set_responses(vec![
-        faux_assistant_message(
-            vec![pi_ai::providers::faux::faux_tool_call(
-                "hold",
-                pi_js_compat::js_json::JsObject::new(),
-                Some("hold-call".into()),
-            )],
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
-                ..Default::default()
-            },
-        )
-        .into(),
-        faux_assistant_message("resumed", Default::default()).into(),
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            first_prompt_capture
+                .lock()
+                .unwrap()
+                .push(context.system_prompt.as_ref().map(encode_node_utf8).unwrap_or_default());
+            Box::pin(async {
+                Ok(faux_assistant_message(
+                    vec![pi_ai::providers::faux::faux_tool_call(
+                        "hold",
+                        pi_js_compat::js_json::JsObject::new(),
+                        Some("hold-call".into()),
+                    )],
+                    FauxAssistantMessageOptions {
+                        stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+                        ..Default::default()
+                    },
+                ))
+            })
+        })),
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            second_prompt_capture
+                .lock()
+                .unwrap()
+                .push(context.system_prompt.as_ref().map(encode_node_utf8).unwrap_or_default());
+            Box::pin(async { Ok(faux_assistant_message("resumed", Default::default())) })
+        })),
     ]);
     let session = fixture.session.clone();
     let prompt = tokio::spawn(async move { session.prompt("start tool", Default::default()).await });
@@ -154,7 +195,13 @@ async fn manual_compaction_during_tool_execution_resumes_and_reports_retry_like_
         .map(|parts| JsString::join(parts, ""))
         .unwrap_or_default();
     let actual = json!({"savedRetry":saved_retry.lock().unwrap().clone(),"retry":end_flags.lock().unwrap().clone(),"calls":fixture.faux.state().lock().unwrap().call_count,"finalText":final_text});
+    let system_prompts = request_prompts.lock().unwrap().clone();
+    let hook_prompts = hook_prompts.lock().unwrap().clone();
     fixture.session.dispose();
+    assert_eq!(hook_prompts, vec![JsString::from("start tool"), JsString::default()]);
+    assert_eq!(system_prompts.len(), 2);
+    assert!(system_prompts[0].contains("EXTENSION-BLOCK-1"));
+    assert!(system_prompts[1].contains("EXTENSION-BLOCK-2"));
     // Matches the frozen manual-compaction race test, which retains one recent message.
     let expected = json!({"savedRetry":[true],"retry":[true],"calls":2,"finalText":"resumed"});
     assert_eq!(actual, expected);

@@ -15,7 +15,7 @@ use pi_agent_core::agent::types::{
     AfterToolCallContext, AfterToolCallResult, AgentError, AgentEvent, AgentMessage, AgentState, AgentTool,
     AgentToolCall, BeforeToolCallContext, PrepareNextTurnContext, ShouldStopAfterTurnContext,
 };
-use pi_agent_core::agent::{Agent, AgentListener};
+use pi_agent_core::agent::{Agent, AgentListener, ContinueOptions};
 use pi_agent_core::harness::compaction::{calculate_context_tokens, estimate_context_tokens, estimate_tokens};
 use pi_agent_core::harness::messages::{
     BashExecutionMessage, BashExecutionRole, CustomMessageContent, create_custom_message,
@@ -4642,11 +4642,12 @@ impl AgentSession {
         &'a self,
         dispatch: &'a Arc<Mutex<ThinkingTimeoutDispatch>>,
         process_queued_messages_first: bool,
+        start_messages: Vec<AgentMessage>,
     ) -> pi_ai::request::BoxFuture<'a, Result<(), AgentSessionError>> {
         Box::pin(self.run_agent_with_thinking_timeout(
-            self.inner.agent.continue_run(pi_agent_core::agent::ContinueOptions {
+            self.inner.agent.continue_run(ContinueOptions {
                 process_queued_messages_first,
-                start_messages: Vec::new(),
+                start_messages,
             }),
             dispatch,
         ))
@@ -4691,7 +4692,7 @@ impl AgentSession {
             return Ok(());
         }
         self.remove_trailing_interrupted_assistant(false);
-        let continuation = self.continue_agent_with_thinking_timeout(dispatch, true);
+        let continuation = self.continue_agent_with_thinking_timeout(dispatch, true, Vec::new());
         drop(guard);
         continuation.await
     }
@@ -4701,9 +4702,16 @@ impl AgentSession {
             .await
     }
 
-    async fn run_agent_continuation(&self) -> Result<(), AgentSessionError> {
-        self.run_thinking_timeout_dispatch(self.inner.agent.continue_run(Default::default()))
-            .await
+    async fn run_agent_continuation(
+        &self,
+        start_messages: Vec<AgentMessage>,
+        process_queued_messages_first: bool,
+    ) -> Result<(), AgentSessionError> {
+        self.run_thinking_timeout_dispatch(self.inner.agent.continue_run(ContinueOptions {
+            process_queued_messages_first,
+            start_messages,
+        }))
+        .await
     }
 
     async fn run_thinking_timeout_dispatch(
@@ -4792,10 +4800,17 @@ impl AgentSession {
             let Some(kind) = self.handle_post_agent_run().await? else {
                 return Ok(());
             };
+            let process_queued_messages_first = kind == "queued";
+            let start_messages = if process_queued_messages_first {
+                self.apply_continuation_before_agent_start().await
+            } else {
+                Vec::new()
+            };
             if !self.is_thinking_timeout_dispatch_active(dispatch) {
                 return Ok(());
             }
-            let continuation = self.continue_agent_with_thinking_timeout(dispatch, kind == "queued");
+            let continuation =
+                self.continue_agent_with_thinking_timeout(dispatch, process_queued_messages_first, start_messages);
             drop(guard);
             continuation.await?;
         }
@@ -4855,13 +4870,14 @@ impl AgentSession {
         if let Some((last_assistant, identity)) = self.find_last_assistant_message_with_identity() {
             self.check_compaction(&last_assistant, Some(&identity), false).await?;
         }
+        let start_messages = self.apply_continuation_before_agent_start().await;
         if self.is_streaming() {
             return Err(error(
                 "Agent is already processing. Wait for completion before continuing.",
             ));
         }
         drop(guard);
-        let result = self.run_agent_continuation().await;
+        let result = self.run_agent_continuation(start_messages, false).await;
         self.complete_runtime_mailbox_steering_turn(&self.messages())?;
         result
     }
@@ -5093,6 +5109,11 @@ impl AgentSession {
         }
         let mut messages = vec![user_message];
         messages.extend(lock(&self.inner.pending_next_turn_messages).drain(..));
+        messages.extend(self.apply_before_agent_start(text, images).await);
+        messages
+    }
+
+    async fn apply_before_agent_start(&self, text: &JsString, images: Option<&[ImageContent]>) -> Vec<AgentMessage> {
         let base_prompt = lock(&self.inner.base_system_prompt).clone();
         let base_options =
             lock(&self.inner.base_system_prompt_options)
@@ -5102,8 +5123,29 @@ impl AgentSession {
                     ..Default::default()
                 });
         let result = self.emit_before_agent_start(text, images, &base_options).await;
-        if let Some(result) = &result {
-            for payload in result.messages.clone().unwrap_or_default() {
+        let payloads = result
+            .as_ref()
+            .and_then(|result| result.messages.clone())
+            .unwrap_or_default();
+        let messages = Self::create_before_agent_start_messages(payloads);
+        let system_prompt_override = result.and_then(|result| result.system_prompt);
+        *lock(&self.inner.system_prompt_override) = system_prompt_override.clone();
+        self.inner
+            .agent
+            .set_system_prompt(system_prompt_override.unwrap_or(base_prompt));
+        messages
+    }
+
+    async fn apply_continuation_before_agent_start(&self) -> Vec<AgentMessage> {
+        self.apply_before_agent_start(&JsString::default(), None).await
+    }
+
+    fn create_before_agent_start_messages(
+        payloads: Vec<crate::core::extensions::types::CustomMessagePayload>,
+    ) -> Vec<AgentMessage> {
+        payloads
+            .into_iter()
+            .map(|payload| {
                 let content = match payload.content {
                     crate::core::extensions::types::CustomMessageContent::Text(text) => {
                         CustomMessageContent::Text(text)
@@ -5112,21 +5154,15 @@ impl AgentSession {
                         CustomMessageContent::Blocks(blocks)
                     }
                 };
-                messages.push(create_custom_message(
+                create_custom_message(
                     &payload.custom_type,
                     content,
                     payload.display,
                     payload.details,
                     crate::utils::iso_time::now_iso_string(),
-                ));
-            }
-        }
-        let system_prompt_override = result.and_then(|result| result.system_prompt);
-        *lock(&self.inner.system_prompt_override) = system_prompt_override.clone();
-        self.inner
-            .agent
-            .set_system_prompt(system_prompt_override.unwrap_or(base_prompt));
-        messages
+                )
+            })
+            .collect()
     }
 
     fn is_known_slash_command(&self, text: &JsString) -> bool {
@@ -5202,10 +5238,11 @@ impl AgentSession {
         }
         self.validate_model_authentication().await?;
         self.queue_steer(&expanded, images, None).await;
+        let start_messages = self.apply_continuation_before_agent_start().await;
         drop(guard);
         let session = self.clone();
         tokio::spawn(async move {
-            if let Err(error) = session.run_agent_continuation().await {
+            if let Err(error) = session.run_agent_continuation(start_messages, true).await {
                 eprintln!("Failed to continue idle steering: {error}");
             }
         });
@@ -5336,8 +5373,15 @@ impl AgentSession {
             self.steer_agent(message);
             return Ok(());
         }
+        let mut messages = vec![message];
+        messages.extend(self.apply_continuation_before_agent_start().await);
+        if self.is_streaming() {
+            return Err(error(
+                "Agent is already processing. Wait for completion before continuing.",
+            ));
+        }
         drop(guard);
-        self.run_agent_prompt(vec![message]).await
+        self.run_agent_prompt(messages).await
     }
 
     fn append_custom_message(&self, app_message: &AgentMessage) {
@@ -6513,8 +6557,9 @@ impl AgentSession {
             ))
         } else {
             self.remove_trailing_interrupted_assistant(remove_tool_use_assistant);
+            let start_messages = self.apply_continuation_before_agent_start().await;
             drop(guard);
-            self.run_agent_continuation().await
+            self.run_agent_continuation(start_messages, false).await
         };
         self.flush_pending_bash_messages();
         result

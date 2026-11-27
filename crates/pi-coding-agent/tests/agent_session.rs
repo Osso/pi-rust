@@ -2,6 +2,8 @@
 
 #[path = "agent_session_bash_parity.rs"]
 mod bash_parity;
+#[path = "agent_session_before_agent_start.rs"]
+mod before_agent_start;
 #[path = "agent_session_effort_prefix.rs"]
 mod effort_prefix;
 #[path = "agent_session_extension_sends.rs"]
