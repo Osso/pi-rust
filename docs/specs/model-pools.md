@@ -17,7 +17,7 @@ Model pools expose an ordered set of configured provider models as one selectabl
 - [x] Keep a zero-delay retryable pool error when a rate-limited member's cooldown expires during later member attempts, whether the member was just rate limited or skipped for an earlier cooldown.
 - [x] When a pool member reports context overflow, perform one overflow compaction and retry the selected pool once; do not treat the response as an unrelated model or repeat overflow recovery.
 - [x] If a member stream fails before its first output event, emit one error for that member and do not try later members.
-- [ ] When the SDK stream does not set a retry-delay cap, use the configured provider retry max-delay before pool member selection; apply that cap to over-cap classification and cooldowns.
+- [x] When the SDK stream does not set a retry-delay cap, use the configured provider retry max-delay before pool member selection; apply that cap to over-cap classification and cooldowns.
 
 ## How it works
 
