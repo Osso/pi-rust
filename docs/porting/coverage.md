@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **885 unique files, 207,965 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 809, `gap` 29, `partial` 8, `todo` 39.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 810, `gap` 29, `partial` 8, `todo` 38.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; prior approvals carry forward only where the change does not alter their applicability.
 
@@ -479,7 +479,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/cli/resident-console-command.ts` | 197 | 22 | gap | `crates/pi-coding-agent/src/cli/resident_console_command.rs` | re-pin e731bb033 delta; old status: gap; old Rust: `crates/pi-coding-agent/src/cli/resident_console_command.rs`; Re-pin removes `--supervisor` parsing and streamed `supervisor_response` tool-result rendering; Rust matches both and now renders an assistant `message_end` received after mid-message attach; `suite_core_4 resident_console_command` passes 11/11. approved: the pre-existing Rust 5 ms event-pump / inline-prompt lifecycle deviation was recorded in `3136088f6` and carried into the re-pin note by `473644dff`; the lane instruction closes recorded pre-existing differences as `gap`. [Traceability](traceability/resident-console-command.md). |
 | `coding-agent/src/cli/server-command.ts` | 405 | — | todo | — | new on master |
 | `coding-agent/src/cli/server-daemon.ts` | 263 | — | todo | — | new on master |
-| `coding-agent/src/cli/server-hub.ts` | 215 | — | todo | — | new on master |
+| `coding-agent/src/cli/server-hub.ts` | 215 | — | done | `crates/pi-coding-agent/src/cli/server_hub.rs` | Hub request routing, per-client closure, duplicate-host rejection, cached snapshots, stale marking, resync events, and reconnect delays match the pinned source. `cargo test -p pi-coding-agent --test server_hub` passes 5/5. Daemon and spoke process integration is tracked in those rows. [Traceability](traceability/server-hub.md).
 | `coding-agent/src/cli/server-launch.ts` | 37 | — | partial | `crates/pi-coding-agent/src/cli/server_launch.rs` | Worker launch prefixes and stale Unix-socket checks are ported. `server_protocol` compares Bun/source launch arguments and missing, regular, live, and stale socket cases with the frozen module (5/5 overall). The daemon and worker integration remains open; Windows socket behavior is an approved platform gap. [Traceability](traceability/server-launch.md).
 | `coding-agent/src/cli/server-question-handlers.ts` | 111 | — | todo | — | new on master |
 | `coding-agent/src/cli/server-question-utils.ts` | 78 | — | todo | — | new on master |

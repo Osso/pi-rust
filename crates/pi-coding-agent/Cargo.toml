@@ -286,6 +286,10 @@ name = "cli_entry"
 path = "tests/cli_entry.rs"
 
 [[test]]
+name = "server_hub"
+path = "tests/server_hub.rs"
+
+[[test]]
 name = "server_protocol"
 path = "tests/server_protocol.rs"
 
