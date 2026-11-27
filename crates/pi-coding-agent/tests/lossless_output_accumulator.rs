@@ -27,7 +27,7 @@ fn spill_error_snapshot(output: Output) -> Value {
     let stdout = String::from_utf8_lossy(&output.stdout);
     stdout
         .lines()
-        .find_map(|line| line.strip_prefix("SPILL_SNAPSHOT:"))
+        .find_map(|line| line.split_once("SPILL_SNAPSHOT:").map(|(_, payload)| payload))
         .map(|json| serde_json::from_str(json).expect("snapshot JSON"))
         .unwrap_or_else(|| panic!("child must print spill snapshot, stdout={stdout:?}"))
 }
