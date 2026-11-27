@@ -94,10 +94,11 @@ async fn run_native_child(root: &Path) {
         std::process::exit(0);
     }
     let wl_copy_is_configured = config.get("tools").unwrap().get("wl-copy").is_some();
+    let wl_copy_name = JsString::from("wl-copy");
     let wl_copy_is_non_executable = config
         .get("nonExecutable")
         .and_then(JsValue::as_array)
-        .is_some_and(|tools| tools.iter().any(|name| name == "wl-copy"));
+        .is_some_and(|tools| tools.iter().any(|name| name.as_string() == Some(&wl_copy_name)));
     let should_wait_for_wl_copy = config.get("asyncError").and_then(JsValue::as_bool) != Some(true)
         && wl_copy_is_configured
         && !wl_copy_is_non_executable;
