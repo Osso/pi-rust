@@ -70,15 +70,15 @@ Proof artifacts and exact revision/invalidation ledger: `/tmp/pi-rust-repin-loss
 
 **VERIFIED (historical checkpoint):** `differential_print_mode::` passed 28/28 and the runtime-diagnostics rebind test passed 1/1 in the earlier checkpoint logs. These results predate the e731 audit below and do not close the current row.
 
-## Re-pin `258073c32` → `e731bb033` — partial
+## Re-pin `258073c32` → `e731bb033` — done
 
 **VERIFIED (pinned source diff and commits `b854afbc6`, `e138e05bb`, `530cef6c0`, `500586966`, `3efb60ef9`, `5357b30c1`, and `3508a0bc3`):** the print-mode delta adds four answer-selection cases, final-prompt message-identity tracking, retry-aware `waitForIdle`, and JSON stdout backpressure.
 
 | Frozen behavior | Native mapping | Proof |
 |---|---|---|
-| Trim assistant text when selecting an answer; skip every `end_turn` result and duplicate-turn guard message | `JsString::trim`, unconditional `end_turn` result skip, and the session's existing duplicate-guard recognizer | `print_repin` 3/3 and final-message barriers 1/1 passed before the final identity/backpressure edits; rerun pending (`/tmp/pi-rust-repin3/modes/print-repin-green.log`, `print-barriers-green.log`). |
-| Do not print an older answer after a locally handled final prompt; still report an earlier Error/Aborted result | Compare the exact last-message identity token before and after each prompt; check Error/Aborted before the text-output gate | Command, input-hook, and failed-reply-after-local-input regressions exist; rerun pending. |
-| `ctx.waitForIdle()` includes retry backoff and queued work | Shared print/RPC command actions call `AgentSession::wait_for_idle`; this method waits through retries and queued continuations | Existing `pi-coding-agent-core` test `wait_for_idle_spans_retry_backoff_and_queued_continuation`; print-mode action integration proof pending. |
-| In JSON mode, pause agent work until queued stdout writes drain | Subscribe to agent events and await `wait_for_raw_stdout_backpressure`; remove both subscriptions on rebind/disposal | Process regression was RED before the listener (`/tmp/pi-rust-repin3/modes/print-backpressure-red.log`); GREEN proof pending. |
+| Trim assistant text when selecting an answer; skip every `end_turn` result and duplicate-turn guard message | `JsString::trim`, unconditional `end_turn` result skip, and the session's existing duplicate-guard recognizer | `differential_print_mode::` 34/34, including `print_repin_whitespace_only_end_turn_is_not_printable`, `print_repin_skips_duplicate_turn_guard_marker`, and `print_text_respects_final_message_barriers` (`/tmp/pi-rust-repin3/modes/print-mode-differential-final2.log`). |
+| Do not print an older answer after a locally handled final prompt; still report an earlier Error/Aborted result | Compare `AgentMessageIdentity` before and after each prompt; check Error/Aborted before the text-output gate | `differential_print_mode::` 34/34 includes command, input-hook, and failed-reply-after-local-input regressions (`/tmp/pi-rust-repin3/modes/print-mode-differential-final2.log`). |
+| `ctx.waitForIdle()` includes retry backoff and queued work | Shared print/RPC command actions call `AgentSession::wait_for_idle`; this method waits through retries and queued continuations | `wait_for_idle_spans_retry_backoff_and_queued_continuation` passes 1/1 in `crates/pi-coding-agent/tests/agent_session.rs` (`/tmp/pi-rust-repin3/modes/print-wait-for-idle-final2.log`). |
+| In JSON mode, pause agent work until queued stdout writes drain | Subscribe to agent events and await `wait_for_raw_stdout_backpressure`; remove both subscriptions on rebind/disposal | `print_json_waits_for_blocked_stdout_before_starting_the_next_prompt` passes in the final 34/34 target, with a 10,000-character response and a gated stdout reader. |
 
-The row remains partial. Do not mark it done until the focused tests, retry-aware wait proof, and full `differential_print_mode::` target pass on the final code.
+**VERIFIED:** the final print-mode differential target passes 34/34; the retry/backoff session test passes 1/1; targeted Clippy passes for `pi-coding-agent` and `pi-coding-agent-core`; the oracle TypeScript files pass `tsc --noEmit`. `cargo fmt --all -- --check` and source inventory pass. Windows signal execution remains a recorded gap.
