@@ -9980,7 +9980,7 @@ impl InteractiveMode {
             if let Err(cleanup_error) = remove_share_directory(&tmp_dir) {
                 crate::utils::uncaught::throw_native_uncaught(cleanup_error);
             }
-            self.show_error(&Self::share_export_failure_message(error.message()));
+            self.show_error(Self::share_export_failure_message(error.message()));
             return;
         }
 
