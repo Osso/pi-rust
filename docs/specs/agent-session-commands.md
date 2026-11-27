@@ -12,7 +12,7 @@ This spec covers the internal `/model` command, viewed-session command contexts,
 
 ### Queued slash input
 
-- [ ] Reject unknown slash commands in `steer` and `followUp` before queueing or starting a provider turn; preserve existing extension-command rejection.
+- [x] Reject unknown slash commands in `steer` and `followUp` before queueing or starting a provider turn; preserve existing extension-command rejection.
 
 ### Viewed-session command context
 

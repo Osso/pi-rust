@@ -31,7 +31,7 @@ Pinned commit `418c54222` changes session retry scheduling to `max(calculated ba
 
 ## Re-pin e731bb033: queued slash command validation
 
-Pinned commit `103271854` rejects unknown slash commands passed to `steer` or `followUp` before input handlers or queue mutation, while preserving the extension-command rejection. Rust's `throw_if_unqueueable_slash_command` checks the existing extension-command and known-command predicates before either queue is changed. `unknown_slash_commands_are_rejected_before_steering_or_follow_up_queueing` asserts both exact errors, unchanged messages and queue, and an unused provider response; green proof is pending.
+Pinned commit `103271854` rejects unknown slash commands passed to `steer` or `followUp` before input handlers or queue mutation, while preserving the extension-command rejection. Rust's `throw_if_unqueueable_slash_command` checks the existing extension-command and known-command predicates before either queue is changed. `unknown_slash_commands_are_rejected_before_steering_or_follow_up_queueing` asserts both exact errors, unchanged messages and queue, and an unused provider response. VERIFIED (2026-11-26): the test passes 1/1; log `/tmp/pi-rust-repin3/core-session/agent-session-queued-slash-green.log`.
 
 ## e731 restriction validation and timeout retry state
 
