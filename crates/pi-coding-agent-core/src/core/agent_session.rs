@@ -1381,7 +1381,9 @@ fn is_runtime_mailbox_message_due(message: &RuntimeMailboxMessage, options: Drai
         return options.checkpoint != Some(SteeringCheckpoint::AfterToolResult) || options.include_next_model_call;
     }
     match message.target_checkpoint.unwrap_or(SteeringCheckpoint::NextModelCall) {
-        SteeringCheckpoint::AfterToolResult => options.checkpoint == Some(SteeringCheckpoint::AfterToolResult),
+        SteeringCheckpoint::AfterToolResult => {
+            options.checkpoint == Some(SteeringCheckpoint::AfterToolResult) || options.trigger_if_idle
+        }
         SteeringCheckpoint::WhenWaiting => options.trigger_if_idle,
         SteeringCheckpoint::NextModelCall => {
             options.checkpoint == Some(SteeringCheckpoint::NextModelCall)
