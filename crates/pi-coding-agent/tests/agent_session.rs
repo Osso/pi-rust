@@ -666,6 +666,72 @@ async fn repin_settings_retry_delay_grows_with_attempt() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn auto_retry_waits_at_least_provider_retry_after_ms() {
+    const RETRY_AFTER_MS: f64 = 200.0;
+    let settings = serde_json::from_value(json!({
+        "retry": {
+            "enabled": true,
+            "maxRetries": 1,
+            "baseDelayMs": 10,
+            "maxBackoffMs": 10,
+            "provider": {"maxRetries": 0}
+        },
+        "compaction": {"enabled": false}
+    }))
+    .unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let retry_started = Arc::new(tokio::sync::Notify::new());
+    let retry_request_started = Arc::new(tokio::sync::Notify::new());
+    let delays = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let retry_started_listener = Arc::clone(&retry_started);
+    let delays_listener = Arc::clone(&delays);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::AutoRetryStart(retry) = event {
+            delays_listener.lock().unwrap().push(retry.delay_ms);
+            retry_started_listener.notify_one();
+        }
+    }));
+
+    let mut retry_error = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::Error),
+            error_message: Some("overloaded_error".into()),
+            ..Default::default()
+        },
+    );
+    retry_error.retry_after_ms = Some(RETRY_AFTER_MS);
+    let request_started = Arc::clone(&retry_request_started);
+    let retry_response = pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+        let request_started = Arc::clone(&request_started);
+        Box::pin(async move {
+            request_started.notify_one();
+            Ok(retry_completion_response())
+        })
+    }));
+    fixture.faux.set_responses(vec![retry_error.into(), retry_response]);
+
+    let prompt_session = fixture.session.clone();
+    let prompt = tokio::spawn(async move { prompt_session.prompt("retry", PromptOptions::default()).await });
+    wait_for_idle_test_event(&retry_started).await;
+    assert_eq!(*delays.lock().unwrap(), [RETRY_AFTER_MS]);
+
+    tokio::time::advance(std::time::Duration::from_millis(199)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(
+        fixture.faux.state().lock().unwrap().call_count,
+        1,
+        "retry must remain in backoff"
+    );
+
+    tokio::time::advance(std::time::Duration::from_millis(1)).await;
+    wait_for_idle_test_event(&retry_request_started).await;
+    prompt.await.unwrap().unwrap();
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 2);
+    fixture.session.dispose();
+}
+
+#[tokio::test(start_paused = true)]
 async fn wait_for_idle_spans_retry_backoff_and_queued_continuation() {
     let settings = serde_json::from_value(json!({
         "retry": {

@@ -25,6 +25,10 @@ request. VERIFIED (2026-11-25):
 proves two provider calls, and preserves the final provider error. No additional AgentSession state
 or event mutation is required. See the [SDK trace](sdk.md#re-pin-258073c32-session-retry-diagnostics).
 
+## Re-pin e731bb033: provider retry delay floor
+
+Pinned commit `418c54222` changes session retry scheduling to `max(calculated backoff, finite message.retryAfterMs or 0)`. Its frozen-source test `agent-session-retry.test.ts::waits at least the provider-requested delay before retrying` uses a 200 ms response delay and expects one retry at 200 ms. Rust `AgentSession::prepare_retry` now combines its jittered backoff with the assistant message's finite `retry_after_ms`; `auto_retry_waits_at_least_provider_retry_after_ms` exercises the session retry and verifies no second provider call before the provider delay. Native proof is pending.
+
 ## e731 restriction validation and timeout retry state
 
 Frozen `ThinkingTimeoutDispatch.recoveryUsed` distinguishes `false`, `"retry"`, and `"validation"`. Validation spends the dispatch allowance but is not a retry; only `"retry"` emits `auto_retry_start` and `auto_retry_end`. Rust now models `None`, `Retry`, and `Validation` explicitly. VERIFIED (2026-11-26): the 24-scenario actual-source restriction matrix passes, including the approved, blocked, already-used, and validation-error cases; the seven thinking-timeout tests pass.

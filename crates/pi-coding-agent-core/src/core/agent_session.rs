@@ -5766,12 +5766,14 @@ impl AgentSession {
             self.inner.retry_attempt.store(attempt - 1, Ordering::SeqCst);
             return Ok(false);
         }
-        let delay_ms = crate::core::retry_delay::calculate_retry_delay_ms(
+        let backoff_ms = crate::core::retry_delay::calculate_retry_delay_ms(
             attempt as f64,
             settings.base_delay_ms,
             settings.max_backoff_ms,
             crate::utils::random::random_f64(),
         );
+        let retry_after_ms = message.retry_after_ms.filter(|delay| delay.is_finite()).unwrap_or(0.0);
+        let delay_ms = backoff_ms.max(retry_after_ms);
         self.emit(AgentSessionEvent::AutoRetryStart(AutoRetryStartEvent {
             event_type: "auto_retry_start",
             attempt,
