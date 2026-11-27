@@ -308,7 +308,6 @@ fn stored_and_direct_question_updates_match_frozen_source() {
         gethostname::gethostname().as_os_str(),
     ));
     let remote_host_text = format!("{hostname}-remote");
-    let remote_host = JsString::from(remote_host_text.clone());
     environment.write_settings(json!({"supervisor":{"host":remote_host_text,"sessionId":"supervisor-remote"}}));
     let remote_expected: JsValue = source.request(&frame(json!({
         "id":3,"operation":"updates","workers":worker_fixture()
