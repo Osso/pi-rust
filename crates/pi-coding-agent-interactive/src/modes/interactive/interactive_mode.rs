@@ -125,7 +125,7 @@ use crate::utils::fs_watch::{FS_WATCH_RETRY_DELAY_MS, WatchEventKind, watch_with
 use crate::utils::git::parse_git_url;
 use crate::utils::paths::{
     PathInputOptions, get_cwd_relative_path, node_basename, node_dirname, node_extname, node_is_absolute, node_join,
-    node_resolve, relative_path, resolve_path,
+    node_resolve, relative_path, resolve_path, shorten_home_path,
 };
 use crate::utils::shell::kill_tracked_detached_children;
 use crate::utils::uncaught::{ERROR, format_uncaught, set_process_crash_handler, swallow_panics, throw_uncaught};
@@ -603,10 +603,7 @@ type ResourceDisplayResult<T> = Result<T, pi_js_compat::node_error::NativeNodeEr
 
 pub(crate) fn format_display_path(path: &JsString) -> ResourceDisplayResult<JsString> {
     let home = pi_js_compat::node_os::homedir()?;
-    if path.starts_with(&home) {
-        return Ok(js_format!("~{}", path.slice(home.len(), path.len())));
-    }
-    Ok(path.to_owned())
+    Ok(shorten_home_path(path, &home))
 }
 
 pub(crate) fn format_extension_display_path(path: &JsString) -> ResourceDisplayResult<JsString> {
@@ -13726,6 +13723,19 @@ mod ui_tests {
     use crate::core::resource_loader::StaticResourceLoader;
     use crate::core::session_manager::SessionManager;
     use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
+
+    #[test]
+    fn loaded_resource_paths_shorten_only_home_descendants() {
+        let home = pi_js_compat::node_os::homedir().expect("home directory");
+        let in_home = js_format!("{}/.pi/AGENTS.md", home);
+        assert_eq!(format_display_path(&home).unwrap(), "~");
+        assert_eq!(format_display_path(&in_home).unwrap(), "~/.pi/AGENTS.md");
+
+        let sibling = js_format!("{}-work/AGENTS.md", home);
+        let sibling_cwd = js_format!("{}-work/project", home);
+        assert_eq!(format_display_path(&sibling).unwrap(), sibling);
+        assert_eq!(format_context_path(&sibling, &sibling_cwd).unwrap(), sibling);
+    }
 
     type TerminalLifecycleObserver = Rc<dyn Fn(&'static str) -> Result<(), CallbackError>>;
 
