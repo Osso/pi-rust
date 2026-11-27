@@ -449,6 +449,10 @@ pub struct RpcSessionState {
     pub message_count: f64,
     #[serde(serialize_with = "pi_js_compat::number::serialize")]
     pub pending_message_count: f64,
+    #[serde(
+        serialize_with = "serialize_js_object",
+        deserialize_with = "pi_js_compat::js_json::deserialize_object"
+    )]
     pub extension_statuses: JsObject,
 }
 
