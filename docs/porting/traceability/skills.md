@@ -20,7 +20,7 @@ Source: `packages/coding-agent/src/core/skills.ts` (477 lines at pin `e731bb033`
 ## Branches covered by the differential
 
 - Root `SKILL.md` wins and stops recursion; nested `SKILL.md` still found when no root skill.
-- Direct root `.md` files load only when `includeRootFiles` is true.
+- Direct root `.md` files load only when `includeRootFiles` is true; non-`SKILL.md` files without a non-empty string description or with invalid frontmatter are silently ignored, while read errors still warn.
 - Missing directory returns empty; broken/unreadable entries are skipped.
 - `.gitignore`/`.ignore`/`.fdignore` rules, `node_modules`, and dot-directories are skipped. Nested rules preserve basename matching, leading-slash anchoring, path-qualified matching, negation, and escaped literal markers.
 - Name validation: length, character set, leading/trailing hyphen, consecutive hyphens.
@@ -37,8 +37,8 @@ Source: `packages/coding-agent/src/core/skills.ts` (477 lines at pin `e731bb033`
 
 ## Proof
 
-- Current-pin focused: `cargo test -p pi-coding-agent --test suite_core_5 skills::` (8 passed); the ResourceLoader and package-manager nested-ignore integration tests each pass (1/1).
-- Differential: `cargo test -p pi-coding-agent --test differential_skills` (1 passed) via
+- Current-pin focused: `cargo test -p pi-coding-agent --test suite_core_5 skills::` (9 passed); the ResourceLoader and package-manager nested-ignore integration tests each pass (1/1).
+- Differential: `cargo test -p pi-coding-agent --test suite_core_2 differential_skills::` (1 passed) via
   `oracle/coding-agent-skills-oracle.ts`, comparing skills and diagnostics in source order. Directory
   entries are locale-collated in Rust to match libuv `scandir` order used by Node `readdirSync`.
 
@@ -49,9 +49,13 @@ Non-string YAML `name` values now use the parent directory name; non-string `des
 ## Q18 common-pin native migration
 Skill names/descriptions/paths/source metadata and load options retain JsString. Native ignore matcher receives original paths; XML prompt escaping retains raw units. Current-directory resolution errors propagate instead of selecting `/`. Directory entries are collected without dropping errors, then byte-sorted as libuv scandir; traversal exceptions preserve the frozen whole-directory catch. `load_skills_from_dir` now returns Result to expose source path-resolution exceptions. The TS-created raw skill directory fixture lives in `lossless_resources`; `skills-red.jsonl` is library-blocked, not runtime PASS. Isolated YAML parser restriction remains tracked in [frontmatter](frontmatter.md). Source-info.source is also native because caller-supplied skill source labels are arbitrary strings.
 
-## Re-pin e731bb033
+## Re-pin e731bb033 closure (2026-11-26)
 
-Pinned commit `444094aef` treats `SKILL.md` as a declared skill. Other Markdown files load only when their frontmatter contains a non-empty string description; malformed frontmatter and missing descriptions stay silent for those files, while read errors still warn. `skills::ignores_root_markdown_docs_that_do_not_declare_skills` reproduces the delta and is pending green verification.
+VERIFIED (2026-11-26): source commit `444094aef` changes `packages/coding-agent/src/core/skills.ts` and `packages/coding-agent/test/skills.test.ts` for this row; it also updates the package changelog and skills guide. Only `SKILL.md` is treated as a declared skill, and it still requires a non-empty string description to load. Other Markdown files load only when `description` is a non-empty string. Missing, blank, non-string descriptions and malformed frontmatter stay silent for other Markdown files. `SKILL.md` still reports missing descriptions and malformed frontmatter; read failures still produce warnings for either filename. The one changed TypeScript test, `ignores root markdown docs that do not declare skills`, covers ordinary root docs, malformed root frontmatter, a described root Markdown skill, and a nested `SKILL.md` without a description.
+
+VERIFIED (2026-11-26): Rust commit `daf70b774` implements the same branches and adds `skills::ignores_root_markdown_docs_that_do_not_declare_skills`. The test was RED before the fix (`/tmp/pi-rust-repin3/core-session/skills-root-markdown-red.log`) and now passes in the 9-test `skills::` group. Pinned TypeScript `skills.test.ts` passes 30/30; the existing frozen differential passes 1/1 using `suite_core_2 differential_skills::`. That differential does not include the new root-doc fixture; the changed case is covered by the paired source and native tests. Touched-crate Clippy passes (`/tmp/pi-rust-repin3/core-modes/skills-clippy.log`); `cargo fmt --all --check` passes. Source inventory passes with 866 rows / 205,667 lines and 812 done, 29 gap, 1 partial, 24 todo.
+
+`rust-code-analysis-cli` is unavailable. Manual audit found no new deep nesting, complex conditions, or warning suppressions. `load_skill_from_file` exceeds the 30-line guideline but remains a linear read/parse/filter/validate/build pipeline; I did not add pass-through helpers for this narrow behavior change.
 
 ## Approved YAML gap (2026-10-22)
 
