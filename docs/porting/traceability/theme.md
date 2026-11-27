@@ -12,9 +12,11 @@ Source: `packages/coding-agent/src/modes/interactive/theme/theme.ts` (1281 lines
 
 VERIFIED: source commits `02762e10c` and `38a3ab6f9` make two behavior changes in `theme.ts`. The CLI highlight theme now maps its `default` scope to the theme's `text` foreground; `getLanguageFromPath` now extracts the extension from `path.basename(filePath)`, not the full path. The wrapped `highlight` options line is formatting-only.
 
-Rust maps `default` to `ThemeColor::Text`. `unscoped_highlight_uses_theme_text_color` failed before the fix with raw `plainIdentifier` instead of the theme-colored output, then passed after it. `get_language_from_path` now selects the last non-empty POSIX `/` component before reading its extension; `theme_helpers_match_typescript` covers `/repo/Dockerfile`, `tools/Makefile`, a dotted parent path, and a dotted parent with an extensionless file, and passes 1/1.
+Rust maps `default` to `ThemeColor::Text`. `unscoped_highlight_uses_theme_text_color` failed before the fix with raw `plainIdentifier` instead of the theme-colored output, then passed after it at `/tmp/pi-rust-repin3/modes/theme-default-highlight-green.log`. `get_language_from_path` now selects the last non-empty POSIX `/` component before reading its extension; `theme_helpers_match_typescript` covers `/repo/Dockerfile`, `tools/Makefile`, a dotted parent path, and a dotted parent with an extensionless file, and passes 1/1 at `/tmp/pi-rust-repin3/modes/theme-path-green.log`.
 
 GAP: Node `path.basename` uses Windows separators on Windows; this Rust helper implements the POSIX `/` branch only, per the approved Windows path gap in `AGENTS.md`.
+
+VERIFIED: `cargo fmt --all -- --check`, Clippy for `pi-coding-agent-tool-support` and `pi-coding-agent`, and source inventory pass. Clippy log: `/tmp/pi-rust-repin3/modes/theme-clippy.log`.
 
 ## Exported symbols
 
