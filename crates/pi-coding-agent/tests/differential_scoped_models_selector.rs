@@ -328,6 +328,14 @@ fn scoped_model_public_state_and_failure_sequences_match_frozen() {
             ),
         ),
     ];
+    let mut proxy_model = fixture("openai/gpt-5", "GPT-5");
+    proxy_model["provider"] = json!("openrouter");
+    let mut openai_model = fixture("gpt-5", "GPT-5");
+    openai_model["provider"] = json!("openai");
+    cases.push((
+        "exact-provider-id-ranks-first",
+        request(vec![proxy_model, openai_model], None, vec![key("openai/gpt-5")]),
+    ));
     for enabled in [
         None,
         Some(vec![]),

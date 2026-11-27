@@ -12,11 +12,10 @@ use pi_js_compat::{js_format, js_json::JsString};
 use pi_tui::components::input::{Input, InputOptions};
 use pi_tui::components::spacer::Spacer;
 use pi_tui::components::text::Text;
-use pi_tui::fuzzy::fuzzy_filter;
 use pi_tui::keybindings::get_keybindings;
 use pi_tui::tui::{Component, ComponentRef, Container, Focusable, component};
 
-use super::super::model_search::{ModelSearchItem, get_model_search_candidates};
+use super::super::model_search::{ModelSearchItem, search_models};
 use super::super::theme::{ThemeColor, with_theme};
 use super::dynamic_border::dynamic_border;
 use super::keybinding_hints::key_text;
@@ -268,12 +267,10 @@ impl ScopedModelsSelectorComponent {
         self.filtered_items = if query.is_empty() {
             items
         } else {
-            fuzzy_filter(&items, &query, |item| {
-                get_model_search_candidates(&ModelSearchItem {
-                    id: item.model.id.clone(),
-                    provider: item.model.provider.clone(),
-                    name: Some(item.model.name.clone()),
-                })
+            search_models(&items, &query, |item| ModelSearchItem {
+                id: item.model.id.clone(),
+                provider: item.model.provider.clone(),
+                name: Some(item.model.name.clone()),
             })
         };
         self.selected_index = self

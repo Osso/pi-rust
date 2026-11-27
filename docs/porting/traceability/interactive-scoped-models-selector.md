@@ -33,6 +33,13 @@ The pinned changes filter configured IDs against the available-model map once du
 
 Current proof: `differential_components::scoped_models_selector_matches_typescript` 1/1; `differential_scoped_models_selector` 4/4, including 16 state sequences and successful source/native filtered-reorder process boundary. New native tests verify stale IDs are removed before callback/persistence and configured clear/cancel behavior. UI/agent Clippy, `cargo check`, and fmt pass. Source inventory passes with 846 rows, done 535 / gap 23 / partial 10 / todo 278.
 
+## Re-pin e731bb033: exact provider/id ranking
+
+**VERIFIED (source diff `862b4e990`):** `refresh` now uses shared `searchModels`, which promotes an exact trimmed, case-insensitive `provider/id` match before fuzzy ties. This resolves proxy IDs such as `openrouter/openai/gpt-5` in favor of the exact `openai/gpt-5` model.
+
+- **VERIFIED:** `exact-provider-id-ranks-first` types `openai/gpt-5` with the `openrouter/openai/gpt-5` model first; the pre-fix native selector diverged from the pinned source on this case (`/tmp/pi-rust-repin3/modes/scoped-models-red-exact-provider.log`).
+- **VERIFIED:** the current-source differential target passes 4/4 with the exact-match case (`/tmp/pi-rust-repin3/modes/scoped-models-green.log`).
+
 ## Old-only refresh removal
 
 Frozen config has no refresh status and the component has no updateModels. Earlier Q18 removal deleted native post-mount refresh requests, timeout/status/disposal code; no alternate path is restored. The prior full-mode session/persist regression remains evidence for that bounded removal, not whole-mode parity. Q15 owns current pre-mount model-registry integration.
