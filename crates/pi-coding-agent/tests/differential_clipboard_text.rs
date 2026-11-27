@@ -93,9 +93,15 @@ async fn run_native_child(root: &Path) {
         // Avoid a later libtest status write becoming a different broken-pipe fault.
         std::process::exit(0);
     }
-    if config.get("asyncError").and_then(JsValue::as_bool) != Some(true)
-        && configured_tool_is_executable(&config, "wl-copy")
-    {
+    let wl_copy_is_configured = config.get("tools").unwrap().get("wl-copy").is_some();
+    let wl_copy_is_non_executable = config
+        .get("nonExecutable")
+        .and_then(JsValue::as_array)
+        .is_some_and(|tools| tools.iter().any(|name| name == "wl-copy"));
+    let should_wait_for_wl_copy = config.get("asyncError").and_then(JsValue::as_bool) != Some(true)
+        && wl_copy_is_configured
+        && !wl_copy_is_non_executable;
+    if should_wait_for_wl_copy {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !root.join("wl-copy.finished").exists() {
             assert!(Instant::now() < deadline, "private unref stdin writer must drain");
@@ -428,7 +434,7 @@ fn cases() -> Vec<(&'static str, Value)> {
         wayland_detached["detachedTools"] = json!(["wl-copy"]);
         cases.push(("wayland-writer-detached", wayland_detached));
     }
-    let mut missing = case(
+    let missing = case(
         "linux",
         json!({"DISPLAY":":fixture","WAYLAND_DISPLAY":"fixture"}),
         json!({"which":0,"xclip":0}),
