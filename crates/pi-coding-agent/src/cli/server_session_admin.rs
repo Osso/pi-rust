@@ -27,24 +27,11 @@ fn session_for_frame(frame: &JsObject, sessions: &[JsObject]) -> Option<JsObject
 
 /// Renames an owned worker session or updates an ended session's control-database metadata.
 pub async fn handle_rename_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
-    let name = match context.frame.get("name") {
-        Some(JsValue::String(name)) => {
-            let trimmed = name.trim();
-            (!trimmed.is_empty()).then_some(trimmed)
-        }
-        Some(_) => {
-            context.fail("invalid_request", "name must be a string");
-            return Ok(());
-        }
-        None => None,
+    let name = match requested_session_name(context) {
+        Ok(name) => name,
+        Err(()) => return Ok(()),
     };
-    let sessions = visible_sessions(context)?;
-    let Some(session) = session_for_frame(context.frame, &sessions) else {
-        context.fail("not_found", "Session is not in the session directory");
-        return Ok(());
-    };
-    let Some(session_path) = session.get("sessionPath").and_then(JsValue::as_string) else {
-        context.fail("not_found", "Session is not in the session directory");
+    let Some(session) = find_admin_session(context)? else {
         return Ok(());
     };
     let session_id = session
@@ -52,39 +39,90 @@ pub async fn handle_rename_session(context: &mut CommandContext<'_>) -> Result<(
         .and_then(JsValue::as_string)
         .expect("directory entries have session IDs")
         .clone();
+    let session_path = session
+        .get("sessionPath")
+        .and_then(JsValue::as_string)
+        .expect("admin session has a path")
+        .clone();
+    if !rename_session(context, &session, &session_id, &session_path, name.as_ref()).await? {
+        return Ok(());
+    }
+    context.publish_updates();
+    context.respond(rename_session_response(session_id, name));
+    Ok(())
+}
 
+fn requested_session_name(context: &CommandContext<'_>) -> Result<Option<JsString>, ()> {
+    match context.frame.get("name") {
+        Some(JsValue::String(name)) => {
+            let trimmed = name.trim();
+            Ok((!trimmed.is_empty()).then_some(trimmed))
+        }
+        Some(_) => {
+            context.fail("invalid_request", "name must be a string");
+            Err(())
+        }
+        None => Ok(None),
+    }
+}
+
+fn find_admin_session(context: &CommandContext<'_>) -> Result<Option<JsObject>, JsString> {
+    let sessions = visible_sessions(context)?;
+    let Some(session) = session_for_frame(context.frame, &sessions) else {
+        context.fail("not_found", "Session is not in the session directory");
+        return Ok(None);
+    };
+    if session.get("sessionPath").and_then(JsValue::as_string).is_none() {
+        context.fail("not_found", "Session is not in the session directory");
+        return Ok(None);
+    }
+    Ok(Some(session))
+}
+
+async fn rename_session(
+    context: &CommandContext<'_>,
+    session: &JsObject,
+    session_id: &JsString,
+    session_path: &JsString,
+    name: Option<&JsString>,
+) -> Result<bool, JsString> {
     let worker = context
         .state
         .workers
         .lock()
         .expect("server worker map lock")
-        .get(&session_id)
+        .get(session_id)
         .cloned();
     if let Some(worker) = worker {
-        let command = worker_rename_command(name.as_ref());
-        let response = rpc_command(&worker, command).await?;
+        let response = rpc_command(&worker, worker_rename_command(name)).await?;
         if response.get("success").and_then(JsValue::as_bool) != Some(true) {
-            let message = match response.get("error") {
-                Some(error) => pi_js_compat::js_json::to_js_string(error).map_err(JsString::from)?,
-                None => JsString::from("the worker refused the name"),
-            };
+            let message = worker_rename_error(&response)?;
             context.fail("rename_failed", message);
-            return Ok(());
+            return Ok(false);
         }
-    } else if session.get("status").and_then(JsValue::as_string) != Some(&JsString::from("ended")) {
-        context.fail("running", "The session runs in a terminal: rename it");
-        return Ok(());
-    } else {
-        write_session_name(control_db_path()?, session_path.clone(), name.as_ref(), None)
-            .map_err(|error| error.message().clone())?;
+        return Ok(true);
     }
+    if session.get("status").and_then(JsValue::as_string) != Some(&JsString::from("ended")) {
+        context.fail("running", "The session runs in a terminal: rename it");
+        return Ok(false);
+    }
+    write_session_name(control_db_path()?, session_path.clone(), name, None)
+        .map_err(|error| error.message().clone())?;
+    Ok(true)
+}
 
-    context.publish_updates();
-    let mut data = JsObject::new();
-    data.insert("sessionId".into(), JsValue::String(session_id));
-    data.insert("name".into(), name.map(JsValue::String).unwrap_or(JsValue::Null));
-    context.respond(JsValue::Object(data));
-    Ok(())
+fn worker_rename_error(response: &JsObject) -> Result<JsString, JsString> {
+    match response.get("error") {
+        Some(error) => pi_js_compat::js_json::to_js_string(error).map_err(JsString::from),
+        None => Ok(JsString::from("the worker refused the name")),
+    }
+}
+
+fn rename_session_response(session_id: JsString, name: Option<JsString>) -> JsValue {
+    JsValue::object([
+        ("sessionId", JsValue::String(session_id)),
+        ("name", name.map(JsValue::String).unwrap_or(JsValue::Null)),
+    ])
 }
 
 fn worker_rename_command(name: Option<&JsString>) -> JsObject {
@@ -100,15 +138,13 @@ fn worker_rename_command(name: Option<&JsString>) -> JsObject {
 
 /// Archives an ended session and removes it from the active session inventory.
 pub async fn handle_archive_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
-    let sessions = visible_sessions(context)?;
-    let Some(session) = session_for_frame(context.frame, &sessions) else {
-        context.fail("not_found", "Session is not in the session directory");
+    let Some(session) = find_admin_session(context)? else {
         return Ok(());
     };
-    let Some(session_path) = session.get("sessionPath").and_then(JsValue::as_string) else {
-        context.fail("not_found", "Session is not in the session directory");
-        return Ok(());
-    };
+    let session_path = session
+        .get("sessionPath")
+        .and_then(JsValue::as_string)
+        .expect("admin session has a path");
     if session.get("status").and_then(JsValue::as_string) != Some(&JsString::from("ended")) {
         context.fail("running", "Stop the session before archiving it");
         return Ok(());

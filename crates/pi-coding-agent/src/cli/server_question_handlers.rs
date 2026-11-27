@@ -162,35 +162,67 @@ fn answer_escalated_question(
     question_id: &JsString,
     answers: &JsObject,
 ) -> Result<(), JsString> {
+    let Some(center) = question_center_for_local_host(context)? else {
+        return Ok(());
+    };
+    let entry = find_stored_agent_question(&center, question_id)?;
+    let Some(entry) = entry else {
+        context.fail("not_found", "Question not found");
+        return Ok(());
+    };
+    if respond_to_existing_answer(context, &entry, answers) {
+        return Ok(());
+    }
+    let question = answer_open_question(&center, &entry, question_id, answers)?;
+    context.respond(escalated_answer_response(question));
+    Ok(())
+}
+
+fn question_center_for_local_host(
+    context: &CommandContext<'_>,
+) -> Result<Option<crate::questions::question_center::QuestionCenter>, JsString> {
     let Some(center) = control_center().map_err(|error| error.message().clone())? else {
         let host = question_store_host().map_err(|error| error.message().clone())?;
         context.fail(
             "not_found",
             js_format!("Question not found on this host; the question store is on {}", host),
         );
-        return Ok(());
+        return Ok(None);
     };
-    let entries = list_question_entries(&center).map_err(|error| error.message().clone())?;
-    let entry = find_agent_question(&entries, question_id);
-    let Some(entry) = entry else {
-        context.fail("not_found", "Question not found");
-        return Ok(());
-    };
+    Ok(Some(center))
+}
+
+fn find_stored_agent_question(
+    center: &crate::questions::question_center::QuestionCenter,
+    question_id: &JsString,
+) -> Result<Option<AgentQuestionEntry>, JsString> {
+    let entries = list_question_entries(center).map_err(|error| error.message().clone())?;
+    Ok(find_agent_question(&entries, question_id).cloned())
+}
+
+fn respond_to_existing_answer(context: &CommandContext<'_>, entry: &AgentQuestionEntry, answers: &JsObject) -> bool {
     if entry.state == AgentQuestionState::Answered && same_answers(entry.answers.as_ref(), answers) {
         context.respond(escalated_answer_response(make_question_summary(entry)));
-        return Ok(());
+        return true;
     }
     if entry.state != AgentQuestionState::Open {
         context.fail("already_resolved", "Question is no longer pending");
-        return Ok(());
+        return true;
     }
-    answer_agent_question(&center, entry, answers).map_err(|error| error.message().clone())?;
-    let updated_entries = list_question_entries(&center).map_err(|error| error.message().clone())?;
-    let question = find_agent_question(&updated_entries, question_id)
+    false
+}
+
+fn answer_open_question(
+    center: &crate::questions::question_center::QuestionCenter,
+    entry: &AgentQuestionEntry,
+    question_id: &JsString,
+    answers: &JsObject,
+) -> Result<JsObject, JsString> {
+    answer_agent_question(center, entry, answers).map_err(|error| error.message().clone())?;
+    let updated = list_question_entries(center).map_err(|error| error.message().clone())?;
+    Ok(find_agent_question(&updated, question_id)
         .map(make_question_summary)
-        .unwrap_or_else(|| answered_question_fallback(entry, answers));
-    context.respond(escalated_answer_response(question));
-    Ok(())
+        .unwrap_or_else(|| answered_question_fallback(entry, answers)))
 }
 
 fn find_agent_question<'a>(entries: &'a [QuestionEntry], question_id: &JsString) -> Option<&'a AgentQuestionEntry> {
