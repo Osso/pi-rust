@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 
 type Api = Record<string, any>;
 type Request = { id: number; module: string; operation: string; [key: string]: any };
+type SearchModel = { id: string; provider: string };
 
 function errorOf(error: unknown): { name: string; message: string } {
 	return error instanceof Error ? { name: error.name, message: error.message } : { name: "Unknown", message: String(error) };
@@ -69,6 +70,12 @@ const handlers: Record<string, (api: Api, request: Request, sourceRoot: string) 
 		rawKeyHint: request.rawHints.map((hint: any) => api.rawKeyHint(hint.key, hint.description)),
 	}),
 	modelSearch: (api, request) => request.items.map((item: any) => api.getModelSearchCandidates(item)),
+	searchModels: (api, request) =>
+		request.queries.map((query: string) => {
+			const items = request.items as SearchModel[];
+			const matches: SearchModel[] = api.searchModels(items, query, (item: SearchModel) => item);
+			return matches.map(({ provider, id }) => `${provider}/${id}`);
+		}),
 	renderDiff: (api, request) => request.cases.map((value: string) => api.renderDiff(value)),
 	branchSummary: (api, request) => {
 		const component = new api.BranchSummaryMessageComponent(

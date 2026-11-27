@@ -17,8 +17,14 @@ pub fn list_selectable_models(
 
     Ok(scoped_models
         .iter()
-        .filter(|scoped| !model_registry.is_model_disabled(&scoped.model.provider, &scoped.model.id))
-        .map(|scoped| scoped.model.clone())
+        .filter_map(|scoped| {
+            let model = &scoped.model;
+            let refreshed = model_registry.find(&model.provider, &model.id)?;
+            if model_registry.is_model_disabled(&model.provider, &model.id) {
+                return None;
+            }
+            Some(refreshed)
+        })
         .collect())
 }
 

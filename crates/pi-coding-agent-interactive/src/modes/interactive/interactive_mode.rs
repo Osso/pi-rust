@@ -36,7 +36,6 @@ use pi_tui::components::editor::EditorOptions;
 use pi_tui::components::loader::Loader;
 use pi_tui::components::spacer::Spacer;
 use pi_tui::components::text::Text;
-use pi_tui::fuzzy::fuzzy_filter;
 use pi_tui::terminal::Terminal;
 use pi_tui::tui::{
     Component, ComponentRef, Container, FlowRenderRegion, Focusable, OverlayHandle, OverlayOptions, RenderRegion,
@@ -118,7 +117,7 @@ use crate::modes::interactive::interactive_root_compositor::{
 };
 use crate::modes::interactive::login_options::get_login_provider_options;
 use crate::modes::interactive::login_options::get_logout_provider_options;
-use crate::modes::interactive::model_search::{ModelSearchItem, get_model_search_candidates, list_selectable_models};
+use crate::modes::interactive::model_search::{ModelSearchItem, list_selectable_models, search_models};
 use crate::modes::interactive::scoped_model_patterns::{create_scoped_model_pattern_mapper, scoped_model_id};
 use crate::modes::interactive::theme::{Theme, ThemeColor, with_theme};
 use crate::utils::fs_watch::{FS_WATCH_RETRY_DELAY_MS, WatchEventKind, watch_with_error_handler};
@@ -370,7 +369,7 @@ fn model_argument_completions(models: &[Model], prefix: &JsString) -> Option<Vec
             name: Some(model.name.clone()),
         })
         .collect();
-    let filtered = fuzzy_filter(&items, prefix, get_model_search_candidates);
+    let filtered = search_models(&items, prefix, |item| item.clone());
     if filtered.is_empty() {
         return None;
     }
@@ -16419,6 +16418,36 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn model_argument_completions_promote_the_exact_provider_reference() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let base = mode
+                    .session()
+                    .model_registry()
+                    .find("faux", "faux-1")
+                    .expect("fixture model");
+                let mut codex = base.clone();
+                codex.provider = "openai-codex".into();
+                codex.id = "gpt-5.4".into();
+                let mut openai = codex.clone();
+                openai.provider = "openai".into();
+                let mut proxy = codex.clone();
+                proxy.provider = "openrouter".into();
+                proxy.id = "openai/gpt-5.4".into();
+
+                let completions =
+                    model_argument_completions(&[codex, openai, proxy], &JsString::from("openai/gpt-5.4"))
+                        .expect("model matches");
+
+                assert_eq!(completions[0].value, "openai/gpt-5.4");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn model_completions_and_exact_lookup_share_selectable_models() {
         tokio::task::LocalSet::new()
             .run_until(async {
@@ -16512,20 +16541,22 @@ mod ui_tests {
                 );
                 assert_eq!(read_completions(provider.clone()).await, ["faux-1"]);
 
-                let mut stale_model = enabled_model.clone();
-                stale_model.id = "stale-model".into();
-                stale_model.name = "Stale scoped value".into();
+                let mut stale_name_model = enabled_model.clone();
+                stale_name_model.name = "Stale scoped value".into();
+                let mut missing_model = enabled_model.clone();
+                missing_model.id = "stale-model".into();
+                missing_model.name = "Stale scoped value".into();
                 mode.session().set_scoped_models(vec![
                     crate::core::model_resolver::ScopedModel {
                         model: blocked_model,
                         thinking_level: None,
                     },
                     crate::core::model_resolver::ScopedModel {
-                        model: enabled_model,
+                        model: stale_name_model,
                         thinking_level: None,
                     },
                     crate::core::model_resolver::ScopedModel {
-                        model: stale_model,
+                        model: missing_model,
                         thinking_level: None,
                     },
                 ]);
@@ -16534,8 +16565,9 @@ mod ui_tests {
                     .iter()
                     .map(|model| model.id.as_str())
                     .collect::<Vec<_>>();
-                assert_eq!(scoped_ids, ["faux-1", "stale-model"]);
-                assert_eq!(read_completions(provider).await, ["faux-1", "stale-model"]);
+                assert_eq!(scoped_ids, ["faux-1"]);
+                assert_eq!(scoped_candidates[0].name, "Faux Model");
+                assert_eq!(read_completions(provider).await, ["faux-1"]);
                 assert!(
                     crate::core::model_resolver::find_exact_model_reference_match(
                         &JsString::from("faux/faux-2"),
@@ -16543,13 +16575,12 @@ mod ui_tests {
                     )
                     .is_none()
                 );
-                assert_eq!(
+                assert!(
                     crate::core::model_resolver::find_exact_model_reference_match(
                         &JsString::from("faux/stale-model"),
                         &scoped_candidates
                     )
-                    .map(|model| model.name),
-                    Some(JsString::from("Stale scoped value"))
+                    .is_none()
                 );
                 mode.stop().unwrap();
             })
