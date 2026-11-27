@@ -23,6 +23,7 @@ The question center reads and updates agent questions and user questions through
 - [x] Render the question table within the terminal width, with aligned columns, compact age values, and a session-name or short-ID label.
 - [x] The unanswered filter includes open user questions and open or Supervisor-owned agent questions; answered and cancelled agent questions appear in all-history mode.
 - [x] Move the selection with the question-list keys, confirm a row, and retain the selected reference when rows are inserted.
+- [x] Keep the empty question list free of action rows. Navigation and confirm do nothing when there are no questions; Escape cancels the view.
 - [x] Parse a manual `host:session-id` target at the last separator and preserve Unicode session text.
 
 ## How it works

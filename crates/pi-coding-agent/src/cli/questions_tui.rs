@@ -35,7 +35,6 @@ use crate::questions::question_center::{
     lookup_question_session_names, open_question_center, panel_questions, session_name_key,
 };
 
-const QUIT: &str = "Quit";
 const ASK_FOLLOW_UP: &str = "Ask a follow-up";
 const BACK: &str = "Back";
 const REVISE: &str = "Revise the answer";
@@ -57,7 +56,6 @@ enum ViewState {
 }
 
 enum QuestionsEvent {
-    ListAction(JsString),
     Entry(Box<QuestionEntry>),
     Cancel,
     ToggleAll,
@@ -223,14 +221,7 @@ impl QuestionsApp {
             entries,
             session_names,
             now_ms: pi_js_compat::date::js_now_millis() as i64,
-            closing_actions: vec![QUIT.into()],
             keybindings: self.keybindings.clone(),
-            on_action: Rc::new({
-                let sender = sender.clone();
-                move |action| {
-                    let _ = sender.send(QuestionsEvent::ListAction(action));
-                }
-            }),
             on_entry: Rc::new({
                 let sender = sender.clone();
                 move |entry| {
@@ -615,8 +606,6 @@ impl QuestionsApp {
 
     fn handle_event(&mut self, event: QuestionsEvent) {
         match event {
-            QuestionsEvent::ListAction(action) if action == QUIT => self.closed = true,
-            QuestionsEvent::ListAction(_) => {}
             QuestionsEvent::Entry(entry) => match *entry {
                 QuestionEntry::Agent(entry) => self.show_agent_question(entry),
                 QuestionEntry::User(entry) => self.show_user_question(entry),
