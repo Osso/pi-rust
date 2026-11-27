@@ -6,8 +6,8 @@ Frozen authority: `agent-session.ts:280–298,980–986,5192–5197,5584–5588,
 - [x] When a release path is configured, binding writes `<path>.ready` with exact bytes `ready` and waits for `<path>` before emitting session_start.
 - [x] Reload does not arm a new idle-compaction timer; startup binding and completed turns retain their source scheduling behavior.
 - [x] Reload copies existing flag values into the new extension runtime before runner construction, retaining their insertion order.
-- [ ] Reload rechecks `code-index` availability; newly available default tools activate only when initial selection allows them, disabled tools stay disabled, and removed tools leave the registry and active set.
+- [x] Reload rechecks `code-index` availability; newly available default tools activate only when initial selection allows them, disabled tools stay disabled, and removed tools leave the registry and active set.
 
 An absent environment option keeps the source default; an empty release path is an explicit error. Existing numeric-extreme and OS-fault exclusions remain applicable. No new carrier type, public API or dependency is introduced; reload uses the existing ordered FlagValue map instead of an unused JSON projection.
 
-Proof: three native RED/GREEN tests cover real child-process release/ready ordering, a configured 20ms auto-detach, and flags surviving a fresh runtime. Two ignored child probes are explicitly executed by the parent tests. See the [proof ledger](../porting/agent-session-repin-proof.md).
+Proof: three native RED/GREEN tests cover real child-process release/ready ordering, a configured 20ms auto-detach, and flags surviving a fresh runtime. The controlled-PATH child probe `session_updates_code_index_tools_when_executable_availability_changes` passes 1/1 and checks tool registration/activation on install, disabled-tool preservation, and removal. Two ignored child probes are explicitly executed by the parent tests. See the [proof ledger](../porting/agent-session-repin-proof.md).
