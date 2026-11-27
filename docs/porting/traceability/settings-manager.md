@@ -9,7 +9,7 @@ Frozen settings-manager has no tuiMode/fullscreen known API. Removed typed gette
 
 `get_agent_profile` accepts `&JsString`, trims native units and queries the configured native key; built-in profile selection alone compares scalar literals. After the source-backed public spawn regressions executed RED, the getter now returns `Option<JsValue>` and clones configured JSON directly; it no longer deserializes/drops the whole profile. Callers project only accessed fields. Built-in defaults serialize to that same native representation, without a parallel typed configured-profile authority. Frozen getter itself only clones configured/default values (lines 509–516), so malformed settings are not blanket-rejected; only errors at fields actually accessed may propagate. The two actual in-crate REDs cover numeric-model failure and preservation of Fresh context with unrelated malformed tools; both pass at `4636282b` (`agents-core-drift-incrate-green.log`). This is bounded profile behavior, not whole settings parity.
 
-Frozen source: `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`, `packages/coding-agent/src/core/settings-manager.ts`.
+Frozen source: `e731bb033bb709a44d51aba6241411ad1123424e`, `packages/coding-agent/src/core/settings-manager.ts`.
 Rust: `crates/pi-coding-agent-settings/src/core/settings_manager.rs`. Governing [contract](../../specs/settings-manager.md); [token-threshold helper](compaction-threshold.md).
 
 ## Historical Mermaid settings
@@ -34,6 +34,14 @@ Whole-module deltas were audited against the pinned module and changed source te
 
 Behavior proof: `repinned_settings_merge_recursively_and_keep_runtime_overrides`, the three-case `higher_scope_approval_policy_replaces_a_conflicting_preset`, `non_object_settings_files_report_errors_for_both_scopes`, and `file_settings_storage_reloads_a_file_created_before_lock_acquisition`; actual loader integration `sdk_settings_overrides_survive_resource_reload_and_unrelated_save`; five `differential_settings_manager` source comparisons. Focused tests, Clippy, formatting, and inventory are recorded in the lane ledger. No new dependencies or user settings were used.
 The common-pin cache/selector deletion removed get/set_show_cache_miss_notices; historical Mermaid mode APIs were later restored as described above. [Removal classification](cache-stats.md). PackageFilter.autoload was removed in the successor persistence correction; any legacy JSON key remains ordinary unknown data.
+
+## Re-pin e731bb033 closure (2026-11-26)
+
+VERIFIED (2026-11-26): the module diff from `258073c32` to `e731bb033` contains two source commits: `214cb8e9c` changes `getConfiguredSandboxProfile` to return `full-access` when no profile is configured; `dabd4a961` reports the removed `compaction.thresholdPercent` key on project-trust changes and reload. `getSandboxProfile` retains its `workspace-write` fallback. Rust now uses `FullAccess` for the configured-profile default and `load_errors_for_scope` for initial load, trusted-project load, and reload. The helper preserves per-scope source order: load failure, then removed-key diagnostic; constructor and reload process global before project. Failed reloads still keep the last good settings.
+
+VERIFIED (2026-11-26): the changed source tests are `packages/coding-agent/test/approval-selector.test.ts` and `packages/coding-agent/test/compaction-threshold-tokens.test.ts`. The first adds the unset-profile Full Access assertion; it also contains neighboring selector changes for refused project saves and the `Workspace Write` label, which are outside this module's source delta. The second adds the trust/reload removed-key error case. Both files pass together: 27/27 tests.
+
+VERIFIED (2026-11-26): RED differentials captured all three mismatches before the fix (`/tmp/pi-rust-repin3/core-modes/settings-manager-default-sandbox-red.log`, `settings-manager-threshold-red.log`, `settings-manager-load-order-red.log`). Current proof passes: `differential_settings_manager` 7/7 (`settings-manager-differential-green.log`), native `settings_manager` 41/41 (`settings-manager-native-final.log`), and touched-crate Clippy for `pi-coding-agent-settings` and `pi-coding-agent` (`settings-manager-clippy.log`). Native test `removed_compaction_percentage_is_reported_when_trusted_and_on_reload` checks exact messages and scope order. `rust-code-analysis-cli` is unavailable; manual review of changed Rust lines found no readability issues.
 
 ## Exported types / lifecycle
 
@@ -68,8 +76,8 @@ All 70 frozen getters/is methods are observed in `snapshot`; all 53 setters have
 | `getApprovalPreset` | `get_approval_preset` | effective getter snapshot |
 | `setApprovalPolicy` | `set_approval_policy` | API mutation then effective snapshot and persisted file comparison |
 | `setApprovalPreset` | `set_approval_preset` | API mutation then effective snapshot and persisted file comparison |
-| `getSandboxProfile` | `get_sandbox_profile` | effective getter snapshot |
-| `getConfiguredSandboxProfile` | `get_configured_sandbox_profile` | effective getter snapshot |
+| `getSandboxProfile` | `get_sandbox_profile` | effective getter snapshot; unset default is Workspace Write |
+| `getConfiguredSandboxProfile` | `get_configured_sandbox_profile` | effective getter snapshot; unset default is Full Access |
 | `getExplicitSandboxProfile` | `get_explicit_sandbox_profile` | effective getter snapshot |
 | `getSessionSandboxProfile` | `get_session_sandbox_profile` | effective getter snapshot |
 | `setSessionSandboxProfile` | `set_session_sandbox_profile` | API mutation then effective snapshot and persisted file comparison |
