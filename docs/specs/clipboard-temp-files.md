@@ -22,7 +22,7 @@ The interactive mode tracks image files created by clipboard paste and removes t
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/clipboard_temp_files.rs` — matching, best-effort removal, and cleanup-all behavior.
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs` (`ui_tests`) — active-run settlement, successful idle submission, and disposal with pending cleanup.
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs` (`ui_tests`) — streaming submit and main-loop active-run settlement, successful idle submission, and disposal with pending cleanup.
 
 ## Known gaps (current cycle)
 

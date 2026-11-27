@@ -551,7 +551,7 @@ impl RpcClient {
             });
         }
         match sync.exit {
-            Some(exit) if exit.code.is_some() => Err(sync
+            Some(exit) if exit.code.is_some() || exit.signal.is_some() => Err(sync
                 .exit_error
                 .clone()
                 .unwrap_or_else(|| process_exit_error(exit, &sync.stderr))),
@@ -1785,12 +1785,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn signal_only_startup_keeps_start_successful_and_caches_send_error() {
+    async fn signal_only_startup_rejects_and_caches_send_error() {
         let mut source = source_oracle::TsOracle::spawn(
             "rpc-client-oracle.mts",
             "packages/coding-agent/src/modes/rpc/rpc-client.ts",
         );
-        for signal in ["SIGTERM", "SIGUSR2"] {
+        for signal in ["SIGTERM", "SIGUSR2", "SIGKILL"] {
             let expected =
                 source.request(&pi_js_compat::js_json!({"operation":"startup_signal","signal":signal,"reply":{}}));
             let (_root, script) = temp_script("child.mjs", include_str!("../../../../../oracle/rpc-client-child.mjs"));

@@ -34,6 +34,13 @@ RED `test-tool-execution-red-2.log`: all21 cases differed in hidden result state
 
 The frozen component does **not** call setInterval. Removed old Rust poll/next_deadline/dispose timer API and the old-only interactive tool_component_owns_elapsed working-status suppression. Rebuilt pending tools explicitly enable showLiveElapsed, matching frozen integration. Image conversion now runs in a local future, retaining the same Rc row until completion. The sole constructor returns Rc<RefCell<Self>> and initializes a Weak self identity; futures hold strong rows even after transcript removal. The later display update precedes requestRender and releases its mutable borrow before the callback. Linked Photon decoding begins after an explicit async yield; there is no synchronous compatibility path or render-time drain.
 
+## Re-pin e731bb033
+
+**VERIFIED (source changes `3796837fd`, `3df98fd65`, `a8c1f832f`):** the output cap treats a final newline as a terminator, result-renderer fallbacks are not reused as `lastComponent`, and a timed-out `wait_agent` result remains visible in the compact row.
+
+- **VERIFIED:** the current `differential_tool_execution` target passes 3/3; its whole-render comparison includes the 100-line final-newline and timed-out-wait cases (`/tmp/pi-rust-repin3/modes/tool-execution-differential-green.log`).
+- **VERIFIED:** `tool_execution_renderer_errors` passes 2/2, including the partial-renderer-error-recovery case (`/tmp/pi-rust-repin3/modes/tool-execution-renderer-errors-green.log`). The new case failed before the separate last-component state was added (`/tmp/pi-rust-repin3/modes/tool-execution-renderer-red.log`).
+
 ## Re-pin image replacement behavior
 
 The pinned source still keys converted images by index, but each entry also records source data and MIME. A conversion stores its result only when the current image at that index still matches the captured source; rendering ignores a cached conversion for a different image. Duplicate uncached conversions and index-based identity remain, because the source does not deduplicate pending work or use a generation ID.

@@ -668,7 +668,47 @@ async fn native_audit_interrupt_submits_combined_queued_input() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn native_audit_compaction_flush_restores_rejected_prompt_queue() {
+async fn native_audit_compaction_flush_delivers_after_a_rejected_command() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _, faux, _temp) = build_mode().await;
+            faux.set_responses(vec![completed_fixture_response("follow-up answered")]);
+            mode.compaction_queued_messages
+                .borrow_mut()
+                .extend([
+                    CompactionQueuedMessage {
+                        text: "/does-not-exist hello".into(),
+                        mode: "steer",
+                    },
+                    CompactionQueuedMessage {
+                        text: "Review the change".into(),
+                        mode: "followUp",
+                    },
+                ]);
+
+            mode.flush_compaction_queue(false).await;
+            mode.session().agent().wait_for_idle().await;
+
+            let chat = JsString::join(mode.chat_container.borrow_mut().render(120), "\n");
+            assert!(chat.contains("Unknown slash command: /does-not-exist"), "{chat:?}");
+            assert!(
+                mode.session()
+                    .agent()
+                    .state()
+                    .messages
+                    .iter()
+                    .filter(|message| matches!(message, AgentMessage::User(_)))
+                    .map(InteractiveMode::get_user_message_text)
+                    .any(|text| text == "Review the change"),
+                "the valid queued prompt must be submitted after the rejected command"
+            );
+            assert!(mode.compaction_queued_messages.borrow().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_audit_compaction_flush_reports_prompt_rejected_before_acceptance() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (mode, _, _, _temp) = build_mode().await;
@@ -684,7 +724,8 @@ async fn native_audit_compaction_flush_restores_rejected_prompt_queue() {
             mode.flush_compaction_queue(false).await;
             let pending = JsString::join(mode.pending_messages_container.borrow_mut().render(120), "\n");
             let chat = JsString::join(mode.chat_container.borrow_mut().render(120), "\n");
-            assert!(pending.contains("Queued unauthenticated prompt"), "{pending:?}");
+            assert!(!pending.contains("Queued unauthenticated prompt"), "{pending:?}");
+            assert!(mode.compaction_queued_messages.borrow().is_empty());
             assert!(
                 chat.contains("Failed to send queued message: No API key found for unconfigured-audit"),
                 "{chat:?}"

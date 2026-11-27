@@ -247,6 +247,11 @@ impl CustomEditor {
             return dispatch_consumed(handler);
         }
 
+        if self.editor.is_history_search_active() && self.keybindings.matches(data, "tui.select.cancel") {
+            self.editor.handle_input(data);
+            return EditorInput::Complete;
+        }
+
         self.dispatch_action(data, 0)
     }
 

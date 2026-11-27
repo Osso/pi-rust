@@ -2,6 +2,18 @@
 
 Historical whole-module checkpoint before the current re-pin deltas: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 were GREEN at that checkpoint; it is not current-pin acceptance. Approved gaps are enumerated per field below.
 
+## Re-pin e731bb033: closed stdin state
+
+VERIFIED (source diff): `rpc-input.ts` retains `inputEnded` and adds `closed()`, which remains true after stdin EOF and is set before end handling. Rust `StartupInput::is_closed()` exposes the same state; `start()` consults it after replay, and `end()` marks it before resolving startup dialogs. `startup_input_reports_eof_before_and_after_binding` passes 1/1. `rpc_startup_input_routes_dialog_replies_and_queues_commands_until_binding_finishes` and `rpc_startup_eof_cancels_pending_dialogs_and_shuts_down` pass 2/2. Row 23 closes the matching `rpc-mode.ts` consumer; see the re-pin section below.
+
+## Re-pin e731bb033: EOF-aware dialogs and session-level idle
+
+**VERIFIED (pinned source diff, 258073c32→e731bb033):** `rpc-mode.ts:102–104` returns `defaultValue` before allocating a request id or emitting a request when the signal is aborted or `input.closed()`; `:347` uses `session.waitForIdle()` rather than `session.agent.waitForIdle()`.
+
+**VERIFIED (Rust mapping):** `DialogBroker` shares stdin-closed state with `StartupInput`; `create_dialog_promise` returns the dialog default before registering or emitting a request after EOF. The shared `command_context_actions` path invokes `AgentSession::wait_for_idle`.
+
+**VERIFIED (tests):** the focused RPC mode unit set passes 11/11 (`/tmp/pi-rust-repin3/modes/rpc-mode-unit-after-mark-fix.log`); the startup reply/EOF process tests pass 2/2 (`/tmp/pi-rust-repin3/modes/rpc-mode-startup-after-mark-fix.log`). `wait_for_idle_spans_retry_backoff_and_queued_continuation` passes 1/1 (`/tmp/pi-rust-repin3/modes/print-wait-for-idle-final2.log`).
+
 ## Native stdin pause boundary (2026-10-24)
 
 Frozen :731–735 detaches input listeners and calls `process.stdin.pause()`. Shared native JSONL detach now disables delivery but preserves/drains the owned transport, matching Node's flowing helper. Tokio stdin has no equivalent cancellation/pause of an already-started blocking read, so OS backpressure while the RPC mode is paused is an explicitly approved Node/libuv runtime-oddity gap (main2026-10-24). Observable records remain exact: detached input never reaches dispatch. No generic pause/backend or new test exclusion was added.

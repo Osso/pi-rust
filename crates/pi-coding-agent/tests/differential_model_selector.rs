@@ -40,6 +40,17 @@ fn disable_models(catalog: &str, provider: &str, model_ids: &[&str]) -> String {
     catalog["providers"][provider]["disabledModels"] = json!(model_ids);
     serde_json::to_string(&catalog).unwrap()
 }
+fn openai_prefix_catalog() -> String {
+    let mut value: Value = serde_json::from_str(&catalog("Shared", 1)).unwrap();
+    let mut provider = value["providers"]["zeta"].clone();
+    provider["models"][0]["id"] = json!("gpt-5");
+    provider["models"][0]["name"] = json!("GPT-5");
+    value["providers"] = json!({
+        "openai": provider.clone(),
+        "openai-codex": provider,
+    });
+    serde_json::to_string(&value).unwrap()
+}
 fn text(step: &Value) -> JsString {
     if let Some(units) = step["units"].as_array() {
         JsString::from_utf16(units.iter().map(|n| n.as_u64().unwrap() as u16).collect())
@@ -191,6 +202,18 @@ async fn model_selector_refresh_loading_input_and_render_match_frozen_registry()
       {"op": "key", "value": "\r"}
   ]);
   compare(&mut source, no_scoped).await;
+  let exact_catalog = openai_prefix_catalog();
+  let exact = json!({
+      "name": "exact-provider-id-ranks-first",
+      "initial": exact_catalog.clone(),
+      "refreshed": exact_catalog,
+      "current": {"provider": "openai-codex", "id": "gpt-5"},
+      "scoped": [],
+      "colors": REQUIRED_COLORS,
+      "width": 80,
+      "steps": [{"op": "settle"}, {"op": "key", "value": " OpenAI/GPT-5 "}],
+  });
+  compare(&mut source, exact).await;
   let mut error=base;error["name"]=json!("load-error-still-shows-scoped");error["refreshed"]=json!("{");error["steps"]=json!([{"op":"settle"},{"op":"key","value":"\t"},{"op":"key","value":"\r"}]);compare(&mut source,error).await;
  }).await;
 }

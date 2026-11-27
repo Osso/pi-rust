@@ -334,6 +334,27 @@ fn whole_tool_render_sequences_match_frozen() {
             cases.push(case);
         }
     }
+    let final_newline = format!(
+        "{}\n",
+        (0..100)
+            .map(|index| format!("row-{index}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let final_newline_json = serde_json::to_string(&json!({
+        "content": [{"type": "text", "text": final_newline}],
+        "isError": false,
+    }))
+    .unwrap();
+    let mut final_newline_case = base_request(vec![
+        json!({"op":"expanded","value":true}),
+        json!({"op":"result","json":final_newline_json,"partial":false,"at":1700000012345.0}),
+    ]);
+    final_newline_case["name"] = json!("custom_tool");
+    final_newline_case["definition"] = json!("default");
+    final_newline_case["call"] = json!(true);
+    final_newline_case["result"] = json!(true);
+    cases.push(final_newline_case);
     cases.push(named_case(
         "wait_agent",
         "{}",
@@ -343,6 +364,17 @@ fn whole_tool_render_sequences_match_frozen() {
             json!({"op":"result","json":r#"{"content":[{"type":"text","text":"successful wait"}],"isError":false}"#,"partial":false,"at":1700000002000.0}),
         ],
     ));
+    let mut timed_out_wait = named_case(
+        "wait_agent",
+        "{}",
+        json!({}),
+        vec![
+            json!({"op":"result","json":r#"{"content":[{"type":"text","text":"Wait slice timed out"}],"details":{"timedOut":true},"isError":false}"#,"partial":false,"at":1700000002000.0}),
+        ],
+    );
+    timed_out_wait["definition"] = json!("default");
+    timed_out_wait["result"] = json!(true);
+    cases.push(timed_out_wait);
     cases.push(named_case(
         "wait_agent",
         "{}",

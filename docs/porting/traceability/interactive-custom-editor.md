@@ -26,6 +26,13 @@ Escape to the base editor. The editor cancels search and restores the draft;
 the app interrupt callback does not run. The focused native regression in
 `interactive_components_c.rs` passes 1/1, and targeted UI-crate clippy passes.
 
+## Re-pin e731bb033: cancel history search before app actions
+
+**VERIFIED (source change `79458f85d`):** while reverse history search is active, `tui.select.cancel` is sent to the base Editor before remaining app actions. This lets Ctrl+C cancel search and restore the draft instead of triggering a colliding `app.clear` action.
+
+- **VERIFIED:** `custom_editor_ctrl_cancels_history_search_before_app_clear` reproduces the old behavior (search remains active) and passes after the dispatch change (`/tmp/pi-rust-repin3/modes/custom-editor-red.log`, `/tmp/pi-rust-repin3/modes/custom-editor-focused-green.log`).
+- **VERIFIED (pinned test source):** `custom-editor-history.test.ts` adds the Ctrl+C cancellation case alongside the existing Escape regression.
+
 ## Native callback protocol
 
 `EditorInput` is Complete, Callback, or Resume. `AnyEditorHandle` runs callbacks outside its `RefCell` borrow, then resumes under a fresh borrow; direct Component input drives the same protocol. Modal, rainbow and border-status composed editors retain their base CustomEditor downcast surface. Rainbow's post-input work follows the complete continuation chain, not merely its first callback. The old `Vec<Fn()>` path is replaced, not retained as a fallback.

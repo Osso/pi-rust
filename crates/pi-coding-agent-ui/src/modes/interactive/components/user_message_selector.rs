@@ -98,7 +98,8 @@ impl Component for UserMessageList {
         }
 
         if start_index > 0 || end_index < length {
-            let scroll_info = js_format!("  ({}/{})", self.selected_index + 1, length);
+            let scroll_text = js_format!("  ({}/{})", self.selected_index + 1, length);
+            let scroll_info = truncate_to_width(&scroll_text, width);
             lines.push(with_theme(|theme| theme.fg(ThemeColor::Muted, &scroll_info)));
         }
 

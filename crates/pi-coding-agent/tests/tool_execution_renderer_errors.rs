@@ -4,7 +4,14 @@
 
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
-use std::sync::Arc;
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use pi_agent_core::agent::AgentToolResult;
 use pi_ai::types::{TextContent, TextOrImageContent};
@@ -15,8 +22,8 @@ use pi_coding_agent::modes::interactive::components::tool_execution::{
     ToolExecutionComponent, ToolExecutionOptions, ToolExecutionResult,
 };
 use pi_coding_agent::modes::interactive::theme::{ColorMode, ColorValue, REQUIRED_COLORS, Theme, set_theme_instance};
-use pi_tui::Component;
 use pi_tui::utils::strip_terminal_sequences;
+use pi_tui::{Component, Text};
 use serde_json::json;
 
 fn install_theme() -> Arc<Theme> {
@@ -111,4 +118,47 @@ fn failing_call_and_result_renderers_use_the_typescript_fallbacks() {
     assert!(result_text.contains("erring_tool"), "{result_text:?}");
     assert!(result_text.contains("result output"), "{result_text:?}");
     assert!(!result_text.contains("result renderer failed"), "{result_text:?}");
+}
+
+#[test]
+fn failed_result_renderer_does_not_pass_fallback_as_last_component() {
+    let _theme = install_theme();
+    let mut definition = erring_definition();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let renderer_calls = Arc::clone(&calls);
+    definition.render_result = Some(Arc::new(move |_result, _options, _theme, context| {
+        let call = renderer_calls.fetch_add(1, Ordering::SeqCst);
+        if call == 1 || (call == 2 && context.last_component.is_some()) {
+            return Err(HandlerError::new("result renderer failed"));
+        }
+        let text = if call == 0 {
+            "Summary: first"
+        } else {
+            "Summary: finished"
+        };
+        let component: pi_tui::tui::ComponentRef = Rc::new(RefCell::new(Text::new(text, 0, 0)));
+        Ok(component)
+    }));
+    let component = ToolExecutionComponent::new(
+        "erring_tool",
+        "call-recovered",
+        JsValue::from(json!({})),
+        ToolExecutionOptions::default(),
+        Some(definition),
+        Arc::new(|| {}),
+        "/repo",
+    );
+    let mut component = component.borrow_mut();
+    let progress = ToolExecutionResult {
+        content: vec![TextOrImageContent::Text(TextContent::new("progress".to_owned()))],
+        details: None,
+        is_error: false,
+    };
+    component.update_result(progress.clone(), true, None);
+    component.update_result(progress.clone(), true, None);
+    component.update_result(progress, false, None);
+
+    let rendered = plain(&component.render(80));
+    assert!(rendered.contains("Summary: finished"), "{rendered:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
 }

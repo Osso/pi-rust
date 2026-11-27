@@ -344,7 +344,7 @@ fn key_hint_cases() -> Vec<(Value, Value)> {
     )]
 }
 
-fn model_search_cases() -> Vec<(Value, Value)> {
+fn model_search_candidate_case() -> (Value, Value) {
     let items = json!([
         {"id": "gpt-5", "provider": "openai"},
         {"id": "gpt-5", "provider": "openrouter", "name": "GPT-5"},
@@ -371,7 +371,7 @@ fn model_search_cases() -> Vec<(Value, Value)> {
         .iter()
         .map(|item| json!(get_model_search_candidates(item)))
         .collect();
-    vec![(
+    (
         json!({
             "id": 5,
             "module": "modes/interactive/model-search.ts",
@@ -379,7 +379,60 @@ fn model_search_cases() -> Vec<(Value, Value)> {
             "items": items,
         }),
         json!(output),
-    )]
+    )
+}
+
+fn model_search_order_case() -> (Value, Value) {
+    let items = json!([
+        {"id": "gpt-5.4", "provider": "openai-codex"},
+        {"id": "gpt-5.4", "provider": "openai"},
+        {"id": "openai/gpt-5.4", "provider": "openrouter"},
+    ]);
+    let rust_items = [
+        ModelSearchItem {
+            id: "gpt-5.4".into(),
+            provider: "openai-codex".into(),
+            name: None,
+        },
+        ModelSearchItem {
+            id: "gpt-5.4".into(),
+            provider: "openai".into(),
+            name: None,
+        },
+        ModelSearchItem {
+            id: "openai/gpt-5.4".into(),
+            provider: "openrouter".into(),
+            name: None,
+        },
+    ];
+    let queries = ["openai/gpt-5.4", "OpenAI-Codex/GPT-5.4", "codex 5.4", "gpt-5.4"];
+    let output: Vec<Vec<JsString>> = queries
+        .iter()
+        .map(|query| {
+            pi_coding_agent::modes::interactive::model_search::search_models(
+                &rust_items,
+                &JsString::from(*query),
+                |item| item.clone(),
+            )
+            .iter()
+            .map(|item| js_format!("{}/{}", item.provider, item.id))
+            .collect()
+        })
+        .collect();
+    (
+        json!({
+            "id": 23,
+            "module": "modes/interactive/model-search.ts",
+            "operation": "searchModels",
+            "items": items,
+            "queries": queries,
+        }),
+        json!(output),
+    )
+}
+
+fn model_search_cases() -> Vec<(Value, Value)> {
+    vec![model_search_candidate_case(), model_search_order_case()]
 }
 
 fn diff_cases() -> Vec<(Value, Value)> {
@@ -493,6 +546,21 @@ fn config_selector_cases() -> Vec<(Value, Value)> {
         )],
         ..Default::default()
     };
+    let home_dir = pi_js_compat::node_os::homedir().expect("test home directory");
+    let home_sibling = js_format!("{}-sibling", home_dir);
+    let home_prefix_sibling = ResolvedPaths {
+        extensions: vec![ResolvedResource {
+            path: "/tmp/pi-config-oracle/home-sibling/extensions/tool.ts".into(),
+            enabled: true,
+            metadata: PathMetadata {
+                source: "auto".into(),
+                scope: SourceScope::User,
+                origin: MetadataOrigin::TopLevel,
+                base_dir: Some(home_sibling),
+            },
+        }],
+        ..Default::default()
+    };
     vec![
         config_selector_case(
             7,
@@ -552,6 +620,7 @@ fn config_selector_cases() -> Vec<(Value, Value)> {
             15,
             8,
         ),
+        config_selector_case(13, home_prefix_sibling, json!({}), json!({}), &[], 100, 24),
     ]
 }
 

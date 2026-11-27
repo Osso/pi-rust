@@ -745,6 +745,35 @@ fn theme_language_probe() {
 }
 
 #[test]
+fn unscoped_highlight_uses_theme_text_color() {
+    let package = fixture_package_dir();
+    let agent = fixture_agent_dir();
+    run_theme_probe("theme_unscoped_highlight_probe", package.path(), agent.path(), &[]);
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn theme_unscoped_highlight_probe() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    use pi_coding_agent::modes::interactive::theme::{ThemeColor, current_theme, highlight_code, init_theme};
+    use pi_tui::terminal_image::{TerminalCapabilities, set_capabilities};
+
+    set_capabilities(TerminalCapabilities {
+        images: None,
+        true_color: true,
+        hyperlinks: false,
+    });
+    init_theme(Some(&JsString::from("light")), false).expect("load light theme");
+    let code = JsString::from("plainIdentifier");
+    let language = JsString::from("typescript");
+    let highlighted = highlight_code(&code, Some(&language)).expect("highlight code");
+
+    assert_eq!(highlighted, vec![current_theme().fg(ThemeColor::Text, &code)]);
+}
+
+#[test]
 fn missing_builtin_themes_return_errors() {
     let package = tempfile::tempdir().expect("package fixture dir");
     let agent = fixture_agent_dir();

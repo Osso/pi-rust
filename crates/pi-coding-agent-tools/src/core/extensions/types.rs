@@ -745,13 +745,14 @@ pub trait SessionMutationTarget: Send + Sync {
     fn set_thinking_level(&self, level: pi_agent_core::harness::types::ThinkingLevel) -> Result<(), HandlerError>;
 }
 
-/// `ViewedSessionMutationTarget`: adds the registry and scoped models the
-/// interactive session viewer exposes.
+/// A live viewed-session target for model/thinking cycling, registry access, and scoped models.
 pub trait ViewedSessionMutationTarget: SessionMutationTarget {
     fn cycle_model(
         &self,
         direction: crate::core::agent_session::CycleDirection,
     ) -> BoxFuture<'static, Result<Option<crate::core::agent_session::ModelCycleResult>, HandlerError>>;
+    /// Cycles thinking on this session; `None` means the model does not support it.
+    fn cycle_thinking_level(&self) -> Result<Option<pi_agent_core::harness::types::ThinkingLevel>, HandlerError>;
     /// Source `setModel(model, "set", thinkingLevel)` applies effort in the same model selection.
     fn set_model_with_thinking_level(
         &self,

@@ -56,10 +56,19 @@ type PendingSender = oneshot::Sender<Option<JsValue>>;
 /// Pending extension UI requests awaiting a client response line.
 #[derive(Clone, Default)]
 struct DialogBroker {
+    input_closed: Arc<AtomicBool>,
     pending: Arc<Mutex<HashMap<String, PendingSender>>>,
 }
 
 impl DialogBroker {
+    fn mark_input_closed(&self) -> bool {
+        self.input_closed.swap(true, Ordering::SeqCst)
+    }
+
+    fn input_closed(&self) -> bool {
+        self.input_closed.load(Ordering::SeqCst)
+    }
+
     fn register(&self, id: String, sender: PendingSender) {
         lock(&self.pending).insert(id, sender);
     }
@@ -884,7 +893,7 @@ where
         Some(opts) => (opts.signal, opts.timeout),
         None => (None, None),
     };
-    if signal.as_ref().is_some_and(AbortSignal::aborted) {
+    if signal.as_ref().is_some_and(AbortSignal::aborted) || dialogs.input_closed() {
         return Ok(default);
     }
 
@@ -1030,6 +1039,44 @@ mod tests {
             .unwrap();
         assert!(!result);
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn dialog_after_stdin_eof_returns_default_without_emitting_request() {
+        const EOF_DIALOG_TIMEOUT: Duration = Duration::from_millis(100);
+
+        let broker = DialogBroker::default();
+        let (input_sender, _input_receiver) = tokio::sync::mpsc::unbounded_channel();
+        let startup_input = input::StartupInput::new(broker.clone(), input_sender);
+        startup_input.end();
+        startup_input.start().unwrap();
+
+        let (output_sender, mut output_receiver) = tokio::sync::mpsc::unbounded_channel();
+        let emit = move |value: &JsValue| {
+            let _ = output_sender.send(value.clone());
+        };
+        let result = tokio::time::timeout(
+            EOF_DIALOG_TIMEOUT,
+            create_dialog_promise(
+                &broker,
+                emit,
+                None,
+                Some("default".to_owned()),
+                select_request(),
+                |_response| Some("answered".to_owned()),
+            ),
+        )
+        .await;
+        broker.cancel_all();
+
+        let result = result
+            .expect("closed stdin must resolve the dialog without a client response")
+            .unwrap();
+        assert_eq!(result, Some("default".to_owned()));
+        assert!(
+            output_receiver.try_recv().is_err(),
+            "closed stdin must not emit a dialog request"
+        );
     }
 
     #[tokio::test]

@@ -17,7 +17,7 @@ use crate::core::settings_manager::{PackageFilter, PackageSource, SettingsManage
 use crate::modes::interactive::components::dynamic_border::dynamic_border;
 use crate::modes::interactive::components::keybinding_hints::raw_key_hint;
 use crate::modes::interactive::theme::{ThemeColor, with_theme};
-use crate::utils::paths::{node_basename, node_dirname, node_join, relative_path};
+use crate::utils::paths::{node_basename, node_dirname, node_join, relative_path, shorten_home_path};
 
 /// Resource categories managed by the selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -93,13 +93,7 @@ enum FlatEntry {
 
 fn format_base_dir(base_dir: &JsString) -> Result<JsString, pi_js_compat::node_error::NativeNodeError> {
     let home_dir = pi_js_compat::node_os::homedir()?;
-    let display_path = if base_dir == &home_dir {
-        JsString::from("~")
-    } else if let Some(rest) = base_dir.strip_prefix(&home_dir) {
-        js_format!("~{}", rest.replace('\\', "/"))
-    } else {
-        base_dir.replace('\\', "/")
-    };
+    let display_path = shorten_home_path(base_dir, &home_dir).replace('\\', "/");
     Ok(if display_path.ends_with('/') {
         display_path
     } else {

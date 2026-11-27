@@ -27,6 +27,12 @@ Tests: `interactive_components_c.rs::bash_execution_*`; current-pin differential
 | status parts: elapsed, hidden lines, cancelled, exit, truncation warning | status arm | behavioral |
 | `getOutput` / `getCommand` | `get_output` / `get_command` | differential |
 
+## Re-pin e731bb033: running cancel hint
+
+Frozen BashExecution uses `keyText("app.interrupt")` for both the initial Loader message and each running-state update. Rust now uses `key_text("app.interrupt")` in both paths; the old `tui.select.cancel` default also named `ctrl+c`, which clears the editor instead of interrupting the command. `running_bash_hint_uses_the_remappable_interrupt_key` asserts the default `escape` text and a remapped `ctrl+g` binding. The test runs in its own integration target to isolate the process-global keybinding registry.
+
+VERIFIED: the targeted test passes 1/1 at `/tmp/pi-rust-repin3/modes/bash-execution-green.log`.
+
 ## Gaps
 
 - `setInterval` is exposed as `poll_timer(now)`/`next_timer_deadline`; the TUI drives it.

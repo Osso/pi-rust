@@ -2,6 +2,22 @@
 
 Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`.
 
+## Re-pin e731bb033: compaction queue delivery
+
+VERIFIED: each queued delivery error is reported without dropping adjacent messages. An ordinary prompt that rejects before acceptance is reported and skipped; a prompt that fails after acceptance restores the original compaction batch and clears the session queue. The Rust helper also handles prompt completion without a preflight callback, as the frozen promise handlers do. `rejected_prompts_and_failed_deliveries_do_not_drop_later_messages`, `accepted_prompt_failure_is_reported_after_following_messages_are_delivered`, `native_audit_compaction_flush_delivers_after_a_rejected_command`, and `native_audit_compaction_flush_reports_prompt_rejected_before_acceptance` cover these branches. See [compaction queue delivery trace](compaction-queue-delivery.md).
+
+## Re-pin e731bb033: wait-agent thinking duration
+
+The pinned `addCompletedThinkingDurationBeforeToolCall` omits `wait_agent` when checking for a visible tool row. Native now uses the same name filter. `wait_agent_only_turn_omits_thinking_duration` reproduces the pre-fix extra `Thought for 6s` line and passes alongside the ordinary read-tool duration regression.
+
+## Re-pin e731bb033: duplicate-turn reply filtering
+
+Frozen transcript rebuilds omit assistant messages tagged as duplicate turns. Native records each `DuplicateTurnAssistant` message-end marker for its session and consumes one matching stored assistant message per marker during each rebuild. `render_session_entries_excludes_marked_duplicate_assistant_turn` verifies that two value-identical stored replies still render once; the marker copy is local to each rebuild so later rebuilds remain filtered.
+
+## Re-pin e731bb033: model-cycle status
+
+When cycling cannot select another model, frozen interactive mode shows `No other model in scope; use /scoped-models to choose models to cycle` for both scoped and unscoped targets. Native now uses that exact status; `cycle_model_with_no_alternative_reports_scoped_model_guidance` passes 1/1. Thinking-level cycling calls the viewed target's own `cycle_thinking_level` operation; its capability contract is tracked in [interactive-session-mutation-target](interactive-session-mutation-target.md).
+
 ## Re-pin 258073c32: shared model selection
 
 `/model` argument completions and exact model lookup now use the shared `list_selectable_models` helper. With no scoped models, it reads available registry models. With a scope, it preserves order and cached model values but omits provider/model pairs disabled by the current registry. `model_completions_and_exact_lookup_share_selectable_models` passes 1/1 for completion and exact-lookup IDs; `viewed_child_candidates_preserve_target_errors_before_registry_catch` passes 1/1 after updating its fake registry for the new method. [Helper trace](interactive-model-search.md).
@@ -28,7 +44,15 @@ Frozen tool-output expansion toggles loaded resources, chat, and pending message
 
 ## Re-pin 258073c32: autocomplete command shadowing
 
-Frozen autocomplete removes prompt templates whose names an extension command takes, and filters extension commands by their resolved invocation names so aliases such as `model:1` remain available beside built-in `/model`. Rust now applies those checks in the same order. `autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases` covers built-in aliases, extension/template name collisions, and an unaffected template; VERIFIED: it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/autocomplete-shadow-test.log`.
+Frozen autocomplete removes prompt templates whose names an extension command takes, and filters extension commands by their resolved invocation names so aliases such as `model:1` remain available beside built-in `/model`. Rust now applies those checks in the same order. `autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases` covers extension/template name collisions and an unaffected template; VERIFIED: the baseline passes 1/1 at `/tmp/pi-rust-repin2/interactive2/autocomplete-shadow-test.log`.
+
+## Re-pin e731bb033: autocomplete template shadowing
+
+Frozen completions now remove templates taken by built-in commands as well as resolved extension invocation names. Rust builds the same taken-name set. The expanded `autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases` case covers `/reload` versus its template and keeps `/alpha`'s template when the extension commands resolve to `/alpha:1` and `/alpha:2`; it passes 1/1 after the added filter. The pre-fix test reproduced the missing alias-adjacent template.
+
+## Re-pin e731bb033: hidden events, extension redraw, and cleanup
+
+VERIFIED (native behavior tests): `hidden_main_event_prepass_updates_notification_and_streaming_status` checks that a hidden main-session start closes a prior completion notification and that the main working label is `Streaming...`, not `Thinking...`, after returning from the child view. `hidden_main_tool_wait_timer_updates_after_returning_from_child_view` checks the main tool-wait timer across a child-view switch. `extension_editor_mutations_render_without_manual_refresh` exercises both `set_editor_text` and `paste_to_editor` through the extension UI queue and checks captured terminal output without a forced render; it passes 1/1 at `/tmp/pi-rust-repin3/modes/interactive-editor-redraw-test.log`. `compaction_start_renders_the_source_loader_and_binds_escape` and `streaming_escape_aborts_compaction_before_turn_cancellation` cover compaction Escape. `clipboard_temp_file_is_removed_after_successful_idle_submission`, `clipboard_temp_file_waits_for_agent_settlement_after_steered_submission`, and `streaming_submit_cleans_clipboard_file_after_agent_settlement` cover immediate cleanup and retention until a streaming run settles. `rebuilding_chat_preserves_live_tool_output_and_stops_timer_after_completion` covers live pending-tool state across transcript reconstruction. Per-message delivery errors are covered by the [compaction queue delivery trace](compaction-queue-delivery.md).
 
 ## Re-pin 258073c32: live bash expansion
 
@@ -76,7 +100,7 @@ VERIFIED: hunk 109's startup continuation flow matches Rust's `run` → `start_r
 
 VERIFIED: Local source oracles now follow the pinned helper layout: auth completion uses `LoginFlow`, share cases call `shareSessionAsGist`, header tests import `ExpandableText` from `loaded-resources.ts`, and loaded-resource fixtures provide `sessionManager` through the session. Auth completion, header expansion, and loaded-diagnostic tests pass 1/1 at `/tmp/pi-rust-repin2/interactive2/source-oracle-refresh-auth-default.log`, `/tmp/pi-rust-repin2/interactive2/source-oracle-refresh2-startup-header.log`, and `/tmp/pi-rust-repin2/interactive2/source-oracle-refresh2-loaded-diagnostics.log`.
 
-VERIFIED: Pinned hunk 114 and `share-gist.ts` distinguish a `gh` spawn error from a nonzero `gh auth status` exit. Rust now reports “GitHub CLI (gh) is not installed” for a spawn error and keeps “GitHub CLI is not logged in” for a nonzero exit. `share_commands_match_frozen_frames_and_private_effects` covers missing `gh`, auth failure, success, upload error, and cancellation; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/share-missing-gh-parity-green.log`.
+VERIFIED: Pinned hunk 114 and `share-gist.ts` distinguish a `gh` spawn error from a nonzero `gh auth status` exit. Rust now reports “GitHub CLI (gh) is not installed” for a spawn error and keeps “GitHub CLI is not logged in” for a nonzero exit. `share_commands_match_frozen_frames_and_private_effects` covers missing `gh`, auth failure, success, upload error, and cancellation; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/share-missing-gh-parity-green.log`. The e731 private-temp-directory delta and concurrency regression are tracked in [share-gist](share-gist.md).
 
 ## Extracted interactive helper moves
 
@@ -371,7 +395,7 @@ Frozen interactive-mode.ts:1561 uses `path.posix.parse`, whose bare-file directo
 
 ## Native extension bridge checkpoint
 
-`UiRequest` and `InteractiveUiContext` dialog arguments/results, widget/status keys/content, title/editor text, custom errors and working/hidden labels retain `JsString` through queues and mounted dispatch. SelectAgentView IDs are native. No encoding adapter is added. In-module `lossless_ui_bridge_tests` covers raw status/widget/title/selection request-response units; compilation was RED in `/tmp/q18-ui-context-red.{jsonl,log}` and execution remains blocked by incomplete whole-mode/coding migration. Theme names and remaining scalar host callers are separate pending work; this checkpoint is not whole-mode acceptance.
+`UiRequest` and `InteractiveUiContext` dialog arguments/results, widget/status keys/content, title/editor text, custom errors and working/hidden labels retain `JsString` through queues and mounted dispatch. No encoding adapter is added. The e731 re-pin removes agent selection from this extension UI request bridge; `lossless_ui_bridge_tests` covers the remaining raw status/widget/title/editor units. Compilation was RED in `/tmp/q18-ui-context-red.{jsonl,log}` and execution remains blocked by incomplete whole-mode/coding migration. Theme names and remaining scalar host callers are separate pending work; this checkpoint is not whole-mode acceptance.
 
 ## Lossless checkpoint (2026-10-21)
 
@@ -481,7 +505,12 @@ notify-based child transcript reloads are implemented and behavior-tested.
   start/end, auto-retry start/end, provider stream retry, session info/thinking
   level changes, bash-message commits.
 - Editor submission: slash-command dispatch, bash mode (`!`/`!!`), streaming
-  steering, compaction queueing, plain prompts.
+  steering, compaction queueing, plain prompts. A second Bash submission during
+  an active command warns with the configured `app.interrupt` key; the live
+  process test `ui_tests::running_bash_warning_uses_the_interrupt_key_text`
+  verifies the rendered warning. A prompt submitted during an active turn keeps
+  referenced clipboard files until `AgentSettled`; `ui_tests::streaming_submit_cleans_clipboard_file_after_agent_settlement`
+  proves the file remains readable by the queued prompt and is removed later.
 - Slash commands implemented: `/help`, `/hotkeys`, `/settings`, `/scoped-models`,
   `/model`, `/thinking`, `/theme`, `/session`, `/tools`, `/extensions`,
   `/changelog`, `/copy`, `/name`, `/unname`, `/compact`, `/reload`, `/export`,
@@ -489,15 +518,29 @@ notify-based child transcript reloads are implemented and behavior-tested.
   `/trust`, `/login`, `/logout`, `/resume`, extension commands, prompt templates.
 - Key actions: clear/exit/suspend, thinking cycle/toggle, model cycle, tools
   expand, external editor, copy, follow-up, dequeue, new session, tree, fork,
-  resume, and the agent switcher (`/agents`, `app.agent.select`).
-- Multi-agent child view: `selectAgentViewFromBridge` selects a store view and
-  renders the child transcript in the chat container (or a lifecycle
-  placeholder when no transcript exists); `/agents` opens the ported
-  `AgentSwitcherComponent`; the selection banner is mounted above the widgets;
-  plain-text submissions steer the selected agent; Escape requests cancellation;
+  resume, and the agent switcher (`/agents`, `app.agent.select`). Thinking cycle
+  uses the viewed session; `ui_tests::thinking_cycle_mutates_the_viewed_child_not_main`
+  proves child state changes while the main session stays unchanged. Tree activation
+  compares against the session's current leaf, not the leaf captured when the
+  selector opened; `ui_tests::tree_selection_uses_the_leaf_after_a_response_finishes`
+  opens the tree during a held response, completes the response, then selects
+  the former leaf and verifies that navigation occurs instead of a stale-leaf
+  `Already at this point` result. Branch-summary failure cleanup removes only
+  its loader; `ui_tests::branch_summary_failure_preserves_concurrent_compaction_status`
+  injects a compaction start while navigation waits and checks that the status
+  remains after the provider fails.
+- Multi-agent child view: internal TUI actions select a store view and render
+  the child transcript in the chat container (or a lifecycle placeholder when
+  no transcript exists); `/agents` opens the ported `AgentSwitcherComponent`;
+  the selection banner is mounted above the widgets; plain-text submissions
+  steer the selected agent; Escape requests cancellation;
   `steering_message_queued` wakes waiting agents. Proof:
   `interactive_child_view` (transcript boundary), `interactive_components`
-  (banner/switcher), `agents_core_runtime` (async selector routing).
+  (banner/switcher), and `agents_core_runtime` (request routing).
+
+## Re-pin e731bb033: user-owned interactive agent view
+
+Frozen `main.ts` marks the interactive view as user-owned after it creates the mode. The agents-core request handler rejects `agents.select` with the frozen error instead of switching that view; non-interactive modes continue to select through the shared store. Rust uses a shared atomic flag from `main.rs`, removes the obsolete `UiRequest::SelectAgentView` bridge, and keeps internal `/agents` and lifecycle selection on `select_agent_view`. The two request-handler cases pass in the 5-test `suite_core_1` subset; the interactive agent-slot regression and main factory tests also pass. Escape during in-turn compaction now aborts compaction instead of the active turn (`streaming_escape_aborts_compaction_before_turn_cancellation`, 1/1). Rebuilt Bash output follows the current expanded/collapsed setting (`persisted_bash_output_uses_the_current_expansion_setting`, 1/1). Rebuilt running tools retain partial output and stop live elapsed updates on completion (`rebuilding_chat_preserves_live_tool_output_and_stops_timer_after_completion`, 1/1). VERIFIED: approval and sandbox selectors restore the editor before settings writes; refused project writes show an error without leaving the selector open or displaying success (`approval_selector_closes_when_project_save_is_rejected` and `sandbox_selector_closes_when_project_save_is_rejected`, 1/1 each). See [report-failure trace](report-failure.md).
 - Tool timers: `ToolExecutionStart.startedAt` / `ToolExecutionEnd.finishedAt`
   epoch milliseconds flow into `ToolExecutionComponent`; elapsed text is
   `finishedAt ?? Date.now() - startedAt` (`pi_js_compat::date::js_now_millis`).
@@ -508,6 +551,12 @@ notify-based child transcript reloads are implemented and behavior-tested.
   configured `Fetch`; new-entry changelog rendering with collapse setting.
 - Prompt activity: `bash`, `branch-summary`, `compaction`, `retry` and
   `summary-materialization` sources drive the working editor prompt.
+- [Settings-selector contract](../../specs/interactive-settings-selector.md):
+  disabling `showTerminalProgress` persists the setting and immediately sends
+  `set_progress(false)` to clear an active terminal indicator. The live-selector
+  test `ui_tests::disabling_terminal_progress_clears_the_active_indicator`
+  toggles the setting during an agent turn and checks both persisted state and
+  the terminal progress output.
 - Compaction UI: `compaction_start` sets terminal progress, stores the source
   hint, replaces the editor Escape handler with `session.abortCompaction()`, and
   renders a `Loader` whose label is
@@ -622,9 +671,6 @@ render-region callbacks.
   exists). Rethrown terminal stream errors use Node's `<syscall> <CODE>`
   message (`terminal_error_message`, tested by
   `interactive_crash::rethrown_terminal_errors_use_the_node_stream_message`).
-- `SelectAgentView` is async (`BoxFuture<Option<bool>>`) because the TUI lives on
-  a `LocalSet` thread; the bridge selector sends a `UiRequest` and awaits the
-  UI-thread result instead of calling the mode synchronously.
 - **OPEN viewed-child UI target:** the session-level resolver bound in `main.rs` serves extension command contexts; direct UI model candidates/set_model still target the main session. Frozen `resolveViewedSessionTarget` :651–659 requires the selected live child or an explicit throw. This is a separate queued integration slice, not covered by main-session host proof.
 - `toLocaleString()` token counts are rendered with `en-US` grouping. The
   TypeScript output depends on the host locale; this port pins `en-US`
@@ -773,7 +819,7 @@ Frozen `setupKeyHandlers` :3765 binds `app.model.select` to the real model selec
 
 Development RED: `rank5-hotkeys-red.log` showed the placeholder versus the full frozen page; `rank5-hotkeys-utf16-red.log` showed 2 native rows versus 104 frozen rows with lone-surrogate, empty and missing registered descriptions. GREEN at `52e951b5`: `rank5_hotkeys` 2/2; complete exact frames at widths 40/60/100 plus the 104-row raw-description fixture (`rank5-hotkeys-width-matrix.log`). Final unchanged-output refactor/borrow-fix proof at `c0f58a89`: 2/2 (`rank5-hotkeys-checkpoint.log`). [Checkpoint gates](#rank5-checkpoint). Logs: `/tmp/pi-rust-repin-lossless-interactive/`.
 
-At pin `258073c32`, the Markdown body moved into the standalone `hotkeys-help.ts`; Rust already implements the same body in `read_hotkeys_markdown`, so no code change is required. Current-pin `rank5_hotkeys` passes 2/2 (`/tmp/pi-rust-repin2/interactive/hotkeys-help-current.log`), including exact rendered pages at widths 40/60/100 and extension descriptions. Source inventory passes with 846 rows, done 534 / gap 23 / partial 10 / todo 279.
+At pin `258073c32`, the Markdown body moved into standalone `hotkeys-help.ts`; Rust already implemented the shared tables in `read_hotkeys_markdown`. Re-pin `e731bb033` adds the effective `app.tool.background` key and `Detach running tool to background` row. Rust now includes the same entry in `read_other_hotkeys`. Current `rank5_hotkeys` passes 2/2, including exact rendered pages at widths 40/60/100 and extension descriptions. Before the re-pin, the full-page differential differed by four rendered rows at width 40.
 
 ## Rank5 checkpoint
 

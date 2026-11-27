@@ -27,7 +27,7 @@ use crate::core::session_archive_storage::archive_persisted_session;
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
 use crate::core::session_manager::SessionInfo;
 use crate::modes::interactive::theme::{ThemeBg, ThemeColor, with_theme};
-use crate::utils::paths::canonicalize_path;
+use crate::utils::paths::{canonicalize_path, shorten_home_path};
 use crate::utils::uncaught::{ERROR, throw_uncaught};
 
 /// `(loaded, total)` progress callback.
@@ -76,10 +76,7 @@ fn now_millis() -> i64 {
 
 fn shorten_path(path: &JsString) -> Result<JsString, pi_js_compat::node_error::NativeNodeError> {
     let home = pi_js_compat::node_os::homedir()?;
-    if !path.is_empty() && path.starts_with(&home) {
-        return Ok(js_format!("~{}", path.slice(home.len(), path.len())));
-    }
-    Ok(path.to_owned())
+    Ok(shorten_home_path(path, &home))
 }
 
 fn format_session_date(modified_ms: f64, now_ms: i64) -> JsString {

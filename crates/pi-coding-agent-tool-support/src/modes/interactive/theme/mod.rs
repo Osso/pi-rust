@@ -1728,6 +1728,7 @@ fn build_cli_highlight_theme() -> HighlightTheme {
     let mut insert = |name: &str, formatter: HighlightFormatter| {
         highlight_theme.insert(name.to_owned(), formatter);
     };
+    insert("default", syntax_formatter(ThemeColor::Text));
     insert("keyword", syntax_formatter(ThemeColor::SyntaxKeyword));
     insert("built_in", syntax_formatter(ThemeColor::SyntaxType));
     insert("literal", syntax_formatter(ThemeColor::SyntaxNumber));
@@ -1794,7 +1795,8 @@ fn try_highlight_code(code: &JsString, language: &JsString) -> Option<Vec<JsStri
 
 /// Get a language identifier from a file path extension.
 pub fn get_language_from_path(file_path: &JsString) -> Option<HighlightLanguage> {
-    let extension = file_path.split('.').last()?.to_lowercase();
+    let file_name = file_path.split('/').filter(|part| !part.is_empty()).last()?;
+    let extension = file_name.split('.').last()?.to_lowercase();
     if extension.is_empty() {
         return None;
     }

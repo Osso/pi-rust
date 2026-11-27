@@ -4,10 +4,10 @@ Match the frozen `coding-agent/src/modes/interactive/components/tool-execution.t
 
 ## What it must do
 
-- [x] Match generic/default/self shells, call/result fallback behavior, renderer state/context and last-component reuse.
+- [x] Match generic/default/self shells, call/result fallback behavior, renderer state/context and last-component reuse. After a renderer throws, do not pass its visible fallback as the next `lastComponent`.
 - [x] Keep call rows visible and run result renderers while output is hidden; unhide the latest result.
-- [x] Limit aggregate text output to head50 + marker + tail50, retaining interleaved image blocks and raw UTF-16 text/JSON.
-- [x] Omit elapsed labels before results unless showLiveElapsed is enabled; final results retain completion time even without a start timestamp.
+- [x] Limit aggregate text output to head50 + marker + tail50, retaining interleaved image blocks and raw UTF-16 text/JSON. A final newline terminates the last line; it does not add an empty line to the 100-line count.
+- [x] Omit elapsed labels before results unless showLiveElapsed is enabled; final results retain completion time even without a start timestamp. Keep a timed-out `wait_agent` row and its result visible because no agent report follows.
 - [x] Completion clocks cover the full JavaScript Date range through the [sole shared date authority](date-format.md).
 - [x] Remove the old per-component interval/poll/deadline behavior; explicit updates drive the frozen component.
 - [x] Preserve fractional/nonfinite image width options through Image rendering; [numeric Image proof](image-numeric-options.md).

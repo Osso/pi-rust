@@ -125,7 +125,7 @@ pub struct MultiAgentExtensionOptions {
     pub create_child_session: Option<ChildAgentSessionFactory>,
     pub desktop_notifier: Option<Arc<dyn DesktopNotifier>>,
     pub runtime_handles: Option<MultiAgentRuntimeHandles>,
-    pub is_agent_view_user_owned: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    pub is_agent_view_user_owned: Arc<AtomicBool>,
     pub on_session_message_sent: Option<OnSessionMessageSent>,
     pub store: Option<Arc<MultiAgentStore>>,
 }
@@ -434,15 +434,10 @@ impl MultiAgentPiRequestHandler {
                 Ok(result.details.unwrap_or(Value::Null))
             }
             Ok("agents.current") => select_current_agent(&self.runtime.store),
-            Ok("agents.select") => select_agent(
-                &self.runtime.store,
-                &params,
-                self.runtime
-                    .options
-                    .is_agent_view_user_owned
-                    .as_ref()
-                    .is_some_and(|is_user_owned| is_user_owned()),
-            ),
+            Ok("agents.select") => {
+                let view_is_user_owned = self.runtime.options.is_agent_view_user_owned.load(Ordering::SeqCst);
+                select_agent(&self.runtime.store, &params, view_is_user_owned).await
+            }
             Ok("messages.last") => {
                 let session_manager = ctx.session_manager()?;
                 let manager = session_manager;
@@ -497,23 +492,29 @@ fn select_current_agent(store: &MultiAgentStore) -> Result<Value, HandlerError> 
     })
 }
 
-fn select_agent(store: &MultiAgentStore, params: &Value, is_user_owned: bool) -> Result<Value, HandlerError> {
-    let agent_id = normalize_select_agent_id(params)?;
-    if is_user_owned {
-        return Err(HandlerError::new(
-            "pi.agents.select is unavailable in interactive mode; only the user can switch the agent view",
-        ));
-    }
-    if agent_id == MAIN_THREAD_AGENT_ID {
-        store.clear_selected_agent_view();
-        return Ok(json!({"agent": create_main_thread_snapshot()}));
-    }
-    match store.select_agent_view_with_status(&agent_id) {
-        crate::core::multi_agent_store::AgentViewSelectionResult::Ok(agent) => Ok(json!({"agent": agent})),
-        crate::core::multi_agent_store::AgentViewSelectionResult::NotFound { .. } => {
-            Err(HandlerError::new(js_format!("Agent not found: {}", agent_id)))
+fn select_agent<'a>(
+    store: &'a MultiAgentStore,
+    params: &'a Value,
+    view_is_user_owned: bool,
+) -> BoxFuture<'a, Result<Value, HandlerError>> {
+    Box::pin(async move {
+        let agent_id = normalize_select_agent_id(params)?;
+        if view_is_user_owned {
+            return Err(HandlerError::new(
+                "pi.agents.select is unavailable in interactive mode; only the user can switch the agent view",
+            ));
         }
-    }
+        if agent_id == MAIN_THREAD_AGENT_ID {
+            store.clear_selected_agent_view();
+            return Ok(json!({"agent": create_main_thread_snapshot()}));
+        }
+        match store.select_agent_view_with_status(&agent_id) {
+            crate::core::multi_agent_store::AgentViewSelectionResult::Ok(agent) => Ok(json!({"agent": agent})),
+            crate::core::multi_agent_store::AgentViewSelectionResult::NotFound { .. } => {
+                Err(HandlerError::new(js_format!("Agent not found: {}", agent_id)))
+            }
+        }
+    })
 }
 
 fn normalize_select_agent_id(params: &Value) -> Result<JsString, HandlerError> {

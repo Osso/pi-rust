@@ -6,8 +6,11 @@ use pi_ai::request::CallbackError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pi_agent_core::agent::types::AgentMessage;
+use pi_agent_core::agent::AgentMessageIdentity;
+use pi_agent_core::agent::types::{AgentEvent, AgentMessage};
 use pi_ai::types::{AssistantContent, AssistantMessage, ImageContent, StopReason};
+use pi_coding_agent_core::core::agent_session::is_duplicate_turn_guard_message;
+use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use tokio::task::JoinHandle;
@@ -16,7 +19,7 @@ use crate::core::agent_session::{AgentSession, AgentSessionEvent, ExtensionBindi
 use crate::core::agent_session_runtime::AgentSessionRuntime;
 use crate::core::assistant_narration::get_assistant_content_text;
 use crate::core::extensions::types::{ExtensionError, ExtensionMode};
-use crate::core::output_guard::{flush_raw_stdout, write_raw_stdout};
+use crate::core::output_guard::{flush_raw_stdout, wait_for_raw_stdout_backpressure, write_raw_stdout};
 use crate::core::session_control_db::get_control_db_path;
 use crate::modes::extension_actions::command_context_actions;
 use crate::modes::json_event::to_json_print_mode_event;
@@ -46,11 +49,17 @@ pub struct PrintModeOptions {
     pub initial_images: Option<Vec<ImageContent>>,
 }
 
+struct PrintSubscriptions {
+    owner: AgentSession,
+    session_id: u64,
+    agent_id: Option<u64>,
+}
+
 struct PrintState {
     mode: PrintMode,
     session: Mutex<AgentSession>,
     runtime: AgentSessionRuntime,
-    subscription: Mutex<Option<(AgentSession, u64)>>,
+    subscription: Mutex<Option<PrintSubscriptions>>,
     shutdown_started: AtomicBool,
     shutdown_signal_seen: AtomicBool,
     shutdown_complete: tokio::sync::watch::Sender<bool>,
@@ -63,8 +72,11 @@ impl PrintState {
     }
 
     fn clear_subscriptions(&self) {
-        if let Some((owner, id)) = lock(&self.subscription).take() {
-            owner.unsubscribe(id);
+        if let Some(subscriptions) = lock(&self.subscription).take() {
+            subscriptions.owner.unsubscribe(subscriptions.session_id);
+            if let Some(agent_id) = subscriptions.agent_id {
+                subscriptions.owner.agent().unsubscribe(agent_id);
+            }
         }
     }
 
@@ -126,12 +138,12 @@ async fn run_print_body(state: &Arc<PrintState>, options: &PrintModeOptions) -> 
         }
     }
     match run_prompts(state, options).await {
-        Ok(()) => {
+        Ok(last_prompt_added_messages) => {
             let assistant_message = find_last_printable_assistant_message(&state.current_session().state().messages);
-            if state.mode == PrintMode::Text {
-                Ok(write_text_result(assistant_message))
-            } else if assistant_message.as_ref().is_some_and(report_assistant_error) {
+            if assistant_message.as_ref().is_some_and(report_assistant_error) {
                 Ok(1)
+            } else if state.mode == PrintMode::Text && last_prompt_added_messages {
+                Ok(write_text_result(assistant_message))
             } else {
                 Ok(0)
             }
@@ -144,29 +156,45 @@ async fn run_print_body(state: &Arc<PrintState>, options: &PrintModeOptions) -> 
     }
 }
 
-async fn run_prompts(state: &Arc<PrintState>, options: &PrintModeOptions) -> Result<(), CallbackError> {
+async fn run_prompts(state: &Arc<PrintState>, options: &PrintModeOptions) -> Result<bool, CallbackError> {
     rebind_session(state).await?;
+    let mut last_prompt_added_messages = true;
     if let Some(message) = options.initial_message.as_ref().filter(|message| !message.is_empty()) {
-        state
-            .current_session()
-            .prompt(
-                message,
-                PromptOptions {
-                    images: options.initial_images.clone(),
-                    ..PromptOptions::default()
-                },
-            )
-            .await
-            .map_err(CallbackError::from)?;
+        last_prompt_added_messages = prompt_and_track_last_message(
+            state,
+            message,
+            PromptOptions {
+                images: options.initial_images.clone(),
+                ..PromptOptions::default()
+            },
+        )
+        .await?;
     }
     for message in &options.messages {
-        state
-            .current_session()
-            .prompt(message, PromptOptions::default())
-            .await
-            .map_err(CallbackError::from)?;
+        last_prompt_added_messages = prompt_and_track_last_message(state, message, PromptOptions::default()).await?;
     }
-    Ok(())
+    Ok(last_prompt_added_messages)
+}
+
+async fn prompt_and_track_last_message(
+    state: &Arc<PrintState>,
+    message: &JsString,
+    options: PromptOptions,
+) -> Result<bool, CallbackError> {
+    let previous_message = last_message_identity(&state.current_session());
+    state
+        .current_session()
+        .prompt(message, options)
+        .await
+        .map_err(CallbackError::from)?;
+    Ok(last_message_identity(&state.current_session()) != previous_message)
+}
+
+fn last_message_identity(session: &AgentSession) -> Option<AgentMessageIdentity> {
+    session
+        .agent()
+        .find_last_message_with_identity(|_| true)
+        .map(|(_, identity)| identity)
 }
 
 fn write_text_result(assistant_message: Option<AssistantMessage>) -> i32 {
@@ -224,13 +252,13 @@ fn is_printable_assistant_message(message: &AssistantMessage) -> bool {
         .content
         .iter()
         .filter_map(get_assistant_content_text)
-        .any(|text| !text.is_empty())
+        .any(|text| !text.trim().is_empty())
 }
 
 fn find_last_printable_assistant_message(messages: &[AgentMessage]) -> Option<AssistantMessage> {
     for message in messages.iter().rev() {
         match message {
-            AgentMessage::ToolResult(result) if result.tool_name == "end_turn" && !result.is_error => continue,
+            AgentMessage::ToolResult(result) if result.tool_name == "end_turn" => continue,
             AgentMessage::Assistant(assistant) => {
                 if is_printable_assistant_message(assistant) {
                     return Some(assistant.as_ref().clone());
@@ -245,6 +273,7 @@ fn find_last_printable_assistant_message(messages: &[AgentMessage]) -> Option<As
                 return None;
             }
             AgentMessage::Custom(_) => continue,
+            AgentMessage::User(_) if is_duplicate_turn_guard_message(message) => continue,
             _ => return None,
         }
     }
@@ -278,12 +307,30 @@ async fn rebind_session(state: &Arc<PrintState>) -> Result<(), CallbackError> {
     write_diagnostics_to_stderr(&take_unreported_diagnostics(&state.runtime));
     state.clear_subscriptions();
     let json_mode = state.mode == PrintMode::Json;
-    let id = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
+    let session_id = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
         if json_mode {
             write_json_line(&to_json_print_mode_event(event));
         }
     }));
-    *lock(&state.subscription) = Some((session.clone(), id));
+    let agent_id = if json_mode {
+        Some(
+            session
+                .agent()
+                .subscribe(Arc::new(|_event: AgentEvent, _signal: AbortSignal| {
+                    Box::pin(async {
+                        wait_for_raw_stdout_backpressure().await;
+                        Ok(())
+                    })
+                })),
+        )
+    } else {
+        None
+    };
+    *lock(&state.subscription) = Some(PrintSubscriptions {
+        owner: session.clone(),
+        session_id,
+        agent_id,
+    });
     let mode = if state.mode == PrintMode::Json {
         ExtensionMode::Json
     } else {

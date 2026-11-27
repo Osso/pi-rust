@@ -36,7 +36,6 @@ use pi_tui::components::editor::EditorOptions;
 use pi_tui::components::loader::Loader;
 use pi_tui::components::spacer::Spacer;
 use pi_tui::components::text::Text;
-use pi_tui::fuzzy::fuzzy_filter;
 use pi_tui::terminal::Terminal;
 use pi_tui::tui::{
     Component, ComponentRef, Container, FlowRenderRegion, Focusable, OverlayHandle, OverlayOptions, RenderRegion,
@@ -59,12 +58,14 @@ use crate::core::keybindings::KeybindingsManager;
 use crate::core::model_resolver::{find_exact_model_reference_match, resolve_model_scope_from_models};
 use crate::core::multi_agent_store::{AgentLifecycle, AgentSnapshot, MultiAgentStore, lifecycle_name};
 use crate::core::permissions::presets::{SandboxProfileName, SandboxProfileScope};
-use crate::core::runtime_message_markers::is_duplicate_turn_assistant_message;
+use crate::core::runtime_message_markers::{RuntimeMessageMarker, is_duplicate_turn_assistant_message};
 use crate::core::session_control_db::{ControlDbError, ControlDbErrorKind};
 use crate::core::session_manager::{CompactionEntry, KnownSessionEntry, SessionEntry, SessionManager};
 use crate::core::settings_manager::TreeFilterMode;
 use crate::core::source_info::{SourceInfo, SourceScope};
 use crate::core::trust_manager::ProjectTrustStore;
+use crate::modes::interactive::compaction_queue_delivery::deliver_compaction_queue_prompts;
+use crate::modes::interactive::compaction_queue_delivery::{PromptFuture, PromptPreflightCallback};
 use crate::modes::interactive::components::agent_selection_banner::AgentSelectionBannerComponent;
 use crate::modes::interactive::components::agent_switcher::AgentSwitcherComponent;
 use crate::modes::interactive::components::approval_selector::{ApprovalSelectorComponent, ApprovalSelectorOptions};
@@ -116,14 +117,14 @@ use crate::modes::interactive::interactive_root_compositor::{
 };
 use crate::modes::interactive::login_options::get_login_provider_options;
 use crate::modes::interactive::login_options::get_logout_provider_options;
-use crate::modes::interactive::model_search::{ModelSearchItem, get_model_search_candidates, list_selectable_models};
+use crate::modes::interactive::model_search::{ModelSearchItem, list_selectable_models, search_models};
 use crate::modes::interactive::scoped_model_patterns::{create_scoped_model_pattern_mapper, scoped_model_id};
 use crate::modes::interactive::theme::{Theme, ThemeColor, with_theme};
 use crate::utils::fs_watch::{FS_WATCH_RETRY_DELAY_MS, WatchEventKind, watch_with_error_handler};
 use crate::utils::git::parse_git_url;
 use crate::utils::paths::{
     PathInputOptions, get_cwd_relative_path, node_basename, node_dirname, node_extname, node_is_absolute, node_join,
-    node_resolve, relative_path, resolve_path,
+    node_resolve, relative_path, resolve_path, shorten_home_path,
 };
 use crate::utils::shell::kill_tracked_detached_children;
 use crate::utils::uncaught::{ERROR, format_uncaught, set_process_crash_handler, swallow_panics, throw_uncaught};
@@ -368,7 +369,7 @@ fn model_argument_completions(models: &[Model], prefix: &JsString) -> Option<Vec
             name: Some(model.name.clone()),
         })
         .collect();
-    let filtered = fuzzy_filter(&items, prefix, get_model_search_candidates);
+    let filtered = search_models(&items, prefix, |item| item.clone());
     if filtered.is_empty() {
         return None;
     }
@@ -601,10 +602,7 @@ type ResourceDisplayResult<T> = Result<T, pi_js_compat::node_error::NativeNodeEr
 
 pub(crate) fn format_display_path(path: &JsString) -> ResourceDisplayResult<JsString> {
     let home = pi_js_compat::node_os::homedir()?;
-    if path.starts_with(&home) {
-        return Ok(js_format!("~{}", path.slice(home.len(), path.len())));
-    }
-    Ok(path.to_owned())
+    Ok(shorten_home_path(path, &home))
 }
 
 pub(crate) fn format_extension_display_path(path: &JsString) -> ResourceDisplayResult<JsString> {
@@ -2071,6 +2069,55 @@ fn with_mode<R>(id: usize, f: impl FnOnce(Rc<InteractiveMode>) -> R) -> Option<R
     })
 }
 
+fn create_compaction_queue_delivery_error_handler(
+    mode_id: usize,
+) -> Rc<dyn Fn(crate::core::agent_session::AgentSessionError)> {
+    Rc::new(move |error| {
+        if let Some(mode) = with_mode(mode_id, |mode| mode) {
+            mode.show_compaction_queue_delivery_error(&error);
+        }
+    })
+}
+
+fn create_compaction_queue_prompt_error_handler(
+    mode_id: usize,
+    restore_queue: Vec<CompactionQueuedMessage>,
+) -> Rc<dyn Fn(crate::core::agent_session::AgentSessionError, bool)> {
+    Rc::new(move |error, accepted| {
+        if let Some(mode) = with_mode(mode_id, |mode| mode) {
+            if accepted {
+                mode.restore_compaction_queue(restore_queue.clone(), error.message());
+            } else {
+                mode.show_compaction_queue_delivery_error(&error);
+            }
+        }
+    })
+}
+
+fn prompt_compaction_queue_message(
+    session: AgentSession,
+    message: CompactionQueuedMessage,
+    preflight_result: PromptPreflightCallback,
+) -> PromptFuture<crate::core::agent_session::AgentSessionError> {
+    let streaming_behavior = if message.mode == "steer" {
+        StreamingBehavior::Steer
+    } else {
+        StreamingBehavior::FollowUp
+    };
+    Box::pin(async move {
+        session
+            .prompt(
+                &message.text,
+                PromptOptions {
+                    streaming_behavior: Some(streaming_behavior),
+                    preflight_result: Some(preflight_result),
+                    ..PromptOptions::default()
+                },
+            )
+            .await
+    })
+}
+
 /// Completes an extension UI request with the value the mode sends back.
 async fn await_ui_response<T, E: Into<HandlerError>>(
     receiver: tokio::sync::oneshot::Receiver<Result<T, E>>,
@@ -2825,6 +2872,7 @@ pub struct InteractiveMode {
     is_bash_mode: Cell<bool>,
     streaming_component: RefCell<Option<ComponentRef>>,
     streaming_message: RefCell<Option<AssistantMessage>>,
+    duplicate_turn_assistant_messages: RefCell<Vec<(JsString, pi_ai::types::AssistantMessage)>>,
     pending_tools: RefCell<IndexMap<JsString, ComponentRef>>,
     executing_tool_names: RefCell<IndexMap<JsString, String>>,
     executing_tool_started_at: RefCell<IndexMap<JsString, f64>>,
@@ -3168,6 +3216,7 @@ impl InteractiveMode {
             is_bash_mode: Cell::new(false),
             streaming_component: RefCell::new(None),
             streaming_message: RefCell::new(None),
+            duplicate_turn_assistant_messages: RefCell::new(Vec::new()),
             pending_tools: RefCell::new(IndexMap::new()),
             executing_tool_names: RefCell::new(IndexMap::new()),
             executing_tool_started_at: RefCell::new(IndexMap::new()),
@@ -3822,11 +3871,9 @@ impl InteractiveMode {
         if elapsed_ms < MIN_VISIBLE_ELAPSED_MS {
             return;
         }
-        if !message
-            .content
-            .iter()
-            .any(|content| matches!(content, pi_ai::types::AssistantContent::ToolCall(_)))
-        {
+        if !message.content.iter().any(
+            |content| matches!(content, pi_ai::types::AssistantContent::ToolCall(call) if call.name != "wait_agent"),
+        ) {
             return;
         }
         let duration = format_elapsed_duration(elapsed_ms);
@@ -3843,12 +3890,6 @@ impl InteractiveMode {
 
     fn cwd(&self) -> JsString {
         self.session().cwd().to_owned()
-    }
-
-    /// `selectAgentViewFromBridge`.
-    pub fn select_agent_view_from_bridge(&self, agent_id: &JsString) -> bool {
-        self.select_agent_view(agent_id)
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
     }
 
     /// `selectAgentView`.
@@ -3988,15 +4029,19 @@ impl InteractiveMode {
                     mode.ui.request_render();
                     return true;
                 }
-                if !mode.session().is_streaming() {
-                    return false;
-                }
-                tokio::task::spawn_local(async move {
-                    if let Err(error) = mode.cancel_streaming_and_submit_queued_messages().await {
-                        mode.show_error(&error.message);
-                    }
-                });
-                true
+                let session = mode.session();
+                InteractiveMode::dispatch_streaming_interrupt(
+                    session.is_streaming(),
+                    session.is_compacting(),
+                    || session.abort_compaction(),
+                    || {
+                        tokio::task::spawn_local(async move {
+                            if let Err(error) = mode.cancel_streaming_and_submit_queued_messages().await {
+                                mode.show_error(&error.message);
+                            }
+                        });
+                    },
+                )
             })
             .unwrap_or(false);
             TuiInputListenerResult {
@@ -4005,6 +4050,23 @@ impl InteractiveMode {
             }
         }));
         self.interrupt_input_listener.set(Some(listener));
+    }
+
+    fn dispatch_streaming_interrupt(
+        is_streaming: bool,
+        is_compacting: bool,
+        abort_compaction: impl FnOnce(),
+        cancel_turn: impl FnOnce(),
+    ) -> bool {
+        if !is_streaming {
+            return false;
+        }
+        if is_compacting {
+            abort_compaction();
+        } else {
+            cancel_turn();
+        }
+        true
     }
 
     fn restore_previous_agent_selection(&self, agent_id: Option<&JsString>) {
@@ -4615,7 +4677,8 @@ impl InteractiveMode {
                 current.lifecycle,
                 AgentLifecycle::Completed | AgentLifecycle::Failed | AgentLifecycle::Aborted
             ) {
-                self.select_agent_view_from_bridge(&"main".into());
+                self.select_agent_view(&"main".into())
+                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                 continue;
             }
             let transcript_path = current
@@ -5202,6 +5265,7 @@ impl InteractiveMode {
                     }),
                     full_output_path,
                 );
+                component_value.set_expanded(self.tool_output_expanded.get());
                 self.chat_container.borrow_mut().add_child(component(component_value));
             }
             role if role == "compactionSummary" => {
@@ -5311,7 +5375,9 @@ impl InteractiveMode {
         source_cwd: Option<&JsString>,
         populate_history: bool,
     ) {
-        self.clear_pending_tools();
+        let live_pending_tools = std::mem::take(&mut *self.pending_tools.borrow_mut());
+        let session_id = self.session().session_manager().get_session_id().to_owned();
+        let mut duplicate_turn_assistant_messages = self.duplicate_turn_assistant_messages.borrow().clone();
         let tool_cwd = source_cwd.cloned().unwrap_or_else(|| self.cwd());
         let mut rendered_pending_tools: IndexMap<JsString, ComponentRef> = IndexMap::new();
         for entry in entries {
@@ -5320,7 +5386,20 @@ impl InteractiveMode {
                 continue;
             }
             for message in crate::core::session_manager::session_entry_to_context_messages(entry) {
-                self.render_session_message(message, &mut rendered_pending_tools, &tool_cwd, populate_history);
+                if Self::take_marked_duplicate_turn_assistant(
+                    &message,
+                    &session_id,
+                    &mut duplicate_turn_assistant_messages,
+                ) {
+                    continue;
+                }
+                self.render_session_message(
+                    message,
+                    &mut rendered_pending_tools,
+                    &live_pending_tools,
+                    &tool_cwd,
+                    populate_history,
+                );
             }
         }
         for (tool_call_id, component_ref) in rendered_pending_tools {
@@ -5342,11 +5421,29 @@ impl InteractiveMode {
         self.ui.request_render();
     }
 
+    fn take_marked_duplicate_turn_assistant(
+        message: &AgentMessage,
+        session_id: &JsString,
+        marked_messages: &mut Vec<(JsString, pi_ai::types::AssistantMessage)>,
+    ) -> bool {
+        let AgentMessage::Assistant(assistant) = message else {
+            return false;
+        };
+        let Some(index) = marked_messages.iter().position(|(marked_session_id, duplicate)| {
+            marked_session_id == session_id && duplicate == assistant.as_ref()
+        }) else {
+            return false;
+        };
+        marked_messages.remove(index);
+        true
+    }
+
     /// `renderSessionItems` message branch.
     fn render_session_message(
         &self,
         message: AgentMessage,
         rendered_pending_tools: &mut IndexMap<JsString, ComponentRef>,
+        live_pending_tools: &IndexMap<JsString, ComponentRef>,
         tool_cwd: &JsString,
         populate_history: bool,
     ) {
@@ -5357,12 +5454,15 @@ impl InteractiveMode {
                     let pi_ai::types::AssistantContent::ToolCall(call) = content else {
                         continue;
                     };
-                    let component_ref = self.create_tool_component(
-                        &call.name,
-                        &call.id,
-                        JsValue::Object(call.arguments.clone()),
-                        tool_cwd,
-                    );
+                    let tool_call_id: JsString = call.id.clone().into();
+                    let component_ref = live_pending_tools.get(&tool_call_id).cloned().unwrap_or_else(|| {
+                        self.create_tool_component(
+                            &call.name,
+                            &call.id,
+                            JsValue::Object(call.arguments.clone()),
+                            tool_cwd,
+                        )
+                    });
                     if let Some(component_value) = component_ref
                         .borrow_mut()
                         .as_any_mut()
@@ -5947,12 +6047,12 @@ impl InteractiveMode {
             .into_iter()
             .filter(|command| !builtin_names.contains(&command.invocation_name))
             .collect();
-        let extension_command_names: HashSet<JsString> =
-            extension_commands.iter().map(|command| command.name.clone()).collect();
+        let mut taken_command_names = builtin_names;
+        taken_command_names.extend(extension_commands.iter().map(|command| command.invocation_name.clone()));
         let templates = self.session().prompt_templates();
         for template in templates
             .into_iter()
-            .filter(|template| !extension_command_names.contains(&template.name))
+            .filter(|template| !taken_command_names.contains(&template.name))
         {
             let mut slash = SlashCommand::new(&template.name);
             slash.description =
@@ -6375,6 +6475,14 @@ impl InteractiveMode {
 
     fn toggle_thinking_block_visibility(&self) {
         let hidden = !self.hide_thinking_block.get();
+        self.set_thinking_block_hidden(hidden);
+        self.show_status(&js_format!(
+            "Thinking blocks: {}",
+            if hidden { "hidden" } else { "visible" }
+        ));
+    }
+
+    fn set_thinking_block_hidden(&self, hidden: bool) {
         self.hide_thinking_block.set(hidden);
         self.settings_mut(|settings| settings.set_hide_thinking_block(hidden));
         self.chat_container.borrow_mut().clear();
@@ -6393,23 +6501,34 @@ impl InteractiveMode {
             }
             self.transcript_tail_container.borrow_mut().add_child(streaming);
         }
-        self.show_status(&js_format!(
-            "Thinking blocks: {}",
-            if hidden { "hidden" } else { "visible" }
-        ));
     }
 
     fn cycle_thinking_level(&self) {
-        let result = self.session().cycle_thinking_level();
-        match result {
-            Ok(None) => self.show_status("Current model does not support thinking"),
-            Ok(Some(level)) => {
-                self.footer.borrow_mut().invalidate();
-                self.update_editor_border_color();
-                self.show_status(&js_format!("Thinking level: {}", level.as_str()));
+        let target = match self.resolve_viewed_session_target() {
+            Ok(target) => target,
+            Err(error) => {
+                self.show_error(error.message);
+                return;
             }
-            Err(error) => self.show_error(error.message()),
+        };
+        let level = match target.cycle_thinking_level().map_err(CallbackError::from) {
+            Ok(Some(level)) => level,
+            Ok(None) => {
+                self.show_status("Current model does not support thinking");
+                return;
+            }
+            Err(error) => {
+                self.show_error(error.message);
+                return;
+            }
+        };
+        if let Err(error) = self.refresh_selected_agent_footer_override() {
+            self.show_error(error.message);
+            return;
         }
+        self.footer.borrow_mut().invalidate();
+        self.update_editor_border_color();
+        self.show_status(&js_format!("Thinking level: {}", level.as_str()));
         self.ui.request_render();
     }
 
@@ -6888,6 +7007,7 @@ fn read_other_hotkeys() -> JsString {
             (&["app.model.cycleForward", "app.model.cycleBackward"], "Cycle models"),
             (&["app.model.select"], "Open model selector"),
             (&["app.tools.expand"], "Toggle tool output expansion"),
+            (&["app.tool.background"], "Detach running tool to background"),
             (&["app.thinking.toggle"], "Toggle thinking block visibility"),
             (&["app.editor.external"], "Edit message in external editor"),
             (&["app.message.followUp"], "Queue follow-up message"),
@@ -7021,6 +7141,16 @@ fn read_pipe_text(pipe: Option<impl std::io::Read>) -> JsString {
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut pipe, &mut bytes).unwrap_or_else(|error| throw_uncaught(ERROR, error.to_string()));
     String::from_utf8_lossy(&bytes).as_ref().into()
+}
+
+fn remove_share_directory(path: &JsString) -> Result<(), pi_js_compat::node_error::NativeNodeError> {
+    match std::fs::remove_dir_all(encode_node_utf8(path)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(pi_js_compat::node_error::NativeNodeError::from(
+            pi_js_compat::node_fs::node_rm_recursive_error_record(&error, path),
+        )),
+    }
 }
 
 struct GhGistRun {
@@ -7915,7 +8045,10 @@ impl InteractiveMode {
             };
             if !command.is_empty() {
                 if self.session().is_bash_running() {
-                    self.show_warning("A bash command is already running. Press Esc to cancel it first.");
+                    self.show_warning(&js_format!(
+                        "A bash command is running. Press {} to cancel it first.",
+                        key_text("app.interrupt")
+                    ));
                     self.editor().borrow_mut().set_text(&text)?;
                     return Ok(());
                 }
@@ -7952,7 +8085,7 @@ impl InteractiveMode {
         self.add_submitted_text_to_history(&text)?;
         self.clear_editor()?;
         if session.is_streaming() {
-            if let Err(error) = session
+            match session
                 .prompt(
                     &text,
                     PromptOptions {
@@ -7963,7 +8096,9 @@ impl InteractiveMode {
                 )
                 .await
             {
-                self.show_error(error.message());
+                Ok(()) if session.is_streaming() => self.defer_clipboard_temp_file_cleanup(&session, &text),
+                Ok(()) => self.clipboard_temp_files.borrow_mut().cleanup_referenced_in(&text),
+                Err(error) => self.show_error(error.message()),
             }
             if self.remove_provisional_user_messages() {
                 self.ui.request_render();
@@ -8375,18 +8510,7 @@ impl InteractiveMode {
                 mode.ui.request_render();
             }),
             on_hide_thinking_block_change: callback!(|mode: Rc<InteractiveMode>, hidden: bool| {
-                mode.hide_thinking_block.set(hidden);
-                mode.settings_mut(|settings| settings.set_hide_thinking_block(hidden));
-                for child in mode.chat_container.borrow().children().to_vec() {
-                    if let Some(component) = child
-                        .borrow_mut()
-                        .as_any_mut()
-                        .and_then(|any| any.downcast_mut::<AssistantMessageComponent>())
-                    {
-                        component.set_hide_thinking_block(hidden);
-                    }
-                }
-                mode.rebuild_chat_from_messages();
+                mode.set_thinking_block_hidden(hidden);
             }),
             on_hide_tool_output_change: callback!(|mode: Rc<InteractiveMode>, hidden: bool| {
                 mode.settings_mut(|settings| settings.set_hide_tool_output(hidden));
@@ -8466,6 +8590,9 @@ impl InteractiveMode {
             }),
             on_show_terminal_progress_change: callback!(|mode: Rc<InteractiveMode>, enabled: bool| {
                 mode.settings_mut(|settings| settings.set_show_terminal_progress(enabled));
+                if !enabled {
+                    mode.ui.terminal().borrow_mut().set_progress(false);
+                }
             }),
             on_warnings_change: callback!(
                 |mode: Rc<InteractiveMode>, warnings: crate::core::settings_manager::Settings| {
@@ -8498,7 +8625,8 @@ impl InteractiveMode {
         let mode = self.ui_id.get();
         let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |agent_id| {
             with_mode(mode, |mode| {
-                mode.select_agent_view_from_bridge(&agent_id);
+                mode.select_agent_view(&agent_id)
+                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                 mode.restore_editor();
             });
         });
@@ -8788,12 +8916,7 @@ impl InteractiveMode {
                     .await;
             }
             Ok(None) => {
-                let message = if target.scoped_models().is_empty() {
-                    "Only one model available"
-                } else {
-                    "Only one model in scope"
-                };
-                self.show_status(message);
+                self.show_status("No other model in scope; use /scoped-models to choose models to cycle");
             }
             Err(error) => self.show_error(error.message),
         }
@@ -9227,6 +9350,10 @@ impl InteractiveMode {
         }
     }
 
+    fn show_compaction_queue_delivery_error(&self, error: &crate::core::agent_session::AgentSessionError) {
+        self.show_error(&js_format!("Failed to send queued message: {}", error.message()));
+    }
+
     fn restore_compaction_queue(&self, queued: Vec<CompactionQueuedMessage>, error: &JsString) {
         self.session().clear_queue();
         let count = queued.len();
@@ -9245,56 +9372,73 @@ impl InteractiveMode {
             return;
         }
         self.update_pending_messages_display();
-        let result: Result<(), crate::core::agent_session::AgentSessionError> = async {
-            if will_retry {
-                for message in &queued {
-                    self.deliver_compaction_message(message).await?;
-                }
-                self.update_pending_messages_display();
-                return Ok(());
-            }
-            let first = queued
-                .iter()
-                .position(|message| !self.is_extension_command(&message.text));
-            let Some(first) = first else {
-                for message in &queued {
-                    self.session().prompt(&message.text, PromptOptions::default()).await?;
-                }
-                return Ok(());
-            };
-            for message in &queued[..first] {
-                self.session().prompt(&message.text, PromptOptions::default()).await?;
-            }
-            let session = self.session();
-            let prompt = queued[first].clone();
-            let restore = queued.clone();
-            let mode_id = self.ui_id.get();
-            tokio::task::spawn_local(async move {
-                let options = PromptOptions {
-                    streaming_behavior: Some(if prompt.mode == "steer" {
-                        StreamingBehavior::Steer
-                    } else {
-                        StreamingBehavior::FollowUp
-                    }),
-                    ..PromptOptions::default()
-                };
-                if let Err(error) = session.prompt(&prompt.text, options).await
-                    && let Some(mode) = with_mode(mode_id, |mode| mode)
-                {
-                    mode.restore_compaction_queue(restore, error.message());
-                }
-            });
-            tokio::task::yield_now().await;
-            for message in &queued[first + 1..] {
-                self.deliver_compaction_message(message).await?;
-            }
+
+        if will_retry {
+            self.deliver_compaction_queue_on_retry(&queued).await;
             self.update_pending_messages_display();
-            Ok(())
+            return;
         }
-        .await;
-        if let Err(error) = result {
-            self.restore_compaction_queue(queued, error.message());
+
+        let first_prompt = queued
+            .iter()
+            .position(|message| !self.is_extension_command(&message.text));
+        let Some(first_prompt) = first_prompt else {
+            self.prompt_compaction_queue_messages(&queued).await;
+            return;
+        };
+        self.prompt_compaction_queue_messages(&queued[..first_prompt]).await;
+
+        let result = self
+            .deliver_compaction_prompt_suffix(&queued[first_prompt..], queued.clone())
+            .await;
+        if result.is_err() {
+            self.restore_compaction_queue(
+                queued,
+                &JsString::from("Queued prompt ended before reporting its preflight result"),
+            );
+            return;
         }
+        self.update_pending_messages_display();
+    }
+
+    async fn deliver_compaction_queue_on_retry(&self, queued: &[CompactionQueuedMessage]) {
+        for message in queued {
+            if let Err(error) = self.deliver_compaction_message(message).await {
+                self.show_compaction_queue_delivery_error(&error);
+            }
+        }
+    }
+
+    async fn prompt_compaction_queue_messages(&self, messages: &[CompactionQueuedMessage]) {
+        let session = self.session();
+        for message in messages {
+            if let Err(error) = session.prompt(&message.text, PromptOptions::default()).await {
+                self.show_compaction_queue_delivery_error(&error);
+            }
+        }
+    }
+
+    async fn deliver_compaction_prompt_suffix(
+        &self,
+        messages: &[CompactionQueuedMessage],
+        restore_queue: Vec<CompactionQueuedMessage>,
+    ) -> Result<(), crate::modes::interactive::compaction_queue_delivery::CompactionQueueDeliveryError> {
+        let on_delivery_error = create_compaction_queue_delivery_error_handler(self.ui_id.get());
+        let on_prompt_error = create_compaction_queue_prompt_error_handler(self.ui_id.get(), restore_queue);
+        let prompt_session = self.session();
+        let prompt = move |message, preflight_result| {
+            prompt_compaction_queue_message(prompt_session.clone(), message, preflight_result)
+        };
+
+        deliver_compaction_queue_prompts(
+            messages,
+            |message| self.is_extension_command(&message.text),
+            |message| Box::pin(async move { self.deliver_compaction_message(&message).await }),
+            prompt,
+            on_prompt_error,
+            on_delivery_error,
+        )
+        .await
     }
 
     async fn handle_clear_command(&self) {
@@ -9822,8 +9966,16 @@ impl InteractiveMode {
             Ok(_) => {}
         }
 
-        let tmp_path = node_join(pi_js_compat::node_os::tmpdir(), "session.html");
+        let tmp_prefix = node_join(pi_js_compat::node_os::tmpdir(), "pi-share-");
+        let tmp_dir = match pi_js_compat::node_fs::mkdtemp(&tmp_prefix) {
+            Ok(path) => path,
+            Err(error) => crate::utils::uncaught::throw_native_uncaught(*error),
+        };
+        let tmp_path = node_join(tmp_dir.clone(), "session.html");
         if let Err(error) = self.session().export_to_html(Some(&tmp_path)).await {
+            if let Err(cleanup_error) = remove_share_directory(&tmp_dir) {
+                crate::utils::uncaught::throw_native_uncaught(cleanup_error);
+            }
             self.show_error(&(JsString::from("Failed to export session: ") + error.message()));
             return;
         }
@@ -9851,7 +10003,7 @@ impl InteractiveMode {
         let mode_id = self.ui_id.get();
         let abort_pid = Arc::clone(&pid);
         let abort_loader = Rc::downgrade(&loader);
-        let abort_tmp = tmp_path.clone();
+        let abort_tmp_dir = tmp_dir.clone();
         loader.borrow_mut().set_on_abort(Some(Rc::new(move || {
             let child_pid = abort_pid.swap(0, std::sync::atomic::Ordering::SeqCst);
             if child_pid != 0
@@ -9862,9 +10014,11 @@ impl InteractiveMode {
             if let Some(loader) = abort_loader.upgrade() {
                 loader.borrow_mut().dispose();
             }
-            let _ = std::fs::remove_file(encode_node_utf8(&abort_tmp));
             with_mode(mode_id, |mode| {
                 mode.restore_editor();
+                if let Err(error) = remove_share_directory(&abort_tmp_dir) {
+                    crate::utils::uncaught::throw_native_uncaught(error);
+                }
                 mode.show_status("Share cancelled");
             });
         })));
@@ -9873,7 +10027,9 @@ impl InteractiveMode {
             Ok(run) => run,
             Err(message) => {
                 if !signal.aborted() {
-                    self.finish_share_loader(&loader, &tmp_path);
+                    if let Err(error) = self.finish_share_loader(&loader, &tmp_dir) {
+                        crate::utils::uncaught::throw_native_uncaught(error);
+                    }
                     self.show_error(&js_format!("Failed to create gist: {}", message));
                 }
                 return;
@@ -9882,7 +10038,9 @@ impl InteractiveMode {
         if signal.aborted() {
             return;
         }
-        self.finish_share_loader(&loader, &tmp_path);
+        if let Err(error) = self.finish_share_loader(&loader, &tmp_dir) {
+            crate::utils::uncaught::throw_native_uncaught(error);
+        }
 
         if !run.status.success() {
             let stderr = run.stderr.trim();
@@ -9906,10 +10064,14 @@ impl InteractiveMode {
         self.show_status(&js_format!("Share URL: {}\nGist: {}", preview_url, gist_url));
     }
 
-    fn finish_share_loader(&self, loader: &Rc<RefCell<BorderedLoader>>, tmp_path: &JsString) {
-        self.restore_editor();
+    fn finish_share_loader(
+        &self,
+        loader: &Rc<RefCell<BorderedLoader>>,
+        tmp_dir: &JsString,
+    ) -> Result<(), pi_js_compat::node_error::NativeNodeError> {
         loader.borrow_mut().dispose();
-        let _ = std::fs::remove_file(encode_node_utf8(tmp_path));
+        self.restore_editor();
+        remove_share_directory(tmp_dir)
     }
 
     async fn handle_copy_command(&self) {
@@ -10337,9 +10499,7 @@ impl InteractiveMode {
         }
 
         let mode_id = self.ui_id.get();
-        let leaf_for_select = real_leaf_id.clone();
         let on_select: Rc<dyn Fn(JsString, FilterMode)> = Rc::new(move |entry_id: JsString, selected_filter_mode| {
-            let leaf = leaf_for_select.clone();
             let selected_filter_mode = match selected_filter_mode {
                 FilterMode::Default => TreeFilterMode::Default,
                 FilterMode::NoTools => TreeFilterMode::NoTools,
@@ -10349,7 +10509,7 @@ impl InteractiveMode {
             };
             with_mode(mode_id, |mode| {
                 tokio::task::spawn_local(async move {
-                    mode.handle_tree_selection(entry_id, leaf, selected_filter_mode)
+                    mode.handle_tree_selection(entry_id, selected_filter_mode)
                         .await
                         .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                 });
@@ -10388,7 +10548,6 @@ impl InteractiveMode {
     async fn handle_tree_selection(
         &self,
         entry_id: JsString,
-        real_leaf_id: Option<JsString>,
         initial_filter_mode: TreeFilterMode,
     ) -> Result<(), CallbackError> {
         let selected_entry = self.session().session_manager().get_entry(&entry_id).cloned();
@@ -10406,7 +10565,7 @@ impl InteractiveMode {
             }
             return Ok(());
         }
-        if real_leaf_id.as_ref() == Some(&entry_id) {
+        if self.session().session_manager().get_leaf_id() == Some(&entry_id) {
             self.restore_editor();
             self.show_status("Already at this point");
             return Ok(());
@@ -10534,7 +10693,7 @@ impl InteractiveMode {
             {
                 loader.stop();
             }
-            self.status_container.borrow_mut().clear();
+            self.status_container.borrow_mut().remove_child(&loader);
             self.set_prompt_activity(PromptActivitySource::BranchSummary, false);
         }
         self.default_editor.borrow_mut().on_escape = original_on_escape;
@@ -11661,13 +11820,13 @@ impl InteractiveMode {
                             crate::core::settings_manager::SettingsScope::Project
                         }
                     };
+                    mode.restore_editor();
                     if let Err(error) =
                         mode.settings_mut(|settings| settings.set_approval_preset(selection.preset, scope))
                     {
                         mode.show_error(error.message());
                         return;
                     }
-                    mode.restore_editor();
                     mode.show_status(&js_format!(
                         "Saved approval preset to {} settings. Restart pi for this to take effect.",
                         selection.scope.as_str()
@@ -11724,11 +11883,11 @@ impl InteractiveMode {
                         ),
                         SandboxSelectorSelection::Session { profile } => (profile, SandboxProfileScope::Session),
                     };
+                    mode.restore_editor();
                     if let Err(error) = mode.session().set_sandbox_profile(profile, scope) {
                         mode.show_error(error.message());
                         return;
                     }
-                    mode.restore_editor();
                     mode.update_bwrap_status_for_sandbox_profile();
                     mode.show_status(&js_format!(
                         "Saved sandbox profile {} to {} scope.",
@@ -12677,6 +12836,8 @@ impl InteractiveMode {
                 self.executing_tool_started_at
                     .borrow_mut()
                     .insert((tool_call_id.clone()).into(), *started_at);
+                self.start_tool_waiting_timer();
+                self.set_working_message_for_active_tools();
             }
             AgentSessionEvent::Agent(AgentEvent::ToolExecutionEnd {
                 tool_call_id,
@@ -12696,6 +12857,30 @@ impl InteractiveMode {
         }
     }
 
+    fn is_visible_assistant_delta(&self, event: &AgentSessionEvent) -> bool {
+        let AgentSessionEvent::Agent(AgentEvent::MessageUpdate {
+            assistant_message_event,
+            ..
+        }) = event
+        else {
+            return false;
+        };
+        match &**assistant_message_event {
+            pi_ai::types::AssistantMessageEvent::TextDelta { delta, .. } => !delta.is_empty(),
+            pi_ai::types::AssistantMessageEvent::ThinkingDelta { delta, .. } => {
+                !self.hide_thinking_block.get() && !delta.is_empty()
+            }
+            pi_ai::types::AssistantMessageEvent::ThinkingEnd {
+                content_index, partial, ..
+            } => matches!(
+                partial.content.get(*content_index),
+                Some(pi_ai::types::AssistantContent::Thinking(content))
+                    if crate::core::assistant_narration::is_server_narration_signature(content.thinking_signature.as_deref())
+            ),
+            _ => false,
+        }
+    }
+
     async fn handle_event(&self, event: AgentSessionEvent) {
         let (event, runtime_message_marker) = match event {
             AgentSessionEvent::Message(message) => {
@@ -12703,12 +12888,37 @@ impl InteractiveMode {
             }
             other => (other, None),
         };
+        if runtime_message_marker == Some(RuntimeMessageMarker::DuplicateTurnAssistant)
+            && let AgentSessionEvent::Agent(AgentEvent::MessageEnd {
+                message: AgentMessage::Assistant(assistant),
+            }) = &event
+        {
+            let session_id = self.session().session_manager().get_session_id().to_owned();
+            self.duplicate_turn_assistant_messages
+                .borrow_mut()
+                .push((session_id, (**assistant).clone()));
+        }
+        match &event {
+            AgentSessionEvent::Agent(AgentEvent::ModelRequestStart) => self.start_thinking_timer(),
+            AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd) => self.stop_thinking_timer(),
+            AgentSessionEvent::Agent(AgentEvent::AgentStart) => self.close_response_complete_notification(),
+            _ => {}
+        }
+        if let AgentSessionEvent::AgentEnd(event) = &event
+            && !event.will_retry
+        {
+            self.notify_response_complete();
+        }
+        let visible_delta = self.is_visible_assistant_delta(&event);
+        if visible_delta {
+            self.stop_thinking_timer();
+            self.set_default_working_message("Streaming...");
+        }
         if self.handle_hidden_main_session_display_event(&event) {
             return;
         }
         match event {
             AgentSessionEvent::Agent(AgentEvent::AgentStart) => {
-                self.close_response_complete_notification();
                 self.clear_pending_tools();
                 self.executing_tool_names.borrow_mut().clear();
                 self.executing_tool_started_at.borrow_mut().clear();
@@ -12731,12 +12941,7 @@ impl InteractiveMode {
                 self.sync_working_loader_visibility();
                 self.ui.request_render();
             }
-            AgentSessionEvent::Agent(AgentEvent::ModelRequestStart) => {
-                self.start_thinking_timer();
-                self.ui.request_render();
-            }
-            AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd) => {
-                self.stop_thinking_timer();
+            AgentSessionEvent::Agent(AgentEvent::ModelRequestStart | AgentEvent::ModelRequestEnd) => {
                 self.ui.request_render();
             }
             AgentSessionEvent::Agent(AgentEvent::MessageStart { message }) => match &message {
@@ -12779,28 +12984,10 @@ impl InteractiveMode {
                 }
                 AgentMessage::ToolResult(_) => {}
             },
-            AgentSessionEvent::Agent(AgentEvent::MessageUpdate {
-                message,
-                assistant_message_event,
-            }) => {
-                let visible = match &*assistant_message_event {
-                    pi_ai::types::AssistantMessageEvent::TextDelta { delta, .. } => !delta.is_empty(),
-                    pi_ai::types::AssistantMessageEvent::ThinkingDelta { delta, .. } => {
-                        !self.hide_thinking_block.get() && !delta.is_empty()
-                    }
-                    pi_ai::types::AssistantMessageEvent::ThinkingEnd {
-                        content_index, partial, ..
-                    } => {
-                        matches!(partial.content.get(*content_index), Some(pi_ai::types::AssistantContent::Thinking(content))
-                            if crate::core::assistant_narration::is_server_narration_signature(content.thinking_signature.as_deref()))
-                    }
-                    _ => false,
-                };
-                if !visible {
+            AgentSessionEvent::Agent(AgentEvent::MessageUpdate { message, .. }) => {
+                if !visible_delta {
                     return;
                 }
-                self.stop_thinking_timer();
-                self.set_default_working_message("Streaming...");
                 let streaming = self.streaming_component.borrow().clone();
                 if let (Some(streaming), AgentMessage::Assistant(assistant)) = (streaming, &message) {
                     *self.streaming_message.borrow_mut() = Some((**assistant).clone());
@@ -12999,10 +13186,7 @@ impl InteractiveMode {
                     self.ui.request_render();
                 }
             }
-            AgentSessionEvent::AgentEnd(event) => {
-                if !event.will_retry {
-                    self.notify_response_complete();
-                }
+            AgentSessionEvent::AgentEnd(_) => {
                 self.stop_thinking_timer();
                 self.executing_tool_names.borrow_mut().clear();
                 self.executing_tool_started_at.borrow_mut().clear();
@@ -13567,6 +13751,19 @@ mod ui_tests {
     use crate::core::session_manager::SessionManager;
     use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 
+    #[test]
+    fn loaded_resource_paths_shorten_only_home_descendants() {
+        let home = pi_js_compat::node_os::homedir().expect("home directory");
+        let in_home = js_format!("{}/.pi/AGENTS.md", home);
+        assert_eq!(format_display_path(&home).unwrap(), "~");
+        assert_eq!(format_display_path(&in_home).unwrap(), "~/.pi/AGENTS.md");
+
+        let sibling = js_format!("{}-work/AGENTS.md", home);
+        let sibling_cwd = js_format!("{}-work/project", home);
+        assert_eq!(format_display_path(&sibling).unwrap(), sibling);
+        assert_eq!(format_context_path(&sibling, &sibling_cwd).unwrap(), sibling);
+    }
+
     type TerminalLifecycleObserver = Rc<dyn Fn(&'static str) -> Result<(), CallbackError>>;
 
     struct CaptureTerminal {
@@ -13737,6 +13934,73 @@ mod ui_tests {
                 });
                 pump(&mode, &mut events, &terminal, |_| submission.is_finished()).await;
                 submission.await.expect("interactive submission task");
+                assert!(file.exists(), "the queued prompt still needs the clipboard file");
+
+                release.notify_one();
+                pump(&mode, &mut events, &terminal, |_| !file.exists()).await;
+                tokio::time::timeout(Duration::from_secs(5), initial)
+                    .await
+                    .expect("agent run should settle")
+                    .expect("prompt task")
+                    .expect("prompt result");
+
+                assert_eq!(*observed_file.lock().expect("file-state lock"), Some(true));
+                assert!(!file.exists(), "settlement should remove the referenced file");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn streaming_submit_cleans_clipboard_file_after_agent_settlement() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, faux, temp) = build_mode().await;
+                let mut events = start(&mode).await;
+                let file = temp.path().join("pi-clipboard-image.png");
+                std::fs::write(&file, "data").expect("clipboard file");
+                mode.clipboard_temp_files.borrow_mut().track(js_path(&file));
+
+                let entered = Arc::new(tokio::sync::Notify::new());
+                let release = Arc::new(tokio::sync::Notify::new());
+                let observed_file = Arc::new(Mutex::new(None));
+                let first_entered = Arc::clone(&entered);
+                let first_release = Arc::clone(&release);
+                let file_seen_by_model = file.clone();
+                let model_file_state = Arc::clone(&observed_file);
+                faux.set_responses(vec![
+                    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+                        let entered = Arc::clone(&first_entered);
+                        let release = Arc::clone(&first_release);
+                        Box::pin(async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            Ok(faux_assistant_message("Working", Default::default()))
+                        })
+                    })),
+                    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+                        let file = file_seen_by_model.clone();
+                        let observed_file = Arc::clone(&model_file_state);
+                        Box::pin(async move {
+                            *observed_file.lock().expect("file-state lock") = Some(file.exists());
+                            Ok(faux_assistant_message("Described", Default::default()))
+                        })
+                    })),
+                ]);
+
+                let session = mode.session();
+                let initial =
+                    tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("initial response should start");
+
+                let prompt = js_format!("describe {}", js_path(&file));
+                let submit_mode = Rc::clone(&mode);
+                let submit_text = prompt.clone();
+                let submission = tokio::task::spawn_local(async move { submit_mode.submit(submit_text).await });
+                pump(&mode, &mut events, &terminal, |_| submission.is_finished()).await;
+                submission.await.expect("streaming submission task").unwrap();
                 assert!(file.exists(), "the queued prompt still needs the clipboard file");
 
                 release.notify_one();
@@ -15611,6 +15875,35 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn cycle_model_with_no_alternative_reports_scoped_model_guidance() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let only_model = mode
+                    .session()
+                    .model_registry()
+                    .find("faux", "faux-1")
+                    .expect("fixture model");
+                mode.session()
+                    .set_scoped_models(vec![crate::core::model_resolver::ScopedModel {
+                        model: only_model,
+                        thinking_level: None,
+                    }]);
+
+                mode.cycle_model(CycleDirection::Forward).await;
+
+                let chat = chat_text(&mode);
+                assert!(
+                    chat.contains("No other model in scope; use /scoped-models to choose models to cycle"),
+                    "{chat:?}"
+                );
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn viewed_child_cycle_routes_live_targets_and_preserves_frozen_errors() {
         mod oracle {
             include!(concat!(
@@ -15635,10 +15928,9 @@ mod ui_tests {
                     *mode.child_view.borrow_mut() = Some(ChildAgentView { transcript_path: None, agent_id: child_id, live_session: None, live_event_subscription: None, session_manager: None, watcher: None, watch_path: None, reload_deadline: None, watch_retry_deadline: None, reload_retries: 0 });
                 }
                 let child_target = Arc::new(AgentSessionMutationTarget::new(child_session.clone()));
-                if target == "core" {
+                if target == "core" || target == "interactive" {
+                    // The frozen interactive fixture lacks cycleThinkingLevel, so its type guard rejects it.
                     bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Ok(Some(ResolvedMutationTarget::Core(child_target.clone())))));
-                } else if target == "interactive" {
-                    bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Ok(Some(ResolvedMutationTarget::Interactive(child_target.clone())))));
                 }
                 mode.cycle_model(CycleDirection::Forward).await;
                 let lines = mode.chat_container.borrow_mut().render(100).into_iter().map(|line| pi_tui::utils::strip_terminal_sequences(&line).trim()).filter(|line| !line.is_empty()).collect::<Vec<_>>();
@@ -15676,7 +15968,8 @@ mod ui_tests {
                 } else if kind == "core" {
                     bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Ok(Some(ResolvedMutationTarget::Core(target.clone())))));
                 } else if kind == "interactive" {
-                    bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Ok(Some(ResolvedMutationTarget::Interactive(target.clone())))));
+                    // The frozen candidate fixture lacks cycleThinkingLevel, so its type guard rejects it.
+                    bind_interactive_mode_session_mutation_target_resolver(&mode, Arc::new(move || Ok(Some(ResolvedMutationTarget::Core(target.clone())))));
                 }
                 let actual = match mode.get_model_candidates() {
                     Ok(models) => serde_json::json!({"models":models.iter().map(|model| model.id.clone()).collect::<Vec<_>>()}),
@@ -15833,7 +16126,7 @@ mod ui_tests {
                 .await;
 
                 mode.tool_output_expanded.set(true);
-                assert!(mode.select_agent_view_from_bridge(&child_id));
+                assert!(mode.select_agent_view(&child_id).unwrap());
                 assert_eq!(mode.pending_tools.borrow().len(), 1);
                 assert!(mode.pending_tools.borrow().contains_key(&JsString::from("call-2")));
                 assert_eq!(live_session.listener_count(), 1);
@@ -15846,7 +16139,7 @@ mod ui_tests {
                 assert!(rendered.contains("first live result"));
                 assert!(rendered.contains("second live result"));
 
-                assert!(mode.select_agent_view_from_bridge(&"main".into()));
+                assert!(mode.select_agent_view(&"main".into()).unwrap());
                 assert_eq!(live_session.listener_count(), 0);
                 mode.stop().unwrap();
             })
@@ -15951,6 +16244,49 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn thinking_cycle_mutates_the_viewed_child_not_main() {
+        use crate::bundled_extensions::agents_core::session_factories::AgentSessionMutationTarget;
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let (child_mode, _child_terminal, _child_faux, _child_temp) = build_mode_with_persisted_session().await;
+                let child_session = child_mode.session();
+                child_session
+                    .set_thinking_level(pi_agent_core::harness::types::ThinkingLevel::Off)
+                    .unwrap();
+                let main_level = mode.session().thinking_level();
+                let child_target = Arc::new(AgentSessionMutationTarget::new(child_session.clone()));
+                bind_interactive_mode_session_mutation_target_resolver(
+                    &mode,
+                    Arc::new(move || Ok(Some(ResolvedMutationTarget::Interactive(child_target.clone())))),
+                );
+                *mode.child_view.borrow_mut() = Some(ChildAgentView {
+                    transcript_path: None,
+                    agent_id: "child".into(),
+                    live_session: None,
+                    live_event_subscription: None,
+                    session_manager: Some(child_session.session_manager_handle()),
+                    watcher: None,
+                    watch_path: None,
+                    reload_deadline: None,
+                    watch_retry_deadline: None,
+                    reload_retries: 0,
+                });
+
+                mode.cycle_thinking_level();
+
+                assert_eq!(mode.session().thinking_level(), main_level);
+                assert_eq!(
+                    child_session.thinking_level(),
+                    pi_agent_core::harness::types::ThinkingLevel::Minimal
+                );
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn viewed_child_model_command_mutates_child_not_main() {
         mod oracle {
             include!(concat!(
@@ -15993,7 +16329,7 @@ mod ui_tests {
             .run_until(async {
                 let extension_runtime = crate::core::extensions::create_extension_runtime();
                 let mut extensions = Vec::new();
-                for (index, name) in ["model", "model", "alpha"].into_iter().enumerate() {
+                for (index, name) in ["model", "model", "alpha", "alpha"].into_iter().enumerate() {
                     let name = name.to_owned();
                     let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
                         api.register_command(name.clone(), None, None, Arc::new(|_, _| Box::pin(async { Ok(()) })))
@@ -16012,7 +16348,7 @@ mod ui_tests {
                         .unwrap(),
                     );
                 }
-                let prompts = ["model", "alpha", "solo"]
+                let prompts = ["model", "alpha", "solo", "reload"]
                     .into_iter()
                     .map(|name| {
                         let file_path = JsString::from(format!("/virtual/prompts/{name}.md"));
@@ -16076,7 +16412,64 @@ mod ui_tests {
                 assert!(model.iter().any(|name| name == "model:2"), "{model:?}");
                 let alpha = suggestions(Rc::clone(&provider), "/alpha").await;
                 assert_eq!(alpha.iter().filter(|name| *name == "alpha").count(), 1, "{alpha:?}");
-                assert_eq!(suggestions(provider, "/solo").await, [JsString::from("solo")]);
+                let reload = Rc::clone(&provider)
+                    .get_suggestions(
+                        vec![JsString::from("/re")],
+                        0,
+                        3,
+                        pi_tui::autocomplete::AutocompleteOptions {
+                            signal: Default::default(),
+                            force: true,
+                        },
+                    )
+                    .await
+                    .unwrap()
+                    .items;
+                let exposes_reload_template =
+                    reload
+                        .iter()
+                        .filter_map(|item| item.description.as_ref())
+                        .any(|description| {
+                            description
+                                .to_utf8()
+                                .expect("fixture description is ASCII")
+                                .contains("reload template")
+                        });
+                assert!(!exposes_reload_template, "{reload:?}");
+                assert_eq!(
+                    suggestions(Rc::clone(&provider), "/solo").await,
+                    [JsString::from("solo")]
+                );
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn model_argument_completions_promote_the_exact_provider_reference() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let base = mode
+                    .session()
+                    .model_registry()
+                    .find("faux", "faux-1")
+                    .expect("fixture model");
+                let mut codex = base.clone();
+                codex.provider = "openai-codex".into();
+                codex.id = "gpt-5.4".into();
+                let mut openai = codex.clone();
+                openai.provider = "openai".into();
+                let mut proxy = codex.clone();
+                proxy.provider = "openrouter".into();
+                proxy.id = "openai/gpt-5.4".into();
+
+                let completions =
+                    model_argument_completions(&[codex, openai, proxy], &JsString::from("openai/gpt-5.4"))
+                        .expect("model matches");
+
+                assert_eq!(completions[0].value, "openai/gpt-5.4");
                 mode.stop().unwrap();
             })
             .await;
@@ -16176,20 +16569,22 @@ mod ui_tests {
                 );
                 assert_eq!(read_completions(provider.clone()).await, ["faux-1"]);
 
-                let mut stale_model = enabled_model.clone();
-                stale_model.id = "stale-model".into();
-                stale_model.name = "Stale scoped value".into();
+                let mut stale_name_model = enabled_model.clone();
+                stale_name_model.name = "Stale scoped value".into();
+                let mut missing_model = enabled_model.clone();
+                missing_model.id = "stale-model".into();
+                missing_model.name = "Stale scoped value".into();
                 mode.session().set_scoped_models(vec![
                     crate::core::model_resolver::ScopedModel {
                         model: blocked_model,
                         thinking_level: None,
                     },
                     crate::core::model_resolver::ScopedModel {
-                        model: enabled_model,
+                        model: stale_name_model,
                         thinking_level: None,
                     },
                     crate::core::model_resolver::ScopedModel {
-                        model: stale_model,
+                        model: missing_model,
                         thinking_level: None,
                     },
                 ]);
@@ -16198,8 +16593,9 @@ mod ui_tests {
                     .iter()
                     .map(|model| model.id.as_str())
                     .collect::<Vec<_>>();
-                assert_eq!(scoped_ids, ["faux-1", "stale-model"]);
-                assert_eq!(read_completions(provider).await, ["faux-1", "stale-model"]);
+                assert_eq!(scoped_ids, ["faux-1"]);
+                assert_eq!(scoped_candidates[0].name, "Faux Model");
+                assert_eq!(read_completions(provider).await, ["faux-1"]);
                 assert!(
                     crate::core::model_resolver::find_exact_model_reference_match(
                         &JsString::from("faux/faux-2"),
@@ -16207,13 +16603,12 @@ mod ui_tests {
                     )
                     .is_none()
                 );
-                assert_eq!(
+                assert!(
                     crate::core::model_resolver::find_exact_model_reference_match(
                         &JsString::from("faux/stale-model"),
                         &scoped_candidates
                     )
-                    .map(|model| model.name),
-                    Some(JsString::from("Stale scoped value"))
+                    .is_none()
                 );
                 mode.stop().unwrap();
             })
@@ -17354,6 +17749,66 @@ mod ui_tests {
             .await;
     }
 
+    #[test]
+    fn streaming_escape_aborts_compaction_before_turn_cancellation() {
+        let compaction_aborted = Cell::new(false);
+        let turn_cancelled = Cell::new(false);
+        let consumed = InteractiveMode::dispatch_streaming_interrupt(
+            true,
+            true,
+            || compaction_aborted.set(true),
+            || turn_cancelled.set(true),
+        );
+
+        assert!(consumed);
+        assert!(compaction_aborted.get());
+        assert!(!turn_cancelled.get());
+
+        let turn_cancelled = Cell::new(false);
+        let consumed = InteractiveMode::dispatch_streaming_interrupt(true, false, || {}, || turn_cancelled.set(true));
+        assert!(consumed);
+        assert!(turn_cancelled.get());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn running_bash_warning_uses_the_interrupt_key_text() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let bash_mode = Rc::clone(&mode);
+                let bash_task = tokio::task::spawn_local(async move {
+                    bash_mode.handle_bash_command("sleep 60".into(), false).await;
+                });
+                let started = tokio::time::timeout(Duration::from_secs(5), async {
+                    while !mode.session().is_bash_running() {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .is_ok();
+                if !started {
+                    mode.session().abort_bash();
+                    bash_task.abort();
+                    let _ = bash_task.await;
+                    panic!("bash command did not start");
+                }
+
+                mode.submit("!printf ignored".into()).await.unwrap();
+                let rendered = chat_text(&mode);
+                let expected_warning = js_format!(
+                    "A bash command is running. Press {} to cancel it first.",
+                    key_text("app.interrupt")
+                );
+                mode.session().abort_bash();
+                bash_task.await.expect("bash command task");
+
+                assert!(rendered.contains(&expected_warning), "{rendered:?}");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn extension_select_dialog_resolves_and_restores_editor() {
         let local = tokio::task::LocalSet::new();
@@ -17770,6 +18225,53 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn sandbox_selector_closes_when_project_save_is_rejected() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                init_dark_theme();
+                let agent_dir = tempfile::tempdir().expect("agent dir");
+                let cwd = tempfile::tempdir().expect("cwd");
+                let settings = SettingsManager::create(
+                    &js_path(cwd.path()),
+                    Some(&js_path(agent_dir.path())),
+                    SettingsManagerCreateOptions {
+                        project_trusted: Some(false),
+                    },
+                )
+                .expect("settings manager");
+                let (mode, terminal, _faux, _temp) = build_mode_with_settings(
+                    StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                    None,
+                    settings,
+                )
+                .await;
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+
+                mode.show_sandbox_selector();
+                pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Sandbox profiles")
+                })
+                .await;
+                terminal.borrow_mut().send_input("\t");
+                mode.ui.process_events();
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                let output = pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Project is not trusted; refusing to write project settings")
+                })
+                .await;
+
+                assert!(output.contains("Project is not trusted; refusing to write project settings"));
+                let editor = JsString::join(mode.editor_container.borrow_mut().render(100), "\n");
+                assert!(!editor.contains("Sandbox profiles"), "{editor:?}");
+                assert!(!chat_text(&mode).contains("Saved sandbox profile"));
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn sandbox_selector_saves_profile_and_updates_bwrap_status() {
         let local = tokio::task::LocalSet::new();
         local
@@ -17809,6 +18311,53 @@ mod ui_tests {
 
                 let value = settings_file(agent_dir.path());
                 assert_eq!(value.get("sandboxProfile"), Some(&serde_json::json!("full-access")));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn approval_selector_closes_when_project_save_is_rejected() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                init_dark_theme();
+                let agent_dir = tempfile::tempdir().expect("agent dir");
+                let cwd = tempfile::tempdir().expect("cwd");
+                let settings = SettingsManager::create(
+                    &js_path(cwd.path()),
+                    Some(&js_path(agent_dir.path())),
+                    SettingsManagerCreateOptions {
+                        project_trusted: Some(false),
+                    },
+                )
+                .expect("settings manager");
+                let (mode, terminal, _faux, _temp) = build_mode_with_settings(
+                    StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                    None,
+                    settings,
+                )
+                .await;
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+
+                mode.show_approval_selector();
+                pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Approval presets")
+                })
+                .await;
+                terminal.borrow_mut().send_input("\t");
+                mode.ui.process_events();
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                let output = pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Project is not trusted; refusing to write project settings")
+                })
+                .await;
+
+                assert!(output.contains("Project is not trusted; refusing to write project settings"));
+                let editor = JsString::join(mode.editor_container.borrow_mut().render(100), "\n");
+                assert!(!editor.contains("Approval presets"), "{editor:?}");
+                assert!(!chat_text(&mode).contains("Saved approval preset"));
+                mode.stop().unwrap();
             })
             .await;
     }
@@ -18250,6 +18799,206 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tree_selection_uses_the_leaf_after_a_response_finishes() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let mut settings_map = serde_json::Map::new();
+                settings_map.insert("branchSummary".to_owned(), serde_json::json!({"skipPrompt": true}));
+                let settings = SettingsManager::in_memory(
+                    settings_map
+                        .into_iter()
+                        .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
+                        .collect::<pi_js_compat::js_json::JsObject>(),
+                    SettingsManagerCreateOptions::default(),
+                );
+                let (mode, terminal, faux, _temp) = build_mode_with_settings(
+                    StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                    None,
+                    settings,
+                )
+                .await;
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+
+                let response_started = Arc::new(tokio::sync::Notify::new());
+                let release_response = Arc::new(tokio::sync::Notify::new());
+                let response_started_in_factory = Arc::clone(&response_started);
+                let release_response_in_factory = Arc::clone(&release_response);
+                faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                    move |_, _, _, _| {
+                        let response_started = Arc::clone(&response_started_in_factory);
+                        let release_response = Arc::clone(&release_response_in_factory);
+                        Box::pin(async move {
+                            response_started.notify_one();
+                            release_response.notified().await;
+                            Ok(faux_assistant_message("late reply", Default::default()))
+                        })
+                    },
+                ))]);
+                let session = mode.session();
+                let prompt =
+                    tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
+                response_started.notified().await;
+                let leaf_when_tree_opened = mode
+                    .session()
+                    .session_manager()
+                    .get_leaf_id()
+                    .cloned()
+                    .expect("user entry is current while response is open");
+                mode.show_tree_selector(None, None);
+                let selector = mode.editor_container.borrow().children()[0].clone();
+                assert!(!Rc::ptr_eq(&selector, &mode.editor_handle.borrow()));
+
+                release_response.notify_one();
+                let output = pump(&mode, &mut events, &terminal, |output| output.contains("late reply")).await;
+                assert!(output.contains("late reply"), "{output:?}");
+                prompt.await.unwrap().unwrap();
+                mode.session().wait_for_idle().await;
+                let response_chat = chat_text(&mode);
+                assert!(response_chat.contains("late reply"), "{response_chat:?}");
+                let leaf_after_response = mode
+                    .session()
+                    .session_manager()
+                    .get_leaf_id()
+                    .cloned()
+                    .expect("assistant entry is current after response");
+                assert_ne!(leaf_after_response, leaf_when_tree_opened);
+
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                let selection_status = tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let chat = chat_text(&mode);
+                        if chat.contains("Already at this point") || chat.contains("Navigated to selected point") {
+                            return chat;
+                        }
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("tree selection should finish");
+                assert!(
+                    selection_status.contains("Navigated to selected point"),
+                    "selection status: {selection_status:?}"
+                );
+                assert!(
+                    !selection_status.contains("Already at this point"),
+                    "selection used the leaf captured before the response: {selection_status:?}"
+                );
+                let editor_restored = mode
+                    .editor_container
+                    .borrow()
+                    .children()
+                    .first()
+                    .is_some_and(|child| Rc::ptr_eq(child, &mode.editor_handle.borrow()));
+                assert!(editor_restored, "selection restores the editor");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn branch_summary_failure_preserves_concurrent_compaction_status() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, faux, _temp) = build_mode().await;
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+                let session = mode.session();
+                session.prompt("branch", PromptOptions::default()).await.unwrap();
+                session.wait_for_idle().await;
+
+                let leaf_id = session
+                    .session_manager()
+                    .get_leaf_id()
+                    .cloned()
+                    .expect("assistant entry is current");
+                let selected_entry_id = session
+                    .session_manager()
+                    .get_entry(&leaf_id)
+                    .and_then(SessionEntry::parent_id)
+                    .cloned()
+                    .expect("assistant entry has a parent user entry");
+                let summary_started = Arc::new(tokio::sync::Notify::new());
+                let release_summary = Arc::new(tokio::sync::Notify::new());
+                let summary_started_in_factory = Arc::clone(&summary_started);
+                let release_summary_in_factory = Arc::clone(&release_summary);
+                faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                    move |_, _, _, _| {
+                        let summary_started = Arc::clone(&summary_started_in_factory);
+                        let release_summary = Arc::clone(&release_summary_in_factory);
+                        Box::pin(async move {
+                            summary_started.notify_one();
+                            release_summary.notified().await;
+                            Err(CallbackError::new("branch summary failed"))
+                        })
+                    },
+                ))]);
+                let selection_mode = Rc::clone(&mode);
+                let selection = tokio::task::spawn_local(async move {
+                    selection_mode
+                        .handle_tree_selection(selected_entry_id, TreeFilterMode::Default)
+                        .await
+                });
+                let mut selector = None;
+                for _ in 0..50 {
+                    mode.handle_ui_requests().await;
+                    let children = mode.editor_container.borrow().children().to_vec();
+                    if children
+                        .first()
+                        .is_some_and(|child| !Rc::ptr_eq(child, &mode.editor_handle.borrow()))
+                    {
+                        selector = children.first().cloned();
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+                let selector = selector.expect("branch-summary choice selector mounted");
+                selector.borrow_mut().handle_input(&JsString::from("\u{1b}[B"));
+                selector.borrow_mut().handle_input(&JsString::from("\r"));
+                tokio::time::timeout(Duration::from_secs(5), summary_started.notified())
+                    .await
+                    .expect("branch summarization should start");
+
+                mode.handle_event(AgentSessionEvent::CompactionStart(
+                    crate::core::agent_session::CompactionStartEvent {
+                        event_type: "compaction_start",
+                        reason: "manual".to_owned(),
+                        source_hint: None,
+                    },
+                ))
+                .await;
+                assert!(status_text(&mode).contains("Compacting context"));
+
+                release_summary.notify_one();
+                tokio::time::timeout(Duration::from_secs(5), selection)
+                    .await
+                    .expect("tree selection should finish")
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    status_text(&mode).contains("Compacting context"),
+                    "branch-summary cleanup removed another status: {:?}",
+                    status_text(&mode)
+                );
+
+                mode.handle_event(AgentSessionEvent::CompactionEnd(Box::new(
+                    crate::core::agent_session::CompactionEndEvent {
+                        event_type: "compaction_end",
+                        reason: "manual".to_owned(),
+                        result: None,
+                        aborted: true,
+                        will_retry: false,
+                        error_message: None,
+                    },
+                )))
+                .await;
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn fork_selector_forks_from_the_selected_user_message() {
         let local = tokio::task::LocalSet::new();
         local
@@ -18680,6 +19429,43 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn wait_agent_only_turn_omits_thinking_duration() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let clock = FakeClock::new(1_000_000.0);
+                clock.install(&mode);
+
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart))
+                    .await;
+                clock.advance(6_000.0);
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd))
+                    .await;
+
+                let mut assistant = faux_assistant_message("", Default::default());
+                assistant.content = vec![pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+                    "wait-1",
+                    "wait_agent",
+                    JsObject::default(),
+                ))];
+                assistant.stop_reason = pi_ai::types::StopReason::ToolUse;
+                let message = AgentMessage::Assistant(Box::new(assistant));
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
+                    message: message.clone(),
+                }))
+                .await;
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }))
+                    .await;
+
+                let chat = chat_text(&mode);
+                assert!(!chat.contains("Thought for 6s"), "{chat:?}");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn custom_working_indicator_renders_in_the_status_loader() {
         let local = tokio::task::LocalSet::new();
         local
@@ -18863,7 +19649,131 @@ mod ui_tests {
                     rendered.contains("Gist: https://gist.github.com/alice/abc123"),
                     "{rendered:?}"
                 );
-                assert!(!std::env::temp_dir().join("session.html").exists());
+                let temp_dir = encode_node_utf8(&pi_js_compat::node_os::tmpdir());
+                let leaked: Vec<_> = std::fs::read_dir(temp_dir)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with("pi-share-"))
+                    .collect();
+                assert!(leaked.is_empty(), "share temp directories remain: {leaked:?}");
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn concurrent_share_commands_keep_exports_separate() {
+        const CHILD: &str = "PI_CONCURRENT_SHARE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let sandbox = tempfile::tempdir().unwrap();
+            let gh = sandbox.path().join("gh");
+            let uploads = sandbox.path().join("uploads.jsonl");
+            std::fs::write(
+                &gh,
+                "#!/usr/bin/env python3\nimport base64, json, os, sys, time\nif sys.argv[1:3] == ['auth', 'status']:\n    raise SystemExit(0)\ntime.sleep(0.3)\npath = sys.argv[4]\ntry:\n    with open(path, encoding='utf-8') as source:\n        html = source.read()\n    encoded = html.split('<script id=\\\"session-data\\\" type=\\\"application/json\\\">', 1)[1].split('</script>', 1)[0]\n    data = base64.b64decode(encoded).decode('utf-8')\n    record = {'path': path, 'length': len(html), 'markers': [marker for marker in ('share-session-a', 'share-session-b') if marker in data]}\nexcept OSError as error:\n    record = {'path': path, 'error': str(error)}\nwith open(os.environ['PI_SHARE_UPLOADS'], 'a', encoding='utf-8') as output:\n    output.write(json.dumps(record) + '\\n')\nprint('https://gist.github.com/alice/id')\n",
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "modes::interactive::interactive_mode::ui_tests::concurrent_share_commands_keep_exports_separate",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("TMPDIR", sandbox.path())
+                .env("PI_SHARE_GH", &gh)
+                .env("PI_SHARE_UPLOADS", &uploads)
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success(),
+                "child stdout: {}\\nchild stderr: {}",
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr)
+            );
+            let uploaded: Vec<serde_json::Value> = std::fs::read_to_string(&uploads)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            let mut paths: Vec<_> = uploaded
+                .iter()
+                .map(|record| record["path"].as_str().unwrap().to_owned())
+                .collect();
+            paths.sort();
+            assert_eq!(paths.len(), 2, "{uploaded:?}");
+            assert_ne!(paths[0], paths[1], "each share uses its own export path: {uploaded:?}");
+            assert!(
+                uploaded.iter().all(|record| {
+                    record["length"].as_u64().is_some_and(|length| length > 0) && record.get("error").is_none()
+                }),
+                "{uploaded:?}"
+            );
+            let mut markers: Vec<Vec<String>> = uploaded
+                .iter()
+                .map(|record| serde_json::from_value(record["markers"].clone()).unwrap())
+                .collect();
+            markers.sort();
+            assert_eq!(
+                markers,
+                vec![vec!["share-session-a".to_owned()], vec!["share-session-b".to_owned()]],
+                "each gist must read its own session export: {uploaded:?}"
+            );
+            let mut leftovers: Vec<_> = std::fs::read_dir(sandbox.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            leftovers.sort();
+            assert_eq!(leftovers, ["gh", "uploads.jsonl"]);
+            return;
+        }
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                init_dark_theme();
+                let gh = JsString::from(std::env::var("PI_SHARE_GH").unwrap());
+                let (first, first_terminal, _first_faux, _first_temp) = build_mode_with_persisted_session().await;
+                let (second, second_terminal, _second_faux, _second_temp) = build_mode_with_persisted_session().await;
+                let mut first_events = start(&first).await;
+                let mut second_events = start(&second).await;
+                pump(&first, &mut first_events, &first_terminal, |output| {
+                    output.contains("faux-1")
+                })
+                .await;
+                pump(&second, &mut second_events, &second_terminal, |output| {
+                    output.contains("faux-1")
+                })
+                .await;
+                for (mode, message) in [(&first, "share-session-a"), (&second, "share-session-b")] {
+                    let session = mode.session();
+                    let mut manager = session.session_manager();
+                    manager
+                        .append_message(pi_agent_core::agent::types::AgentMessage::User(
+                            pi_ai::types::UserMessage {
+                                role: pi_ai::types::UserRole::default(),
+                                content: pi_ai::types::UserContent::Text(message.into()),
+                                timestamp: 0.0,
+                                input_source: None,
+                                provider_native: None,
+                            },
+                        ))
+                        .unwrap();
+                    manager.persist_for_recovery().unwrap();
+                    let (context, identities) = manager.build_session_context_with_identities();
+                    session
+                        .agent()
+                        .set_messages_with_identities(context.messages, identities)
+                        .unwrap();
+                }
+
+                tokio::join!(
+                    first.handle_share_command_with_program(&gh),
+                    second.handle_share_command_with_program(&gh),
+                );
+                first.stop().unwrap();
+                second.stop().unwrap();
             })
             .await;
     }
@@ -19203,6 +20113,207 @@ mod ui_tests {
                 mode.poll_timers();
                 let status = status_text(&mode);
                 assert!(status.contains("Waiting for command... Elapsed: 2s"), "{status:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn hidden_main_tool_wait_timer_updates_after_returning_from_child_view() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = test_store();
+                let child_id = spawn_agent(&store, "Child", Some(1), None, None);
+                let (mode, terminal, faux, _temp) = build_mode_with_store(store).await;
+                let mut events = start(&mode).await;
+
+                let entered = Arc::new(tokio::sync::Notify::new());
+                let release = Arc::new(tokio::sync::Notify::new());
+                let response_entered = Arc::clone(&entered);
+                let response_release = Arc::clone(&release);
+                faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                    move |_, _, _, _| {
+                        let entered = Arc::clone(&response_entered);
+                        let release = Arc::clone(&response_release);
+                        Box::pin(async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            Ok(faux_assistant_message("Finished", Default::default()))
+                        })
+                    },
+                ))]);
+
+                let session = mode.session();
+                let initial =
+                    tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("main response should start");
+                pump(&mode, &mut events, &terminal, |_| mode.session().is_streaming()).await;
+
+                let clock = FakeClock::new(1_000_000.0);
+                clock.install(&mode);
+                assert!(mode.select_agent_view(&child_id).unwrap());
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ToolExecutionStart {
+                    tool_call_id: "main-tool-1".into(),
+                    tool_name: "bash".into(),
+                    args: JsValue::from(serde_json::json!({"command": "sleep 10"})),
+                    started_at: clock.0.get(),
+                }))
+                .await;
+
+                clock.advance(2_000.0);
+                mode.poll_timers();
+                assert!(mode.select_agent_view(&"main".into()).unwrap());
+                let status = status_text(&mode);
+                assert!(status.contains("Waiting for command... Elapsed: 2s"), "{status:?}");
+
+                release.notify_one();
+                pump(&mode, &mut events, &terminal, |output| output.contains("Finished")).await;
+                tokio::time::timeout(Duration::from_secs(5), initial)
+                    .await
+                    .expect("main response should settle")
+                    .expect("prompt task")
+                    .expect("prompt result");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    struct RecordingNotificationHandle(Arc<std::sync::atomic::AtomicBool>);
+
+    impl crate::core::desktop_notification::DesktopNotificationHandle for RecordingNotificationHandle {
+        fn close(&self) -> Result<(), CallbackError> {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn hidden_main_event_prepass_updates_notification_and_streaming_status() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = test_store();
+                let child_id = spawn_agent(&store, "Child", Some(1), None, None);
+                let (mode, terminal, faux, _temp) = build_mode_with_store(store).await;
+                let mut events = start(&mode).await;
+                let clock = FakeClock::new(1_000_000.0);
+                clock.install(&mode);
+
+                let entered = Arc::new(tokio::sync::Notify::new());
+                let release = Arc::new(tokio::sync::Notify::new());
+                let response_entered = Arc::clone(&entered);
+                let response_release = Arc::clone(&release);
+                faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                    move |_, _, _, _| {
+                        let entered = Arc::clone(&response_entered);
+                        let release = Arc::clone(&response_release);
+                        Box::pin(async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            Ok(faux_assistant_message("Finished", Default::default()))
+                        })
+                    },
+                ))]);
+
+                let session = mode.session();
+                let initial =
+                    tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("main response should start");
+                pump(&mode, &mut events, &terminal, |_| mode.session().is_streaming()).await;
+
+                assert!(mode.select_agent_view(&child_id).unwrap());
+                let notification_closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                *mode.response_complete_notification.borrow_mut() =
+                    Some(Box::new(RecordingNotificationHandle(Arc::clone(&notification_closed))));
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::AgentStart))
+                    .await;
+                assert!(
+                    notification_closed.load(std::sync::atomic::Ordering::SeqCst),
+                    "a hidden main-session start must close the completion notification"
+                );
+
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart))
+                    .await;
+                clock.advance(2_000.0);
+                let partial = faux_assistant_message(faux_text("visible"), Default::default());
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageUpdate {
+                    message: AgentMessage::Assistant(Box::new(partial.clone())),
+                    assistant_message_event: Box::new(pi_ai::types::AssistantMessageEvent::TextDelta {
+                        content_index: 0,
+                        delta: "visible".into(),
+                        partial,
+                    }),
+                }))
+                .await;
+
+                clock.advance(2_000.0);
+                mode.poll_timers();
+                assert!(mode.select_agent_view(&"main".into()).unwrap());
+                let status = status_text(&mode);
+                assert!(status.contains("Streaming..."), "{status:?}");
+                assert!(!status.contains("Thinking..."), "{status:?}");
+
+                release.notify_one();
+                pump(&mode, &mut events, &terminal, |output| output.contains("Finished")).await;
+                tokio::time::timeout(Duration::from_secs(5), initial)
+                    .await
+                    .expect("main response should settle")
+                    .expect("prompt task")
+                    .expect("prompt result");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn persisted_bash_output_uses_the_current_expansion_setting() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                mode.set_tools_expanded(true).unwrap();
+
+                let output = (1..=40)
+                    .map(|line| format!("line-{line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let entry = pi_js_compat::js_json!({
+                    "role": "bashExecution",
+                    "command": "echo saved",
+                    "output": output,
+                    "exitCode": 0.0
+                });
+                mode.add_custom_message_to_chat(entry.as_object().expect("bash execution object"));
+
+                let chat = chat_text(&mode);
+                assert!(
+                    chat.contains("line-1"),
+                    "expanded output should include its first line: {chat:?}"
+                );
+                assert!(
+                    chat.contains("line-40"),
+                    "expanded output should include its last line: {chat:?}"
+                );
+
+                mode.chat_container.borrow_mut().clear();
+                mode.set_tools_expanded(false).unwrap();
+                mode.add_custom_message_to_chat(entry.as_object().expect("bash execution object"));
+                let chat = chat_text(&mode);
+                assert!(
+                    !chat.contains("line-1"),
+                    "collapsed output hides its first line: {chat:?}"
+                );
+                assert!(
+                    chat.contains("line-40"),
+                    "collapsed output keeps its last line: {chat:?}"
+                );
+                assert!(
+                    chat.contains("to expand"),
+                    "collapsed output shows the expansion hint: {chat:?}"
+                );
+                mode.stop().unwrap();
             })
             .await;
     }
@@ -19585,7 +20696,7 @@ mod ui_tests {
                 let chat = chat_text(&mode);
                 assert!(chat.contains("child prompt"), "{chat:?}");
 
-                assert!(mode.select_agent_view_from_bridge(&JsString::from("main")));
+                assert!(mode.select_agent_view(&JsString::from("main")).unwrap());
                 let footer =
                     pi_tui::utils::strip_terminal_sequences(JsString::join(mode.footer.borrow_mut().render(200), "\n"));
                 assert!(footer.contains("faux-1"), "{footer:?}");
@@ -19647,6 +20758,35 @@ mod ui_tests {
                     "signed public narration must render despite hide-thinking: {output:?}"
                 );
                 assert!(!output.contains("PRIVATE"));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn changing_thinking_visibility_updates_the_streaming_component() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let mut partial = faux_assistant_message("", Default::default());
+                partial.content = vec![pi_ai::types::AssistantContent::Thinking(
+                    pi_ai::types::ThinkingContent::new("secret reasoning"),
+                )];
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
+                    message: AgentMessage::Assistant(Box::new(partial)),
+                }))
+                .await;
+                let tail = || JsString::join(mode.transcript_tail_container.borrow_mut().render(80), "\n");
+                assert!(tail().contains("secret reasoning"));
+
+                mode.set_thinking_block_hidden(true);
+                let hidden = tail();
+                assert!(!hidden.contains("secret reasoning"), "{hidden:?}");
+
+                mode.set_thinking_block_hidden(false);
+                let visible = tail();
+                assert!(visible.contains("secret reasoning"), "{visible:?}");
+                mode.stop().unwrap();
             })
             .await;
     }
@@ -20284,6 +21424,32 @@ mod ui_tests {
                         if overlay { "during" } else { "before" }
                     );
                 }
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn extension_editor_mutations_render_without_manual_refresh() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let ui = mode.ui_context();
+
+                terminal.borrow_mut().writes.clear();
+                ui.set_editor_text(&JsString::from("set by extension")).unwrap();
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                let set_output = terminal.borrow().output();
+                assert!(set_output.contains("set by extension"), "{set_output:?}");
+
+                terminal.borrow_mut().writes.clear();
+                ui.paste_to_editor(&JsString::from("pasted by extension")).unwrap();
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                let paste_output = terminal.borrow().output();
+                assert!(paste_output.contains("pasted by extension"), "{paste_output:?}");
+                mode.stop().unwrap();
             })
             .await;
     }
@@ -21419,6 +22585,49 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn render_session_entries_excludes_marked_duplicate_assistant_turn() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let mut first = faux_assistant_message("repeated answer", Default::default());
+                first.timestamp = 1_000.0;
+                let duplicate = first.clone();
+                let first_message = AgentMessage::Assistant(Box::new(first));
+                let duplicate_message = AgentMessage::Assistant(Box::new(duplicate));
+                mode.session().session_manager().append_message(first_message).unwrap();
+                mode.session()
+                    .session_manager()
+                    .append_message(duplicate_message.clone())
+                    .unwrap();
+
+                mode.handle_event(AgentSessionEvent::Message(
+                    crate::core::agent_session::AgentMessageEvent {
+                        event: AgentEvent::MessageEnd {
+                            message: duplicate_message,
+                        },
+                        runtime_message_marker: Some(RuntimeMessageMarker::DuplicateTurnAssistant),
+                    },
+                ))
+                .await;
+                mode.chat_container.borrow_mut().clear();
+                mode.rebuild_chat_from_messages();
+
+                let chat = chat_text(&mode);
+                assert_eq!(
+                    chat.to_utf8()
+                        .expect("rendered chat fixture is valid UTF-8")
+                        .matches("repeated answer")
+                        .count(),
+                    1,
+                    "{chat:?}"
+                );
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn render_session_entries_replays_tool_calls_and_results() {
         let local = tokio::task::LocalSet::new();
         local
@@ -21468,6 +22677,112 @@ mod ui_tests {
                 mode.render_session_entries(&entries);
                 let chat = chat_text(&mode);
                 assert!(chat.contains("replayed tool output"), "{chat:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn rebuilding_chat_preserves_live_tool_output_and_stops_timer_after_completion() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let call_id = "call-live";
+                let args = JsValue::Object(JsObject::from_iter([(
+                    "command".into(),
+                    JsValue::String("echo live".into()),
+                )]));
+                let clock = FakeClock::new(1_000_000.0);
+                clock.install(&mode);
+                let loader = mode.create_working_loader(mode.get_working_loader_indicator(WorkingLoaderView::Main));
+                *mode.loading_animation.borrow_mut() = Some(Rc::clone(&loader));
+                *mode.working_loader_view.borrow_mut() = Some(WorkingLoaderView::Main);
+                mode.status_container.borrow_mut().add_child(loader);
+                mode.ensure_tool_component("bash", call_id, args.clone());
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ToolExecutionStart {
+                    tool_call_id: call_id.to_owned(),
+                    tool_name: "bash".to_owned(),
+                    args,
+                    started_at: clock.0.get(),
+                }))
+                .await;
+                let component_ref = mode
+                    .pending_tools
+                    .borrow()
+                    .get(&JsString::from(call_id))
+                    .cloned()
+                    .expect("live tool component");
+                if let Some(component_value) = component_ref
+                    .borrow_mut()
+                    .as_any_mut()
+                    .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
+                {
+                    component_value.mark_execution_started(
+                        1_000_000.0,
+                        ToolExecutionStartOptions {
+                            show_live_elapsed: true,
+                        },
+                    );
+                    component_value.update_result(
+                        ToolExecutionResult {
+                            content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
+                                "partial live output",
+                            ))],
+                            details: None,
+                            is_error: false,
+                        },
+                        true,
+                        None,
+                    );
+                }
+                mode.set_tools_expanded(true).unwrap();
+
+                let mut assistant = faux_assistant_message(
+                    pi_ai::providers::faux::FauxContent::Blocks(vec![pi_ai::providers::faux::faux_tool_call(
+                        "bash",
+                        JsObject::from_iter([("command".into(), JsValue::String("echo live".into()))]),
+                        Some(call_id.to_owned()),
+                    )]),
+                    pi_ai::providers::faux::FauxAssistantMessageOptions::default(),
+                );
+                assistant.stop_reason = pi_ai::types::StopReason::ToolUse;
+                let entries = vec![SessionEntry::Known(KnownSessionEntry::Message(
+                    crate::core::session_manager::SessionMessageEntry {
+                        mailbox_store_refs: None,
+                        id: JsString::from("m-live"),
+                        parent_id: None,
+                        timestamp: JsString::from("2026-06-27T00:00:00.000Z"),
+                        message: Box::new(AgentMessage::Assistant(Box::new(assistant))),
+                    },
+                ))];
+
+                mode.chat_container.borrow_mut().clear();
+                mode.render_session_entries(&entries);
+                let chat = chat_text(&mode);
+                assert!(chat.contains("partial live output"), "{chat:?}");
+
+                clock.advance(2_000.0);
+                mode.poll_timers();
+                let active_status = status_text(&mode);
+                assert!(active_status.contains("Elapsed: 2s"), "{active_status:?}");
+                let finished_at = clock.0.get();
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ToolExecutionEnd {
+                    tool_call_id: call_id.to_owned(),
+                    tool_name: "bash".to_owned(),
+                    result: pi_agent_core::agent::types::AgentToolResult::text("final live output"),
+                    is_error: false,
+                    started_at: 1_000_000.0,
+                    finished_at,
+                }))
+                .await;
+
+                let completed_chat = chat_text(&mode);
+                assert!(completed_chat.contains("final live output"), "{completed_chat:?}");
+                let completed_status = status_text(&mode);
+                clock.advance(3_000.0);
+                mode.poll_timers();
+                assert_eq!(status_text(&mode), completed_status);
+                mode.stop().unwrap();
             })
             .await;
     }
@@ -21996,6 +23311,43 @@ mod ui_tests {
 
                 mode.handle_ui_request(UiRequest::RemoveTerminalInput(listener_id))
                     .await;
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn disabling_terminal_progress_clears_the_active_indicator() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let settings = stop_settings(serde_json::json!({
+                    "terminal": {"showTerminalProgress": true}
+                }));
+                let (mode, terminal, _temp) = build_mode_for_stop(settings).await;
+                let _events = start(&mode).await;
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::AgentStart))
+                    .await;
+                assert_eq!(terminal.borrow().progress.last(), Some(&true));
+
+                mode.show_settings_selector();
+                let settings_component = mode.editor_container.borrow().children()[0].clone();
+                settings_component
+                    .borrow_mut()
+                    .handle_input(&JsString::from("Terminal progress"));
+                let selected = settings_component
+                    .borrow_mut()
+                    .render(120)
+                    .iter()
+                    .map(pi_tui::utils::strip_terminal_sequences)
+                    .find(|line| line.starts_with("→"));
+                assert!(
+                    selected.as_ref().is_some_and(|line| line.contains("Terminal progress")),
+                    "terminal-progress setting is selected: {selected:?}"
+                );
+                settings_component.borrow_mut().handle_input(&JsString::from("\r"));
+
+                assert!(!mode.settings(|settings| settings.get_show_terminal_progress()));
+                assert_eq!(terminal.borrow().progress.last(), Some(&false));
                 mode.stop().unwrap();
             })
             .await;

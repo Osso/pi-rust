@@ -25,6 +25,10 @@ The pinned implementation is present and focused proof passes. Whole-workspace i
 - **VERIFIED (Node and Rust subprocesses):** a self-restart handoff with a nonempty session and `--name` preserves the stored name. `main_process::self_restart_does_not_apply_a_cli_session_name_override` passes 1/1 (`/tmp/pi-rust-repin3/cli-ext3/main-restart-name8.log`).
 - The question CLI dispatcher runs before generic control handling. Help routing is covered by `questions_tui::tests::command_dispatch_routes_question_help_and_ignores_other_commands` and `questions_control::tests::help_is_written_to_the_expected_stream`.
 
+## Re-pin e731bb033: interactive view ownership
+
+The frozen startup path replaces the interactive view-selection callback with `isAgentViewUserOwned`. Rust shares an `AtomicBool` with the agents-core extension runtime, leaves it false for non-interactive modes, and sets it true after `InteractiveMode` construction and mutation-target binding. This lets `agents.select` reject before changing the selected store view. The request-handler behavior is covered by `suite_core_1::agents_core_runtime::request_handler_rejects_agent_selection_for_user_owned_interactive_view` and `request_handler_selects_agent_in_noninteractive_mode`; `tests/main.rs::first_party_factory_list_partitions_the_source_names` and `first_party_factories_load_and_register_agent_tools` pass 2/2.
+
 ## Exports
 
 - `MainOptions` → `main_runner::MainOptions`: native inline extension factories; factory/load and runtime tests in `tests/main.rs`.

@@ -14,6 +14,11 @@ use serde_json::json;
 use tempfile::TempDir;
 
 const PRINT_MODE_MODULE: &str = "packages/coding-agent/src/modes/print-mode.ts";
+// Faux emits cumulative message snapshots; this fills the pipe without a slow large-output drain.
+const PRINT_BLOCKED_TEXT_LENGTH: usize = 10_000;
+const PRINT_BLOCKED_STDOUT_OBSERVATION: std::time::Duration = std::time::Duration::from_millis(500);
+const PRINT_BLOCKED_STDOUT_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const PRINT_MODE_EXIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Collected stdout lines, exit code, and stderr.
 type ModeOutcome = (Vec<String>, i32, String);
@@ -99,6 +104,16 @@ impl Fixture {
             .and_then(|response| response.get("printFixture"))
         {
             env.push(("PI_HARNESS_PRINT_FIXTURE", stringify_lossless(config)));
+        }
+        let mark_duplicate_turn_guard = responses
+            .as_array()
+            .unwrap()
+            .first()
+            .and_then(|response| response.get("markDuplicateTurnGuard"))
+            .and_then(JsValue::as_bool)
+            == Some(true);
+        if mark_duplicate_turn_guard {
+            env.push(("PI_HARNESS_MARK_DUPLICATE_TURN_GUARD", "1".to_owned()));
         }
         if let Some(images) = responses
             .as_array()
@@ -265,6 +280,20 @@ fn signal_twice_when_shutdown_pending(
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     signal_when_ready(harness, root, second);
+}
+
+fn wait_for_line_count(path: &Path, expected: usize, timeout: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    while std::time::Instant::now() < deadline {
+        if std::fs::read_to_string(path)
+            .ok()
+            .is_some_and(|contents| contents.lines().count() >= expected)
+        {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    false
 }
 
 fn compare(fixture: &Fixture, mode: &str, prompts: &[&str], responses: impl Into<JsValue> + Clone) {
@@ -450,6 +479,139 @@ fn print_text_respects_final_message_barriers() {
             json!([{"initialMessages":[assistant,suffix]}]),
         );
     }
+}
+
+#[test]
+fn print_repin_whitespace_only_end_turn_is_not_printable() {
+    let fixture = Fixture::new();
+    let mut earlier = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux-1", 1.0);
+    earlier
+        .content
+        .push(pi_ai::types::AssistantContent::Text(pi_ai::types::TextContent::new(
+            "final answer",
+        )));
+    let mut whitespace = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux-1", 2.0);
+    whitespace.stop_reason = pi_ai::types::StopReason::ToolUse;
+    whitespace
+        .content
+        .push(pi_ai::types::AssistantContent::Text(pi_ai::types::TextContent::new(
+            " \n",
+        )));
+    whitespace
+        .content
+        .push(pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+            "finish",
+            "end_turn",
+            pi_js_compat::js_json::parse_lossless(r#"{"reason":"done"}"#)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .clone(),
+        )));
+    compare(
+        &fixture,
+        "print-text",
+        &[],
+        json!([{"initialMessages":[
+            {"role":"user","content":"question","timestamp":0},
+            serde_json::to_value(earlier).unwrap(),
+            serde_json::to_value(whitespace).unwrap(),
+            {"role":"toolResult","toolCallId":"finish","toolName":"end_turn","content":[],"isError":false,"timestamp":3}
+        ]}]),
+    );
+}
+
+#[test]
+fn print_repin_skips_duplicate_turn_guard_marker() {
+    let fixture = Fixture::new();
+    let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux-1", 1.0);
+    assistant
+        .content
+        .push(pi_ai::types::AssistantContent::Text(pi_ai::types::TextContent::new(
+            "42",
+        )));
+    let responses = json!([{
+        "initialMessages": [
+            serde_json::to_value(assistant).unwrap(),
+            {
+                "role":"user",
+                "content":[{"type":"text","text":"You repeated the same response. Stop looping. Call `end_turn` with a concise reason describing the current state."}],
+                "inputSource":"extension",
+                "timestamp":2
+            }
+        ],
+        "markDuplicateTurnGuard":true
+    }]);
+    let (source, native) = fixture.run("print-text", &[], responses);
+    assert_eq!(source.0, ["42"]);
+    compare_outcomes(&fixture, source, native);
+}
+
+#[test]
+fn print_repin_local_final_prompt_does_not_print_earlier_answer() {
+    for (final_prompt, fixture_config) in [
+        ("/local-only", json!({"localCommand":true})),
+        ("ping", json!({"localInput":true})),
+    ] {
+        let fixture = Fixture::new();
+        let responses = json!([{
+            "text":"old answer",
+            "endTurn":"first prompt completed",
+            "toolId":"finish",
+            "printFixture":fixture_config
+        }]);
+        let (source, native) = fixture.run("print-text", &["first prompt", final_prompt], responses);
+        assert!(source.0.is_empty(), "source stdout: {:?}", source.0);
+        compare_outcomes(&fixture, source, native);
+    }
+}
+
+#[test]
+fn print_json_waits_for_blocked_stdout_before_starting_the_next_prompt() {
+    let fixture = Fixture::new();
+    let first_text = "x".repeat(PRINT_BLOCKED_TEXT_LENGTH);
+    let responses = json!([
+        {"text":first_text,"endTurn":"first complete","toolId":"first-call","printFixture":{"traceAgentStarts":true}},
+        {"text":"second answer","endTurn":"second complete","toolId":"second-call"}
+    ]);
+    let mut env = fixture.rust_env("print-json", &["first question", "second question"], responses);
+    env.push(("PI_HARNESS_PAUSE_STDOUT", "1".to_owned()));
+    env.push(("PI_HARNESS_RPC_ROOT", fixture.rust_state.clone()));
+    let mut harness = ModeHarness::spawn_rust(&env, Path::new(&fixture.cwd));
+    let starts_path = Path::new(&fixture.rust_state).join("print-agent-starts.jsonl");
+    let first_started = wait_for_line_count(&starts_path, 1, PRINT_MODE_EXIT_TIMEOUT);
+    let second_started_before_release = wait_for_line_count(&starts_path, 2, PRINT_BLOCKED_STDOUT_OBSERVATION);
+    std::fs::write(Path::new(&fixture.rust_state).join("rpc-stdout-release"), "release").unwrap();
+    let second_started_after_release = wait_for_line_count(&starts_path, 2, PRINT_BLOCKED_STDOUT_DRAIN_TIMEOUT);
+    assert!(first_started, "first model turn did not start");
+    assert!(
+        !second_started_before_release,
+        "second model turn started while stdout was blocked"
+    );
+    assert!(
+        second_started_after_release,
+        "second model turn did not start after stdout drained: {}",
+        std::fs::read_to_string(&starts_path).unwrap_or_default()
+    );
+    harness.close_stdin();
+    let outcome = harness.finish_with_exit_deadline(PRINT_BLOCKED_STDOUT_DRAIN_TIMEOUT);
+    assert_eq!(std::fs::read_to_string(starts_path).unwrap().lines().count(), 2);
+    assert_eq!(outcome.1, 0, "{}", outcome.2);
+}
+
+#[test]
+fn print_repin_reports_failed_reply_after_local_final_input() {
+    let fixture = Fixture::new();
+    let responses = json!([{
+        "stopReason":"error",
+        "errorMessage":"retry exhausted",
+        "printFixture":{"localCommand":true}
+    }]);
+    let (source, native) = fixture.run("print-text", &["first prompt", "/local-only"], responses);
+    assert!(source.0.is_empty(), "source stdout: {:?}", source.0);
+    assert_eq!(source.1, 1);
+    assert_eq!(source.2, "retry exhausted\n");
+    compare_outcomes(&fixture, source, native);
 }
 
 #[test]

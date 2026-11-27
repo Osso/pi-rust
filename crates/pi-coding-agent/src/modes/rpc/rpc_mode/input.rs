@@ -13,7 +13,6 @@ fn type_error(message: impl Into<JsString>) -> CallbackError {
 enum StartupInputPhase {
     Starting {
         queued_lines: Vec<String>,
-        input_ended: bool,
         sender: tokio::sync::mpsc::UnboundedSender<String>,
     },
     Running(tokio::sync::mpsc::UnboundedSender<String>),
@@ -31,7 +30,6 @@ impl StartupInput {
             dialogs,
             phase: Mutex::new(StartupInputPhase::Starting {
                 queued_lines: Vec::new(),
-                input_ended: false,
                 sender,
             }),
         }
@@ -58,30 +56,11 @@ impl StartupInput {
     pub(super) fn end(&self) {
         let cancel_dialogs = {
             let mut phase = lock(&self.phase);
+            let already_ended = self.dialogs.mark_input_closed();
             match std::mem::replace(&mut *phase, StartupInputPhase::Ended) {
-                StartupInputPhase::Starting {
-                    queued_lines,
-                    input_ended: false,
-                    sender,
-                } => {
-                    *phase = StartupInputPhase::Starting {
-                        queued_lines,
-                        input_ended: true,
-                        sender,
-                    };
-                    true
-                }
-                StartupInputPhase::Starting {
-                    queued_lines,
-                    input_ended: true,
-                    sender,
-                } => {
-                    *phase = StartupInputPhase::Starting {
-                        queued_lines,
-                        input_ended: true,
-                        sender,
-                    };
-                    false
+                StartupInputPhase::Starting { queued_lines, sender } => {
+                    *phase = StartupInputPhase::Starting { queued_lines, sender };
+                    !already_ended
                 }
                 StartupInputPhase::Running(_) | StartupInputPhase::Ended => false,
             }
@@ -91,20 +70,20 @@ impl StartupInput {
         }
     }
 
+    pub(super) fn is_closed(&self) -> bool {
+        self.dialogs.input_closed()
+    }
+
     pub(super) fn start(&self) -> Result<(), CallbackError> {
         let mut phase = lock(&self.phase);
         match std::mem::replace(&mut *phase, StartupInputPhase::Ended) {
-            StartupInputPhase::Starting {
-                queued_lines,
-                input_ended,
-                sender,
-            } => {
+            StartupInputPhase::Starting { queued_lines, sender } => {
                 for line in queued_lines {
                     sender
                         .send(line)
                         .map_err(|_| CallbackError::new("RPC input receiver closed during startup"))?;
                 }
-                if !input_ended {
+                if !self.is_closed() {
                     *phase = StartupInputPhase::Running(sender);
                 }
                 Ok(())
@@ -632,4 +611,27 @@ fn entries(session: &AgentSession, command: &JsValue) -> Result<JsValue, Callbac
         leaf_id: manager.get_leaf_id().cloned(),
     })
     .map_err(|error| type_error(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_input_reports_eof_before_and_after_binding() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let before_binding = StartupInput::new(DialogBroker::default(), sender);
+        assert!(!before_binding.is_closed());
+        before_binding.end();
+        assert!(before_binding.is_closed());
+        before_binding.start().unwrap();
+        assert!(before_binding.is_closed());
+
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let after_binding = StartupInput::new(DialogBroker::default(), sender);
+        after_binding.start().unwrap();
+        assert!(!after_binding.is_closed());
+        after_binding.end();
+        assert!(after_binding.is_closed());
+    }
 }

@@ -8,6 +8,7 @@ Interactive input follows pinned `interactive-mode.ts` at `258073c32`. [Traceabi
 - [x] For a built-in name followed by ECMAScript whitespace, replace only the first separator with one ASCII space before dispatch. Leave unknown slash-prefixed text unchanged.
 - [x] Only `/model`, `/export`, `/import`, `/cd`, `/name`, `/compact`, and `/login` accept arguments at this dispatcher.
 - [x] `/help`, `/thinking`, `/theme`, and `/daxnuts` have no special interactive dispatch; forwarding them does not imply that later session validation accepts them.
+- [x] Autocomplete omits prompt templates named by a built-in command or a resolved extension invocation; a suffixed extension alias remains available beside a same-named built-in.
 - [x] Forwarded input does not create another session or mutate the current session identity.
 - [x] The original 19-input sequence retains 18 accepted user inputs and then reports the frozen unknown-command rejection for `/arminsayshi extra`; forwarding is not input loss.
 

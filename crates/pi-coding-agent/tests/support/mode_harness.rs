@@ -153,6 +153,10 @@ impl ModeHarness {
         }
     }
 
+    pub(crate) fn close_stdin(&mut self) {
+        drop(self.stdin.take());
+    }
+
     pub(crate) fn send(&mut self, line: &str) {
         let stdin = self.stdin.as_mut().expect("stdin must stay open");
         stdin.write_all(line.as_bytes()).expect("command write");

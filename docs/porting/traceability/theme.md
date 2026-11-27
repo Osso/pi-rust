@@ -8,6 +8,16 @@
 
 Source: `packages/coding-agent/src/modes/interactive/theme/theme.ts` (1281 lines). Rust: `crates/pi-coding-agent-tool-support/src/modes/interactive/theme/mod.rs`. JSON asset identity, actual inclusion paths and unresolved schema distribution are mapped separately in [theme assets](theme-assets.md).
 
+## Re-pin `258073c32` → `e731bb033`
+
+VERIFIED: source commits `02762e10c` and `38a3ab6f9` make two behavior changes in `theme.ts`. The CLI highlight theme now maps its `default` scope to the theme's `text` foreground; `getLanguageFromPath` now extracts the extension from `path.basename(filePath)`, not the full path. The wrapped `highlight` options line is formatting-only.
+
+Rust maps `default` to `ThemeColor::Text`. `unscoped_highlight_uses_theme_text_color` failed before the fix with raw `plainIdentifier` instead of the theme-colored output, then passed after it at `/tmp/pi-rust-repin3/modes/theme-default-highlight-green.log`. `get_language_from_path` now selects the last non-empty POSIX `/` component before reading its extension; `theme_helpers_match_typescript` covers `/repo/Dockerfile`, `tools/Makefile`, a dotted parent path, and a dotted parent with an extensionless file, and passes 1/1 at `/tmp/pi-rust-repin3/modes/theme-path-green.log`.
+
+GAP: Node `path.basename` uses Windows separators on Windows; this Rust helper implements the POSIX `/` branch only, per the approved Windows path gap in `AGENTS.md`.
+
+VERIFIED: `cargo fmt --all -- --check`, Clippy for `pi-coding-agent-tool-support` and `pi-coding-agent`, and source inventory pass. Clippy log: `/tmp/pi-rust-repin3/modes/theme-clippy.log`.
+
 ## Exported symbols
 
 | TypeScript export | Rust item | Tests |
@@ -37,8 +47,8 @@ Source: `packages/coding-agent/src/modes/interactive/theme/theme.ts` (1281 lines
 | `stopThemeWatcher()` | `stop_theme_watcher()` | real-file watcher cancellation/switch sequence |
 | `getResolvedThemeColors(name?)` | `get_resolved_theme_colors(Option<&str>) -> Result<Vec<(String,String)>>` | `theme_resolved_probe` |
 | `getThemeExportColors(name?)` | `get_theme_export_colors(Option<&str>) -> ThemeExportColors` | `theme_export_probe` |
-| `highlightCode(code, lang?)` | `highlight_code(&JsString, Option<&HighlightLanguage>) -> Result<Vec<JsString>, Box<NativeNodeError>>` | Named/grammar corpus; prototype-generated rejections retired under approved runtime-oddity exclusion |
-| `getLanguageFromPath(path)` | `get_language_from_path(&JsString) -> Option<HighlightLanguage>` | Explicit named language or None; theme helpers/write sequences; own_key_tables asserts excluded prototype-like names stay absent |
+| `highlightCode(code, lang?)` | `highlight_code(&JsString, Option<&HighlightLanguage>) -> Result<Vec<JsString>, Box<NativeNodeError>>` | Named/grammar corpus; `unscoped_highlight_uses_theme_text_color` proves the default scope uses theme text; prototype-generated rejections retired under approved runtime-oddity exclusion |
+| `getLanguageFromPath(path)` | `get_language_from_path(&JsString) -> Option<HighlightLanguage>` | Explicit named language or None; `theme_helpers_match_typescript` covers nested Dockerfile/Makefile paths and dotted parent directories; own_key_tables asserts excluded prototype-like names stay absent |
 | `getMarkdownTheme()` | `get_markdown_theme() -> Box<dyn MarkdownTheme>` | all14 style callbacks after a live theme swap, sparse-palette highlighter catch, strikethrough before global initialization |
 | `getSelectListTheme()` | `get_select_list_theme()` | all5 callbacks after live theme swap; real selector component proofs |
 | `getEditorTheme()` | `get_editor_theme()` | border/prompt and nested select-list callbacks after live swap; real editor proofs |
@@ -72,6 +82,8 @@ Former prototype descriptor/error emulation and exclusive differential cases are
 | duplicate-name dedupe + `localeCompare` sort | `get_available_themes_with_paths` | `theme_picker_probe` |
 | registered theme with/without/empty `sourcePath` | `load_theme_json` / `start_theme_watcher` | `differential_theme_discovery` covers export paths/errors; `differential_theme_sourcepath_watcher` proves watcher directory and basename follow a registered source file that differs from the theme name |
 | `getThemeExportColors` error swallowing | `get_theme_export_colors` | `theme_export_probe` (missing theme → defaults); `theme_invalid_builtin_color_probe` proves a basic-index error returns an empty export object |
+| `buildCliHighlightTheme.default` uses the theme `text` foreground | `build_cli_highlight_theme` maps `default` to `ThemeColor::Text` | `unscoped_highlight_uses_theme_text_color` (RED/GREEN) |
+| `getLanguageFromPath` applies `path.basename` before extension lookup | `get_language_from_path` selects the final non-empty POSIX path component | `theme_helpers_match_typescript`; Windows backslash basename is an approved gap |
 | `ansi256ToHex` basic/cube/gray and invalid basic lookup | `ansi256_to_hex` → `InvalidAnsi256ColorIndex` | valid cases: `theme_export_probe` (24 → `#005f87`) and `theme_resolved_probe`; negative built-in index/error and export catch: `theme_invalid_builtin_color_probe` |
 | COLORFGBG last-valid-index scan | `get_color_fg_bg_background_index` | differential helpers |
 | luminance thresholds | `get_rgb_color_luminance` | differential helpers |

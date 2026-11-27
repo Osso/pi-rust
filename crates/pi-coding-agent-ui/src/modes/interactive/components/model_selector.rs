@@ -9,12 +9,12 @@ use pi_ai::{models::models_are_equal, types::Model};
 use pi_js_compat::{js_format, js_json::JsString, locale_compare};
 use pi_tui::components::input::InputOptions;
 use pi_tui::tui::component;
-use pi_tui::{Component, Container, Focusable, Input, Spacer, Text, fuzzy_filter};
+use pi_tui::{Component, Container, Focusable, Input, Spacer, Text};
 
 use crate::core::{model_registry::ModelRegistry, model_resolver::ScopedModel};
 use crate::modes::interactive::{
     components::{dynamic_border::dynamic_border, keybinding_hints::key_hint},
-    model_search::{ModelSearchItem, get_model_search_candidates},
+    model_search::{ModelSearchItem, search_models},
     theme::{ThemeColor, with_theme},
 };
 
@@ -279,12 +279,10 @@ impl ModelSelectorComponent {
         let filtered = if query.is_empty() {
             self.active_models.clone()
         } else {
-            fuzzy_filter(&self.active_models, query, |item| {
-                get_model_search_candidates(&ModelSearchItem {
-                    id: item.id.clone(),
-                    provider: item.provider.clone(),
-                    name: Some(item.model.name.clone()),
-                })
+            search_models(&self.active_models, query, |item| ModelSearchItem {
+                id: item.id.clone(),
+                provider: item.provider.clone(),
+                name: Some(item.model.name.clone()),
             })
         };
         {

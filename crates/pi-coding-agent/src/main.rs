@@ -10,6 +10,7 @@ use std::future::Future;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pi_ai::models::models_are_equal;
@@ -192,7 +193,7 @@ pub fn first_party_extension_factory(name: &str, factory: ExtensionFactory) -> I
 pub struct FirstPartyOrchestration {
     pub store: Arc<MultiAgentStore>,
     pub runtime_handles: crate::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles,
-    pub is_agent_view_user_owned: Arc<std::sync::atomic::AtomicBool>,
+    pub is_agent_view_user_owned: Arc<AtomicBool>,
 }
 
 pub fn create_first_party_extension_factories(
@@ -241,15 +242,11 @@ pub fn create_first_party_extension_factories(
                 multi_agent_store: Some(Arc::clone(store)),
                 session_dir: None,
             });
-        let is_agent_view_user_owned = {
-            let view_ownership = Arc::clone(&orchestration.is_agent_view_user_owned);
-            Arc::new(move || view_ownership.load(std::sync::atomic::Ordering::SeqCst))
-        };
         crate::bundled_extensions::agents_core::runtime::MultiAgentExtensionOptions {
             create_attached_session: Some(attached_session_factory),
             create_child_session: Some(child_agent_session_factory),
             runtime_handles: Some(orchestration.runtime_handles.clone()),
-            is_agent_view_user_owned: Some(is_agent_view_user_owned),
+            is_agent_view_user_owned: Arc::clone(&orchestration.is_agent_view_user_owned),
             store: Some(Arc::clone(store)),
             ..Default::default()
         }
@@ -2018,11 +2015,11 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     }
 
     let runtime_extension_factories: Arc<Mutex<Vec<InlineExtension>>> = Arc::new(Mutex::new(Vec::new()));
-    let interactive_agent_view_user_owned = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let interactive_view_is_user_owned = Arc::new(AtomicBool::new(false));
     let orchestration = (parsed.no_supervisor != Some(true)).then(|| FirstPartyOrchestration {
         store: create_first_party_multi_agent_store(),
         runtime_handles: crate::bundled_extensions::agents_core::runtime::create_multi_agent_runtime_handles(),
-        is_agent_view_user_owned: Arc::clone(&interactive_agent_view_user_owned),
+        is_agent_view_user_owned: Arc::clone(&interactive_view_is_user_owned),
     });
     let first_party_extension_factories = create_first_party_extension_factories(
         orchestration.clone(),
@@ -2437,7 +2434,6 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
             steer_multi_agent: Some(controls.steer_multi_agent),
             cancel_multi_agent: controls.cancel_multi_agent,
         };
-        let mode_user_owned_flag = Arc::clone(&interactive_agent_view_user_owned);
         let local = tokio::task::LocalSet::new();
         let run_result = local
             .run_until(async move {
@@ -2445,6 +2441,9 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
                     ResolvedMutationTarget, bind_interactive_mode_session_mutation_target_resolver,
                 };
                 let mode = InteractiveMode::new(runtime, options, None).await?;
+                let user_owned_view = orchestration
+                    .as_ref()
+                    .map(|orchestration| Arc::clone(&orchestration.is_agent_view_user_owned));
                 bind_interactive_mode_session_mutation_target_resolver(
                     &mode,
                     Arc::new(move || match &orchestration {
@@ -2458,7 +2457,9 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
                         None => Ok(None),
                     }),
                 );
-                mode_user_owned_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Some(user_owned_view) = user_owned_view {
+                    user_owned_view.store(true, Ordering::SeqCst);
+                }
                 if startup_benchmark {
                     let result = run_interactive_action_or_report_terminal_error(|| mode.init(), None).await?;
                     if !result.ok {
@@ -2479,7 +2480,6 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
                 Ok(None)
             })
             .await;
-        interactive_agent_view_user_owned.store(false, std::sync::atomic::Ordering::SeqCst);
         return run_result;
     }
 

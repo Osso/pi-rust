@@ -42,6 +42,10 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - [x] Success returns the pinned confirmation text and `{ agentId, displayName }` details. Agent listing and a later completion notification use the new name.
 - [x] `pi.agents.select` validates its ID, then fails with `pi.agents.select is unavailable in interactive mode; only the user can switch the agent view` while the interactive TUI owns selection. Otherwise it updates the selected view through the store.
 
+### Agent view selection
+
+- [x] When the interactive TUI owns the agent view, `agents.select` fails with `pi.agents.select is unavailable in interactive mode; only the user can switch the agent view` and does not change the selected view. Without a user-owned interactive view, `agents.select` updates the store and returns the selected agent.
+
 ### Coordination and lifecycle
 
 - [x] Wait slices capture the latest foreground model-request deadline without cancelling active agents. Pending lifecycle notices retain mailbox order; wait reads only referenced terminal agents, maps aborted agents to failed notices, and excludes explore consultations. Active wait setup reads non-terminal agents once and excludes explore consultations.

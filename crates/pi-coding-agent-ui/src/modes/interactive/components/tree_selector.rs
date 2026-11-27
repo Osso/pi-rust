@@ -14,6 +14,7 @@ use pi_js_compat::date::{date_parse_utf16, local_date_fields};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsString, JsValue};
 use pi_js_compat::js_regex::JsRegex;
+use pi_js_compat::node_error::NativeNodeError;
 use pi_js_compat::number::{js_math_max, js_math_min, js_number_to_string, parse_number};
 use pi_tui::components::input::{Input, InputOptions};
 use pi_tui::components::spacer::Spacer;
@@ -29,6 +30,7 @@ use crate::core::session_manager::{
     KnownSessionEntry, LeafSelection, SessionEntry, SessionTreeNode, build_context_entries,
 };
 use crate::modes::interactive::theme::{ThemeBg, ThemeColor, with_theme};
+use crate::utils::paths::shorten_home_path;
 
 /// Called with `(entryId, label)` when a label is edited.
 pub type LabelEditHandler = Rc<dyn Fn(&JsString, Option<&JsString>)>;
@@ -228,15 +230,9 @@ fn extract_custom_message_content(content: &CustomMessageContent) -> JsString {
     }
 }
 
-fn shorten_path(path: &JsString) -> JsString {
-    let home = pi_js_compat::process_env::get("HOME")
-        .filter(|home| !home.is_empty())
-        .or_else(|| pi_js_compat::process_env::get("USERPROFILE"))
-        .unwrap_or_default();
-    if !home.is_empty() && path.starts_with(&home) {
-        return JsString::from("~") + path.slice(home.encode_utf16().count(), path.len());
-    }
-    path.clone()
+fn read_home_and_shorten_path(path: &JsString) -> Result<JsString, NativeNodeError> {
+    let home = pi_js_compat::node_os::homedir()?;
+    Ok(shorten_home_path(path, &home))
 }
 
 #[cfg(test)]
@@ -246,13 +242,19 @@ mod js_value_tests {
     #[test]
     fn unknown_tool_label_stringifies_before_truncating() {
         let args = serde_json::from_str(r#"{"2":2.0,"1":1.0}"#).unwrap();
-        assert_eq!(format_tool_call("unknown", &args), r#"[unknown: {"1":1,"2":2}]"#);
+        assert_eq!(
+            format_tool_call("unknown", &args).unwrap(),
+            r#"[unknown: {"1":1,"2":2}]"#
+        );
     }
 
     #[test]
     fn read_preview_formats_numeric_string_ranges_like_frozen() {
         let args = serde_json::json!({"path":"file.txt","offset":"25","limit":"13"});
-        assert_eq!(format_tool_call("read", &JsValue::from(args)), "[read: file.txt:25-37]");
+        assert_eq!(
+            format_tool_call("read", &JsValue::from(args)).unwrap(),
+            "[read: file.txt:25-37]"
+        );
     }
 }
 
@@ -304,10 +306,10 @@ fn format_read_path(args: &JsValue, mut path: JsString) -> JsString {
     path
 }
 
-fn format_tool_call(name: &str, args: &JsValue) -> JsString {
-    match name {
+fn format_tool_call(name: &str, args: &JsValue) -> Result<JsString, NativeNodeError> {
+    let label = match name {
         "read" | "write" | "edit" => {
-            let path = shorten_path(&stringify_first_truthy(args, &["path", "file_path"], ""));
+            let path = read_home_and_shorten_path(&stringify_first_truthy(args, &["path", "file_path"], ""))?;
             let path = if name == "read" {
                 format_read_path(args, path)
             } else {
@@ -321,15 +323,16 @@ fn format_tool_call(name: &str, args: &JsValue) -> JsString {
             js_format!("[bash: {}{}]", command, if raw.len() > 50 { "..." } else { "" })
         }
         "grep" | "find" | "ls" => {
-            let path = shorten_path(&stringify_first_truthy(args, &["path"], "."));
+            let path = read_home_and_shorten_path(&stringify_first_truthy(args, &["path"], "."))?;
             if name == "ls" {
-                return js_format!("[ls: {}]", path);
-            }
-            let pattern = stringify_first_truthy(args, &["pattern"], "");
-            if name == "grep" {
-                js_format!("[grep: /{}/ in {}]", pattern, path)
+                js_format!("[ls: {}]", path)
             } else {
-                js_format!("[find: {} in {}]", pattern, path)
+                let pattern = stringify_first_truthy(args, &["pattern"], "");
+                if name == "grep" {
+                    js_format!("[grep: /{}/ in {}]", pattern, path)
+                } else {
+                    js_format!("[find: {} in {}]", pattern, path)
+                }
             }
         }
         _ => {
@@ -342,7 +345,8 @@ fn format_tool_call(name: &str, args: &JsValue) -> JsString {
                 if serialized.len() > 40 { "..." } else { "" }
             )
         }
-    }
+    };
+    Ok(label)
 }
 
 fn format_label_timestamp(timestamp: &JsString, now_millis: i64) -> JsString {
@@ -1093,7 +1097,7 @@ impl TreeList {
         labels
     }
 
-    fn get_entry_display_text(&self, node: &SessionTreeNode, is_selected: bool) -> JsString {
+    fn get_entry_display_text(&self, node: &SessionTreeNode, is_selected: bool) -> Result<JsString, NativeNodeError> {
         let entry = &node.entry;
         let result = match entry.known().as_deref() {
             Some(KnownSessionEntry::Message(message)) => {
@@ -1130,12 +1134,8 @@ impl TreeList {
                             _ => None,
                         };
                         if let Some(tool_call) = tool_call {
-                            with_theme(|theme| {
-                                theme.fg(
-                                    ThemeColor::Muted,
-                                    format_tool_call(&tool_call.name, &tool_call.arguments),
-                                )
-                            })
+                            let label = format_tool_call(&tool_call.name, &tool_call.arguments)?;
+                            with_theme(|theme| theme.fg(ThemeColor::Muted, label))
                         } else {
                             let tool_name = match message {
                                 AgentMessage::ToolResult(result) => result.tool_name.clone(),
@@ -1207,11 +1207,11 @@ impl TreeList {
             _ => JsString::default(),
         };
 
-        if is_selected {
+        Ok(if is_selected {
             with_theme(|theme| theme.bold(&result))
         } else {
             result
-        }
+        })
     }
 
     fn is_foldable(&self, entry_id: &JsString) -> bool {
@@ -1566,7 +1566,9 @@ impl Component for TreeList {
             } else {
                 JsString::default()
             };
-            let content = self.get_entry_display_text(&flat_node.node, is_selected);
+            let content = self
+                .get_entry_display_text(&flat_node.node, is_selected)
+                .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error));
             let prefix_part =
                 with_theme(|theme| theme.fg(ThemeColor::Dim, &prefix_chars)) + &fold_marker + &path_marker;
             let anchor_col = visible_width(&prefix_part);

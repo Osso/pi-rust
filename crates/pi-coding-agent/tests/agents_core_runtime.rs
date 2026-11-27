@@ -2948,37 +2948,6 @@ async fn wait_agent_returns_empty_when_no_agents_are_active() {
 }
 
 #[tokio::test]
-async fn request_handler_rejects_selection_when_the_interactive_view_is_user_owned() {
-    let test = test_dir();
-    let store = store_with_persistence(&test);
-    seed_child(&store, &test, "selected", "selected-session");
-    seed_child(&store, &test, "requested", "requested-session");
-    store.select_agent_view(&"selected".into());
-    let handler = create_multi_agent_pi_request_handler(&MultiAgentExtensionOptions {
-        store: Some(Arc::clone(&store)),
-        is_agent_view_user_owned: Some(Arc::new(|| true)),
-        ..Default::default()
-    });
-    let (_runner, ctx) = test_context(&test, None, None, false).await;
-
-    let error = handler
-        .handle(
-            &json!({"method":"agents.select","params":{"agentId":"requested"}}),
-            &ctx,
-            None,
-            None,
-        )
-        .await
-        .expect_err("an extension cannot switch the interactive view");
-
-    assert_eq!(
-        error.message,
-        "pi.agents.select is unavailable in interactive mode; only the user can switch the agent view"
-    );
-    assert_eq!(store.get_selected_agent_id(), Some(JsString::from("selected")));
-}
-
-#[tokio::test]
 async fn request_handler_validates_wait_params_and_selects_main_thread() {
     let test = test_dir();
     let store = store_with_persistence(&test);
@@ -4459,15 +4428,20 @@ async fn wait_agent_consumes_pending_terminal_notification() {
 }
 
 #[tokio::test]
-async fn request_handler_lists_agents_and_selects_without_interactive_view() {
+async fn request_handler_rejects_agent_selection_for_user_owned_interactive_view() {
     let test = test_dir();
     let store = store_with_persistence(&test);
-    seed_child(&store, &test, "child", "child-session");
-    let mut options = MultiAgentExtensionOptions {
+    seed_child(&store, &test, "current", "current-session");
+    seed_child(&store, &test, "requested", "requested-session");
+    assert!(matches!(
+        store.select_agent_view_with_status(&JsString::from("current")),
+        pi_coding_agent::core::multi_agent_store::AgentViewSelectionResult::Ok(_)
+    ));
+    let options = MultiAgentExtensionOptions {
         store: Some(Arc::clone(&store)),
+        is_agent_view_user_owned: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         ..Default::default()
     };
-    options.runtime_handles = Some(create_multi_agent_runtime_handles());
     let handler = create_multi_agent_pi_request_handler(&options);
     let (_runner, ctx) = test_context(&test, None, None, false).await;
 
@@ -4475,8 +4449,39 @@ async fn request_handler_lists_agents_and_selects_without_interactive_view() {
         .handle(&json!({"method": "agents.list"}), &ctx, None, None)
         .await
         .expect("list");
-    assert_eq!(list["activeCount"], json!(1));
-    assert_eq!(list["agents"][0]["id"], json!("child"));
+    assert_eq!(list["activeCount"], json!(2));
+    assert!(list["agents"].as_array().is_some_and(|agents| {
+        agents.iter().any(|agent| agent["id"] == json!("current"))
+            && agents.iter().any(|agent| agent["id"] == json!("requested"))
+    }));
+
+    let error = handler
+        .handle(
+            &json!({"method": "agents.select", "params": {"agentId": "requested"}}),
+            &ctx,
+            None,
+            None,
+        )
+        .await
+        .expect_err("interactive user-owned view rejects extension selection");
+    assert_eq!(
+        error.message,
+        "pi.agents.select is unavailable in interactive mode; only the user can switch the agent view"
+    );
+    assert_eq!(store.get_selected_agent_id(), Some(JsString::from("current")));
+}
+
+#[tokio::test]
+async fn request_handler_selects_agent_in_noninteractive_mode() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+    let options = MultiAgentExtensionOptions {
+        store: Some(Arc::clone(&store)),
+        ..Default::default()
+    };
+    let handler = create_multi_agent_pi_request_handler(&options);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
 
     let selected_agent = handler
         .handle(
@@ -4486,7 +4491,7 @@ async fn request_handler_lists_agents_and_selects_without_interactive_view() {
             None,
         )
         .await
-        .expect("select");
+        .expect("non-interactive selection");
     assert_eq!(selected_agent["agent"]["id"], json!("child"));
     assert_eq!(store.get_selected_agent_id(), Some(JsString::from("child")));
 }

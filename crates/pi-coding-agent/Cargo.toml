@@ -1143,6 +1143,10 @@ name = "interactive_components_c"
 path = "tests/interactive_components_c.rs"
 
 [[test]]
+name = "bash_execution_cancel_hint"
+path = "tests/bash_execution_cancel_hint.rs"
+
+[[test]]
 name = "render_utils"
 path = "tests/render_utils.rs"
 

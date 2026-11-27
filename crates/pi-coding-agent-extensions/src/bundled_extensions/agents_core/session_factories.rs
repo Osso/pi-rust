@@ -303,6 +303,10 @@ impl ViewedSessionMutationTarget for AgentSessionMutationTarget {
         Box::pin(async move { session.cycle_model(direction).await.map_err(HandlerError::from) })
     }
 
+    fn cycle_thinking_level(&self) -> Result<Option<ThinkingLevel>, HandlerError> {
+        self.session.cycle_thinking_level().map_err(HandlerError::from)
+    }
+
     fn set_model_with_thinking_level(
         &self,
         model: pi_ai::types::Model,

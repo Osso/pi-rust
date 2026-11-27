@@ -185,6 +185,13 @@ fn user_message_cases() -> Vec<Value> {
         .collect();
     vec![
         json!({
+            "name": "user-message-indicator-narrow",
+            "component": "user_message",
+            "props": {"messages": messages.clone(), "initialSelectedId": "m12"},
+            "width": 4,
+            "steps": [],
+        }),
+        json!({
             "name": "user-message-narrow",
             "component": "user_message",
             "props": {"messages": messages, "initialSelectedId": "m2"},
@@ -242,6 +249,12 @@ fn agent_switcher_cases() -> Vec<Value> {
             None,
         ));
     }
+    let preserve_highlight = vec![
+        agent_node("agent-1", None, "Done", "completed", None),
+        agent_node("agent-2", None, "Scout", "running", None),
+        agent_node("agent-3", None, "Builder", "running", None),
+    ];
+    let selected_child = vec![agent_node("agent-1", None, "Scout", "running", Some(1))];
     let with_closed = vec![
         agent_node("root", None, "Root", "running", Some(1)),
         agent_node("done", Some("root"), "Completed agent", "completed", Some(2)),
@@ -283,6 +296,25 @@ fn agent_switcher_cases() -> Vec<Value> {
                 {"key": "\u{8}"},
                 {"key": "\u{1b}"},
             ],
+        }),
+        json!({
+            "name": "agent-switcher-toggle-preserves-highlight",
+            "component": "agent_switcher",
+            "props": {"agents": preserve_highlight, "selectedAgentId": null},
+            "width": 100,
+            "steps": [
+                {"key": "\u{1b}[B"},
+                {"key": "\u{1b}[B"},
+                {"key": "\u{8}"},
+                {"key": "\r"},
+            ],
+        }),
+        json!({
+            "name": "agent-switcher-main-child-selected",
+            "component": "agent_switcher",
+            "props": {"agents": selected_child, "selectedAgentId": "agent-1"},
+            "width": 80,
+            "steps": [],
         }),
         json!({
             "name": "agent-switcher-scroll",

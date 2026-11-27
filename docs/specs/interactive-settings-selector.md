@@ -9,6 +9,7 @@ Port the frozen `coding-agent/src/modes/interactive/components/settings-selector
 - [x] Preserve unknown warning properties, lone UTF-16 units, warning submenu state across reopen and callback failure ordering.
 - [x] Retain themed Text/SelectList/SettingsList instances for each submenu lifetime; preview, rollback, automatic/single selection and invalidation match frozen sequences.
 - [x] Expose the same live settings list used by inherited Container rendering.
+- [x] Clear an active OSC 9;4 terminal progress indicator immediately when the user disables Terminal progress, even during a turn.
 
 ## How it works
 
@@ -24,6 +25,7 @@ Port the frozen `coding-agent/src/modes/interactive/components/settings-selector
 
 - `crates/pi-coding-agent/tests/differential_settings_selector.rs`
 - `crates/pi-coding-agent/tests/settings_selector.rs`
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs::ui_tests::disabling_terminal_progress_clears_the_active_indicator`
 
 ## Known gaps (current cycle)
 

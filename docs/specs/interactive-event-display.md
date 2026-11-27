@@ -8,5 +8,6 @@ Common-pin `interactive-mode.ts` event handling must preserve these visible resu
 - An empty compaction error does not emit a failure notification. Manual cancellation still reports `Compaction cancelled`, clears the compaction status, and ends terminal progress.
 
 - Session replay shows tool completion time from the recorded result timestamp, or the recorded failed/aborted assistant timestamp. An empty recorded assistant error uses `Error` for its tool row; aborted records use the frozen abort message.
+- Do not emit a `Thought for …` duration line before a `wait_agent`-only turn because that tool renders no result row.
 
 Proof uses actual frozen and native mode instances with matching event inputs, complete chat/tail/status UTF-16 frames at widths 25 and 120, and terminal-progress calls. These bounded handler tests do not establish whole-mode event or input parity.
