@@ -5,6 +5,14 @@ Native: `crates/pi-coding-agent/src/main.rs`, binary `src/bin/pi.rs`.
 
 **Baseline audit:** parity with `4f9e6f8a4` was established on 2026-10-25. [Contracts](../../specs/main-startup.md), [session cwd](../../specs/session-cwd.md), [HTTP authority](http-dispatcher.md).
 
+## Re-pin 4d836f6c5: RPC orchestration controls and server dispatch
+
+**VERIFIED (pinned source diff):** `main.ts` passes the first-party orchestration store and steering callback to RPC mode when orchestration exists. The shared controls read `runtime.session.sessionId` when steering or cancellation runs, not only at startup.
+
+**Rust mapping:** `main.rs::create_interactive_orchestration_controls` now accepts `AgentSessionRuntime` and reads its current session ID inside both callbacks. RPC startup passes `RpcAgentControls { store, steer }` when `FirstPartyOrchestration` exists. `example_rpc_demo_harness` and `pi_mode_harness` pass `None` for the widened RPC API.
+
+**Proof status:** this code compiles in the focused `suite_core_4 question_center::` run, but no behavioral test yet checks main's callback after a runtime session change. The new `server` CLI dispatch remains unimplemented in Rust.
+
 ## Re-pin audit — 258073c32
 
 The pinned implementation is present and focused proof passes. Whole-workspace integration gates and Clippy remain deferred to the integration gate.

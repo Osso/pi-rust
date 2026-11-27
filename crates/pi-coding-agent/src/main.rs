@@ -39,8 +39,8 @@ use crate::core::agent_session::{
     create_multi_agent_execution_capability,
 };
 use crate::core::agent_session_runtime::{
-    CreateAgentSessionRuntimeFactory, CreateAgentSessionRuntimeOptions, CreateAgentSessionRuntimeResult,
-    create_agent_session_runtime,
+    AgentSessionRuntime, CreateAgentSessionRuntimeFactory, CreateAgentSessionRuntimeOptions,
+    CreateAgentSessionRuntimeResult, create_agent_session_runtime,
 };
 use crate::core::agent_session_services::{
     AgentSessionRuntimeDiagnostic, AgentSessionServices, CreateAgentSessionFromServicesOptions,
@@ -91,7 +91,7 @@ use crate::modes::interactive::interactive_mode::{
 };
 use crate::modes::interactive::theme::{init_theme, stop_theme_watcher};
 use crate::modes::print_mode::{PrintMode, PrintModeOptions, run_print_mode};
-use crate::modes::rpc::rpc_mode::run_rpc_mode;
+use crate::modes::rpc::rpc_mode::{RpcAgentControls, run_rpc_mode};
 use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
 use crate::package_manager_cli::{
     CommandOutcome, DefaultPackageCommandEffects, DefaultProjectTrustExtensionsLoader, execute_config_command,
@@ -417,7 +417,7 @@ struct InteractiveOrchestrationControls {
 fn create_interactive_orchestration_controls(
     orchestration: Option<&FirstPartyOrchestration>,
     control_db_path: JsString,
-    owner_session_id: JsString,
+    runtime: AgentSessionRuntime,
 ) -> InteractiveOrchestrationControls {
     let Some(orchestration) = orchestration else {
         return InteractiveOrchestrationControls {
@@ -429,10 +429,12 @@ fn create_interactive_orchestration_controls(
     let wake_handles = orchestration.runtime_handles.clone();
     let store = Arc::clone(&orchestration.store);
     let handles = orchestration.runtime_handles.clone();
-    let steer_multi_agent: SteerMultiAgent = Arc::new(move |agent_id, message, session_id| {
+    let steer_runtime = runtime.clone();
+    let steer_multi_agent: SteerMultiAgent = Arc::new(move |agent_id, message, _session_id| {
         let store = Arc::clone(&store);
         let handles = handles.clone();
         let control_db_path = control_db_path.clone();
+        let session_id = steer_runtime.session().session_id();
         Box::pin(async move {
             if control_db_path.is_empty() {
                 return Err("Agent steering is unavailable".into());
@@ -452,10 +454,11 @@ fn create_interactive_orchestration_controls(
     });
     let store = Arc::clone(&orchestration.store);
     let handles = orchestration.runtime_handles.clone();
+    let cancel_runtime = runtime;
     let cancel_multi_agent: CancelMultiAgent = Arc::new(move |agent_id| {
         let store = Arc::clone(&store);
         let handles = handles.clone();
-        let owner_session_id = owner_session_id.clone();
+        let owner_session_id = cancel_runtime.session().session_id();
         Box::pin(async move {
             crate::bundled_extensions::agents_core::control_runtime::cancel_owned_agent_runtime(
                 &store,
@@ -2246,7 +2249,6 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     });
     time(&"createRuntime".into(), TimingLabel::Main);
     let session_cwd = session_manager.get_cwd().clone();
-    let current_session_id = session_manager.get_session_id().to_owned();
     let runtime = create_agent_session_runtime(
         create_runtime,
         &session_cwd,
@@ -2393,9 +2395,15 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         });
     }
 
+    let controls =
+        create_interactive_orchestration_controls(orchestration.as_ref(), control_db_path.clone(), runtime.clone());
     if app_mode == AppMode::Rpc {
         print_timings();
-        run_rpc_mode(runtime, None).await?;
+        let agents = orchestration.as_ref().map(|orchestration| RpcAgentControls {
+            store: Arc::clone(&orchestration.store),
+            steer: Arc::clone(&controls.steer_multi_agent),
+        });
+        run_rpc_mode(runtime, agents).await?;
         return Ok(None);
     }
     if app_mode == AppMode::Interactive {
@@ -2406,11 +2414,6 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         } else {
             None
         };
-        let controls = create_interactive_orchestration_controls(
-            orchestration.as_ref(),
-            control_db_path.clone(),
-            current_session_id,
-        );
         let options = InteractiveModeOptions {
             migrated_providers: migrations.migrated_auth_providers.clone(),
             model_fallback_message: interactive_model_fallback_message(
