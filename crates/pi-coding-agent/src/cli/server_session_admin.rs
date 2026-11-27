@@ -3,18 +3,13 @@
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::cli::server_command::CommandContext;
-use crate::cli::server_worker::{rpc_command, session_summaries};
+use crate::cli::server_worker::{control_db_path, rpc_command, session_summaries};
 use crate::core::session_archive_storage::archive_persisted_session;
-use crate::core::session_control_db::{get_control_db_path, write_session_name};
+use crate::core::session_control_db::write_session_name;
 
 fn visible_sessions(context: &CommandContext<'_>) -> Result<Vec<JsObject>, JsString> {
     let workers = context.state.workers.lock().expect("server worker map lock").clone();
     session_summaries(&workers).map_err(|error| error.message().clone())
-}
-
-fn control_db_path() -> Result<JsString, JsString> {
-    let state_root = crate::config::get_user_state_root().map_err(|error| error.message().clone())?;
-    Ok(get_control_db_path(state_root))
 }
 
 fn session_for_frame(frame: &JsObject, sessions: &[JsObject]) -> Option<JsObject> {
@@ -94,21 +89,28 @@ async fn rename_session(
         .get(session_id)
         .cloned();
     if let Some(worker) = worker {
-        let response = rpc_command(&worker, worker_rename_command(name)).await?;
-        if response.get("success").and_then(JsValue::as_bool) != Some(true) {
-            let message = worker_rename_error(&response)?;
-            context.fail("rename_failed", message);
-            return Ok(false);
-        }
-        return Ok(true);
+        return rename_worker_session(context, &worker, name).await;
     }
     if session.get("status").and_then(JsValue::as_string) != Some(&JsString::from("ended")) {
         context.fail("running", "The session runs in a terminal: rename it");
         return Ok(false);
     }
-    write_session_name(control_db_path()?, session_path.clone(), name, None)
-        .map_err(|error| error.message().clone())?;
+    let control_db = control_db_path().map_err(|error| error.message().clone())?;
+    write_session_name(control_db, session_path.clone(), name, None).map_err(|error| error.message().clone())?;
     Ok(true)
+}
+
+async fn rename_worker_session(
+    context: &CommandContext<'_>,
+    worker: &SharedWorker,
+    name: Option<&JsString>,
+) -> Result<bool, JsString> {
+    let response = rpc_command(worker, worker_rename_command(name)).await?;
+    if response.get("success").and_then(JsValue::as_bool) == Some(true) {
+        return Ok(true);
+    }
+    context.fail("rename_failed", worker_rename_error(&response)?);
+    Ok(false)
 }
 
 fn worker_rename_error(response: &JsObject) -> Result<JsString, JsString> {
@@ -150,7 +152,8 @@ pub async fn handle_archive_session(context: &mut CommandContext<'_>) -> Result<
         return Ok(());
     }
 
-    if let Err(error) = archive_persisted_session(&control_db_path()?, session_path) {
+    let control_db = control_db_path().map_err(|error| error.message().clone())?;
+    if let Err(error) = archive_persisted_session(&control_db, session_path) {
         context.fail("archive_failed", error.message().clone());
         return Ok(());
     }

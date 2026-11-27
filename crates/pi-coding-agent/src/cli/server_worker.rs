@@ -544,7 +544,7 @@ fn now_iso() -> JsString {
     JsString::from(format_iso_millis(pi_js_compat::date::js_now_millis() as i64))
 }
 
-fn control_db_path() -> Result<JsString, ControlDbError> {
+pub(crate) fn control_db_path() -> Result<JsString, ControlDbError> {
     let root = crate::config::get_user_state_root().map_err(|error| ControlDbError::new(error.message().clone()))?;
     Ok(get_control_db_path(root))
 }

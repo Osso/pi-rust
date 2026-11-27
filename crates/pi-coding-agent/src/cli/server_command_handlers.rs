@@ -9,15 +9,17 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, strin
 
 use crate::cli::server_command::{
     Attachment, AttachmentMode, Client, CommandContext, PROTOCOL_VERSION, ServerSessionSummary, ServerState,
-    SharedWorker, Subscription, WorkerProcess,
+    SharedWorker, Subscription, Worker, WorkerProcess,
 };
 use crate::cli::server_hub::ServerHub;
 use crate::cli::server_question_handlers::handle_answer_question;
 use crate::cli::server_question_utils::{WorkerQuestionView, question_store_host, question_summaries};
 use crate::cli::server_session_admin::{handle_archive_session, handle_rename_session};
 use crate::cli::server_wire::server_host_id;
-use crate::cli::server_worker::{rpc_command, session_path_for_id, session_summaries, start_worker, write_worker_line};
-use crate::core::session_control_db::{ControlDbError, get_control_db_path};
+use crate::cli::server_worker::{
+    control_db_path, rpc_command, session_path_for_id, session_summaries, start_worker, write_worker_line,
+};
+use crate::core::session_control_db::ControlDbError;
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
 
 /// Runs one frame locally or forwards it to a linked spoke.
@@ -382,14 +384,21 @@ async fn verify_worker_start(
     resume_session_id: Option<&JsString>,
 ) -> Result<JsString, JsString> {
     let response = rpc_command(worker, rpc_command_frame("get_state")).await?;
-    let data = response.get("data").filter(|value| value.is_object());
-    if response.get("success").and_then(JsValue::as_bool) != Some(true) || data.is_none() {
-        return Err(JsString::from(format!(
-            "RPC worker startup failed: {}",
-            stringify_lossless(&response)
-        )));
+    let (session_id, session_path) = read_worker_start_state(&response, resume_session_id)?;
+    worker.lock().expect("worker state lock").session_path = session_path;
+    Ok(session_id)
+}
+
+fn read_worker_start_state(
+    response: &JsValue,
+    resume_session_id: Option<&JsString>,
+) -> Result<(JsString, Option<JsString>), JsString> {
+    let Some(data) = response.get("data").filter(|value| value.is_object()) else {
+        return Err(worker_startup_error(response));
+    };
+    if response.get("success").and_then(JsValue::as_bool) != Some(true) {
+        return Err(worker_startup_error(response));
     }
-    let data = data.expect("worker state data was checked");
     let Some(session_id) = data
         .get("sessionId")
         .and_then(JsValue::as_string)
@@ -397,17 +406,24 @@ async fn verify_worker_start(
     else {
         return Err(JsString::from("RPC worker did not report a session ID"));
     };
-    if resume_session_id.is_some_and(|expected| expected != session_id) {
+    validate_resumed_session_id(session_id, resume_session_id)?;
+    let session_path = data.get("sessionFile").and_then(JsValue::as_string).cloned();
+    Ok((session_id.clone(), session_path))
+}
+
+fn worker_startup_error(response: &JsValue) -> JsString {
+    JsString::from(format!("RPC worker startup failed: {}", stringify_lossless(response)))
+}
+
+fn validate_resumed_session_id(session_id: &JsString, expected: Option<&JsString>) -> Result<(), JsString> {
+    if let Some(expected) = expected.filter(|expected| *expected != session_id) {
         return Err(pi_js_compat::js_format!(
             "Resumed worker opened {}, expected {}",
             session_id,
-            resume_session_id.unwrap()
+            expected
         ));
     }
-    let session_path = data.get("sessionFile").and_then(JsValue::as_string).cloned();
-    let mut worker = worker.lock().expect("worker state lock");
-    worker.session_path = session_path;
-    Ok(session_id.clone())
+    Ok(())
 }
 
 fn spawn_worker_ownership_cleanup(
@@ -501,7 +517,7 @@ async fn handle_delete_session(context: &mut CommandContext<'_>) -> Result<(), J
         context.fail("running", "Stop the session before deleting it");
         return Ok(());
     }
-    let db_path = control_db_path()?;
+    let db_path = control_db_path().map_err(|error| error.message().clone())?;
     match delete_session_tree(path, Some(&db_path)).await {
         SessionDeleteResult::Success { .. } => {
             context.publish_updates();
@@ -575,24 +591,31 @@ fn register_client_attachment(
     mode: AttachmentMode,
 ) -> bool {
     let mut worker_state = worker.lock().expect("worker state lock");
-    let controller_exists = mode == AttachmentMode::Control
-        && worker_state.clients.iter().any(|other| {
-            !Arc::ptr_eq(other, context.client)
-                && other
-                    .lock()
-                    .expect("client lock")
-                    .attachments
-                    .lock()
-                    .expect("client attachments lock")
-                    .get(session_id)
-                    .is_some_and(|attachment| attachment.mode == AttachmentMode::Control)
-        });
-    if controller_exists {
+    if mode == AttachmentMode::Control && another_client_controls(&worker_state, context.client, session_id) {
         context.fail("controller_busy", "Another client controls this session");
         return false;
     }
-    context
-        .client
+    add_client_attachment(context.client, session_id, mode);
+    register_worker_client(&mut worker_state.clients, context.client);
+    true
+}
+
+fn another_client_controls(worker: &Worker, client: &Arc<std::sync::Mutex<Client>>, session_id: &JsString) -> bool {
+    worker.clients.iter().any(|other| {
+        !Arc::ptr_eq(other, client)
+            && other
+                .lock()
+                .expect("client lock")
+                .attachments
+                .lock()
+                .expect("client attachments lock")
+                .get(session_id)
+                .is_some_and(|attachment| attachment.mode == AttachmentMode::Control)
+    })
+}
+
+fn add_client_attachment(client: &Arc<std::sync::Mutex<Client>>, session_id: &JsString, mode: AttachmentMode) {
+    client
         .lock()
         .expect("client lock")
         .attachments
@@ -606,14 +629,12 @@ fn register_client_attachment(
                 events: Vec::new(),
             },
         );
-    if !worker_state
-        .clients
-        .iter()
-        .any(|other| Arc::ptr_eq(other, context.client))
-    {
-        worker_state.clients.push(Arc::clone(context.client));
+}
+
+fn register_worker_client(clients: &mut Vec<Arc<std::sync::Mutex<Client>>>, client: &Arc<std::sync::Mutex<Client>>) {
+    if !clients.iter().any(|attached| Arc::ptr_eq(attached, client)) {
+        clients.push(Arc::clone(client));
     }
-    true
 }
 
 async fn collect_attach_snapshot(worker: &SharedWorker) -> Result<(JsObject, u64), JsString> {
@@ -778,31 +799,27 @@ fn attached_rpc_worker(
         context.fail("not_attached", "Attach to the session first");
         return None;
     };
-    let (worker_session_id, worker_runtime_id) = {
-        let worker_state = worker.lock().expect("worker state lock");
-        (
-            worker_state.session_id.clone(),
-            worker_state.runtime_instance_id.clone(),
-        )
-    };
+    let (worker_session_id, worker_runtime_id, _) = worker_details(&worker);
     if runtime_id != &worker_runtime_id {
         context.fail("stale_runtime", "Runtime instance ID does not match");
         return None;
     }
-    let mode = context
-        .client
+    let Some(mode) = client_attachment_mode(context.client, &worker_session_id) else {
+        context.fail("not_attached", "Attach to the session first");
+        return None;
+    };
+    Some((worker, mode))
+}
+
+fn client_attachment_mode(client: &Arc<std::sync::Mutex<Client>>, session_id: &JsString) -> Option<AttachmentMode> {
+    client
         .lock()
         .expect("client lock")
         .attachments
         .lock()
         .expect("client attachments lock")
-        .get(&worker_session_id)
-        .map(|attachment| attachment.mode);
-    let Some(mode) = mode else {
-        context.fail("not_attached", "Attach to the session first");
-        return None;
-    };
-    Some((worker, mode))
+        .get(session_id)
+        .map(|attachment| attachment.mode)
 }
 
 fn is_identity_change(command_type: &JsString) -> bool {
@@ -893,7 +910,16 @@ pub fn release_client(
     client: &Arc<std::sync::Mutex<Client>>,
     workers: &Arc<std::sync::Mutex<IndexMap<JsString, SharedWorker>>>,
 ) {
-    let attached_sessions = client
+    for session_id in client_attachment_ids(client) {
+        if let Some(worker) = find_worker_in_map(workers, &session_id) {
+            remove_client_from_worker(&worker, client);
+        }
+    }
+    clear_client_attachments(client);
+}
+
+fn client_attachment_ids(client: &Arc<std::sync::Mutex<Client>>) -> Vec<JsString> {
+    client
         .lock()
         .expect("client lock")
         .attachments
@@ -901,21 +927,25 @@ pub fn release_client(
         .expect("client attachments lock")
         .keys()
         .cloned()
-        .collect::<Vec<_>>();
-    for session_id in attached_sessions {
-        let worker = workers
-            .lock()
-            .expect("server worker map lock")
-            .get(&session_id)
-            .cloned();
-        if let Some(worker) = worker {
-            worker
-                .lock()
-                .expect("worker state lock")
-                .clients
-                .retain(|attached| !Arc::ptr_eq(attached, client));
-        }
-    }
+        .collect()
+}
+
+fn find_worker_in_map(
+    workers: &Arc<std::sync::Mutex<IndexMap<JsString, SharedWorker>>>,
+    session_id: &JsString,
+) -> Option<SharedWorker> {
+    workers.lock().expect("server worker map lock").get(session_id).cloned()
+}
+
+fn remove_client_from_worker(worker: &SharedWorker, client: &Arc<std::sync::Mutex<Client>>) {
+    worker
+        .lock()
+        .expect("worker state lock")
+        .clients
+        .retain(|attached| !Arc::ptr_eq(attached, client));
+}
+
+fn clear_client_attachments(client: &Arc<std::sync::Mutex<Client>>) {
     client
         .lock()
         .expect("client lock")
@@ -983,11 +1013,6 @@ fn find_summary(summaries: &[ServerSessionSummary], session_id: &JsValue) -> Opt
         .iter()
         .find(|summary| summary.get("sessionId") == Some(session_id))
         .cloned()
-}
-
-fn control_db_path() -> Result<JsString, JsString> {
-    let state_root = crate::config::get_user_state_root().map_err(|error| error.message().clone())?;
-    Ok(get_control_db_path(state_root))
 }
 
 fn rpc_command_frame(command: &str) -> JsObject {

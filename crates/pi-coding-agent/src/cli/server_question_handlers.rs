@@ -7,7 +7,7 @@ use crate::cli::server_command::{AnsweredDirectQuestion, CommandContext, DirectQ
 use crate::cli::server_question_utils::{control_center, make_question_summary, question_store_host, same_answers};
 use crate::cli::server_worker::write_worker_line;
 use crate::questions::question_center::{
-    AgentQuestionEntry, AgentQuestionState, QuestionEntry, answer_agent_question, list_question_entries,
+    AgentQuestionEntry, AgentQuestionState, QuestionCenter, QuestionEntry, answer_agent_question, list_question_entries,
 };
 
 /// Validates direct answers first, then answers an escalated question on the local Supervisor host.
@@ -178,9 +178,7 @@ fn answer_escalated_question(
     Ok(())
 }
 
-fn question_center_for_local_host(
-    context: &CommandContext<'_>,
-) -> Result<Option<crate::questions::question_center::QuestionCenter>, JsString> {
+fn question_center_for_local_host(context: &CommandContext<'_>) -> Result<Option<QuestionCenter>, JsString> {
     let Some(center) = control_center().map_err(|error| error.message().clone())? else {
         let host = question_store_host().map_err(|error| error.message().clone())?;
         context.fail(
@@ -193,7 +191,7 @@ fn question_center_for_local_host(
 }
 
 fn find_stored_agent_question(
-    center: &crate::questions::question_center::QuestionCenter,
+    center: &QuestionCenter,
     question_id: &JsString,
 ) -> Result<Option<AgentQuestionEntry>, JsString> {
     let entries = list_question_entries(center).map_err(|error| error.message().clone())?;
@@ -213,7 +211,7 @@ fn respond_to_existing_answer(context: &CommandContext<'_>, entry: &AgentQuestio
 }
 
 fn answer_open_question(
-    center: &crate::questions::question_center::QuestionCenter,
+    center: &QuestionCenter,
     entry: &AgentQuestionEntry,
     question_id: &JsString,
     answers: &JsObject,
