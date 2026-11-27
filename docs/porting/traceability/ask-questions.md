@@ -21,7 +21,7 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions.ts` at `258073c32`; n
 
 **Native mapping:** `ExtensionUiContext::supports_questions` distinguishes RPC UI support from the default unsupported UI. Supported RPC contexts receive `ExtensionUiQuestion` values with `preview`, plus a dialog `AbortSignal`, `blocking`, and the original tool-call ID. The existing per-UI queue serializes RPC requests. First-answer-wins settlement aborts an open RPC dialog when tool cancellation or a Supervisor reply wins.
 
-Regression coverage in `differential_question_queue.rs` targets RPC answer/preview forwarding, FIFO, blocking and tool-call correlation, nonblocking mailbox delivery, tool-abort dismissal, and Supervisor-answer dismissal. `differential_rpc_mode.rs` checks optional preview on the serialized RPC wire. These tests are the current-pin proof for this addition; historical TUI queue/render evidence above remains unchanged.
+**VERIFIED (Rust, 2026-11-27):** all five RPC queue regressions pass: answer/preview forwarding, FIFO, blocking/tool-call correlation, nonblocking mailbox delivery, tool-abort dismissal, and Supervisor-answer dismissal. The full `differential_question_queue` target passes 8/8 with one ignored; `suite_tools ask_questions_tool::` passes 18/18 with one ignored; the unavailable-UI guard passes 1/1; the frozen/native RPC preview roundtrip passes 1/1; and `suite_modes rpc_types::` passes 16/16. Targeted Clippy for `pi-coding-agent-tools` and `pi-coding-agent` passes. Logs are under `/tmp/pi-rust-repin4/misc/`. Historical TUI queue/render evidence above remains unchanged.
 
 ## e731bb033 source-delta audit
 
