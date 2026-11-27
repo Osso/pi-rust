@@ -588,10 +588,10 @@ async fn delivers_fresh_channel_post_before_newer_expired_relay_tail() {
 
     let expired_at = pi_coding_agent::utils::iso_time::format_iso_millis(now - MAILBOX_MESSAGE_RETENTION_MS - 1_000);
     let updated_rows = with_control_db(&JsString::from(&env.control_db), |db| {
-        db.execute(
+        Ok(db.execute(
             "UPDATE shared_channel_messages SET created_at = ? WHERE id = ?",
             rusqlite::params![expired_at, tail_id],
-        )
+        )?)
     })
     .unwrap();
     assert_eq!(updated_rows, 1);
@@ -605,7 +605,7 @@ async fn delivers_fresh_channel_post_before_newer_expired_relay_tail() {
     env.faux
         .set_responses(vec![faux_assistant_message("channel reply", Default::default()).into()]);
     env.session.drain_runtime_coordination().await.unwrap();
-    env.session.agent.wait_for_idle().await;
+    env.session.agent().wait_for_idle().await;
 
     let delivered = env.session.messages().iter().any(|message| {
         let AgentMessage::Custom(custom) = message else {
