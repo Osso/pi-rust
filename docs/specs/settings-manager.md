@@ -2,7 +2,7 @@
 
 ## Contract
 
-Frozen source: `e731bb033`, `core/settings-manager.ts` and `core/compaction-threshold.ts`.
+Frozen source: `e731bb033`, `core/settings-manager.ts` and `core/compaction-threshold.ts`; re-pin `4d836f6c5` adds the `server.hub` and `server.hubCommand` setting types.
 
 - Effective settings overlay global, trusted project, then runtime overrides. Plain objects merge recursively; arrays and null replace; absent values do not overwrite. `applyOverrides` remains effective after reloads and saves but does not persist its own values.
 - `server` has optional `hub` string and `hubCommand` string-array fields. The settings manager preserves this object with other settings; server behavior is defined in [Pi server](server.md).

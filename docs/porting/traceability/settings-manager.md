@@ -260,4 +260,4 @@ Source reads with `readFileSync(path, "utf-8")` (settings-manager.ts:282); nativ
 
 ## Re-pin 4d836f6c5 settings type
 
-The frozen `Settings` interface adds optional `server.hub: string` and `server.hubCommand: string[]`. Rust keeps settings as an ordered lossless `JsObject`, so this type-only delta needs no new typed Rust fields. The reciprocal `settings_manager_bidirectional_stale_writers_preserve_unknown_fields` fixture verifies both values survive TypeScript and Rust reloads, unrelated writes, and saves.
+The frozen `Settings` interface adds optional `server.hub: string` and `server.hubCommand: string[]`. Rust keeps settings as an ordered lossless `JsObject`, so this type-only delta needs no new typed Rust fields. The reciprocal `settings_manager_bidirectional_stale_writers_preserve_unknown_fields` fixture verifies both values survive TypeScript and Rust reloads, unrelated writes, and saves; it passes 1/1 in `suite_core_2`.
