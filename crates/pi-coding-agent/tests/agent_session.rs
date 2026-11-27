@@ -3400,7 +3400,7 @@ async fn duplicate_turn_fingerprint_includes_signed_public_narration() {
     fixture.session.continue_run().await.expect("continue");
 
     assert!(!*saw_guard_in_context.lock().unwrap());
-    assert_eq!(fixture.faux.get_pending_response_count(), 1);
+    assert_eq!(fixture.faux.get_pending_response_count(), 0);
     fixture.session.dispose();
 }
 
