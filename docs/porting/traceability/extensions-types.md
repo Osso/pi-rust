@@ -13,7 +13,7 @@ event/API contracts are Rust-native; factories receive `ExtensionApi`.
 
 **VERIFIED (pinned source diff):** `ui-dialogs.ts` defines `blocking` and `toolCallId` dialog options plus `ExtensionUIQuestion` and `ExtensionUIQuestionsResult`; `ExtensionUIContext.questions` is optional for RPC-capable UIs.
 
-**VERIFIED (native mapping):** `ExtensionUiDialogOptions`, question/option/result records, and the `ExtensionUiContext::questions` method are added. Existing `ask_secret` struct literals receive mechanical default fields. The RPC context emits question requests, parses answer maps, and uses cancellation defaults; the timeout/abort dismiss event is implemented. Frozen process proof is pending in the RPC mode trace.
+**VERIFIED (native mapping):** `ExtensionUiDialogOptions`, question/option/result records, and the `ExtensionUiContext::questions` method are added. Existing `ask_secret` struct literals receive mechanical default fields. The RPC context emits question requests, parses answer maps, and uses cancellation defaults; the timeout dismiss event is implemented. **VERIFIED (Node v26.11.1 + Rust):** question answer roundtrip and timeout dismissal pass 2/2 in `suite_modes rpc_question`.
 
 ## Re-pin 258073c32 audit (2026-11-25)
 

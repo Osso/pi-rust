@@ -12,7 +12,7 @@
 
 **VERIFIED (pinned source diff):** `rpc-info.ts` adds `clear_session_name`; `rpc-mode.ts` returns current extension statuses in every `get_state` snapshot.
 
-**VERIFIED (Rust tests):** `rpc_clear_session_name_matches_frozen_and_clears_the_state` compares the command and following state response against frozen; it passes 1/1. The native state keeps an insertion-ordered status map; status mutation/clearing proof remains pending.
+**VERIFIED (Rust tests):** `rpc_clear_session_name_matches_frozen_and_clears_the_state` compares the command and following state response against frozen; it passes 1/1. **VERIFIED (Node v26.11.1 + Rust):** `rpc_extension_state_filters_custom_entries_and_keeps_live_statuses` passes 1/1 and proves both the non-empty status snapshot and clearing.
 
 **VERIFIED (pinned source diff):** `rpc-tree.ts` filters `get_entries` by exact `customType`, adds `branchSummarySkipPrompt` to `get_tree`, and adds `navigate_tree`/`abort_branch_summary`; `rpc-mode.ts` adds `clear_queue` returning the removed steering/follow-up text.
 
@@ -22,7 +22,7 @@
 
 **VERIFIED (pinned source diff):** `rpc-mode.ts` adds `questions` requests with `blocking` and `toolCallId`, converts answer frames to the typed result, emits `extension_ui_dismiss` on abort/timeout, and streams `working_status` for `setWorkingMessage`.
 
-**Native mapping:** `RpcUiContext` sends question requests, maps answers/cancellation, emits dismiss events from the abort/timeout settlement path, and writes `working_status` records. The frozen answer, timeout, and working-status process tests are added but not yet run.
+**Native mapping:** `RpcUiContext` sends question requests, maps answers/cancellation, emits dismiss events from the abort/timeout settlement path, and writes `working_status` records. **VERIFIED (Node v26.11.1 + Rust):** question answer roundtrip/timeout pass 2/2; working-status events pass in `rpc_fire_and_forget_ui_methods_emit_exact_requests_without_editor_state` 1/1.
 
 Historical whole-module checkpoint before the current re-pin deltas: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 were GREEN at that checkpoint; it is not current-pin acceptance. Approved gaps are enumerated per field below.
 

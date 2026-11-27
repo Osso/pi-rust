@@ -27,12 +27,12 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Evaluate callable statuses immediately with no session override; emit an omitted statusText for undefined, and propagate the original throw. See [status contract](extension-status.md).
 - [x] Preserve dialog response/abort/timeout notification order, cancellation precedence and empty-reply defaults; ignore unsupported factories and reject both theme-setter overloads consistently.
 - [x] If stdin is already closed, resolve a new extension UI dialog to its default without emitting a request.
-- [ ] Include current extension footer statuses in `get_state`; status changes and clearing still need a focused RPC fixture proof.
+- [x] Include current extension footer statuses in `get_state`, including status clearing.
 - [x] Accept optional shared multi-agent controls and emit `agent_updated` snapshots when the store changes.
 - [x] Use session-level `waitForIdle` for command contexts, including retry backoff and queued continuation work.
 - [x] Emit exact fire-and-forget UI requests without retaining editor state; check asynchronous shutdown after command/prompt completion or agent settlement, defer while commands are in flight or the session is streaming, and let an active disposal finish on repeated requests.
-- [ ] Send `questions` requests with blocking/tool-call options, parse answers, and emit `extension_ui_dismiss` when an abort or timeout settles the dialog.
-- [ ] Emit `working_status` events for `setWorkingMessage` calls, including omission when the message is undefined.
+- [x] Send `questions` requests with blocking/tool-call options, parse answers, and emit `extension_ui_dismiss` when an abort or timeout settles the dialog.
+- [x] Emit `working_status` events for `setWorkingMessage` calls, including omission when the message is undefined.
 
 ## How it works
 - [Source/branch traceability](../porting/traceability/rpc-mode.md)
@@ -48,7 +48,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: actual frozen and native processes, including `rpc_interrupt_preserves_queued_images_like_frozen`, startup-dialog response/EOF, runtime diagnostics, RPC Bash results/operations/failures, and shared signal handling. Targeted re-pin tests pass: startup reply/EOF 2/2, diagnostics 1/1, Bash 5/5, signals 6/6. The full mode suite and workspace Clippy remain at the integration gate.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: `rpc_agent_controls_accept_server_steering_and_a_shared_store`, `rpc_agent_store_updates_emit_the_current_snapshot`, `dialog_after_stdin_eof_returns_default_without_emitting_request`, and dialog behavior tests.
-- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: `rpc_clear_session_name_matches_frozen_and_clears_the_state` checks the clear response and its effect on `get_state`; `rpc_tree_commands_match_frozen_state_and_navigation` covers custom-entry filtering, tree state, navigation, and branch-summary abort; `rpc_clear_queue_returns_and_removes_queued_messages` proves queue removal against frozen with state and transcript checks; `rpc_questions_dialog_round_trips_answers_and_request_options` and `rpc_question_timeout_dismisses_the_client_dialog` cover the new question UI flow.
+- `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: `rpc_clear_session_name_matches_frozen_and_clears_the_state` checks the clear response and its effect on `get_state`; `rpc_tree_commands_match_frozen_state_and_navigation` covers custom-entry filtering, tree state, navigation, and branch-summary abort; `rpc_clear_queue_returns_and_removes_queued_messages` proves queue removal against frozen with state and transcript checks; `rpc_questions_dialog_round_trips_answers_and_request_options` and `rpc_question_timeout_dismisses_the_client_dialog` cover the new question UI flow; `rpc_extension_state_filters_custom_entries_and_keeps_live_statuses` checks non-empty status snapshots and custom-type filtering; `rpc_fire_and_forget_ui_methods_emit_exact_requests_without_editor_state` checks exact working-status events.
 - `crates/pi-coding-agent/tests/agent_session.rs`: `wait_for_idle_spans_retry_backoff_and_queued_continuation` covers the shared session-level wait used by the RPC command context.
 - `oracle/rpc-mode-fixture.mts`: actual-source extension fixture.
 
