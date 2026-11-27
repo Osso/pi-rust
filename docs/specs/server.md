@@ -13,6 +13,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [ ] Reject an output frame above 64 MiB with the frozen error text.
 - [ ] Fail with the frozen error when `XDG_RUNTIME_DIR` is missing or empty.
 - [ ] Create the socket directory with mode `0700` and the socket with mode `0600`.
+- [ ] Remove a stale socket on restart, refuse a live socket, and refuse to replace a regular file.
 - [ ] Support the local socket daemon and the `--stdio` / `--link` stream connectors.
 
 ### Protocol and sessions
@@ -32,10 +33,12 @@ Pi server provides a local session host and an optional hub for remote machines.
 
 ## How it works
 - [Server wire trace](../porting/traceability/server-wire.md)
+- [Server launch trace](../porting/traceability/server-launch.md)
 - [Server daemon trace](../porting/traceability/server-daemon.md)
 
 ## Implementation inventory
 - `crates/pi-coding-agent/src/cli/server_wire.rs`: JSONL framing, host ID, and socket path.
+- `crates/pi-coding-agent/src/cli/server_launch.rs`: worker arguments and stale-socket handling.
 - `crates/pi-coding-agent/src/cli/server_command.rs`: protocol command dispatch.
 - `crates/pi-coding-agent/src/cli/server_daemon.rs`: socket daemon and stream connectors.
 - `crates/pi-coding-agent/src/cli/server_worker.rs`: RPC worker lifecycle and session summaries.

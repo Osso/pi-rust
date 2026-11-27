@@ -1,7 +1,7 @@
 # Port coverage matrix
 
 Source: `packages/` at [source-lock.json](source-lock.json): **885 unique files, 207,965 lines**.
-Selection and validation: [inventory](inventory.md). Status counts: `done` 809, `gap` 29, `partial` 7, `todo` 40.
+Selection and validation: [inventory](inventory.md). Status counts: `done` 809, `gap` 29, `partial` 8, `todo` 39.
 
 Byte-identical rows keep their status and proof. Modified/renamed/added rows are `todo` until re-ported; prior approvals carry forward only where the change does not alter their applicability.
 
@@ -480,7 +480,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/cli/server-command.ts` | 405 | — | todo | — | new on master |
 | `coding-agent/src/cli/server-daemon.ts` | 263 | — | todo | — | new on master |
 | `coding-agent/src/cli/server-hub.ts` | 215 | — | todo | — | new on master |
-| `coding-agent/src/cli/server-launch.ts` | 37 | — | todo | — | new on master |
+| `coding-agent/src/cli/server-launch.ts` | 37 | — | partial | `crates/pi-coding-agent/src/cli/server_launch.rs` | Worker launch prefixes and stale Unix-socket checks are ported. `server_protocol` compares Bun/source launch arguments and missing, regular, live, and stale socket cases with the frozen module (5/5 overall). The daemon and worker integration remains open; Windows socket behavior is an approved platform gap. [Traceability](traceability/server-launch.md).
 | `coding-agent/src/cli/server-question-handlers.ts` | 111 | — | todo | — | new on master |
 | `coding-agent/src/cli/server-question-utils.ts` | 78 | — | todo | — | new on master |
 | `coding-agent/src/cli/server-session-admin.ts` | 51 | — | todo | — | new on master |

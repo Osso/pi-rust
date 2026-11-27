@@ -2,8 +2,13 @@
 mod oracle;
 
 use std::ffi::OsString;
+use std::fs;
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 
+#[cfg(unix)]
+use pi_coding_agent::cli::server_launch::remove_stale_socket;
+use pi_coding_agent::cli::server_launch::worker_launch_prefix;
 use pi_coding_agent::cli::server_wire::{
     DecodedFrame, FrameDecoder, MAX_FRAME_BYTES, ServerWireError, encode_frame, server_host_id, socket_path,
 };
@@ -84,6 +89,116 @@ fn server_host_and_socket_paths_match_the_pinned_typescript_helpers() {
         actual_socket,
         PathBuf::from(frozen["socketPath"].as_str().expect("frozen socket path"))
     );
+}
+
+#[test]
+fn worker_launch_prefix_matches_the_pinned_typescript_helper() {
+    let mut source = oracle::TsOracle::spawn(
+        "server-launch-oracle.ts",
+        "packages/coding-agent/src/cli/server-launch.ts",
+    );
+    let bun_argv = vec!["bun".into(), "/$bunfs/root/pi".into(), "server".into()];
+    let bun_result: serde_json::Value = source.request(&json!({
+        "id": 1,
+        "operation": "prefix",
+        "isBunBinary": true,
+        "argv": ["bun", "/$bunfs/root/pi", "server"],
+        "execArgv": [],
+    }));
+    assert_eq!(bun_result["prefix"], json!([]));
+    assert!(worker_launch_prefix(true, &bun_argv, &[]).unwrap().is_empty());
+
+    let argv = vec!["/usr/bin/node".into(), "/repo/src/cli.ts".into(), "server".into()];
+    let exec_argv = vec!["--experimental-strip-types".into()];
+    let source_result: serde_json::Value = source.request(&json!({
+        "id": 2,
+        "operation": "prefix",
+        "isBunBinary": false,
+        "argv": ["/usr/bin/node", "/repo/src/cli.ts", "server"],
+        "execArgv": ["--experimental-strip-types"],
+    }));
+    let native_result = worker_launch_prefix(false, &argv, &exec_argv).unwrap();
+    let native_prefix: Vec<_> = native_result.iter().map(encode_node_utf8).collect();
+    assert_eq!(source_result["prefix"], json!(native_prefix));
+
+    let missing_entry: serde_json::Value = source.request(&json!({
+        "id": 3,
+        "operation": "prefix",
+        "isBunBinary": false,
+        "argv": ["/usr/bin/node"],
+        "execArgv": [],
+    }));
+    let native_error = worker_launch_prefix(false, &["/usr/bin/node".into()], &[]).unwrap_err();
+    assert_eq!(encode_node_utf8(&native_error), missing_entry["error"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stale_socket_removal_matches_the_pinned_typescript_boundary() {
+    let directory = tempfile::tempdir().expect("temporary server directory");
+    let mut source = oracle::TsOracle::spawn(
+        "server-launch-oracle.ts",
+        "packages/coding-agent/src/cli/server-launch.ts",
+    );
+    let missing = directory.path().join("missing.sock");
+    let frozen_missing: serde_json::Value = source.request(&json!({
+        "id": 3,
+        "operation": "remove",
+        "path": missing.to_str().expect("temporary path is UTF-8"),
+    }));
+    assert_eq!(remove_stale_socket(&missing).await, Ok(()));
+    assert_eq!(frozen_missing, json!({"id": 3, "ok": true, "exists": false}));
+
+    let regular_file = directory.path().join("regular-file");
+    fs::write(&regular_file, "not a socket").expect("create regular file");
+    let frozen_file: serde_json::Value = source.request(&json!({
+        "id": 4,
+        "operation": "remove",
+        "path": regular_file.to_str().expect("temporary path is UTF-8"),
+    }));
+    let native_file_error = remove_stale_socket(&regular_file).await.unwrap_err();
+    assert_eq!(
+        native_file_error,
+        format!("Refusing to replace non-socket at {}", regular_file.display())
+    );
+    assert_eq!(
+        frozen_file["error"].as_str().expect("frozen file error"),
+        encode_node_utf8(&native_file_error)
+    );
+    assert_eq!(frozen_file["exists"], true);
+
+    let live_socket = directory.path().join("live.sock");
+    let listener = UnixListener::bind(&live_socket).expect("bind live socket");
+    let frozen_live: serde_json::Value = source.request(&json!({
+        "id": 5,
+        "operation": "remove",
+        "path": live_socket.to_str().expect("temporary path is UTF-8"),
+    }));
+    let native_live_error = remove_stale_socket(&live_socket).await.unwrap_err();
+    assert_eq!(
+        native_live_error,
+        format!("A pi server is already running on {}", live_socket.display())
+    );
+    assert_eq!(
+        frozen_live["error"].as_str().expect("frozen live error"),
+        encode_node_utf8(&native_live_error)
+    );
+    drop(listener);
+
+    let native_stale = directory.path().join("native-stale.sock");
+    drop(UnixListener::bind(&native_stale).expect("bind stale socket"));
+    remove_stale_socket(&native_stale).await.expect("remove stale socket");
+    assert!(!native_stale.exists());
+
+    let frozen_stale = directory.path().join("frozen-stale.sock");
+    drop(UnixListener::bind(&frozen_stale).expect("bind frozen stale socket"));
+    let frozen_removed: serde_json::Value = source.request(&json!({
+        "id": 6,
+        "operation": "remove",
+        "path": frozen_stale.to_str().expect("temporary path is UTF-8"),
+    }));
+    assert_eq!(frozen_removed, json!({"id": 6, "ok": true, "exists": false}));
+    assert!(!frozen_stale.exists());
 }
 
 #[test]
