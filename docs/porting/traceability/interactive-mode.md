@@ -777,7 +777,7 @@ Frozen `setupKeyHandlers` :3765 binds `app.model.select` to the real model selec
 
 Development RED: `rank5-hotkeys-red.log` showed the placeholder versus the full frozen page; `rank5-hotkeys-utf16-red.log` showed 2 native rows versus 104 frozen rows with lone-surrogate, empty and missing registered descriptions. GREEN at `52e951b5`: `rank5_hotkeys` 2/2; complete exact frames at widths 40/60/100 plus the 104-row raw-description fixture (`rank5-hotkeys-width-matrix.log`). Final unchanged-output refactor/borrow-fix proof at `c0f58a89`: 2/2 (`rank5-hotkeys-checkpoint.log`). [Checkpoint gates](#rank5-checkpoint). Logs: `/tmp/pi-rust-repin-lossless-interactive/`.
 
-At pin `258073c32`, the Markdown body moved into the standalone `hotkeys-help.ts`; Rust already implements the same body in `read_hotkeys_markdown`, so no code change is required. Current-pin `rank5_hotkeys` passes 2/2 (`/tmp/pi-rust-repin2/interactive/hotkeys-help-current.log`), including exact rendered pages at widths 40/60/100 and extension descriptions. Source inventory passes with 846 rows, done 534 / gap 23 / partial 10 / todo 279.
+At pin `258073c32`, the Markdown body moved into standalone `hotkeys-help.ts`; Rust already implemented the shared tables in `read_hotkeys_markdown`. Re-pin `e731bb033` adds the effective `app.tool.background` key and `Detach running tool to background` row. Rust now includes the same entry in `read_other_hotkeys`. Current `rank5_hotkeys` passes 2/2, including exact rendered pages at widths 40/60/100 and extension descriptions. Before the re-pin, the full-page differential differed by four rendered rows at width 40.
 
 ## Rank5 checkpoint
 

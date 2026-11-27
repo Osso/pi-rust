@@ -6962,6 +6962,7 @@ fn read_other_hotkeys() -> JsString {
             (&["app.model.cycleForward", "app.model.cycleBackward"], "Cycle models"),
             (&["app.model.select"], "Open model selector"),
             (&["app.tools.expand"], "Toggle tool output expansion"),
+            (&["app.tool.background"], "Detach running tool to background"),
             (&["app.thinking.toggle"], "Toggle thinking block visibility"),
             (&["app.editor.external"], "Edit message in external editor"),
             (&["app.message.followUp"], "Queue follow-up message"),
