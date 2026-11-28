@@ -989,8 +989,24 @@ fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) {
     .expect("write worker transcript");
     let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
     let control_db_path = get_control_db_path(state_root);
-    write_session_metadata(
+    let session_path = JsString::from(session_file);
+    let listener_pid = std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
+        .expect("daemon listener process ID")
+        .parse::<u32>()
+        .expect("daemon listener process ID is a number");
+    register_runtime_mailbox_listener(
         control_db_path.clone(),
+        &RuntimeMailboxAddress {
+            agent_id: None,
+            session_id: session_id.into(),
+        },
+        listener_pid,
+        Some(&session_path),
+        Default::default(),
+    )
+    .expect("register live worker session listener");
+    write_session_metadata(
+        control_db_path,
         &WritableSessionMetadata {
             session_path: session_file.into(),
             id: session_id.into(),
@@ -1011,22 +1027,6 @@ fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) {
         },
     )
     .expect("write worker session metadata");
-    let session_path = JsString::from(session_file);
-    let listener_pid = std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
-        .expect("daemon listener process ID")
-        .parse::<u32>()
-        .expect("daemon listener process ID is a number");
-    register_runtime_mailbox_listener(
-        control_db_path,
-        &RuntimeMailboxAddress {
-            agent_id: None,
-            session_id: session_id.into(),
-        },
-        listener_pid,
-        Some(&session_path),
-        Default::default(),
-    )
-    .expect("register live worker session listener");
 }
 
 fn argument_value(arguments: &[String], flag: &str) -> Option<String> {
