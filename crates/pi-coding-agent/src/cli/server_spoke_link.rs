@@ -1,6 +1,6 @@
 //! Outbound hub links mapped from `coding-agent/src/cli/server-spoke-link.ts`.
 
-use std::process::{ExitStatus, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -104,21 +104,13 @@ async fn run_link_child(
     let outcome = {
         let read = read_hub_output(stdout, &mut clients_for_link, state, clients, &writer, attempt);
         tokio::pin!(read);
-        let wait = child.wait();
-        tokio::pin!(wait);
         tokio::select! {
-            status = &mut wait => LinkExit::Child(status.map_err(|error| error.to_string())),
             result = &mut read => LinkExit::Output(result),
             result = &mut writer_task => LinkExit::Writer(result),
             _ = wait_for_stop(stop) => LinkExit::Stopped,
         }
     };
     match outcome {
-        LinkExit::Child(Ok(_)) => {}
-        LinkExit::Child(Err(error)) => {
-            eprintln!("pi server link: {error}");
-            terminate_and_wait(&mut child).await;
-        }
         LinkExit::Output(Ok(HubReadExit::Ended)) => wait_for_child_close(&mut child, stop).await,
         LinkExit::Output(Err(error)) => {
             eprintln!("pi server link: {}", encode_node_utf8(&error));
@@ -147,7 +139,6 @@ async fn run_link_child(
 }
 
 enum LinkExit {
-    Child(Result<ExitStatus, String>),
     Output(Result<HubReadExit, JsString>),
     Writer(Result<Result<(), FrameWriteFailure>, tokio::task::JoinError>),
     Stopped,
