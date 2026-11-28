@@ -637,12 +637,17 @@ fn parses_new_rpc_commands_and_serializes_questions_ui_frames() {
             questions: vec![question],
             blocking: Some(true),
             tool_call_id: Some("call-1".into()),
+            review: None,
         },
     };
     assert_eq!(
         serde_json::to_string(&request).expect("question request must serialize"),
         r#"{"type":"extension_ui_request","id":"dialog-1","method":"questions","questions":[{"question":"Pick one?","header":"Choice","options":[{"label":"yes","description":"Do it"}],"multiSelect":false}],"blocking":true,"toolCallId":"call-1"}"#
     );
+
+    let reviewed_wire = r#"{"type":"extension_ui_request","id":"dialog-2","method":"questions","questions":[{"question":"Review this?"}],"blocking":true,"toolCallId":"call-2","review":"supervisor"}"#;
+    let reviewed: RpcExtensionUiRequest = serde_json::from_str(reviewed_wire).unwrap();
+    assert_eq!(serde_json::to_string(&reviewed).unwrap(), reviewed_wire);
 
     let mut answers = pi_js_compat::js_json::JsObject::new();
     answers.insert("Pick one?".into(), JsValue::String("yes".into()));

@@ -25,6 +25,7 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - [x] Preserve canonical persisted JSON UTF16 strings/keys through control/store reads and mutations, with distinct frozen public normalization and raw persistence order; [module proof](../porting/traceability/session-control-db.md).
 
 - [x] Read and update TS-created metadata, and survive TS initialization of Rust-created metadata, without obsolete transcript search columns.
+- [x] List active main-session metadata in newest-first order via the partial `session_metadata_main_idx`, excluding archived and sub-agent rows at the DB boundary.
 - [x] Preserve authoritative NULL versus explicit cleared names during metadata updates.
 - [x] Select archive candidates without archiving; expose atomic relocation plus archive/unarchive operations.
 - [x] Resolve direct/transitive subagent paths through plain and `.zst` aliases; remove metadata in bulk.

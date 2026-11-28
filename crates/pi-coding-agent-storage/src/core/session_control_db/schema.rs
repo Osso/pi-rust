@@ -270,7 +270,10 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
 		ON session_metadata(parent_session_path);
         CREATE INDEX IF NOT EXISTS session_metadata_empty_main_idx
 		ON session_metadata(id, session_path)
-		WHERE archived_at IS NULL AND is_subagent = 0 AND message_count = 0;",
+		WHERE archived_at IS NULL AND is_subagent = 0 AND message_count = 0;
+        CREATE INDEX IF NOT EXISTS session_metadata_main_idx
+		ON session_metadata(archived_at)
+		WHERE is_subagent = 0;",
     )?;
     migrate_legacy_session_names(db, self_restart_process_id)?;
     add_missing_runtime_mailbox_listener_columns(db)?;

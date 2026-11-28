@@ -14,6 +14,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] `clear_session_name` clears the display name, and a later `get_state` omits `sessionName`.
 - [x] `clear_queue` returns and removes queued steering/follow-up text.
 - [x] Tree commands filter custom entries, report the branch-summary prompt setting, navigate to an entry, and abort an active branch summary.
+- [x] `get_messages` returns conversation messages and `toolCallStarts`, a map from current-branch tool call IDs to their assistant entry append time in Unix milliseconds.
 - [x] With shared controls, list agents, read their transcript messages, and steer by agent id. Without controls, return the frozen unavailable error; unknown agents return the frozen unknown-agent error.
 - [x] Return active tool descriptions, loaded extension paths/errors, effective keybindings/shortcuts, changelog text, and scoped model records. Set scoped models from string IDs and return the updated records.
 - [x] Read and set project trust for the current cwd, relocate to a valid cwd, import a valid JSONL session, and reload an idle runtime.
@@ -27,7 +28,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Take over stdout before extension binding, using the shared output authority.
 - [x] On every rebind, write unreported runtime diagnostics to stderr and subscribe to session and agent events before extension binding. Remove subscriptions from their original owner; preserve unrelated replacement-session observers.
 - [x] Rebind each accepted session transition once through the runtime callback; emit replacement-session `session_start` UI requests before the command response.
-- [x] Use shared `shutdownSignals()` and `signalExitCode()`: POSIX SIGINT/TERM/HUP exit 130/143/129; Windows uses SIGINT/TERM. The first signal kills tracked detached children and starts shutdown. A repeated signal exits immediately with its own code.
+- [x] Use shared `shutdownSignals()` and `signalExitCode()`: POSIX SIGINT/TERM/HUP exit 130/143/129; Windows uses SIGINT/TERM. The first signal detaches running Bash/Pyrun calls, kills tracked detached children and starts shutdown. A repeated signal exits immediately with its own code.
 - [x] Keep the input reader active during startup dialogs. On shutdown, detach input and skip stdout flush after SIGINT/SIGTERM; other shutdown paths flush stdout.
 - [x] Forward the `agent_settled` session event unchanged as one JSONL event with its exact `aborted` value.
 
@@ -39,7 +40,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Accept optional shared multi-agent controls and emit `agent_updated` snapshots when the store changes.
 - [x] Use session-level `waitForIdle` for command contexts, including retry backoff and queued continuation work.
 - [x] Emit exact fire-and-forget UI requests without retaining editor state; check asynchronous shutdown after command/prompt completion or agent settlement, defer while commands are in flight or the session is streaming, and let an active disposal finish on repeated requests.
-- [x] Send `questions` requests with blocking/tool-call options, preserve optional option `preview`, parse answers, and emit `extension_ui_dismiss` when an abort or timeout settles the dialog.
+- [x] Send `questions` requests with blocking/tool-call options, preserve optional option `preview`, include `review: "supervisor"` if the questions were also posted to the Supervisor, parse answers, and emit `extension_ui_dismiss` when an abort or timeout settles the dialog.
 - [x] Emit `working_status` events for `setWorkingMessage` calls, including omission when the message is undefined.
 
 ## How it works

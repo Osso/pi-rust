@@ -1654,7 +1654,7 @@ async fn stop_worker(worker: &SharedWorker) {
         .clone()
         .expect("worker process handle");
     assert!(child.kill().await, "worker termination request is accepted");
-    child.wait_exit().await;
+    let _ = child.wait_exit().await;
 }
 
 async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
@@ -1789,6 +1789,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             blocking: true,
             created_at: "2026-11-27T12:00:00.000Z".into(),
             questions: JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+            supervisor_review: false,
         },
     );
     handle_command(

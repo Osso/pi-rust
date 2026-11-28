@@ -12,6 +12,7 @@ use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 use crate::cli::server_command::{
     AnsweredDirectQuestion, BufferedEvent, Client, ClientSend, DirectQuestion, SharedWorker, Worker, WorkerProcess,
 };
+use crate::cli::server_session_agents::read_active_session_agents;
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_control_db::{
     ControlDbError, ResumeSessionMetadataOptions, SessionMetadata, get_control_db_path, list_resume_session_metadata,
@@ -52,11 +53,30 @@ pub fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<V
             ..SessionDirectoryOptions::default()
         },
     )?;
-
-    Ok(listed
+    let listed: Vec<_> = listed
         .iter()
         .filter(|entry| should_summarize(entry, &owned, &resumable))
-        .map(|entry| make_session_summary(entry, &owned, &resumable, supervisor_id.as_ref()))
+        .collect();
+    let live_paths = listed
+        .iter()
+        .filter(|entry| entry.status != SessionLiveStatus::Ended)
+        .map(|entry| entry.session_path.clone())
+        .collect::<Vec<_>>();
+    let agents = read_active_session_agents(&control_db_path, &live_paths)?;
+    Ok(listed
+        .into_iter()
+        .map(|entry| {
+            let mut summary = make_session_summary(entry, &owned, &resumable, supervisor_id.as_ref());
+            if entry.status != SessionLiveStatus::Ended
+                && let Some(agents) = agents.get(&entry.session_path)
+            {
+                summary.insert("agents".into(), JsValue::Array(agents.clone()));
+            }
+            if supervisor_id.as_ref() == Some(&entry.session_id) {
+                summary.insert("supervisor".into(), JsValue::Bool(true));
+            }
+            summary
+        })
         .collect())
 }
 
@@ -169,15 +189,25 @@ fn session_attachment(status: SessionLiveStatus, is_owned: bool) -> &'static str
 }
 
 /// Sends one RPC command and resolves its matching response frame.
-pub async fn rpc_command(worker: &SharedWorker, mut command: JsObject) -> Result<JsValue, JsString> {
+pub async fn rpc_command(worker: &SharedWorker, command: JsObject) -> Result<JsValue, JsString> {
+    send_rpc_command(worker, command, false).await
+}
+
+/// Startup loading has no deadline other than the worker's exit.
+pub(super) async fn rpc_command_until_exit(worker: &SharedWorker, command: JsObject) -> Result<JsValue, JsString> {
+    send_rpc_command(worker, command, true).await
+}
+
+async fn send_rpc_command(worker: &SharedWorker, mut command: JsObject, until_exit: bool) -> Result<JsValue, JsString> {
     let (id, receiver, unbounded) = {
         let mut worker = worker.lock().expect("worker state lock");
         worker.request_number = worker.request_number.wrapping_add(1);
         let id = pi_js_compat::js_format!("server-{}", worker.request_number);
-        let unbounded = command
-            .get("type")
-            .and_then(JsValue::as_string)
-            .is_some_and(|kind| matches!(kind.to_utf8_lossy().as_str(), "prompt" | "steer" | "follow_up"));
+        let unbounded = until_exit
+            || command
+                .get("type")
+                .and_then(JsValue::as_string)
+                .is_some_and(|kind| matches!(kind.to_utf8_lossy().as_str(), "prompt" | "steer" | "follow_up"));
         command.insert("id".into(), JsValue::String(id.clone()));
         let (sender, receiver) = tokio::sync::oneshot::channel();
         worker.pending.insert(id.clone(), sender);
@@ -293,13 +323,14 @@ fn store_direct_question(worker: &mut Worker, frame: &JsValue, dialog_id: &JsStr
         blocking: frame.get("blocking").and_then(JsValue::as_bool) == Some(true),
         created_at: now_iso(),
         questions: frame.get("questions").cloned().expect("validated question array"),
+        supervisor_review: frame.get("review").and_then(JsValue::as_string) == Some(&"supervisor".into()),
     };
     worker
         .direct_questions
         .insert(question_key(&worker.session_id, dialog_id), question);
 }
 
-fn question_key(session_id: &JsString, dialog_id: &JsString) -> JsString {
+pub(super) fn question_key(session_id: &JsString, dialog_id: &JsString) -> JsString {
     JsString::join([session_id.clone(), dialog_id.clone()], ":")
 }
 
@@ -387,7 +418,7 @@ async fn spawn_worker_command(
         .map(JsString::from)
         .map_err(|error| JsString::from(error.to_string()))?;
     let (terminate, termination) = oneshot::channel();
-    let (exited, exit_receiver) = watch::channel(false);
+    let (exited, exit_receiver) = watch::channel(None);
     let child_control = Arc::new(WorkerProcess::new(terminate, exit_receiver));
     let worker = build_worker_state(
         cwd,
@@ -407,7 +438,7 @@ fn supervise_worker_process(
     stdout: ChildStdout,
     stderr: Option<ChildStderr>,
     termination: oneshot::Receiver<oneshot::Sender<bool>>,
-    exited: watch::Sender<bool>,
+    exited: watch::Sender<Option<std::process::ExitStatus>>,
     worker: &SharedWorker,
 ) {
     spawn_stdout_reader(stdout, Arc::clone(worker));
@@ -431,7 +462,7 @@ fn failed_worker(cwd: JsString, name: Option<JsString>, error: JsString) -> Resu
     let runtime_instance_id = pi_ai::utils::random_uuid::random_uuid()
         .map(JsString::from)
         .map_err(|failure| JsString::from(failure.to_string()))?;
-    let (exited, exit_receiver) = watch::channel(false);
+    let (exited, exit_receiver) = watch::channel(None);
     let (terminate, _termination) = oneshot::channel();
     let child_control = Arc::new(WorkerProcess::new(terminate, exit_receiver));
     let worker = build_worker_state(cwd, name, runtime_instance_id, Some(child_control), None, error);
@@ -516,21 +547,24 @@ where
 fn spawn_exit_watcher(
     process: Option<(Child, oneshot::Receiver<oneshot::Sender<bool>>)>,
     worker: SharedWorker,
-    exited: watch::Sender<bool>,
+    exited: watch::Sender<Option<std::process::ExitStatus>>,
 ) {
     tokio::spawn(async move {
-        if let Some((mut child, terminate)) = process {
-            tokio::select! {
-                _ = child.wait() => {}
-                request = terminate => {
-                    if let Ok(acknowledge) = request {
-                        let signalled = crate::utils::child_process::send_child_sigterm(&child).is_ok();
-                        let _ = acknowledge.send(signalled);
+        let status = match process {
+            Some((mut child, terminate)) => {
+                tokio::select! {
+                    status = child.wait() => status.ok(),
+                    request = terminate => {
+                        if let Ok(acknowledge) = request {
+                            let signalled = crate::utils::child_process::send_child_sigterm(&child).is_ok();
+                            let _ = acknowledge.send(signalled);
+                        }
+                        child.wait().await.ok()
                     }
-                    let _ = child.wait().await;
                 }
             }
-        }
+            None => None,
+        };
         let mut worker = worker.lock().expect("worker state lock");
         worker.stdin = None;
         let response = JsValue::object([
@@ -542,7 +576,7 @@ fn spawn_exit_watcher(
         for (_, pending) in std::mem::take(&mut worker.pending) {
             let _ = pending.send(response.clone());
         }
-        let _ = exited.send(true);
+        let _ = exited.send(status);
     });
 }
 
@@ -719,6 +753,31 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn startup_get_state_waits_past_the_normal_deadline_for_a_real_worker() {
+        let worker = fixture_worker("deferred-start").await;
+        worker.lock().unwrap().session_id = "fixture-session".into();
+        let event_receiver = attach_event_client(&worker).await;
+        let pending_worker = Arc::clone(&worker);
+        let pending =
+            tokio::spawn(async move { super::rpc_command_until_exit(&pending_worker, rpc_frame("get_state")).await });
+        let _received = event_receiver.await.unwrap();
+        tokio::time::advance(Duration::from_secs(32)).await;
+        tokio::task::yield_now().await;
+        assert!(!pending.is_finished());
+        super::write_worker_line(&worker, JsValue::Object(rpc_frame("release-start")))
+            .await
+            .unwrap();
+        let response = pending.await.unwrap().unwrap();
+        assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
+        assert_eq!(
+            response.get("id").and_then(JsValue::as_string),
+            Some(&"server-1".into())
+        );
+        let child = worker.lock().unwrap().child.clone().unwrap();
+        assert!(child.kill().await);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn bounded_rpc_times_out_and_removes_its_pending_entry() {
         let worker = fixture_worker("silent").await;
         worker.lock().expect("worker state lock").session_id = JsString::from("fixture-session");
@@ -749,6 +808,7 @@ mod tests {
             return;
         };
         let stdin = std::io::stdin();
+        let mut startup_request = None;
         for line in stdin.lock().lines() {
             let line = line.expect("read worker frame");
             let frame = pi_js_compat::js_json::parse_lossless(line).expect("request frame is valid JSON");
@@ -758,7 +818,17 @@ mod tests {
                 .map(JsString::to_utf8_lossy)
                 .unwrap_or_default();
             let id = frame.get("id").cloned().unwrap_or(JsValue::Null);
-            let response = if mode == "interactive" && kind == "get_state" {
+            if mode == "deferred-start" && kind == "get_state" {
+                startup_request = Some(id.clone());
+            }
+            let response = if mode == "deferred-start" && kind == "release-start" {
+                JsValue::object([
+                    ("type", JsValue::String("response".into())),
+                    ("id", startup_request.take().unwrap()),
+                    ("command", JsValue::String("get_state".into())),
+                    ("success", JsValue::Bool(true)),
+                ])
+            } else if mode == "interactive" && kind == "get_state" {
                 JsValue::object([
                     ("type", JsValue::String("response".into())),
                     ("id", id),

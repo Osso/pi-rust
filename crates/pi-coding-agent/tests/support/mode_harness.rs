@@ -326,7 +326,27 @@ fn replace_timestamps(line: &str) -> String {
     let line = TIMESTAMP_FIELD
         .replace_all(line, r#""timestamp":"<timestamp>""#)
         .into_owned();
-    DURATION_FIELD.replace_all(&line, r#""$1":<duration>"#).into_owned()
+    let line = DURATION_FIELD.replace_all(&line, r#""$1":<duration>"#);
+    normalize_tool_start_times(&line)
+}
+
+fn normalize_tool_start_times(line: &str) -> String {
+    use pi_js_compat::js_json::{JsValue, parse_lossless, stringify_lossless};
+
+    let Some((prefix, tail)) = line.rsplit_once(",\"toolCallStarts\":") else {
+        return line.to_owned();
+    };
+    let Some(starts) = tail.strip_suffix("}}") else {
+        return line.to_owned();
+    };
+    let Ok(JsValue::Object(mut starts)) = parse_lossless(starts) else {
+        return line.to_owned();
+    };
+    for value in starts.values_mut().filter(|value| matches!(value, JsValue::Number(_))) {
+        *value = JsValue::Number(0.0);
+    }
+    let starts = stringify_lossless(&JsValue::Object(starts));
+    format!("{prefix},\"toolCallStarts\":{starts}}}}}")
 }
 
 fn replace_uuids(line: &str) -> String {

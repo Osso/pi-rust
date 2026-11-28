@@ -20,7 +20,7 @@ type Worker = {
 	requestNumber: number;
 	pending: Map<string, (response: unknown) => void>;
 	clients: Set<Client>;
-	directQuestions: Map<string, { dialogId: string; toolCallId: string; blocking: boolean; createdAt: string; questions: { question: string }[] }>;
+	directQuestions: Map<string, { dialogId: string; toolCallId: string; blocking: boolean; createdAt: string; questions: { question: string }[]; review: "none" | "supervisor" }>;
 	answeredDirectQuestions: Map<string, { answers: Record<string, string>; question: Record<string, unknown> }>;
 	stderr: string;
 };
@@ -51,6 +51,9 @@ type Request = {
 		attachmentMode?: "observe" | "control";
 		stdinWritable?: boolean;
 		directQuestion?: boolean;
+		directQuestionKey?: string;
+		directQuestionReview?: "none" | "supervisor";
+		captureQuestions?: boolean;
 		answeredDirectQuestion?: boolean;
 		answeredAnswers?: Record<string, string>;
 		sessionPath?: string;
@@ -153,12 +156,13 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 			stderr: "",
 		};
 		if (setup.directQuestion) {
-			worker.directQuestions.set("q1", {
+			worker.directQuestions.set(setup.directQuestionKey ?? "q1", {
 				dialogId: "dialog-1",
 				toolCallId: "tool-1",
 				blocking: true,
 				createdAt: "2026-11-27T12:00:00.000Z",
 				questions: [{ question: "Name" }],
+				review: setup.directQuestionReview ?? "none",
 			});
 		}
 		if (setup.answeredDirectQuestion) {
@@ -199,11 +203,12 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 			worker.clients.add(client);
 		}
 	}
+	let publishCount = 0;
 	const state: ServerState = {
 		workers,
 		serverInstanceId: "server-instance",
 		revisions: { sessions: 3, questions: 4 },
-		publishUpdates: () => undefined,
+		publishUpdates: () => { publishCount++; },
 		hub: request.hub
 			? {
 					hostId: request.hub.hostId,
@@ -229,6 +234,10 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 			: undefined,
 	};
 	await api.handleCommand(request.frame, client, state);
+	if (request.worker?.captureQuestions) {
+		const worker = workers.get(request.worker.sessionId);
+		return { responses, writes, pendingQuestions: [...(worker?.directQuestions.keys() ?? [])], publishCount };
+	}
 	return request.hub?.captureForwarding
 		? { responses, writes, forwarded, subscriptions: [...client.subscriptions] }
 		: { responses, writes };

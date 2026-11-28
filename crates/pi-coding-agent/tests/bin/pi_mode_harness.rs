@@ -375,7 +375,18 @@ async fn build_runtime(
         approval_kind: None,
         tool: Arc::new(EndTurnAgentTool),
     };
-    let tools = (Vec::new(), Vec::new(), vec![end_turn]);
+    let tools = if optional_env("PI_HARNESS_BASH_TOOL").as_deref() == Some("1") {
+        (
+            vec!["bash".to_owned()],
+            vec![pi_coding_agent::core::tools::bash::create_bash_tool(
+                cwd,
+                Default::default(),
+            )],
+            vec![end_turn],
+        )
+    } else {
+        (Vec::new(), Vec::new(), vec![end_turn])
+    };
     let session_manager = SessionManager::create(cwd, Some(session_dir), None).expect("session manager");
     let session = if let Some(timeout) = optional_env("PI_HARNESS_THINKING_TIMEOUT_MS") {
         build_timed_session(
