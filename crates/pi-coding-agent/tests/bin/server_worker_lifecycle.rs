@@ -319,12 +319,18 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
         .expect("RPC response");
     assert_eq!(rpc.get("success").and_then(JsValue::as_bool), Some(true));
     assert_eq!(
+        rpc.get("id").and_then(JsValue::as_string),
+        Some(&JsString::from("rpc-1"))
+    );
+    assert_eq!(
         rpc.get("data")
             .and_then(|data| data.get("response"))
             .and_then(|response| response.get("command"))
             .and_then(JsValue::as_string),
         Some(&JsString::from("get_agents"))
     );
+
+    verify_observer_rpc_policy(&state, &session_id, &runtime_id).await;
 
     release_client(&client, &workers);
     assert!(
@@ -403,6 +409,115 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
         Some(&JsString::from("ended"))
     );
     assert!(!workers.lock().expect("workers lock").contains_key("dispatch-session"));
+}
+
+fn recording_client() -> (Arc<Mutex<Client>>, Arc<Mutex<Vec<JsValue>>>) {
+    let output = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let output_sink = Arc::clone(&output);
+    let client = Arc::new(Mutex::new(Client {
+        send: Arc::new(move |frame| output_sink.lock().expect("client output lock").push(frame)),
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+    }));
+    (client, output)
+}
+
+fn last_sent_frame(output: &Arc<Mutex<Vec<JsValue>>>, context: &str) -> JsValue {
+    output
+        .lock()
+        .expect("client output lock")
+        .last()
+        .cloned()
+        .unwrap_or_else(|| panic!("{context}"))
+}
+
+async fn attach_observer(
+    state: &ServerState,
+    client: &Arc<Mutex<Client>>,
+    output: &Arc<Mutex<Vec<JsValue>>>,
+    session_id: &JsString,
+) {
+    handle_command(
+        frame([
+            ("id", JsValue::String("observer-attach".into())),
+            ("type", JsValue::String("attach_session".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("mode", JsValue::String("observe".into())),
+        ]),
+        Arc::clone(client),
+        state,
+    )
+    .await;
+    let response = last_sent_frame(output, "observer attach response");
+    assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
+}
+
+async fn send_session_rpc(
+    state: &ServerState,
+    client: &Arc<Mutex<Client>>,
+    output: &Arc<Mutex<Vec<JsValue>>>,
+    session_id: &JsString,
+    runtime_id: &JsString,
+    request_id: &str,
+    command_type: &str,
+) -> JsValue {
+    handle_command(
+        frame([
+            ("id", JsValue::String(request_id.into())),
+            ("type", JsValue::String("session_rpc".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+            (
+                "command",
+                JsValue::object([("type", JsValue::String(command_type.into()))]),
+            ),
+        ]),
+        Arc::clone(client),
+        state,
+    )
+    .await;
+    last_sent_frame(output, "session RPC response")
+}
+
+async fn verify_observer_rpc_policy(state: &ServerState, session_id: &JsString, runtime_id: &JsString) {
+    let (client, output) = recording_client();
+    attach_observer(state, &client, &output, session_id).await;
+    let read = send_session_rpc(
+        state,
+        &client,
+        &output,
+        session_id,
+        runtime_id,
+        "observer-read",
+        "get_state",
+    )
+    .await;
+    assert_eq!(read.get("success").and_then(JsValue::as_bool), Some(true));
+    assert_eq!(
+        read.get("id").and_then(JsValue::as_string),
+        Some(&JsString::from("observer-read"))
+    );
+
+    let write = send_session_rpc(
+        state,
+        &client,
+        &output,
+        session_id,
+        runtime_id,
+        "observer-write",
+        "set_model",
+    )
+    .await;
+    assert_eq!(write.get("success").and_then(JsValue::as_bool), Some(false));
+    assert_eq!(
+        write
+            .get("error")
+            .and_then(|error| error.get("code"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("read_only"))
+    );
+    release_client(&client, &state.workers);
 }
 
 fn frame(entries: impl IntoIterator<Item = (&'static str, JsValue)>) -> JsObject {
