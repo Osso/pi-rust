@@ -243,7 +243,7 @@ The `ab81ea03b` extraction added no behavior. VERIFIED: the e731 re-pin adds `re
 
 ## Re-pin 293fea626: main metadata index (`465144318`)
 
-`initialize_schema` creates the partial `session_metadata_main_idx` on `archived_at` with predicate `is_subagent = 0` after adding missing metadata columns. `list_active_main_session_metadata` reuses the existing main-only newest-first query with no cwd/prefix filter; the public parent module exports it and `list_sessions` calls it. The `active_main_session_query_and_partial_index_match_both_initializers` test inspects the persisted partial index before peer initialization and cross-reads native/frozen written main, child and archived records in both initialization orders.
+`initialize_schema` creates the partial `session_metadata_main_idx` on `archived_at` with predicate `is_subagent = 0` after adding missing metadata columns. `list_active_main_session_metadata` reuses the existing main-only newest-first query with no cwd/prefix filter; the public parent module exports it and `list_sessions` calls it. The `active_main_session_query_and_partial_index_match_both_initializers` test inspects the persisted partial index before peer initialization and cross-reads native/frozen written main, child and archived records in both initialization orders. Both this test and the existing byte-exact `schema_text_and_pragmas_match_the_typescript_module` pass.
 
 ## Session metadata storage
 

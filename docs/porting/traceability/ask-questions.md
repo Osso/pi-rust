@@ -46,3 +46,5 @@ At the 4f9e6f8a4 baseline, exact color/lossless panel and retained tool renderer
 ## Re-pin 293fea626 — server lane
 
 The tool sets the optional RPC review field only when the actual Supervisor submission returned a handle. TUI presentation and Supervisor reply/withdrawal behavior are unchanged.
+
+**VERIFIED:** 18 focused tool/panel tests and the real daemon `actual_ask_questions_dialog_marks_review_and_session_answers_remove_the_entry` pass (no Supervisor, local review, local escalation/store-delivered answer, and foreign Supervisor).

@@ -40,6 +40,43 @@ enum WorkerSetup {
 static SERVER_ENVIRONMENT_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
 
 #[tokio::test]
+async fn restore_keeps_a_session_already_reserved_by_a_client() {
+    use pi_coding_agent::cli::server_command_handlers::restore_owned_sessions;
+    use pi_coding_agent::cli::server_restore::{owned_sessions_path, read_owned_sessions, remember_owned_session};
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let directory = tempfile::tempdir().unwrap();
+    let agent = directory.path().join("agent");
+    let state_root = directory.path().join("state");
+    std::fs::create_dir(&agent).unwrap();
+    std::fs::create_dir(&state_root).unwrap();
+    let _environment = EnvironmentGuard::new(&[
+        (pi_coding_agent::config::env_agent_dir(), agent.display().to_string()),
+        (
+            pi_coding_agent::config::env_state_dir(),
+            state_root.display().to_string(),
+        ),
+    ]);
+    let path = owned_sessions_path().unwrap();
+    remember_owned_session(&path, &"s1".into(), &"/tmp".into()).unwrap();
+    remember_owned_session(&path, &"missing".into(), &"/tmp".into()).unwrap();
+    let worker = Arc::new(Mutex::new(worker_state(WorkerSetup::Control)));
+    let state = ServerState {
+        workers: Arc::new(Mutex::new(IndexMap::from([("s1".into(), worker.clone())]))),
+        server_instance_id: "server-instance".into(),
+        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
+        publish_updates: Arc::new(|| {}),
+        hub: Mutex::new(None),
+    };
+    restore_owned_sessions(&state).await.unwrap();
+    assert!(Arc::ptr_eq(state.workers.lock().unwrap().get("s1").unwrap(), &worker));
+    let saved = read_owned_sessions(&path).unwrap();
+    assert_eq!(
+        JsValue::Array(saved.into_iter().map(JsValue::Object).collect()),
+        json!([{"sessionId":"s1","cwd":"/tmp"}]).into()
+    );
+}
+
+#[tokio::test]
 async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
     let source_state = tempfile::tempdir().expect("source state directory");
     let source_agent = tempfile::tempdir().expect("source agent directory");

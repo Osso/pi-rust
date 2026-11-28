@@ -9,3 +9,5 @@ Source: `packages/coding-agent/src/cli/server-session-agents.ts` at common pin `
 | Optional model (`provider/modelId`, `modelId` alone, omitted) and nullable parent | `ActiveAgentRow::model_name`, `summary`; same paired proof. |
 | `server-worker.ts` integration | `session_summaries` reads only live session paths, omits `agents` for ended/empty sessions, adds `supervisor:true` only for the configured ID. `session_summaries_and_path_lookup_match_frozen_source` verifies the summary field and fallback name. |
 | `server-daemon.ts` updates | Keeps the last published summary and emits at most one update per session every two seconds; immediate removals clear the time record. Clients requesting a list see current state regardless of throttle. Node/Tokio timer races are an approved scheduling gap. |
+
+**VERIFIED:** cross-reader DB fixture, real daemon live-agent updates and terminal omission, and exact 2-second revision boundary test pass.

@@ -362,7 +362,10 @@ fn reserve_starting_worker(
 }
 
 async fn remove_starting_worker(state: &ServerState, reservation: &JsString, worker: &SharedWorker) {
-    remove_owned_worker(&state.workers, reservation, worker);
+    {
+        let mut workers = state.workers.lock().expect("server worker map lock");
+        remove_owned_worker(&mut workers, reservation, worker);
+    }
     terminate_starting_worker(worker).await;
 }
 
@@ -456,7 +459,8 @@ fn spawn_worker_ownership_cleanup(
             Some(process) => process.wait_exit().await,
             None => None,
         };
-        remove_owned_worker(&workers, &session_id, &worker);
+        let mut workers = workers.lock().expect("server worker map lock");
+        remove_owned_worker(&mut workers, &session_id, &worker);
         if status.is_some_and(|status| status.code() == Some(0)) {
             owned_sessions_path()
                 .and_then(|path| forget_owned_session(&path, &session_id))
@@ -465,12 +469,7 @@ fn spawn_worker_ownership_cleanup(
     });
 }
 
-fn remove_owned_worker(
-    workers: &std::sync::Mutex<IndexMap<JsString, SharedWorker>>,
-    session_id: &JsString,
-    worker: &SharedWorker,
-) {
-    let mut workers = workers.lock().expect("server worker map lock");
+fn remove_owned_worker(workers: &mut IndexMap<JsString, SharedWorker>, session_id: &JsString, worker: &SharedWorker) {
     if workers.get(session_id).is_some_and(|owned| Arc::ptr_eq(owned, worker)) {
         workers.shift_remove(session_id);
     }
@@ -490,7 +489,8 @@ pub async fn restore_owned_sessions(state: &ServerState) -> Result<(), JsString>
             continue;
         }
         if let Err(error) = reopen_owned_session(state, session_id, cwd).await {
-            if find_worker(state, session_id).is_none() {
+            let workers = state.workers.lock().expect("server worker map lock");
+            if !workers.contains_key(session_id) {
                 forget_owned_session(&path, session_id)?;
             }
             let warning = js_format!("pi server: not reopening session {}: {}", session_id, error);
@@ -526,13 +526,11 @@ async fn handle_stop_session(context: &mut CommandContext<'_>) -> Result<(), JsS
     }
 
     let running = find_session_summary(context.state, &session_id)?;
-    context
-        .state
-        .workers
-        .lock()
-        .expect("server worker map lock")
-        .shift_remove(&session_id);
-    forget_owned_session(&owned_sessions_path()?, &session_id)?;
+    {
+        let mut workers = context.state.workers.lock().expect("server worker map lock");
+        workers.shift_remove(&session_id);
+        forget_owned_session(&owned_sessions_path()?, &session_id)?;
+    }
     close_worker_input_and_wait(&worker, process).await;
     let ended = find_session_summary(context.state, &session_id)?;
     respond_stopped_session(context, running, ended);

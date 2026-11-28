@@ -17,3 +17,5 @@ No new dependency or separate question store was added. Stored answer behavior i
 ## Re-pin 293fea626 — server lane
 
 The direct answered summary preserves `review` from its shared direct-question projection, including Supervisor-posted dialogs.
+
+**VERIFIED:** native real-process direct answer, escalated delivery and under-review withdrawal pass; `server_command` comparison includes `session_rpc` pending removal and publish count.
