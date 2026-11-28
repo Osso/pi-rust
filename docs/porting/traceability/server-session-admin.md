@@ -1,20 +1,20 @@
-# server-session-admin.ts
+# `server-session-admin.ts`
 
-Source: `packages/coding-agent/src/cli/server-session-admin.ts` at pin `4d836f6c5`.
+Source: `packages/coding-agent/src/cli/server-session-admin.ts` at pin `4d836f6c5`. Session deletion is dispatched from `server-command.ts` and is included here because it is part of server session administration.
 
-## Partial port
+## Coverage matrix
 
-| Frozen behavior | Rust mapping | Proof and remaining work |
-| --- | --- | --- |
-| Rename a worker-owned session through RPC | `cli::server_session_admin::handle_rename_session` | Worker refusal maps to `rename_failed`; successful worker rename still needs process-boundary coverage. |
-| Rename an ended session in the control database | `write_session_name` call in `handle_rename_session` | Passing `server_command` test compares the frozen response and persisted name. |
-| Archive an ended transcript | `handle_archive_session` and `archive_persisted_session` | Passing `server_command` test compares the frozen response, archive flag, and relocated path. Error-code coverage remains. |
-| Delete an ended session tree | `handle_delete_session` and `delete_session_tree` | Passing `server_command` test compares the frozen response, removal, and metadata deletion. Partial-failure coverage remains in the lower-level deletion tests. |
+| Frozen behavior | Rust mapping | Proof | Remaining |
+| --- | --- | --- | --- |
+| Rename a worker-owned session | `cli::server_session_admin::handle_rename_session` | The real-worker lifecycle test compares the pinned response and exact worker RPC frame for trimmed names, worker refusal and empty-name clearing. | None. |
+| Rename an ended session in the control database | `write_session_name` from `handle_rename_session` | `session_admin_commands_match_frozen_responses_and_persistence` compares frozen responses and metadata for trimmed names and empty-name clearing. `session_admin_error_responses_match_frozen_handlers` covers invalid names, missing sessions and database update failure. | None. |
+| Archive an ended transcript | `handle_archive_session`, `archive_persisted_session` | Frozen command and metadata comparisons cover success; command and real-worker tests cover missing, active-session and archive-target failure responses. | None. |
+| Delete an ended session tree | `handle_delete_session`, `delete_session_tree` in `server_command_handlers` | Frozen command comparison covers success and metadata removal. `delete_failure_response_matches_the_frozen_command_handler` checks `delete_failed` and preserves the transcript after a failed trash operation; `session_delete` tests cover partial deletion and metadata cleanup. | None. |
 
-The implementation is partial until the current focused tests and the complete status/error branches pass. Storage and archive formats remain owned by their existing storage modules.
+The source audit and focused wire/persistence tests close this row. Session archive and control-database formats remain owned by their storage modules.
 
-## Tests
+## Test files
 
-- `crates/pi-coding-agent/tests/server_command.rs` — frozen rename/archive/delete responses and persisted metadata checks.
-- `crates/pi-coding-agent/tests/session_delete.rs` — frozen session-tree deletion and partial-failure behavior.
-- `crates/pi-coding-agent/tests/repin_session_storage.rs` — frozen control-database and archive-storage behavior.
+- `crates/pi-coding-agent/tests/server_command.rs` — frozen admin responses, persisted metadata, database/archive errors and delete failure response.
+- `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs` — worker rename RPC success, refusal and clear behavior against the pinned command oracle.
+- `crates/pi-coding-agent/tests/session_delete.rs` and `repin_session_storage.rs` — frozen tree-deletion and storage behavior.

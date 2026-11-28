@@ -11,7 +11,7 @@ Native: `crates/pi-coding-agent/src/main.rs`, binary `src/bin/pi.rs`.
 
 **Rust mapping:** `main.rs::create_interactive_orchestration_controls` now accepts `AgentSessionRuntime` and reads its current session ID inside both callbacks. RPC startup passes `RpcAgentControls { store, steer }` when `FirstPartyOrchestration` exists. `example_rpc_demo_harness` and `pi_mode_harness` pass `None` for the widened RPC API.
 
-**Proof status:** this code compiles in the focused `suite_core_4 question_center::` run, but no behavioral test yet checks main's callback after a runtime session change. **VERIFIED (Rust process boundary):** `main.rs` dispatches `server` before question and control commands; `tests/server_daemon.rs` starts the actual `pi server` and `pi server --stdio`/`--link` entry paths.
+**VERIFIED (Rust behavior):** `tests/support/main_orchestration_controls.rs::runtime_callbacks_read_the_replaced_session_at_invocation` replaces the runtime session, then calls steering with the old startup ID and cancels a child owned by the replacement session. Both callbacks act on the current runtime session. **VERIFIED (Rust process boundary):** `main.rs` dispatches `server` before question and control commands; `tests/server_daemon.rs` compares real `pi server`, connector and invalid-usage behavior with the pinned daemon.
 
 ## Re-pin audit — 258073c32
 
