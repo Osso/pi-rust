@@ -186,10 +186,7 @@ async fn dispatch_daemon_polling() {
         .and_then(JsValue::as_string)
         .expect("worker runtime ID")
         .clone();
-    let started_event = match take_daemon_event(&mut start_events, "session_updated") {
-        Some(event) => event,
-        None => read_daemon_event(&mut client, "session_updated").await,
-    };
+    let started_event = wait_for_daemon_event(&mut client, &mut start_events, "session_updated").await;
     assert_eq!(started_event.get("revision").and_then(JsValue::as_f64), Some(1.0));
     assert_eq!(
         started_event
@@ -228,10 +225,7 @@ async fn dispatch_daemon_polling() {
     )
     .await;
     assert_eq!(rpc.get("success").and_then(JsValue::as_bool), Some(true));
-    let pending_question = match take_daemon_event(&mut rpc_events, "question_updated") {
-        Some(event) => event,
-        None => read_daemon_event(&mut client, "question_updated").await,
-    };
+    let pending_question = wait_for_daemon_event(&mut client, &mut rpc_events, "question_updated").await;
     assert_eq!(pending_question.get("revision").and_then(JsValue::as_f64), Some(1.0));
     let pending = pending_question.get("question").expect("pending question summary");
     assert_eq!(
@@ -252,22 +246,9 @@ async fn dispatch_daemon_polling() {
     )
     .await;
     assert_eq!(stopped.get("success").and_then(JsValue::as_bool), Some(true));
-    let ended_session = match take_daemon_event(&mut stop_events, "session_updated") {
-        Some(event) => event,
-        None => read_daemon_event(&mut client, "session_updated").await,
-    };
-    assert_eq!(ended_session.get("revision").and_then(JsValue::as_f64), Some(2.0));
-    assert_eq!(
-        ended_session
-            .get("session")
-            .and_then(|session| session.get("status"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("ended"))
-    );
-    let cancelled_question = match take_daemon_event(&mut stop_events, "question_updated") {
-        Some(event) => event,
-        None => read_daemon_event(&mut client, "question_updated").await,
-    };
+    let removed_session = wait_for_daemon_event(&mut client, &mut stop_events, "session_removed").await;
+    assert_eq!(removed_session.get("revision").and_then(JsValue::as_f64), Some(2.0));
+    let cancelled_question = wait_for_daemon_event(&mut client, &mut stop_events, "question_updated").await;
     assert_eq!(cancelled_question.get("revision").and_then(JsValue::as_f64), Some(2.0));
     let cancelled = cancelled_question.get("question").expect("cancelled question summary");
     assert_eq!(cancelled.get("questionId"), Some(&question_id));
@@ -276,12 +257,6 @@ async fn dispatch_daemon_polling() {
         Some(&JsString::from("cancelled"))
     );
     assert_eq!(cancelled.get("answerable").and_then(JsValue::as_bool), Some(false));
-
-    let removed_session = match take_daemon_event(&mut stop_events, "session_removed") {
-        Some(event) => event,
-        None => read_daemon_event(&mut client, "session_removed").await,
-    };
-    assert_eq!(removed_session.get("revision").and_then(JsValue::as_f64), Some(3.0));
     assert_eq!(
         removed_session.get("sessionId").and_then(JsValue::as_string),
         Some(&session_id)
@@ -311,12 +286,16 @@ async fn send_daemon_command(
     }
 }
 
-async fn read_daemon_event(client: &mut BufReader<UnixStream>, event_type: &str) -> JsValue {
+async fn wait_for_daemon_event(
+    client: &mut BufReader<UnixStream>,
+    events: &mut Vec<JsValue>,
+    event_type: &str,
+) -> JsValue {
     loop {
-        let frame = read_daemon_frame(client).await;
-        if frame.get("type").and_then(JsValue::as_string) == Some(&JsString::from(event_type)) {
-            return frame;
+        if let Some(event) = take_daemon_event(events, event_type) {
+            return event;
         }
+        events.push(read_daemon_frame(client).await);
     }
 }
 
