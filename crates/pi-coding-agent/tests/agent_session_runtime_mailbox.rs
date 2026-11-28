@@ -1066,6 +1066,73 @@ async fn polling_delivers_an_idle_prompt_after_the_interval() {
     assert!(texts[0].contains("Idle notice"), "prompt: {:?}", texts);
 }
 
+#[tokio::test(start_paused = true)]
+async fn polling_silently_retries_a_contended_mailbox_claim() {
+    const CHILD: &str = "PI_TEST_MAILBOX_CONTENTION_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "polling_silently_retries_a_contended_mailbox_claim",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("spawn mailbox poll test");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "mailbox poll test failed: {stderr}");
+        assert!(
+            !stderr.contains("Failed to drain runtime coordination messages:"),
+            "background contention must not report an error: {stderr}"
+        );
+        return;
+    }
+
+    let env = test_env(false).await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .expect("bind runtime mailbox extensions");
+    env.faux.set_responses(vec![
+        faux_assistant_message("idle reply", FauxAssistantMessageOptions::default()).into(),
+    ]);
+    let db_path = JsString::from(&env.control_db);
+    pi_coding_agent::core::session_control_db::with_control_db(&db_path, |db| {
+        db.busy_timeout(Duration::ZERO)?;
+        Ok(())
+    })
+    .expect("make the retained connection fail immediately while another writer holds the lock");
+    let message_id = enqueue_stored_message(&env, "Wait for the writer", "runtime_test_locked", None);
+    let writer = rusqlite::Connection::open(&env.control_db).expect("second DB connection");
+    writer.execute_batch("BEGIN IMMEDIATE").expect("hold a real write lock");
+    let error = env
+        .session
+        .drain_runtime_coordination()
+        .await
+        .expect_err("contended claim cannot complete");
+    assert_eq!(error.message(), "database is locked");
+
+    advance(30_000).await;
+    assert!(user_texts(&env.session).is_empty());
+    let pending = read_runtime_mailbox_message(&env.control_db, message_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending.status, RuntimeMailboxMessageStatus::Pending);
+
+    writer.execute_batch("ROLLBACK").expect("release the write lock");
+    advance(30_000).await;
+    let expected = format_runtime_mailbox_prompt(&pending, session_id(&env)).expect("expected prompt");
+    assert_eq!(user_texts(&env.session), vec![expected]);
+    assert!(
+        read_runtime_mailbox_message(&env.control_db, message_id)
+            .unwrap()
+            .is_none()
+    );
+}
+
 use crate::shared_scripted_registry as scripted_registry;
 
 // Shared support is compiled once per integration target.

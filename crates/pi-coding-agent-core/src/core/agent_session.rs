@@ -53,6 +53,7 @@ use crate::core::session_manager::{SessionEntry, SessionManager, SessionManagerE
 use crate::core::settings_manager::{SettingsManager, SettingsManagerGuard, lock_settings_manager};
 use crate::core::slash_commands::builtin_slash_commands;
 use crate::core::source_info::{SyntheticSourceInfoOptions, create_synthetic_source_info};
+use crate::core::sqlite::ControlDbError;
 use crate::core::system_prompt::{BuildSystemPromptOptions, build_system_prompt};
 use crate::core::tool_detach_registry::ToolDetachRegistry;
 use crate::core::tools::bash::{BashBackgroundJobs, BashToolOptions};
@@ -159,9 +160,15 @@ impl From<SessionManagerError> for AgentSessionError {
     }
 }
 
+impl From<ControlDbError> for AgentSessionError {
+    fn from(error: ControlDbError) -> Self {
+        CallbackError::from(error).into()
+    }
+}
+
 impl From<crate::core::multi_agent_store::MultiAgentStoreError> for AgentSessionError {
     fn from(error: crate::core::multi_agent_store::MultiAgentStoreError) -> Self {
-        Self::new(error.message)
+        CallbackError::from_error(error.message.clone(), error).into()
     }
 }
 
@@ -2836,9 +2843,7 @@ impl AgentSession {
             return Ok(false);
         }
         if let Some(store) = &self.inner.multi_agent_store {
-            store
-                .expire_mailbox_messages(now_millis() as f64)
-                .map_err(|cause| error(cause.message))?;
+            store.expire_mailbox_messages(now_millis() as f64)?;
         }
         // Frozen agent-session.ts:3492-3495 catches and logs this drain only.
         if let Err(error) = self.drain_terminal_outbox_projections() {
@@ -2938,8 +2943,7 @@ impl AgentSession {
             }
         }
         let recipient = self.runtime_mailbox_recipient();
-        let listener = crate::core::session_control_db::read_runtime_mailbox_listener(control_db_path, &recipient)
-            .map_err(|cause| AgentSessionError::new(cause.message()))?;
+        let listener = crate::core::session_control_db::read_runtime_mailbox_listener(control_db_path, &recipient)?;
         if listener
             .as_ref()
             .is_none_or(|listener| listener.pid != std::process::id())
@@ -2951,8 +2955,7 @@ impl AgentSession {
             &recipient,
             |message| Ok(is_runtime_mailbox_message_due(message, options, self.is_streaming())),
             i64::MAX as usize,
-        )
-        .map_err(|cause| AgentSessionError::new(cause.message()))?;
+        )?;
         if options.include_next_model_call {
             messages.sort_by_key(runtime_mailbox_checkpoint_priority);
         }
@@ -2967,8 +2970,7 @@ impl AgentSession {
             &lock(&self.inner.session_manager),
             control_db_path,
             &refs,
-        )
-        .map_err(|cause| error(cause.message()))?;
+        )?;
         result
     }
 
@@ -3114,9 +3116,12 @@ impl AgentSession {
             .collect::<Vec<_>>();
         {
             let mut manager = lock(&self.inner.session_manager);
-            lock(&self.inner.runtime_mailbox_acceptance)
-                .accept_messages(&mut manager, &control_db_path, &refs, accepted)
-                .map_err(|cause| error(cause.message()))?;
+            lock(&self.inner.runtime_mailbox_acceptance).accept_messages(
+                &mut manager,
+                &control_db_path,
+                &refs,
+                accepted,
+            )?;
         }
         for message in messages {
             self.mark_store_mailbox_message_delivered(message)?;
@@ -3135,9 +3140,7 @@ impl AgentSession {
         else {
             return Ok(());
         };
-        store
-            .expire_mailbox_messages(now_millis() as f64)
-            .map_err(|cause| error(cause.message))?;
+        store.expire_mailbox_messages(now_millis() as f64)?;
         if message.kind == crate::core::session_control_db::RuntimeMailboxMessageKind::Steer {
             self.mark_store_steering_delivered(message, &persistence)?;
         }
@@ -3160,14 +3163,11 @@ impl AgentSession {
             &persistence.control_db_path,
             &persistence.session_path,
             agent_id,
-        )
-        .map_err(|cause| error(cause.message()))?;
+        )?;
         let Some(agent) = agent else {
             return Ok(());
         };
-        store
-            .publish_lifecycle_coordinator_snapshot(&agent)
-            .map_err(|cause| error(cause.message))?;
+        store.publish_lifecycle_coordinator_snapshot(&agent)?;
         let mut steering = lock(&self.inner.runtime_mailbox_steering_agent_ids);
         if !steering.iter().any(|tracked| tracked == &agent.id) {
             steering.push(agent.id.clone());
@@ -3581,17 +3581,14 @@ impl AgentSession {
         };
         let recipient = self.runtime_mailbox_recipient();
         let cursor =
-            crate::core::session_control_db::initialize_shared_channel_cursor_at_tail(&control_db_path, &recipient)
-                .map_err(|cause| AgentSessionError::new(cause.message()))?;
-        let last_message_id = crate::core::session_control_db::read_shared_channel_tail(&control_db_path)
-            .map_err(|cause| AgentSessionError::new(cause.message()))?;
+            crate::core::session_control_db::initialize_shared_channel_cursor_at_tail(&control_db_path, &recipient)?;
+        let last_message_id = crate::core::session_control_db::read_shared_channel_tail(&control_db_path)?;
         let messages = crate::core::session_control_db::list_shared_channel_messages_after(
             &control_db_path,
             cursor,
             i64::MAX,
             last_message_id,
-        )
-        .map_err(|cause| AgentSessionError::new(cause.message()))?;
+        )?;
         let deliverable: Vec<_> = messages
             .into_iter()
             .filter(|message| !is_own_shared_channel_message(message, &recipient))
@@ -3602,15 +3599,13 @@ impl AgentSession {
                 &control_db_path,
                 &recipient,
                 last_message_id,
-            )
-            .map_err(|cause| AgentSessionError::new(cause.message()))?;
+            )?;
             return Ok(false);
         }
         let prompt =
             crate::core::runtime_coordination_format::format_shared_channel_prompt(&deliverable, &recipient.session_id);
         let queued = self.send_shared_channel_prompt(&prompt, options).await?;
-        crate::core::session_control_db::advance_shared_channel_cursor(&control_db_path, &recipient, last_message_id)
-            .map_err(|cause| AgentSessionError::new(cause.message()))?;
+        crate::core::session_control_db::advance_shared_channel_cursor(&control_db_path, &recipient, last_message_id)?;
         if let Some(handler) = self.on_shared_channel_message_delivered() {
             handler(prompt);
         }
