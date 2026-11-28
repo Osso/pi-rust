@@ -761,6 +761,52 @@ fn session_update_events(
     events
 }
 
+#[cfg(all(test, unix))]
+mod session_update_tests {
+    use super::*;
+
+    fn session_snapshot(activity: &str) -> UpdateSnapshot {
+        let session = pi_js_compat::js_json!({"sessionId":"live","agents":[{"id":"helper","activity":activity}]});
+        snapshot_entries(vec![session.as_object().unwrap().clone()], "sessionId")
+    }
+
+    #[test]
+    fn publishes_latest_agent_activity_after_interval_and_removes_immediately() {
+        let mut published = PublishedSessions::default();
+        let mut revision = 0;
+        let thinking = session_update_events(&mut published, session_snapshot("thinking"), &mut revision, 10_000);
+        assert_eq!(
+            thinking,
+            vec![
+                pi_js_compat::js_json!({"type":"session_updated","revision":1,"session":{"sessionId":"live","agents":[{"id":"helper","activity":"thinking"}]}})
+            ]
+        );
+        let waiting = session_update_events(&mut published, session_snapshot("read"), &mut revision, 10_500);
+        assert!(waiting.is_empty());
+        assert_eq!(revision, 1);
+        assert!(
+            session_update_events(&mut published, session_snapshot("bash: sleep 4"), &mut revision, 11_999).is_empty()
+        );
+        let latest = session_update_events(&mut published, session_snapshot("bash: sleep 4"), &mut revision, 12_000);
+        assert_eq!(
+            latest,
+            vec![
+                pi_js_compat::js_json!({"type":"session_updated","revision":2,"session":{"sessionId":"live","agents":[{"id":"helper","activity":"bash: sleep 4"}]}})
+            ]
+        );
+        assert!(
+            session_update_events(&mut published, session_snapshot("bash: sleep 4"), &mut revision, 14_001).is_empty()
+        );
+        let removed = session_update_events(&mut published, UpdateSnapshot::new(), &mut revision, 14_002);
+        assert_eq!(
+            removed,
+            vec![pi_js_compat::js_json!({"type":"session_removed","revision":3,"sessionId":"live"})]
+        );
+        let reappears = session_update_events(&mut published, session_snapshot("thinking"), &mut revision, 14_003);
+        assert_eq!(reappears[0]["revision"], JsValue::Number(4.0));
+    }
+}
+
 #[cfg(unix)]
 fn question_update_events(previous: &UpdateSnapshot, current: &UpdateSnapshot, revision: &mut u64) -> Vec<JsValue> {
     let mut events = changed_update_events(previous, current, revision, "question_updated", "question");

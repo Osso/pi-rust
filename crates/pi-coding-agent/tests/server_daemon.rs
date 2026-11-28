@@ -20,7 +20,7 @@ struct RealDaemonFixture {
 impl RealDaemonFixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        for directory in ["runtime", "agent", "state", "work", "home", "state/sessions"] {
+        for directory in ["runtime", "agent", "state", "work", "home", "kb", "state/sessions"] {
             std::fs::create_dir_all(root.path().join(directory)).unwrap();
         }
         let fixture = Self { root };
@@ -89,6 +89,7 @@ impl RealDaemonFixture {
             .env(pi_coding_agent::config::env_agent_dir(), self.path("agent"))
             .env(pi_coding_agent::config::env_state_dir(), self.path("state"))
             .env("HOME", self.path("home"))
+            .env("PI_KB_DIR", self.path("kb"))
             .env("PI_OFFLINE", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -132,6 +133,379 @@ async fn daemon_request(
 fn daemon_data(response: serde_json::Value) -> serde_json::Value {
     assert_eq!(response["success"], true, "{response}");
     response["data"].clone()
+}
+
+async fn daemon_event(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    matches: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let mut line = String::new();
+            assert_ne!(client.read_line(&mut line).await.unwrap(), 0);
+            let event = serde_json::from_str(&line).unwrap();
+            if matches(&event) {
+                return event;
+            }
+        }
+    })
+    .await
+    .expect("daemon event arrives")
+}
+
+async fn start_controlled_session(
+    fixture: &RealDaemonFixture,
+    client: &mut tokio::io::BufReader<UnixStream>,
+) -> serde_json::Value {
+    use serde_json::json;
+    let session = daemon_data(
+        daemon_request(
+            client,
+            json!({"id":"start","type":"start_session","cwd":fixture.path("work")}),
+        )
+        .await,
+    )["session"]
+        .clone();
+    daemon_data(
+        daemon_request(
+            client,
+            json!({"id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"}),
+        )
+        .await,
+    );
+    session
+}
+
+async fn daemon_rpc(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+    command: serde_json::Value,
+) -> serde_json::Value {
+    daemon_data(
+        daemon_request(
+            client,
+            serde_json::json!({
+                "id":"rpc","type":"session_rpc","sessionId":session["sessionId"],
+                "runtimeInstanceId":session["runtimeInstanceId"],"command":command,
+            }),
+        )
+        .await,
+    )
+}
+
+struct MockProvider {
+    listener: tokio::net::TcpListener,
+}
+
+impl MockProvider {
+    async fn start(fixture: &RealDaemonFixture) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        fixture.write_local_model(listener.local_addr().unwrap().port());
+        Self { listener }
+    }
+
+    async fn request(&self) -> (tokio::net::TcpStream, serde_json::Value) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            let (stream, _) = self.listener.accept().await.unwrap();
+            let mut reader = tokio::io::BufReader::new(stream);
+            let mut length = None;
+            loop {
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = Some(value.trim().parse::<usize>().unwrap());
+                }
+            }
+            let mut content = vec![0; length.expect("mock request length")];
+            reader.read_exact(&mut content).await.unwrap();
+            (reader.into_inner(), serde_json::from_slice(&content).unwrap())
+        })
+        .await
+        .expect("local provider request")
+    }
+}
+
+async fn reply_with_tool(
+    mut stream: tokio::net::TcpStream,
+    id: &str,
+    name: &str,
+    arguments: serde_json::Value,
+    text: Option<&str>,
+) {
+    use serde_json::json;
+    let chunk = |delta, finish| json!({"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":0,"model":"demo-model","choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
+    let first = chunk(json!({"role":"assistant","content":text}), serde_json::Value::Null);
+    let tool = chunk(
+        json!({"tool_calls":[{"index":0,"id":id,"type":"function","function":{"name":name,"arguments":arguments.to_string()}}]}),
+        serde_json::Value::Null,
+    );
+    let finish = chunk(json!({}), json!("tool_calls"));
+    let body = format!("data: {first}\n\ndata: {tool}\n\ndata: {finish}\n\ndata: [DONE]\n\n");
+    let response = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(response.as_bytes()).await.unwrap();
+}
+
+#[tokio::test]
+async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the_entry() {
+    use serde_json::json;
+    for supervisor_host in [None, Some("local"), Some("fixture-remote-supervisor")] {
+        let fixture = RealDaemonFixture::new();
+        let provider = MockProvider::start(&fixture).await;
+        if let Some(host) = supervisor_host {
+            let path = fixture.path("agent/settings.json");
+            let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let mut supervisor = json!({"sessionId":"fixture-supervisor"});
+            if host != "local" {
+                supervisor["host"] = json!(host);
+            }
+            settings["supervisor"] = supervisor;
+            std::fs::write(path, settings.to_string()).unwrap();
+        }
+        let (mut server, mut client) = fixture.start().await;
+        let session = start_controlled_session(&fixture, &mut client).await;
+        let mut inbox = tokio::io::BufReader::new(
+            UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+                .await
+                .unwrap(),
+        );
+        daemon_data(daemon_request(&mut inbox, json!({"id":"list","type":"list_questions"})).await);
+        daemon_rpc(
+            &mut client,
+            &session,
+            json!({"type":"prompt","message":"Ask one question."}),
+        )
+        .await;
+        let (request, context) = provider.request().await;
+        assert!(context.to_string().contains("Ask one question."));
+        reply_with_tool(
+            request,
+            "question-call",
+            "ask_questions",
+            json!({"blocking":true,"questions":[{"question":"Answered here?"}]}),
+            None,
+        )
+        .await;
+        let dialog = daemon_event(&mut client, |event| event["event"]["method"] == "questions").await["event"].clone();
+        let expected_review = if supervisor_host.is_some() {
+            "supervisor"
+        } else {
+            "none"
+        };
+        assert_eq!(
+            dialog.get("review").and_then(|value| value.as_str()),
+            supervisor_host.map(|_| "supervisor")
+        );
+        let event = daemon_event(&mut inbox, |event| {
+            event["question"]["toolCallId"] == "question-call" && event["question"]["state"] == "pending"
+        })
+        .await;
+        let question_id = event["question"]["questionId"].clone();
+        assert_eq!(event["question"]["review"], expected_review);
+        let list = daemon_data(daemon_request(&mut inbox, json!({"id":"list","type":"list_questions"})).await);
+        let questions = list["questions"].as_array().unwrap();
+        assert_eq!(questions.len(), 1, "{questions:?}");
+        assert_eq!(questions[0]["review"], expected_review);
+        if supervisor_host == Some("local") {
+            assert_one_escalated_inbox_entry(&fixture, &mut inbox, &session, &question_id).await;
+        }
+        daemon_rpc(
+            &mut client,
+            &session,
+            json!({"type":"extension_ui_response","id":dialog["id"],"answers":{"Answered here?":"Yes"}}),
+        )
+        .await;
+        let changed = daemon_event(&mut inbox, |event| {
+            event["question"]["questionId"] == question_id && event["question"]["state"] != "pending"
+        })
+        .await;
+        assert_eq!(changed["question"]["review"], expected_review);
+        let (request, context) = provider.request().await;
+        assert!(context.to_string().contains("Answered here?"));
+        reply_with_tool(
+            request,
+            "finish",
+            "end_turn",
+            json!({"reason":"done"}),
+            Some("Answered."),
+        )
+        .await;
+        daemon_event(&mut client, |event| event["event"]["type"] == "agent_end").await;
+        let list = daemon_data(daemon_request(&mut inbox, json!({"id":"list","type":"list_questions"})).await);
+        assert_eq!(list["questions"], json!([]));
+        drop(client);
+        drop(inbox);
+        fixture.stop(&mut server).await;
+    }
+}
+
+async fn assert_one_escalated_inbox_entry(
+    fixture: &RealDaemonFixture,
+    inbox: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+    direct_id: &serde_json::Value,
+) {
+    use pi_coding_agent::core::session_control_db::{claim_next_supervisor_request, complete_supervisor_request};
+    use serde_json::json;
+    let db = fixture.db();
+    let claim = "test-claim".into();
+    let request = claim_next_supervisor_request(&db, &claim).unwrap().unwrap();
+    complete_supervisor_request(
+        &db,
+        request.id,
+        &claim,
+        &json!({"kind":"escalate","reason":"Ask the user"}).into(),
+    )
+    .unwrap();
+    let list = daemon_data(daemon_request(inbox, json!({"id":"list","type":"list_questions"})).await);
+    let questions = list["questions"].as_array().unwrap();
+    assert_eq!(questions.len(), 2);
+    let visible: Vec<_> = questions
+        .iter()
+        .filter(|question| question["review"] != "supervisor")
+        .collect();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0]["review"], "escalated");
+    assert_eq!(visible[0]["sessionId"], session["sessionId"]);
+    assert!(
+        questions
+            .iter()
+            .any(|q| &q["questionId"] == direct_id && q["review"] == "supervisor")
+    );
+}
+
+#[tokio::test]
+async fn daemon_lists_and_pushes_active_agents_then_omits_terminal_agents() {
+    use pi_coding_agent::core::session_control_db::bootstrap_multi_agent_agent;
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let session_id = &session["sessionId"];
+    let session_path = session["sessionPath"].as_str().unwrap();
+    let db = fixture.db();
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let list = daemon_data(daemon_request(&mut client, json!({"id":"initial-list","type":"list_sessions"})).await);
+    assert!(
+        list["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| &item["sessionId"] == session_id)
+            .unwrap()
+            .get("agents")
+            .is_none()
+    );
+    let mut agent = json!({"id":"agent_helper","parentId":"main","displayName":"helper","agentType":"default","lifecycle":"running","revision":1,"createdAt":now,"updatedAt":now,"cwd":fixture.path("work"),"permission":{"policy":"on-request","narrowed":true},"model":{"providerId":"demo","modelId":"demo-model"},"currentActivity":{"phase":"thinking","startedAt":now}});
+    let persist = |agent: &serde_json::Value| {
+        bootstrap_multi_agent_agent(&db, session_path, &"agent_helper".into(), &agent.into()).unwrap()
+    };
+    persist(&agent);
+    let updated = daemon_event(&mut client, |event| {
+        &event["session"]["sessionId"] == session_id && event["session"]["agents"][0]["activity"] == "thinking"
+    })
+    .await;
+    let expected = json!([{"id":"agent_helper","parentId":"main","displayName":"helper","agentType":"default","lifecycle":"running","activity":"thinking","model":"demo/demo-model"}]);
+    assert_eq!(updated["session"]["agents"], expected);
+    agent["currentActivity"] =
+        json!({"phase":"tool","startedAt":now,"toolCallId":"tool-1","toolName":"bash","detail":"sleep 4"});
+    persist(&agent);
+    let acting = daemon_event(&mut client, |event| {
+        &event["session"]["sessionId"] == session_id && event["session"]["agents"][0]["activity"] == "bash: sleep 4"
+    })
+    .await;
+    assert!(acting["revision"].as_u64() > updated["revision"].as_u64());
+    agent["lifecycle"] = json!("completed");
+    persist(&agent);
+    let finished = daemon_event(&mut client, |event| {
+        &event["session"]["sessionId"] == session_id && event["session"].get("agents").is_none()
+    })
+    .await;
+    assert!(finished["revision"].as_u64() > acting["revision"].as_u64());
+    assert_ne!(finished["session"]["status"], "ended");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let marker = fixture.path("work/marker.txt");
+    let marker_path = serde_json::to_string(&marker).unwrap();
+    let entered = fixture.path("work/entered.txt");
+    let entered_path = serde_json::to_string(&entered).unwrap();
+    let code = format!(
+        "import time\nopen({entered_path}, 'w').write('started')\ntime.sleep(4)\nopen({marker_path}, 'w').write('done')\nprint('job-finished')"
+    );
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    daemon_rpc(&mut client, &session, json!({"type":"prompt","message":"Run the job."})).await;
+    let (request, context) = provider.request().await;
+    assert!(context.to_string().contains("Run the job."));
+    assert!(context.to_string().contains("pyrun_eval"));
+    reply_with_tool(request, "pyrun-call", "pyrun_eval", json!({"code":code}), None).await;
+    daemon_event(&mut client, |event| {
+        event["event"]["type"] == "tool_execution_start" && event["event"]["toolName"] == "pyrun_eval"
+    })
+    .await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !entered.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Pyrun has started executing before SIGTERM");
+    assert!(!marker.exists());
+    drop(client);
+    fixture.stop(&mut server).await;
+    let (mut server, mut client) = fixture.start().await;
+    let (request, context) = provider.request().await;
+    assert!(context.to_string().contains("Run the job."));
+    assert!(
+        !context
+            .to_string()
+            .contains("Pyrun runner exited before producing a result")
+    );
+    let already_finished = context.to_string().contains("job-finished");
+    reply_with_tool(
+        request,
+        "resumed",
+        "end_turn",
+        json!({"reason":"continued"}),
+        Some("Continuing after restart."),
+    )
+    .await;
+    if !already_finished {
+        let (request, completion) = provider.request().await;
+        assert!(completion.to_string().contains("job-finished"), "{completion}");
+        reply_with_tool(
+            request,
+            "done",
+            "end_turn",
+            json!({"reason":"done"}),
+            Some("Job complete."),
+        )
+        .await;
+    }
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "done");
+    let sessions = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_sessions"})).await);
+    let restored = sessions["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["sessionId"] == session["sessionId"])
+        .unwrap();
+    assert_eq!(restored["owner"], "server");
+    assert_ne!(restored["runtimeInstanceId"], session["runtimeInstanceId"]);
+    drop(client);
+    fixture.stop(&mut server).await;
 }
 
 #[tokio::test]
