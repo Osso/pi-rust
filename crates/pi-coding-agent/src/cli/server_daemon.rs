@@ -88,7 +88,7 @@ pub fn default_hub_command(hub: &JsString) -> Vec<JsString> {
 async fn run_stdio_connector(path: &Path) -> Result<(), JsString> {
     let socket = UnixStream::connect(path)
         .await
-        .map_err(|error| socket_io_error("connect", path, error))?;
+        .map_err(|error| unix_socket_connect_error(path, error))?;
     let (mut reader, mut writer) = socket.into_split();
     let mut stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
@@ -146,9 +146,9 @@ async fn run_server() -> Result<(), JsString> {
     });
     prepare_socket_directory(&path)?;
     remove_stale_socket(&path).await?;
-    let listener = UnixListener::bind(&path).map_err(|error| socket_io_error("listen", &path, error))?;
+    let listener = UnixListener::bind(&path).map_err(|error| unix_socket_listen_error(&path, error))?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(SOCKET_MODE))
-        .map_err(|error| socket_io_error("chmod", &path, error))?;
+        .map_err(|error| socket_fs_error("chmod", &path, error))?;
 
     let (shutdown_sender, _shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
@@ -230,9 +230,9 @@ fn prepare_socket_directory(path: &Path) -> Result<(), JsString> {
     let directory = path
         .parent()
         .ok_or_else(|| JsString::from("Server socket path has no parent directory"))?;
-    std::fs::create_dir_all(directory).map_err(|error| socket_io_error("mkdir", directory, error))?;
+    std::fs::create_dir_all(directory).map_err(|error| socket_fs_error("mkdir", directory, error))?;
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(SERVER_DIR_MODE))
-        .map_err(|error| socket_io_error("chmod", directory, error))
+        .map_err(|error| socket_fs_error("chmod", directory, error))
 }
 
 #[cfg(unix)]
@@ -693,9 +693,21 @@ async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
 }
 
 #[cfg(unix)]
-fn socket_io_error(operation: &str, path: &Path, error: std::io::Error) -> JsString {
+fn socket_fs_error(operation: &str, path: &Path, error: std::io::Error) -> JsString {
     let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
     pi_js_compat::node_fs::node_fs_error(&error, operation, &path)
+}
+
+#[cfg(unix)]
+fn unix_socket_connect_error(path: &Path, error: std::io::Error) -> JsString {
+    let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
+    pi_js_compat::node_fs::node_unix_connect_error(&error, &path)
+}
+
+#[cfg(unix)]
+fn unix_socket_listen_error(path: &Path, error: std::io::Error) -> JsString {
+    let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
+    pi_js_compat::node_fs::node_unix_listen_error(&error, &path)
 }
 
 #[cfg(unix)]
