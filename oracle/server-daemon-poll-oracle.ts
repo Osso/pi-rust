@@ -193,19 +193,12 @@ async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket
 	storedSettings.disabledExtensions = ["claude-memory-enrich"];
 	delete storedSettings.supervisor;
 	writeFileSync(settingsPath, JSON.stringify(storedSettings));
+	const nodeOptions = [process.env.NODE_OPTIONS, `--require ${tsxPreflightPath}`, `--import ${tsxLoader}`]
+			.filter(Boolean)
+			.join(" ");
 	const daemon = spawn(
 		process.execPath,
-		[
-			"--require",
-			sxPreflightPath,
-			"--import",
-			sxLoader,
-			"--experimental-strip-types",
-			"--import",
-			pathToFileURL(preloadPath).href,
-			cliPath,
-			"server",
-		],
+		["--experimental-strip-types", "--import", pathToFileURL(preloadPath).href, cliPath, "server"],
 		{
 			cwd: paths.workspaceDir,
 			env: {
@@ -215,6 +208,7 @@ async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket
 				PI_CODING_AGENT_STATE_DIR: paths.agentDir,
 				PI_CODING_AGENT_SESSION_DIR: paths.sessionDir,
 				PI_HEADLESS_PROVIDER_SOCKET: providerSocket,
+				NODE_OPTIONS: nodeOptions,
 				TSX_TSCONFIG_PATH: join(sourceRoot, "tsconfig.json"),
 			},
 			stdio: ["ignore", "ignore", "pipe"],
