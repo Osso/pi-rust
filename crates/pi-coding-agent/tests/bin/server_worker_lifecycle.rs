@@ -258,6 +258,15 @@ struct ActiveWorkerUpdateContext<'a> {
     worker_cwd: &'a JsString,
 }
 
+struct WorkerRenameContext<'a> {
+    source: &'a mut source_oracle::TsOracle,
+    capture_path: &'a Path,
+    session_id: &'a JsString,
+    runtime_id: &'a JsString,
+    session_path: &'a JsString,
+    cwd: &'a JsString,
+}
+
 async fn verify_active_worker_updates(
     client: &mut BufReader<UnixStream>,
     context: ActiveWorkerUpdateContext<'_>,
@@ -299,45 +308,17 @@ async fn verify_active_worker_updates(
         Some(&JsString::from("Stop the session before archiving it"))
     );
 
-    assert_worker_rename(
-        client,
-        command_source,
-        rename_capture_path,
+    let mut rename_context = WorkerRenameContext {
+        source: command_source,
+        capture_path: rename_capture_path,
         session_id,
         runtime_id,
-        session_file,
-        worker_cwd,
-        1,
-        "  Accepted  ",
-        true,
-    )
-    .await;
-    assert_worker_rename(
-        client,
-        command_source,
-        rename_capture_path,
-        session_id,
-        runtime_id,
-        session_file,
-        worker_cwd,
-        2,
-        "Refused",
-        false,
-    )
-    .await;
-    assert_worker_rename(
-        client,
-        command_source,
-        rename_capture_path,
-        session_id,
-        runtime_id,
-        session_file,
-        worker_cwd,
-        3,
-        "",
-        true,
-    )
-    .await;
+        session_path: session_file,
+        cwd: worker_cwd,
+    };
+    for (request_number, name, expected_success) in [(1, "  Accepted  ", true), (2, "Refused", false), (3, "", true)] {
+        assert_worker_rename(client, &mut rename_context, request_number, name, expected_success).await;
+    }
     verify_worker_attach_and_rpc(client, socket_path, session_id, runtime_id, session_file, worker_cwd).await;
     verify_daemon_question_polling(
         client,
@@ -1147,16 +1128,17 @@ async fn verify_observer_rpc(
 
 async fn assert_worker_rename(
     client: &mut BufReader<UnixStream>,
-    source: &mut source_oracle::TsOracle,
-    rename_capture_path: &Path,
-    session_id: &JsString,
-    runtime_id: &JsString,
-    session_path: &JsString,
-    cwd: &JsString,
+    context: &mut WorkerRenameContext<'_>,
     previous_request_number: u64,
     name: &str,
     expected_success: bool,
 ) {
+    let source = &mut *context.source;
+    let capture_path = context.capture_path;
+    let session_id = context.session_id;
+    let runtime_id = context.runtime_id;
+    let session_path = context.session_path;
+    let cwd = context.cwd;
     let request_id = if expected_success { "rename-ok" } else { "rename" };
     let command_type = if name.trim().is_empty() {
         "clear_session_name"
@@ -1209,7 +1191,7 @@ async fn assert_worker_rename(
     let (response, _) = send_daemon_command(client, frame, request_id).await;
     assert_eq!(stringify_lossless(&response), stringify_lossless(expected_response));
     assert_eq!(
-        std::fs::read_to_string(rename_capture_path).expect("read captured worker rename request"),
+        std::fs::read_to_string(capture_path).expect("read captured worker rename request"),
         expected_write
     );
     assert_eq!(
