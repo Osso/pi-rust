@@ -29,3 +29,6 @@ Frozen source: `packages/coding-agent/src/modes/rpc/rpc-types.ts` at pin `4d836f
 - The type-only source has no runtime branches or source bugs to classify. Actual process behavior and approved deep-return gaps are listed in the corresponding client/mode traces.
 
 Historical proof ledger: `/tmp/pi-rust-repin-lossless-interactive/rpc-client-proof-ledger.md`. Current pin `258073c32` adds no runtime branch to this declaration-only file; `suite_modes rpc_types::` passes 15/15, and frozen-server getters pass 2/2 (`/tmp/pi-rust-repin2/cli/logs/rpc-client-focused-*`). The earlier whole-pair proof is retained as a [historical checkpoint](../rpc-client-proof.md).
+
+## Re-pin 293fea626 (RPC lane: 58ecce8b0, 5a1081110)
+New no-args `detach_running_tool` command; success data has `detached: boolean`. Input requests optionally include `secret`; the server emits it only when true. Native command/UTF-16 request roundtrip tests and mode/client differentials cover the changes.

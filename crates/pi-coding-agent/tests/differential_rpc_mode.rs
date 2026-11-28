@@ -137,6 +137,82 @@ impl Session {
 }
 
 #[test]
+fn repin5_rpc_detachment_idle_matches_frozen() {
+    let (mut session, _root) = Session::start();
+    let (source, native) = session.command(json!({"id":"detach","type":"detach_running_tool"}));
+    assert_eq!(
+        serde_json::from_str::<Value>(&source).unwrap(),
+        json!({"id":"detach","type":"response","command":"detach_running_tool","success":true,"data":{"detached":false}})
+    );
+    session.assert_same(&source, &native);
+}
+
+#[test]
+fn repin5_rpc_detaches_registered_running_handle_like_frozen() {
+    let (mut session, _root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"detachProbe":true}"#)]);
+    session.send_both(r#"{"id":"waiting","type":"prompt","message":"/rpc-detach-fixture"}"#);
+    let ready = |line: &str| line.contains("ready to detach");
+    let source = session.ts.wait_for(ready);
+    let native = session.rust.wait_for(ready);
+    session.assert_same(&source, &native);
+    let (source, native) = session.command(json!({"id":"detach","type":"detach_running_tool"}));
+    assert_eq!(
+        serde_json::from_str::<Value>(&source).unwrap()["data"],
+        json!({"detached":true})
+    );
+    session.assert_same(&source, &native);
+    let (source, native) = session.response("waiting");
+    session.assert_same(&source, &native);
+    let (source, native) = session.command(json!({"id":"again","type":"detach_running_tool"}));
+    assert_eq!(
+        serde_json::from_str::<Value>(&source).unwrap()["data"],
+        json!({"detached":false})
+    );
+    session.assert_same(&source, &native);
+}
+
+#[test]
+fn repin5_rpc_ask_secret_masked_request_and_transcript_match_frozen() {
+    const VALUE: &str = "fixture-rpc-value-7f3a";
+    let destination = tempfile::tempdir().unwrap();
+    let path = destination.path().join("private/key");
+    let responses = json!([
+        {"tool":{"name":"ask_secret","id":"secret-call","arguments":{"path":path,"label":"Fixture API key"}}},
+        {"text":"Saved.","endTurn":"Saved.","toolId":"finish"}
+    ]);
+    let (mut session, root) = Session::start_with_responses(
+        &[("PI_HARNESS_RPC_FIXTURE", r#"{"askSecret":true}"#)],
+        &responses.to_string(),
+    );
+    session.send_both(r#"{"id":"start","type":"prompt","message":"Store the test key"}"#);
+    let request = |line: &str| {
+        serde_json::from_str::<Value>(line)
+            .is_ok_and(|event| event["type"] == "extension_ui_request" && event["method"] == "input")
+    };
+    let source = session.ts.wait_for(request);
+    let native = session.rust.wait_for(request);
+    session.assert_same(&source, &native);
+    for (harness, request, runtime) in [(&mut session.ts, source, "ts"), (&mut session.rust, native, "rust")] {
+        let request: Value = serde_json::from_str(&request).unwrap();
+        assert_eq!(request["secret"], true);
+        assert_eq!(request["title"], "Fixture API key");
+        harness.send(&json!({"type":"extension_ui_response","id":request["id"],"value":VALUE}).to_string());
+        harness.wait_for(|line| line.contains("\"type\":\"agent_end\""));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{VALUE}\n"));
+        std::fs::remove_file(&path).unwrap();
+        let transcript = std::fs::read_dir(root.path().join(runtime).join("sessions"))
+            .unwrap()
+            .find_map(|entry| {
+                let path = entry.unwrap().path();
+                (path.extension().is_some_and(|ext| ext == "jsonl")).then(|| std::fs::read_to_string(&path).unwrap())
+            })
+            .expect("session transcript");
+        assert!(transcript.contains("Saved secret to"));
+        assert!(!transcript.contains(VALUE));
+    }
+}
+
+#[test]
 fn rpc_prompt_images_preserve_absent_empty_and_populated_extension_input() {
     let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"imagesProbe":true}"#)]);
     let image = json!({"type":"image","data":"AA==","mimeType":"image/png"});

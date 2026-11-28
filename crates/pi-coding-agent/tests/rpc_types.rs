@@ -170,6 +170,10 @@ fn parses_every_queue_compaction_retry_and_bash_command() {
         }
     );
     assert_eq!(parse(r#"{"type":"abort_bash"}"#).body, RpcCommandBody::AbortBash);
+    assert_eq!(
+        parse(r#"{"type":"detach_running_tool"}"#).body,
+        RpcCommandBody::DetachRunningTool
+    );
 }
 
 #[test]
@@ -442,6 +446,7 @@ fn serializes_every_extension_ui_request_in_ts_field_order() {
             title: "Name".into(),
             placeholder: Some("type".into()),
             timeout: None,
+            secret: None,
         }))
         .expect("request must serialize"),
         r#"{"type":"extension_ui_request","id":"ui-1","method":"input","title":"Name","placeholder":"type"}"#
@@ -529,6 +534,7 @@ fn declared_ui_strings_preserve_every_utf16_unit_when_decoded() {
         r#"{"type":"extension_ui_request","id":"ui-\ud800","method":"select","title":"\udfff","options":["\ud800"],"timeout":1.5}"#,
         r#"{"type":"extension_ui_request","id":"ui","method":"confirm","title":"\ud800","message":"\udfff"}"#,
         r#"{"type":"extension_ui_request","id":"ui","method":"input","title":"\ud800","placeholder":"\udfff"}"#,
+        r#"{"type":"extension_ui_request","id":"ui","method":"input","title":"\ud800","placeholder":"\udfff","secret":true}"#,
         r#"{"type":"extension_ui_request","id":"ui","method":"editor","title":"\ud800","prefill":"\udfff"}"#,
         r#"{"type":"extension_ui_request","id":"ui","method":"notify","message":"\ud800","notifyType":"error"}"#,
         r#"{"type":"extension_ui_request","id":"ui","method":"setStatus","statusKey":"\ud800","statusText":"\udfff"}"#,

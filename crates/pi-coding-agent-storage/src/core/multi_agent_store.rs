@@ -1091,7 +1091,8 @@ pub struct MultiAgentStoreOptions {
 }
 
 type AgentTransitionListener = Arc<dyn Fn(&AgentSnapshot, &AgentSnapshot) -> Result<(), CallbackError> + Send + Sync>;
-type AgentUpdateListener = Arc<dyn Fn(&AgentSnapshot, &AgentSnapshot) -> Result<(), CallbackError> + Send + Sync>;
+type AgentUpdateListener =
+    Arc<dyn Fn(Option<&AgentSnapshot>, &AgentSnapshot) -> Result<(), CallbackError> + Send + Sync>;
 type LifecycleNotificationListener = Arc<dyn Fn(&AgentMailboxMessage) -> Result<(), CallbackError> + Send + Sync>;
 struct AbortHandler {
     token: Arc<()>,
@@ -1301,7 +1302,7 @@ impl MultiAgentStore {
 
     pub fn subscribe_agent_updates(
         &self,
-        listener: impl Fn(&AgentSnapshot, &AgentSnapshot) -> Result<(), CallbackError> + Send + Sync + 'static,
+        listener: impl Fn(Option<&AgentSnapshot>, &AgentSnapshot) -> Result<(), CallbackError> + Send + Sync + 'static,
     ) -> AgentSubscription {
         let id = self.updates.insert(Arc::new(listener));
         subscription(ListenerList::subscription_remover(self.updates.clone()), id)
@@ -1395,8 +1396,8 @@ impl MultiAgentStore {
             state.agent_order.push(agent.id.clone());
         }
         drop(state);
+        self.notify_agent_update_listeners(previous.as_ref(), &current);
         if let Some(previous) = previous {
-            self.notify_agent_update_listeners(&previous, &current);
             self.notify_transition_listeners_if_lifecycle_changed(&previous, &current);
         }
         Ok(())
@@ -1404,26 +1405,19 @@ impl MultiAgentStore {
 
     pub fn publish_lifecycle_coordinator_snapshot(&self, agent: &AgentSnapshot) -> Result<(), MultiAgentStoreError> {
         validate_agent_paths(agent)?;
+        let current = copy_agent(agent);
         let previous = {
             let mut state = self.lock();
-            let previous = state.agents.get(&agent.id).cloned();
-            let current = copy_agent(agent);
-            state.agents.insert(agent.id.clone(), current.clone());
+            let previous = state.agents.insert(agent.id.clone(), current.clone());
             if !state.agent_order.contains(&agent.id) {
                 state.agent_order.push(agent.id.clone());
             }
-            let previous = previous;
-            if previous.is_none() {
-                clear_selected_terminal_agent(&mut state, &current);
-                return Ok(());
-            }
-            Some((previous.expect("previous agent"), current))
+            previous
         };
-        let Some((previous, current)) = previous else {
-            return Ok(());
-        };
-        self.notify_agent_update_listeners(&previous, &current);
-        if previous.lifecycle != current.lifecycle {
+        self.notify_agent_update_listeners(previous.as_ref(), &current);
+        if let Some(previous) = previous
+            && previous.lifecycle != current.lifecycle
+        {
             if current.lifecycle == AgentLifecycle::WaitingForInput {
                 self.record_waiting_for_input_notification(&current)?;
             }
@@ -1457,13 +1451,10 @@ impl MultiAgentStore {
                 self.retry_or_record_terminal_notification(&current, LifecycleNotificationLifecycle::Failed)?;
             }
         }
-        let Some(previous) = previous else {
-            let mut state = self.lock();
-            clear_selected_terminal_agent(&mut state, &current);
-            return Ok(());
-        };
-        self.notify_agent_update_listeners(&previous, &current);
-        self.notify_transition_listeners_if_lifecycle_changed(&previous, &current);
+        self.notify_agent_update_listeners(previous.as_ref(), &current);
+        if let Some(previous) = previous {
+            self.notify_transition_listeners_if_lifecycle_changed(&previous, &current);
+        }
         let mut state = self.lock();
         clear_selected_terminal_agent(&mut state, &current);
         Ok(())
@@ -1967,7 +1958,7 @@ impl MultiAgentStore {
             }
             state.agents.insert(updated.id.clone(), updated.clone());
         }
-        self.notify_agent_update_listeners(&current, &updated);
+        self.notify_agent_update_listeners(Some(&current), &updated);
         Ok(AgentTranscriptCommandResult::Ok(Box::new(copy_agent(&updated))))
     }
 
@@ -2521,7 +2512,7 @@ impl MultiAgentStore {
             }
             state.agents.insert(updated.id.clone(), updated.clone());
         }
-        self.notify_agent_update_listeners(current, &updated);
+        self.notify_agent_update_listeners(Some(current), &updated);
         Ok(updated)
     }
 
@@ -2648,13 +2639,13 @@ impl MultiAgentStore {
         }
     }
 
-    fn notify_agent_update_listeners(&self, previous: &AgentNode, current: &AgentNode) {
-        let previous_snapshot = copy_agent(previous);
+    fn notify_agent_update_listeners(&self, previous: Option<&AgentNode>, current: &AgentNode) {
+        let previous_snapshot = previous.map(copy_agent);
         let current_snapshot = copy_agent(current);
         let mut cursor = 0;
         while let Some((id, listener)) = next_listener(&self.updates, cursor) {
             cursor = id;
-            if let Err(error) = listener(&previous_snapshot, &current_snapshot) {
+            if let Err(error) = listener(previous_snapshot.as_ref(), &current_snapshot) {
                 report_callback_error("MultiAgentStore agent update listener failed:", &error);
             }
         }

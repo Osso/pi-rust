@@ -47,7 +47,30 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
             _ => panic!("unsupported fixture signal"),
         });
     let root = PathBuf::from(std::env::var_os("PI_HARNESS_RPC_ROOT").unwrap());
+    let ask_secret = config.get("askSecret").and_then(JsValue::as_bool) == Some(true);
+    let detach_probe = config.get("detachProbe").and_then(JsValue::as_bool) == Some(true);
     let factory: ExtensionFactory = Arc::new(move |api| {
+        if ask_secret {
+            pi_coding_agent::bundled_extensions::ask_secret::ask_secret_extension(api).unwrap();
+        }
+        if detach_probe {
+            api.register_command(
+                "rpc-detach-fixture",
+                None,
+                None,
+                Arc::new(|_, context| {
+                    Box::pin(async move {
+                        let registry = context.tool_detach_registry()?.expect("fixture detach registry");
+                        let detached = Arc::new(DetachProbe(tokio::sync::Notify::new()));
+                        let _subscription = registry.register(detached.clone());
+                        context.ui()?.notify(&"ready to detach".into(), None)?;
+                        detached.0.notified().await;
+                        Ok(())
+                    })
+                }),
+            )
+            .unwrap();
+        }
         if images_probe {
             use pi_coding_agent::core::extensions::types::{InputEvent, InputEventResult};
             let root = root.clone();
@@ -463,6 +486,15 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
         }),
         ..Default::default()
     })
+}
+
+struct DetachProbe(tokio::sync::Notify);
+
+impl pi_coding_agent::core::tool_detach_registry::ToolDetachHandle for DetachProbe {
+    fn detach(&self) -> Result<bool, CallbackError> {
+        self.0.notify_one();
+        Ok(true)
+    }
 }
 
 struct RpcFixtureBashOperations {

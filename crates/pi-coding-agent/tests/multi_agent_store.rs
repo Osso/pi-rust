@@ -140,14 +140,14 @@ fn transition(
     Ok(updated)
 }
 
-type RecordedUpdates = Arc<Mutex<Vec<(AgentLifecycle, Option<JsString>)>>>;
+type RecordedUpdates = Arc<Mutex<Vec<(Option<AgentLifecycle>, Option<JsString>)>>>;
 
 fn record_updates(store: &MultiAgentStore) -> (RecordedUpdates, AgentSubscription) {
     let updates = Arc::new(Mutex::new(Vec::new()));
     let captured = updates.clone();
     let subscription = store.subscribe_agent_updates(move |previous, current| {
         captured.lock().expect("updates").push((
-            previous.lifecycle,
+            previous.map(|agent| agent.lifecycle),
             current
                 .transcript
                 .as_ref()
@@ -156,6 +156,26 @@ fn record_updates(store: &MultiAgentStore) -> (RecordedUpdates, AgentSubscriptio
         Ok(())
     });
     (updates, subscription)
+}
+
+#[test]
+fn repin5_agent_update_reports_first_appearance() {
+    let store = new_store();
+    let updates = Arc::new(Mutex::new(Vec::new()));
+    let observed = updates.clone();
+    let _subscription = store.subscribe_agent_updates(move |previous, current| {
+        observed.lock().unwrap().push((
+            previous.map(|agent| agent.lifecycle),
+            current.id.clone(),
+            current.lifecycle,
+        ));
+        Ok(())
+    });
+    let agent = spawn_agent(&store, Some(&"root".into()));
+    assert_eq!(
+        *updates.lock().unwrap(),
+        vec![(None, agent.id, AgentLifecycle::Running)]
+    );
 }
 
 #[test]
@@ -188,7 +208,7 @@ fn notifies_subscribers_for_transcript_metadata_updates() {
     ));
     assert_eq!(
         *updates.lock().expect("updates"),
-        vec![(AgentLifecycle::Running, Some("/tmp/child-session.jsonl".into()))]
+        vec![(Some(AgentLifecycle::Running), Some("/tmp/child-session.jsonl".into()))]
     );
 }
 

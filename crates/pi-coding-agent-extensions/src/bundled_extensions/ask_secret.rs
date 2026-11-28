@@ -167,9 +167,9 @@ async fn execute_ask_secret(
 ) -> Result<AgentToolResult, HandlerError> {
     let request = parse_request(&params)?;
     validate_request(&request)?;
-    if ctx.mode()? != ExtensionMode::Tui || !ctx.has_ui()? {
+    if !ctx.has_ui()? || !matches!(ctx.mode()?, ExtensionMode::Tui | ExtensionMode::Rpc) {
         return Ok(status_result(
-            "Error: ask_secret requires an interactive TUI session",
+            "Error: ask_secret requires an interactive TUI or RPC session",
             AskSecretStatus::Unavailable,
         ));
     }

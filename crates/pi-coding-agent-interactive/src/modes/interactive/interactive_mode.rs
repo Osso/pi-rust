@@ -2828,7 +2828,7 @@ pub struct InteractiveMode {
     session_mutation_target_resolver: RefCell<Option<InteractiveSessionMutationTargetResolver>>,
     child_view_watch_events: RefCell<Option<std::sync::mpsc::Receiver<ChildViewWatchEvent>>>,
     child_view_watch_sender: std::sync::mpsc::Sender<ChildViewWatchEvent>,
-    multi_agent_updates: RefCell<Option<tokio::sync::mpsc::UnboundedReceiver<AgentSnapshot>>>,
+    multi_agent_updates: RefCell<Option<tokio::sync::mpsc::UnboundedReceiver<(AgentSnapshot, bool)>>>,
     multi_agent_subscription: RefCell<Option<crate::core::multi_agent_store::AgentSubscription>>,
     agent_slot_input_listener: Cell<Option<usize>>,
     interrupt_input_listener: Cell<Option<usize>>,
@@ -4650,8 +4650,9 @@ impl InteractiveMode {
             return;
         };
         let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
-        let subscription = store.subscribe_agent_updates(move |_previous, current| {
-            let _ = sender.send(current.clone());
+        let subscription = store.subscribe_agent_updates(move |previous, current| {
+            let model_changed = previous.and_then(|agent| agent.model.as_ref()) != current.model.as_ref();
+            let _ = sender.send((current.clone(), model_changed));
             Ok(())
         });
         *self.multi_agent_updates.borrow_mut() = Some(receiver);
@@ -4660,13 +4661,13 @@ impl InteractiveMode {
 
     /// Handles `subscribeAgentUpdates` callbacks on the UI thread.
     fn poll_multi_agent_updates(&self) {
-        let mut updates: Vec<AgentSnapshot> = Vec::new();
+        let mut updates = Vec::new();
         if let Some(receiver) = self.multi_agent_updates.borrow_mut().as_mut() {
             while let Ok(update) = receiver.try_recv() {
                 updates.push(update);
             }
         }
-        for current in updates {
+        for (current, model_changed) in updates {
             let Some(store) = self.multi_agent_store.as_ref() else {
                 continue;
             };
@@ -4692,6 +4693,10 @@ impl InteractiveMode {
                 .and_then(|view| view.transcript_path.clone());
             if transcript_path.is_some() && transcript_path != child_path {
                 self.open_child_agent_view(&current)
+                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+            }
+            if model_changed {
+                self.refresh_selected_agent_footer_override()
                     .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
             }
             self.sync_working_loader_visibility();

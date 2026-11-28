@@ -83,6 +83,20 @@ async fn start_server() -> (tempfile::TempDir, RpcClient, PathBuf) {
 }
 
 #[tokio::test]
+async fn repin5_rpc_client_decodes_detachment_from_frozen_server() {
+    let (_root, client, log) = start_server().await;
+    assert!(!client.detach_running_tool().await.unwrap());
+    let result = check_wire(
+        &log,
+        "detach_running_tool",
+        Some("detached"),
+        client.detach_running_tool().await,
+    );
+    client.stop().await.unwrap();
+    result.unwrap();
+}
+
+#[tokio::test]
 async fn export_path_from_the_actual_frozen_server_retains_unpaired_units() {
     let (root, client, log) = start_server().await;
     client.prompt_and_wait("persist", None, 10_000.0).await.unwrap();

@@ -14,3 +14,6 @@ Frozen source: `packages/coding-agent/src/modes/rpc/rpc-agents.ts` at pin `4d836
 When controls are absent, all three commands return the frozen error `Agents are unavailable in this session (started with --no-supervisor)`. The actual-source/native process differential proves this response. The native `RpcAgentControls` record requires a steering callback; it is the server's owned control object and preserves the API already used by the server lane.
 
 The Rust command handler is in `crates/pi-coding-agent/src/modes/rpc/rpc_mode/agents.rs`; raw command recognition is in `rpc_mode/input.rs`. No new dependency was added.
+
+## Re-pin 293fea626 (501de3e46, 24ea0bc42)
+`RpcAgentControls` exposes optional `steer_multi_agent` and steering-wake callback. The RPC session subscription emits `steering_message_queued`, then invokes the wake callback; `main.rs` supplies the production control. Missing steer returns “Agent steering is unavailable”. `rpc_agent_store_updates_emit_the_current_snapshot` includes first appearance.

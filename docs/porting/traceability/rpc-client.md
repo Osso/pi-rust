@@ -104,3 +104,6 @@ Missing/null data followed by a frozen local property access raises the exact Ty
 The [checkpoint proof](../rpc-client-proof.md) is historical for the common pin. Current pin `258073c32` passes 18 `differential_rpc_client` cases, 2 actual frozen-server getter cases, 15 `rpc_types` cases, and the collector timeout/cancellation library test 1/1. Logs are under `/tmp/pi-rust-repin2/cli/logs/rpc-client-focused-*` and `rpc-client-collector-lifetime-current-pin-node-26.11.1.log`. The full mode suite and Clippy remain at the integration gate. No source test/assertion is weakened or ignored.
 
 Broader legacy JSONL serializer/string-chunk exclusions are not revalidated by this client slice; its actual process transport is byte based. No push, deployment, live provider/state, new crate/version or spawned agent is part of this checkpoint.
+
+## Re-pin 293fea626 (58ecce8b0)
+`RpcClient::detach_running_tool` sends the new `detach_running_tool` command and returns the response data's `detached` boolean; `repin5_rpc_client_decodes_detachment_from_frozen_server` checks actual frozen bytes.

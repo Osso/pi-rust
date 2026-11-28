@@ -62,7 +62,8 @@ use pi_js_compat::js_json;
 #[derive(Clone)]
 pub struct RpcAgentControls {
     pub store: Arc<MultiAgentStore>,
-    pub steer: SteerMultiAgent,
+    pub steer_multi_agent: Option<SteerMultiAgent>,
+    pub wake_wait_agents_after_steering: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 type PendingSender = oneshot::Sender<Option<JsValue>>;
@@ -496,6 +497,13 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
         state.output(&js_json::to_value(event).expect("session event must serialize"));
         if matches!(event, AgentSessionEvent::AgentSettled(_)) {
             state.shutdown_wake.notify_one();
+        } else if matches!(event, AgentSessionEvent::SteeringMessageQueued(_))
+            && let Some(wake) = state
+                .agents
+                .as_ref()
+                .and_then(|agents| agents.wake_wait_agents_after_steering.as_ref())
+        {
+            wake();
         }
     }));
     let backpressure_state = Arc::downgrade(state);
@@ -817,6 +825,7 @@ impl ExtensionUiContext for RpcUiContext {
             title: title.clone(),
             placeholder: placeholder.cloned(),
             timeout: opts.and_then(|opts| opts.timeout),
+            secret: opts.and_then(|opts| opts.secret).filter(|secret| *secret),
         };
         let opts = opts.cloned();
         Box::pin(async move {
@@ -1166,10 +1175,11 @@ mod tests {
     async fn rpc_agent_controls_accept_server_steering_and_a_shared_store() {
         let controls = RpcAgentControls {
             store: Arc::new(crate::core::multi_agent_store::MultiAgentStore::new(Default::default())),
-            steer: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            steer_multi_agent: Some(Arc::new(|_, _, _| Box::pin(async { Ok(()) }))),
+            wake_wait_agents_after_steering: None,
         };
         assert!(controls.store.list_agents().is_empty());
-        (controls.steer)("agent-1".into(), "hello".into(), "session-1".into())
+        (controls.steer_multi_agent.unwrap())("agent-1".into(), "hello".into(), "session-1".into())
             .await
             .unwrap();
     }
@@ -1231,9 +1241,15 @@ mod tests {
             .expect("update transcript");
 
         let events = lock(&events);
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 2);
         assert_eq!(events[0]["type"], pi_js_compat::js_json!("agent_updated"));
         assert_eq!(events[0]["agent"]["displayName"], pi_js_compat::js_json!("helper"));
+        assert_eq!(events[0]["agent"]["lifecycle"], pi_js_compat::js_json!("running"));
+        assert!(events[0]["agent"].get("transcript").is_none());
+        assert_eq!(
+            events[1]["agent"]["transcript"]["path"],
+            pi_js_compat::js_json!("/tmp/helper.jsonl")
+        );
     }
 
     #[tokio::test]

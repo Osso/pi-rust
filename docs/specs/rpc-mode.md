@@ -7,6 +7,9 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 ### Commands and input
 - [x] Emit command responses and original session events, retain raw UTF-16 values, and use the approved fixed native AssistantMessage order. Existing actual-source command-matrix, raw-id, continuation, compaction-failure and callable-status tests cover their named paths.
 - [x] Start stdin reading before the first extension bind. Route `extension_ui_response` lines during startup, queue other lines until binding finishes, and cancel pending dialogs if stdin ends before startup completes.
+- [x] `detach_running_tool` returns `{detached: boolean}` and detaches the newest accepting running tool, if one exists.
+- [x] RPC input requests include `secret: true` for masked input; omit the field otherwise.
+- [x] Forward newly published agent snapshots and wake active `wait_agent` after main-session steering is queued.
 - [x] Route RPC `bash` through `user_bash`. Record a handler-supplied result, pass handler-supplied operations to local execution, and do not fall back when a handler throws or returns an invalid result.
 - [x] Echo an unknown string command and its error text without losing raw UTF-16 units.
 - [x] Dispatch external JSON using literal frozen JsValue semantics; preserve raw ids/types and RPC-local strict equality, truthiness and ToString throws. Retain typed native client APIs.

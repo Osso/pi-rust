@@ -11,6 +11,7 @@ The client follows frozen `packages/coding-agent/src/modes/rpc/rpc-client.ts` an
 - [x] Wait for `agent_settled` after retries and queued work; subscribe before prompting and remove the terminal subscription during notification. Dispatch a snapshot of listeners so self-unsubscription does not skip later listeners.
 - [x] Keep `promptAndWait` collection timeouts observed while the prompt acknowledgment is pending, and cancel the collector when the prompt rejects.
 - [x] Ignore client input frames that are not objects with a string `type`; return matching string-ID responses raw and send other valid frames to listeners.
+- [x] `detach_running_tool` sends the new command and returns the `detached` boolean.
 - [x] Propagate unsuccessful RPC responses from void command helpers. Send extension UI responses without an RPC acknowledgment and wait for the stdin write callback.
 - [x] Accept binary64 millisecond timeouts and normalize them through the shared Node timer authority. Callback failures use `Result<(), CallbackError>`; frozen's encompassing line-dispatch catch swallows them literally, without uncaught routing.
 - [x] Expose only the frozen declared commands and return types; retain unknown properties and order in declared model reference/info records.

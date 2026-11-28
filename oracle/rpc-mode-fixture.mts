@@ -82,6 +82,8 @@ export async function configureRpcResources(
 		bashHookThrow?: boolean;
 		bashHookInvalid?: boolean;
 		startupDialog?: boolean;
+		askSecret?: boolean;
+		detachProbe?: boolean;
 		stdoutProbe?: boolean;
 		earlySignal?: "SIGINT" | "SIGTERM" | "SIGHUP";
 		pendingShutdown?: boolean;
@@ -108,8 +110,23 @@ export async function configureRpcResources(
 		pathToFileURL(join(source, "core/output-guard.ts")).href
 	);
 	const runtime = loader.createExtensionRuntime();
+	const askSecret = config.askSecret
+		? (await import(pathToFileURL(join(source, "../extensions/ask-secret/src/index.ts")).href)).default
+		: undefined;
 	const extension = await loader.loadExtensionFromFactory(
 		(api: FixtureApi) => {
+			askSecret?.(api);
+			if (config.detachProbe)
+				api.registerCommand("rpc-detach-fixture", {
+					handler: async (_args, context) => {
+						const registry = (context as RpcContext & { toolDetachRegistry?: { register(handle: { detach(): boolean }): () => void } }).toolDetachRegistry;
+						if (!registry) throw new Error("missing fixture detach registry");
+						const detached = Promise.withResolvers<void>();
+						const unregister = registry.register({ detach: () => { detached.resolve(); return true; } });
+						context.ui.notify("ready to detach");
+						try { await detached.promise; } finally { unregister(); }
+					},
+				});
 			if (config.imagesProbe)
 				api.on("input", async (event) => {
 					appendFileSync(

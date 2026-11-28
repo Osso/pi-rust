@@ -191,3 +191,6 @@ VERIFIED: `agents_core_runtime::rename_agent_persistence_roundtrips_bidirectiona
 - The historical claim that mailbox JSON key order was unobservable was not an approved deviation. Current persistence/wire parity requires the distinct frozen constructor and copyMessage orders; the storage-3 byte-level RED above supersedes that claim. Parsed-value differentials alone do not prove this boundary.
 - `private` helpers have no exported symbol; they are exercised indirectly through the public
   methods listed above.
+
+## Re-pin 293fea626 (24ea0bc42, 8490b7f82)
+`AgentUpdateListener` takes `Option<&AgentSnapshot>`; lifecycle coordinator steering/snapshot and terminal outbox publication emit the current snapshot even when the previous one is absent. Lifecycle transition and waiting notices retain the existing previous-agent check. `repin5_agent_update_reports_first_appearance`, `rpc_agent_store_updates_emit_the_current_snapshot`, `restore_clears_source_listener_sets_but_keeps_update_subscribers`.

@@ -316,7 +316,7 @@ async fn dispatch_session_command(
         | "set_auto_retry"
         | "set_session_name"
         | "clear_session_name" => dispatch_settings(session, command, tag)?,
-        "compact" | "bash" | "abort_retry" | "abort_bash" | "export_html" => {
+        "compact" | "bash" | "abort_retry" | "abort_bash" | "detach_running_tool" | "export_html" => {
             dispatch_operation(session, command, tag).await?
         }
         "clear_queue" => {
@@ -610,6 +610,10 @@ async fn dispatch_operation(
         "abort_bash" => {
             session.abort_bash();
             Ok(None)
+        }
+        "detach_running_tool" => {
+            let detached = super::super::rpc_detach::detach_running_tool(session)?;
+            Ok(Some(pi_js_compat::js_json!({"detached":detached})))
         }
         "export_html" => {
             let output = match command.get("outputPath") {

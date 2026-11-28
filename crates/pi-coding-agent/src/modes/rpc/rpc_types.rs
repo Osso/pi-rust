@@ -121,6 +121,7 @@ pub enum RpcCommandBody {
         exclude_from_context: Option<bool>,
     },
     AbortBash,
+    DetachRunningTool,
 
     // Session
     GetSessionStats,
@@ -274,6 +275,7 @@ fn decode_command_body(value: &JsValue) -> Result<RpcCommandBody, String> {
             exclude_from_context: optional_command_field(value, "excludeFromContext")?,
         },
         "abort_bash" => Body::AbortBash,
+        "detach_running_tool" => Body::DetachRunningTool,
         "get_session_stats" => Body::GetSessionStats,
         "export_html" => Body::ExportHtml {
             output_path: optional_command_field(value, "outputPath")?,
@@ -357,6 +359,7 @@ impl RpcCommandBody {
             Self::AbortRetry => "abort_retry",
             Self::Bash { .. } => "bash",
             Self::AbortBash => "abort_bash",
+            Self::DetachRunningTool => "detach_running_tool",
             Self::GetSessionStats => "get_session_stats",
             Self::ExportHtml { .. } => "export_html",
             Self::SwitchSession { .. } => "switch_session",
@@ -560,7 +563,7 @@ pub fn is_known_command_type(name: &str) -> bool {
 }
 
 /// Every `RpcCommand["type"]` discriminator in declaration order.
-pub const COMMAND_TYPES: [&str; 53] = [
+pub const COMMAND_TYPES: [&str; 54] = [
     "prompt",
     "steer",
     "follow_up",
@@ -595,6 +598,7 @@ pub const COMMAND_TYPES: [&str; 53] = [
     "abort_retry",
     "bash",
     "abort_bash",
+    "detach_running_tool",
     "get_session_stats",
     "export_html",
     "switch_session",
@@ -658,6 +662,8 @@ pub enum RpcExtensionUiRequestPayload {
             serialize_with = "pi_js_compat::number::serialize_option"
         )]
         timeout: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        secret: Option<bool>,
     },
     Editor {
         title: JsString,
@@ -744,6 +750,7 @@ fn decode_ui_request_payload(value: &JsValue) -> Result<RpcExtensionUiRequestPay
             title: command_field(value, "title")?,
             placeholder: optional_command_field(value, "placeholder")?,
             timeout: optional_command_field(value, "timeout")?,
+            secret: optional_command_field(value, "secret")?,
         },
         "editor" => Payload::Editor {
             title: command_field(value, "title")?,

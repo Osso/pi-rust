@@ -193,8 +193,12 @@ async fn native_secret_step(step: &pi_js_compat::js_json::JsValue) -> pi_js_comp
             },
         ) as pi_coding_agent::bundled_extensions::ask_secret::AskSecretRenameFile
     });
+    let provision_calls = Arc::clone(&harness.calls);
     let tool = create_ask_secret_tool_definition(AskSecretToolOptions {
-        provision: Some(Arc::new(|_, _, _| Box::pin(async { Ok(()) }))),
+        provision: Some(Arc::new(move |request, values, _| {
+            provision_calls.lock().unwrap().provision.push((json!(request), values));
+            Box::pin(async { Ok(()) })
+        })),
         rename_file,
     });
     let signal = (step["aborted"] == json!(true)).then(|| pi_js_compat::abort::AbortSignal::abort(None));
@@ -214,6 +218,20 @@ async fn native_secret_step(step: &pi_js_compat::js_json::JsValue) -> pi_js_comp
         }
     };
     json!({"op":"tool","result":result,"error":error,"calls":calls_json(&harness.take_calls())})
+}
+
+#[tokio::test]
+async fn repin5_ask_secret_accepts_rpc_with_ui_and_masks_passwords() {
+    let step = json!({"op":"tool","name":"ask_secret","params":valid_params(),"mode":"rpc","hasUI":true,"inputs":["fixture-user","fixture-password"]});
+    assert_eq!(native_secret_step(&step).await, source_secret_step(&step));
+    let directory = tempfile::tempdir().unwrap();
+    let destination = directory.path().join("secrets/key");
+    let step = json!({"op":"tool","name":"ask_secret","params":{"path":destination.to_str().unwrap(),"label":"Fixture API key"},"mode":"rpc","hasUI":true,"inputs":["fixture-value"]});
+    let source = source_secret_step(&step);
+    assert_eq!(std::fs::read(&destination).unwrap(), b"fixture-value\n");
+    std::fs::remove_file(&destination).unwrap();
+    assert_eq!(native_secret_step(&step).await, source);
+    assert_eq!(std::fs::read(&destination).unwrap(), b"fixture-value\n");
 }
 
 #[tokio::test]

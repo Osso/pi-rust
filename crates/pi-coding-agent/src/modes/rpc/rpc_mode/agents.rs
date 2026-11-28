@@ -66,7 +66,10 @@ async fn steer_agent(command: &JsValue, controls: &RpcAgentControls, session_id:
         Some(JsValue::String(message)) if !message.trim().is_empty() => message,
         _ => return error_response(command, "message must be a non-empty string".into()),
     };
-    match (controls.steer)(agent_id, message.clone(), session_id.clone()).await {
+    let Some(steer) = controls.steer_multi_agent.as_ref() else {
+        return error_response(command, "Agent steering is unavailable".into());
+    };
+    match steer(agent_id, message.clone(), session_id.clone()).await {
         Ok(()) => success_response(command, None),
         Err(error) => error_response(command, error),
     }
@@ -201,7 +204,11 @@ mod tests {
                 Ok(())
             })
         });
-        let controls = RpcAgentControls { store, steer };
+        let controls = RpcAgentControls {
+            store,
+            steer_multi_agent: Some(steer),
+            wake_wait_agents_after_steering: None,
+        };
         let session_id = JsString::from("main-session");
 
         let listed = dispatch_agent_command(

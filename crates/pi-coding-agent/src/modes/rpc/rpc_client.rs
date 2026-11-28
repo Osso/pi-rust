@@ -927,6 +927,12 @@ impl RpcClient {
         self.send_and_check_success(RpcCommandBody::AbortBash).await
     }
 
+    /// Detach the running tool into a background job, if a detachable call is active.
+    pub async fn detach_running_tool(&self) -> Result<bool, RpcClientError> {
+        let response = self.send(RpcCommandBody::DetachRunningTool).await?;
+        response_field_data(response, "detach_running_tool", "detached")
+    }
+
     pub async fn get_session_stats(&self) -> Result<SessionStats, RpcClientError> {
         let response = self.send(RpcCommandBody::GetSessionStats).await?;
         response_data(response, "get_session_stats")

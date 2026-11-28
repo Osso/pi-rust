@@ -3445,10 +3445,10 @@ async fn rename_agent_tool_trims_name_and_preserves_child_identity() {
     let updates = Arc::new(Mutex::new(Vec::new()));
     let observed = Arc::clone(&updates);
     let _subscription = store.subscribe_agent_updates(move |previous, current| {
-        observed
-            .lock()
-            .expect("update observations")
-            .push((previous.display_name.clone(), current.display_name.clone()));
+        observed.lock().expect("update observations").push((
+            previous.expect("rename updates an existing agent").display_name.clone(),
+            current.display_name.clone(),
+        ));
         Ok(())
     });
     let (_runner, context) = test_context_with_store(&test, Some(Arc::clone(&store)), None, false).await;

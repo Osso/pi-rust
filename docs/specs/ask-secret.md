@@ -5,7 +5,7 @@ Match frozen `coding-agent/extensions/ask-secret/src/index.ts` at the [common pi
 ## What it must do
 
 - [x] Accept exactly one of path/label or record/fields; validate strings and browser field types with frozen messages.
-- [x] Require an interactive TUI; mask file secrets and password fields, preserve field order, and return no secret values.
+- [x] Require an interactive TUI or RPC session with a UI; mask file secrets and password fields, preserve field order, and return no secret values. RPC clients receive `secret: true` for masked input.
 - [x] Provision browser credentials with `--fields-json` and a JSON values array on stdin.
 - [x] When `authsudo` is missing, return `Secrets Broker provisioning failed` without a process crash or an `authsudo` child start.
 - [x] Save file secrets with a trailing newline, owner-only directories/files, sync-before-rename and temporary-file cleanup. Reject symlink/non-regular destinations.
