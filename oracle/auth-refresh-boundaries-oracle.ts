@@ -7,7 +7,7 @@ async function main(): Promise<void> {
 	const api = await import(sourceUrl.href);
 	const oauth = await import(new URL("../../../ai/src/utils/oauth/index.ts", sourceUrl).href);
 	serve(async (raw) => {
-		const { op } = raw as { op: string };
+		const { op, expires } = raw as { op: string; expires?: number };
 		const id = "auth-refresh-boundary";
 		const reads: string[] = [];
 		let release!: () => void;
@@ -25,7 +25,7 @@ async function main(): Promise<void> {
 		});
 		try {
 			const credential = op === "surrogate"
-				? { type: "oauth", refresh: "A", access: "\ud800", expires: 4_000_000_000_000 }
+				? { type: "oauth", refresh: "A", access: "\ud800", expires }
 				: { type: "oauth", refresh: "A", access: "old", expires: 0 };
 			const storage = api.AuthStorage.inMemory({ [id]: credential });
 			if (op === "surrogate") {

@@ -4,6 +4,8 @@ import { runOracle } from "./coding-agent-utils-oracle-support.ts";
 void runOracle(async (api, request) => {
     const database = request.database as string;
     const scenario = request.scenario as string;
+    const deadline = request.deadline as string;
+    const expired = request.expired as string;
     const isCancellationScenario = scenario.startsWith("cancel");
     const moduleUrl = pathToFileURL(process.argv[2]);
     const db = await import(new URL("../core/session-control-db.ts", moduleUrl).href);
@@ -12,10 +14,10 @@ void runOracle(async (api, request) => {
     const requestId = db.postSupervisorRequest(database, {
         senderSessionId: "main", projectId: "pi", kind, payload: {},
         ...(isCancellationScenario ? { replyTo: requestRoute } : {}),
-        deadlineAt: "2099-01-01T00:00:00.000Z",
+        deadlineAt: deadline,
     });
     const claimed = db.claimNextSupervisorRequest(database, "runtime");
-    if (scenario === "deadline_settled") claimed.deadlineAt = "2000-01-01T00:00:00.000Z";
+    if (scenario === "deadline_settled") claimed.deadlineAt = expired;
     const trace: string[] = [];
     const evaluate = (_prompt: string, signal: AbortSignal) => {
         trace.push("evaluate");
@@ -28,7 +30,7 @@ void runOracle(async (api, request) => {
         }
         if (scenario.startsWith("preempt")) {
             db.postSupervisorRequest(database, {
-                senderSessionId: "main", projectId: "pi", kind: "approval_review", payload: {}, deadlineAt: "2099-01-01T00:00:00.000Z",
+                senderSessionId: "main", projectId: "pi", kind: "approval_review", payload: {}, deadlineAt: deadline,
             });
             trace.push("approval");
         }

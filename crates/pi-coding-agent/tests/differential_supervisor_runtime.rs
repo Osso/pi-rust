@@ -23,7 +23,7 @@ fn outcome_name(outcome: RunSupervisorRequestOutcome) -> &'static str {
         RunSupervisorRequestOutcome::Cancelled => "cancelled",
     }
 }
-fn post(database: &JsString, kind: SupervisorRequestKind) -> i64 {
+fn post(database: &JsString, kind: SupervisorRequestKind, deadline: &str) -> i64 {
     post_supervisor_request(
         database,
         &PostSupervisorRequestInput {
@@ -32,23 +32,23 @@ fn post(database: &JsString, kind: SupervisorRequestKind) -> i64 {
             kind,
             payload: Default::default(),
             reply_to: None,
-            deadline_at: "2099-01-01T00:00:00.000Z".into(),
+            deadline_at: deadline.into(),
         },
     )
     .unwrap()
 }
-async fn native(database: JsString, scenario: &'static str) -> JsValue {
+async fn native(database: JsString, scenario: &'static str, deadline: String, expired: String) -> JsValue {
     let kind = if scenario.starts_with("preempt") {
         SupervisorRequestKind::GoalIdleReview
     } else {
         SupervisorRequestKind::ApprovalReview
     };
-    let id = post(&database, kind);
+    let id = post(&database, kind, &deadline);
     let mut request = claim_next_supervisor_request(&database, &"runtime".into())
         .unwrap()
         .unwrap();
     if scenario == "deadline_settled" {
-        request.deadline_at = "2000-01-01T00:00:00.000Z".into();
+        request.deadline_at = expired;
     }
     let trace = Arc::new(Mutex::new(Vec::<String>::new()));
     let evaluation_trace = trace.clone();
@@ -64,7 +64,7 @@ async fn native(database: JsString, scenario: &'static str) -> JsValue {
             trace.lock().unwrap().push("cancel".into());
         }
         if scenario.starts_with("preempt") {
-            post(&database, SupervisorRequestKind::ApprovalReview);
+            post(&database, SupervisorRequestKind::ApprovalReview, &deadline);
             trace.lock().unwrap().push("approval".into());
         }
         Box::pin(async move {
@@ -113,14 +113,42 @@ async fn compare(scenario: &'static str) {
         "coding-agent-supervisor-runtime-oracle.ts",
         "packages/coding-agent/src/supervisor/service.ts",
     );
-    let expected = source.request(&json!({"id":1,"database":frozen_database,"scenario":scenario}));
+    let now = pi_js_compat::date::js_now_millis() as i64;
+    let deadline = pi_coding_agent::utils::iso_time::format_iso_millis(now + 3_600_000);
+    let expired = pi_coding_agent::utils::iso_time::format_iso_millis(now - 3_600_000);
+    let expected = source.request(&json!({"id":1,"database":frozen_database,"scenario":scenario,"deadline":deadline.clone(),"expired":expired.clone()}));
     assert_eq!(expected["ok"], json!(true));
     let actual = native(
         directory.path().join("native.sqlite").to_str().unwrap().into(),
         scenario,
+        deadline,
+        expired,
     )
     .await;
     assert_eq!(actual, expected["output"], "{scenario}");
+    match scenario {
+        "evaluation_reject" => {
+            assert_eq!(actual["status"], json!("claimed"));
+            assert_eq!(actual["error"], json!("evaluation failed"));
+        }
+        "cancel_pending" | "cancel_settled" => {
+            assert_eq!(actual["outcome"], json!("cancelled"));
+            assert_eq!(actual["status"], json!("cancelled"));
+        }
+        "deadline_settled" => {
+            assert_eq!(actual["outcome"], json!("completed"));
+            assert_eq!(actual["status"], json!("completed"));
+            assert_eq!(
+                actual["response"]["reason"],
+                json!("Supervisor request deadline expired")
+            );
+        }
+        "preempt_pending" | "preempt_settled" => {
+            assert_eq!(actual["outcome"], json!("preempted"));
+            assert_eq!(actual["status"], json!("pending"));
+        }
+        _ => unreachable!("unknown fixture scenario"),
+    }
 }
 
 #[tokio::test(start_paused = true)]

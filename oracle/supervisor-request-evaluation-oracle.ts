@@ -190,7 +190,7 @@ async function evaluateAndCompleteRequest(api: Record<string, unknown>, request:
             projectId: "pi",
             kind: "goal_idle_review",
             payload: {},
-            deadlineAt: "2099-01-01T00:00:00.000Z",
+            deadlineAt: request.deadline as string,
             replyTo,
         });
         const claimed = db.claimNextSupervisorRequest(database, "runtime");

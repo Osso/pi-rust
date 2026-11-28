@@ -26,6 +26,7 @@ async fn provider_key_lookup_preserves_frozen_error_brand_and_arbitrary_thrown_v
     );
     let raw = JsString::from_utf16(vec![0x71, 0xd800, 0x31, 0xdc00]);
     let object = js_json!({"toString":0});
+    let expires = pi_js_compat::date::js_now_millis() + 3_600_000.0;
     for (kind, value, expired) in [
         ("error", JsValue::String(raw.clone()), false),
         ("value", JsValue::String(raw.clone()), false),
@@ -35,7 +36,7 @@ async fn provider_key_lookup_preserves_frozen_error_brand_and_arbitrary_thrown_v
         ("value", object, true),
     ] {
         let expected = oracle
-            .request(&js_json!({"operation":"oauth_throw","throwKind":kind,"value":value,"detail":{"native":true},"expired":expired}));
+            .request(&js_json!({"operation":"oauth_throw","throwKind":kind,"value":value,"detail":{"native":true},"expired":expired,"expires":expires}));
         assert_eq!(at(&expected, &["ok"]), &JsValue::Bool(true));
         let reason = if kind == "error" {
             AbortReason::Error(
@@ -48,7 +49,7 @@ async fn provider_key_lookup_preserves_frozen_error_brand_and_arbitrary_thrown_v
         };
         let registry = ModelRegistry::in_memory(AuthStorage::in_memory([(
             "q15-oauth-throw",
-            js_json!({"type":"oauth","access":"access","refresh":"refresh","expires":if expired {0_f64} else {9999999999999_f64}}),
+            js_json!({"type":"oauth","access":"access","refresh":"refresh","expires":if expired {0_f64} else {expires}}),
         )])).unwrap();
         let rejected = reason.clone();
         registry
@@ -59,9 +60,9 @@ async fn provider_key_lookup_preserves_frozen_error_brand_and_arbitrary_thrown_v
                         name: "Q15 throw fixture".into(),
                         uses_callback_server: None,
                         login: Arc::new(|_| Box::pin(async { Err(AuthError::failed("unexpected login")) })),
-                        refresh_token: Arc::new(|mut credential, _| {
+                        refresh_token: Arc::new(move |mut credential, _| {
                             Box::pin(async move {
-                                credential.expires = 9999999999999_f64;
+                                credential.expires = expires;
                                 Ok(credential)
                             })
                         }),

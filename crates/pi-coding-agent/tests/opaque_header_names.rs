@@ -113,7 +113,8 @@ fn cached_model_header_name_rejection_crosses_startup_and_registry_ingress() {
             "headers".into(),
             JsValue::Object([(name, JsValue::String("value".into()))].into()),
         );
-        let catalog = js_json!({"fetchedAt":"2099-01-01T00:00:00.000Z","models":[bad,good]});
+        let fetched_at = pi_coding_agent::utils::iso_time::now_iso_string();
+        let catalog = js_json!({"fetchedAt":fetched_at,"models":[bad,good]});
         std::fs::write(cache, stringify_lossless(&catalog)).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "cached_model_header_name_probe", "--nocapture"])

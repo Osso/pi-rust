@@ -27,11 +27,12 @@ use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json as json;
 
 fn oauth_auth(provider: &str, token: &str) -> Option<pi_js_compat::js_json::JsObject> {
+    let expires = pi_js_compat::date::js_now_millis() + 3_600_000.0;
     json!({(provider): {
         "type": "oauth",
         "refresh": "refresh-token",
         "access": token,
-        "expires": 9_999_999_999_999.0
+        "expires": expires
     }})
     .as_object()
     .cloned()

@@ -114,12 +114,12 @@ async fn status_extension_registers_widget_on_session_start_only_with_supplied_s
 async fn rendered_terminal_row_is_cleared_when_it_expires_before_the_first_refresh() {
     let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
     let backend = Arc::new(Backend::default());
-    let mut current = agent(
-        "briefly-visible",
-        None,
-        AgentLifecycle::Completed,
-        "2100-01-01T00:00:00.000Z",
-    );
+    let now = pi_js_compat::date::js_now_millis() as i64;
+    let created = pi_coding_agent::utils::iso_time::format_iso_millis(now - 120_000);
+    let fresh = pi_coding_agent::utils::iso_time::format_iso_millis(now + 60_000);
+    let expired = pi_coding_agent::utils::iso_time::format_iso_millis(now - 60_000);
+    let mut current = agent("briefly-visible", None, AgentLifecycle::Completed, &fresh);
+    current.created_at = created.into();
     store.publish_lifecycle_coordinator_snapshot(&current).unwrap();
     let component = create_agents_status_component(
         Arc::clone(&store),
@@ -129,7 +129,7 @@ async fn rendered_terminal_row_is_cleared_when_it_expires_before_the_first_refre
 
     assert!(JsString::join(component.render(80), "\\n").contains("briefly-visible"));
     current.revision += 1;
-    current.updated_at = "2000-01-01T00:00:00.000Z".into();
+    current.updated_at = expired.into();
     store.publish_lifecycle_coordinator_snapshot(&current).unwrap();
 
     assert_eq!(backend.targets.lock().unwrap().len(), 1);

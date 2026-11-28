@@ -34,13 +34,13 @@ function installFetch(responses: AnyRecord[], requests: AnyRecord[]): void {
 }
 
 // Same credential the Rust harness installs: frozen AuthStorage, OAuth entry keyed by the active provider.
-async function createAuthStorage(provider: string, token: string | null, input: AnyRecord): Promise<unknown> {
+async function createAuthStorage(provider: string, token: string | null, input: AnyRecord, expires: number): Promise<unknown> {
 	const authStoragePath = resolve(dirname(process.argv[2] as string), "../../../src/core/auth-storage.ts");
 	const { AuthStorage } = (await import(pathToFileURL(authStoragePath).href)) as AnyRecord;
 	const data =
 		token === null || input.runtimeOnly
 			? {}
-			: { [provider]: { type: "oauth", refresh: "refresh-token", access: token, expires: 9_999_999_999_999, email: input.storedEmail } };
+			: { [provider]: { type: "oauth", refresh: "refresh-token", access: token, expires, email: input.storedEmail } };
 	const storage = AuthStorage.inMemory(data);
 	if (input.runtimeOnly && token !== null) storage.setRuntimeApiKey(provider, token);
 	return storage;
@@ -115,7 +115,7 @@ void runOracle(async (api, request) => {
 				},
 			});
 			const token = input.token === null ? null : tokenWithClaims(input.token);
-			const authStorage = await createAuthStorage(input.model?.provider ?? "openai-codex", token, input);
+			const authStorage = await createAuthStorage(input.model?.provider ?? "openai-codex", token, input, request.expires as number);
 			const ctx = {
 				model: input.model ?? undefined,
 				// The Rust harness session is idle between turns.

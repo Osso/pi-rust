@@ -12,7 +12,11 @@ use pi_js_compat::js_json::{JsString, JsValue, from_value};
 use serde_json::{Value, json};
 
 const SESSION_PATH: &str = "/child-creation.jsonl";
-const SAFE_TIME: &str = "2099-01-02T03:04:05.000Z";
+fn fixture_time() -> &'static str {
+    static NOW: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(pi_coding_agent::utils::iso_time::now_iso_string);
+    NOW.as_str()
+}
 const OUTBOX_QUERY: &str = r#"
     SELECT session_path, agent_id, terminal_revision, event_kind, status,
            claim_id, claimed_at, delivered_at, attempt_count, last_error, updated_at
@@ -34,8 +38,8 @@ fn agent_data(agent_id: &str, parent_id: &str, lifecycle: &str, revision: u64) -
         "agentType": "worker",
         "lifecycle": lifecycle,
         "revision": revision,
-        "createdAt": SAFE_TIME,
-        "updatedAt": SAFE_TIME,
+        "createdAt": fixture_time(),
+        "updatedAt": fixture_time(),
         "cwd": "/fixture",
         "permission": {"policy": "on-request", "narrowed": true},
         "customState": {"retained": ["one", {"two": true}]}
@@ -77,13 +81,23 @@ fn seed_parent(source: &mut oracle::TsOracle, source_path: &str, native_path: &J
         &JsValue::from(parent),
     )
     .unwrap();
+    assert_eq!(
+        source_call(
+            source,
+            "readMultiAgentAgent",
+            json!([source_path, SESSION_PATH, "parent"])
+        )
+        .unwrap()["lifecycle"],
+        lifecycle
+    );
+    assert_eq!(native_agent(native_path, "parent")["lifecycle"], lifecycle);
 }
 
 fn source_failed_child(source: &mut oracle::TsOracle, database_path: &str, agent: &Value) -> Result<Value, String> {
     source_call(
         source,
         "createFailedMultiAgentChild",
-        json!([database_path, {"agent": agent, "nowIso": SAFE_TIME, "sessionPath": SESSION_PATH}]),
+        json!([database_path, {"agent": agent, "nowIso": fixture_time(), "sessionPath": SESSION_PATH}]),
     )
 }
 
@@ -93,7 +107,7 @@ fn native_failed_child(database_path: &JsString, agent: &Value) -> Result<Value,
         database_path,
         &CreateFailedMultiAgentChildInput {
             agent,
-            now_iso: SAFE_TIME.to_owned(),
+            now_iso: fixture_time().to_owned(),
             session_path: SESSION_PATH.into(),
         },
     ) {
@@ -121,7 +135,7 @@ fn source_running_child(
             "sessionPath": SESSION_PATH,
             "agentId": agent_id,
             "agent": agent,
-            "nowIso": SAFE_TIME,
+            "nowIso": fixture_time(),
             "processIdentity": identity,
             "owner": owner
         }]),
@@ -143,7 +157,7 @@ fn native_running_child(
             agent_id: agent_id.into(),
             process_identity: identity.clone(),
             owner: owner.clone(),
-            now_iso: SAFE_TIME.to_owned(),
+            now_iso: fixture_time().to_owned(),
             agent: agent_snapshot,
         },
     ) {
@@ -350,7 +364,7 @@ fn failed_child_creation_matches_source_and_persists_terminal_outbox() {
         "delivered_at": null,
         "attempt_count": 0,
         "last_error": null,
-        "updated_at": SAFE_TIME
+        "updated_at": fixture_time()
     })];
     let source_outbox = source_outbox_rows(&mut source, source_path, "failed-child");
     let native_outbox = native_outbox_rows(&native_path, "failed-child");

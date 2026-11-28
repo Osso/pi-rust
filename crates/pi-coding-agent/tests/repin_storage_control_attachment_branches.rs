@@ -12,7 +12,11 @@ use pi_js_compat::js_json::{JsString, JsValue, from_value};
 use serde_json::{Value, json};
 
 const SESSION_PATH: &str = "/main.jsonl";
-const SAFE_TIME: &str = "2099-01-02T03:04:05.000Z";
+fn fixture_time() -> &'static str {
+    static NOW: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(pi_coding_agent::utils::iso_time::now_iso_string);
+    NOW.as_str()
+}
 
 struct AttachmentCase {
     label: &'static str,
@@ -32,8 +36,8 @@ fn attached_agent(parent_id: &str) -> Value {
         "origin": "attached",
         "lifecycle": "waiting_for_input",
         "revision": 1,
-        "createdAt": SAFE_TIME,
-        "updatedAt": SAFE_TIME,
+        "createdAt": fixture_time(),
+        "updatedAt": fixture_time(),
         "cwd": "/fixture",
         "permission": {"policy": "on-request", "narrowed": true}
     })
@@ -48,8 +52,8 @@ fn parent_agent(lifecycle: &str) -> Value {
         "origin": "spawned",
         "lifecycle": lifecycle,
         "revision": 1,
-        "createdAt": SAFE_TIME,
-        "updatedAt": SAFE_TIME,
+        "createdAt": fixture_time(),
+        "updatedAt": fixture_time(),
         "cwd": "/fixture",
         "permission": {"policy": "on-request", "narrowed": true}
     })
@@ -83,7 +87,7 @@ fn source_create_attachment(
             {
                 "agent": agent,
                 "agentId": command_id,
-                "nowIso": SAFE_TIME,
+                "nowIso": fixture_time(),
                 "sessionPath": SESSION_PATH
             }
         ]),
@@ -95,7 +99,7 @@ fn native_create_attachment(database_path: &JsString, agent: &Value, command_id:
     let input = CreateMultiAgentAttachmentInput {
         agent,
         agent_id: command_id.into(),
-        now_iso: SAFE_TIME.to_owned(),
+        now_iso: fixture_time().to_owned(),
         session_path: SESSION_PATH.into(),
     };
     match create_multi_agent_attachment(database_path, &input) {
@@ -142,6 +146,19 @@ fn assert_attachment_case_matches_source(source: &mut oracle::TsOracle, case: At
         );
         let parent_data = JsValue::from(parent.clone());
         bootstrap_multi_agent_agent(&native_path, SESSION_PATH, &JsString::from(parent_id), &parent_data).unwrap();
+        assert_eq!(
+            source_call(
+                source,
+                "readMultiAgentAgent",
+                json!([source_path, SESSION_PATH, parent_id])
+            )
+            .unwrap()["lifecycle"],
+            parent["lifecycle"]
+        );
+        let stored = read_multi_agent_agent(&native_path, SESSION_PATH, JsString::from(parent_id))
+            .unwrap()
+            .expect("seeded parent remains present");
+        assert_eq!(serde_json::to_value(stored).unwrap()["lifecycle"], parent["lifecycle"]);
     }
 
     if case.seed_existing {
@@ -281,7 +298,7 @@ fn source_acquire_attached(
                 "agentId": "child",
                 "processIdentity": process_identity,
                 "owner": owner,
-                "nowIso": SAFE_TIME,
+                "nowIso": fixture_time(),
                 "supervisor": {
                     "sessionId": "supervisor",
                     "agentId": null,
@@ -303,7 +320,7 @@ fn native_acquire_attached(
         agent_id: "child".into(),
         process_identity: process_identity.clone(),
         owner: owner.clone(),
-        now_iso: SAFE_TIME.to_owned(),
+        now_iso: fixture_time().to_owned(),
         supervisor: SupervisorRuntimeOwnership {
             session_id: "supervisor".into(),
             agent_id: None,
@@ -392,8 +409,8 @@ fn attached_runtime_does_not_replace_a_different_live_owner() {
         "origin": "attached",
         "lifecycle": "running",
         "revision": 1,
-        "createdAt": SAFE_TIME,
-        "updatedAt": SAFE_TIME,
+        "createdAt": fixture_time(),
+        "updatedAt": fixture_time(),
         "cwd": "/fixture",
         "permission": {"policy": "on-request", "narrowed": true}
     });

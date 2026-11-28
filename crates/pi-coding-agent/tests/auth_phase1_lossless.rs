@@ -106,8 +106,10 @@ async fn touched_refresh_and_public_roundtrip_match_ts_without_surrogate_replace
     let entries = JsValue::Array(storage.list_providers().into_iter().map(JsValue::String).collect());
     assert_eq!(snapshot["output"]["entries"], js_json::stringify_lossless(&entries));
     let lone_key = JsString::from_utf16(vec![0xd800]);
-    let updated =
-        r#"{"type":"oauth","refresh":"\udfff","access":"\ud800","expires":4000000000000,"env":{"\ud800":"\udfff"}}"#;
+    let expires = pi_js_compat::date::js_now_millis() as i64 + 3_600_000;
+    let updated = format!(
+        r#"{{"type":"oauth","refresh":"\udfff","access":"\ud800","expires":{expires},"env":{{"\ud800":"\udfff"}}}}"#
+    );
     let snapshot = source.request(
         &json!({"id":2,"op":"lossless","authPath":path,"providerJson":r#""\ud800""#,"credentialJson":updated}),
     );
@@ -126,12 +128,12 @@ async fn touched_refresh_and_public_roundtrip_match_ts_without_surrogate_replace
     );
     storage.remove(lone_key).unwrap();
     assert!(storage.has("�"));
-    storage.set("fake", js_json::parse_lossless(updated).unwrap()).unwrap();
+    storage.set("fake", js_json::parse_lossless(&updated).unwrap()).unwrap();
     let mut boundary = oracle::TsOracle::spawn(
         "auth-refresh-boundaries-oracle.ts",
         "packages/coding-agent/src/core/auth-storage.ts",
     );
-    let frozen = boundary.request(&json!({"id":1,"op":"surrogate"}));
+    let frozen = boundary.request(&json!({"id":1,"op":"surrogate","expires":expires}));
     assert_eq!(frozen["ok"], true, "{frozen}");
     assert_eq!(frozen["output"]["units"], json!([55296]));
     let key = storage

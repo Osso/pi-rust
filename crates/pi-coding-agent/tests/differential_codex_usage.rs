@@ -55,12 +55,12 @@ fn uuid_normalized(text: &str) -> String {
     pattern.replace_all(text, "<uuid>").into_owned()
 }
 
-fn auth_for(provider: &str, token: &str) -> Option<pi_js_compat::js_json::JsObject> {
+fn auth_for(provider: &str, token: &str, expires: f64) -> Option<pi_js_compat::js_json::JsObject> {
     JsValue::from(json!({(provider): {
         "type": "oauth",
         "refresh": "refresh-token",
         "access": token,
-        "expires": 9_999_999_999_999.0
+        "expires": expires
     }}))
     .as_object()
     .cloned()
@@ -145,7 +145,7 @@ fn request_value(request: &pi_ai::request::HttpRequest) -> Value {
     })
 }
 
-async fn run_command_case(input: &Value) -> Value {
+async fn run_command_case(input: &Value, expires: f64) -> Value {
     let responses: Vec<(u16, String, String)> = input
         .get("responses")
         .and_then(Value::as_array)
@@ -197,7 +197,7 @@ async fn run_command_case(input: &Value) -> Value {
             .and_then(Value::as_object)
             .and_then(|claims| {
                 let token = token_with_claims(&Value::Object(claims.clone()));
-                auth_for(&model_value.provider, &token)
+                auth_for(&model_value.provider, &token, expires)
             });
         options.model = Some(model_value);
     } else {
@@ -207,7 +207,7 @@ async fn run_command_case(input: &Value) -> Value {
             .and_then(Value::as_object)
             .and_then(|claims| {
                 let token = token_with_claims(&Value::Object(claims.clone()));
-                auth_for("openai-codex", &token)
+                auth_for("openai-codex", &token, expires)
             });
     }
     let provider = input
@@ -289,7 +289,7 @@ async fn run_command_case(input: &Value) -> Value {
     })
 }
 
-async fn rust_results(cases: &[Value]) -> Vec<Value> {
+async fn rust_results(cases: &[Value], expires: f64) -> Vec<Value> {
     use pi_coding_agent::bundled_extensions::codex_usage::{
         CodexUsage, format_codex_usage, map_codex_usage_payload, resolve_codex_account_info,
         resolve_codex_display_email,
@@ -356,7 +356,7 @@ async fn rust_results(cases: &[Value]) -> Vec<Value> {
                     serde_json::json!(completions(&pi_js_compat::js_json::JsString::from(prefix)).unwrap()),
                 );
             }
-            "command" => return_value_into_map(&mut output, run_command_case(case).await),
+            "command" => return_value_into_map(&mut output, run_command_case(case, expires).await),
             other => panic!("unknown codex-usage case {other}"),
         }
         results.push(Value::Object(output));
@@ -480,10 +480,11 @@ async fn differential_codex_usage() {
         ]}),
     ];
     let mut ts = TsOracle::spawn("codex-usage-oracle.ts", SOURCE);
-    let response = ts.request(&json!({"id": 1, "operation": "cases", "cases": cases}));
+    let expires = pi_js_compat::date::js_now_millis() + 3_600_000.0;
+    let response = ts.request(&json!({"id": 1, "operation": "cases", "cases": cases,"expires":expires}));
     assert_eq!(response["ok"], true, "oracle failed: {response}");
     let expected: Vec<Value> = serde_json::from_value(response["output"]["results"].clone()).expect("oracle results");
-    let actual = rust_results(&cases).await;
+    let actual = rust_results(&cases, expires).await;
     assert_eq!(actual.len(), expected.len());
     for (index, (actual, expected)) in actual.iter().zip(expected.iter()).enumerate() {
         assert_eq!(
@@ -494,6 +495,10 @@ async fn differential_codex_usage() {
             serde_json::to_string_pretty(actual).unwrap(),
             serde_json::to_string_pretty(expected).unwrap()
         );
+        if cases[index]["name"] == "command-usage" {
+            assert!(actual["error"].is_null());
+            assert_eq!(actual["requests"].as_array().unwrap().len(), 1);
+        }
     }
 }
 
@@ -543,10 +548,11 @@ async fn differential_claude_usage_bridge() {
         cases.push(case);
     }
     let mut ts = TsOracle::spawn("codex-usage-oracle.ts", SOURCE);
-    let response = ts.request(&json!({"id":2,"operation":"cases","cases":cases}));
+    let expires = pi_js_compat::date::js_now_millis() + 3_600_000.0;
+    let response = ts.request(&json!({"id":2,"operation":"cases","cases":cases,"expires":expires}));
     assert_eq!(response["ok"], true, "{response}");
     let expected = response["output"]["results"].as_array().unwrap();
-    let actual = rust_results(&cases).await;
+    let actual = rust_results(&cases, expires).await;
     for (actual, expected) in actual.iter().zip(expected) {
         assert_eq!(actual, expected, "bridge case {}", actual["name"]);
     }
@@ -685,10 +691,11 @@ async fn differential_usage_all_codex_credentials() {
         "responses":[{"status":500,"body":format!("bad {access} twice {access}\nBearer secret sk-secret")}]}),
     );
     let mut ts = TsOracle::spawn("codex-usage-oracle.ts", SOURCE);
-    let response = ts.request(&json!({"id":4,"operation":"cases","cases":cases}));
+    let expires = pi_js_compat::date::js_now_millis() + 3_600_000.0;
+    let response = ts.request(&json!({"id":4,"operation":"cases","cases":cases,"expires":expires}));
     assert_eq!(response["ok"], true, "{response}");
     let expected = response["output"]["results"].as_array().unwrap();
-    let actual = rust_results(&cases).await;
+    let actual = rust_results(&cases, expires).await;
     for (actual, expected) in actual.iter().zip(expected) {
         assert_eq!(actual, expected, "credential case {}", actual["name"]);
     }

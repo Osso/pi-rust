@@ -55,9 +55,8 @@ fn registry_snapshot(registry: &ModelRegistry, ids: &[JsString]) -> JsValue {
         ids,
     )
 }
-fn cache_bytes(model: JsValue) -> Vec<u8> {
-    js_json::stringify_lossless(&pi_js_compat::js_json!({"fetchedAt":"2099-01-01T00:00:00.000Z","models":[model]}))
-        .into_bytes()
+fn cache_bytes(model: JsValue, fetched_at: &str) -> Vec<u8> {
+    js_json::stringify_lossless(&pi_js_compat::js_json!({"fetchedAt":fetched_at,"models":[model]})).into_bytes()
 }
 fn write_cache(home: &Path, bytes: &[u8]) {
     let path = home.join("pi/models/openrouter.json");
@@ -87,9 +86,10 @@ fn global_catalog_registry_snapshots_force_summary_and_dynamic_root_match_frozen
         .as_object_mut()
         .unwrap()
         .insert("name".into(), JsValue::String(JsString::from_utf16(vec![66, 0xdc00])));
-    let initial = cache_bytes(model_a);
+    let fetched_at = pi_coding_agent::utils::iso_time::now_iso_string();
+    let initial = cache_bytes(model_a, &fetched_at);
     write_cache(&cache_a, &initial);
-    write_cache(&cache_b, &cache_bytes(model_b));
+    write_cache(&cache_b, &cache_bytes(model_b, &fetched_at));
     let payload=js_json::parse_lossless(r#"{"data":[{"id":"zzq15-network","name":"Network \udc00","supported_parameters":["tools","reasoning"],"architecture":{"modality":"text+image->text"},"pricing":{"prompt":"0.000001","completion":"0.000002"},"context_length":8192.5,"top_provider":{"max_completion_tokens":512.25}}]}"#).unwrap();
     let request = pi_js_compat::js_json!({"id":1,"operation":"graph","authPath":auth.to_str().unwrap(),"modelsPath":agent.join("models.json").to_str().unwrap(),"modelIds":["zzq15-cache-a","zzq15-network","zzq15-cache-b"],"payload":payload,"cacheHomeB":cache_b.to_str().unwrap(),"cwd":project.to_str().unwrap(),"args":["--refresh-models","--no-supervisor","--no-session","-ne"]});
     let pairs = vec![
@@ -119,6 +119,15 @@ fn global_catalog_registry_snapshots_force_summary_and_dynamic_root_match_frozen
         .expect("probe result");
     let actual = js_json::parse_lossless(wire).unwrap();
     assert_eq!(&actual, expected.get("output").unwrap());
+    assert_eq!(
+        actual["before"]["models"][0]["id"],
+        pi_js_compat::js_json!("zzq15-cache-a")
+    );
+    assert_eq!(actual["rootResult"]["source"], pi_js_compat::js_json!("cache"));
+    assert_eq!(
+        actual["afterRoot"]["models"][2]["id"],
+        pi_js_compat::js_json!("zzq15-cache-b")
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]

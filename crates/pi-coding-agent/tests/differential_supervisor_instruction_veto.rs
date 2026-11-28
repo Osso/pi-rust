@@ -292,6 +292,13 @@ async fn compare_completion_case(
     cancel_before_evaluation: bool,
     include_reply_route: bool,
 ) {
+    let deadline =
+        pi_coding_agent::utils::iso_time::format_iso_millis(pi_js_compat::date::js_now_millis() as i64 + 3_600_000);
+    let expected_kind = if evaluation_error.is_some() {
+        pi_js_compat::js_json!("error")
+    } else {
+        response["kind"].clone()
+    };
     let expected = source.request(&pi_js_compat::js_json!({
         "id": 1,
         "operation": "evaluateAndComplete",
@@ -299,6 +306,7 @@ async fn compare_completion_case(
         "evaluateError": evaluation_error,
         "cancelBeforeEvaluation": cancel_before_evaluation,
         "noReplyRoute": !include_reply_route,
+        "deadline": deadline.clone(),
     }));
     assert_eq!(expected["ok"], pi_js_compat::js_json!(true), "{expected:?}");
 
@@ -316,7 +324,7 @@ async fn compare_completion_case(
         kind: SupervisorRequestKind::GoalIdleReview,
         payload: JsObject::new(),
         reply_to: include_reply_route.then(|| js_json::to_value(&route).unwrap()),
-        deadline_at: "2099-01-01T00:00:00.000Z".to_owned(),
+        deadline_at: deadline,
     };
     let request_id = post_supervisor_request(&control_db_path, &input).unwrap();
     let request = claim_next_supervisor_request(&control_db_path, &"runtime".into())
@@ -366,6 +374,20 @@ async fn compare_completion_case(
         ("mailbox", JsValue::Array(mailbox)),
     ]);
     assert_eq!(actual, expected["output"]);
+    if cancel_before_evaluation {
+        assert_eq!(actual["status"], pi_js_compat::js_json!("cancelled"));
+        assert!(actual["mailbox"].as_array().unwrap().is_empty());
+    } else {
+        assert_eq!(actual["status"], pi_js_compat::js_json!("completed"));
+        assert_eq!(actual["response"]["kind"], expected_kind);
+        if let Some(error) = evaluation_error {
+            assert_eq!(actual["response"]["reason"], pi_js_compat::js_json!(error));
+        }
+        assert_eq!(
+            actual["mailbox"].as_array().unwrap().len(),
+            usize::from(include_reply_route)
+        );
+    }
 }
 
 #[tokio::test]

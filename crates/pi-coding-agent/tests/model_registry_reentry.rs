@@ -19,6 +19,7 @@ use std::{
 const PROVIDER: &str = "registry-reentrant";
 const NESTED: &str = "registry-reentrant-nested";
 const EXPECTED_PATH: &str = "PI_REGISTRY_REENTRY_EXPECTED";
+const FIXTURE_EXPIRY: &str = "PI_REGISTRY_REENTRY_EXPIRY";
 
 fn input() -> JsValue {
     js_json!({"api":"openai-completions","baseUrl":"https://provider.invalid","models":[{"id":"one","name":"One","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":128,"maxTokens":32}]})
@@ -40,24 +41,27 @@ async fn oauth_model_callback_can_read_and_register_during_registration_and_refr
         "packages/coding-agent/src/core/model-registry.ts",
     );
     let expected:JsValue=source.request(&js_json!({"operation":"registration_reentry","config":input(),"auth":{PROVIDER:{"type":"oauth","access":"fixture-access","refresh":"fixture-refresh","expires":9999999999999_f64}}}));
-    compare_private_probe(&expected, "isolated_reentrant_registry_probe");
+    compare_private_probe(&expected, "isolated_reentrant_registry_probe", None);
 }
 
-fn compare_private_probe(expected: &JsValue, probe: &str) {
+fn compare_private_probe(expected: &JsValue, probe: &str, expires: Option<f64>) {
     assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
     let directory = tempfile::tempdir().unwrap();
     let expected_path = directory.path().join("expected.json");
     std::fs::write(&expected_path, js_json::stringify_lossless(&expected["output"])).unwrap();
     let log_path = directory.path().join("child.log");
     let log = std::fs::File::create(&log_path).unwrap();
-    let mut child = Command::new(std::env::current_exe().unwrap())
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args(["--exact", probe, "--ignored", "--nocapture"])
         .env(EXPECTED_PATH, expected_path)
         .stdin(Stdio::null())
         .stdout(log.try_clone().unwrap())
-        .stderr(log)
-        .spawn()
-        .unwrap();
+        .stderr(log);
+    if let Some(expires) = expires {
+        command.env(FIXTURE_EXPIRY, expires.to_string());
+    }
+    let mut child = command.spawn().unwrap();
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -146,8 +150,9 @@ async fn request_auth_reads_model_headers_after_reentrant_key_resolution() {
         "model-registry-oracle.ts",
         "packages/coding-agent/src/core/model-registry.ts",
     );
-    let expected=source.request(&js_json!({"operation":"auth_reentry","config":input(),"auth":{"registry-auth-reentrant":{"type":"oauth","access":"fixture-access","refresh":"fixture-refresh","expires":9999999999999_f64}}}));
-    compare_private_probe(&expected, "isolated_request_auth_reentry_probe");
+    let expires = pi_js_compat::date::js_now_millis() + 3_600_000.0;
+    let expected=source.request(&js_json!({"operation":"auth_reentry","config":input(),"auth":{"registry-auth-reentrant":{"type":"oauth","access":"fixture-access","refresh":"fixture-refresh","expires":expires}}}));
+    compare_private_probe(&expected, "isolated_request_auth_reentry_probe", Some(expires));
 }
 
 fn resolved_auth_value(auth: ResolvedRequestAuth) -> JsValue {
@@ -184,7 +189,8 @@ async fn isolated_request_auth_reentry_probe() {
     const AUTH_PROVIDER: &str = "registry-auth-reentrant";
     let expected_path = std::env::var_os(EXPECTED_PATH).expect("private fixture path");
     let expected = js_json::parse_lossless(std::fs::read_to_string(expected_path).unwrap()).unwrap();
-    let auth = js_json!({AUTH_PROVIDER:{"type":"oauth","access":"fixture-access","refresh":"fixture-refresh","expires":9999999999999_f64}});
+    let expires: f64 = std::env::var(FIXTURE_EXPIRY).unwrap().parse().unwrap();
+    let auth = js_json!({AUTH_PROVIDER:{"type":"oauth","access":"fixture-access","refresh":"fixture-refresh","expires":expires}});
     let registry = ModelRegistry::in_memory(AuthStorage::in_memory(auth.as_object().unwrap().clone())).unwrap();
     let reader = registry.clone();
     let count = Arc::new(Mutex::new(0));
@@ -267,7 +273,7 @@ fn compare_live_registration(mode: &str) {
         "packages/coding-agent/src/core/model-registry.ts",
     );
     let expected = source.request(&js_json!({"operation":"registration_live_map","mode":mode,"config":input()}));
-    compare_private_probe(&expected, "isolated_registry_live_map_probe");
+    compare_private_probe(&expected, "isolated_registry_live_map_probe", None);
 }
 fn side_config(name: &str) -> ProviderConfigInput {
     let mut model = js_json::from_value::<ProviderModelInput>(&input()["models"][0]).unwrap();

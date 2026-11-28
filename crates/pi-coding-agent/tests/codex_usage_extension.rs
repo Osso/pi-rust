@@ -78,11 +78,12 @@ async fn load_with_fetch(runtime: &ExtensionRuntime, fetch: Arc<dyn Fetch>, agen
 }
 
 fn auth(token: &str) -> Option<JsObject> {
+    let expires = pi_js_compat::date::js_now_millis() + 3_600_000.0;
     JsValue::from(json!({"openai-codex": {
         "type": "oauth",
         "refresh": "refresh-token",
         "access": token,
-        "expires": 9_999_999_999_999.0
+        "expires": expires
     }}))
     .as_object()
     .cloned()
@@ -1244,18 +1245,14 @@ async fn differential_new_usage_provider_requests_and_tables_match_frozen() {
         json_route("https://openrouter.ai/api/v1/key", openrouter_key.clone()),
         json_route("https://openrouter.ai/api/v1/credits", openrouter_credits.clone()),
     ];
+    let current_bucket = (pi_js_compat::date::js_now_millis() / 1000.0).floor() + 86_400.0;
+    let costs = json!({"data":[
+        {"start_time":0.0,"results":[{"amount":{"value":2.0,"currency":"usd"}}]},
+        {"start_time":current_bucket,"results":[{"amount":{"value":0.5,"currency":"usd"}}]}
+    ]});
     let platform_routes = vec![
         json_route("https://api.openai.com/v1/me", json!({"email":"api-owner@example.com"})),
-        (
-            "https://api.openai.com/v1/organization/costs?*".to_owned(),
-            200,
-            "OK".to_owned(),
-            json!({"data":[
-                {"start_time":0.0,"results":[{"amount":{"value":2.0,"currency":"usd"}}]},
-                {"start_time":4_102_444_800.0,"results":[{"amount":{"value":0.5,"currency":"usd"}}]}
-            ]})
-            .to_string(),
-        ),
+        json_route("https://api.openai.com/v1/organization/costs?*", costs.clone()),
     ];
     let cases = json!([
         {
@@ -1277,7 +1274,7 @@ async fn differential_new_usage_provider_requests_and_tables_match_frozen() {
             "models":[{"provider":"openai","baseUrl":"https://api.openai.com/v1"}],
             "responses":[
                 {"url":"https://api.openai.com/v1/me","body":"{\"email\":\"api-owner@example.com\"}"},
-                {"url":"https://api.openai.com/v1/organization/costs?*","body":"{\"data\":[{\"start_time\":0,\"results\":[{\"amount\":{\"value\":2,\"currency\":\"usd\"}}]},{\"start_time\":4102444800,\"results\":[{\"amount\":{\"value\":0.5,\"currency\":\"usd\"}}]}]}"}
+                {"url":"https://api.openai.com/v1/organization/costs?*","body":costs.to_string()}
             ]
         }
     ]);
@@ -1334,9 +1331,9 @@ async fn differential_new_usage_provider_requests_and_tables_match_frozen() {
     let CustomMessageContent::Text(platform_text) = &platform_messages[0].content else {
         panic!("OpenAI text report expected");
     };
-    assert_eq!(
-        extract_report_table(platform_text, "OpenAI API platform spend"),
-        expected[1]["table"].as_str().expect("OpenAI oracle table")
-    );
+    let table = extract_report_table(platform_text, "OpenAI API platform spend");
+    assert_eq!(table, expected[1]["table"].as_str().expect("OpenAI oracle table"));
+    assert!(table.contains("$0.50"), "today's spend: {table}");
+    assert!(table.contains("$2.50"), "monthly spend: {table}");
     assert_eq!(normalized_fetch_requests(&platform_fetch), expected[1]["requests"]);
 }

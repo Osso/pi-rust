@@ -8,6 +8,8 @@ use serde_json::json;
 fn nested_legacy_artifacts_reject_insert_and_update_in_either_primary_initializer() {
     let temporary = tempfile::tempdir().unwrap();
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let created_at = pi_coding_agent::utils::iso_time::now_iso_string();
+    let valid = format!(r#"{{"nested":{{"keep":"original"}},"createdAt":"{created_at}"}}"#);
     for native_first in [false, true] {
         let path = temporary.path().join(format!("{native_first}.sqlite"));
         let path = path.to_str().unwrap();
@@ -23,11 +25,10 @@ fn nested_legacy_artifacts_reject_insert_and_update_in_either_primary_initialize
             ("multi_agent_agents", "agent_id"),
             ("multi_agent_mailbox_messages", "message_id"),
         ] {
-            let valid = r#"{"nested":{"keep":"original"},"createdAt":"2099-01-01T00:00:00.000Z"}"#;
             database
                 .execute(
                     &format!("INSERT INTO {table}(session_path,{key},data,updated_at) VALUES('/fixture/s','good',?,'initial')"),
-                    [valid],
+                    [&valid],
                 )
                 .unwrap();
             for field in ["artifactIds", "artifactRefs"] {
@@ -53,7 +54,10 @@ fn nested_legacy_artifacts_reject_insert_and_update_in_either_primary_initialize
                         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                     )
                     .unwrap();
-                assert_eq!((data.as_str(), updated_at.as_str(), rows), (valid, "initial", 1));
+                assert_eq!(
+                    (data.as_str(), updated_at.as_str(), rows),
+                    (valid.as_str(), "initial", 1)
+                );
             }
         }
         drop(database);

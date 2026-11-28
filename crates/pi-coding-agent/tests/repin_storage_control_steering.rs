@@ -13,8 +13,13 @@ use serde_json::{Value, json};
 const SESSION_PATH: &str = "/steering-parity.jsonl";
 const OWNER_SESSION: &str = "steering-supervisor";
 const AGENT_SESSION: &str = "steering-child-session";
-const SAFE_TIME: &str = "2099-03-04T05:06:07.000Z";
-const UPDATED_AT: &str = "2099-03-04T05:06:08.000Z";
+fn fixture_time(seconds_later: usize) -> &'static str {
+    static TIMES: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock::new(|| {
+        let now = pi_js_compat::date::js_now_millis() as i64;
+        [0, 1_000].map(|offset| pi_coding_agent::utils::iso_time::format_iso_millis(now + offset))
+    });
+    &TIMES[seconds_later]
+}
 const AGENT_QUERY: &str = "SELECT data, updated_at FROM multi_agent_agents WHERE session_path = ? AND agent_id = ?";
 const MESSAGE_QUERY: &str =
     "SELECT data, updated_at FROM multi_agent_mailbox_messages WHERE session_path = ? AND message_id = ?";
@@ -175,8 +180,8 @@ fn agent_data() -> Value {
         "agentType": "worker",
         "lifecycle": "running",
         "revision": 1,
-        "createdAt": SAFE_TIME,
-        "updatedAt": SAFE_TIME,
+        "createdAt": fixture_time(0),
+        "updatedAt": fixture_time(0),
         "cwd": "/fixture",
         "permission": {"policy": "on-request", "narrowed": true},
         "transcript": {"sessionId": AGENT_SESSION},
@@ -198,7 +203,7 @@ fn seed_agent(
             "agentId": "child",
             "processIdentity": process_identity,
             "owner": owner,
-            "nowIso": SAFE_TIME,
+            "nowIso": fixture_time(0),
             "agent": agent_data()
         }]),
     )
@@ -239,7 +244,7 @@ fn default_request(fixture: &Fixture) -> SteeringRequest {
         requested_lifecycle: "steering_pending".to_owned(),
         target_checkpoint: None,
         thread_id: None,
-        updated_at: UPDATED_AT.to_owned(),
+        updated_at: fixture_time(1).to_owned(),
     }
 }
 
@@ -450,7 +455,7 @@ fn steering_mutation_persists_source_equivalent_optional_message_fields() {
     assert_eq!(stored_message["targetCheckpoint"], "after_tool_result");
     assert_eq!(stored_message["threadId"], "review-thread-7");
     assert_eq!(stored_message["id"], "message_1");
-    assert_eq!(source_message_rows[0]["updated_at"], UPDATED_AT);
+    assert_eq!(source_message_rows[0]["updated_at"], fixture_time(1));
 
     let source_counter = source_query_rows(
         &mut fixture.source,

@@ -27,7 +27,8 @@ impl OAuthProviderInterface for Fake {
         self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             assert_eq!(c.refresh.to_utf8().unwrap(), "A");
-            Ok(OAuthCredential::new("B", "new", 4_000_000_000_000.0))
+            let expires = pi_js_compat::date::js_now_millis() + 3_600_000.0;
+            Ok(OAuthCredential::new("B", "new", expires))
         })
     }
     fn get_api_key(

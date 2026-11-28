@@ -1,15 +1,15 @@
 use super::repin_storage_history as oracle;
 use pi_coding_agent::core::session_control_db::{
-    MultiAgentAgentKey, delete_released_terminal_multi_agent_agents, read_active_multi_agent_agents, with_control_db,
+    MultiAgentAgentKey, delete_released_terminal_multi_agent_agents, read_active_multi_agent_agents,
+    read_multi_agent_agent, with_control_db,
 };
 use pi_js_compat::js_json::{JsString, JsValue};
 use rusqlite::params;
 use serde_json::{Value, json};
 
 const MAIN_SESSION: &str = "/main.jsonl";
-const CLEANUP_SAFE_TIME: &str = "2099-01-02T03:04:05.000Z";
 
-fn agent(id: &str, parent_id: &str, lifecycle: &str) -> Value {
+fn agent(id: &str, parent_id: &str, lifecycle: &str, now: &str) -> Value {
     json!({
         "id": id,
         "parentId": parent_id,
@@ -17,8 +17,8 @@ fn agent(id: &str, parent_id: &str, lifecycle: &str) -> Value {
         "agentType": "worker",
         "lifecycle": lifecycle,
         "revision": 1,
-        "createdAt": CLEANUP_SAFE_TIME,
-        "updatedAt": CLEANUP_SAFE_TIME,
+        "createdAt": now,
+        "updatedAt": now,
         "futureData": {"preserved": true},
         "cwd": "/fixture",
         "permission": {"policy": "on-request", "narrowed": true}
@@ -45,6 +45,7 @@ fn active_agent_read_matches_source_filter_and_row_order() {
     let native_path = native_db_path.to_str().unwrap();
     let native_db = JsString::from(native_path);
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let fixtures = [
         (MAIN_SESSION, "active-first", "main", "running"),
         (MAIN_SESSION, "terminal-completed", "main", "completed"),
@@ -55,7 +56,7 @@ fn active_agent_read_matches_source_filter_and_row_order() {
     ];
     let mut steps = Vec::new();
     for (session_path, id, parent_id, lifecycle) in fixtures {
-        let data = agent(id, parent_id, lifecycle);
+        let data = agent(id, parent_id, lifecycle, &now);
         steps.push(bootstrap_step(source_path, session_path, id, data.clone()));
         steps.push(bootstrap_step(native_path, session_path, id, data));
     }
@@ -66,6 +67,14 @@ fn active_agent_read_matches_source_filter_and_row_order() {
     }));
     let response = source.request(&json!({"id": 1, "steps": steps}));
     assert_eq!(response["ok"], true, "{response}");
+    for path in [source_path, native_path] {
+        for terminal in ["terminal-completed", "terminal-failed", "terminal-aborted"] {
+            assert!(
+                read_multi_agent_agent(path, MAIN_SESSION, terminal).unwrap().is_some(),
+                "retained terminal {terminal}"
+            );
+        }
+    }
 
     let actual = read_active_multi_agent_agents(&native_db, MAIN_SESSION).unwrap();
     assert_eq!(
@@ -90,6 +99,7 @@ fn released_terminal_agents_delete_only_eligible_keys_and_all_owned_rows() {
     let native_path = native_db_path.to_str().unwrap();
     let native_db = JsString::from(native_path);
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let fixtures = [
         (MAIN_SESSION, "released", "main", "completed"),
         (MAIN_SESSION, "parent-kept", "main", "completed"),
@@ -99,7 +109,7 @@ fn released_terminal_agents_delete_only_eligible_keys_and_all_owned_rows() {
     ];
     let mut steps = Vec::new();
     for (session_path, id, parent_id, lifecycle) in fixtures {
-        let data = agent(id, parent_id, lifecycle);
+        let data = agent(id, parent_id, lifecycle, &now);
         steps.push(bootstrap_step(source_path, session_path, id, data.clone()));
         steps.push(bootstrap_step(native_path, session_path, id, data));
     }
@@ -115,18 +125,12 @@ fn released_terminal_agents_delete_only_eligible_keys_and_all_owned_rows() {
         steps.push(fixture_sql_step(
             db_path,
             insert_outbox,
-            json!([
-                MAIN_SESSION,
-                "released",
-                "delivered",
-                CLEANUP_SAFE_TIME,
-                CLEANUP_SAFE_TIME
-            ]),
+            json!([MAIN_SESSION, "released", "delivered", now, now]),
         ));
         steps.push(fixture_sql_step(
             db_path,
             insert_outbox,
-            json!([MAIN_SESSION, "outbox-kept", "pending", null, CLEANUP_SAFE_TIME]),
+            json!([MAIN_SESSION, "outbox-kept", "pending", null, now]),
         ));
     }
     let keys = json!([

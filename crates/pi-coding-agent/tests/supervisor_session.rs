@@ -199,7 +199,7 @@ impl Harness {
                 kind: SupervisorRequestKind::ApprovalReview,
                 payload: JsObject::from([("toolName".into(), JsValue::String("read".into()))]),
                 reply_to: None,
-                deadline_at: "2099-01-01T00:00:00.000Z".to_owned(),
+                deadline_at: future_deadline(),
             },
         )
         .unwrap();
@@ -353,6 +353,9 @@ fn tool_call_event(name: &str) -> ToolCallEvent {
 }
 
 fn incoming_supervisor_request_mail(recipient_session_id: JsString) -> RuntimeMailboxMessage {
+    let now = pi_js_compat::date::js_now_millis() as i64;
+    let created_at = pi_coding_agent::utils::iso_time::format_iso_millis(now);
+    let deadline_at = pi_coding_agent::utils::iso_time::format_iso_millis(now + 3_600_000);
     let reply_to = JsValue::object([
         ("sessionId", JsValue::String("asking-session".into())),
         ("agentId", JsValue::Null),
@@ -365,7 +368,7 @@ fn incoming_supervisor_request_mail(recipient_session_id: JsString) -> RuntimeMa
             JsValue::object([("question", JsValue::String("Is this pinned?".into()))]),
         ),
         ("projectId", JsValue::String("pi".into())),
-        ("deadlineAt", JsValue::String("2099-01-01T00:00:00.000Z".into())),
+        ("deadlineAt", JsValue::String(deadline_at.into())),
         ("replyTo", reply_to),
     ]);
     RuntimeMailboxMessage {
@@ -389,8 +392,8 @@ fn incoming_supervisor_request_mail(recipient_session_id: JsString) -> RuntimeMa
             session_path: "/asking-session.jsonl".into(),
         },
         status: RuntimeMailboxMessageStatus::Claimed,
-        created_at: "2026-11-24T00:00:00.000Z".into(),
-        updated_at: "2026-11-24T00:00:00.000Z".into(),
+        created_at: created_at.clone().into(),
+        updated_at: created_at.into(),
         claimed_at: None,
         error: None,
     }
@@ -435,6 +438,10 @@ fn supervisor_replies_with_kind(messages: &[RuntimeMailboxMessage], response_kin
         .collect()
 }
 
+fn future_deadline() -> String {
+    pi_coding_agent::utils::iso_time::format_iso_millis(pi_js_compat::date::js_now_millis() as i64 + 3_600_000)
+}
+
 fn post_path_question_request(db: &JsString, request_id: &str) -> i64 {
     let payload = pi_js_compat::js_json::parse_lossless(
         r#"{"questions":[{"question":"Which path should I use?","header":"Path","options":[{"label":"Local"},{"label":"Remote"}]}]}"#,
@@ -455,7 +462,7 @@ fn post_path_question_request(db: &JsString, request_id: &str) -> i64 {
                 ("agentId", JsValue::Null),
                 ("requestId", JsValue::String(request_id.into())),
             ])),
-            deadline_at: "2099-01-01T00:00:00.000Z".to_owned(),
+            deadline_at: future_deadline(),
         },
     )
     .unwrap()
@@ -1198,7 +1205,7 @@ async fn escalated_question_opens_tui_panel_and_cancel_sends_no_reply() {
             kind: SupervisorRequestKind::Question,
             payload,
             reply_to: Some(reply_to),
-            deadline_at: "2099-01-01T00:00:00.000Z".to_owned(),
+            deadline_at: future_deadline(),
         },
     )
     .unwrap();

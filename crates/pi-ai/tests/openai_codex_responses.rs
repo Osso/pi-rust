@@ -1896,12 +1896,14 @@ async fn explicit_null_off_effort_omits_reasoning() {
 async fn honors_iso_8601_retry_after_dates() {
     // Observe the far-future parsed delay before sleep. Frozen caps only429;
     // a503must retain this delay even when maxRetryDelayMs is smaller.
+    let retry_at =
+        pi_js_compat::date::to_iso_string_value(pi_js_compat::date::js_now_millis() + 35_000_000_000_000.0).unwrap();
     let fetch = RecordingFetch::new(vec![
         ScriptedResponse::json(
             503,
             r#"{"error":{"code":"temporarily_unavailable","message":"retry later"}}"#,
         )
-        .with_header("retry-after", "2999-01-01T00:00:00Z"),
+        .with_header("retry-after", &retry_at),
     ]);
     let mut opts = options(fetch.clone(), Transport::Sse);
     opts.stream.request.max_retries = Some(3.0);

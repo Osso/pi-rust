@@ -94,7 +94,8 @@ fn cli_startup_loads_fresh_catalog_before_the_registry_and_list_models() {
     std::fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
     let id = "zzq15-startup-cache-only-zz";
     let model = json!({"id":id,"name":"Startup cache probe","provider":"openrouter","api":"openai-completions","baseUrl":"https://openrouter.ai/api/v1","reasoning":false,"input":["text"],"cost":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4},"contextWindow":4096.75,"maxTokens":128.25,"cacheMarker":{"kept":true}});
-    let bytes = serde_json::to_vec(&json!({"fetchedAt":"2099-01-01T00:00:00.000Z","models":[model]})).unwrap();
+    let fetched_at = pi_coding_agent::utils::iso_time::now_iso_string();
+    let bytes = serde_json::to_vec(&json!({"fetchedAt":fetched_at,"models":[model]})).unwrap();
     std::fs::write(&cache_path, &bytes).unwrap();
     let environment = [
         ("PI_CODING_AGENT_DIR", agent.clone().into_os_string()),

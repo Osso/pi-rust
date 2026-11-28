@@ -40,7 +40,7 @@ async function main(): Promise<void> {
 					type: "oauth",
 					access: "access",
 					refresh: "refresh",
-					expires: request.expired ? 0 : 9999999999999,
+					expires: request.expired ? 0 : request.expires,
 				},
 			});
 			const registry = ModelRegistry.inMemory(storage);
@@ -59,7 +59,7 @@ async function main(): Promise<void> {
 					},
 					refreshToken: async (credential: unknown) => ({
 						...(credential as Record<string, unknown>),
-						expires: 9999999999999,
+						expires: request.expires,
 					}),
 					getApiKey: () => {
 						throw rejection;

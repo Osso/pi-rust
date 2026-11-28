@@ -11,8 +11,13 @@ use pi_js_compat::js_json::{self, JsString};
 use serde_json::{Value, json};
 
 const SESSION_PATH: &str = "/steering-delivery.jsonl";
-const SAFE_TIME: &str = "2099-02-03T04:05:06.000Z";
-const UPDATE_TIME: &str = "2099-02-03T04:05:07.000Z";
+fn fixture_time(seconds_later: usize) -> &'static str {
+    static TIMES: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock::new(|| {
+        let now = pi_js_compat::date::js_now_millis() as i64;
+        [0, 1_000].map(|offset| pi_coding_agent::utils::iso_time::format_iso_millis(now + offset))
+    });
+    &TIMES[seconds_later]
+}
 const OWNER_SESSION: &str = "steering-owner";
 const AGENT_QUERY: &str = "SELECT data, updated_at FROM multi_agent_agents WHERE session_path = ? AND agent_id = ?";
 const MESSAGE_QUERY: &str = "SELECT session_path, message_id, data, updated_at FROM multi_agent_mailbox_messages WHERE session_path = ? AND message_id = ?";
@@ -108,14 +113,14 @@ fn agent_data(agent_id: &str) -> Value {
         "agentType": "worker",
         "lifecycle": "running",
         "revision": 1,
-        "createdAt": SAFE_TIME,
-        "updatedAt": SAFE_TIME,
+        "createdAt": fixture_time(0),
+        "updatedAt": fixture_time(0),
         "cwd": "/fixture",
         "permission": {"policy": "on-request", "narrowed": true},
         "detached": false,
         "currentActivity": {
             "phase": "tool",
-            "startedAt": SAFE_TIME,
+            "startedAt": fixture_time(0),
             "toolCallId": "call-1",
             "toolName": "fixture",
             "detail": "working"
@@ -133,7 +138,7 @@ fn seed_agent(fixture: &mut Fixture, database_path: &str, agent_id: &str) -> Val
             "agentId": agent_id,
             "processIdentity": &fixture.process_identity,
             "owner": &fixture.owner,
-            "nowIso": SAFE_TIME,
+            "nowIso": fixture_time(0),
             "agent": agent_data(agent_id)
         }]),
     )
@@ -165,8 +170,8 @@ fn steer_message(agent_id: &str, message_id: &str) -> Value {
             "toAgentId": agent_id,
             "kind": "steer",
             "status": "pending",
-            "createdAt": SAFE_TIME,
-            "updatedAt": SAFE_TIME,
+            "createdAt": fixture_time(0),
+            "updatedAt": fixture_time(0),
             "body": "change course"
         }
     })
@@ -419,7 +424,7 @@ fn direct_steering_delivery_matches_source_and_deletes_the_message() {
         agent_id: "direct-steer".to_owned(),
         message_id: "direct-message".to_owned(),
         requested_lifecycle: "running".to_owned(),
-        updated_at: UPDATE_TIME.to_owned(),
+        updated_at: fixture_time(1).to_owned(),
         owner: fixture.owner.clone(),
     };
 
@@ -469,7 +474,7 @@ fn steering_refusal_branches_match_source_and_preserve_rows() {
             agent_id: "missing-agent".to_owned(),
             message_id: "missing-agent-message".to_owned(),
             requested_lifecycle: "running".to_owned(),
-            updated_at: UPDATE_TIME.to_owned(),
+            updated_at: fixture_time(1).to_owned(),
             owner: owner.clone(),
         },
         "agent_not_found",
@@ -483,7 +488,7 @@ fn steering_refusal_branches_match_source_and_preserve_rows() {
             agent_id: "owner-refusal".to_owned(),
             message_id: "owner-message".to_owned(),
             requested_lifecycle: "running".to_owned(),
-            updated_at: UPDATE_TIME.to_owned(),
+            updated_at: fixture_time(1).to_owned(),
             owner: MultiAgentRuntimeOwnerIdentity {
                 session_id: "wrong-owner".into(),
                 agent_id: None,
@@ -499,7 +504,7 @@ fn steering_refusal_branches_match_source_and_preserve_rows() {
             agent_id: "transition-refusal".to_owned(),
             message_id: "transition-message-absent".to_owned(),
             requested_lifecycle: "not-a-lifecycle".to_owned(),
-            updated_at: UPDATE_TIME.to_owned(),
+            updated_at: fixture_time(1).to_owned(),
             owner: owner.clone(),
         },
         "invalid_transition",
@@ -512,7 +517,7 @@ fn steering_refusal_branches_match_source_and_preserve_rows() {
             agent_id: "message-refusal".to_owned(),
             message_id: "absent-message".to_owned(),
             requested_lifecycle: "running".to_owned(),
-            updated_at: UPDATE_TIME.to_owned(),
+            updated_at: fixture_time(1).to_owned(),
             owner: owner.clone(),
         },
         "message_not_found",
@@ -527,7 +532,7 @@ fn steering_refusal_branches_match_source_and_preserve_rows() {
             agent_id: "wrong-kind".to_owned(),
             message_id: "wrong-kind-message".to_owned(),
             requested_lifecycle: "running".to_owned(),
-            updated_at: UPDATE_TIME.to_owned(),
+            updated_at: fixture_time(1).to_owned(),
             owner: owner.clone(),
         },
         "message_not_found",
@@ -542,7 +547,7 @@ fn steering_refusal_branches_match_source_and_preserve_rows() {
             agent_id: "wrong-recipient".to_owned(),
             message_id: "wrong-recipient-message".to_owned(),
             requested_lifecycle: "running".to_owned(),
-            updated_at: UPDATE_TIME.to_owned(),
+            updated_at: fixture_time(1).to_owned(),
             owner: owner.clone(),
         },
         "message_not_found",
@@ -556,7 +561,7 @@ fn detach_mark_matches_source_and_is_idempotent() {
     seed_agent_pair(&mut fixture, "detach-success");
     let request = DetachRequest {
         agent_id: "detach-success".to_owned(),
-        updated_at: UPDATE_TIME.to_owned(),
+        updated_at: fixture_time(1).to_owned(),
         owner: fixture.owner.clone(),
     };
 
@@ -589,7 +594,7 @@ fn detach_mark_matches_source_and_is_idempotent() {
         &mut fixture,
         &DetachRequest {
             agent_id: "missing-detach".to_owned(),
-            updated_at: UPDATE_TIME.to_owned(),
+            updated_at: fixture_time(1).to_owned(),
             owner: owner.clone(),
         },
         "agent_not_found",
@@ -600,7 +605,7 @@ fn detach_mark_matches_source_and_is_idempotent() {
         &mut fixture,
         &DetachRequest {
             agent_id: "detach-owner-refusal".to_owned(),
-            updated_at: UPDATE_TIME.to_owned(),
+            updated_at: fixture_time(1).to_owned(),
             owner: MultiAgentRuntimeOwnerIdentity {
                 session_id: "wrong-owner".into(),
                 agent_id: None,
@@ -615,7 +620,7 @@ fn detach_mark_matches_source_and_is_idempotent() {
         &mut fixture,
         &DetachRequest {
             agent_id: "detach-transition-refusal".to_owned(),
-            updated_at: UPDATE_TIME.to_owned(),
+            updated_at: fixture_time(1).to_owned(),
             owner: owner.clone(),
         },
         "invalid_transition",
@@ -698,7 +703,7 @@ fn steering_and_detach_cas_retries_match_the_source_attempt_limit() {
             agent_id: agent_id.to_owned(),
             message_id: message_id.to_owned(),
             requested_lifecycle: "running".to_owned(),
-            updated_at: UPDATE_TIME.to_owned(),
+            updated_at: fixture_time(1).to_owned(),
             owner: fixture.owner.clone(),
         };
         let source_result = source_steering(&mut fixture, &request).unwrap();
@@ -728,7 +733,7 @@ fn steering_and_detach_cas_retries_match_the_source_attempt_limit() {
     for (agent_id, expected_ok, attempts) in [("detach-retry-once", true, 1), ("detach-retry-exhaust", false, 3)] {
         let request = DetachRequest {
             agent_id: agent_id.to_owned(),
-            updated_at: UPDATE_TIME.to_owned(),
+            updated_at: fixture_time(1).to_owned(),
             owner: fixture.owner.clone(),
         };
         let source_result = source_detach(&mut fixture, &request).unwrap();
@@ -768,7 +773,7 @@ fn steering_message_compare_failure_rolls_back_source_and_rust_state() {
         agent_id: "rollback-steer".to_owned(),
         message_id: "rollback-message".to_owned(),
         requested_lifecycle: "running".to_owned(),
-        updated_at: UPDATE_TIME.to_owned(),
+        updated_at: fixture_time(1).to_owned(),
         owner: fixture.owner.clone(),
     };
     let source_error = source_steering(&mut fixture, &request).unwrap_err();

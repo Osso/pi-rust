@@ -54,11 +54,12 @@ fn metadata(tool: &ToolDefinition) -> Value {
 }
 
 fn oauth_auth(provider: &str) -> Option<Map> {
+    let expires = pi_js_compat::date::js_now_millis() + 3_600_000.0;
     json!({(provider): {
         "type": "oauth",
         "refresh": "refresh-token",
         "access": "test-key",
-        "expires": 9_999_999_999_999.0
+        "expires": expires
     }})
     .as_object()
     .cloned()

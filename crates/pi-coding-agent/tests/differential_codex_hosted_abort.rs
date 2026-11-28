@@ -113,7 +113,8 @@ async fn observe(input: &JsValue) -> JsValue {
     model.api = "openai-codex-responses".into();
     model.provider = "openai-codex".into();
     options.model = Some(model);
-    options.auth = pi_js_compat::js_json!({"openai-codex":{"type":"oauth","refresh":"refresh-token","access":"test-key","expires":9999999999999.0}}).as_object().cloned();
+    let expires = pi_js_compat::date::js_now_millis() + 3_600_000.0;
+    options.auth = pi_js_compat::js_json!({"openai-codex":{"type":"oauth","refresh":"refresh-token","access":"test-key","expires":expires}}).as_object().cloned();
     let harness = bundled::Harness::new(vec![extension.clone()], runtime, options).await;
     let tool = extension
         .read()
