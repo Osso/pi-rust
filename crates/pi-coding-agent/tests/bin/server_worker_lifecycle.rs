@@ -139,6 +139,7 @@ async fn dispatch_daemon_polling() {
         .kill_on_drop(true)
         .spawn()
         .expect("daemon test process starts");
+    let server_pid = server.id().expect("daemon test process ID");
     wait_for_daemon_socket(&mut server, &socket_path).await;
 
     let socket = UnixStream::connect(&socket_path)
@@ -226,6 +227,7 @@ async fn dispatch_daemon_polling() {
         &runtime_id,
         &session_file,
         &worker_cwd,
+        server_pid,
     )
     .await;
     drop(client);
@@ -241,6 +243,7 @@ async fn verify_active_worker_updates(
     runtime_id: &JsString,
     session_file: &JsString,
     worker_cwd: &JsString,
+    server_pid: u32,
 ) {
     let (archive_active, _) = send_daemon_command(
         client,
@@ -279,6 +282,8 @@ async fn verify_active_worker_updates(
         socket_path,
         session_id,
         runtime_id,
+        worker_cwd,
+        server_pid,
     )
     .await;
 }
@@ -291,6 +296,8 @@ async fn verify_daemon_question_polling(
     socket_path: &Path,
     session_id: &JsString,
     runtime_id: &JsString,
+    worker_cwd: &JsString,
+    server_pid: u32,
 ) {
     let (rpc, mut rpc_events) = send_daemon_command(
         client,
@@ -392,6 +399,7 @@ async fn verify_daemon_question_polling(
         removed_session.get("sessionId").and_then(JsValue::as_string),
         Some(session_id)
     );
+    let abrupt_exit = verify_abrupt_worker_exit(socket_path, worker_cwd, server_pid).await;
 
     let mut daemon_oracle = source_oracle::TsOracle::spawn(
         "server-daemon-poll-oracle.ts",
@@ -417,6 +425,11 @@ async fn verify_daemon_question_polling(
         stringify_lossless(&release_projection),
         stringify_lossless(expected.get("release").expect("frozen client release behavior")),
         "closing a control client releases it for a later client"
+    );
+    assert_eq!(
+        stringify_lossless(&abrupt_exit),
+        stringify_lossless(expected.get("abruptExit").expect("frozen abrupt-exit state")),
+        "abrupt worker exit removes ownership and preserves the ended session"
     );
     let actual_sessions = JsValue::Array(vec![
         project_session_event(started_event, session_id),
@@ -669,31 +682,195 @@ async fn verify_client_release(
     ])
 }
 
-fn project_command_session_response(response: &JsValue, session_id: &JsString) -> JsValue {
-    let session = response
+async fn verify_abrupt_worker_exit(socket_path: &Path, worker_cwd: &JsString, server_pid: u32) -> JsValue {
+    let socket = UnixStream::connect(socket_path)
+        .await
+        .expect("daemon accepts abrupt-exit client");
+    let mut client = BufReader::new(socket);
+    let (listed_before_start, _) = send_daemon_command(
+        &mut client,
+        JsValue::object([
+            ("id", JsValue::String("sessions-before-abrupt-exit".into())),
+            ("type", JsValue::String("list_sessions".into())),
+        ]),
+        "sessions-before-abrupt-exit",
+    )
+    .await;
+    assert_eq!(
+        listed_before_start.get("success").and_then(JsValue::as_bool),
+        Some(true)
+    );
+    let (started, mut start_events) = send_daemon_command(
+        &mut client,
+        JsValue::object([
+            ("id", JsValue::String("start-abrupt-exit".into())),
+            ("type", JsValue::String("start_session".into())),
+            ("cwd", JsValue::String(worker_cwd.clone())),
+        ]),
+        "start-abrupt-exit",
+    )
+    .await;
+    assert_eq!(started.get("success").and_then(JsValue::as_bool), Some(true));
+    let session = started
         .get("data")
         .and_then(|data| data.get("session"))
-        .expect("session command response includes a summary");
+        .expect("abrupt-exit start response has the worker session");
+    let session_id = session
+        .get("sessionId")
+        .and_then(JsValue::as_string)
+        .expect("abrupt-exit worker session ID")
+        .clone();
+    let runtime_id = session
+        .get("runtimeInstanceId")
+        .and_then(JsValue::as_string)
+        .expect("abrupt-exit worker runtime ID")
+        .clone();
+    let started_event = wait_for_daemon_event(&mut client, &mut start_events, "session_updated").await;
+
+    let (attached, _) = send_daemon_command(
+        &mut client,
+        JsValue::object([
+            ("id", JsValue::String("attach-abrupt-exit".into())),
+            ("type", JsValue::String("attach_session".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("mode", JsValue::String("control".into())),
+        ]),
+        "attach-abrupt-exit",
+    )
+    .await;
+    assert_eq!(attached.get("success").and_then(JsValue::as_bool), Some(true));
+
+    let (prompt, mut prompt_events) = send_daemon_command(
+        &mut client,
+        JsValue::object([
+            ("id", JsValue::String("prompt-abrupt-exit".into())),
+            ("type", JsValue::String("session_rpc".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("runtimeInstanceId", JsValue::String(runtime_id)),
+            (
+                "command",
+                JsValue::object([
+                    ("type", JsValue::String("prompt".into())),
+                    ("message", JsValue::String("Abrupt exit parity fixture.".into())),
+                ]),
+            ),
+        ]),
+        "prompt-abrupt-exit",
+    )
+    .await;
+    assert_eq!(prompt.get("success").and_then(JsValue::as_bool), Some(true));
+    let message_updated = wait_for_daemon_event(&mut client, &mut prompt_events, "session_updated").await;
+    assert_eq!(
+        message_updated
+            .get("session")
+            .and_then(|session| session.get("firstMessage"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("Abrupt exit parity fixture."))
+    );
+
+    let worker_pid = find_direct_worker_pid(server_pid);
+    let kill_status = std::process::Command::new("kill")
+        .args(["-KILL", &worker_pid.to_string()])
+        .status()
+        .expect("kill abruptly exited worker");
+    assert!(kill_status.success(), "worker process accepts SIGKILL");
+    let mut exit_events = Vec::new();
+    let exited_event = wait_for_daemon_event(&mut client, &mut exit_events, "session_updated").await;
+    assert_eq!(
+        exited_event.get("session").and_then(|session| session.get("sessionId")),
+        Some(&JsValue::String(session_id.clone()))
+    );
+    assert_ne!(
+        exited_event
+            .get("session")
+            .and_then(|session| session.get("status"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("running"))
+    );
+
+    let (listed, _) = send_daemon_command(
+        &mut client,
+        JsValue::object([
+            ("id", JsValue::String("list-after-abrupt-exit".into())),
+            ("type", JsValue::String("list_sessions".into())),
+        ]),
+        "list-after-abrupt-exit",
+    )
+    .await;
+    assert_eq!(listed.get("success").and_then(JsValue::as_bool), Some(true));
+    let summary = listed
+        .get("data")
+        .and_then(|data| data.get("sessions"))
+        .and_then(JsValue::as_array)
+        .and_then(|sessions| {
+            sessions
+                .iter()
+                .find(|summary| summary.get("sessionId").and_then(JsValue::as_string) == Some(&session_id))
+        })
+        .expect("session list retains the abruptly exited transcript");
+    JsValue::object([
+        (
+            "events",
+            JsValue::Array(vec![
+                project_session_event(&started_event, &session_id),
+                project_session_event(&message_updated, &session_id),
+                project_session_event(&exited_event, &session_id),
+            ]),
+        ),
+        ("summary", project_session_summary(summary, &session_id)),
+    ])
+}
+
+fn find_direct_worker_pid(parent_pid: u32) -> u32 {
+    let output = std::process::Command::new("ps")
+        .args(["-A", "-o", "ppid=,pid="])
+        .output()
+        .expect("list worker process parents");
+    assert!(output.status.success(), "process list command succeeds");
+    let process_list = String::from_utf8(output.stdout).expect("process list is UTF-8");
+    let children = process_list
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let candidate_parent = fields.next()?.parse::<u32>().ok()?;
+            let child = fields.next()?.parse::<u32>().ok()?;
+            (candidate_parent == parent_pid).then_some(child)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(children.len(), 1, "daemon owns one worker process");
+    children[0]
+}
+
+fn project_session_summary(session: &JsValue, session_id: &JsString) -> JsValue {
     assert_eq!(session.get("sessionId"), Some(&JsValue::String(session_id.clone())));
     let runtime_instance_id = session
         .get("runtimeInstanceId")
         .map(|_| JsValue::String("$runtime".into()))
         .unwrap_or(JsValue::Null);
     JsValue::object([
-        ("success", response.get("success").cloned().unwrap_or(JsValue::Null)),
+        ("sessionId", JsValue::String("$session".into())),
+        ("status", session.get("status").cloned().unwrap_or(JsValue::Null)),
+        ("owner", session.get("owner").cloned().unwrap_or(JsValue::Null)),
         (
-            "session",
-            JsValue::object([
-                ("sessionId", JsValue::String("$session".into())),
-                ("status", session.get("status").cloned().unwrap_or(JsValue::Null)),
-                ("owner", session.get("owner").cloned().unwrap_or(JsValue::Null)),
-                (
-                    "attachment",
-                    session.get("attachment").cloned().unwrap_or(JsValue::Null),
-                ),
-                ("runtimeInstanceId", runtime_instance_id),
-            ]),
+            "attachment",
+            session.get("attachment").cloned().unwrap_or(JsValue::Null),
         ),
+        (
+            "firstMessage",
+            session.get("firstMessage").cloned().unwrap_or(JsValue::Null),
+        ),
+        ("runtimeInstanceId", runtime_instance_id),
+    ])
+}
+
+fn project_command_session_response(response: &JsValue, session_id: &JsString) -> JsValue {
+    let session = response
+        .get("data")
+        .and_then(|data| data.get("session"))
+        .expect("session command response includes a summary");
+    JsValue::object([
+        ("success", response.get("success").cloned().unwrap_or(JsValue::Null)),
+        ("session", project_session_summary(session, session_id)),
     ])
 }
 
@@ -1515,6 +1692,24 @@ fn run_worker() {
             let mut stdout = std::io::stdout();
             writeln!(stdout, "{}", stringify_lossless(&event)).expect("write pending question event");
             stdout.flush().expect("flush pending question event");
+        }
+        if persist_session && request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("prompt")) {
+            let message = request
+                .get("message")
+                .and_then(JsValue::as_string)
+                .expect("prompt contains a message")
+                .clone();
+            session_manager
+                .as_mut()
+                .expect("worker session manager")
+                .append_message(AgentMessage::User(UserMessage {
+                    role: UserRole::Tag,
+                    content: UserContent::Text(message),
+                    input_source: None,
+                    provider_native: None,
+                    timestamp: 2.0,
+                }))
+                .expect("append prompt message");
         }
         if request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("extension_ui_response"))
             && let Ok(path) = std::env::var("PI_SERVER_WORKER_ANSWER_CAPTURE")

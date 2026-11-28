@@ -258,6 +258,18 @@ async function stopDaemon(daemon: ChildProcess, runtimeDir: string): Promise<voi
 	rmSync(runtimeDir, { recursive: true, force: true });
 }
 
+function findWorkerChildPid(parentPid: number): number {
+	const result = spawnSync("ps", ["-A", "-o", "ppid=,pid="], { encoding: "utf8" });
+	if (result.error) throw result.error;
+	if (result.status !== 0) throw new Error(`ps failed: ${result.stderr}`);
+	const childPids = result.stdout.split("\n").flatMap((line) => {
+		const [candidateParent, childPid] = line.trim().split(/\s+/).map(Number);
+		return candidateParent === parentPid && Number.isInteger(childPid) ? [childPid] : [];
+	});
+	if (childPids.length !== 1) throw new Error(`Expected one worker child under ${parentPid}, found ${childPids}`);
+	return childPids[0];
+}
+
 function sessionStateProjection(session: Frame, expectedSessionId: string): Frame {
 	if (session.sessionId !== expectedSessionId) throw new Error("Session summary has an unexpected session ID");
 	return {
@@ -265,6 +277,7 @@ function sessionStateProjection(session: Frame, expectedSessionId: string): Fram
 		status: session.status,
 		owner: session.owner,
 		attachment: session.attachment,
+		firstMessage: session.firstMessage ?? null,
 		runtimeInstanceId: session.runtimeInstanceId === undefined ? null : "$runtime",
 	};
 }
@@ -376,6 +389,83 @@ async function verifyClientRelease(
 	};
 }
 
+async function startAbruptExitSession(
+	client: ServerClient,
+	cwd: string,
+): Promise<{ sessionId: string; runtimeInstanceId: string }> {
+	const started = await client.request("start_session", { cwd });
+	if (started.success !== true) throw new Error(`Source abrupt-exit start failed: ${JSON.stringify(started)}`);
+	const session = (started.data as Frame).session as Frame;
+	return {
+		sessionId: session.sessionId as string,
+		runtimeInstanceId: session.runtimeInstanceId as string,
+	};
+}
+
+async function prepareAbruptExitWorker(
+	client: ServerClient,
+	provider: Awaited<ReturnType<typeof createProvider>>,
+	sessionId: string,
+	runtimeInstanceId: string,
+): Promise<void> {
+	const attached = await client.request("attach_session", {
+		sessionId,
+		mode: "control",
+	});
+	if (attached.success !== true) throw new Error(`Source abrupt-exit attach failed: ${JSON.stringify(attached)}`);
+	await client.request("session_rpc", {
+		sessionId,
+		runtimeInstanceId,
+		command: { type: "prompt", message: "Abrupt exit parity fixture." },
+	});
+	await provider.nextRequest();
+	await client.waitForEvent(
+		(event) =>
+			event.type === "session_updated" &&
+			(event.session as Frame).sessionId === sessionId &&
+			(event.session as Frame).firstMessage === "Abrupt exit parity fixture.",
+	);
+}
+
+async function readAbruptExitSessionSummary(client: ServerClient, sessionId: string): Promise<Frame> {
+	const listed = await client.request("list_sessions");
+	if (listed.success !== true) throw new Error(`Source abrupt-exit list failed: ${JSON.stringify(listed)}`);
+	const summary = ((listed.data as Frame).sessions as Frame[]).find((item) => item.sessionId === sessionId);
+	if (!summary) throw new Error("Source list omitted the abruptly exited session");
+	return summary;
+}
+
+async function verifyAbruptWorkerExit(
+	client: ServerClient,
+	workspaceDir: string,
+	provider: Awaited<ReturnType<typeof createProvider>>,
+	daemon: ChildProcess,
+): Promise<Frame> {
+	traceSourceStage("start a worker for abrupt-exit comparison");
+	const session = await startAbruptExitSession(client, workspaceDir);
+	await client.waitForEvent(
+		(event) =>
+			event.type === "session_updated" &&
+			(event.session as Frame).sessionId === session.sessionId &&
+			(event.session as Frame).status === "running",
+	);
+	await prepareAbruptExitWorker(client, provider, session.sessionId, session.runtimeInstanceId);
+	const daemonPid = daemon.pid;
+	if (daemonPid === undefined) throw new Error("Source daemon has no process ID");
+	process.kill(findWorkerChildPid(daemonPid), "SIGKILL");
+	await client.waitForEvent(
+		(event) =>
+			event.type === "session_updated" &&
+			(event.session as Frame).sessionId === session.sessionId &&
+			(event.session as Frame).status !== "running",
+	);
+	const summary = await readAbruptExitSessionSummary(client, session.sessionId);
+	return {
+		events: sessionProjection(client.events, session.sessionId),
+		summary: sessionStateProjection(summary, session.sessionId),
+	};
+}
+
 async function runSourceScenario(packageDir: string): Promise<Frame> {
 	traceSourceStage("create temporary paths and provider");
 	const paths = createPaths();
@@ -465,12 +555,16 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		const deleted = await client.request("delete_session", { sessionId });
 		if (deleted.success !== true) throw new Error(`Source delete failed: ${JSON.stringify(deleted)}`);
 		await client.waitForEvent((event) => event.type === "session_removed" && event.sessionId === sessionId);
+
+		const abruptExit = await verifyAbruptWorkerExit(client, paths.workspaceDir, provider, startedDaemon.daemon);
+
 		traceSourceStage("project source events");
 		return {
 			archiveActive,
 			start: commandSessionProjection(started, sessionId),
 			stop: commandSessionProjection(stopped, sessionId),
 			release,
+			abruptExit,
 			sessions: sessionProjection(client.events, sessionId),
 			questions: questionProjection(client.events, sessionId),
 			summary: { firstMessage: sessionSummary.firstMessage },
