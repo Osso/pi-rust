@@ -840,8 +840,61 @@ async fn hub_relay_wire_interoperates_with_the_pinned_link_adapter_in_both_direc
     assert_eq!(received[0].sender_host, Some("spoke".into()));
     let _ = run_source_link(&mut spoke_source, "hub", "spoke", std::slice::from_ref(&native_ack));
     assert_eq!(list_runtime_mailbox_messages(&spoke.database()).unwrap().len(), 1);
+    compare_channel_relay_frames(&mut link, &hub, &spoke, &mut hub_source, &mut spoke_source).await;
     drop(link);
     stop_server(&mut server, &hub.socket()).await;
+}
+
+async fn compare_channel_relay_frames(
+    link: &mut tokio::io::BufReader<UnixStream>,
+    hub: &RelayServerFixture,
+    spoke: &RelayServerFixture,
+    hub_source: &mut oracle::TsOracle,
+    spoke_source: &mut oracle::TsOracle,
+) {
+    use pi_coding_agent::core::session_control_db::*;
+    for (database, body) in [
+        (hub.database(), "hub post\u{2028}"),
+        (spoke.database(), "spoke post\u{2029}"),
+    ] {
+        post_shared_channel_message(
+            &database,
+            &PostSharedChannelMessageInput {
+                sender: RuntimeMailboxAddress {
+                    session_id: "sender".into(),
+                    agent_id: None,
+                },
+                body: body.into(),
+            },
+        )
+        .unwrap();
+    }
+    let native = read_relay_kind(link, "channel").await;
+    assert!(native.get("client").is_none());
+    let source_frames = run_source_link(spoke_source, "hub", "spoke", std::slice::from_ref(&native));
+    let outbound = source_frames
+        .iter()
+        .find(|frame| {
+            frame
+                .get("frame")
+                .and_then(|frame| frame.get("type"))
+                .and_then(JsValue::as_string)
+                .is_some_and(|kind| kind == "channel")
+        })
+        .unwrap();
+    for frame in &source_frames {
+        write_socket_frame(link, frame).await;
+    }
+    let native_ack = read_relay_kind(link, "ack").await;
+    let expected = run_source_link(hub_source, "spoke", "hub", std::slice::from_ref(outbound));
+    assert_eq!(expected.len(), 1);
+    assert_eq!(stringify_lossless(&native_ack), stringify_lossless(&expected[0]));
+    run_source_link(spoke_source, "hub", "spoke", std::slice::from_ref(&native_ack));
+    for (database, origin) in [(hub.database(), "spoke"), (spoke.database(), "hub")] {
+        let posts = list_shared_channel_messages_after(&database, 0, 10, i64::MAX).unwrap();
+        assert_eq!(posts.len(), 2);
+        assert_eq!(posts[1].origin_host.as_deref(), Some(origin));
+    }
 }
 
 async fn wait_for_relay(mut condition: impl FnMut() -> bool) {

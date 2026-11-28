@@ -403,4 +403,4 @@ VERIFIED: the pinned TypeScript changed-module suite passes 67/68 tests across f
 
 ## Re-pin 293fea626 — 42e8ca4cd
 
-The existing `build_session_info` reader uses `BufRead::split(b'\n')` and strips one trailing CR; it already retains U+2028/U+2029 and scans each byte once. `reciprocal_session_info_listing_progress_and_continue_use_persisted_records` now includes both separators inside a native-written user message and compares source/native info and listing, preserving message count/first message/modified. The approved v1 migration UUID delta is unchanged.
+The existing `build_session_info` reader uses `BufRead::split(b'\n')` and strips one trailing CR; it already retains U+2028/U+2029 and scans each byte once. `reciprocal_session_info_listing_progress_and_continue_use_persisted_records` now includes both separators inside native-written and frozen-written user messages and compares source/native info and listing, preserving message count/first message/modified. The approved v1 migration UUID delta is unchanged.

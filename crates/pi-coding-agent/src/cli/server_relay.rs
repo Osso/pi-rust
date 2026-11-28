@@ -22,7 +22,7 @@ impl LinkRelay {
 }
 
 pub fn start_link_relay(role: RelayRole, peer: JsString, write: ClientSend) -> Result<LinkRelay, JsString> {
-    let state = crate::config::get_user_state_root().map_err(|error| JsString::from(error.to_string()))?;
+    let state = crate::config::get_user_state_root().map_err(|error| error.message().clone())?;
     let host = server_host_id();
     Ok(LinkRelay(start_host_relay(HostRelayOptions {
         control_db_path: get_control_db_path(state),

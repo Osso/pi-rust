@@ -17,4 +17,4 @@ Source: `packages/coding-agent/src/cli/server-worker.ts` at pin `4d836f6c5`.
 
 The worker module is ported. Server command dispatch, daemon integration, and spoke lifecycle remain in their own traceability rows. No dependency was added.
 
-- 42e8ca4cd: the native worker reader already uses `read_until(b'\n')`, linear and LF-only; remove one CR even on its last unterminated line. The process lifecycle fixture handles a real large get_messages response with both U+2028 and U+2029 intact.
+- 42e8ca4cd: the native worker reader already uses `read_until(b'\n')`, linear and LF-only; remove one CR even on its last unterminated line. The real daemon/worker process lifecycle fixture asserts its observer attach snapshot includes an 8 MB prompt with U+2028 and a reply containing both separators, and its control client receives the intact message_end event.
