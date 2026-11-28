@@ -310,8 +310,24 @@ async fn dispatch_daemon_polling() {
     )
     .await;
     assert_eq!(stopped.get("success").and_then(JsValue::as_bool), Some(true));
+    let released_session = wait_for_daemon_event(&mut client, &mut stop_events, "session_updated").await;
+    assert_eq!(released_session.get("revision").and_then(JsValue::as_f64), Some(2.0));
+    assert_eq!(
+        released_session
+            .get("session")
+            .and_then(|session| session.get("owner"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("external"))
+    );
+    assert_eq!(
+        released_session
+            .get("session")
+            .and_then(|session| session.get("attachment"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("terminal"))
+    );
     let removed_session = wait_for_daemon_event(&mut client, &mut stop_events, "session_removed").await;
-    assert_eq!(removed_session.get("revision").and_then(JsValue::as_f64), Some(2.0));
+    assert_eq!(removed_session.get("revision").and_then(JsValue::as_f64), Some(3.0));
     let cancelled_question = wait_for_daemon_event(&mut client, &mut stop_events, "question_updated").await;
     assert_eq!(cancelled_question.get("revision").and_then(JsValue::as_f64), Some(2.0));
     let cancelled = cancelled_question.get("question").expect("cancelled question summary");
