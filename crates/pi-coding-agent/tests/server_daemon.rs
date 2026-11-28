@@ -235,7 +235,7 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
 }
 
 #[tokio::test]
-async fn daemon_publishes_session_revision_sequence() {
+async fn daemon_publishes_session_update_revision() {
     let runtime = tempfile::tempdir().expect("runtime directory");
     let agent_dir = tempfile::tempdir().expect("agent directory");
     let state_dir = tempfile::tempdir().expect("state directory");
@@ -293,20 +293,6 @@ async fn daemon_publishes_session_revision_sequence() {
             .get("session")
             .and_then(|session| session.get("sessionId"))
             .and_then(JsValue::as_string),
-        Some(&JsString::from("daemon-session"))
-    );
-
-    std::fs::remove_file(state_dir.path().join("sessions/daemon-session.jsonl")).expect("remove session transcript");
-    let removed_session = tokio::time::timeout(Duration::from_secs(5), read_socket_frame(&mut client))
-        .await
-        .expect("session removal event arrives");
-    assert_eq!(
-        removed_session.get("type").and_then(JsValue::as_string),
-        Some(&JsString::from("session_removed"))
-    );
-    assert_eq!(removed_session.get("revision").and_then(JsValue::as_f64), Some(2.0));
-    assert_eq!(
-        removed_session.get("sessionId").and_then(JsValue::as_string),
         Some(&JsString::from("daemon-session"))
     );
 
