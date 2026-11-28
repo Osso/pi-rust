@@ -14,7 +14,7 @@ use tokio::task::JoinHandle;
 
 use crate::cli::server_command::{Client, ClientSend, ServerClients, ServerState, SharedClient, SharedWorker};
 use crate::cli::server_command_handlers::{handle_command, release_client};
-use crate::cli::server_wire::{DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue};
+use pi_coding_agent_base::server_wire::{DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue};
 
 const INITIAL_DELAY_MS: u64 = 1_000;
 const MAX_DELAY_MS: u64 = 30_000;
