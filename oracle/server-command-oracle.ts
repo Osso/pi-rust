@@ -173,7 +173,11 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 							stale: false,
 						})),
 					cachedQuestions: () =>
-						(request.hub?.questions ?? []).map((question) => ({ ...question, hostId: request.hub?.hostId, stale: false })),
+						(request.hub?.questions ?? []).map((question) => ({
+							...question,
+							hostId: request.hub?.spokeHostId ?? request.hub?.hostId,
+							stale: false,
+						})),
 				}
 			: undefined,
 	};
