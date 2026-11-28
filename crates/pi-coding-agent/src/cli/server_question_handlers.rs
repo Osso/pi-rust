@@ -42,7 +42,7 @@ enum DirectAnswerClaim {
     AlreadyAnswered(AnsweredDirectQuestion),
     MissingRequiredAnswer,
     StaleRuntime,
-    Claimed(DirectQuestion, JsObject),
+    Ready(DirectQuestion, JsObject),
 }
 
 async fn answer_direct_question(
@@ -52,7 +52,7 @@ async fn answer_direct_question(
 ) -> Result<bool, JsString> {
     let workers = context.state.workers.lock().expect("server worker map lock").clone();
     for worker in workers.values() {
-        match claim_direct_answer(worker, question_id, answers) {
+        match prepare_direct_answer(worker, question_id, answers) {
             DirectAnswerClaim::NotPending => continue,
             DirectAnswerClaim::AlreadyAnswered(previous) => {
                 if !same_answers(Some(&previous.answers), answers) {
@@ -67,8 +67,9 @@ async fn answer_direct_question(
             DirectAnswerClaim::StaleRuntime => {
                 context.fail("stale_runtime", "Question runtime is not available");
             }
-            DirectAnswerClaim::Claimed(direct, question) => {
+            DirectAnswerClaim::Ready(direct, question) => {
                 write_worker_line(worker, direct_answer_frame(&direct, answers)).await?;
+                record_direct_answer(worker, question_id, answers, question.clone());
                 context.respond(direct_answer_response(question));
             }
         }
@@ -77,8 +78,8 @@ async fn answer_direct_question(
     Ok(false)
 }
 
-fn claim_direct_answer(worker: &SharedWorker, question_id: &JsString, answers: &JsObject) -> DirectAnswerClaim {
-    let mut worker = worker.lock().expect("worker state lock");
+fn prepare_direct_answer(worker: &SharedWorker, question_id: &JsString, answers: &JsObject) -> DirectAnswerClaim {
+    let worker = worker.lock().expect("worker state lock");
     if let Some(previous) = worker.answered_direct_questions.get(question_id) {
         return DirectAnswerClaim::AlreadyAnswered(previous.clone());
     }
@@ -92,15 +93,19 @@ fn claim_direct_answer(worker: &SharedWorker, question_id: &JsString, answers: &
         return DirectAnswerClaim::StaleRuntime;
     }
     let question = direct_answered_summary(question_id, &worker.session_id, &direct, answers);
+    DirectAnswerClaim::Ready(direct, question)
+}
+
+fn record_direct_answer(worker: &SharedWorker, question_id: &JsString, answers: &JsObject, question: JsObject) {
+    let mut worker = worker.lock().expect("worker state lock");
     worker.direct_questions.shift_remove(question_id);
     worker.answered_direct_questions.insert(
         question_id.clone(),
         AnsweredDirectQuestion {
             answers: answers.clone(),
-            question: question.clone(),
+            question,
         },
     );
-    DirectAnswerClaim::Claimed(direct, question)
 }
 
 fn has_all_direct_answers(question: &DirectQuestion, answers: &JsObject) -> bool {
