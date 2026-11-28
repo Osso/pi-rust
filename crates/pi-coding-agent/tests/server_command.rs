@@ -823,11 +823,11 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
     let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let _environment = EnvironmentGuard::new(&native_env);
     let hub = ServerHub::new("hub-host".into());
-    let machine_snapshot = hub
-        .machines()
-        .iter()
-        .map(|machine| machine.to_serde().expect("machine is JSON"))
-        .collect::<Vec<_>>();
+    let machine_snapshot = json!([{
+        "hostId":"hub-host",
+        "status":"online",
+        "lastSeenAt":"2026-11-27T12:00:00.000Z"
+    }]);
     let frame = json!({"id":"machines","type":"list_machines"});
     let mut source = oracle::TsOracle::spawn_with_environment(
         "server-command-oracle.ts",
@@ -871,10 +871,15 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
             JsValue::Array(vec![JsValue::String("machines".into())]),
         ),
     ]));
-    assert_eq!(
-        actual,
-        stringify_lossless(expected.get("result").expect("oracle result"))
-    );
+    let mut actual: Value = serde_json::from_str(&actual).expect("native response is JSON");
+    let mut expected: Value = expected
+        .get("result")
+        .expect("oracle result")
+        .to_serde()
+        .expect("oracle response is scalar JSON");
+    actual["responses"][0]["data"]["machines"][0]["lastSeenAt"] = Value::Null;
+    expected["responses"][0]["data"]["machines"][0]["lastSeenAt"] = Value::Null;
+    assert_eq!(actual, expected, "only the live machine timestamp is volatile");
 }
 
 fn source_request(source: &mut oracle::TsOracle, request: &Value) -> JsValue {
