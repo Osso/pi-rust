@@ -35,7 +35,15 @@ type Frame = Record<string, unknown>;
 type Request = {
 	id: number;
 	frame: Frame;
-	hub?: { hostId: string; spokeHostId?: string; sessions: Frame[]; questions?: Frame[] };
+	hub?: {
+		hostId: string;
+		spokeHostId?: string;
+		sessions: Frame[];
+		questions?: Frame[];
+		onlineHost?: string;
+		hasClient?: boolean;
+		captureForwarding?: boolean;
+	};
 	worker?: {
 		sessionId: string;
 		runtimeInstanceId: string;
@@ -61,10 +69,12 @@ function readSourcePath(): string {
 async function runRequest(api: ServerCommandApi, request: Request): Promise<Record<string, unknown>> {
 	const responses: Frame[] = [];
 	const writes: string[] = [];
+	const forwarded: Frame[] = [];
 	const client: Client = {
 		send: (frame) => responses.push(frame as Frame),
 		attachments: new Map(),
 		subscriptions: new Set(),
+		hubClient: request.hub?.hasClient ? { id: "c1" } : undefined,
 	};
 	const workers = new Map<string, Worker>();
 	if (request.worker) {
@@ -151,6 +161,11 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 		hub: request.hub
 			? {
 					hostId: request.hub.hostId,
+					forward: (_client: unknown, frame: Frame) => {
+						if (frame.hostId !== request.hub?.onlineHost) return false;
+						forwarded.push(frame);
+						return true;
+					},
 					cachedSessions: () =>
 						(request.hub?.sessions ?? []).map((session) => ({
 							...session,
@@ -163,7 +178,9 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 			: undefined,
 	};
 	await api.handleCommand(request.frame, client, state);
-	return { responses, writes };
+	return request.hub?.captureForwarding
+		? { responses, writes, forwarded, subscriptions: [...client.subscriptions] }
+		: { responses, writes };
 }
 
 async function main(): Promise<void> {

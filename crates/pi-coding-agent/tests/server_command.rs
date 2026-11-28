@@ -344,6 +344,52 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
 
 #[tokio::test]
 async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
+    let source_frame = json!({"id":"sessions","type":"list_sessions","hostId":"spoke-host"});
+    let mut command_source = oracle::TsOracle::spawn(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+    );
+    let command_expected = source_request(
+        &mut command_source,
+        &json!({
+            "id":1,
+            "frame":source_frame,
+            "hub":{"hostId":"hub-host","onlineHost":"spoke-host","hasClient":true,"captureForwarding":true,"sessions":[]}
+        }),
+    );
+    let command_result = command_expected.get("result").expect("command oracle result");
+    let source_forwarded = command_result
+        .get("forwarded")
+        .and_then(JsValue::as_array)
+        .and_then(|frames| frames.first())
+        .expect("source command forwards the remote frame");
+    let source_frame_value =
+        parse_lossless(json!({"id":"sessions","type":"list_sessions","hostId":"spoke-host"}).to_string())
+            .expect("source frame parses");
+    assert_eq!(
+        stringify_lossless(source_forwarded),
+        stringify_lossless(&source_frame_value)
+    );
+    assert_eq!(
+        command_result
+            .get("subscriptions")
+            .and_then(JsValue::as_array)
+            .and_then(|subscriptions| subscriptions.first())
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("sessions"))
+    );
+
+    let mut hub_source = oracle::TsOracle::spawn("server-hub-oracle.ts", "packages/coding-agent/src/cli/server-hub.ts");
+    let hub_request =
+        parse_lossless(json!({"id":1,"operation":"listResponses"}).to_string()).expect("hub oracle request parses");
+    let hub_expected: JsValue = hub_source.request(&hub_request);
+    let frozen_forwarded = hub_expected
+        .get("result")
+        .and_then(|result| result.get("forwarded"))
+        .and_then(JsValue::as_array)
+        .and_then(|frames| frames.first())
+        .expect("source hub forwards the sessions request");
+
     let sent_to_spoke = Arc::new(Mutex::new(Vec::<JsValue>::new()));
     let spoke_sink = Arc::clone(&sent_to_spoke);
     let mut hub = ServerHub::new("hub-host".into());
@@ -371,12 +417,17 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
         hub: Mutex::new(Some(hub)),
     };
 
-    handle_command(
-        parse_frame(json!({"id":"sessions","type":"list_sessions","hostId":"spoke-host"})),
-        Arc::clone(&client),
-        &state,
-    )
-    .await;
+    handle_command(parse_frame(source_frame), Arc::clone(&client), &state).await;
+    let actual_forwarded = sent_to_spoke
+        .lock()
+        .expect("spoke output lock")
+        .last()
+        .cloned()
+        .expect("forwarded sessions request");
+    assert_eq!(
+        stringify_lossless(&actual_forwarded),
+        stringify_lossless(frozen_forwarded)
+    );
     assert_eq!(
         sent_to_spoke
             .lock()
@@ -410,8 +461,28 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
         .lock()
         .expect("subscriptions lock")
         .clear();
-    let frame = parse_lossless(json!({"id":"questions","type":"list_questions","hostId":"spoke-host"}).to_string())
-        .expect("remote frame parses");
+    let offline_frame = json!({"id":"questions","type":"list_questions","hostId":"spoke-host"});
+    let offline_expected = source_request(
+        &mut command_source,
+        &json!({
+            "id":2,
+            "frame":offline_frame,
+            "hub":{"hostId":"hub-host","onlineHost":"other-host","hasClient":true,"captureForwarding":true,"sessions":[]}
+        }),
+    );
+    let offline_result = offline_expected.get("result").expect("offline command oracle result");
+    let frozen_offline_response = offline_result
+        .get("responses")
+        .and_then(JsValue::as_array)
+        .and_then(|responses| responses.first())
+        .expect("source command returns offline response");
+    assert!(
+        offline_result
+            .get("subscriptions")
+            .and_then(JsValue::as_array)
+            .is_some_and(|subscriptions| subscriptions.is_empty())
+    );
+    let frame = parse_lossless(offline_frame.to_string()).expect("remote frame parses");
     let JsValue::Object(frame) = frame else {
         panic!("frame is an object")
     };
@@ -422,6 +493,10 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
         .last()
         .cloned()
         .expect("offline response");
+    assert_eq!(
+        stringify_lossless(&response),
+        stringify_lossless(frozen_offline_response)
+    );
     assert_eq!(
         response
             .get("error")
