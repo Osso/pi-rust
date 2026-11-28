@@ -139,7 +139,8 @@ async fn daemon_event(
     client: &mut tokio::io::BufReader<UnixStream>,
     matches: impl Fn(&serde_json::Value) -> bool,
 ) -> serde_json::Value {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    // Generous: debug builds take ~10 s per 9.6 MB event line under host load (attach U+2028 test).
+    tokio::time::timeout(Duration::from_secs(120), async {
         loop {
             let mut line = String::new();
             assert_ne!(client.read_line(&mut line).await.unwrap(), 0);
