@@ -219,29 +219,41 @@ async fn dispatch_daemon_polling() {
     let worker_cwd = JsString::from(project_dir.path().display().to_string());
     verify_active_worker_updates(
         &mut client,
-        &started,
-        &started_event,
-        &socket_path,
-        &session_id,
-        &runtime_id,
-        &session_file,
-        &worker_cwd,
+        ActiveWorkerUpdateContext {
+            started_response: &started,
+            started_event: &started_event,
+            socket_path: &socket_path,
+            session_id: &session_id,
+            runtime_id: &runtime_id,
+            session_file: &session_file,
+            worker_cwd: &worker_cwd,
+        },
     )
     .await;
     drop(client);
     stop_daemon(&mut server).await;
 }
 
-async fn verify_active_worker_updates(
-    client: &mut BufReader<UnixStream>,
-    started_response: &JsValue,
-    started_event: &JsValue,
-    socket_path: &Path,
-    session_id: &JsString,
-    runtime_id: &JsString,
-    session_file: &JsString,
-    worker_cwd: &JsString,
-) {
+struct ActiveWorkerUpdateContext<'a> {
+    started_response: &'a JsValue,
+    started_event: &'a JsValue,
+    socket_path: &'a Path,
+    session_id: &'a JsString,
+    runtime_id: &'a JsString,
+    session_file: &'a JsString,
+    worker_cwd: &'a JsString,
+}
+
+async fn verify_active_worker_updates(client: &mut BufReader<UnixStream>, context: ActiveWorkerUpdateContext<'_>) {
+    let ActiveWorkerUpdateContext {
+        started_response,
+        started_event,
+        socket_path,
+        session_id,
+        runtime_id,
+        session_file,
+        worker_cwd,
+    } = context;
     let (archive_active, _) = send_daemon_command(
         client,
         JsValue::object([
@@ -400,7 +412,7 @@ async fn verify_daemon_question_polling(
     );
     let expected = daemon_oracle.request(&JsValue::object(Vec::<(&str, JsValue)>::new()));
     assert_eq!(
-        stringify_lossless(&archive_active),
+        stringify_lossless(archive_active),
         stringify_lossless(expected.get("archiveActive").expect("frozen active archive response")),
         "live-worker archive rejection matches the frozen daemon"
     );
