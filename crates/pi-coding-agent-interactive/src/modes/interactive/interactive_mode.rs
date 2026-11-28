@@ -9899,7 +9899,7 @@ impl InteractiveMode {
         restore_editor();
         match result {
             Ok(gist) => self.show_status(&js_format!("Share URL: {}\nGist: {}", gist.url, gist.gist_url)),
-            Err(error) => self.show_error(&Self::share_failure_message(&error.message)),
+            Err(error) => self.show_error(Self::share_failure_message(&error.message)),
         }
     }
 
