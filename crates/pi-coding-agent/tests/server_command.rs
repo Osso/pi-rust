@@ -717,8 +717,8 @@ async fn list_questions_merges_local_and_cached_spoke_summaries() {
         ("PI_SERVER_HOST_ID", OsString::from("hub-host")),
     ];
     let native_env = [
-        (state_env_name, native_state.path().display().to_string()),
-        (agent_env_name, native_agent.path().display().to_string()),
+        (state_env_name.clone(), native_state.path().display().to_string()),
+        (agent_env_name.clone(), native_agent.path().display().to_string()),
         ("PI_SERVER_HOST_ID".to_owned(), "hub-host".to_owned()),
     ];
     let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
