@@ -40,3 +40,7 @@ Native: `crates/pi-coding-agent/src/package_manager_cli.rs`.
 ## Gaps and source quirks
 
 Frozen `config` ignores non-trust arguments, including help/local tokens; this is preserved, not replaced with extra validation. V8 stack text is omitted under the existing approval. Adversarial/wrong-typed JSON, numeric extremes, unsupported OS/runtime faults and scheduling races follow AGENTS.md. There is no remaining loader, startup UI, sorted-provider-error or model-refresh seam in this module: the latter old-only update target was already removed before the successor audit.
+
+## Re-pin 293fea626 — b90f0bee3
+
+`execute_config_command` rejects non-terminal stdin or stdout before settings resolution. `main_process::terminal_required_config` exercises a real piped process, status 1, empty stdout and the frozen error. Real-terminal selection and existing trust-flag behavior remain unchanged.

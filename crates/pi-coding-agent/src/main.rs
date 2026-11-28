@@ -1491,6 +1491,11 @@ pub async fn create_session_manager(
     }
 
     if parsed.resume.is_some_and(|value| value) {
+        if !std::io::stdin().is_terminal() {
+            return Err(
+                CallbackError::from("--resume needs an interactive terminal; pass --session <id> instead").into(),
+            );
+        }
         let outcome = select_session_for_process(cwd, session_dir, settings_manager, control_db_path).await?;
         stop_theme_watcher();
         match outcome {

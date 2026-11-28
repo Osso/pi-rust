@@ -52,3 +52,5 @@ None.
 ## Out of scope
 
 - Questions to child-agent runtimes; questions target main sessions only.
+
+`pi questions` requires a terminal on both stdin and stdout. Otherwise it exits 1 with `pi questions requires an interactive terminal; use pi control questions list` and does not draw a UI.

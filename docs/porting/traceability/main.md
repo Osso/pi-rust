@@ -73,3 +73,5 @@ The frozen startup path replaces the interactive view-selection callback with `i
 ## Approved gaps
 
 Debug REPL remains the existing approved gap; Windows-only branches and adversarial/exotic inputs, numeric extremes, OS/runtime fault shapes and scheduling races follow AGENTS.md. Existing native-extension, embedded-asset and stack-text approvals remain unchanged. No new semantic deviation is introduced.
+
+- Re-pin 293fea626 (`b468dfc02`): `create_session_manager` rejects `--resume` on non-terminal stdin before opening the picker. `main_process::terminal_required_resume` holds the input pipe open and requires status 1, empty stdout and the frozen `--session <id>` suggestion.

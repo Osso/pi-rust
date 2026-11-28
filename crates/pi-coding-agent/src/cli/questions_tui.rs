@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::io::IsTerminal;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -80,6 +81,12 @@ pub async fn handle_questions_command(args: &[String]) -> Result<Option<i32>, Ca
     }
     if args.first().map(String::as_str) != Some("questions") {
         return Ok(None);
+    }
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        crate::main_runner::write_stderr(
+            "pi questions requires an interactive terminal; use pi control questions list\n",
+        );
+        return Ok(Some(1));
     }
 
     let cwd = crate::utils::paths::process_cwd().map_err(CallbackError::from)?;

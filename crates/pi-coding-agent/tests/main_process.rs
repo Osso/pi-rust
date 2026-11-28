@@ -166,6 +166,54 @@ fn run_typescript(lock: &SourceLock, fixture: &Fixture, args: &[&str]) -> Proces
     run(&mut command, &environment(fixture, &package_dir))
 }
 
+async fn assert_terminal_required(args: &[&str], message: &str) {
+    let lock = source_lock();
+    let fixture = fixture(&lock);
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(args)
+        .envs(environment(&fixture, &fixture.package_dir))
+        .current_dir(&fixture.work)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    // Keep the non-terminal stdin open, as an automated caller would.
+    let _stdin = child.stdin.take().unwrap();
+    let output = tokio::time::timeout(Duration::from_secs(20), child.wait_with_output())
+        .await
+        .expect("command must exit without terminal input")
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains(message), "{stderr:?}");
+}
+
+#[tokio::test]
+async fn terminal_required_questions() {
+    assert_terminal_required(
+        &["questions"],
+        "pi questions requires an interactive terminal; use pi control questions list",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn terminal_required_config() {
+    assert_terminal_required(&["config"], "pi config requires an interactive terminal").await;
+}
+
+#[tokio::test]
+async fn terminal_required_resume() {
+    assert_terminal_required(
+        &["--resume"],
+        "--resume needs an interactive terminal; pass --session <id> instead",
+    )
+    .await;
+}
+
 #[test]
 fn native_unknown_extension_keeps_frozen_diagnostic_and_exit_one() {
     let temp = tempfile::tempdir().unwrap();

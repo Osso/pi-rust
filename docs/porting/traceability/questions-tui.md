@@ -10,3 +10,7 @@ Pinned source: `packages/coding-agent/src/cli/questions-tui.ts` at `4d836f6c5`. 
 | Answer panel and action flow | `QuestionPanelComponent` adapts the existing `QuestionPanel` to the TUI component interface; `panel_questions` validates persisted questions before display. Answer, revise, late-answer, ask, and follow-up actions call the shared service and return to the list. **VERIFIED (Rust):** `question_panel_adapter_renders_and_returns_the_answer` exercises text entry and the panel result; the shared service and mail effects are covered by frozen-source question-center tests. |
 | Question list has no Quit action row; Escape cancels the view. | `QuestionsApp` builds `QuestionListComponent` without closing actions and uses its cancel callback. **VERIFIED (Rust):** `questions_list::empty_list_has_no_quit_action_and_escape_cancels` checks the empty-list behavior. |
 | Session-name lookups | The TUI batches the question entries' remote session IDs and applies returned names to the list; mail lookup is limited to requested IDs and cleans its temporary listener. **VERIFIED:** the lower-level relay exchange passes `supervisor_mail::remote_session_name_lookup_filters_and_cleans_temporary_route`. |
+
+## Re-pin 293fea626 — 1193d7dd6
+
+`handle_questions_command` checks stdin and stdout before allocating a TUI. The source and native process regression (`main_process::terminal_required_questions`) require status 1, empty stdout, and the diagnostic naming `pi control questions list`; the pipe stays open throughout. Control command dispatch remains first.
