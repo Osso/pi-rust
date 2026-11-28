@@ -22,7 +22,7 @@ The cases identified as lacking a dedicated test above are test-depth limits, no
 
 ## Re-pin 293fea626 (`0cc3331b7`)
 
-`RPC_TOOL_CALL_ID_PREFIX` identifies an external RPC `call_tool`; only that prefix permits a programmatic `pyrun_eval` call. Ordinary `pi.tools.call` retains the recursion guard. `rpc_programmatic_call_can_invoke_active_pyrun_without_relaxing_nested_calls` checks that the RPC call reaches the existing prepare/execute/result hooks with its supplied ID; the prior recursive-call rejection remains tested. The direct RPC success and inactive failure response lines are compared to the frozen harness.
+`RPC_TOOL_CALL_ID_PREFIX` identifies an external RPC `call_tool`; only that prefix permits a programmatic `pyrun_eval` call. Ordinary `pi.tools.call` retains the recursion guard. `rpc_programmatic_call_can_invoke_active_pyrun_without_relaxing_nested_calls` checks that the RPC call reaches the existing prepare/execute/result hooks with its supplied ID; the prior recursive-call rejection remains tested. The direct RPC success and inactive failure response lines are compared to the frozen harness. After integration, all six programmatic tool-call tests and both `call_tool` and information-command RPC differentials pass.
 
 ## Focused proof
 

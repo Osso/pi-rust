@@ -11,4 +11,6 @@ Frozen `293fea626`. Rust: `crates/pi-coding-agent-tools/src/core/remote_host.rs`
 | `runRemoteTool` | `run_remote_tool`, `call_or_abort`, `forget_session` and `close_remote_tool_session`; omit host / explicit local host bypasses the hub | mixed peers, unknown host, caller-local Bash branch, cancellation and cleanup. |
 | `stopRemoteToolSessions` | `stop_remote_tool_sessions`, main-only extension shutdown hook | private machine session directory has no live workers after stopping the caller; abort closes the worker and a subsequent named Pyrun call starts with fresh context. |
 
-Windows-only socket/process behavior and pathological stream/spawn diagnostics remain within the approved runtime gaps. The Rust connector and daemon share the existing frame transport rather than duplicate it. No live host, browser, provider or user state is used in proof.
+Windows-only socket/process behavior, scheduling races between abort and settlement, and pathological stream/spawn diagnostics remain within the approved runtime gaps. The Rust connector and daemon share the existing frame transport rather than duplicate it. No live host, browser, provider or user state is used in proof.
+
+**Verified after server and relay integration:** `server_remote` passes 5/5 (four reciprocal native/frozen daemon cases and the restart check on both engines), `server_worker` passes 3/3, and `default_hub_command_matches_frozen_server_wire` passes. See [remote verification](../remote-successor-proof.md).

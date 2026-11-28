@@ -10,3 +10,5 @@ Frozen `293fea626`. Rust: `crates/pi-coding-agent-extensions/src/bundled_extensi
 | `createRemoteAttachedSessionFactory` | factories restored from `AgentTranscriptMetadata.host`, no local path; attach without parent suffix | persisted transcript is unchanged after parent resumes. |
 
 Remote children have no local mutation/steering adapter, matching the frozen worker contract. Persistence: [multi-agent-snapshots](multi-agent-snapshots.md). Hub protocol: [remote-host](remote-host.md). No external providers or live hosts are required.
+
+**Verified after server and relay integration:** both reciprocal child lifecycle tests pass. The tests keep the remote provider request pending across the parent restart, verify no second request, compare the restored transcript and result, observe the completion message, and cancel a second child. See [remote verification](../remote-successor-proof.md).
