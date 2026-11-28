@@ -10,9 +10,9 @@ use pi_coding_agent::cli::server_command_handlers::{handle_command, release_clie
 use pi_coding_agent::cli::server_daemon::handle_server_command;
 use pi_coding_agent::cli::server_worker::{rpc_command, start_worker};
 use pi_coding_agent::core::session_control_db::{
-    WritableSessionMetadata, get_control_db_path, remove_session_metadata, write_session_health, write_session_metadata,
+    RuntimeMailboxAddress, WritableSessionMetadata, get_control_db_path, register_runtime_mailbox_listener,
+    remove_session_metadata, write_session_metadata,
 };
-use pi_coding_agent::core::session_health::{SessionCheckStatus, SessionHealthRecord};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -196,6 +196,13 @@ async fn dispatch_daemon_polling() {
             .and_then(|session| session.get("sessionId"))
             .and_then(JsValue::as_string),
         Some(&session_id)
+    );
+    assert_eq!(
+        started_event
+            .get("session")
+            .and_then(|session| session.get("status"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("running"))
     );
 
     let (archive_active, _) = send_daemon_command(
@@ -1002,22 +1009,18 @@ fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) {
         },
     )
     .expect("write worker session metadata");
-    let now = pi_coding_agent::utils::iso_time::now_iso_string();
-    write_session_health(
+    let session_path = JsString::from(session_file);
+    register_runtime_mailbox_listener(
         control_db_path,
-        &SessionHealthRecord {
+        &RuntimeMailboxAddress {
+            agent_id: None,
             session_id: session_id.into(),
-            agent_generation: 1,
-            pid: Some(std::process::id()),
-            last_active_at: Some(now.clone()),
-            last_checked_at: Some(now.clone()),
-            check_status: SessionCheckStatus::Ok,
-            checked_generation: Some(1),
-            check_latency_ms: Some(0),
-            updated_at: now,
         },
+        std::process::id(),
+        Some(&session_path),
+        Default::default(),
     )
-    .expect("write live worker session health");
+    .expect("register live worker session listener");
 }
 
 fn argument_value(arguments: &[String], flag: &str) -> Option<String> {
