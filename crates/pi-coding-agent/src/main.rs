@@ -2578,3 +2578,7 @@ mod self_restart_session_start_event_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/main_orchestration_controls.rs"]
+mod orchestration_controls_tests;
