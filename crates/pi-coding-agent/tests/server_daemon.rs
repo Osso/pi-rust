@@ -4,6 +4,7 @@
 mod oracle;
 
 use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -95,6 +96,22 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         .spawn()
         .expect("server process starts");
     wait_for_socket(&mut server, &socket_path).await;
+    assert_eq!(
+        std::fs::metadata(socket_path.parent().expect("socket directory"))
+            .expect("socket directory metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        std::fs::metadata(&socket_path)
+            .expect("socket metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
 
     let mut socket = UnixStream::connect(&socket_path)
         .await
@@ -110,40 +127,63 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
     assert_eq!(stringify_lossless(&actual_frame), stringify_lossless(&expected_frame));
     drop(socket_reader);
 
-    let mut connector = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
-        .args(["server", "--stdio"])
-        .env("XDG_RUNTIME_DIR", runtime.path())
-        .env("PI_SERVER_HOST_ID", host_id)
-        .env(&agent_env, agent_dir.path())
-        .env(&state_env, state_dir.path())
-        .env("HOME", home.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .expect("stdio connector starts");
-    let mut connector_stdin = connector.stdin.take().expect("connector stdin is piped");
-    connector_stdin
-        .write_all(format!("{}\n", stringify_lossless(&hello)).as_bytes())
+    let no_hub_hello = parse_lossless(
+        r#"{"type":"link_hello","version":1,"hostId":"spoke-host","serverInstanceId":"spoke-instance"}"#,
+    )
+    .expect("link hello is valid JSON");
+    let stream = UnixStream::connect(&socket_path)
         .await
-        .expect("hello frame writes to the connector");
-    drop(connector_stdin);
-    let output = tokio::time::timeout(Duration::from_secs(5), connector.wait_with_output())
+        .expect("daemon accepts another client");
+    let mut link_client = tokio::io::BufReader::new(stream);
+    link_client
+        .get_mut()
+        .write_all(format!("{}\n", stringify_lossless(&no_hub_hello)).as_bytes())
         .await
-        .expect("connector closes after daemon response")
-        .expect("connector process exits");
-    assert!(
-        output.status.success(),
-        "connector stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let connector_response = parse_lossless(std::str::from_utf8(&output.stdout).expect("connector output is UTF-8"))
-        .expect("connector writes the daemon response as JSONL");
+        .expect("link hello writes to the daemon");
+    let rejected = read_socket_frame(&mut link_client).await;
     assert_eq!(
-        stringify_lossless(&connector_response),
-        stringify_lossless(&expected_frame)
+        stringify_lossless(&rejected),
+        r#"{"type":"link_hello_rejected","error":{"code":"not_hub","message":"This server is not the hub"}}"#
     );
+    drop(link_client);
+
+    for connector_mode in ["--stdio", "--link"] {
+        let mut connector = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+            .args(["server", connector_mode])
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .env("PI_SERVER_HOST_ID", host_id)
+            .env(&agent_env, agent_dir.path())
+            .env(&state_env, state_dir.path())
+            .env("HOME", home.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("stdio connector starts");
+        let mut connector_stdin = connector.stdin.take().expect("connector stdin is piped");
+        connector_stdin
+            .write_all(format!("{}\n", stringify_lossless(&hello)).as_bytes())
+            .await
+            .expect("hello frame writes to the connector");
+        drop(connector_stdin);
+        let output = tokio::time::timeout(Duration::from_secs(5), connector.wait_with_output())
+            .await
+            .expect("connector closes after daemon response")
+            .expect("connector process exits");
+        assert!(
+            output.status.success(),
+            "connector stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let connector_response =
+            parse_lossless(std::str::from_utf8(&output.stdout).expect("connector output is UTF-8"))
+                .expect("connector writes the daemon response as JSONL");
+        assert_eq!(
+            stringify_lossless(&connector_response),
+            stringify_lossless(&expected_frame)
+        );
+    }
 
     stop_server(&mut server, &socket_path).await;
 }
@@ -222,6 +262,46 @@ async fn hub_acknowledges_one_link_and_rejects_a_live_duplicate_host() {
         r#"{"type":"link_hello_rejected","error":{"code":"duplicate_host","message":"A live link already exists for spoke-host"}}"#
     );
     drop(duplicate);
+
+    let invalid = parse_lossless(
+        r#"{"type":"link_hello","version":2,"hostId":"other-host","serverInstanceId":"other-instance"}"#,
+    )
+    .expect("invalid-version link hello is valid JSON");
+    let stream = UnixStream::connect(&socket_path)
+        .await
+        .expect("hub accepts an invalid link request");
+    let mut invalid_client = tokio::io::BufReader::new(stream);
+    invalid_client
+        .get_mut()
+        .write_all(format!("{}\n", stringify_lossless(&invalid)).as_bytes())
+        .await
+        .expect("invalid link hello writes");
+    let rejected = read_socket_frame(&mut invalid_client).await;
+    assert_eq!(
+        stringify_lossless(&rejected),
+        r#"{"type":"link_hello_rejected","error":{"code":"invalid_link_hello","message":"version 1, hostId, and serverInstanceId are required"}}"#
+    );
+    drop(invalid_client);
+
+    let self_link = parse_lossless(&format!(
+        r#"{{"type":"link_hello","version":1,"hostId":"{host_id}","serverInstanceId":"self-instance"}}"#
+    ))
+    .expect("self-link hello is valid JSON");
+    let stream = UnixStream::connect(&socket_path)
+        .await
+        .expect("hub accepts a self-link request");
+    let mut self_client = tokio::io::BufReader::new(stream);
+    self_client
+        .get_mut()
+        .write_all(format!("{}\n", stringify_lossless(&self_link)).as_bytes())
+        .await
+        .expect("self-link hello writes");
+    let rejected = read_socket_frame(&mut self_client).await;
+    assert_eq!(
+        stringify_lossless(&rejected),
+        r#"{"type":"link_hello_rejected","error":{"code":"invalid_link_hello","message":"A spoke cannot use the hub's host ID"}}"#
+    );
+    drop(self_client);
     drop(first);
     stop_server(&mut server, &socket_path).await;
 }
