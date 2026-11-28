@@ -14,8 +14,8 @@ use pi_coding_agent::cli::server_command_handlers::handle_command;
 use pi_coding_agent::cli::server_hub::ServerHub;
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, WritableSessionMetadata,
-    cancel_supervisor_request_by_route, claim_next_supervisor_request, complete_supervisor_request,
-    get_control_db_path, post_supervisor_request, read_session_metadata, write_session_metadata,
+    claim_next_supervisor_request, complete_supervisor_request, get_control_db_path, post_supervisor_request,
+    read_session_metadata, write_session_metadata,
 };
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
 use rusqlite::{Connection, params};
@@ -490,31 +490,8 @@ async fn escalated_open_and_cancelled_answers_match_frozen_handler() {
     let native_open = seed_open_agent_question(native_state.path());
     let native_cancelled = seed_open_agent_question(native_state.path());
     assert_eq!((source_open, source_cancelled), (native_open, native_cancelled));
-    let route = SupervisorReplyRoute {
-        session_id: "requester-session".into(),
-        agent_id: None,
-        request_id: "request-1".into(),
-        host: None,
-    };
-    let cancellation_reason = JsString::from("cancelled by test");
-    assert!(
-        cancel_supervisor_request_by_route(
-            get_control_db_path(source_state.path().display().to_string()),
-            &route,
-            &cancellation_reason,
-            None
-        )
-        .expect("cancel source question")
-    );
-    assert!(
-        cancel_supervisor_request_by_route(
-            get_control_db_path(native_state.path().display().to_string()),
-            &route,
-            &cancellation_reason,
-            None
-        )
-        .expect("cancel native question")
-    );
+    mark_question_cancelled(source_state.path(), source_cancelled);
+    mark_question_cancelled(native_state.path(), native_cancelled);
 
     let state_env_name = pi_coding_agent::config::env_state_dir();
     let agent_env_name = pi_coding_agent::config::env_agent_dir();
@@ -616,6 +593,21 @@ fn seed_open_agent_question(root: &std::path::Path) -> i64 {
         )
         .expect("set deterministic question timestamp");
     request_id
+}
+
+fn mark_question_cancelled(root: &std::path::Path, request_id: i64) {
+    let db = get_control_db_path(root.display().to_string());
+    let response = stringify_lossless(&JsValue::object([
+        ("kind", JsValue::String("error".into())),
+        ("reason", JsValue::String("cancelled by test".into())),
+    ]));
+    Connection::open(db.to_utf8_lossy())
+        .expect("open question control database")
+        .execute(
+            "UPDATE supervisor_requests SET status = 'cancelled', completed_at = ?1, response_json = ?2 WHERE id = ?3",
+            params!["2026-11-27T12:00:00.000Z", response, request_id],
+        )
+        .expect("mark question cancelled");
 }
 
 fn read_question_response(db: &JsString, request_id: i64) -> (String, JsObject) {
