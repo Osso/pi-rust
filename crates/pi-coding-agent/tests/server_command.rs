@@ -8,14 +8,14 @@ use std::time::Duration;
 
 use indexmap::{IndexMap, IndexSet};
 use pi_coding_agent::cli::server_command::{
-    Attachment, AttachmentMode, Client, DirectQuestion, RevisionCounters, ServerState, Worker,
+    AnsweredDirectQuestion, Attachment, AttachmentMode, Client, DirectQuestion, RevisionCounters, ServerState, Worker,
 };
 use pi_coding_agent::cli::server_command_handlers::handle_command;
 use pi_coding_agent::cli::server_hub::ServerHub;
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, WritableSessionMetadata,
-    claim_next_supervisor_request, complete_supervisor_request, get_control_db_path, post_supervisor_request,
-    read_session_metadata, write_session_metadata,
+    cancel_supervisor_request, claim_next_supervisor_request, complete_supervisor_request, get_control_db_path,
+    post_supervisor_request, read_session_metadata, write_session_metadata,
 };
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
 use rusqlite::{Connection, params};
@@ -25,6 +25,7 @@ use tokio::sync::Mutex as AsyncMutex;
 #[derive(Clone, Copy)]
 enum WorkerSetup {
     DirectQuestion,
+    DirectQuestionAnswered,
     Observer,
 }
 
@@ -43,6 +44,22 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
             "frame":{"id":"rpc-1","type":"session_rpc","sessionId":"s1","runtimeInstanceId":"runtime-1","command":{"type":"set_model"}},
             "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"observe"}
         }),
+        json!({
+            "id":5,
+            "frame":{"id":"q-2","type":"answer_question","questionId":"q1","answers":{"Name":42}},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","directQuestion":true,"stdinWritable":true}
+        }),
+        json!({"id":6,"frame":{"id":"q-3","type":"answer_question","questionId":7,"answers":{"Name":"Alice"}}}),
+        json!({
+            "id":7,
+            "frame":{"id":"q-4","type":"answer_question","questionId":"q1","answers":{"Name":"Alice"}},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","answeredDirectQuestion":true,"answeredAnswers":{"Name":"Alice"}}
+        }),
+        json!({
+            "id":8,
+            "frame":{"id":"q-5","type":"answer_question","questionId":"q1","answers":{"Name":"Bob"}},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","answeredDirectQuestion":true,"answeredAnswers":{"Name":"Alice"}}
+        }),
     ];
     let mut source = oracle::TsOracle::spawn(
         "server-command-oracle.ts",
@@ -50,10 +67,15 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
     );
     for request in requests {
         let expected = source_request(&mut source, &request);
-        let setup = match request.get("worker").and_then(|value| value.get("directQuestion")) {
-            Some(Value::Bool(true)) => Some(WorkerSetup::DirectQuestion),
-            _ if request.get("worker").is_some() => Some(WorkerSetup::Observer),
-            _ => None,
+        let setup = match request.get("worker") {
+            Some(worker) if worker.get("answeredDirectQuestion").and_then(Value::as_bool) == Some(true) => {
+                Some(WorkerSetup::DirectQuestionAnswered)
+            }
+            Some(worker) if worker.get("directQuestion").and_then(Value::as_bool) == Some(true) => {
+                Some(WorkerSetup::DirectQuestion)
+            }
+            Some(_) => Some(WorkerSetup::Observer),
+            None => None,
         };
         let actual = run_command(request["frame"].clone(), setup).await;
         let expected = expected.get("result").expect("oracle result");
@@ -291,7 +313,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
             .expect("workers lock")
             .insert(session_id.clone(), Arc::clone(&worker));
         match setup {
-            WorkerSetup::DirectQuestion => {}
+            WorkerSetup::DirectQuestion | WorkerSetup::DirectQuestionAnswered => {}
             WorkerSetup::Observer => {
                 client
                     .lock()
@@ -450,6 +472,149 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
     assert!(native_state.path().join("sessions/archive-session.jsonl.zst").exists());
 }
 
+#[tokio::test]
+async fn escalated_open_and_cancelled_answers_match_frozen_handler() {
+    let source_state = tempfile::tempdir().expect("source state directory");
+    let source_agent = tempfile::tempdir().expect("source agent directory");
+    let native_state = tempfile::tempdir().expect("native state directory");
+    let native_agent = tempfile::tempdir().expect("native agent directory");
+    let settings = r#"{"supervisor":{"sessionId":"supervisor-local"}}"#;
+    std::fs::write(source_agent.path().join("settings.json"), settings).expect("write source settings");
+    std::fs::write(native_agent.path().join("settings.json"), settings).expect("write native settings");
+
+    let source_open = seed_open_agent_question(source_state.path());
+    let source_cancelled = seed_open_agent_question(source_state.path());
+    let native_open = seed_open_agent_question(native_state.path());
+    let native_cancelled = seed_open_agent_question(native_state.path());
+    assert_eq!((source_open, source_cancelled), (native_open, native_cancelled));
+    assert!(
+        cancel_supervisor_request(
+            get_control_db_path(source_state.path().display().to_string()),
+            source_cancelled,
+            &JsString::from("requester-session"),
+            "cancelled by test"
+        )
+        .expect("cancel source question")
+    );
+    assert!(
+        cancel_supervisor_request(
+            get_control_db_path(native_state.path().display().to_string()),
+            native_cancelled,
+            &JsString::from("requester-session"),
+            "cancelled by test"
+        )
+        .expect("cancel native question")
+    );
+
+    let state_env_name = pi_coding_agent::config::env_state_dir();
+    let agent_env_name = pi_coding_agent::config::env_agent_dir();
+    let source_env = [
+        (
+            state_env_name.as_str(),
+            OsString::from(source_state.path().display().to_string()),
+        ),
+        (
+            agent_env_name.as_str(),
+            OsString::from(source_agent.path().display().to_string()),
+        ),
+    ];
+    let native_env = [
+        (state_env_name.clone(), native_state.path().display().to_string()),
+        (agent_env_name.clone(), native_agent.path().display().to_string()),
+    ];
+    let _environment = EnvironmentGuard::new(&native_env);
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    for (id, answers, status, response_kind) in [
+        (source_open, json!({"Name":"Alice"}), "completed", "answer"),
+        (source_cancelled, json!({"Name":"Bob"}), "cancelled", "error"),
+    ] {
+        let frame = json!({
+            "id":format!("answer-{id}"),
+            "type":"answer_question",
+            "questionId":format!("a{id}"),
+            "answers":answers
+        });
+        let expected = source_request(&mut source, &json!({"id":1,"frame":frame}));
+        let actual = run_command(frame.clone(), None).await;
+        assert_eq!(
+            actual,
+            stringify_lossless(expected.get("result").expect("oracle result")),
+            "frozen answer frame: {frame}"
+        );
+        let (source_status, source_response) =
+            read_question_response(&get_control_db_path(source_state.path().display().to_string()), id);
+        let (native_status, native_response) =
+            read_question_response(&get_control_db_path(native_state.path().display().to_string()), id);
+        assert_eq!(source_status, status);
+        assert_eq!(native_status, status);
+        assert_eq!(
+            normalized_question_response(source_response),
+            normalized_question_response(native_response)
+        );
+        assert_eq!(
+            source_response.get("kind").and_then(JsValue::as_string),
+            Some(&JsString::from(response_kind))
+        );
+    }
+}
+
+fn seed_open_agent_question(root: &std::path::Path) -> i64 {
+    let db = get_control_db_path(root.display().to_string());
+    let route = SupervisorReplyRoute {
+        session_id: "requester-session".into(),
+        agent_id: None,
+        request_id: "request-1".into(),
+        host: None,
+    };
+    let request_id = post_supervisor_request(
+        db.clone(),
+        &PostSupervisorRequestInput {
+            sender_session_id: "requester-session".into(),
+            project_id: "server-command-tests".into(),
+            kind: SupervisorRequestKind::Question,
+            payload: IndexMap::from([(
+                JsString::from("questions"),
+                JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+            )]),
+            reply_to: Some(js_json::to_value(&route).expect("serialize reply route")),
+            deadline_at: "9999-12-31T23:59:59.999Z".to_owned(),
+        },
+    )
+    .expect("post pending agent question");
+    Connection::open(db.to_utf8_lossy())
+        .expect("open question control database")
+        .execute(
+            "UPDATE supervisor_requests SET created_at = ?1 WHERE id = ?2",
+            params!["2026-11-27T11:00:00.000Z", request_id],
+        )
+        .expect("set deterministic question timestamp");
+    request_id
+}
+
+fn read_question_response(db: &JsString, request_id: i64) -> (String, JsObject) {
+    let (status, response): (String, String) = Connection::open(db.to_utf8_lossy())
+        .expect("open question control database")
+        .query_row(
+            "SELECT status, response_json FROM supervisor_requests WHERE id = ?1",
+            params![request_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("read persisted question response");
+    let JsValue::Object(response) = parse_lossless(&response).expect("parse persisted question response") else {
+        panic!("persisted question response is an object");
+    };
+    (status, response)
+}
+
+fn normalized_question_response(mut response: JsObject) -> JsObject {
+    response.shift_remove("revisedAt");
+    response
+}
+
 fn seed_answered_agent_question(root: &std::path::Path) {
     let db = get_control_db_path(root.display().to_string());
     let route = SupervisorReplyRoute {
@@ -555,6 +720,37 @@ impl Drop for EnvironmentGuard {
     }
 }
 
+fn answered_direct_question_state(setup: WorkerSetup) -> IndexMap<JsString, AnsweredDirectQuestion> {
+    if !matches!(setup, WorkerSetup::DirectQuestionAnswered) {
+        return IndexMap::new();
+    }
+    let mut answers = JsObject::new();
+    answers.insert("Name".into(), JsValue::String("Alice".into()));
+    let question = match JsValue::object([
+        ("questionId", JsValue::String("q1".into())),
+        ("sessionId", JsValue::String("s1".into())),
+        ("originSessionId", JsValue::String("s1".into())),
+        ("agentId", JsValue::Null),
+        ("toolCallId", JsValue::String("tool-1".into())),
+        ("blocking", JsValue::Bool(true)),
+        (
+            "questions",
+            JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+        ),
+        ("createdAt", JsValue::String("2026-11-27T12:00:00.000Z".into())),
+        ("state", JsValue::String("answered".into())),
+        ("review", JsValue::String("none".into())),
+        ("answerable", JsValue::Bool(false)),
+        ("answers", JsValue::Object(answers.clone())),
+        ("answeredBy", JsValue::String("user".into())),
+        ("delivery", JsValue::String("accepted".into())),
+    ]) {
+        JsValue::Object(question) => question,
+        _ => panic!("direct answer summary is an object"),
+    };
+    IndexMap::from([(JsString::from("q1"), AnsweredDirectQuestion { answers, question })])
+}
+
 fn worker_state(setup: WorkerSetup) -> Worker {
     let mut direct_questions = IndexMap::new();
     if matches!(setup, WorkerSetup::DirectQuestion) {
@@ -582,7 +778,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         pending: IndexMap::new(),
         clients: Vec::new(),
         direct_questions,
-        answered_direct_questions: IndexMap::new(),
+        answered_direct_questions: answered_direct_question_state(setup),
         stderr: JsString::default(),
     }
 }

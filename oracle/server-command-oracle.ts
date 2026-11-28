@@ -41,6 +41,8 @@ type Request = {
 		attachmentMode?: "observe" | "control";
 		stdinWritable?: boolean;
 		directQuestion?: boolean;
+		answeredDirectQuestion?: boolean;
+		answeredAnswers?: Record<string, string>;
 	};
 };
 type ServerCommandApi = {
@@ -99,6 +101,26 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 				createdAt: "2026-11-27T12:00:00.000Z",
 				questions: [{ question: "Name" }],
 			});
+		}
+		if (setup.answeredDirectQuestion) {
+			const answers = setup.answeredAnswers ?? {};
+			const question = {
+				questionId: "q1",
+				sessionId: setup.sessionId,
+				originSessionId: setup.sessionId,
+				agentId: null,
+				toolCallId: "tool-1",
+				blocking: true,
+				questions: [{ question: "Name" }],
+				createdAt: "2026-11-27T12:00:00.000Z",
+				state: "answered",
+				review: "none",
+				answerable: false,
+				answers,
+				answeredBy: "user",
+				delivery: "accepted",
+			};
+			worker.answeredDirectQuestions.set("q1", { answers, question });
 		}
 		workers.set(setup.sessionId, worker);
 		if (setup.attachmentMode) {
