@@ -576,6 +576,7 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
     let source_db = get_control_db_path(source_state.path().display().to_string());
     let native_db = get_control_db_path(native_state.path().display().to_string());
     for frame in [
+        json!({"id":"list","type":"list_sessions"}),
         json!({"id":"rename","type":"rename_session","sessionId":"rename-session","name":"  New title  "}),
         json!({"id":"archive","type":"archive_session","sessionId":"archive-session"}),
         json!({"id":"delete","type":"delete_session","sessionId":"delete-session"}),
@@ -585,8 +586,17 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         let expected = source_request(&mut source, &json!({"id":1,"frame":frame}));
         let actual = run_command(frame.clone(), None).await;
         let expected = expected.get("result").expect("oracle result");
-        assert_eq!(actual, stringify_lossless(expected), "frozen admin frame: {frame}");
-        if frame["type"] == "answer_question" {
+        let expected = stringify_lossless(expected);
+        let expected = if frame["type"] == "list_sessions" {
+            expected.replace(
+                &source_state.path().display().to_string(),
+                &native_state.path().display().to_string(),
+            )
+        } else {
+            expected
+        };
+        assert_eq!(actual, expected, "frozen admin frame: {frame}");
+        if frame["type"] == "answer_question" || frame["type"] == "list_sessions" {
             continue;
         }
         let (id, source_path, native_path) = match frame["type"].as_str().unwrap() {
