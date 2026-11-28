@@ -744,14 +744,16 @@ async fn list_questions_merges_local_and_cached_spoke_summaries() {
     let link = hub
         .register("spoke-host".into(), "spoke-instance".into(), Arc::new(|_| {}))
         .expect("register spoke");
-    hub.accept(
-        &link,
-        &parse_frame(json!({
+    let remote_event = parse_lossless(
+        json!({
             "type":"question_updated",
             "client":"hub",
             "question":remote_question
-        })),
-    );
+        })
+        .to_string(),
+    )
+    .expect("remote question event parses");
+    hub.accept(&link, &remote_event);
     let output = Arc::new(Mutex::new(Vec::<JsValue>::new()));
     let output_sink = Arc::clone(&output);
     let client = Arc::new(Mutex::new(Client {
