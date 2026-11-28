@@ -1835,7 +1835,7 @@ fn run_worker() {
         let request_type = request.get("type").and_then(JsValue::as_string);
         let is_rename = request_type.is_some_and(|kind| kind == "set_session_name" || kind == "clear_session_name");
         if is_rename && let Ok(path) = std::env::var("PI_SERVER_WORKER_RENAME_CAPTURE") {
-            std::fs::write(path, stringify_lossless(&request)).expect("capture worker rename request");
+            std::fs::write(path, format!("{}\n", stringify_lossless(&request))).expect("capture worker rename request");
         }
         let refuse_rename = persist_session
             && std::env::var("PI_SERVER_WORKER_TEST_RENAME_FAIL").is_ok_and(|value| value == "1")
