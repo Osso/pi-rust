@@ -263,6 +263,22 @@ async fn hub_acknowledges_one_link_and_rejects_a_live_duplicate_host() {
         .expect("hub server starts");
     wait_for_socket(&mut server, &socket_path).await;
 
+    let dashboard_stream = UnixStream::connect(&socket_path)
+        .await
+        .expect("hub accepts a dashboard client");
+    let mut dashboard = tokio::io::BufReader::new(dashboard_stream);
+    for (id, kind) in [("machines", "list_machines"), ("sessions", "list_sessions")] {
+        let request =
+            parse_lossless(format!(r#"{{"id":"{id}","type":"{kind}"}}"#)).expect("hub list request is valid JSON");
+        dashboard
+            .get_mut()
+            .write_all(format!("{}\n", stringify_lossless(&request)).as_bytes())
+            .await
+            .expect("hub list request writes");
+        let response = read_socket_frame(&mut dashboard).await;
+        assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
+    }
+
     let hello = parse_lossless(
         r#"{"type":"link_hello","version":1,"hostId":"spoke-host","serverInstanceId":"spoke-instance"}"#,
     )
@@ -290,6 +306,36 @@ async fn hub_acknowledges_one_link_and_rejects_a_live_duplicate_host() {
     assert_eq!(
         stringify_lossless(&ack),
         r#"{"type":"link_hello_ack","version":1,"hostId":"server-daemon-hub-host"}"#
+    );
+    let machine_event = read_socket_frame(&mut dashboard).await;
+    assert_eq!(
+        machine_event.get("type").and_then(JsValue::as_string),
+        Some(&"machine_updated".into())
+    );
+    assert_eq!(
+        machine_event
+            .get("machine")
+            .and_then(|machine| machine.get("hostId"))
+            .and_then(JsValue::as_string),
+        Some(&"spoke-host".into())
+    );
+    let session_event = parse_lossless(
+        r#"{"type":"session_updated","revision":1,"session":{"sessionId":"session-1","status":"running"}}"#,
+    )
+    .expect("session event is valid JSON");
+    first
+        .get_mut()
+        .write_all(format!("{}\n", stringify_lossless(&session_event)).as_bytes())
+        .await
+        .expect("spoke session event writes");
+    let published = read_socket_frame(&mut dashboard).await;
+    assert_eq!(
+        published.get("type").and_then(JsValue::as_string),
+        Some(&"session_updated".into())
+    );
+    assert_eq!(
+        published.get("hostId").and_then(JsValue::as_string),
+        Some(&"spoke-host".into())
     );
 
     let stream = UnixStream::connect(&socket_path)
