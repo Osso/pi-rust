@@ -1,6 +1,6 @@
 # Goal review evidence traceability
 
-Source: `packages/coding-agent/extensions/goal/src/goal-review-evidence.ts`, frozen pin `258073c32`. Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_review_evidence.rs`.
+Source: `packages/coding-agent/extensions/goal/src/goal-review-evidence.ts`, frozen pin `4d836f6c5`. Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/goal/goal_review_evidence.rs`.
 
 | Source symbol / branches | Native mapping / proof |
 |---|---|
@@ -12,8 +12,9 @@ Source: `packages/coding-agent/extensions/goal/src/goal-review-evidence.ts`, fro
 | Mailbox answers: close the matching open request; retain only successful user answers | `append_mailbox_message`; request matching, answer extraction, cancellation and Supervisor exclusion |
 | `MAX_USER_MESSAGES`: retain the latest 20 nonempty, non-extension user messages per session | `record_user_message`; sequence proves the 20-message bound and blocking-answer inclusion |
 | `consumeEvidence`: same goal only, consume the reviewed prefix, preserve later events, remove an empty field | `consume_evidence`; late evidence, zero count, replacement goal and full consumption |
-| `createEvidenceReview`: merge nonempty `userMessages`, `openQuestions`, and `conversationEvents` without overwriting absent evidence fields | `assemble_review_payload` and `create_evidence_review`; exact frozen payload snapshots |
+| `readActiveAgentEvidence`: read `list_agents` for `parentId: "main"`; include only active agents as `{id, name, type, lifecycle}`; turn listing errors into `activeAgentsError` without stopping review | `goal_scheduling::list_active_child_agents` and the review callback; `goal_extension::goal_reviews_include_active_agents_and_report_listing_errors` |
+| `createEvidenceReview`: merge nonempty `userMessages`, `openQuestions`, and `conversationEvents`; add nonempty `activeAgents` or `activeAgentsError` without replacing absent evidence fields | `assemble_review_payload`, `active_agents_value`, and `create_evidence_review`; frozen payload snapshots and active-agent behavior test |
 
-Proof: `goal_review_evidence::goal_review_evidence_matches_frozen_user_messages_mailbox_answers_and_consumption` compares the Rust controller with the pinned TypeScript oracle across user requests, queued questions, mailbox answers, payload assembly, and evidence consumption. It passed in `/tmp/pi-rust-repin2/ext-b/goal-focused-tests-final3.log` as part of the 52-test focused goal suite.
+Proof: `goal_review_evidence::goal_review_evidence_matches_frozen_user_messages_mailbox_answers_and_consumption` compares the Rust controller with the pinned TypeScript oracle across user requests, queued questions, mailbox answers, payload assembly, and evidence consumption. `goal_extension::goal_reviews_include_active_agents_and_report_listing_errors` checks active filtering, field mapping, and the nonfatal listing-error payload. Both passed in `/tmp/pi-rust-repin4/misc/goal-active-agents-focused-final2.log`.
 
 Out of scope: adversarial input shapes and independent async scheduling races follow the shared parity exclusions in `AGENTS.md`.

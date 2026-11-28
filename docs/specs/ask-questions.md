@@ -19,6 +19,7 @@ Frozen `core/tools/ask-questions.ts`, `ask-questions-panel.ts`, and `extensions/
 - [x] Pass the explicit SDK session to ask-questions notifications. Use its trimmed session name, or the cwd basename and first eight session-ID units when the name is empty; do not depend on the runtime provider.
 
 - [x] Render answers on the call row as results arrive. A retained result component is returned unchanged, including its existing text; incompatible retained call components fail with the frozen TypeError.
+- [x] In RPC mode, use `ExtensionUiContext.questions` when the UI supports it. Forward each question option, including optional `preview`, plus `blocking` and the tool-call ID. Preserve per-UI FIFO and let user abort or a winning Supervisor answer dismiss the active RPC dialog. Return the frozen unavailable error when the RPC UI does not support questions.
 
 ## How it works
 
@@ -28,7 +29,7 @@ Frozen `core/tools/ask-questions.ts`, `ask-questions-panel.ts`, and `extensions/
 
 ## Implementation inventory
 
-- `src/core/tools/ask_questions.rs` — explicit blocking, validation, per-UI FIFO and queued inbox delivery.
+- `src/core/tools/ask_questions.rs` — explicit blocking, validation, per-UI FIFO, queued inbox delivery, and RPC question dispatch.
 - `src/core/tools/ask_questions_panel.rs` — UI-local tabbed panel and first-answer completion.
 - `src/core/tools/ask_questions_supervisor.rs` — routed Supervisor question requests and reply handling.
 - `src/bundled_extensions/agents_core/question_relay_tools.rs` — parent request and direct-child answer routing.
@@ -40,6 +41,7 @@ Paths above are relative to `crates/pi-coding-agent/`.
 
 - `crates/pi-coding-agent/tests/question_relay.rs`
 - `crates/pi-coding-agent/tests/ask_questions_tool.rs`
+- `crates/pi-coding-agent/tests/differential_question_queue.rs` — RPC answer, FIFO, abort, nonblocking delivery, and Supervisor-win dialog dismissal.
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_panel.rs` (unit tests)
 - `crates/pi-coding-agent-tools/src/core/tools/ask_questions_supervisor.rs` (unit tests)
 - `crates/pi-coding-agent/tests/differential_agents_core_deterministic.rs::registration_metadata_matches_the_pinned_typescript_registration`

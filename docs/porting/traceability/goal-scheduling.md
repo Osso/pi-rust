@@ -1,3 +1,7 @@
+# Goal scheduling — re-pin `4d836f6c5`
+
+The pin adds `listActiveChildAgents`: call `list_agents` for the main session, retain active child agents, and return their identity, display name, type, and lifecycle for goal-review evidence. Listing errors are converted by the evidence controller into `activeAgentsError` so they do not block review. `goal_extension::goal_reviews_include_active_agents_and_report_listing_errors` proves active filtering, field mapping, and the nonfatal error payload.
+
 # Goal scheduling — re-pin `e731bb033`
 
 The pin adds two observable wait rules. A successful `wait_agent` result with `details.timedOut === true` is only a wait-slice timeout: issue another wait with the same abort signal and keep the original 55-minute review deadline. A real wake claims the wait epoch and emits `onAgentWake`; when the parent turn is not idle, retain the wake evidence and retry review after the turn ends instead of reviewing during the run.

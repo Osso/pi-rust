@@ -35,7 +35,6 @@ use crate::questions::question_center::{
     lookup_question_session_names, open_question_center, panel_questions, session_name_key,
 };
 
-const QUIT: &str = "Quit";
 const ASK_FOLLOW_UP: &str = "Ask a follow-up";
 const BACK: &str = "Back";
 const REVISE: &str = "Revise the answer";
@@ -57,7 +56,6 @@ enum ViewState {
 }
 
 enum QuestionsEvent {
-    ListAction(JsString),
     Entry(Box<QuestionEntry>),
     Cancel,
     ToggleAll,
@@ -223,14 +221,7 @@ impl QuestionsApp {
             entries,
             session_names,
             now_ms: pi_js_compat::date::js_now_millis() as i64,
-            closing_actions: vec![QUIT.into()],
             keybindings: self.keybindings.clone(),
-            on_action: Rc::new({
-                let sender = sender.clone();
-                move |action| {
-                    let _ = sender.send(QuestionsEvent::ListAction(action));
-                }
-            }),
             on_entry: Rc::new({
                 let sender = sender.clone();
                 move |entry| {
@@ -615,8 +606,6 @@ impl QuestionsApp {
 
     fn handle_event(&mut self, event: QuestionsEvent) {
         match event {
-            QuestionsEvent::ListAction(action) if action == QUIT => self.closed = true,
-            QuestionsEvent::ListAction(_) => {}
             QuestionsEvent::Entry(entry) => match *entry {
                 QuestionEntry::Agent(entry) => self.show_agent_question(*entry),
                 QuestionEntry::User(entry) => self.show_user_question(entry),
@@ -778,7 +767,7 @@ fn read_local_host_name() -> JsString {
 fn filter_visible_entries(entries: &[QuestionEntry], show_all: bool) -> Vec<QuestionEntry> {
     entries
         .iter()
-        .filter(|entry| show_all || !is_unanswered(entry))
+        .filter(|entry| show_all || is_unanswered(entry))
         .cloned()
         .collect()
 }
@@ -1006,6 +995,45 @@ mod tests {
         assert!(!is_unanswered(&QuestionEntry::Agent(agent_entry(
             AgentQuestionState::Cancelled
         ))));
+    }
+
+    #[test]
+    fn unanswered_filter_selects_waiting_rows_and_all_mode_keeps_history() {
+        let open_user = UserQuestionEntry {
+            ref_id: "open-user".into(),
+            id: 1,
+            created_at: "2026-11-26T10:00:00.000Z".to_owned(),
+            session: SessionAddress {
+                session_id: "worker".into(),
+                host: None,
+            },
+            question: "Why did the build fail?".into(),
+            parent_id: None,
+            state: UserQuestionStatus::Open,
+            answer: None,
+            answered_at: None,
+        };
+        let answered_user = UserQuestionEntry {
+            state: UserQuestionStatus::Answered,
+            ..open_user.clone()
+        };
+        let entries = vec![
+            QuestionEntry::User(open_user.clone()),
+            QuestionEntry::User(answered_user),
+            QuestionEntry::Agent(agent_entry(AgentQuestionState::Open)),
+            QuestionEntry::Agent(agent_entry(AgentQuestionState::Supervisor)),
+            QuestionEntry::Agent(agent_entry(AgentQuestionState::Answered)),
+            QuestionEntry::Agent(agent_entry(AgentQuestionState::Cancelled)),
+        ];
+        assert_eq!(
+            filter_visible_entries(&entries, false),
+            vec![
+                QuestionEntry::User(open_user),
+                QuestionEntry::Agent(agent_entry(AgentQuestionState::Open)),
+                QuestionEntry::Agent(agent_entry(AgentQuestionState::Supervisor)),
+            ]
+        );
+        assert_eq!(filter_visible_entries(&entries, true), entries);
     }
 
     #[test]

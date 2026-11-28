@@ -9,6 +9,7 @@ use crate::core::extensions::types::{
 };
 use crate::core::tools::ask_questions::{read_queued_question_answers, read_queued_question_request_id};
 
+use super::goal_scheduling::ActiveAgentEvidence;
 use super::goal_state::{load_or_migrate_active_goal, save_goal};
 use super::goal_types::{
     Goal, GoalEvidenceReview, GoalReviewEvidenceEvent, GoalReviewInput, GoalSupervisorReview, ReviewedGoalResponse,
@@ -35,6 +36,8 @@ struct OpenQuestionRequest {
 }
 
 type SharedUserEvidence = Arc<Mutex<HashMap<JsString, UserReviewContext>>>;
+pub type ActiveAgentEvidenceReader =
+    Arc<dyn Fn() -> BoxFuture<'static, Result<Vec<ActiveAgentEvidence>, HandlerError>> + Send + Sync>;
 
 fn append_evidence(ctx: &ExtensionContext, evidence: GoalReviewEvidenceEvent) -> Result<(), HandlerError> {
     let cwd = ctx.cwd()?;
@@ -177,6 +180,22 @@ fn open_questions_value(requests: Vec<OpenQuestionRequest>) -> JsValue {
     JsValue::Array(questions)
 }
 
+fn active_agents_value(agents: Vec<ActiveAgentEvidence>) -> JsValue {
+    JsValue::Array(
+        agents
+            .into_iter()
+            .map(|agent| {
+                let mut value = JsObject::new();
+                value.insert("id".into(), JsValue::String(agent.id));
+                value.insert("name".into(), JsValue::String(agent.name));
+                value.insert("type".into(), JsValue::String(agent.agent_type));
+                value.insert("lifecycle".into(), JsValue::String(agent.lifecycle));
+                JsValue::Object(value)
+            })
+            .collect(),
+    )
+}
+
 fn assemble_review_payload(
     mut payload: JsObject,
     user: UserReviewContext,
@@ -200,10 +219,15 @@ fn assemble_review_payload(
     Ok(payload)
 }
 
-fn create_evidence_review(review_goal: GoalSupervisorReview, sessions: SharedUserEvidence) -> GoalEvidenceReview {
+fn create_evidence_review(
+    review_goal: GoalSupervisorReview,
+    sessions: SharedUserEvidence,
+    list_active_agents: ActiveAgentEvidenceReader,
+) -> GoalEvidenceReview {
     Arc::new(move |input: GoalReviewInput| {
         let review_goal = Arc::clone(&review_goal);
         let sessions = sessions.clone();
+        let list_active_agents = Arc::clone(&list_active_agents);
         Box::pin(async move {
             let cwd = input.ctx.cwd()?;
             let session = input.ctx.session_manager()?;
@@ -216,7 +240,16 @@ fn create_evidence_review(review_goal: GoalSupervisorReview, sessions: SharedUse
                 .get(&session.get_session_id())
                 .cloned()
                 .unwrap_or_default();
-            let payload = assemble_review_payload(input.payload, user, &conversation_events)?;
+            let mut payload = assemble_review_payload(input.payload, user, &conversation_events)?;
+            match list_active_agents().await {
+                Ok(agents) if !agents.is_empty() => {
+                    payload.insert("activeAgents".into(), active_agents_value(agents));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    payload.insert("activeAgentsError".into(), JsValue::String(error.message));
+                }
+            }
             let decision = review_goal(GoalReviewInput {
                 kind: input.kind,
                 payload,
@@ -232,10 +265,13 @@ fn create_evidence_review(review_goal: GoalSupervisorReview, sessions: SharedUse
 }
 
 /// `createGoalReviewEvidenceController`.
-pub fn create_goal_review_evidence_controller(review_goal: GoalSupervisorReview) -> GoalReviewEvidenceController {
+pub fn create_goal_review_evidence_controller(
+    review_goal: GoalSupervisorReview,
+    list_active_agents: ActiveAgentEvidenceReader,
+) -> GoalReviewEvidenceController {
     let sessions = SharedUserEvidence::default();
     GoalReviewEvidenceController {
-        review: create_evidence_review(review_goal, sessions.clone()),
+        review: create_evidence_review(review_goal, sessions.clone(), list_active_agents),
         sessions,
     }
 }

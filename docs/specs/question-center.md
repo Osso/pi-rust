@@ -24,6 +24,7 @@ The question center reads and updates agent questions and user questions through
 - [x] Render the question table within the terminal width, with aligned columns, compact age values, and a session-name or short-ID label.
 - [x] The unanswered filter includes open user questions and open or Supervisor-owned agent questions; answered and cancelled agent questions appear in all-history mode.
 - [x] Move the selection with the question-list keys, confirm a row, and retain the selected reference when rows are inserted.
+- [x] Keep the empty question list free of action rows. Navigation and confirm do nothing when there are no questions; Escape cancels the view.
 - [x] Parse a manual `host:session-id` target at the last separator and preserve Unicode session text.
 
 ## How it works
@@ -46,7 +47,7 @@ The question center reads and updates agent questions and user questions through
 - `crates/pi-coding-agent/tests/question_center.rs` — frozen-source listing, reference reads, agent `toolCallId`/`blocking`, answers, revisions, follow-ups, and stored-mail effects.
 - `crates/pi-coding-agent/src/cli/questions_control.rs` — help, list, answer, ask, and follow-up command behavior.
 - `crates/pi-coding-agent/src/cli/questions_list.rs` — age formatting, row contents, bounded rendering, selection, and selection retention.
-- `crates/pi-coding-agent/src/cli/questions_tui.rs` — unanswered filtering, manual-target parsing, and command routing.
+- `crates/pi-coding-agent/src/cli/questions_tui.rs` — unanswered filtering (`unanswered_filter_selects_waiting_rows_and_all_mode_keeps_history`), manual-target parsing, and command routing.
 - `crates/pi-coding-agent/tests/supervisor_mail.rs` — frozen mail bodies and remote-name lookup route cleanup.
 
 ## Known gaps (current cycle)

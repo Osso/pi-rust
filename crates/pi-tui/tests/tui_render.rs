@@ -482,7 +482,7 @@ fn clears_reserved_kitty_image_rows_before_drawing_appended_placements() {
 }
 
 #[test]
-fn falls_back_to_full_redraw_when_kitty_image_pre_clear_would_scroll() {
+fn falls_back_to_full_redraw_when_kitty_image_is_taller_than_the_screen() {
     with_kitty_caps(|| {
         let (terminal, handle) = concrete(40, 2);
         let tui = TUI::new(handle);
@@ -514,7 +514,7 @@ fn falls_back_to_full_redraw_when_kitty_image_pre_clear_would_scroll() {
 }
 
 #[test]
-fn reserves_kitty_image_rows_before_drawing_during_full_redraw_fallbacks() {
+fn appended_kitty_image_scrolls_without_a_full_redraw() {
     with_kitty_caps(|| {
         let (terminal, handle) = concrete(40, 5);
         let tui = TUI::new(handle);
@@ -541,6 +541,68 @@ fn reserves_kitty_image_rows_before_drawing_during_full_redraw_fallbacks() {
             ],
         );
         tui.request_render(false);
+        wait(&tui, &terminal);
+
+        let writes = terminal.borrow().writes();
+        assert_eq!(tui.full_redraws(), redraws_before);
+        assert!(!writes.contains("\x1b[2J"));
+        assert!(!writes.contains("\x1b[3J"));
+        assert!(writes.contains(&(JsString::from("\x1b[2K\r\n\x1b[2K\r\n\x1b[2K\x1b[2A") + &image + "\x1b[2B")));
+        let viewport = terminal.borrow().viewport();
+        assert_eq!(viewport.first().map(String::as_str), Some("l4"));
+        assert_eq!(viewport.last().map(String::as_str), Some("after"));
+
+        set_lines_owned(
+            &state,
+            vec![
+                JsString::from("l0"),
+                JsString::from("l1"),
+                JsString::from("l2"),
+                JsString::from("l3"),
+                JsString::from("l4"),
+                image,
+                JsString::default(),
+                JsString::default(),
+                JsString::from("after"),
+                JsString::from("more"),
+            ],
+        );
+        tui.request_render(false);
+        wait(&tui, &terminal);
+        assert_eq!(tui.full_redraws(), redraws_before);
+        assert_eq!(terminal.borrow().viewport().last().map(String::as_str), Some("more"));
+        tui.stop().unwrap();
+    });
+}
+
+#[test]
+fn reserves_kitty_image_rows_before_drawing_during_full_redraw_fallbacks() {
+    with_kitty_caps(|| {
+        let (terminal, handle) = concrete(40, 5);
+        let tui = TUI::new(handle);
+        let (child, state) = test_component(&["l0", "l1", "l2", "l3", "l4"]);
+        tui.add_child(child);
+        tui.start().unwrap();
+        wait(&tui, &terminal);
+        let redraws_before = tui.full_redraws();
+        terminal.borrow_mut().clear_writes();
+
+        let image = kitty(3, 3, None);
+        set_lines_owned(
+            &state,
+            vec![
+                JsString::from("l0"),
+                JsString::from("l1"),
+                JsString::from("l2"),
+                JsString::from("l3"),
+                JsString::from("l4"),
+                image.clone(),
+                JsString::default(),
+                JsString::default(),
+                JsString::from("after"),
+            ],
+        );
+        tui.request_render(true);
         wait(&tui, &terminal);
 
         let writes = terminal.borrow().writes();

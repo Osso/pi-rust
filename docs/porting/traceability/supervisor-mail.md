@@ -1,11 +1,12 @@
 # Supervisor mail re-pin
 
-Source: `packages/coding-agent/src/supervisor/mail.ts` at `258073c32`; storage dependency: `core/session-control-db/supervisor.ts`.
+Source: `packages/coding-agent/src/supervisor/mail.ts` at `4d836f6c5`; storage dependency: `core/session-control-db/supervisor.ts`.
 
 ## API mapping
 
 | Frozen export | Rust mapping |
 | --- | --- |
+| `STORE_PATH` (exported at the current pin) | `tools/src/supervisor/mail.rs::STORE_PATH`, shared by Supervisor mail and interrupt producers. |
 | `sendSupervisorReply`, `sendRemoteSupervisorRequest`, `sendRemoteSupervisorCancel`, `sendSessionInspectionRequest` | `pi-coding-agent-storage::core::supervisor_mail` persists canonical `supervisor-mail` rows; `pi-coding-agent-tools::supervisor::mail` exposes the caller API. |
 | `submitSupervisorRequest`, `cancelSubmittedSupervisorRequest` | Local route-aware DB operation or remote mailbox queue in `tools/src/supervisor/mail.rs`; cancellation can carry optional local question answers. |
 | `isSessionInspectionRequest`, `answerSessionInspectionRequest`, `describeSession` | Storage mail-ID predicate, inspection-answer queue helper, and local session description; `host_relay_store.rs` commits the inbound cursor before queuing the reply. |
@@ -29,6 +30,7 @@ VERIFIED: current re-pin mail tests pass 9/9 (`/tmp/pi-rust-repin3/cli-ext3/supe
 
 - `repin_control_requests::supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways` — TypeScript and Rust create/read routed rows; source and native cancellation cover pending and completed-question states; exact route JSON with an unknown nested property is compared.
 - `supervisor_mail::remote_mail_producer_bodies_match_frozen_source` — source and native remote request/cancel/reply producers write byte-identical JSON bodies.
+- `supervisor_mail::supervisor_interrupt_persistence_matches_frozen_source_bidirectionally` — source and native interrupt producers persist matching message payloads and relay mailbox rows after normalizing random IDs and timestamps.
 - `supervisor_mail::request_ingestion_persists_routes_created_by_source_and_native_mail` — each runtime ingests the other's request envelope and cancellation; request ingestion restores the relay host in `replyTo`.
 - `supervisor_mail::inspection_mail_and_answer_bodies_match_frozen_source` — inspection request/answer envelopes and the prefix predicate match source.
 - `supervisor_mail::session_name_inspection_mail_matches_frozen_source` — `answer_session_inspection_request` forwards both `describe` and `lookup_session_names` callbacks; name-only replies match the frozen relay body and do not read a transcript.

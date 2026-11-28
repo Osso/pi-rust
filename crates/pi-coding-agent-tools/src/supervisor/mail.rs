@@ -19,6 +19,7 @@ use crate::core::session_control_db::{
 use crate::core::supervisor_mail as store;
 use crate::supervisor::request_wake::notify_supervisor_request;
 
+pub const STORE_PATH: &str = "supervisor-mail";
 const REPLY_PREFIX: &str = "supervisor_response:";
 const INSPECT_NAMES_REPLY_PREFIX: &str = "supervisor_inspect_names_reply:";
 const REQUEST_PREFIX: &str = "supervisor_request:";

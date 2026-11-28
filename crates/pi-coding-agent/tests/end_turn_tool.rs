@@ -9,7 +9,7 @@ use pi_ai::types::{
 };
 use pi_coding_agent::core::extensions::ExtensionContext;
 use pi_coding_agent::core::extensions::types::ContextTool;
-use pi_coding_agent::core::tools::end_turn::{EndTurnTool, parameters};
+use pi_coding_agent::core::tools::end_turn::{EndTurnTool, PROMPT_GUIDELINES, parameters};
 use pi_js_compat::js_json;
 use serde_json::json;
 
@@ -40,6 +40,14 @@ fn assistant_message(content: Vec<AssistantContent>) -> AgentMessage {
     let mut message = AssistantMessage::empty("faux", "faux", "faux-1", 0.0);
     message.content = content;
     AgentMessage::Assistant(Box::new(message))
+}
+
+#[test]
+fn prompt_guideline_marks_thinking_as_private() {
+    assert_eq!(
+        PROMPT_GUIDELINES[2],
+        "Private thinking is never shown to the user. When responding to the user, write the reply as assistant text before calling end_turn."
+    );
 }
 
 #[test]
@@ -149,7 +157,7 @@ async fn rejects_thinking_only_end_turn_after_the_latest_user_prompt() {
         .expect_err("private thinking must not count as a visible reply");
     assert_eq!(
         error.message,
-        "Cannot end the main turn without a visible reply to the latest user prompt. Thinking is never shown; write the reply as assistant text, then call end_turn again."
+        "Cannot end the main turn without a visible reply to the latest user prompt. Private thinking is never shown. When responding to the user, write the reply as assistant text before calling end_turn."
     );
 }
 

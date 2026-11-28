@@ -1,6 +1,6 @@
 # `components/custom-editor.ts`
 
-Authority: whole 138-line [common-pin](../source-lock.json) module; [contract](../../specs/custom-editor.md).
+Authority: whole 155-line `custom-editor.ts` at pin `4d836f6c5` ([source lock](../source-lock.json)); [contract](../../specs/custom-editor.md).
 Rust: `crates/pi-coding-agent-ui/src/modes/interactive/components/custom_editor.rs`.
 
 | Export / branch | Rust representation | Proof |
@@ -11,6 +11,7 @@ Rust: `crates/pi-coding-agent-ui/src/modes/interactive/components/custom_editor.
 | extension shortcut before all app checks | deferred callback; resume rechecks actual editor state | mounted `AnyEditorHandle` callback re-entry RED→GREEN; shortcut consumes before paste/action, or changes text before empty-exit check |
 | paste consumes with/without callback | `dispatch_consumed` | frozen cases with callback and without; callback re-entry |
 | interrupt dynamic/registered/no handler; autocomplete | `dispatch_app_binding`; registered return ignored | frozen routing; actual combined autocomplete opens, first Escape cancels without callback, second invokes dynamic escape; native existing interrupt test |
+| Follow-up confirms an open autocomplete result before invoking the action | `CustomEditor` dispatches `Editor::confirm_autocomplete`; slash-command completion submits, while file completion only inserts | `differential_custom_editor::follow_up_confirms_autocomplete_before_queuing` covers a slash command and a typed one-item file completion, including the second follow-up submission. |
 | exit empty/nonempty; dynamic/registered/no callback | same dispatch branch | frozen false-return exit/dynamic exit; existing nonempty suppression + empty exit |
 | remaining handlers fall through to next match/base Editor | `dispatch_action` plus `EditorInput::Callback`/`Resume` | 14 frozen routing scenarios include ordered text mutations, raw units, two false handlers then base insertion, and later true consumption |
 | `addToHistory`, `recordNewestHistoryEntry`, `sameHistory` | inherited memory update, native history comparison, typed DB error | real frozen DB differential: trim, duplicate/empty no-op, cap, filtered migration, normal write, reopen; failed-write memory mutation and duplicate retry match frozen |

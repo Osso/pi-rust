@@ -1,6 +1,6 @@
 # tui.ts frozen traceability
 
-Reference: immutable `4f9e6f8a4`, `packages/tui/src/tui.ts` (2388 lines).
+Reference: immutable `4d836f6c5`, `packages/tui/src/tui.ts` (2374 lines).
 Rust frozen-mapped implementation: `crates/pi-tui/src/tui.rs::TuiRenderer`, exported as concrete root `TUI`. Frozen has one TUI class, not the later TuiBase/TuiMainScreen hierarchy. Internal later renderers remain for Q2/Q13 consumers; they are not frozen root exports. [Q1 proof](../q1-tui-core-proof.md).
 
 | Frozen exports/function group | Rust representation | Current proof |
@@ -16,7 +16,7 @@ Rust frozen-mapped implementation: `crates/pi-tui/src/tui.rs::TuiRenderer`, expo
 | OSC11/color-scheme queries/notifications, consume methods | pollable handles instead of promises; expired OSC11 queries retain reply order | color parser proof + late-reply full-stream differential |
 | line resets, cursor extraction/positioning | same normalization/segment reset/visible viewport cursor search | tui_render, render_region and source byte streams |
 | Kitty header/ids/reserved rows/delete/expanded diff range | same integer parsing and placement/deletion behavior | tui_render and kitty-header regression |
-| doRender/commit frame; full/visible/differential render | frozen in-place visible repaint after upward shrink; image fallback remains full render; no full render when forbidden by flow update | full-stream shrink/resize/Termux/fixed-cell/overlay matrix + empty-flow RED/GREEN |
+| doRender/commit frame; full/visible/differential render | frozen in-place visible repaint after upward shrink; full-render fallback remains for Kitty images taller than the screen; appended images scroll into view without a full render when they fit | full-stream shrink/resize/Termux/fixed-cell/overlay matrix + empty-flow RED/GREEN + appended-image regression |
 | debug redraw/crash logs, PI_TUI_DEBUG dump | default HOME/.pi/agent; ISO headers; exact dump labels/JSON/output payload in /tmp/tui; append failures propagate | differential_tui_debug, differential_tui_debug_failures, tui_render logging cases |
 
 ## Removal of old-only renderer mode (2026-10-22)
@@ -56,9 +56,13 @@ catching, relaxed comparison or runtime change is introduced.
 
 ## Re-pin 258073c32 delta (closed)
 
-The new `scrollback.ts` helper and its `tui.ts` call site are ported. When a changed row is above the viewport, Rust compares the previous viewport rows with the corresponding suffix in the next render. It repaints from the shifted top only when that suffix is unchanged; otherwise it keeps the previous top. Kitty-image rows still force a full-render fallback. See [scrollback traceability](scrollback.md).
+The new `scrollback.ts` helper and its `tui.ts` call site are ported. When a changed row is above the viewport, Rust compares the previous viewport rows with the corresponding suffix in the next render. It repaints from the shifted top only when that suffix is unchanged; otherwise it keeps the previous top. Kitty-image rows force a full-render fallback only when the image is taller than the screen. See [scrollback traceability](scrollback.md).
 
 Other observable deltas are covered: same-size resize events repaint only the live viewport, including reserved Kitty-image rows; stale cursor markers are all removed after the first marker selects the hardware-cursor position; overlays default their maximum height to available space and hide the highest-focus-order overlay; and cursor hiding is skipped after stop. Focus reports do not enable terminal reporting, defer normal renders, or block fixed-cell/render-region updates. Region-line assignment and Rust's splice are equivalent for valid regions because rendering must return exactly `rect.height` rows and placement is bounded by the existing frame.
+
+## Re-pin 4d836f6c5: appended Kitty images
+
+Appending a Kitty image that extends below the viewport now scrolls reserved rows into view and stays on the differential-render path when its height fits the terminal. A full-render fallback remains when the image is taller than the screen. `tui_render::appended_kitty_image_scrolls_without_a_full_redraw` checks scroll bytes, viewport content, no full clear, and later differential output; `falls_back_to_full_redraw_when_kitty_image_is_taller_than_the_screen` checks the height limit; the full-redraw reservation test checks explicit forced rendering.
 
 ## Re-pin e731bb033 (2026-11-26)
 

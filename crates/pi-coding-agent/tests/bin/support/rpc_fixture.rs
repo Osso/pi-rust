@@ -267,6 +267,7 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
                                 pi_coding_agent::core::extensions::types::ExtensionUiQuestionOption {
                                     label: "Blue".into(),
                                     description: Some("Cool".into()),
+                                    preview: Some("#0000ff".into()),
                                 },
                             ]),
                             multi_select: Some(false),

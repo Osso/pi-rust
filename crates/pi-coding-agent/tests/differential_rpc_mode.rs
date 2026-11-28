@@ -1028,6 +1028,7 @@ fn rpc_questions_dialog_round_trips_answers_and_request_options() {
     assert_eq!(source_request["blocking"], true);
     assert_eq!(source_request["toolCallId"], "tool-42");
     assert_eq!(source_request["questions"][0]["question"], "Favorite color?");
+    assert_eq!(source_request["questions"][0]["options"][0]["preview"], "#0000ff");
     for (harness, request) in [(&mut session.ts, source_request), (&mut session.rust, native_request)] {
         harness.send(&format!(
             r#"{{"type":"extension_ui_response","id":{},"answers":{{"Favorite color?":"Blue"}}}}"#,

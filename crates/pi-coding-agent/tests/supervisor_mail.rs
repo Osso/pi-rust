@@ -4,13 +4,16 @@ use std::time::Duration;
 pub(crate) static REPLY_WATCHER_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 use crate::shared_oracle as oracle;
+use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind, RuntimeMailboxMessageStatus,
     RuntimeMailboxStoreRef, SupervisorReplyRoute, SupervisorRequestKind, SupervisorRequestStatus,
     claim_next_supervisor_request, list_runtime_mailbox_listeners, list_runtime_mailbox_messages,
-    list_runtime_mailbox_messages_for_session, read_supervisor_request, register_runtime_mailbox_listener,
+    list_runtime_mailbox_messages_for_session, read_runtime_mailbox_message_for_delivery, read_supervisor_request,
+    register_runtime_mailbox_listener,
 };
 use pi_coding_agent::core::supervisor_mail::supervisor_route_key;
+use pi_coding_agent::supervisor::interrupt::send_supervisor_interrupt;
 use pi_coding_agent::supervisor::mail::{
     self as native_mail, SupervisorAddress, SupervisorRequestInput, cancel_submitted_supervisor_request,
     deliver_supervisor_mail, mark_supervisor_question_answered_locally, send_session_inspection_request,
@@ -129,6 +132,35 @@ fn source_message_body(ts: &mut oracle::TsOracle, path: &str, message_id: &JsStr
         .expect("source mailbox message exists")
 }
 
+fn normalize_interrupt_payload(payload: &str, target_session_id: &JsString) -> JsValue {
+    let JsValue::Object(mut message) = js_json::parse_lossless(payload).unwrap() else {
+        panic!("stored interrupt payload is an object");
+    };
+    let stable_id = JsString::from("supervisor_interrupt:") + target_session_id + ":fixed";
+    message.insert("id".into(), JsValue::String(stable_id.clone()));
+    message.shift_remove("createdAt");
+    message.shift_remove("updatedAt");
+    if let Some(JsValue::Object(mut store_ref)) = message.get("storeRef").cloned() {
+        store_ref.insert("messageId".into(), JsValue::String(stable_id));
+        message.insert("storeRef".into(), JsValue::Object(store_ref));
+    }
+    JsValue::Object(message)
+}
+
+fn assert_interrupt_id(message: &JsValue, target_session_id: &JsString) {
+    let message_id = message
+        .get("storeRef")
+        .and_then(JsValue::as_object)
+        .and_then(|store_ref| store_ref.get("messageId"))
+        .and_then(JsValue::as_string)
+        .expect("interrupt has a stored message ID");
+    let prefix = JsString::from("supervisor_interrupt:") + target_session_id + ":";
+    assert!(
+        message_id.starts_with(&prefix),
+        "unexpected interrupt ID: {message_id:?}"
+    );
+}
+
 fn native_message_body(path: &str, message_id: &JsString) -> JsString {
     list_runtime_mailbox_messages_for_session(path, "supervisor-mail")
         .unwrap()
@@ -224,6 +256,100 @@ fn remote_mail_producer_bodies_match_frozen_source() {
     assert_eq!(
         source_message_body(&mut source, &source_path, &reply_id),
         native_message_body(&native_path, &reply_id)
+    );
+}
+
+#[test]
+fn supervisor_interrupt_persistence_matches_frozen_source_bidirectionally() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source_path = database(&temporary, "source-interrupt.sqlite");
+    let native_path = database(&temporary, "native-interrupt.sqlite");
+    let host = remote_host();
+    let supervisor_session_id = JsString::from("supervisor-session");
+    let target_session_id = JsString::from("worker-session");
+    let reason = JsString::from("  skip the stuck build  ");
+    let target = SupervisorAddress {
+        session_id: target_session_id.clone(),
+        host: Some(host.clone()),
+    };
+    let mut source = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
+
+    oracle_call(
+        &mut source,
+        "interrupt",
+        "sendSupervisorInterrupt",
+        &source_path,
+        json!([
+            source_path,
+            supervisor_session_id,
+            {"sessionId": target_session_id, "host": host}
+            , reason
+        ]),
+    );
+    let source_messages = list_runtime_mailbox_messages(&source_path).unwrap();
+    assert_eq!(source_messages.len(), 1);
+    let source_message = &source_messages[0];
+    assert_eq!(
+        source_message.body,
+        "Supervisor interrupt: skip the stuck build\nIf a tool call or turn was running, the Supervisor stopped it. Continue your work with this in mind."
+    );
+    assert_eq!(source_message.sender.session_id, "supervisor-session");
+    assert_eq!(source_message.recipient.session_id, "worker-session");
+    assert_interrupt_id(&js_json::to_value(source_message).unwrap(), &target_session_id);
+    let source_payload = read_runtime_mailbox_message_for_delivery(&source_path, source_message.id)
+        .unwrap()
+        .expect("source interrupt row exists");
+    assert!(!source_payload.payload_valid);
+    let source_payload_data = source_payload.payload_data.expect("source payload bytes");
+
+    send_supervisor_interrupt(&JsString::from(&native_path), &supervisor_session_id, &target, &reason).unwrap();
+    let native_messages = list_runtime_mailbox_messages(&native_path).unwrap();
+    assert_eq!(native_messages.len(), 1);
+    let native_message = &native_messages[0];
+    assert_eq!(native_message.body, source_message.body);
+    assert_eq!(native_message.sender, source_message.sender);
+    assert_eq!(native_message.recipient, source_message.recipient);
+    assert_eq!(native_message.kind, source_message.kind);
+    assert_eq!(
+        native_message.store_ref.session_path,
+        source_message.store_ref.session_path
+    );
+    assert_interrupt_id(&js_json::to_value(native_message).unwrap(), &target_session_id);
+    let native_payload = read_runtime_mailbox_message_for_delivery(&native_path, native_message.id)
+        .unwrap()
+        .expect("native interrupt row exists");
+    assert!(!native_payload.payload_valid);
+    let native_payload_data = native_payload.payload_data.expect("native payload bytes");
+    assert_eq!(
+        js_json::stringify_lossless(&normalize_interrupt_payload(&source_payload_data, &target_session_id)),
+        js_json::stringify_lossless(&normalize_interrupt_payload(&native_payload_data, &target_session_id))
+    );
+
+    let source_relay = oracle_call(
+        &mut source,
+        "store",
+        "nextRelayMailbox",
+        &source_path,
+        json!([source_path, host]),
+    );
+    let native_relay = next_relay_mailbox(&JsString::from(&native_path), &host)
+        .unwrap()
+        .expect("native remote interrupt is queued for relay");
+    assert_eq!(
+        source_relay.get("sessionPath").and_then(JsValue::as_string),
+        Some(&JsString::from("supervisor-mail"))
+    );
+    assert_eq!(native_relay.session_path, "supervisor-mail");
+    assert!(
+        source_relay
+            .get("messageId")
+            .and_then(JsValue::as_string)
+            .is_some_and(|message_id| message_id.starts_with(JsString::from("supervisor_interrupt:worker-session:")))
+    );
+    assert!(
+        native_relay
+            .message_id
+            .starts_with("supervisor_interrupt:worker-session:")
     );
 }
 

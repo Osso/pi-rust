@@ -217,6 +217,39 @@ async fn load_run_plan_harness(cwd: &str, session_manager: SessionManager) -> Ha
 }
 
 #[tokio::test]
+async fn run_plan_prompt_names_the_selected_plan_for_initial_and_follow_up_items() {
+    let _env_guard = PLAN_ENV_LOCK.lock().await;
+    process_env::clear();
+    let temp = TempDir::new().expect("temp dir");
+    let cwd = temp.path().to_str().expect("utf-8 test path");
+    let plan_path = temp.path().join("ALT.md");
+    fs::write(&plan_path, "* [ ] Alternate plan\n* [ ] Second alternate\n").unwrap();
+    let session_manager = SessionManager::in_memory(Some(&JsString::from(cwd)), None).unwrap();
+    let harness = load_run_plan_harness(cwd, session_manager).await;
+    emit_session_start(&harness).await;
+
+    harness.run_command("run-plan", "ALT.md").await.unwrap();
+    let initial = calls_json(&harness.take_calls());
+    assert_eq!(
+        initial["sendUserMessage"][0][0],
+        json!(
+            "Alternate plan\n\n[run-plan: Do not read ALT.md. Work on this selected item, then check off that exact item in ALT.md when it is resolved.]"
+        )
+    );
+
+    fs::write(&plan_path, "* [x] Alternate plan\n* [ ] Second alternate\n").unwrap();
+    emit_agent_settled(&harness).await;
+    let settled = calls_json(&harness.take_calls());
+    assert_eq!(
+        settled["sendUserMessage"][0][0],
+        json!(
+            "Second alternate\n\n[run-plan: Do not read ALT.md. Work on this selected item, then check off that exact item in ALT.md when it is resolved.]"
+        )
+    );
+    process_env::clear();
+}
+
+#[tokio::test]
 async fn run_plan_advances_only_after_the_retry_attempt_settles() {
     let _env_guard = PLAN_ENV_LOCK.lock().await;
     process_env::clear();

@@ -3,6 +3,7 @@
 pub mod ask_command;
 pub mod due_tasks;
 pub mod inspect_session_tool;
+pub mod interrupt_session_tool;
 pub mod request_message;
 pub mod server;
 

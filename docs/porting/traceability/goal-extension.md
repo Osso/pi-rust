@@ -9,6 +9,10 @@ command, renderers, and message/status payloads as the TypeScript source are
 registered. TypeScript file → Rust module mapping is one file per module with
 the source basename converted to snake_case.
 
+## Re-pin at `4d836f6c5`
+
+Goal reviews now include active child agents as `activeAgents` (`id`, `name`, `type`, and `lifecycle`). A failed `list_agents` call does not stop the review; its message is sent as `activeAgentsError`. The evidence controller calls `goal_scheduling::list_active_child_agents`; `goal_extension::goal_reviews_include_active_agents_and_report_listing_errors` covers active filtering, exact payload fields, and listing failure.
+
 ## Re-pin at `258073c32`
 
 The earlier `4f9e6f8a4` fallibility port remains in place: synchronous settings errors propagate through the native error-status scheduler and idle-goal selection callbacks ([native fallibility propagation](retry-delay.md#native-fallibility-propagation)). This slice adds the pinned mission lifecycle and goal-work coordinator, changes review evidence to include recent user messages and mailbox answers, moves the wait review to 55 minutes and resident Supervisor deadline to 15 minutes, and removes the renderer's horizontal spacer.
@@ -25,7 +29,7 @@ The earlier `4f9e6f8a4` fallibility port remains in place: synchronous settings 
 | `isStaleContextError` | `stale_context::is_stale_context_error` | used by the empty-response and error-status schedulers; behavioral coverage below |
 | `loadOrMigrateGoal/Active/Running`, legacy migration, save/pause/resume/complete/clear | `goal_state::*` | command/tool tests in `goal_extension.rs`; in-memory and legacy paths |
 | `Goal` JSON round-trip, field order, and optional `mission` marker | `goal_types::Goal` | differential `matches_typescript_goal_goal_value_serialization`; mission flag in lifecycle tests |
-| `createGoalReviewEvidenceController`: latest 20 user messages, blocking answers, open nonblocking questions, mailbox answers, durable events and prefix consumption | `goal_review_evidence::*` | frozen `goal_review_evidence_matches_frozen_user_messages_mailbox_answers_and_consumption`; [evidence map](goal-review-evidence.md) |
+| `createGoalReviewEvidenceController`: latest 20 user messages, blocking answers, open nonblocking questions, active child agents or listing error, mailbox answers, durable events and prefix consumption | `goal_review_evidence::*` with `goal_scheduling::list_active_child_agents` | frozen `goal_review_evidence_matches_frozen_user_messages_mailbox_answers_and_consumption`; `goal_reviews_include_active_agents_and_report_listing_errors`; [evidence map](goal-review-evidence.md) |
 | `withSupervisorReviewStatus`, resident review | `supervisor_review::*` | wrapper returns an `error` decision on review failure (traceability note: resident client is shared with `supervisor::client`) |
 | `parseGoalArgs` command dispatch, set/view/pause/resume/clear | `index::handle_goal_command` | command tests |
 | `GoalWorkStarter`: one outstanding FollowUp prompt, agent-start clearing, agent-end handoff window, shutdown clearing | `goal_work::GoalWorkStarter` | `goal_work_sends_one_pending_prompt_until_agent_start`; mission handoff tests; exact pinned continuation text |

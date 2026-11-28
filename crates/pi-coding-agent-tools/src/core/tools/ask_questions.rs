@@ -7,8 +7,8 @@ use crate::core::desktop_notification::{
 };
 use crate::core::extensions::types::ContextTool;
 use crate::core::extensions::types::{
-    ExtensionContext, ExtensionMode, ExtensionUiContext, HandlerError, NotifyType, ToolDefinition, ToolRenderContext,
-    ToolRenderResultOptions,
+    ExtensionContext, ExtensionMode, ExtensionUiContext, ExtensionUiDialogOptions, ExtensionUiQuestion,
+    ExtensionUiQuestionOption, HandlerError, NotifyType, ToolDefinition, ToolRenderContext, ToolRenderResultOptions,
 };
 use crate::core::readonly_session_manager::ReadonlySessionManager;
 use crate::core::session_control_db::{
@@ -20,7 +20,7 @@ use pi_agent_core::{
     AgentToolExecutionContext, AgentToolResult, AgentToolUpdateCallback, ToolError, ToolExecutionMode,
 };
 use pi_ai::request::BoxFuture;
-use pi_js_compat::abort::{AbortSignal, AbortSubscription};
+use pi_js_compat::abort::{AbortController, AbortSignal, AbortSubscription};
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json as json;
@@ -38,12 +38,14 @@ pub const LABEL: &str = "ask_questions";
 pub const DESCRIPTION: &str = "Ask the user questions with choices or free-text answers. Explicitly choose blocking to wait, or nonblocking to queue questions and receive answers through your inbox while work continues.";
 pub const PROMPT_SNIPPET: &str = "Ask all user questions through this tool; explicitly choose blocking or nonblocking";
 pub const PROMPT_GUIDELINES: [&str; 5] = [
-    "Use ask_questions only in interactive TUI sessions when you need user preferences, requirement clarification, or a decision between approaches.",
+    "Use ask_questions only in interactive sessions when you need user preferences, requirement clarification, or a decision between approaches.",
     "Always use ask_questions for questions to the user; never ask for user input in chat. Omit options for free-text questions.",
     "Always specify blocking explicitly. Use true when progress depends on the answer; use false to queue questions and continue independent authorized work. Nonblocking answers and cancellation arrive as inbox messages correlated by requestId.",
     "For multiple-choice questions, provide 2-4 distinct options. Do not include an Other option; Pi adds it automatically.",
     "If you recommend an option, make it first and add '(Recommended)' to its label.",
 ];
+const UNAVAILABLE_ERROR: &str =
+    "Error: ask_questions requires an interactive TUI session or an RPC client that answers questions";
 const QUEUED_ANSWER_MESSAGE_ID_PREFIX: &str = "ask_questions:";
 const QUEUED_ANSWER_TITLE_PREFIX: &str = "User answered questions (request ";
 const SUPERVISOR_ANSWER_TITLE_PREFIX: &str = "Supervisor answered questions (request ";
@@ -52,6 +54,8 @@ const SUPERVISOR_ANSWER_TITLE_PREFIX: &str = "Supervisor answered questions (req
 pub struct QuestionOption {
     pub label: JsString,
     pub description: Option<JsString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<JsString>,
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,6 +102,27 @@ pub fn parse_params(params: &JsValue) -> Result<AskQuestionsParams, ToolError> {
     }
     pi_js_compat::js_json::from_value(params).map_err(|error| ToolError::new(error.to_string()))
 }
+fn extension_ui_questions(questions: &[Question]) -> Vec<ExtensionUiQuestion> {
+    questions
+        .iter()
+        .map(|question| ExtensionUiQuestion {
+            question: question.question.clone(),
+            header: question.header.clone(),
+            options: question.options.as_ref().map(|options| {
+                options
+                    .iter()
+                    .map(|option| ExtensionUiQuestionOption {
+                        label: option.label.clone(),
+                        description: option.description.clone(),
+                        preview: option.preview.clone(),
+                    })
+                    .collect()
+            }),
+            multi_select: question.multi_select,
+        })
+        .collect()
+}
+
 pub fn validate_questions(questions: &[Question]) -> Result<(), ToolError> {
     if questions.is_empty() || questions.len() > 4 {
         return Err(ToolError::new("ask_questions requires 1-4 questions"));
@@ -145,6 +170,11 @@ pub fn question_result(
 ) -> AgentToolResult {
     question_result_with_answerer(params, text, answers, cancelled, None)
 }
+fn unavailable_result(params: &JsValue) -> AgentToolResult {
+    let result = question_result(params, UNAVAILABLE_ERROR, json!({}), true);
+    error_text_result(UNAVAILABLE_ERROR, result.details.unwrap_or(Value::Null))
+}
+
 fn question_result_with_answerer(
     params: &JsValue,
     text: impl Into<JsString>,
@@ -191,15 +221,28 @@ pub(super) struct PanelResult {
 }
 
 #[derive(Default)]
+struct RpcQuestionDialogState {
+    controller: Option<AbortController>,
+}
+
+#[derive(Default)]
 pub(super) struct QuestionRace {
     result: OnceLock<PanelResult>,
     settlement_waiters: Mutex<Vec<oneshot::Sender<PanelResult>>>,
+    rpc_dialog: Mutex<RpcQuestionDialogState>,
 }
 
 impl QuestionRace {
     pub(super) fn settle(&self, result: PanelResult) -> bool {
         if self.result.set(result.clone()).is_err() {
             return false;
+        }
+        let dialog_controller = {
+            let mut dialog = self.rpc_dialog.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            dialog.controller.take()
+        };
+        if let Some(controller) = dialog_controller {
+            controller.abort(None);
         }
         let waiters = std::mem::take(&mut *self.settlement_waiters.lock().expect("question settlement waiters"));
         for waiter in waiters {
@@ -210,6 +253,21 @@ impl QuestionRace {
 
     pub(super) fn current(&self) -> Option<PanelResult> {
         self.result.get().cloned()
+    }
+
+    fn set_rpc_dialog_controller(&self, controller: AbortController) {
+        let abort_now = {
+            let mut dialog = self.rpc_dialog.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if self.current().is_some() {
+                true
+            } else {
+                dialog.controller = Some(controller.clone());
+                false
+            }
+        };
+        if abort_now {
+            controller.abort(None);
+        }
     }
 
     fn subscribe_settlement(&self) -> oneshot::Receiver<PanelResult> {
@@ -334,6 +392,7 @@ struct QuestionJob {
     race: Arc<QuestionRace>,
     supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
     _abort_subscription: Option<AbortSubscription>,
+    dialog_options: Option<ExtensionUiDialogOptions>,
     result: oneshot::Sender<Result<PanelResult, CallbackError>>,
 }
 struct QuestionQueue {
@@ -347,6 +406,7 @@ fn queue_questions(
     race: Arc<QuestionRace>,
     supervisor: Option<super::ask_questions_supervisor::SupervisorQuestionHandle>,
     abort_subscription: Option<AbortSubscription>,
+    dialog_options: Option<ExtensionUiDialogOptions>,
 ) -> (
     Arc<QuestionQueue>,
     oneshot::Receiver<Result<PanelResult, CallbackError>>,
@@ -379,27 +439,39 @@ fn queue_questions(
                             None
                         }
                     };
-                    let questions = job.questions.clone();
-                    let race = Arc::clone(&job.race);
-                    let result = worker_ui
-                        .custom(
-                            Arc::new(move |context, done| {
-                                crate::core::extensions::types::ready_custom_component(Box::new(
-                                    super::ask_questions_panel::QuestionPanel::with_race(
-                                        questions.clone(),
-                                        context,
-                                        done,
-                                        Arc::clone(&race),
-                                    ),
-                                ))
-                            }),
-                            None,
-                        )
-                        .await
-                        .and_then(|value| {
-                            pi_js_compat::js_json::from_value(&value.unwrap_or(Value::Null))
-                                .map_err(|error| CallbackError::new(error.to_string()))
-                        });
+                    let result = if let Some(options) = job.dialog_options.as_ref() {
+                        let questions = extension_ui_questions(&job.questions);
+                        worker_ui
+                            .questions(&questions, Some(options))
+                            .await
+                            .map(|result| PanelResult {
+                                answers: Value::Object(result.answers),
+                                cancelled: result.cancelled,
+                                answered_by: None,
+                            })
+                    } else {
+                        let questions = job.questions.clone();
+                        let race = Arc::clone(&job.race);
+                        worker_ui
+                            .custom(
+                                Arc::new(move |context, done| {
+                                    crate::core::extensions::types::ready_custom_component(Box::new(
+                                        super::ask_questions_panel::QuestionPanel::with_race(
+                                            questions.clone(),
+                                            context,
+                                            done,
+                                            Arc::clone(&race),
+                                        ),
+                                    ))
+                                }),
+                                None,
+                            )
+                            .await
+                            .and_then(|value| {
+                                pi_js_compat::js_json::from_value(&value.unwrap_or(Value::Null))
+                                    .map_err(|error| CallbackError::new(error.to_string()))
+                            })
+                    };
                     close_ask_questions_notification(notification);
                     result.map(|result: PanelResult| {
                         job.race.settle(result.clone());
@@ -431,6 +503,7 @@ fn queue_questions(
             race,
             supervisor,
             _abort_subscription: abort_subscription,
+            dialog_options,
             result: sender,
         })
         .expect("question worker active");
@@ -516,6 +589,7 @@ pub async fn ask_questions_in_ui(
         Arc::clone(&race),
         None,
         abort_subscription,
+        None,
     );
     let result = wait_for_question_result(pending, &race).await?;
     drop(queue);
@@ -724,20 +798,23 @@ fn execute_questions(
             ))
         })?;
         let has_ui = context.has_ui().map_err(|error| CallbackError::new(error.message))?;
-        if !has_ui || context.mode().map_err(|error| CallbackError::new(error.message))? != ExtensionMode::Tui {
-            let result = question_result(
-                &params,
-                "Error: ask_questions requires an interactive TUI session",
-                json!({}),
-                true,
-            );
-            return Ok(error_text_result(
-                "Error: ask_questions requires an interactive TUI session",
-                result.details.unwrap(),
-            ));
+        if !has_ui {
+            return Ok(unavailable_result(&params));
+        }
+        let mode = context.mode().map_err(|error| CallbackError::new(error.message))?;
+        let question_ui = if mode == ExtensionMode::Tui {
+            None
+        } else {
+            Some(context.ui().map_err(|error| CallbackError::new(error.message))?)
+        };
+        if mode != ExtensionMode::Tui && !question_ui.as_ref().is_some_and(|ui| ui.supports_questions()) {
+            return Ok(unavailable_result(&params));
         }
         validate_questions(&parsed.questions).map_err(|error| CallbackError::new(error.message))?;
-        let ui = context.ui().map_err(|error| CallbackError::new(error.message))?;
+        let ui = match question_ui {
+            Some(ui) => ui,
+            None => context.ui().map_err(|error| CallbackError::new(error.message))?,
+        };
         let notification_session_manager = context
             .session_manager()
             .map_err(|error| CallbackError::new(error.message));
@@ -750,6 +827,18 @@ fn execute_questions(
         let abort_subscription =
             subscribe_question_abort(if parsed.blocking { signal.as_ref() } else { None }, &race, &ui);
         let request: JsString = tool_call_id.clone().into();
+        let dialog_options = if mode == ExtensionMode::Tui {
+            None
+        } else {
+            let controller = AbortController::new();
+            race.set_rpc_dialog_controller(controller.clone());
+            Some(ExtensionUiDialogOptions {
+                signal: Some(controller.signal()),
+                blocking: Some(parsed.blocking),
+                tool_call_id: Some(request.clone()),
+                ..ExtensionUiDialogOptions::default()
+            })
+        };
         let supervisor = super::ask_questions_supervisor::ask_supervisor_questions(
             &context,
             &request,
@@ -764,6 +853,7 @@ fn execute_questions(
             Arc::clone(&race),
             supervisor.clone(),
             abort_subscription,
+            dialog_options,
         );
         if let Some(target) = target {
             tokio::spawn(async move {

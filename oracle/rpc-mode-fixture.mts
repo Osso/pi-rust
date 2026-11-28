@@ -29,7 +29,7 @@ type RpcContext = {
 			questions: Array<{
 				question: string;
 				header?: string;
-				options?: Array<{ label: string; description?: string }>;
+				options?: Array<{ label: string; description?: string; preview?: string }>;
 				multiSelect?: boolean;
 			}>,
 			options?: { timeout?: number; blocking?: boolean; toolCallId?: string },
@@ -190,7 +190,7 @@ export async function configureRpcResources(
 								{
 									question: "Favorite color?",
 									header: "Color",
-									options: [{ label: "Blue", description: "Cool" }],
+									options: [{ label: "Blue", description: "Cool", preview: "#0000ff" }],
 									multiSelect: false,
 								},
 							],
