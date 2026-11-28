@@ -400,13 +400,15 @@ fn install_started_worker(
         return Err("Session is already managed by this server".into());
     }
     workers.shift_remove(reservation);
-    let cwd = {
+    let (cwd, tool_session) = {
         let mut worker = worker.lock().expect("worker state lock");
         worker.session_id = session_id.clone();
-        worker.cwd.clone()
+        (worker.cwd.clone(), worker.tool_session)
     };
     workers.insert(session_id.clone(), Arc::clone(&worker));
-    remember_owned_session(&owned_sessions_path()?, session_id, &cwd)?;
+    if !tool_session {
+        remember_owned_session(&owned_sessions_path()?, session_id, &cwd)?;
+    }
     spawn_worker_ownership_cleanup(Arc::clone(&state.workers), session_id.clone(), worker);
     Ok(())
 }
@@ -514,7 +516,7 @@ async fn reopen_owned_session(state: &ServerState, session_id: &JsString, cwd: &
     let resume_path = session_path_for_id(session_id)
         .map_err(|error| error.message().clone())?
         .ok_or_else(|| JsString::from("it is not in the session directory"))?;
-    let listed = find_session_summary(state, session_id)?;
+    let listed = find_session_summary(state, session_id, false)?;
     if listed.is_some_and(|entry| entry.get("status").and_then(JsValue::as_string) != Some(&"ended".into())) {
         return Err("it has a live writer".into());
     }
@@ -535,14 +537,14 @@ async fn handle_stop_session(context: &mut CommandContext<'_>) -> Result<(), JsS
         return Ok(());
     }
 
-    let running = find_session_summary(context.state, &session_id)?;
+    let running = find_session_summary(context.state, &session_id, true)?;
     {
         let mut workers = context.state.workers.lock().expect("server worker map lock");
         workers.shift_remove(&session_id);
         forget_owned_session(&owned_sessions_path()?, &session_id)?;
     }
     close_worker_input_and_wait(&worker, process).await;
-    let ended = find_session_summary(context.state, &session_id)?;
+    let ended = find_session_summary(context.state, &session_id, false)?;
     respond_stopped_session(context, running, ended);
     Ok(())
 }
@@ -623,7 +625,7 @@ async fn handle_attach_session(context: &mut CommandContext<'_>) -> Result<(), J
     let (snapshot, watermark) = collect_attach_snapshot(&worker).await?;
     let first_sequence = watermark.saturating_add(1);
     flush_buffered_events(context.client, &session_id, &runtime_id, first_sequence);
-    let session = find_session_summary(context.state, &session_id)?;
+    let session = find_session_summary(context.state, &session_id, true)?;
     context.respond(attach_response(session, runtime_id, first_sequence, mode, snapshot));
     Ok(())
 }
@@ -1083,8 +1085,13 @@ fn find_worker(state: &ServerState, session_id: &JsString) -> Option<SharedWorke
         .cloned()
 }
 
-fn find_session_summary(state: &ServerState, session_id: &JsString) -> Result<Option<JsObject>, JsString> {
-    let summaries = session_summaries(&worker_snapshot(state), true).map_err(|error| error.message().clone())?;
+fn find_session_summary(
+    state: &ServerState,
+    session_id: &JsString,
+    include_tool_sessions: bool,
+) -> Result<Option<JsObject>, JsString> {
+    let summaries =
+        session_summaries(&worker_snapshot(state), include_tool_sessions).map_err(|error| error.message().clone())?;
     Ok(find_summary(&summaries, &JsValue::String(session_id.clone())))
 }
 
