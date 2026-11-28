@@ -241,20 +241,16 @@ fn question_entry_listing_and_reference_reads_match_frozen_source() {
     )
     .unwrap();
 
-    set_created_at(
-        &path,
-        "supervisor_requests",
-        source_agent_id,
-        "2026-11-25T10:00:00.000Z",
-    );
-    set_created_at(
-        &path,
-        "supervisor_requests",
-        native_agent_id,
-        "2026-11-25T12:00:00.000Z",
-    );
-    set_created_at(&path, "user_questions", source_user_id, "2026-11-25T11:00:00.000Z");
-    set_created_at(&path, "user_questions", native_user_id, "2026-11-25T09:00:00.000Z");
+    let now_ms = pi_js_compat::date::js_now_millis() as i64;
+    for (table, id, hours_ago) in [
+        ("supervisor_requests", source_agent_id, 3),
+        ("supervisor_requests", native_agent_id, 1),
+        ("user_questions", source_user_id, 2),
+        ("user_questions", native_user_id, 4),
+    ] {
+        let created_at = pi_coding_agent::utils::iso_time::format_iso_millis(now_ms - hours_ago * 60 * 60 * 1_000);
+        set_created_at(&path, table, id, &created_at);
+    }
 
     let native_entries = list_question_entries(&center(&path)).unwrap();
     let source_list = source_wire(
