@@ -252,22 +252,20 @@ impl CustomEditor {
             return EditorInput::Complete;
         }
 
-        if self.keybindings.matches(data, "app.message.followUp")
-            && let Some(index) = self.action_handlers.get_index_of("app.message.followUp")
+        if let Some(handler) = self.action_handlers.get("app.message.followUp").cloned()
+            && self.keybindings.matches(data, "app.message.followUp")
         {
             if self.editor.confirm_autocomplete() == AutocompleteConfirm::Applied {
                 return EditorInput::Complete;
             }
-            if let Some(handler) = self.action_handlers.get("app.message.followUp").cloned() {
-                let data = data.clone();
-                return EditorInput::Callback(Box::new(move || {
-                    if handler() {
-                        EditorInput::Complete
-                    } else {
-                        resume_custom_editor(move |editor| editor.dispatch_action(&data, index + 1))
-                    }
-                }));
-            }
+            let data = data.clone();
+            return EditorInput::Callback(Box::new(move || {
+                if handler() {
+                    EditorInput::Complete
+                } else {
+                    resume_custom_editor(move |editor| editor.dispatch_action(&data, 0))
+                }
+            }));
         }
 
         self.dispatch_action(data, 0)
@@ -393,6 +391,67 @@ impl pi_tui::tui::Focusable for CustomEditor {
 
     fn set_focused(&mut self, focused: bool) {
         pi_tui::tui::Focusable::set_focused(&mut self.editor, focused);
+    }
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::*;
+    use pi_tui::components::editor::EditorFixedCell;
+    use std::cell::RefCell;
+
+    struct TestHost;
+
+    impl EditorHost for TestHost {
+        fn terminal_rows(&self) -> usize {
+            24
+        }
+        fn request_render(&self) {}
+        fn create_fixed_cell(&self) -> Rc<dyn EditorFixedCell> {
+            Rc::new(Self)
+        }
+    }
+
+    impl EditorFixedCell for TestHost {
+        fn place(&self, _: i64, _: i64) {}
+        fn clear(&self) {}
+        fn update(&self, _: &JsString) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn follow_up_decline_dispatches_other_actions_in_registration_order() {
+        let bindings = ["app.clear", "app.message.followUp", "app.suspend"]
+            .into_iter()
+            .map(|action| (action.into(), vec!["alt+enter".into()]))
+            .collect();
+        let mut editor = CustomEditor::new(
+            Rc::new(TestHost),
+            EditorTheme::plain(),
+            KeybindingsManager::new(bindings, None),
+            CustomEditorOptions::default(),
+        )
+        .unwrap();
+        editor.set_text(&"draft".into());
+        let events = Rc::new(RefCell::new(Vec::new()));
+        for (action, handled) in [
+            ("app.clear", false),
+            ("app.message.followUp", false),
+            ("app.suspend", true),
+        ] {
+            let events = Rc::clone(&events);
+            editor.on_action(
+                action,
+                Rc::new(move || {
+                    events.borrow_mut().push(action);
+                    handled
+                }),
+            );
+        }
+        editor.handle_input(&"\x1b\r".into());
+        assert_eq!(*events.borrow(), ["app.message.followUp", "app.clear", "app.suspend"]);
+        assert_eq!(editor.get_text(), "draft");
     }
 }
 
