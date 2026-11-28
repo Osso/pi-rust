@@ -11,7 +11,7 @@ use pi_tui::keybindings::{KeyId, KeybindingsConfig};
 use serde::Serialize;
 use tokio::sync::oneshot;
 
-use crate::core::agent_session::{AgentSession, AgentSessionEvent};
+use crate::core::agent_session::{AgentSession, AgentSessionEvent, RPC_TOOL_CALL_ID_PREFIX};
 use crate::core::extensions::types::ExtensionShortcut;
 use crate::core::keybindings::KeybindingsManager;
 use crate::core::model_resolver::{ScopedModel, resolve_model_scope};
@@ -29,6 +29,7 @@ pub(super) async fn dispatch_info(
     tag: &str,
 ) -> Result<Option<JsValue>, CallbackError> {
     let response = match tag {
+        "call_tool" => call_tool_response(command, session).await?,
         "get_tools" => get_tools_response(command, session)?,
         "get_extensions" => get_extensions_response(command, session)?,
         "get_changelog" => get_changelog_response(command)?,
@@ -48,6 +49,25 @@ pub(super) async fn dispatch_info(
         _ => return Ok(None),
     };
     Ok(Some(response))
+}
+
+async fn call_tool_response(command: &JsValue, session: &AgentSession) -> Result<JsValue, CallbackError> {
+    let tool_name: String = input::core_field(command, "toolName", "call_tool.toolName", "a string")?;
+    let params = command.get("params").cloned().unwrap_or(JsValue::Null);
+    let id = command
+        .get("id")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .unwrap_or_else(|| "call".into());
+    let call_id = pi_js_compat::js_format!("{}{}", RPC_TOOL_CALL_ID_PREFIX, id);
+    let call_id = call_id
+        .to_utf8()
+        .map_err(|error| CallbackError::from(error.to_string()))?;
+    let result = session
+        .call_active_tool(&tool_name, params, None, Some(call_id.to_owned()))
+        .await
+        .map_err(|error| CallbackError::from(error.message))?;
+    success_response(command, pi_js_compat::js_json!({"result": result}))
 }
 
 fn get_tools_response(command: &JsValue, session: &AgentSession) -> Result<JsValue, CallbackError> {

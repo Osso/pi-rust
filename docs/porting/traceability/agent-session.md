@@ -1,5 +1,9 @@
 # agent-session.ts traceability
 
+## Re-pin 293fea626: remote calls and delegation (`0cc3331b7`, `7684706ef`)
+
+`AgentSession::call_active_tool` is public for RPC `call_tool`; its prefix and hook guard match [the tool-call delta](agent-session-tool-call.md). `rebuild_system_prompt` sets the child role from either a runtime agent ID or a required agent ID, preserving explore-only delegation guidance ([system prompt](coding-agent-system-prompt.md)).
+
 ## Storage-owned terminal drain integration2026-10-25
 
 Bounded [terminal-outbox slice](terminal-outbox-delivery.md#stage2-numericclock-and-caller-slice2026-10-25): synchronous drain now returns CallbackError Result, coordination retains the literal frozen catch/log at3492-3495, and old-only prompt-entry draining is removed (frozen direct callers only1892/3493). A real public-session/source regression uses registered commands, faux turns and persisted outbox attempts; RED native command/start/final1/2/4 versus source0/0/2, then GREEN0/0/2. Source `prompt:3014-3025` handles commands before any prompted-turn/post-prompt coordination. Stage4 dependency closed: reserved-finalize now returns Result and the store catches/logs subscriber failures at frozen multi-agent-store.ts:1202–1211. Frozen AgentSession._emit also catches subscriber exceptions; it does not expose an escaping terminal-finalize listener rejection. No additional AgentSession Result-listener migration is reserved. See the terminal-outbox trace for the actual-source durable-finalize/claim-failure and store-local catch/log proof. No uncaught workaround or new semantic deviation is claimed.
