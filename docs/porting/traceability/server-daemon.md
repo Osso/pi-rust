@@ -21,3 +21,5 @@ Source: `packages/coding-agent/src/cli/server-daemon.ts` at pin `4d836f6c5`.
 - `crates/pi-coding-agent/tests/server_protocol.rs` and `server_hub.rs` — framing, socket and hub behavior.
 
 - 20f811c34: `SocketLink` owns a hub-side relay after link registration and releases it before disconnect. Client-free relay envelopes bypass `ServerHub.accept`. Real hub/spoke daemon mail/channel and actual frozen adapter wire tests in `server_daemon.rs`.
+
+- Native EOF discrepancy found by both new relay process tests: offline `ServerHub` inventory retains its writer callback, preventing sender-count closure. `serve_connection` explicitly finishes the output queue after releasing the protocol/relay link; queued frames drain while stale callbacks no longer keep the socket alive. `finish_drains_queued_frames_and_closes_while_a_sender_is_retained` covers the queue.

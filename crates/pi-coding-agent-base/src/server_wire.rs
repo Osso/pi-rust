@@ -137,6 +137,7 @@ impl std::error::Error for FrameWriteFailure {}
 
 enum QueuedFrame {
     Bytes(Vec<u8>),
+    Finish,
 }
 
 /// Queues frames while enforcing the frozen aggregate output-buffer cap.
@@ -215,6 +216,13 @@ impl FrameWriteQueue {
         Ok(())
     }
 
+    /// Drain queued frames, then close the writer even while clients retain sender clones.
+    pub fn finish(&self) {
+        if !self.closed.swap(true, Ordering::AcqRel) {
+            let _ = self.sender.send(QueuedFrame::Finish);
+        }
+    }
+
     fn fail(&self, error: ServerWireError) {
         if !self.closed.swap(true, Ordering::AcqRel) {
             self.failure.send_replace(Some(error));
@@ -245,10 +253,12 @@ where
             }
             frame = receiver.recv() => frame,
         };
-        let Some(QueuedFrame::Bytes(bytes)) = frame else {
-            return Ok(());
-        };
-        write_frame_bytes(writer, &bytes, queued_bytes, closed, &mut failure).await?;
+        match frame {
+            Some(QueuedFrame::Bytes(bytes)) => {
+                write_frame_bytes(writer, &bytes, queued_bytes, closed, &mut failure).await?;
+            }
+            Some(QueuedFrame::Finish) | None => return Ok(()),
+        }
     }
 }
 
@@ -324,6 +334,27 @@ mod frame_write_queue_tests {
         fn poll_shutdown(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
             Poll::Ready(Ok(()))
         }
+    }
+
+    #[tokio::test]
+    async fn finish_drains_queued_frames_and_closes_while_a_sender_is_retained() {
+        use tokio::io::AsyncReadExt;
+
+        let (mut reader, writer) = tokio::io::duplex(64);
+        let (queue, task) = FrameWriteQueue::spawn(writer);
+        let cached = queue.clone();
+        let frame = JsValue::object([("type", JsValue::String("bye".into()))]);
+        queue.enqueue(&frame).unwrap();
+        queue.finish();
+        drop(queue);
+        let mut bytes = Vec::new();
+        tokio::time::timeout(Duration::from_secs(1), reader.read_to_end(&mut bytes))
+            .await
+            .expect("peer receives EOF even with the cached sender")
+            .unwrap();
+        assert_eq!(bytes, encode_frame(&frame).unwrap().into_bytes());
+        assert!(task.await.unwrap().is_ok());
+        cached.enqueue(&frame).unwrap();
     }
 
     #[tokio::test]

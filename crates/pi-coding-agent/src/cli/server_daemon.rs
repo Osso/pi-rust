@@ -422,6 +422,7 @@ async fn serve_connection(
     };
     log_connection_exit(&outcome);
     release_connection(link, &client, &state, &clients);
+    output.finish();
     drop(client);
     drop(output);
     finish_connection_writer(writer_task, outcome).await;
