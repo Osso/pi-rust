@@ -19,7 +19,8 @@ use crate::cli::server_restore::{
 };
 use crate::cli::server_session_admin::{handle_archive_session, handle_rename_session};
 use crate::cli::server_worker::{
-    control_db_path, rpc_command, session_path_for_id, session_summaries, start_worker, write_worker_line,
+    control_db_path, rpc_command, rpc_command_until_exit, session_path_for_id, session_summaries, start_worker,
+    write_worker_line,
 };
 use crate::core::session_control_db::ControlDbError;
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
@@ -401,7 +402,7 @@ async fn verify_worker_start(
     worker: &SharedWorker,
     resume_session_id: Option<&JsString>,
 ) -> Result<JsString, JsString> {
-    let response = rpc_command(worker, rpc_command_frame("get_state")).await?;
+    let response = rpc_command_until_exit(worker, rpc_command_frame("get_state")).await?;
     let (session_id, session_path) = read_worker_start_state(&response, resume_session_id)?;
     worker.lock().expect("worker state lock").session_path = session_path;
     Ok(session_id)
@@ -811,7 +812,7 @@ async fn handle_session_rpc(context: &mut CommandContext<'_>) -> Result<(), JsSt
     let Some(request) = validate_session_rpc(context)? else {
         return Ok(());
     };
-    let response = execute_session_rpc(request).await?;
+    let response = execute_session_rpc(request, context).await?;
     context.respond(JsValue::object([("response", JsValue::Object(response))]));
     Ok(())
 }
@@ -907,13 +908,23 @@ fn observer_rpc_allowed(command_type: &JsString) -> bool {
     .contains(&command_type.to_utf8_lossy().as_str())
 }
 
-async fn execute_session_rpc(request: SessionRpcRequest) -> Result<JsObject, JsString> {
+async fn execute_session_rpc(request: SessionRpcRequest, context: &CommandContext<'_>) -> Result<JsObject, JsString> {
     if request.command_type == "extension_ui_response" {
         write_worker_line(&request.worker, JsValue::Object(request.command.clone())).await?;
+        let dialog_id = frame_string(request.command.get("id"))?;
+        if remove_direct_question(&request.worker, &dialog_id) {
+            context.publish_updates();
+        }
         return Ok(synthetic_extension_response(&request.command));
     }
     let response = rpc_command(&request.worker, request.command.clone()).await?;
     rpc_response_with_original_id(response, &request.command)
+}
+
+fn remove_direct_question(worker: &SharedWorker, dialog_id: &JsString) -> bool {
+    let mut worker = worker.lock().expect("worker state lock");
+    let key = super::server_worker::question_key(&worker.session_id, dialog_id);
+    worker.direct_questions.shift_remove(&key).is_some()
 }
 
 fn synthetic_extension_response(command: &JsObject) -> JsObject {

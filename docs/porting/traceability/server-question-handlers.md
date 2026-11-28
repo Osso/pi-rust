@@ -13,3 +13,7 @@ Source: `packages/coding-agent/src/cli/server-question-handlers.ts` at pin `4d83
 | Re-read the answered entry or build the fallback summary | `find_agent_question`, `answered_question_fallback`, `escalated_answer_response` | **VERIFIED (whole-module audit):** the handler returns the updated stored summary when present and uses the frozen answered summary if the entry disappears between the answer and re-read. No dedicated concurrent-removal fixture exists. |
 
 No new dependency or separate question store was added. Stored answer behavior is also covered by [question-center](question-center.md); direct worker behavior is covered by [server-worker](server-worker.md).
+
+## Re-pin 293fea626 — server lane
+
+The direct answered summary preserves `review` from its shared direct-question projection, including Supervisor-posted dialogs.

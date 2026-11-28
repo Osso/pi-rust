@@ -4,7 +4,7 @@
 //! session events leave as JSON lines on stdout. Field order follows the
 //! TypeScript object literals so serialized lines stay byte-identical.
 
-use crate::core::extensions::types::ExtensionUiQuestion;
+use crate::core::extensions::types::{ExtensionUiQuestion, ExtensionUiQuestionReview};
 use crate::core::multi_agent_store::AgentSnapshot;
 pub use pi_agent_core::harness::QueueMode;
 use pi_agent_core::harness::ThinkingLevel;
@@ -670,6 +670,8 @@ pub enum RpcExtensionUiRequestPayload {
         blocking: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool_call_id: Option<JsString>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review: Option<ExtensionUiQuestionReview>,
     },
     Notify {
         message: JsString,
@@ -753,6 +755,7 @@ fn decode_ui_request_payload(value: &JsValue) -> Result<RpcExtensionUiRequestPay
             questions: command_field(value, "questions")?,
             blocking: optional_command_field(value, "blocking")?,
             tool_call_id: optional_command_field(value, "toolCallId")?,
+            review: optional_command_field(value, "review")?,
         },
         "notify" => Payload::Notify {
             message: command_field(value, "message")?,

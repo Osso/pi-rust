@@ -14,7 +14,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Fail with the frozen error when `XDG_RUNTIME_DIR` is missing or empty.
 - [x] Create the socket directory with mode `0700` and the socket with mode `0600`.
 - [x] Remove a stale socket on restart, refuse a live socket, and refuse to replace a regular file.
-- [x] Support the local socket daemon and the `--stdio` / `--link` stream connectors.
+- [x] Support the local socket daemon and the `--stdio` / `--link` stream connectors; close the connector when either the socket closes or the client closes stdin or stdout.
 
 ### Protocol and sessions
 - [x] Require protocol version 1 in `hello`; return the frozen host, instance, feature, and question-store fields.
@@ -28,6 +28,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 
 ### Questions and hub
 - [ ] List direct questions on their host and escalated questions on the configured Supervisor host.
+- [x] A question posted to the Supervisor has `review:"supervisor"` in the originating session's direct entry. Only `none` and `escalated` are user inbox entries; answering through `session_rpc` removes the direct entry and publishes the change.
 - [x] Accept safe retries of identical direct answers and reject conflicting answers.
 - [x] Route commands and events between hub clients and linked spokes.
 - [x] Keep last-known spoke snapshots while offline, mark their entries stale, and request a refresh after reconnection.

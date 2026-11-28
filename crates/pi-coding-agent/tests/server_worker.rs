@@ -29,6 +29,7 @@ fn direct_questions(worker: &Worker) -> Vec<Value> {
                     "blocking": question.blocking,
                     "createdAt": encode_node_utf8(&question.created_at),
                     "questions": wire(&question.questions),
+                    "review": if question.supervisor_review { "supervisor" } else { "none" },
                 }
             ])
         })
@@ -99,7 +100,7 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
     );
     parse_worker_line(
         &mut worker,
-        r#"{"type":"extension_ui_request","method":"questions","id":"dialog-2","questions":[{"id":"q2","type":"text","message":"Next?"}]}"#,
+        r#"{"type":"extension_ui_request","method":"questions","id":"dialog-2","questions":[{"id":"q2","type":"text","message":"Next?"}],"review":"supervisor"}"#,
     );
     let direct_questions_after_request = direct_questions(&worker);
     let fallback_question = worker
@@ -108,6 +109,14 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
         .expect("question without a tool call id is retained");
     assert_eq!(fallback_question.tool_call_id, JsString::from("dialog-2"));
     assert!(!fallback_question.blocking);
+    assert!(fallback_question.supervisor_review);
+    assert!(
+        !worker
+            .direct_questions
+            .get("session-1:dialog-1")
+            .unwrap()
+            .supervisor_review
+    );
     parse_worker_line(&mut worker, r#"{"type":"extension_ui_dismiss","id":"dialog-1"}"#);
     parse_worker_line(&mut worker, "{bad frame");
 

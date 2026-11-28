@@ -287,7 +287,7 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
             JsValue::object([
                 ("type", JsValue::String("extension_ui_response".into())),
                 ("id", JsValue::String("dialog-1".into())),
-                ("confirmed", JsValue::Bool(true)),
+                ("answers", JsValue::object([("Name", JsValue::String("yes".into()))])),
             ]),
         ),
     ]);
@@ -304,6 +304,9 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
                 ("sessionId", JsValue::String(session_id.clone())),
                 ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
                 ("attachmentMode", JsValue::String("control".into())),
+                ("directQuestion", JsValue::Bool(true)),
+                ("directQuestionKey", JsValue::String("s1:dialog-1".into())),
+                ("captureQuestions", JsValue::Bool(true)),
             ]),
         ),
     ]));
@@ -360,13 +363,25 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
     }));
-    worker.lock().expect("worker lock").clients.push(Arc::clone(&client));
+    {
+        let mut worker = worker.lock().unwrap();
+        worker.clients.push(Arc::clone(&client));
+        pi_coding_agent::cli::server_worker::parse_worker_line(
+            &mut worker,
+            r#"{"type":"extension_ui_request","method":"questions","id":"dialog-1","toolCallId":"tool-1","blocking":true,"questions":[{"question":"Name"}]}"#,
+        );
+    }
+    responses.lock().unwrap().clear();
     let workers = Arc::new(Mutex::new(IndexMap::from([(session_id.clone(), Arc::clone(&worker))])));
+    let published = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&published);
     let state = ServerState {
         workers: Arc::clone(&workers),
         server_instance_id: "server-instance".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
-        publish_updates: Arc::new(|| {}),
+        publish_updates: Arc::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }),
         hub: Mutex::new(None),
     };
     let JsValue::Object(frame) = frame else {
@@ -380,6 +395,10 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
         .cloned()
         .expect("native response");
     assert_eq!(stringify_lossless(&response), stringify_lossless(expected_response));
+    assert!(worker.lock().unwrap().direct_questions.is_empty());
+    assert_eq!(expected_result["pendingQuestions"], JsValue::Array(vec![]));
+    assert_eq!(published.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(expected_result["publishCount"], JsValue::Number(1.0));
 
     let mut stdout = BufReader::new(stdout);
     let mut written_line = String::new();
@@ -511,6 +530,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
                 blocking: true,
                 created_at: now_iso_string().into(),
                 questions: JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+                supervisor_review: false,
             },
         )]),
         answered_direct_questions: IndexMap::new(),
@@ -1807,6 +1827,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
                 blocking: true,
                 created_at: "2026-11-27T12:00:00.000Z".into(),
                 questions: JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+                supervisor_review: false,
             },
         );
     }

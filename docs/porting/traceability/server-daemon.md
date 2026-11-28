@@ -19,3 +19,7 @@ Source: `packages/coding-agent/src/cli/server-daemon.ts` at pin `4d836f6c5`.
 - `crates/pi-coding-agent/tests/server_daemon.rs` — daemon startup, connector, link validation, usage errors and frozen helper comparisons.
 - `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs` — real process polling, lifecycle and frozen daemon comparisons.
 - `crates/pi-coding-agent/tests/server_protocol.rs` and `server_hub.rs` — framing, socket and hub behavior.
+
+## Re-pin 293fea626 — server lane
+
+`66cd23341` throttles each published session update to 2 s, retaining the prior published snapshot until the next eligible call; removal is immediate. `84ef135ac` terminates a connector on client stdin closure or stdout broken pipe as well as socket closure. `stdio_connector_exits_when_either_client_stream_closes_while_socket_stays_open` covers both client boundaries.

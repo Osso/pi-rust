@@ -1072,6 +1072,29 @@ fn rpc_questions_dialog_round_trips_answers_and_request_options() {
 }
 
 #[test]
+fn rpc_supervisor_question_review_matches_frozen_dialog_wire() {
+    let (mut session, _root) = Session::start_with(&[(
+        "PI_HARNESS_RPC_FIXTURE",
+        r#"{"questionsProbe":true,"questionsReview":true}"#,
+    )]);
+    session.send_both(r#"{"id":"question","type":"prompt","message":"/rpc-questions-fixture"}"#);
+    let is_request = |line: &str| serde_json::from_str::<Value>(line).is_ok_and(|value| value["method"] == "questions");
+    let source = session.ts.wait_for(is_request);
+    let native = session.rust.wait_for(is_request);
+    session.assert_same(&source, &native);
+    for (harness, request) in [(&mut session.ts, source), (&mut session.rust, native)] {
+        let request: Value = serde_json::from_str(&request).unwrap();
+        assert_eq!(request["review"], "supervisor");
+        harness.send(
+            &json!({"type":"extension_ui_response","id":request["id"],"answers":{"Favorite color?":"Blue"}})
+                .to_string(),
+        );
+    }
+    let (source, native) = session.response("question");
+    session.assert_same(&source, &native);
+}
+
+#[test]
 fn rpc_question_timeout_dismisses_the_client_dialog() {
     let (mut session, root) = Session::start_with(&[(
         "PI_HARNESS_RPC_FIXTURE",

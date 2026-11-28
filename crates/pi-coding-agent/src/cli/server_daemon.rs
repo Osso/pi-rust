@@ -139,11 +139,12 @@ async fn copy_connector_streams(socket: UnixStream, stdin: mpsc::Receiver<io::Re
     };
     tokio::pin!(input_to_socket, socket_to_output);
     tokio::select! {
-        result = &mut input_to_socket => {
-            result?;
-            socket_to_output.await
-        }
-        result = &mut socket_to_output => result,
+        result = &mut input_to_socket => result,
+        result = &mut socket_to_output => match result {
+            // A client that closed its stdout is a normal disconnect after socket connection.
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+            other => other,
+        },
     }
 }
 

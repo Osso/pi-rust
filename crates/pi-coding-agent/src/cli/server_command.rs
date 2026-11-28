@@ -21,6 +21,7 @@ pub struct DirectQuestion {
     pub blocking: bool,
     pub created_at: JsString,
     pub questions: JsValue,
+    pub supervisor_review: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

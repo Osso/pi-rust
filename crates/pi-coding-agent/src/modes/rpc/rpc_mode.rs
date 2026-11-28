@@ -664,6 +664,10 @@ fn spawn_signal_handler(
             if state.shutdown_signal_seen.swap(true, Ordering::SeqCst) {
                 std::process::exit(signal_exit_code(signal));
             }
+            state
+                .current_session()
+                .detach_all_running_tools()
+                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
             kill_tracked_detached_children();
             let state = Arc::clone(&state);
             tokio::spawn(async move {
@@ -951,6 +955,7 @@ impl ExtensionUiContext for RpcUiContext {
             questions: questions.to_vec(),
             blocking: opts.and_then(|opts| opts.blocking),
             tool_call_id: opts.and_then(|opts| opts.tool_call_id.clone()),
+            review: opts.and_then(|opts| opts.review),
         };
         let opts = opts.cloned();
         let default = ExtensionUiQuestionsResult {

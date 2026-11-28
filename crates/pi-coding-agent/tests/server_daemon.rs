@@ -514,19 +514,14 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
             .write_all(format!("{}\n", stringify_lossless(&hello)).as_bytes())
             .await
             .expect("hello frame writes to the connector");
+        let mut stdout = tokio::io::BufReader::new(connector.stdout.take().expect("connector stdout is piped"));
+        let connector_response = read_socket_frame(&mut stdout).await;
         drop(connector_stdin);
-        let output = tokio::time::timeout(Duration::from_secs(5), connector.wait_with_output())
+        let status = tokio::time::timeout(Duration::from_secs(5), connector.wait())
             .await
-            .expect("connector closes after daemon response")
+            .expect("connector closes after the client closes stdin")
             .expect("connector process exits");
-        assert!(
-            output.status.success(),
-            "connector stderr: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let connector_response =
-            parse_lossless(std::str::from_utf8(&output.stdout).expect("connector output is UTF-8"))
-                .expect("connector writes the daemon response as JSONL");
+        assert!(status.success(), "connector exit: {status}");
         assert_eq!(
             stringify_lossless(&connector_response),
             stringify_lossless(&expected_frame)
@@ -579,6 +574,53 @@ async fn parity_daemon_ignores_an_empty_hub_setting() {
     assert_eq!(stringify_lossless(features), r#"["sessions","rpc","questions"]"#);
     drop(reader);
     stop_server(&mut server, &socket_path).await;
+}
+
+#[tokio::test]
+async fn stdio_connector_exits_when_either_client_stream_closes_while_socket_stays_open() {
+    let runtime = tempfile::tempdir().unwrap();
+    let directory = runtime.path().join("pi");
+    std::fs::create_dir(&directory).unwrap();
+    let listener = UnixListener::bind(directory.join("server.sock")).unwrap();
+    for close_stdout in [false, true] {
+        let mut connector = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+            .args(["server", "--stdio"])
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut input = connector.stdin.take().unwrap();
+        input.write_all(b"request\n").await.unwrap();
+        let (mut peer, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut request = [0; 8];
+        peer.read_exact(&mut request).await.unwrap();
+        assert_eq!(&request, b"request\n");
+        let mut held_input = Some(input);
+        if close_stdout {
+            drop(connector.stdout.take());
+            peer.write_all(b"pushed update\n").await.unwrap();
+        } else {
+            drop(held_input.take());
+        }
+        let output = tokio::time::timeout(Duration::from_secs(5), connector.wait_with_output())
+            .await
+            .expect("connector exits without the socket closing")
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "connector exit: {}; stderr: {:?}",
+            output.status,
+            output.stderr
+        );
+        drop(held_input);
+        drop(peer);
+    }
 }
 
 #[tokio::test]
