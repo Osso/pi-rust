@@ -7,7 +7,8 @@ The `default-footer` extension renders the session path, branch, pull request, s
 ### Stats line
 
 - [x] Show cost and context usage, but do not show input or output token totals.
-- [x] Show the latest successful streamed reply speed in rounded `tok/s` when known. Hide it for an overridden session and retain the last good speed after failed or aborted replies.
+- [x] In RPC publish `pull-request` status as `<url> <state> ✓ <passed> ○ <running> ✗ <failed>`. Refresh on branch change; stop on session shutdown.
+- [x] Show the latest successful reply speed over the full provider request (including time to first token) in rounded `tok/s` when known. Hide it for an overridden session and retain the last good speed after failed or aborted replies.
 - [x] Measure from the first assistant update to the assistant end event. Do not report unstreamed, failed, aborted, zero-duration, or zero-output replies.
 - [x] If the line does not fit, remove the provider prefix before truncating the left-side stats.
 - [x] Sum assistant costs across the session. Keep totals current after appends and branch moves, including replies on other branches.
@@ -34,7 +35,7 @@ The `default-footer` extension renders the session path, branch, pull request, s
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/default_footer/mod.rs` — extension registration, stats and footer-line rendering.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/default_footer/pull_request.rs` — pull request validation and formatting.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/default_footer/pull_request_status.rs` — bounded GitHub CLI reads, polling, stale-branch handling, and disposal.
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/default_footer/reply_speed.rs` — streamed reply timing and speed state.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/default_footer/reply_speed.rs` — provider request wall-time timing and speed state.
 
 ## Tests asserting this spec
 

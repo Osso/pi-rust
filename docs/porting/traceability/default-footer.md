@@ -77,3 +77,8 @@ VERIFIED (pinned source diff): `index.ts` removes input/output token totals and 
 **VERIFIED:** Frozen source commit `81bc05660` filters `listAgents()` to active lifecycle states before `findIndex` for an unpinned selected agent. A pinned `slot.index` remains unchanged. Its regression completes First, selects Second through active slot 1, and expects `selected #1 Second waiting for input`.
 
 **VERIFIED:** Rust filters `MultiAgentStore::list_agents()` with `is_active_lifecycle` before finding the selected ID. `default_footer_factory_numbers_unpinned_agents_by_active_order` passes 1/1 and renders `selected #1 Second waiting for input` after First completes. Strict all-targets Clippy passes for `pi-coding-agent-extensions` and `pi-coding-agent`; `cargo check -p pi-coding-agent --all-targets` passes.
+
+## Re-pin 293fea626 (de7b1bf1a, 15b416232, 4f6811594)
+- Session start clears compaction status, starts RPC PR publisher only in RPC mode and skips installing a TUI footer; shutdown stops it. See [RPC PR status](pull-request-rpc-status.md).
+- `register_reply_speed` subscribes to model_request_start; `ReplySpeed::record_request_start` overwrites the timestamp. `measures_provider_wall_time_and_retains_the_last_speed_on_failure` and footer event tests cover 84 tokens over 2 seconds including hidden reasoning.
+- `background_compaction_status_lifecycle_matches_frozen` now dispatches every registered handler in the frozen oracle.

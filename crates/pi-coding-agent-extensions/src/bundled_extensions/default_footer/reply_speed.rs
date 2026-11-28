@@ -5,7 +5,7 @@ const MILLISECONDS_PER_SECOND: f64 = 1000.0;
 
 #[derive(Debug, Default)]
 pub(super) struct ReplySpeed {
-    first_update_at: Option<f64>,
+    request_started_at: Option<f64>,
     tokens_per_second: Option<f64>,
 }
 
@@ -14,17 +14,15 @@ impl ReplySpeed {
         self.tokens_per_second
     }
 
-    pub(super) fn record_update(&mut self, message: &AgentMessage, now_millis: f64) {
-        if matches!(message, AgentMessage::Assistant(_)) && self.first_update_at.is_none() {
-            self.first_update_at = Some(now_millis);
-        }
+    pub(super) fn record_request_start(&mut self, now_millis: f64) {
+        self.request_started_at = Some(now_millis);
     }
 
     pub(super) fn record_end(&mut self, message: &AgentMessage, now_millis: f64) -> bool {
         let AgentMessage::Assistant(message) = message else {
             return false;
         };
-        let Some(started_at) = self.first_update_at.take() else {
+        let Some(started_at) = self.request_started_at.take() else {
             return false;
         };
         let elapsed_millis = now_millis - started_at;
@@ -52,21 +50,20 @@ mod tests {
     }
 
     #[test]
-    fn measures_only_streamed_successful_output_and_retains_the_last_speed_on_failure() {
+    fn measures_provider_wall_time_and_retains_the_last_speed_on_failure() {
         let mut speed = ReplySpeed::default();
         assert!(!speed.record_end(&assistant_message(10.0, StopReason::Stop), 1_000.0));
         assert_eq!(speed.get(), None);
 
-        speed.record_update(&assistant_message(0.0, StopReason::Stop), 4_000.0);
-        speed.record_update(&assistant_message(50.0, StopReason::Stop), 5_000.0);
-        assert!(speed.record_end(&assistant_message(84.0, StopReason::Stop), 6_000.0));
+        speed.record_request_start(0.0);
+        assert!(speed.record_end(&assistant_message(84.0, StopReason::Stop), 2_000.0));
         assert_eq!(speed.get(), Some(42.0));
 
-        speed.record_update(&assistant_message(10.0, StopReason::Aborted), 10_000.0);
+        speed.record_request_start(10_000.0);
         assert!(!speed.record_end(&assistant_message(10.0, StopReason::Aborted), 20_000.0));
         assert_eq!(speed.get(), Some(42.0));
 
-        speed.record_update(&assistant_message(1.0, StopReason::Stop), 30_000.0);
+        speed.record_request_start(30_000.0);
         assert!(speed.record_end(&assistant_message(150.0, StopReason::Stop), 31_000.0));
         assert_eq!(speed.get(), Some(150.0));
     }
@@ -79,7 +76,7 @@ mod tests {
             (10.0, StopReason::Stop, 1_000.0),
             (0.0, StopReason::Stop, 2_000.0),
         ] {
-            speed.record_update(&assistant_message(1.0, stop_reason), 1_000.0);
+            speed.record_request_start(1_000.0);
             assert!(!speed.record_end(&assistant_message(output, stop_reason), end_millis));
             assert_eq!(speed.get(), None);
         }

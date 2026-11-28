@@ -27,7 +27,7 @@ function requiredEnv(name: string): string {
 }
 
 function harnessTools(): string[] {
-	return [];
+	return JSON.parse(process.env.PI_HARNESS_TOOLS_JSON ?? "[]");
 }
 
 function endTurnTool(): unknown {

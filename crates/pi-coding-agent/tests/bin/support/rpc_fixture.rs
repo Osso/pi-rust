@@ -49,9 +49,14 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
     let root = PathBuf::from(std::env::var_os("PI_HARNESS_RPC_ROOT").unwrap());
     let ask_secret = config.get("askSecret").and_then(JsValue::as_bool) == Some(true);
     let detach_probe = config.get("detachProbe").and_then(JsValue::as_bool) == Some(true);
+    let default_footer = config.get("defaultFooter").and_then(JsValue::as_bool) == Some(true);
     let factory: ExtensionFactory = Arc::new(move |api| {
         if ask_secret {
             pi_coding_agent::bundled_extensions::ask_secret::ask_secret_extension(api).unwrap();
+        }
+        if default_footer {
+            pi_coding_agent::bundled_extensions::default_footer::default_footer_extension(api, &Default::default())
+                .unwrap();
         }
         if detach_probe {
             api.register_command(

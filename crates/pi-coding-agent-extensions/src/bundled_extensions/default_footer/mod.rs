@@ -8,8 +8,8 @@ use pi_js_compat::{js_format, js_json::JsString, number::to_fixed};
 use pi_tui::utils::{truncate_to_width_with, visible_width};
 
 use crate::core::extensions::types::{
-    BoxFuture, ExtensionApi, ExtensionContext, ExtensionUiComponent, ExtensionUiFooterContext,
-    ExtensionUiFooterFactory, HandlerError, MessageEndEvent, MessageEndEventResult, MessageUpdateEvent,
+    BoxFuture, ExtensionApi, ExtensionContext, ExtensionMode, ExtensionUiComponent, ExtensionUiFooterContext,
+    ExtensionUiFooterFactory, HandlerError, MessageEndEvent, MessageEndEventResult,
 };
 use crate::core::footer_data_provider::{BranchChangeSubscription, FooterDataProvider, FooterSessionOverride};
 use crate::core::multi_agent_store::{
@@ -22,11 +22,13 @@ use crate::modes::interactive::theme::{Theme, ThemeColor};
 use crate::utils::footer_status::{format_extension_status_text_lines, sanitize_footer_status_text};
 
 mod pull_request;
+mod pull_request_rpc_status;
 mod pull_request_status;
 mod reply_speed;
 
 use pull_request::format_pull_request;
 pub use pull_request::{PullRequest, PullRequestChecks, PullRequestState};
+use pull_request_rpc_status::{branch_can_have_pull_request, start_pull_request_rpc_status};
 use pull_request_status::{GithubCliPullRequestReader, PullRequestStatus};
 use reply_speed::ReplySpeed;
 
@@ -309,10 +311,6 @@ fn format_stats_line(
     Ok(truncate(&line, width, &input.theme.fg(ThemeColor::Dim, "...")))
 }
 
-fn branch_can_have_pull_request(branch: &JsString) -> bool {
-    branch.to_utf8().is_ok_and(|branch| branch != "detached")
-}
-
 fn format_pwd_line(input: &DefaultFooterComponentInput, width: usize) -> Result<JsString, HandlerError> {
     let session = footer_session(input)?;
     let theme = &input.theme;
@@ -533,16 +531,15 @@ fn register_background_compaction_status(pi: &ExtensionApi) -> Result<(), Handle
     Ok(())
 }
 
-fn record_reply_update(
+fn record_provider_request_start(
     reply_speed: Arc<Mutex<ReplySpeed>>,
-    event: MessageUpdateEvent,
 ) -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
     let now = pi_js_compat::date::js_now_millis();
     Box::pin(async move {
         reply_speed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .record_update(&event.message, now);
+            .record_request_start(now);
         Ok(None)
     })
 }
@@ -566,8 +563,8 @@ fn record_reply_end(
 }
 
 fn register_reply_speed(pi: &ExtensionApi, reply_speed: Arc<Mutex<ReplySpeed>>) -> Result<(), HandlerError> {
-    let update_speed = Arc::clone(&reply_speed);
-    pi.on_message_update(move |event, _ctx| record_reply_update(Arc::clone(&update_speed), event))?;
+    let start_speed = Arc::clone(&reply_speed);
+    pi.on_model_request_start(move |_, _ctx| record_provider_request_start(Arc::clone(&start_speed)))?;
     pi.on_message_end(move |event, ctx| record_reply_end(Arc::clone(&reply_speed), event, ctx))?;
     Ok(())
 }
@@ -580,12 +577,33 @@ pub fn default_footer_extension(
     let reply_speed = Arc::new(Mutex::new(ReplySpeed::default()));
     register_background_compaction_status(pi)?;
     register_reply_speed(pi, Arc::clone(&reply_speed))?;
+    let rpc_pull_request = Arc::new(Mutex::new(None));
+    let shutdown_status = Arc::clone(&rpc_pull_request);
+    pi.on_session_shutdown(move |_, _ctx| {
+        let status = shutdown_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        Box::pin(async move {
+            drop(status);
+            Ok(None)
+        }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
+    })?;
     pi.on_session_start(
         move |_event, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let store = store.clone();
             let reply_speed = Arc::clone(&reply_speed);
+            let rpc_pull_request = Arc::clone(&rpc_pull_request);
             Box::pin(async move {
                 set_background_compaction_status(&ctx, None)?;
+                if ctx.mode()? == ExtensionMode::Rpc {
+                    let mut running = rpc_pull_request
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    drop(running.take());
+                    *running = Some(start_pull_request_rpc_status(&ctx)?);
+                    return Ok(None);
+                }
                 let cwd = ctx.cwd()?;
                 let factory = build_footer_factory(ctx.clone(), cwd, store, reply_speed);
                 ctx.ui()?.set_default_footer(Some(factory));

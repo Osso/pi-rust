@@ -46,18 +46,18 @@ type LifecycleHandler = (event: Record<string, never>, ctx: LifecycleContext) =>
 type LifecycleRegistration = (pi: { on(name: string, handler: LifecycleHandler): void }) => void;
 
 async function runLifecycle(register: LifecycleRegistration): Promise<unknown[]> {
-	const handlers = new Map<string, LifecycleHandler>();
+	const handlers = new Map<string, LifecycleHandler[]>();
 	const calls: unknown[] = [];
-	register({ on: (name, handler) => { handlers.set(name, handler); } });
+	register({ on: (name, handler) => { handlers.set(name, [...(handlers.get(name) ?? []), handler]); } });
 	const ctx: LifecycleContext = { ui: {
 		setStatus: (key, text) => { calls.push(["status", key, text ?? null]); },
 		requestRender: () => { calls.push(["render"]); },
 		setDefaultFooter: () => { calls.push(["footer"]); },
 	} };
 	for (const name of ["background_compaction_start", "background_compaction_end", "background_compaction_start", "session_shutdown", "session_start"]) {
-		const handler = handlers.get(name);
-		if (!handler) throw new Error(`Missing footer handler: ${name}`);
-		await handler({}, ctx);
+		const registered = handlers.get(name);
+		if (!registered) throw new Error(`Missing footer handler: ${name}`);
+		for (const handler of registered) await handler({}, ctx);
 	}
 	return calls;
 }

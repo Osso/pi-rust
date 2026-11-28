@@ -375,7 +375,10 @@ async fn build_runtime(
         approval_kind: None,
         tool: Arc::new(EndTurnAgentTool),
     };
-    let tools = (Vec::new(), Vec::new(), vec![end_turn]);
+    let active_tools =
+        serde_json::from_str::<Vec<String>>(&optional_env("PI_HARNESS_TOOLS_JSON").unwrap_or_else(|| "[]".to_owned()))
+            .expect("active tool fixture names");
+    let tools = (active_tools, Vec::new(), vec![end_turn]);
     let session_manager = SessionManager::create(cwd, Some(session_dir), None).expect("session manager");
     let session = if let Some(timeout) = optional_env("PI_HARNESS_THINKING_TIMEOUT_MS") {
         build_timed_session(

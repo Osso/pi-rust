@@ -83,6 +83,7 @@ export async function configureRpcResources(
 		bashHookInvalid?: boolean;
 		startupDialog?: boolean;
 		askSecret?: boolean;
+		defaultFooter?: boolean;
 		detachProbe?: boolean;
 		stdoutProbe?: boolean;
 		earlySignal?: "SIGINT" | "SIGTERM" | "SIGHUP";
@@ -113,9 +114,13 @@ export async function configureRpcResources(
 	const askSecret = config.askSecret
 		? (await import(pathToFileURL(join(source, "../extensions/ask-secret/src/index.ts")).href)).default
 		: undefined;
+	const defaultFooter = config.defaultFooter
+		? (await import(pathToFileURL(join(source, "../extensions/default-footer/src/index.ts")).href)).default
+		: undefined;
 	const extension = await loader.loadExtensionFromFactory(
 		(api: FixtureApi) => {
 			askSecret?.(api);
+			defaultFooter?.(api);
 			if (config.detachProbe)
 				api.registerCommand("rpc-detach-fixture", {
 					handler: async (_args, context) => {

@@ -45,6 +45,16 @@ impl Session {
         ] {
             std::fs::create_dir_all(&directory).expect("fixture directory");
         }
+        if let Some((_, branch)) = extra_env.iter().find(|(name, _)| *name == "PI_HARNESS_GIT_BRANCH") {
+            assert!(
+                std::process::Command::new("git")
+                    .args(["init", "-q", "-b", branch])
+                    .current_dir(&cwd)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
         let lock = read_source_lock();
         verify_source_head(&lock);
         let ts_package = lock.worktree.join("packages/coding-agent");
@@ -161,7 +171,17 @@ fn repin5_rpc_detaches_registered_running_handle_like_frozen() {
         json!({"detached":true})
     );
     session.assert_same(&source, &native);
-    let (source, native) = session.response("waiting");
+    let wait_reply = |harness: &mut ModeHarness| {
+        let response = |line: &str| line.contains("\"id\":\"waiting\"");
+        harness
+            .collected
+            .iter()
+            .find(|line| response(line))
+            .cloned()
+            .unwrap_or_else(|| harness.wait_for(response))
+    };
+    let source = wait_reply(&mut session.ts);
+    let native = wait_reply(&mut session.rust);
     session.assert_same(&source, &native);
     let (source, native) = session.command(json!({"id":"again","type":"detach_running_tool"}));
     assert_eq!(
@@ -181,10 +201,23 @@ fn repin5_rpc_ask_secret_masked_request_and_transcript_match_frozen() {
         {"text":"Saved.","endTurn":"Saved.","toolId":"finish"}
     ]);
     let (mut session, root) = Session::start_with_responses(
-        &[("PI_HARNESS_RPC_FIXTURE", r#"{"askSecret":true}"#)],
+        &[
+            ("PI_HARNESS_RPC_FIXTURE", r#"{"askSecret":true}"#),
+            ("PI_HARNESS_TOOLS_JSON", r#"["ask_secret"]"#),
+        ],
         &responses.to_string(),
     );
     session.send_both(r#"{"id":"start","type":"prompt","message":"Store the test key"}"#);
+    let approval = |line: &str| line.contains("\"method\":\"select\"");
+    let source = session.ts.wait_for(approval);
+    let native = session.rust.wait_for(approval);
+    session.assert_same(&source, &native);
+    session
+        .ts
+        .send(&json!({"type":"extension_ui_response","id":ui_request_id(&source),"value":"Allow once"}).to_string());
+    session
+        .rust
+        .send(&json!({"type":"extension_ui_response","id":ui_request_id(&native),"value":"Allow once"}).to_string());
     let request = |line: &str| {
         serde_json::from_str::<Value>(line)
             .is_ok_and(|event| event["type"] == "extension_ui_request" && event["method"] == "input")
@@ -209,6 +242,43 @@ fn repin5_rpc_ask_secret_masked_request_and_transcript_match_frozen() {
             .expect("session transcript");
         assert!(transcript.contains("Saved secret to"));
         assert!(!transcript.contains(VALUE));
+    }
+}
+
+#[test]
+fn repin5_rpc_footer_publishes_branch_pull_request() {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = tempfile::tempdir().unwrap();
+    let github = bin.path().join("github");
+    std::fs::write(&github, r#"#!/usr/bin/python3
+import json, sys
+assert sys.argv[1:] == ['pr', 'branch', 'feature/ship', '--json']
+print(json.dumps({'number':41208,'url':'https://github.com/example/demo/pull/41208','state':'open','checks':{'passed':4,'running':1,'failed':0}}))
+"#).unwrap();
+    std::fs::set_permissions(&github, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin.path().to_owned()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let (mut session, _root) = Session::start_with(&[
+        ("PI_HARNESS_RPC_FIXTURE", r#"{"defaultFooter":true}"#),
+        ("PI_HARNESS_GIT_BRANCH", "feature/ship"),
+        ("PATH", path.to_str().unwrap()),
+    ]);
+    let event = |line: &str| {
+        serde_json::from_str::<Value>(line)
+            .is_ok_and(|event| event["type"] == "extension_ui_request" && event["statusKey"] == "pull-request")
+    };
+    let source = session.ts.wait_for(event);
+    let native = session.rust.wait_for(event);
+    session.assert_same(&source, &native);
+    let (source, native) = session.command(json!({"id":"state","type":"get_state"}));
+    let expected = "https://github.com/example/demo/pull/41208 open ✓ 4 ○ 1 ✗ 0";
+    for response in [source, native] {
+        assert_eq!(
+            serde_json::from_str::<Value>(&response).unwrap()["data"]["extensionStatuses"]["pull-request"],
+            expected
+        );
     }
 }
 

@@ -958,6 +958,9 @@ async fn default_footer_factory_numbers_unpinned_agents_by_active_order() {
     });
     harness.runner.emit(&mut event).await;
 
+    let mut request_start =
+        ExtensionEvent::ModelRequestStart(pi_coding_agent::core::extensions::types::ModelRequestStartEvent {});
+    harness.runner.emit(&mut request_start).await;
     let update_message = assistant_message(0.0, 0.0, 0.0);
     let partial = match &update_message {
         pi_agent_core::AgentMessage::Assistant(partial) => partial.as_ref().clone(),
@@ -1084,7 +1087,7 @@ async fn background_compaction_status_lifecycle_matches_frozen() {
     .await;
     let mut harness = Harness::new(vec![extension], runtime, HarnessOptions::new("/tmp/project")).await;
     let ui = Arc::new(LifecycleUi::default());
-    harness.runner.set_ui_context(Some(ui.clone()), ExtensionMode::Rpc);
+    harness.runner.set_ui_context(Some(ui.clone()), ExtensionMode::Tui);
     for mut event in [
         ExtensionEvent::BackgroundCompactionStart(BackgroundCompactionStartEvent {}),
         ExtensionEvent::BackgroundCompactionEnd(BackgroundCompactionEndEvent {}),
