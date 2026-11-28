@@ -185,7 +185,7 @@ fn native_protocol(path: &JsString, host: &str, peer: &str, frame: &str) -> Vec<
         send: Arc::new(move |frame| send.lock().unwrap().push(frame.to_value().to_serde().unwrap())),
         poll_ms: None,
         error_pause_ms: None,
-        on_error: Some(Arc::new(|error| panic!("{error}"))),
+        on_error: Some(Arc::new(|error| panic!("{error:?}"))),
     });
     relay.receive(&js_json::parse_lossless(frame).unwrap());
     relay.stop();

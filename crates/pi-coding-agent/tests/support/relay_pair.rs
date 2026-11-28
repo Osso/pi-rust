@@ -46,7 +46,7 @@ fn start_end(path: &JsString, host: &JsString, peer: &JsString, role: RelayRole,
         send,
         poll_ms: Some(20),
         error_pause_ms: None,
-        on_error: Some(Arc::new(|error| panic!("relay fixture: {error}"))),
+        on_error: Some(Arc::new(|error| panic!("relay fixture: {error:?}"))),
     }))
 }
 
