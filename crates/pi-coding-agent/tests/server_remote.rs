@@ -544,6 +544,93 @@ async fn mixed_tools(hub_engine: Engine, spoke_engine: Engine) {
     hub.stop().await;
 }
 
+#[tokio::test]
+async fn tool_session_is_excluded_from_owned_session_restart() {
+    for engine in [Engine::Native, Engine::Frozen] {
+        let mut model = Model::new().await;
+        let machine = Machine::new(engine, "hub-id", model.endpoint, None);
+        let (daemon, mut client) = machine.start_daemon().await;
+        let ordinary = Session::start(&mut client, json!(machine.path("work")), false).await;
+        let hidden = Session::start(&mut client, json!("~"), true).await;
+        // Materialize both transcripts so an accidental ownership entry would reopen either one.
+        for (session, message) in [(&ordinary, "ordinary worker"), (&hidden, "tool worker")] {
+            session
+                .rpc_data(&mut client, json!({"type":"prompt","message":message}))
+                .await;
+            model
+                .next()
+                .await
+                .respond(
+                    Some("Fixture persisted."),
+                    "end_turn",
+                    json!({"reason":"persist fixture"}),
+                )
+                .await;
+            session.wait_idle(&mut client).await;
+            assert!(Path::new(&session.path).is_file());
+        }
+        let owned: Value =
+            serde_json::from_str(&std::fs::read_to_string(machine.path("agent/server-sessions.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            owned,
+            json!([{"sessionId":ordinary.id,"cwd":machine.path("work")}]),
+            "{engine:?}"
+        );
+        let listed = client.checked("list_sessions", json!({})).await;
+        assert!(
+            listed["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["sessionId"] == ordinary.id)
+        );
+        assert!(
+            !listed["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["sessionId"] == hidden.id)
+        );
+        drop(client);
+        daemon.stop().await;
+
+        let (daemon, mut client) = machine.start_daemon().await;
+        let reopened = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let listed = client.checked("list_sessions", json!({})).await;
+                if listed["sessions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry["sessionId"] == ordinary.id && entry["owner"] == "server")
+                {
+                    break listed;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("ordinary worker reopens after daemon restart");
+        assert!(
+            reopened["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entry| entry["sessionId"] != hidden.id || entry["owner"] != "server"),
+            "{reopened}"
+        );
+        let reply = client
+            .request("attach_session", json!({"sessionId":hidden.id,"mode":"control"}))
+            .await;
+        assert_eq!(reply["success"], false, "{reply}");
+        let ordinary = Session::attach(&mut client, ordinary.id, ordinary.path).await;
+        ordinary.stop(&mut client).await;
+        drop(client);
+        daemon.stop().await;
+    }
+}
+
 struct ModelRequest {
     stream: TcpStream,
     body: Value,
