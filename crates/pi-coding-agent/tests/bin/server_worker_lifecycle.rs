@@ -400,19 +400,19 @@ async fn verify_active_worker_updates(
     );
     let question_id = pending.get("questionId").expect("question ID").clone();
 
-    let (stopped, mut stop_events) = send_daemon_command(
+    let (detached, mut detach_events) = send_daemon_command(
         client,
         JsValue::object([
-            ("id", JsValue::String("stop".into())),
-            ("type", JsValue::String("stop_session".into())),
+            ("id", JsValue::String("detach".into())),
+            ("type", JsValue::String("detach_session".into())),
             ("sessionId", JsValue::String(session_id.clone())),
             ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
         ]),
-        "stop",
+        "detach",
     )
     .await;
-    assert_eq!(stopped.get("success").and_then(JsValue::as_bool), Some(true));
-    let released_session = wait_for_daemon_event(client, &mut stop_events, "session_updated").await;
+    assert_eq!(detached.get("success").and_then(JsValue::as_bool), Some(true));
+    let released_session = wait_for_daemon_event(client, &mut detach_events, "session_updated").await;
     assert_eq!(released_session.get("revision").and_then(JsValue::as_f64), Some(2.0));
     assert_eq!(
         released_session
@@ -428,6 +428,19 @@ async fn verify_active_worker_updates(
             .and_then(JsValue::as_string),
         Some(&JsString::from("terminal"))
     );
+
+    let (stopped, mut stop_events) = send_daemon_command(
+        client,
+        JsValue::object([
+            ("id", JsValue::String("stop".into())),
+            ("type", JsValue::String("stop_session".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+        ]),
+        "stop",
+    )
+    .await;
+    assert_eq!(stopped.get("success").and_then(JsValue::as_bool), Some(true));
     let removed_session = wait_for_daemon_event(client, &mut stop_events, "session_removed").await;
     assert_eq!(removed_session.get("revision").and_then(JsValue::as_f64), Some(3.0));
     let cancelled_question = wait_for_daemon_event(client, &mut stop_events, "question_updated").await;

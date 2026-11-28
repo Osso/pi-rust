@@ -336,6 +336,8 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 				(event.question as Frame | undefined)?.state === "pending",
 		);
 		const questionId = (asked.question as Frame).questionId;
+		const detached = await client.request("detach_session", { sessionId, runtimeInstanceId });
+		if (detached.success !== true) throw new Error(`Source detach failed: ${JSON.stringify(detached)}`);
 		traceSourceStage("stop worker and wait for removal and cancellation");
 		const stopped = await client.request("stop_session", { sessionId, runtimeInstanceId });
 		if (stopped.success !== true) throw new Error(`Source stop failed: ${JSON.stringify(stopped)}`);
