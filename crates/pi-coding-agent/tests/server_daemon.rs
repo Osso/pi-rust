@@ -283,7 +283,7 @@ async fn hub_acknowledges_one_link_and_rejects_a_live_duplicate_host() {
     );
     drop(invalid_client);
 
-    let self_link = parse_lossless(&format!(
+    let self_link = parse_lossless(format!(
         r#"{{"type":"link_hello","version":1,"hostId":"{host_id}","serverInstanceId":"self-instance"}}"#
     ))
     .expect("self-link hello is valid JSON");
