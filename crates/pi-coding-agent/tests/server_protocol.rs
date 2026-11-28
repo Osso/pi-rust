@@ -11,7 +11,7 @@ use std::sync::Mutex;
 #[cfg(unix)]
 use pi_coding_agent::cli::server_launch::remove_stale_socket;
 use pi_coding_agent::cli::server_launch::worker_launch_prefix;
-use pi_coding_agent::cli::server_wire::{
+use pi_coding_agent_base::server_wire::{
     DecodedFrame, FrameDecoder, MAX_FRAME_BYTES, ServerWireError, encode_frame, server_host_id, socket_path,
 };
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless};

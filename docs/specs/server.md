@@ -43,7 +43,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [Server daemon trace](../porting/traceability/server-daemon.md)
 
 ## Implementation inventory
-- `crates/pi-coding-agent/src/cli/server_wire.rs`: JSONL framing, host ID, and socket path.
+- `crates/pi-coding-agent-base/src/server_wire.rs`: shared JSONL framing, host ID, and socket path.
 - `crates/pi-coding-agent/src/cli/server_launch.rs`: worker arguments and stale-socket handling.
 - `crates/pi-coding-agent/src/cli/server_hub.rs`: spoke snapshots, request routing, and hub events.
 - `crates/pi-coding-agent/src/cli/server_command.rs` and `crates/pi-coding-agent/src/cli/server_command_handlers.rs`: protocol state, command dispatch, hub forwarding, session lifecycle, attachments, and RPC policy.

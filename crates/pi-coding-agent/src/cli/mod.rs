@@ -25,7 +25,6 @@ pub mod server_question_utils;
 pub mod server_session_admin;
 #[cfg(unix)]
 pub mod server_spoke_link;
-pub mod server_wire;
 pub mod server_worker;
 pub mod session_picker;
 pub mod sessions_command;

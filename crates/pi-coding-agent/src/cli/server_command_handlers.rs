@@ -15,12 +15,12 @@ use crate::cli::server_hub::ServerHub;
 use crate::cli::server_question_handlers::handle_answer_question;
 use crate::cli::server_question_utils::{WorkerQuestionView, question_store_host, question_summaries};
 use crate::cli::server_session_admin::{handle_archive_session, handle_rename_session};
-use crate::cli::server_wire::server_host_id;
 use crate::cli::server_worker::{
     control_db_path, rpc_command, session_path_for_id, session_summaries, start_worker, write_worker_line,
 };
 use crate::core::session_control_db::ControlDbError;
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
+use pi_coding_agent_base::server_wire::server_host_id;
 
 /// Runs one frame locally or forwards it to a linked spoke.
 pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client>>, state: &ServerState) {

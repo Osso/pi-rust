@@ -12,7 +12,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use pi_coding_agent_base::jsonl::JsonlLineDecoder;
+use crate::jsonl::JsonlLineDecoder;
 
 /// Maximum encoded server frame size, matching the frozen 64 MiB boundary.
 pub const MAX_FRAME_BYTES: usize = 64 * 1_048_576;
