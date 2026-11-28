@@ -228,7 +228,7 @@ fn seed_active_child(
         identity.pid,
         transcript.path.as_ref(),
         RuntimeMailboxRegistrationOptions {
-            runtime_instance_id: Some(serialize_process_identity(identity).into()),
+            runtime_instance_id: Some(serialize_process_identity(identity)),
             ..Default::default()
         },
     )
