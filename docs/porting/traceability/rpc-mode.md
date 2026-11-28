@@ -30,7 +30,7 @@
 
 **Native mapping:** `rpc_mode/input.rs` dispatches to the single information-command match in `info.rs`, session listing in `sessions.rs`, and a separate agent-command helper that captures the current session identity/directory. `rpc_command_context_actions` binds both first-party flows in `selectors.rs` to RPC UI dialogs and wraps the extension session-switch callback with restored-session continuation. Module maps: [information commands](rpc-info.md), [session listing](rpc-sessions.md), and [selectors](rpc-selectors.md).
 
-**VERIFIED (Node v26.11.1 + Rust, 2026-11-28):** `differential_rpc_mode::rpc_` passes 52/52 after adding RPC switch validation and automatic continuation of an archived restored transcript. It includes information/session responses, private-gist success, approval persistence, the sandbox theme-error notification with no status frame, and explicit restored-session `continue`.
+**VERIFIED (Node v26.11.1 + Rust, 2026-11-28):** `differential_rpc_mode::rpc_` passes 53/53 after adding RPC switch validation and automatic continuation of an archived restored transcript through both command ingress and the extension command context. It includes information/session responses, private-gist success, approval persistence, the sandbox theme-error notification with no status frame, and explicit restored-session `continue`.
 
 Historical whole-module checkpoint before the current re-pin deltas: [proof](../rpc-mode-proof.md). Actual frozen/native process29/29 and owned unit/surface/process-oracle9/9 were GREEN at that checkpoint; it is not current-pin acceptance. Approved gaps are enumerated per field below.
 
