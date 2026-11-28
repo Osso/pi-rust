@@ -395,9 +395,93 @@ struct QuestionJob {
     dialog_options: Option<ExtensionUiDialogOptions>,
     result: oneshot::Sender<Result<PanelResult, CallbackError>>,
 }
+impl QuestionJob {
+    async fn run(mut self, ui: &dyn ExtensionUiContext) {
+        let result = self.show_questions(ui).await;
+        let result = finish_supervisor_question(self.supervisor.take(), result).await;
+        let _ = self.result.send(result);
+    }
+
+    async fn show_questions(&self, ui: &dyn ExtensionUiContext) -> Result<PanelResult, CallbackError> {
+        if let Some(result) = self.race.current() {
+            return Ok(result);
+        }
+        let notification = self.notify_waiting();
+        let result = self.open_panel(ui).await;
+        close_ask_questions_notification(notification);
+        let result = result?;
+        self.race.settle(result.clone());
+        Ok(self.race.current().unwrap_or(result))
+    }
+
+    fn notify_waiting(&self) -> Option<Box<dyn DesktopNotificationHandle>> {
+        match &self.notification_session_manager {
+            Ok(session_manager) => {
+                let notifier = SystemDesktopNotifier {
+                    session: desktop_notification_session_from_manager(session_manager),
+                };
+                notify_ask_questions_waiting(&notifier, self.questions.len())
+            }
+            Err(error) => {
+                crate::core::desktop_notification::report_callback_error(
+                    "Failed to send ask_questions desktop notification:",
+                    error,
+                );
+                None
+            }
+        }
+    }
+
+    async fn open_panel(&self, ui: &dyn ExtensionUiContext) -> Result<PanelResult, CallbackError> {
+        let Some(options) = self.dialog_options.as_ref() else {
+            return self.open_custom_panel(ui).await;
+        };
+        let questions = extension_ui_questions(&self.questions);
+        let result = ui.questions(&questions, Some(options)).await?;
+        Ok(PanelResult {
+            answers: Value::Object(result.answers),
+            cancelled: result.cancelled,
+            answered_by: None,
+        })
+    }
+
+    async fn open_custom_panel(&self, ui: &dyn ExtensionUiContext) -> Result<PanelResult, CallbackError> {
+        let questions = self.questions.clone();
+        let race = Arc::clone(&self.race);
+        let value = ui
+            .custom(
+                Arc::new(move |context, done| {
+                    crate::core::extensions::types::ready_custom_component(Box::new(
+                        super::ask_questions_panel::QuestionPanel::with_race(
+                            questions.clone(),
+                            context,
+                            done,
+                            Arc::clone(&race),
+                        ),
+                    ))
+                }),
+                None,
+            )
+            .await?;
+        pi_js_compat::js_json::from_value(&value.unwrap_or(Value::Null))
+            .map_err(|error| CallbackError::new(error.to_string()))
+    }
+}
+
 struct QuestionQueue {
     sender: mpsc::UnboundedSender<QuestionJob>,
 }
+
+fn spawn_question_queue(ui: Arc<dyn ExtensionUiContext>) -> Arc<QuestionQueue> {
+    let (sender, mut receiver) = mpsc::unbounded_channel::<QuestionJob>();
+    tokio::spawn(async move {
+        while let Some(job) = receiver.recv().await {
+            job.run(ui.as_ref()).await;
+        }
+    });
+    Arc::new(QuestionQueue { sender })
+}
+
 type Queues = Mutex<HashMap<usize, Weak<QuestionQueue>>>;
 fn queue_questions(
     ui: Arc<dyn ExtensionUiContext>,
@@ -416,80 +500,7 @@ fn queue_questions(
     queues.retain(|_, queue| queue.strong_count() > 0);
     let key = Arc::as_ptr(&ui) as *const () as usize;
     let queue = queues.get(&key).and_then(Weak::upgrade).unwrap_or_else(|| {
-        let (sender, mut receiver) = mpsc::unbounded_channel::<QuestionJob>();
-        let worker_ui = Arc::clone(&ui);
-        tokio::spawn(async move {
-            while let Some(mut job) = receiver.recv().await {
-                let result = if let Some(result) = job.race.current() {
-                    Ok(result)
-                } else {
-                    let notification = match &job.notification_session_manager {
-                        Ok(session_manager) => {
-                            let session = desktop_notification_session_from_manager(session_manager);
-                            let notifier = SystemDesktopNotifier {
-                                session: session.clone(),
-                            };
-                            notify_ask_questions_waiting(&notifier, job.questions.len())
-                        }
-                        Err(error) => {
-                            crate::core::desktop_notification::report_callback_error(
-                                "Failed to send ask_questions desktop notification:",
-                                error,
-                            );
-                            None
-                        }
-                    };
-                    let result = if let Some(options) = job.dialog_options.as_ref() {
-                        let questions = extension_ui_questions(&job.questions);
-                        worker_ui
-                            .questions(&questions, Some(options))
-                            .await
-                            .map(|result| PanelResult {
-                                answers: Value::Object(result.answers),
-                                cancelled: result.cancelled,
-                                answered_by: None,
-                            })
-                    } else {
-                        let questions = job.questions.clone();
-                        let race = Arc::clone(&job.race);
-                        worker_ui
-                            .custom(
-                                Arc::new(move |context, done| {
-                                    crate::core::extensions::types::ready_custom_component(Box::new(
-                                        super::ask_questions_panel::QuestionPanel::with_race(
-                                            questions.clone(),
-                                            context,
-                                            done,
-                                            Arc::clone(&race),
-                                        ),
-                                    ))
-                                }),
-                                None,
-                            )
-                            .await
-                            .and_then(|value| {
-                                pi_js_compat::js_json::from_value(&value.unwrap_or(Value::Null))
-                                    .map_err(|error| CallbackError::new(error.to_string()))
-                            })
-                    };
-                    close_ask_questions_notification(notification);
-                    result.map(|result: PanelResult| {
-                        job.race.settle(result.clone());
-                        job.race.current().unwrap_or(result)
-                    })
-                };
-                let result = if let Some(supervisor) = job.supervisor.take() {
-                    match supervisor.finish(result.as_ref().ok()).await {
-                        Ok(()) => result,
-                        Err(error) => Err(error),
-                    }
-                } else {
-                    result
-                };
-                let _ = job.result.send(result);
-            }
-        });
-        let queue = Arc::new(QuestionQueue { sender });
+        let queue = spawn_question_queue(ui);
         queues.insert(key, Arc::downgrade(&queue));
         queue
     });
