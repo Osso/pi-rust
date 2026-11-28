@@ -43,6 +43,8 @@ type Request = {
 		directQuestion?: boolean;
 		answeredDirectQuestion?: boolean;
 		answeredAnswers?: Record<string, string>;
+		sessionPath?: string;
+		controlConflict?: boolean;
 	};
 };
 type ServerCommandApi = {
@@ -81,7 +83,7 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 				kill: () => true,
 			} as unknown as ChildProcess,
 			sessionId: setup.sessionId,
-			sessionPath: undefined,
+			sessionPath: setup.sessionPath,
 			cwd: "/tmp",
 			name: null,
 			runtimeInstanceId: setup.runtimeInstanceId,
@@ -121,6 +123,14 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 				delivery: "accepted",
 			};
 			worker.answeredDirectQuestions.set("q1", { answers, question });
+		}
+		if (setup.controlConflict) {
+			const otherClient: Client = {
+				send: () => undefined,
+				attachments: new Map([[setup.sessionId, { mode: "control", buffering: false, events: [] }]]),
+				subscriptions: new Set(),
+			};
+			worker.clients.add(otherClient);
 		}
 		workers.set(setup.sessionId, worker);
 		if (setup.attachmentMode) {

@@ -27,12 +27,37 @@ enum WorkerSetup {
     DirectQuestion,
     DirectQuestionAnswered,
     Observer,
+    Control,
+    ManagedRunning,
+    ControlConflict,
 }
 
 static SERVER_ENVIRONMENT_LOCK: Mutex<()> = Mutex::new(());
 
 #[tokio::test]
 async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
+    let source_state = tempfile::tempdir().expect("source state directory");
+    let source_agent = tempfile::tempdir().expect("source agent directory");
+    let native_state = tempfile::tempdir().expect("native state directory");
+    let native_agent = tempfile::tempdir().expect("native agent directory");
+    let state_env_name = pi_coding_agent::config::env_state_dir();
+    let agent_env_name = pi_coding_agent::config::env_agent_dir();
+    let source_env = [
+        (
+            state_env_name.as_str(),
+            OsString::from(source_state.path().display().to_string()),
+        ),
+        (
+            agent_env_name.as_str(),
+            OsString::from(source_agent.path().display().to_string()),
+        ),
+    ];
+    let native_env = [
+        (state_env_name, native_state.path().display().to_string()),
+        (agent_env_name, native_agent.path().display().to_string()),
+    ];
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().expect("server test environment lock");
+    let _environment = EnvironmentGuard::new(&native_env);
     let requests = [
         json!({"id":1,"frame":{"id":"u-1","type":"mystery"}}),
         json!({"id":2,"frame":{"id":7,"type":"hello","version":2}}),
@@ -63,10 +88,61 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
             "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","answeredDirectQuestion":true,"answeredAnswers":{"Name":"Alice"}}
         }),
         json!({"id":9,"frame":{"id":"q-6","type":"answer_question","questionId":"q1","answers":[]}}),
+        json!({"id":10,"frame":{"id":"start-1","type":"start_session"}}),
+        json!({
+            "id":11,
+            "frame":{"id":"start-2","type":"start_session","cwd":format!("{}/missing", native_state.path().display())}
+        }),
+        json!({"id":12,"frame":{"id":"start-3","type":"start_session","cwd":"/tmp","resumeSessionId":7}}),
+        json!({
+            "id":13,
+            "frame":{"id":"start-4","type":"start_session","cwd":"/tmp","resumeSessionId":"s1"},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1"}
+        }),
+        json!({"id":14,"frame":{"id":"stop-1","type":"stop_session","sessionId":"absent-session"}}),
+        json!({
+            "id":15,
+            "frame":{"id":"stop-2","type":"stop_session","sessionId":"s1","runtimeInstanceId":"wrong-runtime"},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1"}
+        }),
+        json!({"id":16,"frame":{"id":"delete-1","type":"delete_session","sessionId":"absent-session"}}),
+        json!({
+            "id":17,
+            "frame":{"id":"delete-2","type":"delete_session","sessionId":"s1"},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","sessionPath":"/tmp/server-managed-session.jsonl"}
+        }),
+        json!({
+            "id":18,
+            "frame":{"id":"attach-1","type":"attach_session","sessionId":"s1","mode":"invalid"},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1"}
+        }),
+        json!({
+            "id":19,
+            "frame":{"id":"attach-2","type":"attach_session","sessionId":"s1","mode":"control"},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","controlConflict":true}
+        }),
+        json!({"id":20,"frame":{"id":"detach-1","type":"detach_session","sessionId":"s1"}}),
+        json!({"id":21,"frame":{"id":"rpc-2","type":"session_rpc"}}),
+        json!({
+            "id":22,
+            "frame":{"id":"rpc-3","type":"session_rpc","sessionId":"s1","runtimeInstanceId":"runtime-1","command":{"type":"get_state"}},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1"}
+        }),
+        json!({
+            "id":23,
+            "frame":{"id":"rpc-4","type":"session_rpc","sessionId":"s1","runtimeInstanceId":"wrong-runtime","command":{"type":"get_state"}},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"observe"}
+        }),
+        json!({
+            "id":24,
+            "frame":{"id":"rpc-5","type":"session_rpc","sessionId":"s1","runtimeInstanceId":"runtime-1","command":{"type":"fork"}},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"observe"}
+        }),
     ];
-    let mut source = oracle::TsOracle::spawn(
+    let mut source = oracle::TsOracle::spawn_with_environment(
         "server-command-oracle.ts",
         "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
     );
     for request in requests {
         let expected = source_request(&mut source, &request);
@@ -74,10 +150,20 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
             Some(worker) if worker.get("answeredDirectQuestion").and_then(Value::as_bool) == Some(true) => {
                 Some(WorkerSetup::DirectQuestionAnswered)
             }
+            Some(worker) if worker.get("controlConflict").and_then(Value::as_bool) == Some(true) => {
+                Some(WorkerSetup::ControlConflict)
+            }
+            Some(worker) if worker.get("sessionPath").is_some() => Some(WorkerSetup::ManagedRunning),
             Some(worker) if worker.get("directQuestion").and_then(Value::as_bool) == Some(true) => {
                 Some(WorkerSetup::DirectQuestion)
             }
-            Some(_) => Some(WorkerSetup::Observer),
+            Some(worker) if worker.get("attachmentMode").and_then(Value::as_str) == Some("observe") => {
+                Some(WorkerSetup::Observer)
+            }
+            Some(worker) if worker.get("attachmentMode").and_then(Value::as_str) == Some("control") => {
+                Some(WorkerSetup::Control)
+            }
+            Some(_) => Some(WorkerSetup::ManagedRunning),
             None => None,
         };
         let actual = run_command(request["frame"].clone(), setup).await;
@@ -382,25 +468,43 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
             .lock()
             .expect("workers lock")
             .insert(session_id.clone(), Arc::clone(&worker));
-        match setup {
-            WorkerSetup::DirectQuestion | WorkerSetup::DirectQuestionAnswered => {}
-            WorkerSetup::Observer => {
-                client
-                    .lock()
-                    .expect("client lock")
-                    .attachments
-                    .lock()
-                    .expect("attachments lock")
-                    .insert(
-                        session_id,
-                        Attachment {
-                            mode: AttachmentMode::Observe,
-                            buffering: false,
-                            events: Vec::new(),
-                        },
-                    );
-                worker.lock().expect("worker lock").clients.push(Arc::clone(&client));
-            }
+        let attachment_mode = match setup {
+            WorkerSetup::Observer => Some(AttachmentMode::Observe),
+            WorkerSetup::Control => Some(AttachmentMode::Control),
+            _ => None,
+        };
+        if let Some(mode) = attachment_mode {
+            client
+                .lock()
+                .expect("client lock")
+                .attachments
+                .lock()
+                .expect("attachments lock")
+                .insert(
+                    session_id.clone(),
+                    Attachment {
+                        mode,
+                        buffering: false,
+                        events: Vec::new(),
+                    },
+                );
+            worker.lock().expect("worker lock").clients.push(Arc::clone(&client));
+        }
+        if matches!(setup, WorkerSetup::ControlConflict) {
+            let other_client = Arc::new(Mutex::new(Client {
+                send: Arc::new(|_| {}),
+                attachments: Mutex::new(IndexMap::from([(
+                    session_id,
+                    Attachment {
+                        mode: AttachmentMode::Control,
+                        buffering: false,
+                        events: Vec::new(),
+                    },
+                )])),
+                subscriptions: Mutex::new(IndexSet::new()),
+                hub_client: None,
+            }));
+            worker.lock().expect("worker lock").clients.push(other_client);
         }
     }
     let state = ServerState {
@@ -835,6 +939,8 @@ fn answered_direct_question_state(setup: WorkerSetup) -> IndexMap<JsString, Answ
 }
 
 fn worker_state(setup: WorkerSetup) -> Worker {
+    let session_path = matches!(setup, WorkerSetup::ManagedRunning | WorkerSetup::ControlConflict)
+        .then(|| JsString::from("/tmp/server-managed-session.jsonl"));
     let mut direct_questions = IndexMap::new();
     if matches!(setup, WorkerSetup::DirectQuestion) {
         direct_questions.insert(
@@ -852,7 +958,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         child: None,
         stdin: None,
         session_id: "s1".into(),
-        session_path: None,
+        session_path,
         cwd: "/tmp".into(),
         name: None,
         runtime_instance_id: "runtime-1".into(),
