@@ -16,7 +16,7 @@ Fixtures use isolated DBs and Unix sockets, no real hosts or providers.
 
 - `suite_core_3 host_relay`: 22/22; `terminal-supervisor`: 16/16 (includes three non-terminal regressions).
 - `server_daemon`: 10/10 (reciprocal mailbox/channel envelopes and real hub/spoke); `server_protocol`: 8/8 (40 MB frame, limit, exact wire), base queue tests 2/2.
-- `server_worker_lifecycle`: successful process harness, including 8 MB attachment snapshot and `message_end` with U+2028/U+2029. Existing standalone worker differentials have two pending shared-row differences unrelated to framing: direct-question `review` and configured Supervisor summary `supervisor`. Integration must close them in their respective lanes.
+- `server_worker_lifecycle`: successful process harness, including 8 MB attachment snapshot and `message_end` with U+2028/U+2029. After merging the server lane (`df9dfd351`), the standalone worker differential passes 3/3; daemon tests pass 16/16, the process harness passes again, and the four-crate Clippy gate passes.
 - `rpc_jsonl`: 17/17, stream reader 5/5, package parser/differential 11/11. Terminal/CLI configuration execution 33/33, TUI 5/5.
 - Session manager reciprocal/current-pin 97/97; settings current-pin differential 7/7, native 41/41; Supervisor availability 5/5 (isolated child invoked), Supervisor-session extension 22/22, question relay 9/9, relayed interrupt and channel retention fixture each 1/1, config carrier 2/2 (isolated child invoked).
 - Touched-crate Clippy (`pi-coding-agent-base`, `-storage`, `-tools`, `pi-coding-agent` all targets, `-D warnings`) passes, including recheck of the agent after final connection change. Format and source inventory pass; manual changed-function readability audit complete (metrics tool unavailable).
