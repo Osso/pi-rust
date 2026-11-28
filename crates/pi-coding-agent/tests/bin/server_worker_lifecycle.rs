@@ -505,33 +505,46 @@ async fn verify_observer_rpc(
         assert_eq!(actual_data.get(key), expected_data.get(key), "observer attach {key}");
     }
 
-    let frame = JsValue::object([
-        ("id", JsValue::String("observer-state".into())),
-        ("type", JsValue::String("session_rpc".into())),
-        ("sessionId", JsValue::String(session_id.clone())),
-        ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
-        (
-            "command",
-            JsValue::object([("type", JsValue::String("get_state".into()))]),
-        ),
-    ]);
-    let source_rpc = source.request(&JsValue::object([
-        ("id", JsValue::Number(4.0)),
-        ("frame", frame.clone()),
-        ("worker", worker(10.0, Some("observe"), &["get_state"])),
-    ]));
-    let expected_rpc = source_rpc
-        .get("result")
-        .and_then(|result| result.get("responses"))
-        .and_then(JsValue::as_array)
-        .and_then(|responses| responses.first())
-        .expect("frozen observer RPC response");
-    let (response, _) = send_daemon_command(&mut observer, frame, "observer-state").await;
-    assert_eq!(
-        stringify_lossless(&response),
-        stringify_lossless(expected_rpc),
-        "observer read-only RPC matches the frozen handler"
-    );
+    let allowed_commands = [
+        "get_state",
+        "get_messages",
+        "get_agents",
+        "get_commands",
+        "get_tree",
+        "get_entries",
+        "get_last_assistant_text",
+        "get_session_stats",
+    ];
+    for (index, command_type) in allowed_commands.iter().enumerate() {
+        let request_id = format!("observer-{command_type}");
+        let frame = JsValue::object([
+            ("id", JsValue::String(request_id.clone().into())),
+            ("type", JsValue::String("session_rpc".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+            (
+                "command",
+                JsValue::object([("type", JsValue::String((*command_type).into()))]),
+            ),
+        ]);
+        let source_rpc = source.request(&JsValue::object([
+            ("id", JsValue::Number((4 + index) as f64)),
+            ("frame", frame.clone()),
+            ("worker", worker(10.0 + index as f64, Some("observe"), &[command_type])),
+        ]));
+        let expected_rpc = source_rpc
+            .get("result")
+            .and_then(|result| result.get("responses"))
+            .and_then(JsValue::as_array)
+            .and_then(|responses| responses.first())
+            .expect("frozen observer RPC response");
+        let (response, _) = send_daemon_command(&mut observer, frame, &request_id).await;
+        assert_eq!(
+            stringify_lossless(&response),
+            stringify_lossless(expected_rpc),
+            "observer RPC for {command_type} matches the frozen handler"
+        );
+    }
 }
 
 async fn assert_worker_rename(
