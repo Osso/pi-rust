@@ -1,5 +1,6 @@
 //! Source convert.ts and the used cc-session-io tool-pair repair behavior.
 use super::stream::{MCP_PREFIX, string};
+use crate::core::assistant_narration::get_raw_assistant_content_text;
 use pi_ai::types::{Message, Tool};
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_json::{self, JsString, JsValue};
@@ -255,6 +256,10 @@ fn assistant_content(
                 ("thinking", text(string(block, "thinking"))),
                 ("signature", text(string(block, "thinkingSignature"))),
             ]));
+        } else if kind == "thinking"
+            && let Some(narration) = get_raw_assistant_content_text(block).filter(|text| !text.is_empty())
+        {
+            output.push(JsValue::object([("type", text("text")), ("text", text(narration))]));
         } else if kind == "toolCall" {
             output.push(JsValue::object([
                 ("type", text("tool_use")),
@@ -421,7 +426,7 @@ mod tests {
 
         let raw = js_json::parse_lossless(r#"[
             {"role":"user","content":[{"type":"text","text":"look"},{"type":"image","data":"AQ==","mimeType":"image/png"}],"timestamp":1},
-            {"role":"assistant","content":[{"type":"thinking","thinking":"hidden","thinkingSignature":"sig"},{"type":"thinking","thinking":"ours","thinkingSignature":"ours-sig"},{"type":"toolCall","id":"a|1","name":"readtool","arguments":{"path":"\ud800"}}],"api":"faux","provider":"other","model":"m","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2},
+            {"role":"assistant","content":[{"type":"thinking","thinking":"hidden","thinkingSignature":"sig"},{"type":"thinking","thinking":"ours","thinkingSignature":"ours-sig"},{"type":"thinking","thinking":"Public narration","thinkingSignature":"Eg0KC0IJbmFycmF0aW9u"},{"type":"toolCall","id":"a|1","name":"readtool","arguments":{"path":"\ud800"}}],"api":"faux","provider":"other","model":"m","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2},
             {"role":"user","content":"steer","timestamp":3},
             {"role":"toolResult","toolCallId":"a|1","toolName":"readtool","content":[{"type":"text","text":"result"},{"type":"image","data":"AQ==","mimeType":"image/png"}],"isError":false,"timestamp":4},
             {"role":"assistant","content":[],"api":"faux","provider":"other","model":"m","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","timestamp":5}

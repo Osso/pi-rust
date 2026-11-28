@@ -78,3 +78,6 @@ means using the crate-root path.
 Added the five missing root OAuth type names: OAuthCredentials, OAuthProviderId, OAuthProvider, OAuthProviderInfo and OAuthProviderInterface. `public_oauth_types` fails to compile before the root re-exports and exercises the legacy getApiKey boundary after them. Strict source witness `oracle/ai-root-oauth-types-fixture.mts` imports these names from the unmodified frozen index. Existing public_index runtime tests remain unchanged. Removed old-only PiMessages, models-store, text and UUID root exports in their owning slices; TypeBox runtime builders remain the existing typed exclusion. Linking the Rust crate does not execute provider factories or register compat providers. Imported modules retain their independent coverage status.
 
 Deferred retirement removes the old-only LazyApiCapabilities native type and extra lazy_api argument; public_index witness adapted under parent approval.
+
+## Re-pin 293fea626 (RPC/misc lane)
+9e6b9eacd exports `is_server_narration_signature` at the native root. See [narration](narration.md).

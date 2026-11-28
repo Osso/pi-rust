@@ -25,6 +25,7 @@ use pi_tui::utils::{slice_by_column, truncate_to_width_with, visible_width, wrap
 
 use super::dynamic_border::dynamic_border;
 use super::keybinding_hints::{format_key_text, key_hint};
+use crate::core::assistant_narration::{get_assistant_content_text, get_raw_assistant_content_text};
 use crate::core::messages::CustomMessageContent;
 use crate::core::session_manager::{
     KnownSessionEntry, LeafSelection, SessionEntry, SessionTreeNode, build_context_entries,
@@ -178,19 +179,7 @@ fn extract_blocks_content(blocks: &[TextOrImageContent]) -> JsString {
 fn extract_value_content(value: &JsValue) -> JsString {
     match value {
         JsValue::String(text) => text.clone(),
-        JsValue::Array(blocks) => JsString::join(
-            blocks
-                .iter()
-                .filter(|block| block.get("type").and_then(JsValue::as_string) == Some(&"text".into()))
-                .map(|block| {
-                    block
-                        .get("text")
-                        .and_then(JsValue::as_string)
-                        .cloned()
-                        .unwrap_or_default()
-                }),
-            "",
-        ),
+        JsValue::Array(blocks) => JsString::join(blocks.iter().filter_map(get_raw_assistant_content_text), ""),
         _ => JsString::default(),
     }
 }
@@ -201,26 +190,14 @@ fn extract_message_full_content(message: &AgentMessage) -> JsString {
             UserContent::Text(text) => text.clone(),
             UserContent::Blocks(blocks) => extract_blocks_content(blocks),
         },
-        AgentMessage::Assistant(assistant) => JsString::join(
-            assistant.content.iter().filter_map(|content| match content {
-                AssistantContent::Text(text) => Some(text.text.clone()),
-                _ => None,
-            }),
-            "",
-        ),
+        AgentMessage::Assistant(assistant) => extract_assistant_content(assistant),
         AgentMessage::ToolResult(result) => extract_blocks_content(&result.content),
         AgentMessage::Custom(object) => object.get("content").map(extract_value_content).unwrap_or_default(),
     }
 }
 
 fn extract_assistant_content(message: &AssistantMessage) -> JsString {
-    JsString::join(
-        message.content.iter().filter_map(|content| match content {
-            AssistantContent::Text(text) => Some(text.text.clone()),
-            _ => None,
-        }),
-        "",
-    )
+    JsString::join(message.content.iter().filter_map(get_assistant_content_text), "")
 }
 
 fn extract_custom_message_content(content: &CustomMessageContent) -> JsString {
@@ -385,10 +362,11 @@ fn assistant_message(entry: &SessionEntry) -> Option<Cow<'_, AssistantMessage>> 
 }
 
 fn has_text_content(message: &AssistantMessage) -> bool {
-    message.content.iter().any(|content| match content {
-        AssistantContent::Text(text) => !text.text.trim().is_empty(),
-        _ => false,
-    })
+    message
+        .content
+        .iter()
+        .filter_map(get_assistant_content_text)
+        .any(|text| !text.trim().is_empty())
 }
 
 fn is_settings_entry(entry: &SessionEntry) -> bool {

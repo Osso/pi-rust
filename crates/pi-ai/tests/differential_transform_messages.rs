@@ -353,6 +353,44 @@ fn anthropic_normalize(id: &str, _model: &Model, _source: &AssistantMessage) -> 
 }
 
 #[test]
+fn repin5_signed_narration_replay_is_public_but_current_turn_is_unchanged() {
+    let signed = json!({"type":"thinking","thinking":"Public reply","thinkingSignature":"Eg0KC0IJbmFycmF0aW9u"});
+    let private = json!({"type":"thinking","thinking":"private analysis","thinkingSignature":"cHJpdmF0ZQ=="});
+    let reply = assistant(
+        json!([private, signed]),
+        "anthropic",
+        "anthropic-messages",
+        "opus",
+        "stop",
+        2,
+    );
+    let same = model("anthropic", "anthropic-messages", "opus", true);
+    let other = model("openai", "openai-completions", "other", true);
+    let mut source = oracle::TsOracle::spawn(
+        "transform-messages-oracle.ts",
+        "packages/ai/src/api/transform-messages.ts",
+    );
+    for (messages, target, expected_content) in [
+        (
+            json!([user("ask", 1), reply.clone()]),
+            same.clone(),
+            json!([private, signed]),
+        ),
+        (
+            json!([user("ask", 1), reply.clone(), user("next", 3)]),
+            same,
+            json!([private, signed, text("Public reply")]),
+        ),
+        (json!([user("ask", 1), reply]), other, json!([text("Public reply")])),
+    ] {
+        let request = json!({"id":5,"messages":messages,"model":target,"normalize":"none","now":NOW});
+        let frozen = source.request(&request);
+        assert_eq!(frozen["output"]["messages"][1]["content"], expected_content);
+        assert_eq!(observe(&request), frozen);
+    }
+}
+
+#[test]
 fn message_transformation_matches_the_pinned_typescript_module() {
     let mut oracle = oracle::TsOracle::spawn(
         "transform-messages-oracle.ts",

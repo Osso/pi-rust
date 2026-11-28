@@ -299,6 +299,12 @@ async function runMailboxToolOutput(request: Request): Promise<unknown> {
 	};
 }
 
+async function runLastMessage(request: Request): Promise<unknown> {
+	const api = await load<RuntimeModule>("runtime.ts");
+	const handler = api.createMultiAgentPiRequestHandler({store: {}});
+	return handler({method: "messages.last"}, {sessionManager: {getBranch: () => [request.entry]}});
+}
+
 async function runHandlerSendCallback(request: Request): Promise<unknown> {
 	const api = await load<RuntimeModule>("runtime.ts");
 	let calls = 0;
@@ -687,6 +693,8 @@ async function execute(request: Request): Promise<unknown> {
 			return runFactoryOptions(request);
 		case "mailboxToolOutput":
 			return runMailboxToolOutput(request);
+		case "lastMessage":
+			return runLastMessage(request);
 		case "handlerSendCallback":
 			return runHandlerSendCallback(request);
 		case "transcriptValidation":

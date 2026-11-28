@@ -8,7 +8,7 @@ use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, encode_node_utf8}
 use pi_js_compat::node_fs::{decode_node_path, node_fs_error_record, node_path_argument_error};
 use pi_js_compat::string::is_js_whitespace_unit;
 
-use pi_coding_agent_data::core::assistant_narration::is_server_narration_signature;
+use pi_ai::is_server_narration_signature;
 
 use super::session_control_db::{ControlDbError, list_session_metadata};
 

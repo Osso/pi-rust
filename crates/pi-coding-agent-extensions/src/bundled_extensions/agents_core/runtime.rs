@@ -15,6 +15,7 @@ use pi_js_compat::{
     js_json::{self, JsObject as Map, JsString, JsValue as Value},
 };
 
+use crate::core::assistant_narration::{get_assistant_content_text, get_raw_assistant_content_text};
 use crate::core::desktop_notification::{DesktopNotifier, send_desktop_notification};
 use crate::core::extensions::types::{
     ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError, NotifyType, ToolDefinition,
@@ -577,17 +578,7 @@ struct SummarizedText {
 fn summarize_message_content(message: &pi_agent_core::AgentMessage) -> Option<SummarizedText> {
     let content = match message {
         pi_agent_core::AgentMessage::Assistant(assistant) => {
-            let text = JsString::join(
-                assistant
-                    .content
-                    .iter()
-                    .filter_map(|part| match part {
-                        pi_ai::types::AssistantContent::Text(text) => Some(text.text.clone()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>(),
-                "\n",
-            );
+            let text = JsString::join(assistant.content.iter().filter_map(get_assistant_content_text), "\n");
             return (!text.is_empty()).then(|| truncate_text(&text));
         }
         pi_agent_core::AgentMessage::User(user) => match &user.content {
@@ -603,14 +594,7 @@ fn summarize_message_content(message: &pi_agent_core::AgentMessage) -> Option<Su
             let parts: Vec<JsString> = content
                 .as_array()?
                 .iter()
-                .filter_map(|part| {
-                    (part
-                        .get("type")
-                        .and_then(Value::as_string)
-                        .is_some_and(|kind| kind == "text"))
-                    .then(|| part.get("text").and_then(Value::as_string).cloned())
-                    .flatten()
-                })
+                .filter_map(get_raw_assistant_content_text)
                 .collect();
             let text = JsString::join(parts, "\n");
             return (!text.is_empty()).then(|| truncate_text(&text));

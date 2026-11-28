@@ -48,3 +48,6 @@ Artifacts `/tmp/pi-rust-repin-lossless-interactive/`; current re-pin proof `/tmp
 - `test-assistant-narration-print-green-1.log`: 1/1, two actual print-mode scenarios, real frozen/native stdout and provider replay types.
 
 13 focused tests cover this coupled checkpoint. Final checkpoint formatting/all-target proof is recorded by SHA; parent owns final readability/clippy/independent gates. No new semantic deviation is claimed, and no whole interactive-mode/print-mode/Q13 acceptance is implied.
+
+## Re-pin 293fea626 (RPC/misc lane)
+9e6b9eacd: use pi-ai signature decoder (atob and TextDecoder), leaving component slot handling unchanged. `narration_protobuf_base64_signature_corpus_matches_frozen_public_rendering` covers the re-pinned classifier.

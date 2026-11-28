@@ -9,10 +9,10 @@ use pi_js_compat::{js_format, js_json::JsString};
 use pi_tui::tui::ComponentRef;
 use pi_tui::{Component, Container, Markdown, MarkdownOptions, MarkdownTheme, Spacer, Text};
 
-use crate::core::assistant_narration::is_server_narration_signature;
 use crate::core::settings_manager::MermaidRenderingMode;
 use crate::core::tools::render_utils::sanitize_tool_display_text;
 use crate::modes::interactive::theme::{ThemeColor, get_markdown_theme, with_theme};
+use pi_ai::is_server_narration_signature;
 
 const OSC133_ZONE_START: &str = "\x1b]133;A\x07";
 const OSC133_ZONE_END: &str = "\x1b]133;B\x07";

@@ -33,9 +33,22 @@ where
 {
     let mut tool_call_id_map = BTreeMap::new();
     let image_aware = downgrade_unsupported_images(messages, model);
+    let last_user_index = image_aware
+        .iter()
+        .rposition(|message| matches!(message, Message::User(_)));
     let transformed: Vec<Message> = image_aware
         .iter()
-        .map(|message| transform_message(message, model, normalize_tool_call_id, &mut tool_call_id_map))
+        .enumerate()
+        .map(|(index, message)| {
+            let completed_turn = last_user_index.is_some_and(|last| index < last);
+            transform_message(
+                message,
+                model,
+                completed_turn,
+                normalize_tool_call_id,
+                &mut tool_call_id_map,
+            )
+        })
         .collect();
     insert_synthetic_tool_results(transformed, now)
 }
@@ -43,6 +56,7 @@ where
 fn transform_message<N>(
     message: &Message,
     model: &Model,
+    completed_turn: bool,
     normalize_tool_call_id: Option<&N>,
     tool_call_id_map: &mut BTreeMap<String, String>,
 ) -> Message
@@ -65,6 +79,7 @@ where
         Message::Assistant(assistant) => Message::Assistant(Box::new(transform_assistant(
             assistant,
             model,
+            completed_turn,
             normalize_tool_call_id,
             tool_call_id_map,
         ))),
@@ -74,6 +89,7 @@ where
 fn transform_assistant<N>(
     assistant: &AssistantMessage,
     model: &Model,
+    completed_turn: bool,
     normalize_tool_call_id: Option<&N>,
     tool_call_id_map: &mut BTreeMap<String, String>,
 ) -> AssistantMessage
@@ -86,9 +102,7 @@ where
     for block in &assistant.content {
         match block {
             AssistantContent::Thinking(thinking) => {
-                if let Some(transformed) = transform_thinking(thinking, is_same_model) {
-                    content.push(transformed);
-                }
+                append_transformed_thinking(&mut content, thinking, is_same_model, completed_turn);
             }
             AssistantContent::Text(text) => {
                 content.push(AssistantContent::Text(if is_same_model {
@@ -115,24 +129,30 @@ where
     transformed
 }
 
-fn transform_thinking(thinking: &crate::types::ThinkingContent, is_same_model: bool) -> Option<AssistantContent> {
+fn append_transformed_thinking(
+    content: &mut Vec<AssistantContent>,
+    thinking: &crate::types::ThinkingContent,
+    is_same_model: bool,
+    completed_turn: bool,
+) {
+    let narration = crate::is_server_narration_signature(thinking.thinking_signature.as_deref());
     if !is_same_model {
-        return None;
+        if narration {
+            content.push(AssistantContent::Text(TextContent::new(&thinking.thinking)));
+        }
+        return;
     }
-    if thinking.redacted == Some(true) {
-        return Some(AssistantContent::Thinking(thinking.clone()));
-    }
-    if thinking
+    let blank = is_blank(&thinking.thinking);
+    let signed = thinking
         .thinking_signature
         .as_deref()
-        .is_some_and(|signature| !signature.is_empty())
-    {
-        return Some(AssistantContent::Thinking(thinking.clone()));
+        .is_some_and(|signature| !signature.is_empty());
+    if thinking.redacted == Some(true) || signed || !blank {
+        content.push(AssistantContent::Thinking(thinking.clone()));
     }
-    if is_blank(&thinking.thinking) {
-        return None;
+    if completed_turn && narration && !blank {
+        content.push(AssistantContent::Text(TextContent::new(&thinking.thinking)));
     }
-    Some(AssistantContent::Thinking(thinking.clone()))
 }
 
 fn transform_tool_call<N>(

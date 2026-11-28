@@ -3082,6 +3082,39 @@ async fn request_handler_returns_last_session_message_summary() {
 }
 
 #[tokio::test]
+async fn repin5_messages_last_includes_signed_narration_not_private_thinking() {
+    let test = test_dir();
+    let handler = create_multi_agent_pi_request_handler(&MultiAgentExtensionOptions {
+        store: Some(store_with_persistence(&test)),
+        ..Default::default()
+    });
+    let mut manager = SessionManager::in_memory(Some(&JsString::from(&test.cwd)), None).unwrap();
+    let mut assistant = pi_ai::types::AssistantMessage::empty("anthropic-messages", "anthropic", "opus", 2.0);
+    let public = "Public narration. ".repeat(150);
+    let blocks = json!([
+        {"type":"thinking","thinking":"private analysis","thinkingSignature":"cHJpdmF0ZQ=="},
+        {"type":"thinking","thinking":public,"thinkingSignature":"Eg0KC0IJbmFycmF0aW9u"}
+    ]);
+    assistant.content = pi_js_compat::js_json::from_value(&blocks).unwrap();
+    let message = AgentMessage::Assistant(Box::new(assistant));
+    let id = manager.append_message(message.clone()).unwrap();
+    let (_runner, ctx) = test_context_with(&test, Arc::new(Mutex::new(manager)), None, None, false).await;
+    let actual = handler
+        .handle(&json!({"method":"messages.last"}), &ctx, None, None)
+        .await
+        .unwrap();
+    let mut ts = repin_oracle::TsOracle::spawn(
+        "agents-core-repin-oracle.ts",
+        "packages/coding-agent/extensions/agents-core/src",
+    );
+    let frozen = ts.request(&json!({"id":516,"op":"lastMessage","entry":{"type":"message","id":id,"message":message}}));
+    assert_eq!(frozen["ok"], json!(true));
+    assert_eq!(actual, frozen["output"]);
+    assert_eq!(actual["text"], json!(JsString::from(public).slice(0, 2000)));
+    assert_eq!(actual["truncated"], json!(true));
+}
+
+#[tokio::test]
 async fn mailbox_registration_includes_question_relay_tools() {
     let extension = load_extension_from_factory(
         Arc::new(move |pi| {

@@ -1,9 +1,11 @@
 # Assistant public narration and rendering
 
-Authorities: common-pin `core/assistant-narration.ts` and `modes/interactive/components/assistant-message.ts` ([lock](../porting/source-lock.json)).
+Authorities: common-pin `ai/src/utils/narration.ts`, `core/assistant-narration.ts` and `modes/interactive/components/assistant-message.ts` ([lock](../porting/source-lock.json)).
 
 - Public prose is every text block, plus thinking whose Base64/protobuf envelope contains field 2 → field 1 → field 8 decoding to exactly `narration`. Preserve original signed thinking blocks for replay; this marker classifier does not verify cryptographic signatures.
-- Reuse shared Node Buffer Base64 semantics. Preserve first matching length-delimited field, wire 0/1/2/5 skipping, malformed-input false results, five-byte varints and JS uint32 field-key coercion. Opaque signatures retain the approved Unicode-scalar boundary; human text remains lossless UTF-16.
+- Reuse shared `atob` Base64 validation and TextDecoder UTF-8 decoding (strips initial BOM). Preserve first matching length-delimited field, wire 0/1/2/5 skipping, malformed-input false results, five-byte varints and JS uint32 field-key coercion. Opaque signatures retain the approved Unicode-scalar boundary; human text remains lossless UTF-16.
+- Keep the signed block for the same model; for a completed turn before the last user message, also insert a text copy of its nonblank narration immediately after it. A different model receives narration as text only. Never send ordinary foreign private thinking as text.
+- `/tree` and `pi.messages.last` include narration-only replies and omit private thinking; Claude bridge converts foreign narration to text instead of dropping it.
 - Render each content position independently. Public narration uses normal Markdown even when thinking is hidden. Private nonempty thinking gets its own Markdown or hidden label; do not coalesce adjacent thinking blocks. Empty slots remain invisible. Add a thinking spacer only when later visible content exists.
 - Input messages follow the approved owned-value/event-snapshot boundary. The controller must supply current snapshots when a built-in action relies on source message-content aliasing; that adaptation belongs to its own mode slice.
 - Retain unchanged Markdown/Text components and their caches across updates and setters. Rebuild child ordering without replacing unchanged components. Invalidation invalidates current children before reconciling the cached message. Preserve inherited Container behavior.

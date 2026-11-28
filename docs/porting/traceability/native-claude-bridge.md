@@ -369,3 +369,6 @@ Integrated checkpoint: stream implementation `895647444` plus `native-ext/claude
 ## Closing Claude stdin after `result` (laptop live trial, 2026-10-26)
 
 The source ends the prompt stream on `result` (index.ts:1875) and the SDK closes the CLI's stdin; the real CLI exits only on that EOF. Native `ClaudeProcess::close` called tokio `ChildStdin::shutdown()`, which only flushes a pipe, then waited on the child: every live query hung after its answer. Fixed by dropping stdin on close. RED/GREEN: the offline fixture now waits for EOF like the real CLI; the whole bridge suite hung without the fix (/tmp/bridge-eof-red.log) and passes with it (/tmp/bridge-eof-green.log).
+
+## Re-pin 293fea626 (RPC/misc lane)
+9e6b9eacd: foreign signed narration converts to text, not dropped-thinking stats; bridge-origin signed thinking remains signed. `claude_bridge_conversion_values_and_dropped_stats_match_frozen_typescript` includes foreign public narration.

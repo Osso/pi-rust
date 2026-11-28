@@ -276,6 +276,26 @@ async fn compare(cases: Vec<Value>) {
     assert!(failures.is_empty(), "differing tree cases {failures:?}");
 }
 #[tokio::test(flavor = "current_thread")]
+async fn repin5_tree_default_filter_shows_signed_public_narration() {
+    let nodes = vec![
+        user("u1", None, "should we batch deploys?"),
+        assistant(
+            "a1",
+            Some("u1"),
+            json!([
+                {"type":"thinking","thinking":"private analysis","thinkingSignature":"cHJpdmF0ZQ=="},
+                {"type":"thinking","thinking":"Public narration report","thinkingSignature":"Eg0KC0IJbmFycmF0aW9u"},
+                {"type":"toolCall","id":"end-1","name":"end_turn","arguments":{"reason":"answered"}}
+            ]),
+        ),
+        user("u2", Some("a1"), "ok"),
+        assistant("a2", Some("u2"), json!([{"type":"text","text":"done"}])),
+    ];
+    let case = json!({"nodes":nodes,"leaf":"a2","width":400,"steps":[]});
+    tokio::task::LocalSet::new().run_until(compare(vec![case])).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn tree_container_label_focus_and_navigation_match_frozen() {
     let nodes = vec![
         user("u", None, "hello"),

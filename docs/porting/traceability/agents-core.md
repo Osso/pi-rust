@@ -195,3 +195,6 @@ Code baseline `5f1fa82a8`; successor changes `2daca5441` (remove old journal), `
 | `cargo clippy -j3 -p pi-coding-agent-extensions --all-targets`; scoped coding-agent clippy for suite_core_1/factory/drift/e2e targets | Warning-mode PASS; existing warnings remain, zero diagnostics overlap successor changed lines; `/tmp/agents-core-3-{extensions,tests}-clippy.log`, `/tmp/agents-core-3-clippy-owned-lines.log` |
 
 `cargo fmt --check`, `git diff --check` and `python3 scripts/source-inventory.py` pass at closure; locked inventory stays 686 rows / 186,679 lines. Manual Rust/TS changed-line readability audit found no introduced issue; no numerical complexity claim. No agents/models were spawned, no PLAN.md committed, no live provider/network/push/deploy used. Independent/workspace-wide acceptance stays with main per the lane task.
+
+## Re-pin 293fea626 (RPC/misc lane)
+516a16e07: `messages.last` returns signed public narration but not private thinking, with existing newline joining and 2000 UTF-16 unit clipping. `repin5_messages_last_includes_signed_narration_not_private_thinking` runs native and frozen bridge handlers.

@@ -56,3 +56,6 @@ Existing behavior proof before the row-10 path-helper re-pin: `differential_tree
 The pinned TypeScript source replaces its inline `HOME || USERPROFILE` prefix check with shared `shortenHomePath` for read, write, edit, grep, find, and ls tool labels. Rust now gets the home directory through `pi_js_compat::node_os::homedir()`, applies `shorten_home_path`, and propagates lookup errors through the tree-render uncaught-error boundary.
 
 `tree_tool_arguments_and_entry_truthiness_match_frozen` passes 1/1 with a dynamic home-sibling path for all six tools. The renamed `empty_home_tree_tool_paths_match_frozen_homedir` probe passes 1/1: with `HOME` empty and `USERPROFILE=/profile`, the frozen Linux output keeps `/profile/file` unchanged. UI `js_value_tests` passes 2/2. Before the fix, the sibling case was shortened to `~-sibling/file.rs`, and the empty-HOME probe produced `~/file` instead of `/profile/file`.
+
+## Re-pin 293fea626 (RPC/misc lane)
+125fad94e: default/no-tools filter includes signed narration-only replies; text extraction includes public signed narration but not private reasoning. `repin5_tree_default_filter_shows_signed_public_narration` compares visible rows with the frozen selector.

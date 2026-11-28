@@ -1154,6 +1154,39 @@ async fn compare_anthropic_contract(context: Value, options: Value, script: Vec<
 }
 
 #[tokio::test]
+async fn repin5_anthropic_narration_replay_preserves_current_tool_loop_and_copies_completed_reply() {
+    let private = json!({"type":"thinking","thinking":"private analysis","thinkingSignature":"cHJpdmF0ZQ=="});
+    let signed = json!({"type":"thinking","thinking":"Public reply","thinkingSignature":"Eg0KC0IJbmFycmF0aW9u"});
+    let call = json!({"type":"toolCall","id":"toolu_1","name":"read","arguments":{"path":"a.ts"}});
+    let reply = assistant(json!([private, signed, call]));
+    let result = tool_result("toolu_1", "read", json!([{"type":"text","text":"export {}"}]), None);
+    let mut source = oracle::TsOracle::spawn(
+        "anthropic-messages-oracle.ts",
+        "packages/ai/src/api/anthropic-messages.ts",
+    );
+    for completed in [false, true] {
+        let mut messages = vec![user(json!("check a.ts")), reply.clone(), result.clone()];
+        if completed {
+            messages.push(user(json!("next question")));
+        }
+        let request = json!({"id":901,"kind":"streamSimple","model":model("anthropic","claude-haiku-4-5",None),"context":context(json!(messages),None,None),"options":{"apiKey":"key"},"script":text_script()});
+        let frozen = source.request(&request);
+        assert_eq!(frozen["ok"], true);
+        let body: Value = serde_json::from_str(frozen["output"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+        let mut expected = vec![
+            json!({"type":"thinking","thinking":"private analysis","signature":"cHJpdmF0ZQ=="}),
+            json!({"type":"thinking","thinking":"Public reply","signature":"Eg0KC0IJbmFycmF0aW9u"}),
+        ];
+        if completed {
+            expected.push(json!({"type":"text","text":"Public reply"}));
+        }
+        expected.push(json!({"type":"tool_use","id":"toolu_1","name":"read","input":{"path":"a.ts"}}));
+        assert_eq!(body["messages"][1]["content"], json!(expected));
+        assert_eq!(observe(&request, None).await, frozen["output"]);
+    }
+}
+
+#[tokio::test]
 async fn anthropic_source_ignores_the_old_retry_delay_cap() {
     let mut script = vec![
         json!({"status":503,"headers":[["content-type","application/json"],["retry-after-ms","2"]],"chunks":["{\"error\":{\"message\":\"retry\"}}"]}),

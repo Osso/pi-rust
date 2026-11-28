@@ -12746,7 +12746,7 @@ impl InteractiveMode {
             } => matches!(
                 partial.content.get(*content_index),
                 Some(pi_ai::types::AssistantContent::Thinking(content))
-                    if crate::core::assistant_narration::is_server_narration_signature(content.thinking_signature.as_deref())
+                    if pi_ai::is_server_narration_signature(content.thinking_signature.as_deref())
             ),
             _ => false,
         }

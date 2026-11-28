@@ -43,3 +43,6 @@ Owned return values follow the general 2026-10-22 approval. The six frozen conve
 - VERIFIED — `move_error_tool_result_images` moves images only from errored tool results, keeps their placeholder in the original result, and appends a tool-identifying caption plus images after the grouped results.
 - VERIFIED — the Anthropic differential proves the moved blocks in its user request; the Bedrock differential proves the behavior for Claude and confirms non-Claude models retain the images in the error result.
 - VERIFIED — both provider source-differential modules pass: 7 Anthropic tests and 14 Bedrock tests.
+
+## Re-pin 293fea626 (RPC/misc lane)
+9e6b9eacd/c1223754c: `append_transformed_thinking` uses shared narration classification. Cross-model signed narration becomes plain text; same-model completed turn (before last user) adds a text copy after nonblank signed narration; active loop keeps only signed block. `repin5_signed_narration_replay_is_public_but_current_turn_is_unchanged`, `repin5_anthropic_narration_replay_preserves_current_tool_loop_and_copies_completed_reply` compare frozen message transformation and entire scripted HTTP request body.

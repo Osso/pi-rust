@@ -8,6 +8,7 @@ pub mod event_stream;
 pub mod hash;
 pub mod headers;
 pub mod json_parse;
+pub mod narration;
 pub mod node_http_proxy;
 pub(crate) mod openrouter_cost;
 pub mod overflow;
