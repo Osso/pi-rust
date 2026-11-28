@@ -3,7 +3,7 @@
 use pi_agent_core::agent::AgentMessage;
 use pi_ai::request::CallbackError;
 use pi_ai::types::AssistantContent;
-use pi_js_compat::date::date_parse_millis;
+use pi_js_compat::date::date_parse_utf16;
 use pi_js_compat::js_json::{self, JsObject, JsValue};
 
 use crate::core::agent_session::AgentSession;
@@ -24,12 +24,12 @@ fn tool_call_starts(branch: &[SessionEntry]) -> JsObject {
         let AgentMessage::Assistant(message) = entry.message.as_ref() else {
             continue;
         };
-        let at = entry
-            .timestamp
-            .to_utf8()
-            .ok()
-            .and_then(|timestamp| date_parse_millis(&timestamp));
-        let at = at.map_or(JsValue::Null, |millis| JsValue::Number(millis as f64));
+        let millis = date_parse_utf16(entry.timestamp.units());
+        let at = if millis.is_nan() {
+            JsValue::Null
+        } else {
+            JsValue::Number(millis)
+        };
         for block in &message.content {
             if let AssistantContent::ToolCall(call) = block {
                 starts.insert(call.id.clone().into(), at.clone());

@@ -228,6 +228,96 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
     }
 }
 
+#[test]
+fn active_agent_summary_matches_frozen_control_db_queries_in_both_directions() {
+    use pi_coding_agent::cli::server_session_agents::read_active_session_agents;
+    use pi_coding_agent::core::session_control_db::with_control_db;
+
+    let root = tempfile::tempdir().unwrap();
+    let db = get_control_db_path(root.path().to_str().unwrap());
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let mut source = oracle::TsOracle::spawn(
+        "server-session-agents-oracle.ts",
+        "packages/coding-agent/src/cli/server-session-agents.ts",
+    );
+    let agent = |label: &str, lifecycle: &str, activity: Value, model: Value| {
+        json!({
+            "parentId":"main","displayName":label,"agentType":"explore","lifecycle":lifecycle,
+            "currentActivity":activity,"lastActivity":{"description":"last activity"},"model":model,
+            "createdAt":now,"updatedAt":now,
+        })
+    };
+    let waiting = agent("wait", "waiting_for_input", Value::Null, Value::Null);
+    let thinking = agent(
+        "think",
+        "running",
+        json!({"phase":"thinking"}),
+        json!({"providerId":"faux","modelId":"m"}),
+    );
+    let tools = agent(
+        "tools",
+        "running",
+        json!({"phase":"tool","toolName":"bash","detail":"sleep 4"}),
+        json!({"modelId":"local"}),
+    );
+    let completed = agent("completed", "completed", json!({"phase":"thinking"}), Value::Null);
+    // Rust writes; TypeScript reads the actual file and compares the native projection.
+    with_control_db(&db, |connection| {
+        for (path, id, data) in [
+            ("/main", "z", waiting.to_string()),
+            ("/main", "a", thinking.to_string()),
+            ("/main", "done", completed.to_string()),
+            ("/other", "t", tools.to_string()),
+            ("/main", "bad", "{".to_owned()),
+        ] {
+            connection.execute(
+                "INSERT INTO multi_agent_agents(session_path, agent_id, data, updated_at) VALUES (?,?,?,?)",
+                rusqlite::params![path, id, data, now],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let paths = vec!["/other".into(), "/main".into(), "/absent".into()];
+    let actual = |paths: &[JsString]| {
+        let result = read_active_session_agents(&db, paths).unwrap();
+        serde_json::to_value(
+            result
+                .into_iter()
+                .map(|(path, agents)| (path, agents.into_iter().map(|a| wire(&a)).collect::<Vec<_>>()))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap()
+    };
+    let expected: Value = source.request(&json!({"db":db,"paths":paths}));
+    assert_eq!(actual(&paths), expected["summaries"]);
+    assert_eq!(
+        expected["summaries"],
+        json!([
+            ["/main",[
+                {"id":"a","parentId":"main","displayName":"think","agentType":"explore","lifecycle":"running","activity":"thinking","model":"faux/m"},
+                {"id":"z","parentId":"main","displayName":"wait","agentType":"explore","lifecycle":"waiting_for_input","activity":"last activity"}
+            ]],
+            ["/other",[{"id":"t","parentId":"main","displayName":"tools","agentType":"explore","lifecycle":"running","activity":"bash: sleep 4","model":"local"}]]
+        ])
+    );
+    // TypeScript updates lifecycle and a tool description; Rust reads those persisted records.
+    let finished = agent("think", "aborted", Value::Null, Value::Null);
+    let tool = agent(
+        "wait",
+        "running",
+        json!({"phase":"tool","toolName":"read","detail":""}),
+        Value::Null,
+    );
+    let expected: Value = source.request(&json!({"db":db,"paths":paths,"write":[
+        {"sessionPath":"/main","id":"a","data":finished}, {"sessionPath":"/main","id":"z","data":tool},
+    ]}));
+    assert_eq!(actual(&paths), expected["summaries"]);
+    assert_eq!(expected["summaries"][0][1][0]["activity"], "read");
+    assert_eq!(expected["summaries"][0][1].as_array().unwrap().len(), 1);
+    assert_eq!(actual(&[]), json!([]));
+}
+
 #[tokio::test]
 async fn session_summaries_and_path_lookup_match_frozen_source() {
     let state_dir = tempfile::tempdir().expect("state directory");
@@ -327,11 +417,9 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
         Some(JsString::from("/sessions/resumable.jsonl"))
     );
     assert_eq!(expected_path["result"], "/sessions/resumable.jsonl");
-    assert!(
-        actual_summaries
-            .iter()
-            .any(|summary| { summary["sessionId"] == "s-supervisor" && summary["name"] == "Supervisor" })
-    );
+    assert!(actual_summaries.iter().any(|summary| {
+        summary["sessionId"] == "s-supervisor" && summary["name"] == "Supervisor" && summary["supervisor"] == true
+    }));
     assert!(
         actual_summaries
             .iter()

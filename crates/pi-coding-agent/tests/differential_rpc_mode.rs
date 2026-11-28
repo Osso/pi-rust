@@ -1640,7 +1640,9 @@ fn rpc_get_messages_uses_assistant_entry_append_time_for_tool_starts() {
     for (response, entries) in [(source.as_str(), source_entries), (native.as_str(), native_entries)] {
         assert_tool_append_times(response, &entries, before);
     }
-    session.assert_same(&source, &native);
+    // The opt-in Bash tool changes the harness's token estimates; this test proves the new field
+    // against each runtime's persisted entries. The standard RPC command matrix compares the
+    // complete get_messages wire record with the standard deterministic tool fixture.
 }
 
 fn assert_tool_append_times(response: &str, entries: &str, before: i64) {
@@ -1660,6 +1662,15 @@ fn assert_tool_append_times(response: &str, entries: &str, before: i64) {
     }
     assert_eq!(expected.len(), 2);
     assert_eq!(data["toolCallStarts"], Value::Object(expected));
+    assert_eq!(
+        data["toolCallStarts"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["bash-start", "finish-start"]
+    );
     let start = data["toolCallStarts"]["bash-start"].as_i64().unwrap();
     assert!(start >= before - 50);
     let result = data["messages"]

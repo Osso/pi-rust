@@ -26,6 +26,89 @@ fn metadata(path: &str) -> Value {
     json!({"sessionPath":path,"id":path,"cwd":"/fixture","createdAt":"2026-01-01T00:00:00.000Z","modifiedAt":"2026-01-01T00:00:00.000Z","messageCount":2,"firstMessage":"original","allMessagesText":"obsolete"})
 }
 #[test]
+fn active_main_session_query_and_partial_index_match_both_initializers() {
+    for source_first in [false, true] {
+        let (_directory, db) = temp();
+        let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
+        let now = pi_coding_agent::utils::iso_time::now_iso_string();
+        let older = pi_coding_agent::utils::iso_time::format_iso_millis(
+            pi_js_compat::date::date_parse_millis(&now).unwrap() - 1000,
+        );
+        let fixture = |id: &str, modified: &str, subagent: bool| {
+            json!({
+                "sessionPath":format!("/fixture/{id}.jsonl"),"id":id,"cwd":"/fixture","createdAt":older,
+                "modifiedAt":modified,"messageCount":2,"firstMessage":id,"isSubagent":subagent,
+            })
+        };
+        let first = fixture("older-main", &older, false);
+        if source_first {
+            call(&mut ts, "writeSessionMetadata", json!([db, first]));
+        } else {
+            write_session_metadata(&db, &js_json::from_value(&first).unwrap()).unwrap();
+        }
+        // Read the persisted schema before the other implementation initializes it.
+        assert_main_index_shape(&db);
+        let newer = fixture("newer-main", &now, false);
+        if source_first {
+            write_session_metadata(&db, &js_json::from_value(&newer).unwrap()).unwrap();
+        } else {
+            call(&mut ts, "writeSessionMetadata", json!([db, newer]));
+        }
+        for (id, subagent) in [("child", true), ("archived-main", false)] {
+            let row = fixture(id, &now, subagent);
+            call(&mut ts, "writeSessionMetadata", json!([db, row]));
+        }
+        call(
+            &mut ts,
+            "relocateAndArchiveSession",
+            json!([db, "/fixture/archived-main.jsonl", "/fixture/archived-main.jsonl.zst"]),
+        );
+        let source = call(&mut ts, "listActiveMainSessionMetadata", json!([db]));
+        let native = list_active_main_session_metadata(&db).unwrap();
+        assert_eq!(js_json::to_value(&native).unwrap(), source);
+        assert_eq!(
+            native.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
+            ["newer-main", "older-main"]
+        );
+        let broad = list_active_session_metadata(&db).unwrap();
+        assert!(broad.iter().any(|row| row.id == "child"));
+    }
+}
+
+fn assert_main_index_shape(db: &str) {
+    let raw = rusqlite::Connection::open(db).unwrap();
+    let partial: i64 = raw
+        .query_row(
+            "SELECT partial FROM pragma_index_list('session_metadata') WHERE name = 'session_metadata_main_idx'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(partial, 1);
+    let column: String = raw
+        .query_row(
+            "SELECT name FROM pragma_index_info('session_metadata_main_idx')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(column, "archived_at");
+    let sql: String = raw
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'session_metadata_main_idx'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        sql.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .ends_with("WHERE is_subagent = 0")
+    );
+}
+
+#[test]
 fn session_name_revisions_preserve_external_writes_and_reject_stale_updates() {
     let (_rust_directory, rust_db) = temp();
     let (_ts_directory, ts_db) = temp();

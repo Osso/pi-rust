@@ -24,6 +24,7 @@ pub mod server_question_handlers;
 pub mod server_question_utils;
 pub mod server_restore;
 pub mod server_session_admin;
+pub mod server_session_agents;
 #[cfg(unix)]
 pub mod server_spoke_link;
 pub mod server_worker;

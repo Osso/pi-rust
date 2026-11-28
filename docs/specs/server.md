@@ -24,6 +24,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [ ] Verify attachment snapshots include RPC state, messages, agents, event sequence, and runtime identity.
 - [ ] Verify observers can use only read-only RPC commands and identity-changing RPC commands are rejected.
 - [ ] Publish session and question revisions and cancel unanswered questions when their worker ends.
+- [x] Include nonterminal agents with activity and optional model in summaries of live sessions, and mark the configured Supervisor with `supervisor:true`. Limit `session_updated` emissions to one per session every two seconds without delaying removals or explicit lists.
 
 ### Questions and hub
 - [ ] List direct questions on their host and escalated questions on the configured Supervisor host.

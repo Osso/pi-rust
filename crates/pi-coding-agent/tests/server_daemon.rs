@@ -13,6 +13,201 @@ use pi_js_compat::js_json::{JsValue, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
+struct RealDaemonFixture {
+    root: tempfile::TempDir,
+}
+
+impl RealDaemonFixture {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        for directory in ["runtime", "agent", "state", "work", "home", "state/sessions"] {
+            std::fs::create_dir_all(root.path().join(directory)).unwrap();
+        }
+        let fixture = Self { root };
+        fixture.write_local_model(0);
+        fixture
+    }
+
+    fn path(&self, relative: &str) -> std::path::PathBuf {
+        self.root.path().join(relative)
+    }
+
+    fn db(&self) -> pi_js_compat::js_json::JsString {
+        pi_coding_agent::core::session_control_db::get_control_db_path(self.path("state").to_str().unwrap())
+    }
+
+    fn write_local_model(&self, port: u16) {
+        let models = serde_json::json!({"providers":{"demo":{
+            "baseUrl":format!("http://127.0.0.1:{port}/v1"),"api":"openai-completions","apiKey":"test-key",
+            "models":[{"id":"demo-model","name":"Demo","reasoning":false,"input":["text"],"contextWindow":64000,"maxTokens":4096}]
+        }}});
+        std::fs::write(self.path("agent/models.json"), models.to_string()).unwrap();
+        std::fs::write(
+            self.path("agent/settings.json"),
+            r#"{"defaultProvider":"demo","defaultModel":"demo-model","approvalPreset":"auto-approve"}"#,
+        )
+        .unwrap();
+    }
+
+    fn seed_ended_session(&self, session_id: &str) -> std::path::PathBuf {
+        use pi_coding_agent::core::session_control_db::{WritableSessionMetadata, write_session_metadata};
+        use serde_json::json;
+        let cwd = self.path("work");
+        let path = self.path(&format!("state/sessions/{session_id}.jsonl"));
+        let now = pi_coding_agent::utils::iso_time::now_iso_string();
+        let millis = pi_js_compat::date::date_parse_millis(&now).unwrap();
+        let records = [
+            json!({"type":"session","version":3,"id":session_id,"timestamp":now,"cwd":cwd}),
+            json!({"type":"message","id":"first","parentId":null,"timestamp":now,"message":{"role":"user","content":"Fixture prompt","timestamp":millis}}),
+            json!({"type":"message","id":"second","parentId":"first","timestamp":now,"message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"api":"openai-completions","provider":"demo","model":"demo-model","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":millis}}),
+        ];
+        let text = records
+            .into_iter()
+            .map(|record| format!("{record}\n"))
+            .collect::<String>();
+        std::fs::write(&path, text).unwrap();
+        let metadata: WritableSessionMetadata = serde_json::from_value(json!({
+            "sessionPath":path,"id":session_id,"cwd":cwd,"createdAt":now,"modifiedAt":now,
+            "messageCount":2,"firstMessage":"Fixture prompt",
+        }))
+        .unwrap();
+        write_session_metadata(self.db(), &metadata).unwrap();
+        path
+    }
+
+    async fn start(&self) -> (tokio::process::Child, tokio::io::BufReader<UnixStream>) {
+        let socket = self.path("runtime/pi/server.sock");
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path("daemon.log"))
+            .unwrap();
+        let mut server = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+            .arg("server")
+            .current_dir(self.path("work"))
+            .env("XDG_RUNTIME_DIR", self.path("runtime"))
+            .env(pi_coding_agent::config::env_agent_dir(), self.path("agent"))
+            .env(pi_coding_agent::config::env_state_dir(), self.path("state"))
+            .env("HOME", self.path("home"))
+            .env("PI_OFFLINE", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(log)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        wait_for_socket(&mut server, &socket).await;
+        let client = tokio::io::BufReader::new(UnixStream::connect(socket).await.unwrap());
+        (server, client)
+    }
+
+    async fn stop(&self, server: &mut tokio::process::Child) {
+        stop_server(server, &self.path("runtime/pi/server.sock")).await;
+    }
+}
+
+async fn daemon_request(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    request: serde_json::Value,
+) -> serde_json::Value {
+    client
+        .get_mut()
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let mut line = String::new();
+            assert_ne!(client.read_line(&mut line).await.unwrap(), 0);
+            let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if frame["type"] == "response" && frame["id"] == request["id"] {
+                return frame;
+            }
+        }
+    })
+    .await
+    .expect("daemon responds")
+}
+
+fn daemon_data(response: serde_json::Value) -> serde_json::Value {
+    assert_eq!(response["success"], true, "{response}");
+    response["data"].clone()
+}
+
+#[tokio::test]
+async fn daemon_reopens_owned_sessions_and_does_not_restore_explicitly_stopped_sessions() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    fixture.seed_ended_session("keep-session");
+    fixture.seed_ended_session("stop-session");
+    let owned_path = fixture.path("agent/server-sessions.json");
+    std::fs::write(&owned_path, "[{\"sessionId\":\"truncated").unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let cwd = fixture.path("work");
+    let start_keep = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"keep","type":"start_session","cwd":cwd,"resumeSessionId":"keep-session"}),
+        )
+        .await,
+    );
+    let start_stop = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"stop","type":"start_session","cwd":cwd,"resumeSessionId":"stop-session"}),
+        )
+        .await,
+    );
+    assert_eq!(start_keep["session"]["owner"], "server");
+    assert_eq!(start_stop["session"]["owner"], "server");
+    let stopped = daemon_data(daemon_request(&mut client, json!({"id":"stop-now","type":"stop_session","sessionId":"stop-session","runtimeInstanceId":start_stop["session"]["runtimeInstanceId"]})).await);
+    assert_eq!(stopped["session"]["status"], "ended");
+    let remembered: serde_json::Value = serde_json::from_slice(&std::fs::read(&owned_path).unwrap()).unwrap();
+    assert_eq!(remembered, json!([{"sessionId":"keep-session","cwd":cwd}]));
+    drop(client);
+    fixture.stop(&mut server).await;
+    let (mut server, mut client) = fixture.start().await;
+    let sessions = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let data = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_sessions"})).await);
+            if data["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|session| session["sessionId"] == "keep-session" && session["owner"] == "server")
+            {
+                return data["sessions"].as_array().unwrap().clone();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|error| {
+        panic!(
+            "restored session: {error}; daemon: {}",
+            std::fs::read_to_string(fixture.path("daemon.log")).unwrap()
+        )
+    });
+    let kept = sessions
+        .iter()
+        .find(|session| session["sessionId"] == "keep-session")
+        .unwrap();
+    assert_ne!(kept["runtimeInstanceId"], start_keep["session"]["runtimeInstanceId"]);
+    let stopped = sessions
+        .iter()
+        .find(|session| session["sessionId"] == "stop-session")
+        .unwrap();
+    assert_eq!(stopped["owner"], "external");
+    assert_eq!(stopped["status"], "ended");
+    drop(client);
+    fixture.stop(&mut server).await;
+    let log = std::fs::read_to_string(fixture.path("daemon.log")).unwrap();
+    assert!(log.contains(&format!(
+        "pi server: ignoring {}: not a list of {{ sessionId, cwd }}",
+        owned_path.display()
+    )));
+}
+
 #[test]
 fn owned_session_file_round_trips_between_rust_and_frozen_source() {
     use pi_coding_agent::cli::server_restore::{forget_owned_session, read_owned_sessions, remember_owned_session};
@@ -29,7 +224,7 @@ fn owned_session_file_round_trips_between_rust_and_frozen_source() {
     );
     let empty: JsValue = source.request(&json!({"op":"read"}).into());
     assert_eq!(empty.get("sessions"), Some(&JsValue::Array(vec![])));
-    assert_eq!(read_owned_sessions(&path).unwrap(), vec![]);
+    assert!(read_owned_sessions(&path).unwrap().is_empty());
     assert!(!file.exists());
 
     // Rust writer -> TS reader. The file's exact bytes and mode are a public contract.
@@ -68,7 +263,7 @@ fn owned_session_file_round_trips_between_rust_and_frozen_source() {
     );
     let _: JsValue = source.request(&json!({"op":"forget","sessionId":"first"}).into());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "[]\n");
-    assert_eq!(read_owned_sessions(&path).unwrap(), vec![]);
+    assert!(read_owned_sessions(&path).unwrap().is_empty());
     assert!(!file.with_extension("json.tmp").exists());
 
     // Invalid files are read as empty, but are not rewritten until the next change.
@@ -86,7 +281,7 @@ fn owned_session_file_round_trips_between_rust_and_frozen_source() {
             file.display()
         );
         assert_eq!(response.get("errors"), Some(&json!([error]).into()));
-        assert_eq!(read_owned_sessions(&path).unwrap(), vec![]);
+        assert!(read_owned_sessions(&path).unwrap().is_empty());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), invalid);
     }
     remember_owned_session(&path, &"recovered".into(), &"/valid".into()).unwrap();

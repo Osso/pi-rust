@@ -12,6 +12,7 @@ use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 use crate::cli::server_command::{
     AnsweredDirectQuestion, BufferedEvent, Client, ClientSend, DirectQuestion, SharedWorker, Worker, WorkerProcess,
 };
+use crate::cli::server_session_agents::read_active_session_agents;
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_control_db::{
     ControlDbError, ResumeSessionMetadataOptions, SessionMetadata, get_control_db_path, list_resume_session_metadata,
@@ -52,11 +53,30 @@ pub fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<V
             ..SessionDirectoryOptions::default()
         },
     )?;
-
-    Ok(listed
+    let listed: Vec<_> = listed
         .iter()
         .filter(|entry| should_summarize(entry, &owned, &resumable))
-        .map(|entry| make_session_summary(entry, &owned, &resumable, supervisor_id.as_ref()))
+        .collect();
+    let live_paths = listed
+        .iter()
+        .filter(|entry| entry.status != SessionLiveStatus::Ended)
+        .map(|entry| entry.session_path.clone())
+        .collect::<Vec<_>>();
+    let agents = read_active_session_agents(&control_db_path, &live_paths)?;
+    Ok(listed
+        .into_iter()
+        .map(|entry| {
+            let mut summary = make_session_summary(entry, &owned, &resumable, supervisor_id.as_ref());
+            if entry.status != SessionLiveStatus::Ended
+                && let Some(agents) = agents.get(&entry.session_path)
+            {
+                summary.insert("agents".into(), JsValue::Array(agents.clone()));
+            }
+            if supervisor_id.as_ref() == Some(&entry.session_id) {
+                summary.insert("supervisor".into(), JsValue::Bool(true));
+            }
+            summary
+        })
         .collect())
 }
 

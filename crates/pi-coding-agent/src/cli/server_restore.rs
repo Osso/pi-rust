@@ -25,7 +25,7 @@ pub fn read_owned_sessions(path: &JsString) -> Result<Vec<JsObject>, JsString> {
     if let Some(sessions) = parse_owned_sessions(&String::from_utf8_lossy(&bytes)) {
         return Ok(sessions);
     }
-    let warning = js_format!("pi server: ignoring {}: not a list of {{ sessionId, cwd }}", path);
+    let warning = js_format!("pi server: ignoring {}: not a list of {}", path, "{ sessionId, cwd }");
     eprintln!("{}", encode_node_utf8(&warning));
     Ok(Vec::new())
 }

@@ -37,13 +37,20 @@ use pi_coding_agent_base::server_wire::{
 const SERVER_DIR_MODE: u32 = 0o700;
 const SOCKET_MODE: u32 = 0o600;
 const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
+const SESSION_UPDATE_INTERVAL_MS: i64 = 2_000;
 
 type SnapshotEntry = (String, JsValue);
 type UpdateSnapshot = IndexMap<JsString, SnapshotEntry>;
 
 #[derive(Default)]
+struct PublishedSessions {
+    summaries: UpdateSnapshot,
+    updated_at: IndexMap<JsString, i64>,
+}
+
+#[derive(Default)]
 struct UpdateSnapshots {
-    sessions: UpdateSnapshot,
+    sessions: PublishedSessions,
     questions: UpdateSnapshot,
 }
 
@@ -695,30 +702,61 @@ fn publish_updates(
     let (session_events, question_events) = {
         let mut revisions = revisions.lock().expect("server revisions lock");
         (
-            session_update_events(&previous.sessions, &current_sessions, &mut revisions.sessions),
+            session_update_events(
+                &mut previous.sessions,
+                current_sessions,
+                &mut revisions.sessions,
+                pi_js_compat::date::js_now_millis() as i64,
+            ),
             question_update_events(&previous.questions, &current_questions, &mut revisions.questions),
         )
     };
     broadcast(clients, Subscription::Sessions, &session_events);
     broadcast(clients, Subscription::Questions, &question_events);
-    previous.sessions = current_sessions;
     previous.questions = current_questions;
     Ok(())
 }
 
 #[cfg(unix)]
-fn session_update_events(previous: &UpdateSnapshot, current: &UpdateSnapshot, revision: &mut u64) -> Vec<JsValue> {
-    let mut events = changed_update_events(previous, current, revision, "session_updated", "session");
-    for session_id in previous.keys() {
-        if !current.contains_key(session_id) {
-            events.push(next_revision_event(
-                revision,
-                "session_removed",
-                "sessionId",
-                JsValue::String(session_id.clone()),
-            ));
+fn session_update_events(
+    published: &mut PublishedSessions,
+    current: UpdateSnapshot,
+    revision: &mut u64,
+    now: i64,
+) -> Vec<JsValue> {
+    let mut events = Vec::new();
+    let mut next = UpdateSnapshot::new();
+    for (session_id, snapshot) in current {
+        let previous = published.summaries.get(&session_id);
+        let last_update = published.updated_at.get(&session_id).copied().unwrap_or(0);
+        let throttled = now - last_update < SESSION_UPDATE_INTERVAL_MS;
+        if let Some(previous) = previous.filter(|previous| previous.0 == snapshot.0 || throttled) {
+            next.insert(session_id, previous.clone());
+            continue;
         }
+        events.push(next_revision_event(
+            revision,
+            "session_updated",
+            "session",
+            snapshot.1.clone(),
+        ));
+        published.updated_at.insert(session_id.clone(), now);
+        next.insert(session_id, snapshot);
     }
+    for session_id in published
+        .summaries
+        .keys()
+        .filter(|session_id| !next.contains_key(*session_id))
+    {
+        events.push(next_revision_event(
+            revision,
+            "session_removed",
+            "sessionId",
+            JsValue::String(session_id.clone()),
+        ));
+        published.updated_at.shift_remove(session_id);
+    }
+    published.summaries = next;
     events
 }
 
