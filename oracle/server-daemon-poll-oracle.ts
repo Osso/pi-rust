@@ -155,12 +155,12 @@ async function createProvider(socketPath: string): Promise<{
 			const request = requests.shift();
 			if (request) return Promise.resolve(request);
 			return new Promise((resolve, reject) => {
-			const timeout = setTimeout(() => reject(new Error("Timed out waiting for provider request")), 30_000);
-			waiters.push((request) => {
-				clearTimeout(timeout);
-				resolve(request);
+				const timeout = setTimeout(() => reject(new Error("Timed out waiting for provider request")), 30_000);
+				waiters.push((request) => {
+					clearTimeout(timeout);
+					resolve(request);
+				});
 			});
-		});
 		},
 	};
 }
@@ -171,6 +171,8 @@ async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket
 	const sourceRoot = dirname(dirname(packageDir));
 	const cliPath = join(packageDir, "src/cli.ts");
 	const preloadPath = join(packageDir, "test/suite/fixtures/headless-pi-provider-preload.ts");
+	const tsxPreflightPath = join(sourceRoot, "node_modules/tsx/dist/preflight.cjs");
+	const tsxLoader = pathToFileURL(join(sourceRoot, "node_modules/tsx/dist/loader.mjs")).href;
 	const settingsPath = join(paths.agentDir, "settings.json");
 	writeFileSync(
 		settingsPath,
@@ -193,7 +195,17 @@ async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket
 	writeFileSync(settingsPath, JSON.stringify(storedSettings));
 	const daemon = spawn(
 		process.execPath,
-		["--experimental-strip-types", "--import", pathToFileURL(preloadPath).href, ...process.execArgv, cliPath, "server"],
+		[
+			"--require",
+			sxPreflightPath,
+			"--import",
+			sxLoader,
+			"--experimental-strip-types",
+			"--import",
+			pathToFileURL(preloadPath).href,
+			cliPath,
+			"server",
+		],
 		{
 			cwd: paths.workspaceDir,
 			env: {
