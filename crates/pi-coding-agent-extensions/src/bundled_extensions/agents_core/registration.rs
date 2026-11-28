@@ -146,9 +146,11 @@ fn register_session_shutdown_hook(
         let future: crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> =
             Box::pin(async move {
                 registration.runtime_lifecycle_mirror.dispose();
-                if event.reason == crate::core::extensions::types::SessionShutdownReason::Reload
-                    || is_child_agent_runtime(&ctx)?
-                {
+                let is_child = is_child_agent_runtime(&ctx)?;
+                if !is_child {
+                    crate::core::remote_host::stop_remote_tool_sessions().await;
+                }
+                if event.reason == crate::core::extensions::types::SessionShutdownReason::Reload || is_child {
                     return Ok(None);
                 }
                 registration.store.invalidate_in_flight_dispatches();

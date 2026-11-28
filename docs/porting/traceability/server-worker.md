@@ -1,5 +1,7 @@
 # server-worker.ts
 
+Re-pin `1297a20c6`: remote tool workers carry `tool_session`; `session_summaries` excludes them for ordinary server directory/subscription reads, but includes them for start, attach and stop replies. The frozen worker summary oracle tests both option values (`session_summaries_and_path_lookup_match_frozen_source`); `server_remote` checks the live worker is not listed and is stopped after caller shutdown.
+
 Source: `packages/coding-agent/src/cli/server-worker.ts` at pin `4d836f6c5`.
 
 | Frozen export or branch | Rust mapping | Proof or gap |

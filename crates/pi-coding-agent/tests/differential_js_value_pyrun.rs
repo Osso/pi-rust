@@ -27,6 +27,7 @@ fn pyrun_value_text_matches_the_pinned_eval_module() {
             &PyrunEvalParams {
                 code: "x".into(),
                 session_id: None,
+                ..Default::default()
             },
             result,
         );

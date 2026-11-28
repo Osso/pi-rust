@@ -178,4 +178,6 @@ pub struct Worker {
     pub direct_questions: IndexMap<JsString, DirectQuestion>,
     pub answered_direct_questions: IndexMap<JsString, AnsweredDirectQuestion>,
     pub stderr: JsString,
+    /// Remote tool worker, excluded from ordinary session listings and restart ownership.
+    pub tool_session: bool,
 }

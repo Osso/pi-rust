@@ -20,6 +20,7 @@ use crate::core::multi_agent_store::{
     AgentError, AgentLifecycle, AgentModel, AgentPermission, AgentSnapshot, ExploreConsultationReservation,
     MultiAgentStore, SpawnAgent, is_active_lifecycle,
 };
+use crate::core::remote_host::normalize_remote_host;
 use crate::core::runtime_process::is_process_identity_alive;
 use crate::core::session_control_db::{CreateMultiAgentAttachmentResult, read_multi_agent_runtime_ownership};
 use crate::core::session_manager::SessionManager;
@@ -31,6 +32,7 @@ use super::dispatch_runtime::{
     dispatch_attached_session_agent, release_ownership_after_dispatch, run_agent_session, start_tool_dispatch,
 };
 use super::lifecycle_runtime::{create_lifecycle_coordinator, publish_coordinator_snapshot, runtime_process_identity};
+use super::remote_child_session::{create_remote_attached_session_factory, create_remote_child_session_factory};
 use super::session_factories::{
     is_production_child_session_factory, spawn_prompt_validation_message, validate_goal_objective,
 };
@@ -56,6 +58,8 @@ pub struct SpawnAgentParams {
     pub display_name: Option<JsString>,
     pub parent_id: Option<JsString>,
     pub prompt: JsString,
+    pub host: Option<JsString>,
+    pub cwd: Option<JsString>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -84,7 +88,9 @@ pub fn spawn_agent_schema() -> serde_json::Value {
             },
             "displayName": {"type": "string", "description": "Short task slug shown in the agent status list, e.g. fix-footer-count (max ~24 chars)."},
             "parentId": {"type": "string"},
-            "prompt": {"type": "string"}
+            "prompt": {"type": "string"},
+            "host": {"type": "string", "description": "pi server host ID of another machine (e.g. aso); the child runs there as a fresh session, started through the server.hub."},
+            "cwd": {"type": "string", "description": "Working directory on host; requires host. Defaults to the current cwd."}
         }
     })
 }
@@ -229,6 +235,10 @@ fn validate_spawn_input(input: SpawnAgentRuntimeInput<'_>) -> Result<SpawnValida
             &params.prompt,
         ))));
     };
+    let create_child_session = match &params.host {
+        Some(host) => create_remote_child_session_factory(Arc::clone(&input.store), host.clone()),
+        None => create_child_session,
+    };
     Ok(SpawnValidation::Valid(Box::new(ValidSpawnInput {
         active_tool_call_id: input.active_tool_call_id,
         signal: input.signal,
@@ -263,7 +273,24 @@ fn require_spawn_agent_params(params: &Value) -> Result<SpawnAgentParams, Handle
     if !object.get("prompt").is_some_and(Value::is_string) {
         return Err(HandlerError::new("spawn_agent prompt must be a string"));
     }
-    pi_js_compat::js_json::from_value(params).map_err(|error| HandlerError::new(error.to_string()))
+    let host = normalize_remote_host(object.get("host"), "spawn_agent").map_err(HandlerError::new)?;
+    if object.contains_key("cwd") && host.is_none() {
+        return Err(HandlerError::new("spawn_agent cwd requires host"));
+    }
+    if host.is_some()
+        && object
+            .get("context")
+            .and_then(Value::as_string)
+            .is_some_and(|context| context == "inherit")
+    {
+        return Err(HandlerError::new(
+            "spawn_agent on another host starts a fresh session; context \"inherit\" is unavailable",
+        ));
+    }
+    let mut validated: SpawnAgentParams =
+        pi_js_compat::js_json::from_value(params).map_err(|error| HandlerError::new(error.to_string()))?;
+    validated.host = host;
+    Ok(validated)
 }
 
 fn reserve_consultation_admission(
@@ -410,7 +437,21 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
             &input.params.prompt,
         ))));
     };
-    let model = spawn_model_metadata(&profile, &input.ctx)?;
+    let model = if input.params.host.is_some() {
+        None
+    } else {
+        spawn_model_metadata(&profile, &input.ctx)?
+    };
+    let cwd = match input
+        .params
+        .cwd
+        .as_ref()
+        .map(JsString::trim)
+        .filter(|cwd| !cwd.is_empty())
+    {
+        Some(cwd) => cwd,
+        None => input.ctx.cwd()?,
+    };
     let mut prepared = coordinator
         .prepare_child(&PrepareChildCommandInput {
             spawn: SpawnAgent {
@@ -421,7 +462,7 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
                 display_name,
                 agent_type,
                 origin: None,
-                cwd: input.ctx.cwd()?,
+                cwd,
                 permission: AgentPermission {
                     policy: "on-request".into(),
                     inherited_from: None,
@@ -443,7 +484,20 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
     if input.consultation_parent.is_some() {
         mark_explore_consultation(&mut prepared);
     }
-    let context = match input.params.context.as_deref() {
+    let context = resolve_spawn_context(input, &profile);
+    Ok(PrepareResult::Prepared(Box::new(PreparedSpawn {
+        abort_controller: pi_js_compat::abort::AbortController::default(),
+        context,
+        coordinator,
+        prepared,
+    })))
+}
+
+fn resolve_spawn_context(input: &ValidSpawnInput, profile: &ResolvedAgentProfile) -> SpawnContext {
+    if input.params.host.is_some() {
+        return SpawnContext::Fresh;
+    }
+    match input.params.context.as_deref() {
         Some("fresh") => SpawnContext::Fresh,
         Some("inherit") => SpawnContext::Inherit,
         _ => profile.context.unwrap_or_else(|| {
@@ -453,13 +507,7 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
                 SpawnContext::Inherit
             }
         }),
-    };
-    Ok(PrepareResult::Prepared(Box::new(PreparedSpawn {
-        abort_controller: pi_js_compat::abort::AbortController::default(),
-        context,
-        coordinator,
-        prepared,
-    })))
+    }
 }
 
 enum SpawnConstruction {
@@ -645,15 +693,22 @@ fn dispatch_spawned_agent(
     });
     release_ownership_after_dispatch(&input.dispatches, &input.ownerships, &agent.id);
     let dispatched_agent_id = agent.id.clone();
+    let placement = input
+        .params
+        .host
+        .as_ref()
+        .map(|host| js_format!(", host: {}", host))
+        .unwrap_or_default();
     Ok((
         tool_result(
             JsString::from("Spawned ")
                 + &agent.display_name
                 + js_format!(
-                    " ({}) [type: {}, context: {}]",
+                    " ({}) [type: {}, context: {}{}]",
                     agent.id,
                     agent.agent_type,
-                    context_name(spawn.spawn.prepared.context)
+                    context_name(spawn.spawn.prepared.context),
+                    placement
                 ),
             json!({"agent": agent, "dispatched": true, "prompt": input.params.prompt}),
         ),
@@ -827,6 +882,7 @@ fn create_attached_agent(
             transcript: Some(crate::core::multi_agent_store::AgentTranscriptMetadata {
                 session_id: target.session_id.clone(),
                 path: Some(target.path.clone()),
+                host: None,
             }),
             origin: None,
             worktree: None,
@@ -1083,11 +1139,10 @@ fn recover_agent(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Result<()
         return Ok(());
     }
     if agent.lifecycle != AgentLifecycle::Cancelling
-        && input.create_attached_session.is_some()
-        && agent.transcript.as_ref().and_then(|t| t.path.as_ref()).is_some()
+        && let Some(create_attached_session) = recovery_session_factory(input, agent)
     {
         dispatch_attached_session_agent(&super::dispatch_runtime::AttachSessionDispatchInput {
-            create_attached_session: input.create_attached_session.clone(),
+            create_attached_session: Some(create_attached_session),
             ctx: input.ctx.clone(),
             desktop_notifier: Arc::clone(&input.desktop_notifier),
             dispatches: Arc::clone(&input.dispatches),
@@ -1109,6 +1164,15 @@ fn recover_agent(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Result<()
         recover_and_publish_dead_agent(input, agent)?;
     }
     Ok(())
+}
+
+fn recovery_session_factory(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Option<AttachedSessionFactory> {
+    let transcript = agent.transcript.as_ref()?;
+    if transcript.host.as_ref().is_some_and(|host| !host.is_empty()) {
+        return Some(create_remote_attached_session_factory(Arc::clone(&input.store)));
+    }
+    transcript.path.as_ref()?;
+    input.create_attached_session.clone()
 }
 
 fn recover_and_publish_dead_agent(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Result<(), HandlerError> {

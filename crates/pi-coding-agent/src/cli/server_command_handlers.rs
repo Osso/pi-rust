@@ -147,7 +147,7 @@ fn handle_list_sessions(context: &mut CommandContext<'_>) -> Result<(), JsString
     context.publish_updates();
     subscribe(context.client, Subscription::Sessions);
     let workers = worker_snapshot(context.state);
-    let sessions = session_summaries(&workers).map_err(|error| error.message().clone())?;
+    let sessions = session_summaries(&workers, false).map_err(|error| error.message().clone())?;
     let sessions = {
         let hub = context.state.hub.lock().expect("server hub lock");
         with_machine_entries(sessions, context.frame, hub.as_ref(), |hub| hub.cached_sessions())
@@ -203,7 +203,7 @@ struct SessionStartRequest {
 }
 
 fn validate_session_start(context: &CommandContext<'_>) -> Result<Option<SessionStartRequest>, JsString> {
-    let Some(cwd) = validate_session_cwd(context) else {
+    let Some(cwd) = validate_session_cwd(context)? else {
         return Ok(None);
     };
     let resume_session_id = match requested_resume_session_id(context) {
@@ -227,23 +227,28 @@ fn validate_session_start(context: &CommandContext<'_>) -> Result<Option<Session
     }))
 }
 
-fn validate_session_cwd(context: &CommandContext<'_>) -> Option<JsString> {
+fn validate_session_cwd(context: &CommandContext<'_>) -> Result<Option<JsString>, JsString> {
     let Some(JsValue::String(cwd)) = context.frame.get("cwd") else {
         context.fail("invalid_request", "cwd must be a non-empty path");
-        return None;
+        return Ok(None);
     };
     if cwd.is_empty() {
         context.fail("invalid_request", "cwd must be a non-empty path");
-        return None;
+        return Ok(None);
     }
-    if !is_directory(cwd) {
+    let cwd = if cwd == "~" {
+        pi_js_compat::node_os::homedir().map_err(|error| error.message)?
+    } else {
+        cwd.clone()
+    };
+    if !is_directory(&cwd) {
         context.fail(
             "invalid_cwd",
             js_format!("cwd is not a directory on this machine: {}", cwd),
         );
-        return None;
+        return Ok(None);
     }
-    Some(cwd.clone())
+    Ok(Some(cwd))
 }
 
 fn requested_resume_session_id(context: &CommandContext<'_>) -> Result<Option<JsString>, ()> {
@@ -272,7 +277,8 @@ fn find_resume_path(context: &CommandContext<'_>, session_id: &JsString) -> Resu
         context.fail("not_found", "Saved session was not found");
         return Ok(None);
     };
-    let sessions = session_summaries(&worker_snapshot(context.state)).map_err(|error| error.message().clone())?;
+    let sessions =
+        session_summaries(&worker_snapshot(context.state), false).map_err(|error| error.message().clone())?;
     let existing = find_summary(&sessions, &JsValue::String(session_id.clone()));
     let is_ended = existing
         .as_ref()
@@ -296,10 +302,14 @@ async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), Js
     };
     let name = context.frame.get("name").and_then(JsValue::as_string).cloned();
     let worker = start_worker(request.cwd, request.resume_path, name).await?;
+    worker
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .tool_session = context.frame.get("toolSession").and_then(JsValue::as_bool) == Some(true);
     let session_id =
         register_started_worker(context.state, Arc::clone(&worker), request.resume_session_id.as_ref()).await?;
     let session = find_summary(
-        &session_summaries(&worker_snapshot(context.state)).map_err(|error| error.message().clone())?,
+        &session_summaries(&worker_snapshot(context.state), true).map_err(|error| error.message().clone())?,
         &JsValue::String(session_id.clone()),
     );
     let mut data = JsObject::new();
@@ -509,7 +519,8 @@ fn respond_stopped_session(context: &CommandContext<'_>, running: Option<JsObjec
 }
 
 async fn handle_delete_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
-    let sessions = session_summaries(&worker_snapshot(context.state)).map_err(|error| error.message().clone())?;
+    let sessions =
+        session_summaries(&worker_snapshot(context.state), false).map_err(|error| error.message().clone())?;
     let Some(session) = find_summary(&sessions, context.frame.get("sessionId").unwrap_or(&JsValue::Null)) else {
         context.fail("not_found", "Session is not in the session directory");
         return Ok(());
@@ -563,7 +574,8 @@ fn find_attachable_worker(
     if let Some(worker) = find_worker(context.state, lookup_id) {
         return Ok(Some(worker));
     }
-    let sessions = session_summaries(&worker_snapshot(context.state)).map_err(|error| error.message().clone())?;
+    let sessions =
+        session_summaries(&worker_snapshot(context.state), false).map_err(|error| error.message().clone())?;
     let requested_id = context.frame.get("sessionId").unwrap_or(&JsValue::Null);
     let is_ended = find_summary(&sessions, requested_id)
         .as_ref()
@@ -1001,7 +1013,7 @@ fn find_worker(state: &ServerState, session_id: &JsString) -> Option<SharedWorke
 }
 
 fn find_session_summary(state: &ServerState, session_id: &JsString) -> Result<Option<JsObject>, JsString> {
-    let summaries = session_summaries(&worker_snapshot(state)).map_err(|error| error.message().clone())?;
+    let summaries = session_summaries(&worker_snapshot(state), true).map_err(|error| error.message().clone())?;
     Ok(find_summary(&summaries, &JsValue::String(session_id.clone())))
 }
 

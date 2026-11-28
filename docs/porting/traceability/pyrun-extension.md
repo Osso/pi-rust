@@ -1,5 +1,7 @@
 # Pyrun extension — frozen `258073c32`
 
+Re-pin `293fea626` (`0cc3331b7`, `da40d2590`): tool metadata exposes `host` and optional remote `cwd`, with forwarding before local runner selection. Only the installed extension routes; RPC direct evaluation has no detached owner and stays foreground even with a persisted store. The shared host cache ignores per-call prepareExecution IDs. `server_remote` checks direct and model-turn context reuse in actual worker processes; `pyrun_registration` compares frozen metadata. See [remote-host](remote-host.md).
+
 Source: `packages/coding-agent/extensions/pyrun/src/`. Native mapping:
 `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/`.
 Registered as `<first-party:pyrun>` through the native extension API.

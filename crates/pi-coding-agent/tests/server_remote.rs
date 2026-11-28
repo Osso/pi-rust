@@ -1,0 +1,775 @@
+#![cfg(unix)]
+
+//! Real isolated server workers and the frozen peer, in both transport directions.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream, UnixStream};
+use tokio::process::{Child, Command};
+use tokio::sync::mpsc;
+
+const TIMEOUT: Duration = Duration::from_secs(40);
+
+#[derive(Clone, Copy, Debug)]
+enum Engine {
+    Native,
+    Frozen,
+}
+
+impl Engine {
+    fn argv(self) -> Vec<String> {
+        match self {
+            Self::Native => vec![env!("CARGO_BIN_EXE_pi").to_owned()],
+            Self::Frozen => {
+                let lock: Value = serde_json::from_str(include_str!("../../../docs/porting/source-lock.json")).unwrap();
+                let root = Path::new(lock["worktree"].as_str().unwrap());
+                let output = std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(root)
+                    .args(["rev-parse", "HEAD"])
+                    .output()
+                    .unwrap();
+                assert!(output.status.success());
+                assert_eq!(
+                    String::from_utf8(output.stdout).unwrap().trim(),
+                    lock["commit"].as_str().unwrap()
+                );
+                vec![
+                    path_text(&root.join("node_modules/.bin/tsx")),
+                    "--tsconfig".to_owned(),
+                    path_text(&root.join("tsconfig.json")),
+                    path_text(&root.join("packages/coding-agent/src/cli.ts")),
+                ]
+            }
+        }
+    }
+}
+
+fn path_text(path: &Path) -> String {
+    path.to_str().expect("fixture path is UTF-8").to_owned()
+}
+
+struct Machine {
+    root: tempfile::TempDir,
+    engine: Engine,
+    host: &'static str,
+    settings: Value,
+}
+
+impl Machine {
+    fn new(engine: Engine, host: &'static str, provider: std::net::SocketAddr, hub: Option<&Machine>) -> Self {
+        let root = tempfile::tempdir().expect("private machine root");
+        for directory in ["agent", "state", "home", "work", "run", "bin", "sessions"] {
+            std::fs::create_dir_all(root.path().join(directory)).unwrap();
+        }
+        let server = match hub {
+            Some(hub) => json!({"hub":hub.host,"hubCommand":hub.connector_argv()}),
+            None => json!({"hub":host}),
+        };
+        let settings = json!({
+            "server":server,
+            "defaultProvider":"remote-fixture","defaultModel":"remote-model","defaultThinkingLevel":"off",
+            "approvalPreset":"auto-approve","approvalPolicy":"auto-approve","sandboxProfile":"full-access",
+            "quietStartup":true, "autoCompaction":false
+        });
+        let machine = Self {
+            root,
+            engine,
+            host,
+            settings,
+        };
+        machine.write_settings();
+        machine.write_model(provider);
+        machine.write_stubs();
+        machine
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.path().join(name)
+    }
+
+    fn socket_path(&self) -> PathBuf {
+        self.path("run/pi/server.sock")
+    }
+
+    fn connector_argv(&self) -> Vec<String> {
+        let mut args = vec![
+            "env".to_owned(),
+            format!("XDG_RUNTIME_DIR={}", path_text(&self.path("run"))),
+        ];
+        args.extend(self.engine.argv());
+        args.extend(["server".to_owned(), "--link".to_owned()]);
+        args
+    }
+
+    fn write_settings(&self) {
+        std::fs::write(self.path("agent/settings.json"), self.settings.to_string()).unwrap();
+        std::fs::write(self.path("agent/auth.json"), "{}").unwrap();
+    }
+
+    fn write_model(&self, provider: std::net::SocketAddr) {
+        let model = json!({"providers":{"remote-fixture":{
+            "baseUrl":format!("http://{provider}/v1"), "api":"openai-completions", "apiKey":"fixture-only",
+            "models":[{"id":"remote-model","name":"Remote fixture","reasoning":false,"input":["text"],"contextWindow":64000,"maxTokens":4096,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}}]
+        }}});
+        std::fs::write(self.path("agent/models.json"), model.to_string()).unwrap();
+    }
+
+    fn write_stubs(&self) {
+        use std::os::unix::fs::PermissionsExt;
+        for (name, content) in [
+            (
+                "browser-cli",
+                "#!/usr/bin/python3\nimport os\nprint(os.environ['PI_SERVER_HOST_ID'] + ':' + os.environ['BROWSER_CLI_SESSION'] + ':' + os.getcwd())\n",
+            ),
+            (
+                "systemctl",
+                "#!/usr/bin/python3\nimport sys\nsys.exit(0 if sys.argv[1:] == ['--user', 'show-environment'] else 1)\n",
+            ),
+        ] {
+            let path = self.path("bin").join(name);
+            std::fs::write(&path, content).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    fn command(&self) -> Command {
+        let argv = self.engine.argv();
+        let mut search = vec![self.path("bin")];
+        search.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+        let mut command = Command::new(&argv[0]);
+        command
+            .args(&argv[1..])
+            .current_dir(self.path("work"))
+            .env("PATH", std::env::join_paths(search).unwrap())
+            .env("HOME", self.path("home"))
+            .env("XDG_CONFIG_HOME", self.path("home/.config"))
+            .env("XDG_RUNTIME_DIR", self.path("run"))
+            .env("PI_CODING_AGENT_DIR", self.path("agent"))
+            .env("PI_CODING_AGENT_STATE_DIR", self.path("state"))
+            .env("PI_CODING_AGENT_SESSION_DIR", self.path("sessions"))
+            .env("PI_SERVER_HOST_ID", self.host)
+            .env("PI_OFFLINE", "1")
+            .env("PI_TELEMETRY", "0")
+            .env("NO_COLOR", "1");
+        command
+    }
+
+    async fn start_daemon(&self) -> (Daemon, Client) {
+        let stderr = self.path("daemon.stderr");
+        let mut command = self.command();
+        command.process_group(0);
+        let mut process = command
+            .arg("server")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&stderr).unwrap())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let socket_path = self.socket_path();
+        let client = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                if let Some(status) = process.try_wait().unwrap() {
+                    panic!(
+                        "{:?} daemon {} exited {status}: {}",
+                        self.engine,
+                        self.host,
+                        std::fs::read_to_string(&stderr).unwrap()
+                    );
+                }
+                if let Ok(socket) = UnixStream::connect(&socket_path).await {
+                    break Client::new(socket);
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "{:?} daemon {} did not start: {}",
+                self.engine,
+                self.host,
+                std::fs::read_to_string(&stderr).unwrap()
+            )
+        });
+        (
+            Daemon {
+                process,
+                stderr,
+                engine: self.engine,
+            },
+            client,
+        )
+    }
+
+    fn live_sessions(&self) -> Vec<serde_json::Value> {
+        let control = self.path("state/control.sqlite");
+        let entries = pi_coding_agent::core::session_directory::list_sessions(
+            &path_text(&control).into(),
+            &pi_coding_agent::core::session_directory::SessionDirectoryOptions::default(),
+        )
+        .expect("list private machine sessions");
+        entries
+            .into_iter()
+            .filter(|entry| entry.status != pi_coding_agent::core::session_health::SessionLiveStatus::Ended)
+            .map(|entry| json!(entry.session_id))
+            .collect()
+    }
+}
+
+struct Daemon {
+    process: Child,
+    stderr: PathBuf,
+    engine: Engine,
+}
+
+impl Daemon {
+    async fn stop(mut self) {
+        if self.process.try_wait().unwrap().is_none() {
+            let pid = rustix::process::Pid::from_raw(i32::try_from(self.process.id().unwrap()).unwrap()).unwrap();
+            let signal = rustix::process::Signal::TERM;
+            match self.engine {
+                Engine::Native => rustix::process::kill_process(pid, signal),
+                // tsx launches the actual TypeScript CLI in its own child process.
+                Engine::Frozen => rustix::process::kill_process_group(pid, signal),
+            }
+            .expect("signal private daemon");
+        }
+        tokio::time::timeout(TIMEOUT, self.process.wait())
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "{:?} daemon did not stop: {}",
+                    self.engine,
+                    std::fs::read_to_string(&self.stderr).unwrap()
+                )
+            })
+            .unwrap();
+    }
+}
+
+struct Client {
+    socket: BufReader<UnixStream>,
+    next_id: u64,
+}
+
+impl Client {
+    fn new(socket: UnixStream) -> Self {
+        Self {
+            socket: BufReader::new(socket),
+            next_id: 0,
+        }
+    }
+
+    async fn request(&mut self, command: &str, fields: Value) -> Value {
+        self.next_id += 1;
+        let id = format!("fixture-{}", self.next_id);
+        let mut fields = fields.as_object().unwrap().clone();
+        fields.insert("id".to_owned(), json!(id));
+        fields.insert("type".to_owned(), json!(command));
+        self.socket
+            .get_mut()
+            .write_all(format!("{}\n", Value::Object(fields)).as_bytes())
+            .await
+            .unwrap();
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let mut line = String::new();
+                assert_ne!(
+                    self.socket.read_line(&mut line).await.unwrap(),
+                    0,
+                    "server closed during {command}"
+                );
+                let frame: Value = serde_json::from_str(&line).unwrap();
+                if frame["type"] == "response" && frame["id"] == id {
+                    return frame;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("server timed out during {command}"))
+    }
+
+    async fn checked(&mut self, command: &str, fields: Value) -> Value {
+        let frame = self.request(command, fields).await;
+        assert_eq!(frame["success"], true, "{command}: {frame}");
+        frame["data"].clone()
+    }
+}
+
+struct Session {
+    id: String,
+    runtime: String,
+    path: String,
+}
+
+impl Session {
+    async fn start(client: &mut Client, cwd: Value, hidden: bool) -> Self {
+        let data = client
+            .checked("start_session", json!({"cwd":cwd,"toolSession":hidden}))
+            .await;
+        let session = &data["session"];
+        let id = session["sessionId"].as_str().expect("started session ID").to_owned();
+        let path = session["sessionPath"]
+            .as_str()
+            .expect("started session path")
+            .to_owned();
+        Self::attach(client, id, path).await
+    }
+
+    async fn resume(client: &mut Client, previous: &Self, cwd: &Path) -> Self {
+        let data = client
+            .checked("start_session", json!({"cwd":cwd,"resumeSessionId":previous.id}))
+            .await;
+        assert_eq!(data["session"]["sessionId"], previous.id);
+        assert_eq!(data["session"]["sessionPath"], previous.path);
+        Self::attach(client, previous.id.clone(), previous.path.clone()).await
+    }
+
+    async fn attach(client: &mut Client, id: String, path: String) -> Self {
+        let attached = client
+            .checked("attach_session", json!({"sessionId":id,"mode":"control"}))
+            .await;
+        let runtime = attached["runtimeInstanceId"]
+            .as_str()
+            .expect("attached runtime ID")
+            .to_owned();
+        assert_eq!(attached["session"]["sessionId"], id);
+        Self { id, runtime, path }
+    }
+
+    async fn rpc(&self, client: &mut Client, command: Value) -> Value {
+        let data = client
+            .checked(
+                "session_rpc",
+                json!({"sessionId":self.id,"runtimeInstanceId":self.runtime,"command":command}),
+            )
+            .await;
+        data["response"].clone()
+    }
+
+    async fn rpc_data(&self, client: &mut Client, command: Value) -> Value {
+        let reply = self.rpc(client, command).await;
+        assert_eq!(reply["success"], true, "worker RPC: {reply}");
+        reply["data"].clone()
+    }
+
+    async fn call_tool(&self, client: &mut Client, name: &str, params: Value) -> Value {
+        self.rpc_data(client, json!({"type":"call_tool","toolName":name,"params":params}))
+            .await["result"]
+            .clone()
+    }
+
+    async fn wait_idle(&self, client: &mut Client) {
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let state = self.rpc_data(client, json!({"type":"get_state"})).await;
+                if state["isStreaming"] == false {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .expect("worker becomes idle");
+    }
+
+    async fn stop(&self, client: &mut Client) {
+        let stopped = client
+            .checked(
+                "stop_session",
+                json!({"sessionId":self.id,"runtimeInstanceId":self.runtime}),
+            )
+            .await;
+        assert_eq!(stopped["session"]["status"], "ended");
+    }
+}
+
+async fn wait_online(hub: &mut Client, host: &str) {
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let data = hub.checked("list_machines", json!({})).await;
+            if data["machines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|machine| machine["hostId"] == host && machine["status"] == "online")
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("spoke connected to hub");
+}
+
+fn tool_text(result: &Value) -> String {
+    result["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn successful_tool_text(result: &Value) -> String {
+    assert_ne!(result["isError"], true, "tool failed: {result}");
+    tool_text(result)
+}
+
+async fn remote_tool_checks(hub: &mut Client, hub_machine: &Machine, spoke: &Machine, spoke_client: &mut Client) {
+    let parent = Session::start(hub, json!(hub_machine.path("work")), false).await;
+    let result = parent.call_tool(hub, "bash", json!({"host":"spoke-id","cwd":spoke.path("work"),"command":"printf '%s\\n%s\\n' \"$PI_SERVER_HOST_ID\" \"$PWD\""})).await;
+    let text = successful_tool_text(&result);
+    assert!(
+        text.contains("spoke-id") && text.contains(&path_text(&spoke.path("work"))),
+        "{result}"
+    );
+
+    let local = parent
+        .call_tool(
+            hub,
+            "bash",
+            json!({"host":"hub-id","cwd":"/not-used","command":"printf '%s\\n%s\\n' \"$PI_SERVER_HOST_ID\" \"$PWD\""}),
+        )
+        .await;
+    let text = successful_tool_text(&local);
+    assert!(
+        text.contains("hub-id") && text.contains(&path_text(&hub_machine.path("work"))),
+        "{local}"
+    );
+
+    for count in [1, 2] {
+        let result = parent.call_tool(hub, "pyrun_eval", json!({"host":"spoke-id","cwd":spoke.path("work"),"session_id":"fixture-context","code":"import os; ctx['n'] = ctx.get('n', 0) + 1; print('count=' + str(ctx['n'])); print(os.getcwd()); print(os.environ['PI_SERVER_HOST_ID'])"})).await;
+        let text = successful_tool_text(&result);
+        assert!(
+            text.contains(&format!("count={count}"))
+                && text.contains(&path_text(&spoke.path("work")))
+                && text.contains("spoke-id"),
+            "{result}"
+        );
+    }
+
+    let browser = json!({"host":"spoke-id","commands":[["get","url"]]});
+    let first = parent.call_tool(hub, "browser-cli", browser.clone()).await;
+    let first = successful_tool_text(&first);
+    assert!(
+        first.contains("spoke-id:") && first.trim().ends_with(&format!(":{}", path_text(&spoke.path("home")))),
+        "{first}"
+    );
+    let second = parent.call_tool(hub, "browser-cli", browser).await;
+    assert_eq!(first, successful_tool_text(&second), "dedicated tab key must persist");
+
+    let result = parent
+        .call_tool(hub, "bash", json!({"host":"offline-fixture","command":"true"}))
+        .await;
+    assert_eq!(result["isError"], true, "{result}");
+    assert!(tool_text(&result).contains("machine_offline"), "{result}");
+
+    assert!(!spoke.live_sessions().is_empty(), "remote workers must actually run");
+    let visible = spoke_client.checked("list_sessions", json!({})).await;
+    assert!(
+        visible["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["owner"] != "server"),
+        "{visible}"
+    );
+    parent.stop(hub).await;
+    tokio::time::timeout(TIMEOUT, async {
+        while !spoke.live_sessions().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("parent shutdown stops all cached remote tool workers");
+}
+
+#[tokio::test]
+async fn native_hub_calls_frozen_spoke_tools() {
+    mixed_tools(Engine::Native, Engine::Frozen).await;
+}
+
+#[tokio::test]
+async fn frozen_hub_calls_native_spoke_tools() {
+    mixed_tools(Engine::Frozen, Engine::Native).await;
+}
+
+async fn mixed_tools(hub_engine: Engine, spoke_engine: Engine) {
+    // The model is configured but no model should be requested by programmatic tool calls.
+    let model = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = model.local_addr().unwrap();
+    let hub_machine = Machine::new(hub_engine, "hub-id", endpoint, None);
+    let spoke_machine = Machine::new(spoke_engine, "spoke-id", endpoint, Some(&hub_machine));
+    let (hub, mut hub_client) = hub_machine.start_daemon().await;
+    let (spoke, mut spoke_client) = spoke_machine.start_daemon().await;
+    wait_online(&mut hub_client, "spoke-id").await;
+    remote_tool_checks(&mut hub_client, &hub_machine, &spoke_machine, &mut spoke_client).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), model.accept())
+            .await
+            .is_err(),
+        "no provider request expected"
+    );
+    drop(hub_client);
+    drop(spoke_client);
+    spoke.stop().await;
+    hub.stop().await;
+}
+
+struct ModelRequest {
+    stream: TcpStream,
+    body: Value,
+}
+
+async fn read_model_request(stream: TcpStream) -> ModelRequest {
+    let mut reader = BufReader::new(stream);
+    let mut content_length = None;
+    loop {
+        let mut line = String::new();
+        assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some((key, value)) = line.split_once(':')
+            && key.eq_ignore_ascii_case("content-length")
+        {
+            content_length = Some(value.trim().parse::<usize>().unwrap());
+        }
+    }
+    let mut bytes = vec![0; content_length.expect("request length")];
+    reader.read_exact(&mut bytes).await.unwrap();
+    ModelRequest {
+        stream: reader.into_inner(),
+        body: serde_json::from_slice(&bytes).unwrap(),
+    }
+}
+
+impl ModelRequest {
+    async fn respond(mut self, text: Option<&str>, tool: &str, arguments: Value) {
+        let delta = |delta: Value, reason: Value| json!({"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":0,"model":"remote-model","choices":[{"index":0,"delta":delta,"finish_reason":reason}]});
+        let mut chunks = vec![delta(json!({"role":"assistant"}), Value::Null)];
+        if let Some(text) = text {
+            chunks.push(delta(json!({"content":text}), Value::Null));
+        }
+        chunks.push(delta(json!({"tool_calls":[{"index":0,"id":"call-fixture","type":"function","function":{"name":tool,"arguments":arguments.to_string()}}]}), Value::Null));
+        chunks.push(delta(json!({}), json!("tool_calls")));
+        let mut body = chunks
+            .into_iter()
+            .map(|chunk| format!("data: {chunk}\n\n"))
+            .collect::<String>();
+        body.push_str("data: [DONE]\n\n");
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        self.stream.write_all(response.as_bytes()).await.unwrap();
+        self.stream.shutdown().await.unwrap();
+    }
+}
+
+struct Model {
+    endpoint: std::net::SocketAddr,
+    requests: mpsc::UnboundedReceiver<ModelRequest>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Model {
+    async fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let (send, requests) = mpsc::unbounded_channel();
+        let task = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let request = read_model_request(stream).await;
+                if send.send(request).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            endpoint,
+            requests,
+            task,
+        }
+    }
+
+    async fn next(&mut self) -> ModelRequest {
+        tokio::time::timeout(TIMEOUT, self.requests.recv())
+            .await
+            .expect("model request timed out")
+            .expect("model request")
+    }
+}
+
+impl Drop for Model {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn wait_agent(parent: &Session, client: &mut Client, lifecycle: &str) -> Value {
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let data = parent.rpc_data(client, json!({"type":"get_agents"})).await;
+            let agents = data["agents"].as_array().unwrap();
+            if let Some(agent) = agents
+                .iter()
+                .find(|agent| agent["displayName"] == "remote-child" && agent["lifecycle"] == lifecycle)
+            {
+                return agent.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("agent lifecycle reached")
+}
+
+#[tokio::test]
+async fn native_parent_reuses_pyrun_and_reattaches_a_remote_frozen_child_after_restart() {
+    let mut parent_model = Model::new().await;
+    let mut child_model = Model::new().await;
+    let hub_machine = Machine::new(Engine::Native, "hub-id", parent_model.endpoint, None);
+    let spoke_machine = Machine::new(Engine::Frozen, "spoke-id", child_model.endpoint, Some(&hub_machine));
+    let (hub, mut hub_client) = hub_machine.start_daemon().await;
+    let (spoke, mut spoke_client) = spoke_machine.start_daemon().await;
+    wait_online(&mut hub_client, "spoke-id").await;
+    let parent = Session::start(&mut hub_client, json!(hub_machine.path("work")), false).await;
+    // Model-turn Pyrun calls have distinct prepareExecution agent IDs; the cache must ignore them.
+    parent
+        .rpc_data(&mut hub_client, json!({"type":"prompt","message":"Count remotely"}))
+        .await;
+    let mut request = parent_model.next().await;
+    for count in [1, 2] {
+        request.respond(None,"pyrun_eval",json!({"host":"spoke-id","cwd":spoke_machine.path("work"),"session_id":"model-context","code":"ctx['n'] = ctx.get('n', 0) + 1; print('count=' + str(ctx['n']))"})).await;
+        request = parent_model.next().await;
+        assert!(
+            request.body["messages"].to_string().contains(&format!("count={count}")),
+            "{}",
+            request.body
+        );
+    }
+    request
+        .respond(
+            Some("Remote count complete."),
+            "end_turn",
+            json!({"reason":"count complete"}),
+        )
+        .await;
+    parent.wait_idle(&mut hub_client).await;
+
+    let assignment = "Count the three fixture files.";
+    parent
+        .rpc_data(
+            &mut hub_client,
+            json!({"type":"prompt","message":"Start a remote child"}),
+        )
+        .await;
+    parent_model.next().await.respond(None,"spawn_agent",json!({"host":"spoke-id","cwd":spoke_machine.path("work"),"displayName":"remote-child","prompt":assignment})).await;
+    let child_request = child_model.next().await;
+    let child_messages = child_request.body["messages"].to_string();
+    assert!(
+        child_messages.contains(assignment) && child_messages.contains(&parent.id) && child_messages.contains("hub-id"),
+        "{child_messages}"
+    );
+    let agent = wait_agent(&parent, &mut hub_client, "running").await;
+    let transcript = agent["transcript"].clone();
+    assert_eq!(transcript["host"], "spoke-id");
+    assert!(transcript.get("path").is_none());
+    assert_eq!(agent["cwd"], json!(spoke_machine.path("work")));
+    let dispatched = parent_model.next().await;
+    assert!(
+        dispatched.body["messages"]
+            .to_string()
+            .contains("context: fresh, host: spoke-id")
+    );
+    dispatched
+        .respond(
+            Some("Parent waits for the fixture child."),
+            "end_turn",
+            json!({"reason":"Parent waits for completion"}),
+        )
+        .await;
+    parent.wait_idle(&mut hub_client).await;
+    // End only the parent worker process. Reopen the same persisted session and check that
+    // recovery joins the live remote worker rather than sending its assignment a second time.
+    parent.stop(&mut hub_client).await;
+    let parent = Session::resume(&mut hub_client, &parent, &hub_machine.path("work")).await;
+    let recovered = wait_agent(&parent, &mut hub_client, "running").await;
+    assert_eq!(recovered["transcript"], transcript);
+    assert_eq!(recovered["id"], agent["id"]);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), child_model.requests.recv())
+            .await
+            .is_err(),
+        "reattachment must not send a second model request"
+    );
+
+    let completion = "The remote workspace has three files.";
+    child_request
+        .respond(
+            Some(completion),
+            "end_turn",
+            json!({"reason":"Fixture child completed"}),
+        )
+        .await;
+    let completed = wait_agent(&parent, &mut hub_client, "completed").await;
+    assert_eq!(completed["transcript"], transcript);
+    assert_eq!(completed["result"]["summary"], completion);
+    let notification = parent_model.next().await;
+    assert!(notification.body["messages"].to_string().contains(completion));
+    notification
+        .respond(
+            Some("Completion received."),
+            "end_turn",
+            json!({"reason":"Completion received"}),
+        )
+        .await;
+    let remote_session_id = transcript["sessionId"].as_str().unwrap();
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let list = spoke_client.checked("list_sessions", json!({})).await;
+            if list["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|session| session["sessionId"] == remote_session_id && session["status"] == "ended")
+            {
+                let path = list["sessions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|session| session["sessionId"] == remote_session_id)
+                    .unwrap()["sessionPath"]
+                    .as_str()
+                    .unwrap();
+                let transcript = std::fs::read_to_string(path).unwrap();
+                let user_messages = transcript
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .filter(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")
+                    .count();
+                assert_eq!(user_messages, 1, "remote assignment must be persisted exactly once");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("completed worker stopped");
+    parent.stop(&mut hub_client).await;
+    drop(hub_client);
+    drop(spoke_client);
+    spoke.stop().await;
+    hub.stop().await;
+}

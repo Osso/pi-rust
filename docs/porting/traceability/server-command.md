@@ -1,5 +1,7 @@
 # `server-command.ts`
 
+Re-pin `da40d2590`, `1297a20c6`: `start_session` resolves exactly `~` using the target host's home, stores the true-only `toolSession` flag, and returns its summary even though ordinary listing/update excludes it. Attach and stop also return the hidden worker's summary. See the native/frozen local hub/spoke fixtures in `server_remote` and [server-worker](server-worker.md).
+
 Source: `packages/coding-agent/src/cli/server-command.ts` at pin `4d836f6c5`.
 
 ## Coverage matrix

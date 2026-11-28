@@ -10,6 +10,7 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 - [x] Key each Python interpreter by `session_id` and request cwd; reuse `ctx` for the same key and isolate different names or working directories.
 - [x] Give unnamed calls fresh Python interpreters and separate runner processes.
 - [x] Run Python in the evaluation context's cwd, including bwrap-wrapped runners.
+- [x] Optional `host` and `cwd` route evaluations through the Pi server hub. A named remote context is reused across tool calls from the same caller session/agent, host and cwd, independently of per-call tool-execution IDs. A direct RPC evaluation without a durable tool owner runs in the foreground.
 - [x] Transfer proxy ownership to a live Pi process that resumes the session.
 - [x] Expire each idle Python after the configured idle interval; after owner exit, expire idle Python processes and remove the proxy socket and log when no connection or Python remains.
 - [x] Start the proxy outside the owner's process tree so Pi restarts do not leave an unreaped child.

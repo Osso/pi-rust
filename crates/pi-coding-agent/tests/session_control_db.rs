@@ -1177,6 +1177,7 @@ fn steering_mutations_require_registered_authority() {
     child.transcript = Some(pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
         session_id: "child-session".into(),
         path: None,
+        host: None,
     });
     create_multi_agent_child_with_runtime_ownership(
         &db,

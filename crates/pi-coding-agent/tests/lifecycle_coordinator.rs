@@ -1060,6 +1060,7 @@ fn steering_commands_require_registered_sender_and_recipient_listeners() {
     input.transcript = Some(pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
         session_id: "child-session".into(),
         path: None,
+        host: None,
     });
     let (agent, ownership) = expect_created(create_running_child(&coordinator, input));
 

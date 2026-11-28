@@ -180,6 +180,7 @@ fn write_artifact(fixture: &Fixture, job_id: &str, tool_call_id: Option<&str>, c
         &PyrunEvalParams {
             code: code.into(),
             session_id: None,
+            ..Default::default()
         },
         &eval_context,
         false,
@@ -277,6 +278,7 @@ fn evaluation_input(
         params: PyrunEvalParams {
             code: code.into(),
             session_id: None,
+            ..Default::default()
         },
         pi_bridge_enabled: false,
         tool_call_id: tool_call_id.map(JsString::from),

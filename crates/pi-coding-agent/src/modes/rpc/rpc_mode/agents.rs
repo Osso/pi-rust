@@ -189,6 +189,7 @@ mod tests {
                 &AgentTranscriptMetadata {
                     path: Some(transcript_path),
                     session_id: "child-session".into(),
+                    host: None,
                 },
             )
             .expect("set child transcript");

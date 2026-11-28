@@ -1,5 +1,7 @@
 # coding-agent bash tool traceability
 
+Re-pin `293fea626` (`0cc3331b7`): definition metadata now exposes `host` and optional remote `cwd`. The tool routes remote execution before local command-prefix, spawn-hook, accumulator or detach setup; omitted/local host uses the previous local path, and direct host calls without extension context fail explicitly. The two mixed peer tests in `server_remote` verify remote and local cwd/environment and offline-host result propagation. See [remote-host](remote-host.md).
+
 ## Current status
 
 The `4f9e6f8a4` common-pin baseline is closed under recorded project policies and the [accepted child-envp runtime gap](child-process.md#accepted-runtime-gap-child-envp-order), user decision 2026-10-24. This is not a whole-workspace parity/release claim: package-global lint debt remains explicit. The matrix below supersedes checkpoint-era open/partial wording later in this document.

@@ -72,6 +72,7 @@ async fn persisted_viewer_trace_matches_frozen_descendants_transcripts_ownership
             agent.transcript = Some(pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
                 session_id: "child-session".into(),
                 path: Some(child.to_str().expect("utf-8 test path").into()),
+                host: None,
             });
         }
         let value = js_json::to_value(&agent).unwrap();

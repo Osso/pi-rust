@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdout, Command};
@@ -40,8 +40,16 @@ fn resumable_sessions(control_db_path: &JsString) -> Result<IndexMap<JsString, S
 }
 
 /// Summarizes resumable sessions and sessions that run now, in directory order.
-pub fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<Vec<JsObject>, ControlDbError> {
+pub fn session_summaries(
+    workers: &IndexMap<JsString, SharedWorker>,
+    include_tool_sessions: bool,
+) -> Result<Vec<JsObject>, ControlDbError> {
     let owned = collect_owned_workers(workers);
+    let hidden = if include_tool_sessions {
+        IndexSet::new()
+    } else {
+        hidden_tool_sessions(workers)
+    };
     let control_db_path = control_db_path()?;
     let resumable = resumable_sessions(&control_db_path)?;
     let supervisor_id = supervisor_session_id()?;
@@ -55,9 +63,19 @@ pub fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<V
 
     Ok(listed
         .iter()
-        .filter(|entry| should_summarize(entry, &owned, &resumable))
+        .filter(|entry| !hidden.contains(&entry.session_id) && should_summarize(entry, &owned, &resumable))
         .map(|entry| make_session_summary(entry, &owned, &resumable, supervisor_id.as_ref()))
         .collect())
+}
+
+fn hidden_tool_sessions(workers: &IndexMap<JsString, SharedWorker>) -> IndexSet<JsString> {
+    workers
+        .values()
+        .filter_map(|worker| {
+            let worker = worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            worker.tool_session.then(|| worker.session_id.clone())
+        })
+        .collect()
 }
 
 fn collect_owned_workers(workers: &IndexMap<JsString, SharedWorker>) -> IndexMap<JsString, JsString> {
@@ -462,6 +480,7 @@ fn build_worker_state(
         direct_questions: IndexMap::new(),
         answered_direct_questions: IndexMap::<JsString, AnsweredDirectQuestion>::new(),
         stderr,
+        tool_session: false,
     }))
 }
 

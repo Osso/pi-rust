@@ -19953,6 +19953,7 @@ mod ui_tests {
             transcript: transcript_path.map(|path| crate::core::multi_agent_store::AgentTranscriptMetadata {
                 session_id: JsString::from("child-session"),
                 path: Some(path.to_owned()),
+                host: None,
             }),
             event_stream: None,
             worker: None,

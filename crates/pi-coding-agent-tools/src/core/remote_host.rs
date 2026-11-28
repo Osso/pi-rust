@@ -1,0 +1,576 @@
+//! Hub protocol client and reusable remote tool sessions (`agents-core/src/remote-host.ts`).
+
+use std::collections::HashMap;
+use std::process::Stdio;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
+
+use futures_util::FutureExt;
+use futures_util::future::{Shared, join_all};
+use pi_agent_core::AgentToolResult;
+use pi_ai::request::BoxFuture;
+pub use pi_coding_agent_base::server_wire::server_host_id;
+use pi_coding_agent_base::server_wire::{
+    DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, default_hub_command, socket_path,
+};
+use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::js_format;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, to_js_string};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
+use tokio::process::{Child, Command};
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
+
+use crate::core::extensions::types::{ExtensionContext, HandlerError};
+
+const HUB_CLOSED: &str = "Connection to pi server hub closed";
+const CALL_ABORTED: &str = "Remote tool call aborted";
+type RequestReply = Result<JsValue, JsString>;
+type FrameListener = Arc<dyn Fn(&JsValue) + Send + Sync>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[derive(Default)]
+struct HubRequests {
+    next_id: u64,
+    pending: HashMap<JsString, oneshot::Sender<RequestReply>>,
+    closed: Option<JsString>,
+}
+
+struct HubState {
+    writer: FrameWriteQueue,
+    requests: Mutex<HubRequests>,
+    frame_listeners: Mutex<Vec<FrameListener>>,
+    closed: watch::Sender<Option<JsString>>,
+}
+
+impl HubState {
+    fn accept(&self, frame: JsValue) {
+        if frame
+            .get("type")
+            .and_then(JsValue::as_string)
+            .is_none_or(|kind| kind != "response")
+        {
+            let listeners = lock(&self.frame_listeners).clone();
+            for listener in listeners {
+                listener(&frame);
+            }
+            return;
+        }
+        let Some(id) = frame.get("id").and_then(JsValue::as_string) else {
+            return;
+        };
+        let pending = lock(&self.requests).pending.remove(id);
+        if let Some(pending) = pending {
+            let _ = pending.send(hub_response(frame));
+        }
+    }
+
+    fn fail(&self, error: JsString) {
+        let mut requests = lock(&self.requests);
+        if requests.closed.is_some() {
+            return;
+        }
+        requests.closed = Some(error.clone());
+        for (_, pending) in requests.pending.drain() {
+            let _ = pending.send(Err(error.clone()));
+        }
+        self.closed.send_replace(Some(error));
+    }
+}
+
+fn hub_response(frame: JsValue) -> RequestReply {
+    if frame.get("success").and_then(JsValue::as_bool) == Some(true) {
+        return Ok(frame
+            .get("data")
+            .filter(|v| !v.is_null())
+            .cloned()
+            .unwrap_or_else(|| JsValue::Object(JsObject::new())));
+    }
+    let command = field_string(frame.get("command"))?;
+    let error = frame.get("error");
+    let code = field_string(error.and_then(|value| value.get("code")))?;
+    let message = field_string(error.and_then(|value| value.get("message")))?;
+    Err(js_format!("{} failed: {}: {}", command, code, message))
+}
+
+pub fn field_string(value: Option<&JsValue>) -> Result<JsString, JsString> {
+    match value {
+        Some(value) => to_js_string(value).map_err(JsString::from),
+        None => Ok("undefined".into()),
+    }
+}
+
+/// One client connection to the configured hub. Request IDs and events share its JSONL stream.
+#[derive(Clone)]
+pub struct HubConnection {
+    state: Arc<HubState>,
+}
+
+impl HubConnection {
+    pub async fn open(ctx: &ExtensionContext) -> Result<Self, JsString> {
+        let settings = load_hub_settings(ctx)?;
+        let connection = if settings.host == server_host_id() {
+            Self::connect_local().await?
+        } else {
+            Self::connect_command(settings)?
+        };
+        if let Err(error) = connection.request("hello", pi_js_compat::js_json!({"version":1})).await {
+            connection.close();
+            return Err(error);
+        }
+        Ok(connection)
+    }
+
+    #[cfg(unix)]
+    async fn connect_local() -> Result<Self, JsString> {
+        let path = socket_path().map_err(|error| JsString::from(error.to_string()))?;
+        let socket = tokio::net::UnixStream::connect(&path).await.map_err(|error| {
+            let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
+            js_format!(
+                "Pi server hub connection failed: {}",
+                pi_js_compat::node_fs::node_unix_connect_error(&error, &path)
+            )
+        })?;
+        let (input, output) = socket.into_split();
+        Ok(Self::from_streams(input, output))
+    }
+
+    #[cfg(not(unix))]
+    async fn connect_local() -> Result<Self, JsString> {
+        Err("pi server requires Unix domain sockets".into())
+    }
+
+    fn connect_command(settings: HubSettings) -> Result<Self, JsString> {
+        let arguments = settings.command.unwrap_or_else(|| default_hub_command(&settings.host));
+        let Some((program, args)) = arguments.split_first().filter(|(program, _)| !program.is_empty()) else {
+            return Err("server.hubCommand is empty".into());
+        };
+        let mut child = Command::new(encode_node_utf8(program))
+            .args(args.iter().map(encode_node_utf8))
+            .env_clear()
+            .envs(pi_js_compat::process_env::vars())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| pi_js_compat::node_fs::node_spawn_error_record(&error, program).message)?;
+        let input = child
+            .stdout
+            .take()
+            .ok_or_else(|| JsString::from("Pi server hub connector stdout is not piped"))?;
+        let output = child
+            .stdin
+            .take()
+            .ok_or_else(|| JsString::from("Pi server hub connector stdin is not piped"))?;
+        let connection = Self::from_streams(input, output);
+        spawn_connector_wait(child, connection.state.closed.subscribe());
+        Ok(connection)
+    }
+
+    fn from_streams<R, W>(input: R, output: W) -> Self
+    where
+        R: AsyncRead + Unpin + Send + 'static,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        let (writer, writer_task) = FrameWriteQueue::spawn(output);
+        let (closed, shutdown) = watch::channel(None);
+        let state = Arc::new(HubState {
+            writer,
+            requests: Mutex::new(HubRequests::default()),
+            frame_listeners: Mutex::new(Vec::new()),
+            closed,
+        });
+        tokio::spawn(read_hub_frames(input, Arc::downgrade(&state), shutdown.clone()));
+        tokio::spawn(watch_hub_writer(writer_task, Arc::downgrade(&state), shutdown));
+        Self { state }
+    }
+
+    pub async fn request(&self, kind: &str, fields: JsValue) -> RequestReply {
+        let mut frame = fields
+            .as_object()
+            .cloned()
+            .ok_or_else(|| JsString::from("Remote hub request fields must be an object"))?;
+        let (id, receiver) = {
+            let mut requests = lock(&self.state.requests);
+            if let Some(error) = &requests.closed {
+                return Err(error.clone());
+            }
+            requests.next_id += 1;
+            let id = JsString::from(format!("remote-host-{}", requests.next_id));
+            let (sender, receiver) = oneshot::channel();
+            requests.pending.insert(id.clone(), sender);
+            (id, receiver)
+        };
+        frame.insert("type".into(), JsValue::String(kind.into()));
+        frame.insert("id".into(), JsValue::String(id));
+        if let Err(error) = self.state.writer.enqueue(&JsValue::Object(frame)) {
+            self.state
+                .fail(js_format!("Pi server hub connection failed: {}", error.to_string()));
+        }
+        receiver.await.unwrap_or_else(|_| Err(HUB_CLOSED.into()))
+    }
+
+    pub fn on_frame(&self, listener: FrameListener) {
+        lock(&self.state.frame_listeners).push(listener);
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.state.closed.borrow().is_some()
+    }
+
+    pub fn close(&self) {
+        self.state.fail(HUB_CLOSED.into());
+    }
+
+    pub async fn wait_closed(&self) -> JsString {
+        wait_for_close(&mut self.state.closed.subscribe()).await
+    }
+}
+
+struct HubSettings {
+    host: JsString,
+    command: Option<Vec<JsString>>,
+}
+
+fn load_hub_settings(ctx: &ExtensionContext) -> Result<HubSettings, JsString> {
+    let settings = ctx.settings_manager().map_err(|error| error.message)?;
+    let settings = settings.map(|settings| lock(&settings).get_merged_settings());
+    let server = settings.as_ref().and_then(|settings| settings.get("server"));
+    let host = server
+        .and_then(|server| server.get("hub"))
+        .and_then(JsValue::as_string)
+        .filter(|host| !host.is_empty())
+        .cloned()
+        .ok_or_else(|| JsString::from("Remote host requires server.hub in settings"))?;
+    let command = server
+        .and_then(|server| server.get("hubCommand"))
+        .filter(|value| !value.is_null())
+        .map(pi_js_compat::js_json::from_value)
+        .transpose()
+        .map_err(|error| JsString::from(error.to_string()))?;
+    Ok(HubSettings { host, command })
+}
+
+async fn wait_for_close(closed: &mut watch::Receiver<Option<JsString>>) -> JsString {
+    loop {
+        if let Some(error) = closed.borrow().clone() {
+            return error;
+        }
+        if closed.changed().await.is_err() {
+            return HUB_CLOSED.into();
+        }
+    }
+}
+
+async fn spawn_connector_wait_inner(mut child: Child, mut closed: watch::Receiver<Option<JsString>>) {
+    tokio::select! {
+        _ = child.wait() => {},
+        _ = wait_for_close(&mut closed) => {
+            // A closed client no longer needs the connector. Reap it even if SIGTERM raced with its exit.
+            let _ = crate::utils::child_process::send_child_sigterm(&child);
+            let _ = child.wait().await;
+        }
+    }
+}
+
+fn spawn_connector_wait(child: Child, closed: watch::Receiver<Option<JsString>>) {
+    tokio::spawn(spawn_connector_wait_inner(child, closed));
+}
+
+async fn read_hub_frames<R: AsyncRead + Unpin>(
+    mut input: R,
+    state: Weak<HubState>,
+    mut closed: watch::Receiver<Option<JsString>>,
+) {
+    let mut decoder = FrameDecoder::default();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let read = tokio::select! {
+            _ = wait_for_close(&mut closed) => return,
+            read = input.read(&mut chunk) => read,
+        };
+        let Some(hub) = state.upgrade() else { return };
+        if let Err(error) = accept_hub_read(&hub, &mut decoder, &chunk, read) {
+            hub.fail(error);
+            return;
+        }
+    }
+}
+
+fn accept_hub_read(
+    hub: &HubState,
+    decoder: &mut FrameDecoder,
+    chunk: &[u8],
+    read: std::io::Result<usize>,
+) -> Result<(), JsString> {
+    let count = read.map_err(|error| js_format!("Pi server hub connection failed: {}", error.to_string()))?;
+    if count == 0 {
+        return Err(HUB_CLOSED.into());
+    }
+    let frames = decoder
+        .push(&chunk[..count])
+        .map_err(|error| js_format!("Pi server hub connection failed: {}", error.to_string()))?;
+    for frame in frames {
+        match frame {
+            DecodedFrame::Object(frame) => hub.accept(frame),
+            DecodedFrame::Invalid(_) => return Err("Invalid frame from pi server hub".into()),
+        }
+    }
+    Ok(())
+}
+
+async fn watch_hub_writer(
+    mut task: JoinHandle<Result<(), FrameWriteFailure>>,
+    state: Weak<HubState>,
+    mut closed: watch::Receiver<Option<JsString>>,
+) {
+    let error = tokio::select! {
+        _ = wait_for_close(&mut closed) => {
+            task.abort();
+            return;
+        },
+        result = &mut task => match result {
+            Ok(Err(error)) => js_format!("Pi server hub connection failed: {}", error.to_string()),
+            Ok(Ok(())) | Err(_) => HUB_CLOSED.into(),
+        }
+    };
+    if let Some(hub) = state.upgrade() {
+        hub.fail(error);
+    }
+}
+
+/// Trims a supplied host and retains the tool-specific validation message.
+pub fn normalize_remote_host(host: Option<&JsValue>, caller: &str) -> Result<Option<JsString>, JsString> {
+    host.map(|host| {
+        host.as_string()
+            .map(JsString::trim)
+            .filter(|host| !host.is_empty())
+            .ok_or_else(|| js_format!("{} host must be a non-empty pi server host ID", caller))
+    })
+    .transpose()
+}
+
+#[derive(Clone)]
+struct RemoteToolSession {
+    session_id: JsString,
+    runtime_instance_id: JsString,
+}
+
+async fn start_remote_tool_session(
+    hub: &HubConnection,
+    host: &JsString,
+    cwd: &JsString,
+) -> Result<RemoteToolSession, JsString> {
+    let started = hub
+        .request(
+            "start_session",
+            pi_js_compat::js_json!({"hostId":host,"cwd":cwd,"toolSession":true}),
+        )
+        .await?;
+    let session = started.get("session");
+    let session_id = session
+        .and_then(|value| value.get("sessionId"))
+        .and_then(JsValue::as_string)
+        .filter(|id| !id.is_empty());
+    let runtime_id = session
+        .and_then(|value| value.get("runtimeInstanceId"))
+        .and_then(JsValue::as_string)
+        .filter(|id| !id.is_empty());
+    let (Some(session_id), Some(runtime_instance_id)) = (session_id, runtime_id) else {
+        return Err(js_format!("Could not start a session on host {}", host));
+    };
+    let mut session = RemoteToolSession {
+        session_id: session_id.clone(),
+        runtime_instance_id: runtime_instance_id.clone(),
+    };
+    match attach_remote_tool_session(hub, host, &session.session_id).await {
+        Ok(runtime_id) => {
+            session.runtime_instance_id = runtime_id;
+            Ok(session)
+        }
+        Err(error) => {
+            stop_remote_tool_session(hub, host, &session).await;
+            Err(error)
+        }
+    }
+}
+
+async fn attach_remote_tool_session(
+    hub: &HubConnection,
+    host: &JsString,
+    session_id: &JsString,
+) -> Result<JsString, JsString> {
+    let attached = hub
+        .request(
+            "attach_session",
+            pi_js_compat::js_json!({"hostId":host,"sessionId":session_id,"mode":"control"}),
+        )
+        .await?;
+    attached
+        .get("runtimeInstanceId")
+        .and_then(JsValue::as_string)
+        .filter(|id| !id.is_empty())
+        .cloned()
+        .ok_or_else(|| js_format!("Could not attach to a session on host {}", host))
+}
+
+async fn call_remote_tool_on_session(
+    cached: &CachedRemoteToolSession,
+    tool_name: &str,
+    params: JsValue,
+) -> Result<Option<AgentToolResult>, JsString> {
+    let response = cached.hub.request("session_rpc", pi_js_compat::js_json!({
+        "hostId":cached.host,"sessionId":cached.session.session_id,"runtimeInstanceId":cached.session.runtime_instance_id,
+        "command":{"type":"call_tool","toolName":tool_name,"params":params}
+    })).await?;
+    let rpc_response = response.get("response");
+    if rpc_response
+        .and_then(|response| response.get("success"))
+        .and_then(JsValue::as_bool)
+        != Some(true)
+    {
+        let error = field_string(rpc_response.and_then(|response| response.get("error")))?;
+        return Err(js_format!("Remote {} failed on {}: {}", tool_name, cached.host, error));
+    }
+    rpc_response
+        .and_then(|response| response.get("data"))
+        .and_then(|data| data.get("result"))
+        .map(pi_js_compat::js_json::from_value)
+        .transpose()
+        .map_err(|error| JsString::from(error.to_string()))
+}
+
+async fn stop_remote_tool_session(hub: &HubConnection, host: &JsString, session: &RemoteToolSession) {
+    let result = hub.request("stop_session", pi_js_compat::js_json!({"hostId":host,"sessionId":session.session_id,"runtimeInstanceId":session.runtime_instance_id})).await;
+    if let Err(error) = result {
+        eprintln!(
+            "Failed to stop remote tool session {} on {}: Error: {}",
+            encode_node_utf8(&session.session_id),
+            encode_node_utf8(host),
+            encode_node_utf8(&error)
+        );
+    }
+}
+
+struct CachedRemoteToolSession {
+    hub: HubConnection,
+    host: JsString,
+    session: RemoteToolSession,
+}
+
+type CacheKey = [JsString; 4];
+type OpenedSession = Shared<BoxFuture<'static, Result<Arc<CachedRemoteToolSession>, JsString>>>;
+type CacheEntry = Arc<OpenedSession>;
+static REMOTE_TOOL_SESSIONS: LazyLock<Mutex<HashMap<CacheKey, CacheEntry>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn remote_tool_session_key(ctx: &ExtensionContext, host: JsString, cwd: JsString) -> Result<CacheKey, HandlerError> {
+    let session_id = ctx.session_manager()?.get_session_id().to_owned();
+    // Tool execution IDs are per-call, not the identity of the requesting agent.
+    let agent_id = ctx.multi_agent_agent_id()?.unwrap_or_else(|| "main".into());
+    Ok([session_id, agent_id, host, cwd])
+}
+
+async fn open_cached_remote_tool_session(
+    ctx: ExtensionContext,
+    host: JsString,
+    cwd: JsString,
+) -> Result<Arc<CachedRemoteToolSession>, JsString> {
+    let hub = HubConnection::open(&ctx).await?;
+    match start_remote_tool_session(&hub, &host, &cwd).await {
+        Ok(session) => Ok(Arc::new(CachedRemoteToolSession { hub, host, session })),
+        Err(error) => {
+            hub.close();
+            Err(error)
+        }
+    }
+}
+
+fn acquire_remote_tool_session(ctx: &ExtensionContext, key: &CacheKey) -> CacheEntry {
+    let mut sessions = lock(&REMOTE_TOOL_SESSIONS);
+    if let Some(existing) = sessions.get(key) {
+        return Arc::clone(existing);
+    }
+    let open: BoxFuture<'static, Result<Arc<CachedRemoteToolSession>, JsString>> = Box::pin(
+        open_cached_remote_tool_session(ctx.clone(), key[2].clone(), key[3].clone()),
+    );
+    let entry = Arc::new(open.shared());
+    sessions.insert(key.clone(), Arc::clone(&entry));
+    tokio::spawn(forget_closed_session(key.clone(), Arc::clone(&entry)));
+    entry
+}
+
+async fn forget_closed_session(key: CacheKey, entry: CacheEntry) {
+    if let Ok(cached) = entry.as_ref().clone().await {
+        cached.hub.wait_closed().await;
+    }
+    forget_session(&key, &entry);
+}
+
+fn forget_session(key: &CacheKey, entry: &CacheEntry) {
+    let mut sessions = lock(&REMOTE_TOOL_SESSIONS);
+    if sessions.get(key).is_some_and(|existing| Arc::ptr_eq(existing, entry)) {
+        sessions.remove(key);
+    }
+}
+
+async fn close_remote_tool_session(entry: CacheEntry) {
+    let Ok(cached) = entry.as_ref().clone().await else {
+        return;
+    };
+    if !cached.hub.is_closed() {
+        stop_remote_tool_session(&cached.hub, &cached.host, &cached.session).await;
+    }
+    cached.hub.close();
+}
+
+/// Stops every tool worker opened by this process, only on main-session shutdown.
+pub async fn stop_remote_tool_sessions() {
+    let entries = std::mem::take(&mut *lock(&REMOTE_TOOL_SESSIONS));
+    join_all(entries.into_values().map(close_remote_tool_session)).await;
+}
+
+/// Invokes a tool through a cached remote worker. `None` selects the ordinary local path.
+pub async fn run_remote_tool(
+    ctx: &ExtensionContext,
+    host: Option<&JsValue>,
+    cwd: JsString,
+    tool_name: &str,
+    params: JsValue,
+    signal: Option<&AbortSignal>,
+) -> Result<Option<AgentToolResult>, HandlerError> {
+    let target = normalize_remote_host(host, tool_name).map_err(HandlerError::new)?;
+    let Some(target) = target.filter(|target| target != &server_host_id()) else {
+        return Ok(None);
+    };
+    if signal.is_some_and(AbortSignal::aborted) {
+        return Err(HandlerError::new(CALL_ABORTED));
+    }
+    let key = remote_tool_session_key(ctx, target, cwd)?;
+    let entry = acquire_remote_tool_session(ctx, &key);
+    let result = call_or_abort(&entry, tool_name, params, signal).await;
+    if result.is_err() {
+        forget_session(&key, &entry);
+        close_remote_tool_session(entry).await;
+    }
+    result.map_err(HandlerError::new)
+}
+
+async fn call_or_abort(
+    entry: &CacheEntry,
+    tool_name: &str,
+    params: JsValue,
+    signal: Option<&AbortSignal>,
+) -> Result<Option<AgentToolResult>, JsString> {
+    let call = async {
+        let cached = entry.as_ref().clone().await?;
+        call_remote_tool_on_session(&cached, tool_name, params).await
+    };
+    match signal {
+        Some(signal) => tokio::select! { result = call => result, _ = signal.wait() => Err(CALL_ABORTED.into()) },
+        None => call.await,
+    }
+}

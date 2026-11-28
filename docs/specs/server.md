@@ -28,6 +28,8 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [ ] List direct questions on their host and escalated questions on the configured Supervisor host.
 - [x] Accept safe retries of identical direct answers and reject conflicting answers.
 - [x] Route commands and events between hub clients and linked spokes.
+- [x] Remote child workers start, attach, accept one prompt, report `agent_settled`, and stop when complete. Parent restart reattaches a live worker without sending a second prompt.
+- [x] Remote tool workers use `start_session` with `toolSession: true`, control attachment and `session_rpc` `call_tool`. Cache them by caller session/agent, host and cwd. Main shutdown or an aborted/failed remote request closes them. They do not appear in ordinary session summaries or updates, and are not reopened after a daemon restart. Start, attach and stop replies retain their worker summaries; cwd `~` resolves to the target's home.
 - [x] Keep last-known spoke snapshots while offline, mark their entries stale, and request a refresh after reconnection.
 - [x] Reject invalid and duplicate live host links, retry outbound links, and fail forwarded requests when a spoke disconnects.
 

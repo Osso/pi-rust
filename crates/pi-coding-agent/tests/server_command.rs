@@ -344,6 +344,7 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
         direct_questions: IndexMap::new(),
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
+        tool_session: false,
     }));
     let responses = Arc::new(Mutex::new(Vec::<JsValue>::new()));
     let response_sink = Arc::clone(&responses);
@@ -515,6 +516,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         )]),
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
+        tool_session: false,
     }));
     let workers = Arc::new(Mutex::new(IndexMap::from([(
         JsString::from("s1"),
@@ -1825,5 +1827,6 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         direct_questions,
         answered_direct_questions: answered_direct_question_state(setup),
         stderr: JsString::default(),
+        tool_session: false,
     }
 }

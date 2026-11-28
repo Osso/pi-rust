@@ -82,6 +82,7 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
         direct_questions: IndexMap::new(),
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
+        tool_session: false,
     };
 
     parse_worker_line(
@@ -225,6 +226,7 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
         direct_questions: IndexMap::new(),
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
+        tool_session: false,
     }
 }
 
@@ -311,7 +313,7 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
         "worker".into(),
         Arc::new(Mutex::new(empty_worker("s-owned", "r-owned"))),
     );
-    let actual_summaries = session_summaries(&workers)
+    let actual_summaries = session_summaries(&workers, false)
         .expect("session summaries load")
         .iter()
         .map(|summary| {
@@ -327,6 +329,20 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
         Some(JsString::from("/sessions/resumable.jsonl"))
     );
     assert_eq!(expected_path["result"], "/sessions/resumable.jsonl");
+    workers.values().next().unwrap().lock().unwrap().tool_session = true;
+    for include in [false, true] {
+        let expected: Value =
+            source.request(&json!({"id":5,"operation":"summaries","toolSession":true,"includeToolSessions":include}));
+        let actual = session_summaries(&workers, include).expect("session summaries");
+        assert_eq!(json!(actual), expected["result"]);
+        assert_eq!(
+            actual.iter().any(|summary| summary
+                .get("sessionId")
+                .and_then(JsValue::as_string)
+                .is_some_and(|id| id == "s-owned")),
+            include
+        );
+    }
     assert!(
         actual_summaries
             .iter()

@@ -323,6 +323,10 @@ name = "server_daemon"
 path = "tests/server_daemon.rs"
 
 [[test]]
+name = "server_remote"
+path = "tests/server_remote.rs"
+
+[[test]]
 name = "clipboard"
 path = "tests/clipboard.rs"
 

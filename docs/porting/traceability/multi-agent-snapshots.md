@@ -20,3 +20,7 @@ RED: `/tmp/pi-rust-repin2/storage5/snapshot-unknown-nested-fields-red.log` shows
 Path validation follows frozen evaluation order. Optional transcript/worker paths are checked only when present; event-stream/worktree paths must be absolute; file references are rebuilt as `{ path, label }`, reject non-object entries and invalid paths/labels, and drop unrelated keys. Errors occur before publication or state changes in the tested failure cases.
 
 Persistence proof is bidirectional and byte-exact: the frozen TypeScript writer creates nested extras that Rust reads, then Rust writes them for the frozen TypeScript reader. `repin_multi_agent_store::shallow_copy_nested_extras_roundtrip_through_frozen_control_db` passes 1/1. The copy-validation suite passes 4/4 and the store wire suite passes 4/4. No known copy or validation delta remains for ordinary JSON inputs.
+
+## Re-pin 293fea626 (`eee8af1b5`)
+
+`AgentTranscriptMetadata` includes optional `host` after `sessionId`; a remote worker has no local path. Snapshot copies keep nonempty host IDs, omit empty ones, and preserve the existing path guard. `shallow_copy_nested_extras_roundtrip_through_frozen_control_db` now includes a pathless remote transcript in both directions and compares the persisted raw row bytes. The native reader failed its host assertion before the delta.

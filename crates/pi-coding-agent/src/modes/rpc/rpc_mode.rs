@@ -1226,6 +1226,7 @@ mod tests {
                 &crate::core::multi_agent_store::AgentTranscriptMetadata {
                     path: Some("/tmp/helper.jsonl".into()),
                     session_id: "helper-session".into(),
+                    host: None,
                 },
             )
             .expect("update transcript");

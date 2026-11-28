@@ -969,6 +969,7 @@ async fn create_bound_child_session(
         let transcript = AgentTranscriptMetadata {
             path: manager.get_session_file().cloned(),
             session_id: manager.get_session_id().clone(),
+            host: None,
         };
         if input.persist_for_recovery {
             manager

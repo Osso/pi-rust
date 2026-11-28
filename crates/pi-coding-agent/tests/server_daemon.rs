@@ -14,13 +14,13 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
 #[test]
-fn default_hub_command_matches_frozen_server_daemon() {
+fn default_hub_command_matches_frozen_server_wire() {
     let mut source = oracle::TsOracle::spawn(
         "server-daemon-oracle.ts",
         "packages/coding-agent/src/cli/server-daemon.ts",
     );
     let expected: serde_json::Value = source.request(&serde_json::json!({"id":1,"hub":"hub.example"}));
-    let actual = pi_coding_agent::cli::server_daemon::default_hub_command(&"hub.example".into())
+    let actual = pi_coding_agent_base::server_wire::default_hub_command(&"hub.example".into())
         .iter()
         .map(pi_js_compat::js_json::encode_node_utf8)
         .collect::<Vec<_>>();

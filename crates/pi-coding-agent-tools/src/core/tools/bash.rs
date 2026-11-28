@@ -43,8 +43,11 @@ use crate::core::detached_job_runner::{
     DetachedJobAgentType, DetachedJobLifecycleController, DetachedJobOwnership, LaunchDetachedBashInput,
     RegisterDetachedJobInput,
 };
-use crate::core::extensions::types::{HandlerError, ToolDefinition, ToolRenderContext, ToolRenderResultOptions};
+use crate::core::extensions::types::{
+    ExtensionContext, HandlerError, ToolDefinition, ToolRenderContext, ToolRenderResultOptions,
+};
 use crate::core::multi_agent_store::{AgentLifecycle, is_active_lifecycle};
+use crate::core::remote_host::run_remote_tool;
 use crate::core::tool_detach_registry::{ToolDetachHandle, ToolDetachRegistry};
 use crate::modes::interactive::components::keybinding_hints::key_hint;
 use crate::modes::interactive::components::visual_truncate::truncate_to_visual_lines;
@@ -60,14 +63,15 @@ use crate::utils::shell::{
 const MAX_TIMEOUT_MS: f64 = 2_147_483_647.0;
 const MAX_TIMEOUT_SECONDS: f64 = MAX_TIMEOUT_MS / 1000.0;
 const BASH_UPDATE_THROTTLE_MS: u64 = 100;
-const DESCRIPTION_PREFIX: &str =
-    "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last";
+const DESCRIPTION_PREFIX: &str = "Execute a bash command in the current working directory or on a pi server host. Returns stdout and stderr. Output is truncated to last";
 
 /// `bashToolSystemPromptContribution`.
 pub const BASH_TOOL_SYSTEM_PROMPT_CONTRIBUTION: super::ToolSystemPromptContribution =
     super::ToolSystemPromptContribution {
         snippet: "Execute bash commands (ls, grep, find, etc.)",
-        guidelines: &[],
+        guidelines: &[
+            "Use host to run the command on another pi server machine; cwd can select its working directory.",
+        ],
     };
 
 /// `BashToolDetachRegistry`: the shared detach registry for bash tool calls.
@@ -933,6 +937,8 @@ fn bash_schema() -> SchemaValue {
         "type": "object",
         "required": ["command"],
         "properties": {
+            "host": {"type":"string", "description":"pi server host ID; omit to run on this machine."},
+            "cwd": {"type":"string", "description":"Working directory on the remote host; defaults to the current cwd."},
             "command": {"type": "string", "description": "Bash command to execute"},
             "timeout": {"type": "number", "description": "Timeout in seconds (optional, no default timeout)"}
         }
@@ -1039,6 +1045,9 @@ async fn execute_bash(
     signal: Option<AbortSignal>,
     on_update: AgentToolUpdateCallback,
 ) -> Result<AgentToolResult, ToolError> {
+    if params.get("host").is_some() {
+        return Err(ToolError::new("Remote bash requires an extension context"));
+    }
     let command = params
         .get("command")
         .and_then(Value::as_string)
@@ -2123,12 +2132,52 @@ fn rebuild_bash_result(
 
 /// `createBashToolDefinition`: the bash tool plus its renderers.
 pub fn create_bash_tool_definition(cwd: impl Into<JsString>, options: BashToolOptions) -> ToolDefinition {
-    let tool: Arc<dyn AgentTool> = Arc::new(BashTool::with_options(cwd, options));
+    let cwd = cwd.into();
+    let tool: Arc<dyn AgentTool> = Arc::new(BashTool::with_options(cwd.clone(), options));
     let mut definition = create_tool_definition_from_agent_tool(tool);
+    let local_execute = definition.execute.clone();
+    definition.execute = Arc::new(move |tool_call_id, mut params, signal, on_update, ctx| {
+        let local_execute = Arc::clone(&local_execute);
+        let cwd = cwd.clone();
+        Box::pin(async move {
+            if params.get("host").is_some() {
+                if let Some(result) = execute_remote_bash(ctx.as_ref(), &params, cwd, signal.as_ref()).await? {
+                    return Ok(result);
+                }
+                // An explicit local host uses the original cwd and shell operation.
+                if let Some(arguments) = params.as_object_mut() {
+                    arguments.shift_remove("host");
+                }
+            }
+            local_execute(tool_call_id, params, signal, on_update, ctx).await
+        })
+    });
     definition.prompt_snippet = Some(BASH_TOOL_SYSTEM_PROMPT_CONTRIBUTION.snippet.into());
+    definition.prompt_guidelines = Some(
+        BASH_TOOL_SYSTEM_PROMPT_CONTRIBUTION
+            .guidelines
+            .iter()
+            .map(|guideline| (*guideline).into())
+            .collect(),
+    );
     definition.render_call = Some(Arc::new(render_call));
     definition.render_result = Some(Arc::new(render_result));
     definition
+}
+
+async fn execute_remote_bash(
+    ctx: Option<&ExtensionContext>,
+    params: &JsValue,
+    cwd: JsString,
+    signal: Option<&AbortSignal>,
+) -> Result<Option<AgentToolResult>, HandlerError> {
+    let ctx = ctx.ok_or_else(|| HandlerError::new("Remote bash requires an extension context"))?;
+    let cwd = params.get("cwd").and_then(JsValue::as_string).cloned().unwrap_or(cwd);
+    let forwarded = ["command", "timeout"]
+        .into_iter()
+        .filter_map(|key| params.get(key).map(|value| (JsString::from(key), value.clone())))
+        .collect();
+    run_remote_tool(ctx, params.get("host"), cwd, "bash", JsValue::Object(forwarded), signal).await
 }
 
 /// `createBashTool`: the bash tool wrapped with the shared result cap.

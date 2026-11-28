@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
@@ -34,7 +35,9 @@ async function runRequest(api: ServerDaemonApi, request: Request): Promise<Recor
 async function main(): Promise<void> {
 	const sourcePath = process.argv[2];
 	if (sourcePath === undefined) throw new Error("server daemon oracle requires a source module path");
-	const api = (await import(pathToFileURL(sourcePath).href)) as ServerDaemonApi;
+	const daemon = await import(pathToFileURL(sourcePath).href);
+	const wire = await import(pathToFileURL(join(dirname(sourcePath), "server-wire.ts")).href);
+	const api: ServerDaemonApi = { handleServerCommand: daemon.handleServerCommand, defaultHubCommand: wire.defaultHubCommand };
 	const input = createInterface({ input: process.stdin });
 	input.on("line", (line) => {
 		const request = JSON.parse(line) as Request;

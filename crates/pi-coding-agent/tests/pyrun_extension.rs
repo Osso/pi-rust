@@ -320,6 +320,7 @@ for line in sys.stdin:
     let params = PyrunEvalParams {
         code: "a = []; a.append(a)".into(),
         session_id: None,
+        ..Default::default()
     };
     let result = evaluator(params.clone(), harness.runner.create_context(), None, None, None)
         .await
@@ -341,6 +342,7 @@ for line in sys.stdin:
         PyrunEvalParams {
             code: "runner-exits".into(),
             session_id: None,
+            ..Default::default()
         },
         harness.runner.create_context(),
         None,
@@ -491,6 +493,7 @@ fn formats_the_canonical_tool_result() {
         &pi_coding_agent::bundled_extensions::pyrun::eval_tool::PyrunEvalParams {
             code: "print(1)".into(),
             session_id: None,
+            ..Default::default()
         },
         result,
     );
@@ -748,7 +751,7 @@ async fn registers_pyrun_eval_with_the_canonical_schema() {
             "Evaluate Python through the canonical Pyrun JSONL runtime adapter"
         ))
     );
-    assert_eq!(tool.prompt_guidelines.as_ref().unwrap().len(), 18);
+    assert_eq!(tool.prompt_guidelines.as_ref().unwrap().len(), 19);
     assert!(tool.prompt_guidelines.as_ref().unwrap().iter().any(|line| {
         line == "Each pyrun_eval runs in a fresh Python with an empty ctx. To keep ctx across calls, pass the same session_id; only ctx persists, other globals start empty on each call. A call to a session that is still running fails at once. Omit session_id for one-off calls; never use it to label or describe a call, because each distinct name keeps a Python process alive for up to an hour."
     }));

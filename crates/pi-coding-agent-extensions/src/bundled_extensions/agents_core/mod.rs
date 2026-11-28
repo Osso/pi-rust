@@ -14,6 +14,7 @@ pub mod lifecycle_runtime;
 pub mod mailbox_runtime;
 pub mod question_relay_tools;
 pub mod registration;
+pub mod remote_child_session;
 pub mod runtime;
 pub mod runtime_utils;
 pub mod session_factories;
