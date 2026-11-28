@@ -67,6 +67,8 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         .await
         .expect("hello frame writes to the daemon");
     let actual_frame = read_socket_frame(&mut socket).await;
+    let mut expected_frame = expected_frame;
+    normalize_instance_id(&mut expected_frame, &actual_frame);
     assert_eq!(stringify_lossless(&actual_frame), stringify_lossless(&expected_frame));
     drop(socket);
 
@@ -114,6 +116,26 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         .expect("daemon exit status is available");
     assert!(status.success(), "daemon exited with {status}");
     assert!(!socket_path.exists(), "daemon removes its socket on shutdown");
+}
+
+fn normalize_instance_id(expected: &mut JsValue, actual: &JsValue) {
+    let instance_id = actual
+        .get("data")
+        .and_then(|data| data.get("serverInstanceId"))
+        .and_then(JsValue::as_string)
+        .expect("daemon server instance ID")
+        .clone();
+    let units = instance_id.units();
+    assert_eq!(units.len(), 36, "server instance ID is a UUID");
+    assert!([8, 13, 18, 23].into_iter().all(|index| units[index] == b'-' as u16));
+    assert!(units.iter().enumerate().all(|(index, unit)| {
+        [8, 13, 18, 23].contains(&index) || (*unit <= 0x7f && (*unit as u8 as char).is_ascii_hexdigit())
+    }));
+    expected
+        .get_mut("data")
+        .and_then(JsValue::as_object_mut)
+        .expect("expected response data")
+        .insert("serverInstanceId".into(), JsValue::String(instance_id));
 }
 
 #[cfg(unix)]
