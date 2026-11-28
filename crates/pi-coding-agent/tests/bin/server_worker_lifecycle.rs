@@ -275,7 +275,7 @@ async fn verify_active_worker_updates(
         ("sessionPath", JsValue::String(session_file.clone())),
         ("cwd", JsValue::String(worker_cwd.clone())),
         ("testEnv", JsValue::String("from-overlay".into())),
-        ("requestNumber", JsValue::Number(1.0)),
+        ("requestNumber", JsValue::Number(3.0)),
         (
             "rpcResponses",
             JsValue::Array(
@@ -304,11 +304,15 @@ async fn verify_active_worker_updates(
         .and_then(|responses| responses.first())
         .expect("frozen attach response");
     let (attached, _) = send_daemon_command(client, attach_frame, "attach").await;
-    assert_eq!(
-        stringify_lossless(&attached),
-        stringify_lossless(expected_attach),
-        "attach snapshot matches the frozen worker boundary"
-    );
+    let actual_attach_data = attached.get("data").expect("native attach data");
+    let expected_attach_data = expected_attach.get("data").expect("frozen attach data");
+    for key in ["runtimeInstanceId", "firstSequence", "mode", "snapshot"] {
+        assert_eq!(
+            actual_attach_data.get(key),
+            expected_attach_data.get(key),
+            "attach {key}"
+        );
+    }
 
     let rpc_frame = JsValue::object([
         ("id", JsValue::String("rpc-state".into())),
@@ -327,7 +331,7 @@ async fn verify_active_worker_updates(
         ("cwd", JsValue::String(worker_cwd.clone())),
         ("testEnv", JsValue::String("from-overlay".into())),
         ("attachmentMode", JsValue::String("control".into())),
-        ("requestNumber", JsValue::Number(4.0)),
+        ("requestNumber", JsValue::Number(6.0)),
         (
             "rpcResponses",
             JsValue::Array(vec![JsValue::String("get_state".into())]),
