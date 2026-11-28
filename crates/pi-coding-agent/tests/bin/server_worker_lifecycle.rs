@@ -30,6 +30,8 @@ fn main() {
         .build()
         .expect("test runtime builds");
     if arguments.iter().any(|argument| argument == "--daemon-server") {
+        let listener_pid = std::process::id().to_string();
+        let _listener_pid = ProcessEnvironment::set("PI_SERVER_WORKER_TEST_LISTENER_PID", &listener_pid);
         let status = runtime
             .block_on(handle_server_command(&["server".to_owned()]))
             .expect("daemon command is handled");
@@ -1010,13 +1012,17 @@ fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) {
     )
     .expect("write worker session metadata");
     let session_path = JsString::from(session_file);
+    let listener_pid = std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
+        .expect("daemon listener process ID")
+        .parse::<u32>()
+        .expect("daemon listener process ID is a number");
     register_runtime_mailbox_listener(
         control_db_path,
         &RuntimeMailboxAddress {
             agent_id: None,
             session_id: session_id.into(),
         },
-        std::process::id(),
+        listener_pid,
         Some(&session_path),
         Default::default(),
     )
