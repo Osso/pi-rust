@@ -21,6 +21,10 @@ use crate::core::multi_agent_store::{
     SessionPersistence, SpawnAgent,
 };
 use crate::core::project_trust::AppMode;
+use crate::core::session_control_db::{
+    RuntimeMailboxAddress, RuntimeMailboxRegistrationOptions, register_runtime_mailbox_listener,
+    serialize_process_identity,
+};
 use crate::core::session_manager::SessionManager;
 use crate::core::settings_manager::DefaultProjectTrust;
 use crate::core::trust_manager::ProjectTrustStore;
@@ -127,10 +131,21 @@ async fn run_replacement_probe() {
     let session_path = current_session.session_file().expect("current session file");
     store.set_persistence_session_manager(Some(&TestPersistence {
         control_db_path: control_db_path.clone(),
-        session_path,
+        session_path: session_path.clone(),
     }));
+    register_runtime_mailbox_listener(
+        control_db_path.clone(),
+        &RuntimeMailboxAddress {
+            agent_id: None,
+            session_id: new_session_id.clone(),
+        },
+        std::process::id(),
+        Some(&session_path),
+        Default::default(),
+    )
+    .expect("register replacement session listener");
 
-    let steered_agent = seed_active_child(&store, &cwd, &new_session_id, "steer-after-switch");
+    let steered_agent = seed_active_child(&store, &cwd, &new_session_id, &control_db_path, "steer-after-switch");
     (controls.steer_multi_agent)(
         steered_agent.id.clone(),
         JsString::from("Use the replacement session"),
@@ -139,7 +154,7 @@ async fn run_replacement_probe() {
     .await
     .expect("steering uses the replacement session ID");
 
-    let mut cancelled_agent = seed_active_child(&store, &cwd, &new_session_id, "cancel-after-switch");
+    let mut cancelled_agent = seed_active_child(&store, &cwd, &new_session_id, &control_db_path, "cancel-after-switch");
     cancelled_agent.lifecycle = AgentLifecycle::WaitingForInput;
     cancelled_agent.revision += 1;
     store
@@ -159,6 +174,7 @@ fn seed_active_child(
     store: &Arc<MultiAgentStore>,
     cwd: &JsString,
     owner_session_id: &JsString,
+    control_db_path: &JsString,
     id: &str,
 ) -> AgentSnapshot {
     let coordinator = create_lifecycle_coordinator(store).expect("lifecycle coordinator");
@@ -191,8 +207,9 @@ fn seed_active_child(
             result: None,
         })
         .expect("prepare child");
+    let identity = runtime_process_identity();
     let created = coordinator
-        .commit_running_child(&prepared, owner_session_id, runtime_process_identity(), None)
+        .commit_running_child(&prepared, owner_session_id, identity, None)
         .expect("commit running child");
     let agent = match created {
         crate::core::session_control_db::CreateMultiAgentChildWithRuntimeOwnershipResult::Ok { agent, .. } => *agent,
@@ -201,5 +218,20 @@ fn seed_active_child(
     store
         .publish_lifecycle_coordinator_snapshot(&agent)
         .expect("publish child snapshot");
+    let transcript = agent.transcript.as_ref().expect("child transcript");
+    register_runtime_mailbox_listener(
+        control_db_path.clone(),
+        &RuntimeMailboxAddress {
+            agent_id: Some(agent.id.clone()),
+            session_id: transcript.session_id.clone(),
+        },
+        identity.pid,
+        transcript.path.as_ref(),
+        RuntimeMailboxRegistrationOptions {
+            runtime_instance_id: Some(serialize_process_identity(identity).into()),
+            ..Default::default()
+        },
+    )
+    .expect("register child session listener");
     agent
 }
