@@ -192,6 +192,14 @@ test = false
 bench = false
 doc = false
 
+[[bin]]
+# Process fixture for testing spoke-link reconnect and frame routing.
+name = "server_spoke_link_harness"
+path = "tests/bin/server_spoke_link_harness.rs"
+test = false
+bench = false
+doc = false
+
 [[test]]
 name = "suite_core_1"
 path = "tests/suite_core_1.rs"

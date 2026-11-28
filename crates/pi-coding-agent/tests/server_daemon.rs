@@ -1,12 +1,15 @@
+#![cfg(unix)]
+
 #[path = "support/oracle.rs"]
 mod oracle;
 
 use std::ffi::OsString;
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
 use pi_js_compat::js_json::{JsValue, parse_lossless, stringify_lossless};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 #[tokio::test]
@@ -66,11 +69,12 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         .write_all(format!("{}\n", stringify_lossless(&hello)).as_bytes())
         .await
         .expect("hello frame writes to the daemon");
-    let actual_frame = read_socket_frame(&mut socket).await;
+    let mut socket_reader = tokio::io::BufReader::new(socket);
+    let actual_frame = read_socket_frame(&mut socket_reader).await;
     let mut expected_frame = expected_frame;
     normalize_instance_id(&mut expected_frame, &actual_frame);
     assert_eq!(stringify_lossless(&actual_frame), stringify_lossless(&expected_frame));
-    drop(socket);
+    drop(socket_reader);
 
     let mut connector = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
         .args(["server", "--stdio"])
@@ -107,15 +111,177 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         stringify_lossless(&expected_frame)
     );
 
-    let pid = rustix::process::Pid::from_raw(server.id().expect("server process ID") as i32)
-        .expect("server process ID fits a native PID");
-    rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("SIGTERM stops the daemon");
-    let status = tokio::time::timeout(Duration::from_secs(5), server.wait())
+    stop_server(&mut server, &socket_path).await;
+}
+
+#[tokio::test]
+async fn hub_acknowledges_one_link_and_rejects_a_live_duplicate_host() {
+    let runtime = tempfile::tempdir().expect("runtime directory");
+    let agent_dir = tempfile::tempdir().expect("agent directory");
+    let state_dir = tempfile::tempdir().expect("state directory");
+    let home = tempfile::tempdir().expect("home directory");
+    let host_id = "server-daemon-hub-host";
+    let socket_path = runtime.path().join("pi/server.sock");
+    std::fs::write(
+        agent_dir.path().join("settings.json"),
+        serde_json::json!({"server":{"hub":host_id}}).to_string(),
+    )
+    .expect("write hub settings");
+    let agent_env = pi_coding_agent::config::env_agent_dir();
+    let state_env = pi_coding_agent::config::env_state_dir();
+    let mut server = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .arg("server")
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env("PI_SERVER_HOST_ID", host_id)
+        .env(&agent_env, agent_dir.path())
+        .env(&state_env, state_dir.path())
+        .env("HOME", home.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("hub server starts");
+    wait_for_socket(&mut server, &socket_path).await;
+
+    let hello = parse_lossless(
+        r#"{"type":"link_hello","version":1,"hostId":"spoke-host","serverInstanceId":"spoke-instance"}"#,
+    )
+    .expect("link hello is valid JSON");
+    let stream = UnixStream::connect(&socket_path)
         .await
-        .expect("daemon exits after SIGTERM")
-        .expect("daemon exit status is available");
-    assert!(status.success(), "daemon exited with {status}");
-    assert!(!socket_path.exists(), "daemon removes its socket on shutdown");
+        .expect("hub accepts a spoke socket");
+    let mut first = tokio::io::BufReader::new(stream);
+    first
+        .get_mut()
+        .write_all(format!("{}\n", stringify_lossless(&hello)).as_bytes())
+        .await
+        .expect("first link hello writes");
+    let first_frame = read_socket_frame(&mut first).await;
+    let second_frame = read_socket_frame(&mut first).await;
+    let ack = read_socket_frame(&mut first).await;
+    assert_eq!(
+        first_frame.get("type").and_then(JsValue::as_string),
+        Some(&"list_sessions".into())
+    );
+    assert_eq!(
+        second_frame.get("type").and_then(JsValue::as_string),
+        Some(&"list_questions".into())
+    );
+    assert_eq!(
+        stringify_lossless(&ack),
+        r#"{"type":"link_hello_ack","version":1,"hostId":"server-daemon-hub-host"}"#
+    );
+
+    let stream = UnixStream::connect(&socket_path)
+        .await
+        .expect("hub accepts a second socket");
+    let mut duplicate = tokio::io::BufReader::new(stream);
+    duplicate
+        .get_mut()
+        .write_all(format!("{}\n", stringify_lossless(&hello)).as_bytes())
+        .await
+        .expect("duplicate link hello writes");
+    let rejected = read_socket_frame(&mut duplicate).await;
+    assert_eq!(
+        stringify_lossless(&rejected),
+        r#"{"type":"link_hello_rejected","error":{"code":"duplicate_host","message":"A live link already exists for spoke-host"}}"#
+    );
+    drop(duplicate);
+    drop(first);
+    stop_server(&mut server, &socket_path).await;
+}
+
+#[tokio::test]
+async fn spoke_link_retries_after_exit_and_routes_tagged_client_frames() {
+    let runtime = tempfile::tempdir().expect("runtime directory");
+    let agent_dir = tempfile::tempdir().expect("agent directory");
+    let state_dir = tempfile::tempdir().expect("state directory");
+    let home = tempfile::tempdir().expect("home directory");
+    let marker = runtime.path().join("spoke-attempts");
+    let result_path = runtime.path().join("spoke-response.json");
+    let host_id = "server-daemon-spoke-host";
+    let socket_path = runtime.path().join("pi/server.sock");
+    std::fs::write(
+        agent_dir.path().join("settings.json"),
+        serde_json::json!({
+            "server": {
+                "hub": "fake-hub",
+                "hubCommand": [env!("CARGO_BIN_EXE_server_spoke_link_harness")]
+            }
+        })
+        .to_string(),
+    )
+    .expect("write spoke settings");
+    let agent_env = pi_coding_agent::config::env_agent_dir();
+    let state_env = pi_coding_agent::config::env_state_dir();
+    let oracle_env = [
+        ("XDG_RUNTIME_DIR", runtime.path().as_os_str().to_owned()),
+        ("PI_SERVER_HOST_ID", OsString::from(host_id)),
+        (agent_env.as_str(), agent_dir.path().as_os_str().to_owned()),
+        (state_env.as_str(), state_dir.path().as_os_str().to_owned()),
+        ("HOME", home.path().as_os_str().to_owned()),
+    ];
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &oracle_env,
+    );
+    let expected: JsValue = source.request(&JsValue::object([
+        ("id", JsValue::Number(2.0)),
+        (
+            "frame",
+            parse_lossless(r#"{"id":"probe-hello","type":"hello","version":1}"#).expect("probe hello is valid JSON"),
+        ),
+    ]));
+    let mut expected_frame = expected
+        .get("result")
+        .and_then(|result| result.get("responses"))
+        .and_then(JsValue::as_array)
+        .and_then(|responses| responses.first())
+        .expect("frozen spoke hello response")
+        .clone();
+
+    let mut server = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .arg("server")
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env("PI_SERVER_HOST_ID", host_id)
+        .env("PI_SERVER_LINK_TEST_MARKER", &marker)
+        .env("PI_SERVER_LINK_TEST_RESULT", &result_path)
+        .env(&agent_env, agent_dir.path())
+        .env(&state_env, state_dir.path())
+        .env("HOME", home.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spoke server starts");
+    wait_for_socket(&mut server, &socket_path).await;
+    let actual_line = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            if result_path.exists() {
+                return std::fs::read_to_string(&result_path).expect("spoke response result is readable");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("spoke link reconnects and routes a hub request");
+    let actual = parse_lossless(&actual_line).expect("routed response is valid JSON");
+    let attempts = std::fs::read_to_string(&marker).expect("read spoke attempt marker");
+    assert_eq!(
+        attempts.lines().count(),
+        2,
+        "first child exits; the second child serves the link"
+    );
+    normalize_instance_id(&mut expected_frame, &actual);
+    expected_frame
+        .as_object_mut()
+        .expect("frozen response object")
+        .insert("client".into(), JsValue::String("probe".into()));
+    assert_eq!(stringify_lossless(&actual), stringify_lossless(&expected_frame));
+    stop_server(&mut server, &socket_path).await;
 }
 
 fn normalize_instance_id(expected: &mut JsValue, actual: &JsValue) {
@@ -138,8 +304,19 @@ fn normalize_instance_id(expected: &mut JsValue, actual: &JsValue) {
         .insert("serverInstanceId".into(), JsValue::String(instance_id));
 }
 
-#[cfg(unix)]
-async fn wait_for_socket(server: &mut tokio::process::Child, path: &std::path::Path) {
+async fn stop_server(server: &mut tokio::process::Child, socket_path: &Path) {
+    let pid = rustix::process::Pid::from_raw(server.id().expect("server process ID") as i32)
+        .expect("server process ID fits a native PID");
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("SIGTERM stops the daemon");
+    let status = tokio::time::timeout(Duration::from_secs(5), server.wait())
+        .await
+        .expect("daemon exits after SIGTERM")
+        .expect("daemon exit status is available");
+    assert!(status.success(), "daemon exited with {status}");
+    assert!(!socket_path.exists(), "daemon removes its socket on shutdown");
+}
+
+async fn wait_for_socket(server: &mut tokio::process::Child, path: &Path) {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Some(status) = server.try_wait().expect("check server process") {
@@ -156,14 +333,11 @@ async fn wait_for_socket(server: &mut tokio::process::Child, path: &std::path::P
 }
 
 #[cfg(unix)]
-async fn read_socket_frame(socket: &mut UnixStream) -> JsValue {
+async fn read_socket_frame(reader: &mut (impl AsyncBufRead + Unpin)) -> JsValue {
     let mut line = String::new();
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        tokio::io::BufReader::new(socket).read_line(&mut line),
-    )
-    .await
-    .expect("daemon sends a hello response")
-    .expect("daemon response is readable");
+    tokio::time::timeout(Duration::from_secs(5), reader.read_line(&mut line))
+        .await
+        .expect("daemon sends a hello response")
+        .expect("daemon response is readable");
     parse_lossless(&line).expect("daemon response is valid JSON")
 }
