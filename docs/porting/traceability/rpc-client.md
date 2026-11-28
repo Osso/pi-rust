@@ -47,7 +47,7 @@ The old-only `get_available_thinking_levels` method/DTO is removed. Each row bel
 |getSessionStats | SessionStats | Native payload test and actual frozen-server response |
 |exportHtml | outputPath?; raw `{path}` | Actual frozen server lone-surrogate outputPath RED→JsString GREEN; full getter matrix |
 |switchSession, fork, clone | Literal paths/entry id; cancelled or text/cancelled records | Actual frozen-server success in independent fresh persisted scenarios; native clone wire assertion |
-|getForkMessages, getEntries, getTree | `.messages` projection / entries/tree with nullable raw leaf ids | Actual frozen-server getter matrix; raw entry/leaf actual-source RED→GREEN in final16-case client differential |
+|getForkMessages, getEntries, getTree | `.messages` projection / entries/tree with nullable raw leaf ids; typed `get_tree` preserves `branchSummarySkipPrompt` | Actual frozen-server getter matrix compares decoded results with complete response data; raw entry/leaf actual-source RED→GREEN in final16-case client differential |
 |getLastAssistantText, setSessionName | `.text` projection nullable raw text / checked void name update | Actual frozen-server getter, void wrapper differential, DTO/server matrix |
 |getMessages, getCommands | `.messages` / `.commands` projection | Actual frozen-server getter values, including nonempty messages/commands |
 

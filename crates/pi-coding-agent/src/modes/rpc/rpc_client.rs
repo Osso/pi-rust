@@ -127,6 +127,7 @@ pub struct EntriesResult {
 pub struct TreeResult {
     pub tree: Vec<SessionTreeNode>,
     pub leaf_id: Option<JsString>,
+    pub branch_summary_skip_prompt: bool,
 }
 
 /// Lossless RPC error message/value; `Display` encodes only at the OS UTF-8 boundary.
