@@ -332,7 +332,7 @@ fn supervisor_interrupt_persistence_matches_frozen_source_bidirectionally() {
         &source_path,
         json!([source_path, host]),
     );
-    let native_relay = next_relay_mailbox(&JsString::from(&native_path), &host)
+    let native_relay = next_relay_mailbox(&JsString::from(&native_path), &host, None)
         .unwrap()
         .expect("native remote interrupt is queued for relay");
     assert_eq!(

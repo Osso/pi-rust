@@ -3,6 +3,7 @@ mod oracle;
 
 use std::ffi::OsString;
 use std::fs;
+use std::ops::ControlFlow;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -21,7 +22,8 @@ static ENVIRONMENT_LOCK: Mutex<()> = Mutex::new(());
 #[test]
 fn server_frames_match_the_pinned_typescript_encoder_and_decoder() {
     let mut source = oracle::TsOracle::spawn("server-wire-oracle.ts", "packages/coding-agent/src/cli/server-wire.ts");
-    let frame = parse_lossless(r#"{"type":"hello","id":"request-1","label":"café"}"#).expect("frame JSON is valid");
+    let frame = parse_lossless("{\"type\":\"hello\",\"id\":\"request-1\",\"label\":\"café\u{2028}line\u{2029}two\"}")
+        .expect("frame JSON is valid");
     let encoded = encode_frame(&frame).expect("frame encodes");
     let frozen_encoded: serde_json::Value = source.request(&json!({
         "id": 1,
@@ -267,12 +269,54 @@ async fn stale_socket_removal_matches_the_pinned_typescript_boundary() {
 
 #[test]
 fn server_decoder_rejects_frames_above_the_frozen_limit() {
-    let oversized = vec![b'x'; MAX_FRAME_BYTES + 1];
+    let mut oversized = b"{\"type\":\"small\"}\n".to_vec();
+    oversized.extend(std::iter::repeat_n(b'x', MAX_FRAME_BYTES + 1));
+    let mut frames = Vec::new();
     let error = FrameDecoder::default()
-        .push(&oversized)
+        .push(&oversized, |frame| {
+            frames.push(frame);
+            ControlFlow::Continue(())
+        })
         .expect_err("oversized frame must close the stream");
+    assert_eq!(
+        frames,
+        [DecodedFrame::Object(parse_lossless("{\"type\":\"small\"}").unwrap())]
+    );
     assert_eq!(error, ServerWireError::FrameTooLarge);
     assert_eq!(error.to_string(), "Frame exceeds 64 MiB");
+}
+
+#[test]
+fn server_decoder_reads_large_unicode_frame_and_later_invalid_and_valid_frames() {
+    let text = "x\u{2028}".repeat(10_000_000);
+    let mut wire = format!("{{\"type\":\"response\",\"id\":\"a\",\"data\":{{\"text\":\"{text}\"}}}}\r\n");
+    wire.push_str("not json\n{\"type\":\"next\"}\n");
+    let mut decoder = FrameDecoder::default();
+    let started = std::time::Instant::now();
+    let mut frames = Vec::new();
+    for chunk in wire.as_bytes().chunks(65_536) {
+        let flow = decoder
+            .push(chunk, |frame| {
+                frames.push(frame);
+                ControlFlow::Continue(())
+            })
+            .unwrap();
+        assert!(flow.is_continue());
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(frames.len(), 3);
+    let DecodedFrame::Object(snapshot) = &frames[0] else {
+        panic!("expected snapshot")
+    };
+    assert_eq!(
+        snapshot.get("data").and_then(|data| data.get("text")),
+        Some(&JsValue::String(text.into()))
+    );
+    assert_eq!(frames[1], DecodedFrame::Invalid("not json".into()));
+    assert_eq!(
+        frames[2],
+        DecodedFrame::Object(parse_lossless("{\"type\":\"next\"}").unwrap())
+    );
 }
 
 fn restore_environment(name: &str, previous: Option<JsString>) {
@@ -288,7 +332,15 @@ fn decode_in_chunks(wire: &[u8]) -> Vec<DecodedFrame> {
         .position(|pair| pair == [0xc3, 0xa9])
         .map_or(wire.len() / 2, |index| index + 1);
     let mut decoder = FrameDecoder::default();
-    let mut decoded = decoder.push(&wire[..split]).expect("first chunk decodes");
-    decoded.extend(decoder.push(&wire[split..]).expect("second chunk decodes"));
+    let mut decoded = Vec::new();
+    for chunk in [&wire[..split], &wire[split..]] {
+        let flow = decoder
+            .push(chunk, |frame| {
+                decoded.push(frame);
+                ControlFlow::Continue(())
+            })
+            .expect("chunk decodes");
+        assert!(flow.is_continue());
+    }
     decoded
 }

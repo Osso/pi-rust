@@ -125,6 +125,39 @@ fn string_chunks_do_not_consume_pending_byte_decoder_sequences() {
 }
 
 #[test]
+fn decoder_reads_long_chunked_lines_with_unicode_separators_in_linear_time() {
+    let text = "build step ok\u{2028}".repeat(3_500_000);
+    let record = serialize_json_line(&json!({"text": text})).unwrap();
+    let mut bytes = record.into_bytes();
+    bytes.extend_from_slice(b"{\"after\":true}\n");
+    let started = std::time::Instant::now();
+    let mut decoder = JsonlLineDecoder::new();
+    let lines: Vec<_> = bytes
+        .chunks(65_536)
+        .flat_map(|chunk| decoder.push_bytes(chunk))
+        .collect();
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(lines.len(), 2);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&lines[0]).unwrap(),
+        json!({"text":text})
+    );
+    assert_eq!(lines[1], "{\"after\":true}");
+    assert!(decoder.end().is_empty());
+}
+
+#[test]
+fn decoder_reports_pending_decoded_bytes() {
+    let mut decoder = JsonlLineDecoder::new();
+    assert!(decoder.push_bytes(&[b'a', 0xe2, 0x80]).is_empty());
+    assert_eq!(decoder.pending_bytes(), 1);
+    assert!(decoder.push_bytes(&[0xa8, b'\r']).is_empty());
+    assert_eq!(decoder.pending_bytes(), 5);
+    assert_eq!(decoder.push_str("\nnext"), ["a\u{2028}"]);
+    assert_eq!(decoder.pending_bytes(), 4);
+}
+
+#[test]
 fn serializer_propagates_json_errors() {
     let error = serialize_json_line(&FailingValue).expect_err("serialization failure must propagate");
 

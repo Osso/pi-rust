@@ -940,6 +940,8 @@ pub(crate) fn bidirectional() {
     assert!(rust.get_block_images());
     assert!(!rust.get_retry_enabled());
     let final_global: Value = serde_json::from_str(ts["globalFile"].as_str().unwrap()).unwrap();
+    // The removed relay setting is now an unknown property, not a runtime option.
+    assert_eq!(final_global["relay"], global["relay"]);
     assert_eq!(final_global["server"], global["server"]);
     assert_eq!(final_global["retry"]["sentinel"], global["retry"]["sentinel"]);
     assert_eq!(final_global["compaction"], saved["compaction"]);

@@ -1364,3 +1364,310 @@ async fn read_socket_frame(reader: &mut (impl AsyncBufRead + Unpin)) -> JsValue 
         .expect("daemon response is readable");
     parse_lossless(&line).expect("daemon response is valid JSON")
 }
+
+struct RelayServerFixture {
+    root: tempfile::TempDir,
+}
+
+impl RelayServerFixture {
+    fn new() -> Self {
+        Self {
+            root: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn path(&self, name: &str) -> std::path::PathBuf {
+        self.root.path().join(name)
+    }
+
+    fn database(&self) -> pi_js_compat::js_json::JsString {
+        pi_coding_agent::core::session_control_db::get_control_db_path(self.path("state").to_str().unwrap())
+    }
+
+    fn socket(&self) -> std::path::PathBuf {
+        self.path("runtime/pi/server.sock")
+    }
+
+    async fn start(&self, host: &str, hub: &str, hub_runtime: Option<&Path>) -> tokio::process::Child {
+        for path in [
+            self.path("agent"),
+            self.path("state"),
+            self.path("home"),
+            self.path("runtime"),
+        ] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let mut server = serde_json::json!({"hub":hub});
+        if let Some(runtime) = hub_runtime {
+            server["hubCommand"] = serde_json::json!([
+                "env",
+                format!("XDG_RUNTIME_DIR={}", runtime.display()),
+                env!("CARGO_BIN_EXE_pi"),
+                "server",
+                "--link"
+            ]);
+        }
+        std::fs::write(
+            self.path("agent/settings.json"),
+            serde_json::json!({"server":server}).to_string(),
+        )
+        .unwrap();
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+            .arg("server")
+            .env("XDG_RUNTIME_DIR", self.path("runtime"))
+            .env("PI_SERVER_HOST_ID", host)
+            .env(pi_coding_agent::config::env_agent_dir(), self.path("agent"))
+            .env(pi_coding_agent::config::env_state_dir(), self.path("state"))
+            .env("HOME", self.path("home"))
+            .env("PI_OFFLINE", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        wait_for_socket(&mut child, &self.socket()).await;
+        child
+    }
+}
+
+fn relay_mail(id: &str, destination: &str, body: &str) -> serde_json::Value {
+    serde_json::json!({"kind":"reply","recipientHost":destination,"recipient":{"sessionId":"recipient","agentId":null},"sender":{"sessionId":"sender","agentId":null},"storeRef":{"sessionPath":"/sender.jsonl","messageId":id},"message":{"id":id,"kind":"reply","status":"pending","fromAgentId":"main","toAgentId":"main","body":body,"createdAt":pi_coding_agent::utils::iso_time::now_iso_string()}})
+}
+
+fn enqueue_relay_mail(path: &pi_js_compat::js_json::JsString, value: serde_json::Value) {
+    use pi_coding_agent::core::session_control_db::*;
+    let input: EnqueueStoredRuntimeMailboxMessageInput = serde_json::from_value(value).unwrap();
+    enqueue_stored_runtime_mailbox_message(path, &input).unwrap();
+}
+
+async fn write_socket_frame(stream: &mut tokio::io::BufReader<UnixStream>, frame: &JsValue) {
+    stream
+        .get_mut()
+        .write_all(format!("{}\n", stringify_lossless(frame)).as_bytes())
+        .await
+        .unwrap();
+}
+
+async fn read_relay_kind(stream: &mut tokio::io::BufReader<UnixStream>, kind: &str) -> JsValue {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let value = read_socket_frame(stream).await;
+            if value
+                .get("type")
+                .and_then(JsValue::as_string)
+                .is_some_and(|value| value == "relay")
+                && value
+                    .get("frame")
+                    .and_then(|frame| frame.get("type"))
+                    .and_then(JsValue::as_string)
+                    .is_some_and(|value| value == kind)
+            {
+                return value;
+            }
+        }
+    })
+    .await
+    .expect("relay frame arrives over the hub link")
+}
+
+fn run_source_link(source: &mut oracle::TsOracle, peer: &str, role: &str, inputs: &[JsValue]) -> Vec<JsValue> {
+    let frames = inputs.iter().map(stringify_lossless).collect::<Vec<_>>();
+    let request = JsValue::from(serde_json::json!({"op":"linkProtocol","peer":peer,"role":role,"frames":frames}));
+    let response = source.request(&request);
+    assert_eq!(response.get("ok"), Some(&JsValue::Bool(true)), "{response:?}");
+    parse_lossless(response.get("wire").and_then(JsValue::as_string).unwrap())
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .to_vec()
+}
+
+fn frozen_link_oracle(fixture: &RelayServerFixture, host: &str) -> oracle::TsOracle {
+    let state = fixture.path("state");
+    std::fs::create_dir_all(&state).unwrap();
+    oracle::TsOracle::spawn_with_environment(
+        "host-relay-oracle.ts",
+        "packages/coding-agent/src",
+        &[
+            ("PI_SERVER_HOST_ID", OsString::from(host)),
+            ("PI_CODING_AGENT_STATE_DIR", state.into_os_string()),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn hub_relay_wire_interoperates_with_the_pinned_link_adapter_in_both_directions() {
+    use pi_coding_agent::core::session_control_db::list_runtime_mailbox_messages;
+    let hub = RelayServerFixture::new();
+    let spoke = RelayServerFixture::new();
+    let frozen_hub = RelayServerFixture::new();
+    let mut server = hub.start("hub", "hub", None).await;
+    let mut spoke_source = frozen_link_oracle(&spoke, "spoke");
+    let mut hub_source = frozen_link_oracle(&frozen_hub, "hub");
+    enqueue_relay_mail(
+        &hub.database(),
+        relay_mail("to-spoke", "spoke", "native\u{2028}to frozen"),
+    );
+    enqueue_relay_mail(
+        &spoke.database(),
+        relay_mail("to-hub", "hub", "frozen\u{2029}to native"),
+    );
+    let mut link = tokio::io::BufReader::new(UnixStream::connect(hub.socket()).await.unwrap());
+    write_socket_frame(
+        &mut link,
+        &parse_lossless(r#"{"type":"link_hello","version":1,"hostId":"spoke","serverInstanceId":"ts"}"#).unwrap(),
+    )
+    .await;
+    let native_outbound = read_relay_kind(&mut link, "mailbox").await;
+    let source_frames = run_source_link(
+        &mut spoke_source,
+        "hub",
+        "spoke",
+        std::slice::from_ref(&native_outbound),
+    );
+    assert_eq!(source_frames.len(), 2);
+    assert_eq!(
+        list_runtime_mailbox_messages(spoke.database())
+            .unwrap()
+            .iter()
+            .find(|mail| mail.body == "native\u{2028}to frozen")
+            .unwrap()
+            .sender_host,
+        Some("hub".into())
+    );
+    for frame in &source_frames {
+        write_socket_frame(&mut link, frame).await;
+    }
+    let native_ack = read_relay_kind(&mut link, "ack").await;
+    let expected = run_source_link(&mut hub_source, "spoke", "hub", &source_frames[..1]);
+    assert_eq!(expected.len(), 1);
+    assert_eq!(stringify_lossless(&native_ack), stringify_lossless(&expected[0]));
+    let received = list_runtime_mailbox_messages(hub.database()).unwrap();
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0].body, "frozen\u{2029}to native");
+    assert_eq!(received[0].sender_host, Some("spoke".into()));
+    let _ = run_source_link(&mut spoke_source, "hub", "spoke", std::slice::from_ref(&native_ack));
+    assert_eq!(list_runtime_mailbox_messages(spoke.database()).unwrap().len(), 1);
+    compare_channel_relay_frames(&mut link, &hub, &spoke, &mut hub_source, &mut spoke_source).await;
+    drop(link);
+    stop_server(&mut server, &hub.socket()).await;
+}
+
+async fn compare_channel_relay_frames(
+    link: &mut tokio::io::BufReader<UnixStream>,
+    hub: &RelayServerFixture,
+    spoke: &RelayServerFixture,
+    hub_source: &mut oracle::TsOracle,
+    spoke_source: &mut oracle::TsOracle,
+) {
+    use pi_coding_agent::core::session_control_db::*;
+    for (database, body) in [
+        (hub.database(), "hub post\u{2028}"),
+        (spoke.database(), "spoke post\u{2029}"),
+    ] {
+        post_shared_channel_message(
+            &database,
+            &PostSharedChannelMessageInput {
+                sender: RuntimeMailboxAddress {
+                    session_id: "sender".into(),
+                    agent_id: None,
+                },
+                body: body.into(),
+            },
+        )
+        .unwrap();
+    }
+    let native = read_relay_kind(link, "channel").await;
+    assert!(native.get("client").is_none());
+    let source_frames = run_source_link(spoke_source, "hub", "spoke", std::slice::from_ref(&native));
+    let outbound = source_frames
+        .iter()
+        .find(|frame| {
+            frame
+                .get("frame")
+                .and_then(|frame| frame.get("type"))
+                .and_then(JsValue::as_string)
+                .is_some_and(|kind| kind == "channel")
+        })
+        .unwrap();
+    for frame in &source_frames {
+        write_socket_frame(link, frame).await;
+    }
+    let native_ack = read_relay_kind(link, "ack").await;
+    let expected = run_source_link(hub_source, "spoke", "hub", std::slice::from_ref(outbound));
+    assert_eq!(expected.len(), 1);
+    assert_eq!(stringify_lossless(&native_ack), stringify_lossless(&expected[0]));
+    run_source_link(spoke_source, "hub", "spoke", std::slice::from_ref(&native_ack));
+    for (database, origin) in [(hub.database(), "spoke"), (spoke.database(), "hub")] {
+        let posts = list_shared_channel_messages_after(&database, 0, 10, i64::MAX).unwrap();
+        assert_eq!(posts.len(), 2);
+        assert_eq!(posts[1].origin_host.as_deref(), Some(origin));
+    }
+}
+
+async fn wait_for_relay(mut condition: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if condition() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("daemon relay makes progress");
+}
+
+#[tokio::test]
+async fn real_hub_and_spoke_daemons_transfer_mail_and_channel_messages_over_one_link() {
+    use pi_coding_agent::core::session_control_db::*;
+    let hub = RelayServerFixture::new();
+    let spoke = RelayServerFixture::new();
+    let mut hub_server = hub.start("hub", "hub", None).await;
+    let mut spoke_server = spoke.start("spoke", "hub", Some(&hub.path("runtime"))).await;
+    // The initial scan establishes the channel cursors; observe that the hub received the first mail.
+    enqueue_relay_mail(&spoke.database(), relay_mail("spoke-mail", "hub", "hello from spoke"));
+    wait_for_relay(|| {
+        list_runtime_mailbox_messages(hub.database()).unwrap().len() == 1
+            && list_runtime_mailbox_messages(spoke.database()).unwrap().is_empty()
+    })
+    .await;
+    assert_eq!(
+        list_runtime_mailbox_messages(hub.database()).unwrap()[0].sender_host,
+        Some("spoke".into())
+    );
+    enqueue_relay_mail(&hub.database(), relay_mail("hub-mail", "spoke", "reply from hub"));
+    wait_for_relay(|| {
+        list_runtime_mailbox_messages(spoke.database()).unwrap().len() == 1
+            && list_runtime_mailbox_messages(hub.database()).unwrap().len() == 1
+    })
+    .await;
+    assert_eq!(
+        list_runtime_mailbox_messages(spoke.database()).unwrap()[0].sender_host,
+        Some("hub".into())
+    );
+    post_shared_channel_message(
+        spoke.database(),
+        &PostSharedChannelMessageInput {
+            sender: RuntimeMailboxAddress {
+                session_id: "sender".into(),
+                agent_id: None,
+            },
+            body: "restart after build".into(),
+        },
+    )
+    .unwrap();
+    wait_for_relay(|| {
+        list_shared_channel_messages_after(hub.database(), 0, 10, i64::MAX)
+            .unwrap()
+            .len()
+            == 1
+    })
+    .await;
+    let entries = list_shared_channel_messages_after(hub.database(), 0, 10, i64::MAX).unwrap();
+    assert_eq!(entries[0].origin_host.as_deref(), Some("spoke"));
+    assert_eq!(entries[0].body, "restart after build");
+    stop_server(&mut spoke_server, &spoke.socket()).await;
+    stop_server(&mut hub_server, &hub.socket()).await;
+}

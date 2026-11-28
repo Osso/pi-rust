@@ -43,3 +43,5 @@ The RPC orchestration callback after a runtime session change still needs focuse
 ## Out of scope
 
 The debug REPL and unsupported platform/runtime faults follow existing repository approvals.
+
+`--resume` requires an interactive terminal on stdin unless a higher-priority session selection path applies. Without one, exit 1 and suggest `--session <id>`.

@@ -1,42 +1,28 @@
 //! Host relay process and cross-implementation behavior; always run by the Cargo sandbox runner.
-use serde_json::Value;
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 #[test]
-fn serve_dispatches_before_provider_initialization_and_exits_on_eof() {
-    let temp = tempfile::tempdir().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pi"))
-        .args(["relay", "serve"])
-        .env("PI_CODING_AGENT_DIR", temp.path())
-        .env("PI_CODING_AGENT_STATE_DIR", temp.path())
-        .env("PI_OFFLINE", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"{\"type\":\"hello\",\"host\":\"fixture-peer\"}\n")
-        .unwrap();
-    let result = child.wait_with_output().unwrap();
-    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    let frames: Vec<Value> = String::from_utf8(result.stdout)
-        .unwrap()
-        .lines()
-        .map(|s| serde_json::from_str(s).unwrap())
-        .collect();
-    assert_eq!(frames.len(), 1);
-    assert_eq!(frames[0]["type"], "hello");
-    assert_eq!(
-        frames[0]["host"],
-        pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str())
-            .to_utf8()
-            .unwrap()
-    );
+fn removed_relay_commands_fail_before_starting_a_session() {
+    for subcommand in ["serve", "connect"] {
+        let temp = tempfile::tempdir().unwrap();
+        let sessions = temp.path().join("sessions");
+        let result = Command::new(env!("CARGO_BIN_EXE_pi"))
+            .args(["relay", subcommand])
+            .env("PI_CODING_AGENT_DIR", temp.path().join("agent"))
+            .env("PI_CODING_AGENT_STATE_DIR", temp.path().join("state"))
+            .env("PI_CODING_AGENT_SESSION_DIR", &sessions)
+            .env("PI_OFFLINE", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap(),
+            "pi relay was removed: cross-host messages use the pi server hub link (server.hub).\n"
+        );
+        assert!(result.stdout.is_empty());
+        assert!(!sessions.exists());
+    }
 }
 
 #[test]

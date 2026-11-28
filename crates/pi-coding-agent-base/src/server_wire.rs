@@ -1,6 +1,7 @@
 //! JSONL framing for `coding-agent/src/cli/server-wire.ts`.
 
 use std::fmt;
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -10,6 +11,8 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+
+use crate::jsonl::JsonlLineDecoder;
 
 /// Maximum encoded server frame size, matching the frozen 64 MiB boundary.
 pub const MAX_FRAME_BYTES: usize = 64 * 1_048_576;
@@ -64,50 +67,45 @@ pub enum DecodedFrame {
 
 #[derive(Debug, Default)]
 pub struct FrameDecoder {
-    buffered: Vec<u8>,
+    splitter: JsonlLineDecoder,
 }
 
 impl FrameDecoder {
-    /// Decodes every complete JSONL record in this byte chunk and retains an incomplete tail.
-    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<DecodedFrame>, ServerWireError> {
-        let mut decoded = Vec::new();
-        let mut remaining = chunk;
-
-        while let Some(newline) = remaining.iter().position(|byte| *byte == b'\n') {
-            self.buffered.extend_from_slice(&remaining[..newline]);
-            self.check_frame_size()?;
-            decoded.extend(self.decode_buffered_line());
-            remaining = &remaining[newline + 1..];
+    /// Delivers complete JSONL frames in order before checking the remaining tail's size.
+    pub fn push(
+        &mut self,
+        chunk: &[u8],
+        mut on_frame: impl FnMut(DecodedFrame) -> ControlFlow<()>,
+    ) -> Result<ControlFlow<()>, ServerWireError> {
+        for line in self.splitter.push_bytes(chunk) {
+            if let Some(decoded) = decode_line(&line)?
+                && on_frame(decoded).is_break()
+            {
+                return Ok(ControlFlow::Break(()));
+            }
         }
-
-        self.buffered.extend_from_slice(remaining);
-        self.check_frame_size()?;
-        Ok(decoded)
+        check_frame_size(self.splitter.pending_bytes())?;
+        Ok(ControlFlow::Continue(()))
     }
+}
 
-    fn check_frame_size(&self) -> Result<(), ServerWireError> {
-        if self.buffered.len() > MAX_FRAME_BYTES {
-            return Err(ServerWireError::FrameTooLarge);
-        }
-        Ok(())
+fn check_frame_size(size: usize) -> Result<(), ServerWireError> {
+    if size > MAX_FRAME_BYTES {
+        return Err(ServerWireError::FrameTooLarge);
     }
+    Ok(())
+}
 
-    fn decode_buffered_line(&mut self) -> Option<DecodedFrame> {
-        if self.buffered.last() == Some(&b'\r') {
-            self.buffered.pop();
-        }
-        let line = String::from_utf8_lossy(&self.buffered);
-        if JsString::from(line.as_ref()).trim().is_empty() {
-            self.buffered.clear();
-            return None;
-        }
-        let decoded = match parse_lossless(line.as_ref()) {
-            Ok(value @ JsValue::Object(_)) => DecodedFrame::Object(value),
-            _ => DecodedFrame::Invalid(JsString::from(line.as_ref())),
-        };
-        self.buffered.clear();
-        Some(decoded)
+fn decode_line(line: &str) -> Result<Option<DecodedFrame>, ServerWireError> {
+    if pi_js_compat::string::js_trim(line).is_empty() {
+        return Ok(None);
     }
+    check_frame_size(line.len())?;
+    let decoded = match parse_lossless(line) {
+        Ok(value @ JsValue::Object(_)) => DecodedFrame::Object(value),
+        _ => DecodedFrame::Invalid(JsString::from(line)),
+    };
+    Ok(Some(decoded))
 }
 
 /// Encodes one JSON object and its newline, retaining JSON string contents as UTF-16 escapes.
@@ -139,6 +137,7 @@ impl std::error::Error for FrameWriteFailure {}
 
 enum QueuedFrame {
     Bytes(Vec<u8>),
+    Finish,
 }
 
 /// Queues frames while enforcing the frozen aggregate output-buffer cap.
@@ -217,6 +216,13 @@ impl FrameWriteQueue {
         Ok(())
     }
 
+    /// Drain queued frames, then close the writer even while clients retain sender clones.
+    pub fn finish(&self) {
+        if !self.closed.swap(true, Ordering::AcqRel) {
+            let _ = self.sender.send(QueuedFrame::Finish);
+        }
+    }
+
     fn fail(&self, error: ServerWireError) {
         if !self.closed.swap(true, Ordering::AcqRel) {
             self.failure.send_replace(Some(error));
@@ -247,10 +253,12 @@ where
             }
             frame = receiver.recv() => frame,
         };
-        let Some(QueuedFrame::Bytes(bytes)) = frame else {
-            return Ok(());
-        };
-        write_frame_bytes(writer, &bytes, queued_bytes, closed, &mut failure).await?;
+        match frame {
+            Some(QueuedFrame::Bytes(bytes)) => {
+                write_frame_bytes(writer, &bytes, queued_bytes, closed, &mut failure).await?;
+            }
+            Some(QueuedFrame::Finish) | None => return Ok(()),
+        }
     }
 }
 
@@ -326,6 +334,27 @@ mod frame_write_queue_tests {
         fn poll_shutdown(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
             Poll::Ready(Ok(()))
         }
+    }
+
+    #[tokio::test]
+    async fn finish_drains_queued_frames_and_closes_while_a_sender_is_retained() {
+        use tokio::io::AsyncReadExt;
+
+        let (mut reader, writer) = tokio::io::duplex(64);
+        let (queue, task) = FrameWriteQueue::spawn(writer);
+        let cached = queue.clone();
+        let frame = JsValue::object([("type", JsValue::String("bye".into()))]);
+        queue.enqueue(&frame).unwrap();
+        queue.finish();
+        drop(queue);
+        let mut bytes = Vec::new();
+        tokio::time::timeout(Duration::from_secs(1), reader.read_to_end(&mut bytes))
+            .await
+            .expect("peer receives EOF even with the cached sender")
+            .unwrap();
+        assert_eq!(bytes, encode_frame(&frame).unwrap().into_bytes());
+        assert!(task.await.unwrap().is_ok());
+        cached.enqueue(&frame).unwrap();
     }
 
     #[tokio::test]

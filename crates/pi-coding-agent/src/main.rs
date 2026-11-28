@@ -1491,6 +1491,11 @@ pub async fn create_session_manager(
     }
 
     if parsed.resume.is_some_and(|value| value) {
+        if !std::io::stdin().is_terminal() {
+            return Err(
+                CallbackError::from("--resume needs an interactive terminal; pass --session <id> instead").into(),
+            );
+        }
         let outcome = select_session_for_process(cwd, session_dir, settings_manager, control_db_path).await?;
         stop_theme_watcher();
         match outcome {
@@ -1881,13 +1886,9 @@ fn self_restart_session_start_event(handoff: Option<&SelfRestartHandoff>) -> Opt
 }
 
 async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<i32>, CallbackError> {
-    if args == ["relay", "serve"] {
-        crate::core::host_relay::run_relay_serve().await?;
-        return Ok(None);
-    }
-    if args == ["relay", "connect"] {
-        crate::core::host_relay_resident::run_relay_connect().await?;
-        return Ok(None);
+    if args == ["relay", "serve"] || args == ["relay", "connect"] {
+        console_error("pi relay was removed: cross-host messages use the pi server hub link (server.hub).");
+        return Ok(Some(1));
     }
     if crate::cli::args::is_terminal_export_invocation(args) {
         return crate::cli::export_terminal::export_terminal_history(parse_args(args)).map(Some);
@@ -2383,21 +2384,6 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     if startup_benchmark && app_mode != AppMode::Interactive {
         console_error(Chalk::stderr().red("Error: PI_STARTUP_BENCHMARK only supports interactive mode"));
         return Ok(Some(1));
-    }
-
-    if parsed.no_supervisor != Some(true) {
-        let path = control_db_path.clone();
-        let settings = startup_settings_manager.get_global_settings();
-        tokio::spawn(async move {
-            let result = async {
-                let relay = crate::core::host_relay_resident::relay_settings_from_global(&settings)?;
-                crate::core::host_relay_resident::ensure_relay_running(&path, relay.as_ref()).await
-            }
-            .await;
-            if let Err(error) = result {
-                eprintln!("Relay startup failed: {error}");
-            }
-        });
     }
 
     let controls =

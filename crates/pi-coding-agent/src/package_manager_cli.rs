@@ -1072,6 +1072,7 @@ pub trait PackageCommandEffects {
     fn cwd(&self) -> JsString;
     fn agent_dir(&self) -> JsString;
     fn stdout_columns(&self) -> Option<usize>;
+    fn command_app_mode(&self) -> AppMode;
     fn entrypoint(&self) -> Option<JsString>;
     fn install_context(&self) -> config::InstallContext;
     /// Inline factories loaded before the project-trust prompt resolves.
@@ -1387,6 +1388,9 @@ pub async fn execute_config_command(
     let Some(mut outcome) = handle_config_command(args) else {
         return Ok(None);
     };
+    if effects.command_app_mode() != AppMode::Interactive {
+        return Err("pi config requires an interactive terminal".into());
+    }
     let action = outcome.action.take();
     let Some(PackageAction::Config) = action else {
         return Ok(Some(outcome));
@@ -1465,6 +1469,10 @@ impl PackageCommandEffects for DefaultPackageCommandEffects {
 
     fn stdout_columns(&self) -> Option<usize> {
         pi_tui::terminal::stdout_columns()
+    }
+
+    fn command_app_mode(&self) -> AppMode {
+        process_command_app_mode()
     }
 
     fn entrypoint(&self) -> Option<JsString> {

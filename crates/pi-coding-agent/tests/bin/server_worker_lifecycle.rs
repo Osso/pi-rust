@@ -314,6 +314,7 @@ async fn dispatch_daemon_polling() {
             state_dir: state_dir.path(),
             home_dir: home_dir.path(),
             capture_path: rename_capture.path(),
+            socket_path: &socket_path,
         },
     )
     .await;
@@ -327,6 +328,7 @@ struct WorkerRenameProcessPaths<'a> {
     state_dir: &'a Path,
     home_dir: &'a Path,
     capture_path: &'a Path,
+    socket_path: &'a Path,
 }
 
 async fn verify_worker_rename_after_polling(client: &mut DaemonClient, paths: WorkerRenameProcessPaths<'_>) {
@@ -355,6 +357,57 @@ async fn verify_worker_rename_after_polling(client: &mut DaemonClient, paths: Wo
     for (request_number, name, expected_success) in [(1, "  Accepted  ", true), (2, "Refused", false), (3, "", true)] {
         assert_worker_rename(client, &mut rename_context, request_number, name, expected_success).await;
     }
+    verify_large_separator_snapshot(client, paths.socket_path, &session_id, &runtime_id).await;
+}
+
+async fn verify_large_separator_snapshot(
+    client: &mut DaemonClient,
+    socket_path: &Path,
+    session_id: &JsString,
+    runtime_id: &JsString,
+) {
+    let attach = |id: &str, mode: &str| {
+        JsValue::object([
+            ("id", JsValue::String(id.into())),
+            ("type", JsValue::String("attach_session".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("mode", JsValue::String(mode.into())),
+        ])
+    };
+    let (attached, _) = send_daemon_command(client, attach("separator-control", "control"), "separator-control").await;
+    assert_eq!(attached.get("success"), Some(&JsValue::Bool(true)));
+    let (response, mut events) = send_daemon_command(
+        client,
+        JsValue::object([
+            ("id", JsValue::String("separator-event".into())),
+            ("type", JsValue::String("session_rpc".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+            (
+                "command",
+                JsValue::object([("type", JsValue::String("emit_separator_snapshot".into()))]),
+            ),
+        ]),
+        "separator-event",
+    )
+    .await;
+    assert_eq!(response.get("success"), Some(&JsValue::Bool(true)));
+    let event = wait_for_daemon_event(client, &mut events, "session_event").await;
+    assert_eq!(event.get("event"), Some(&separator_message_event()));
+    let mut observer = DaemonClient::new(UnixStream::connect(socket_path).await.unwrap());
+    let (snapshot, _) = send_daemon_command(
+        &mut observer,
+        attach("separator-observer", "observe"),
+        "separator-observer",
+    )
+    .await;
+    assert_eq!(snapshot.get("success"), Some(&JsValue::Bool(true)));
+    let messages = snapshot
+        .get("data")
+        .and_then(|data| data.get("snapshot"))
+        .and_then(|snapshot| snapshot.get("get_messages"))
+        .and_then(|data| data.get("messages"));
+    assert_eq!(messages, Some(&separator_messages()));
 }
 
 async fn start_rename_worker(client: &mut DaemonClient, cwd: &Path) -> (JsString, JsString, JsString) {
@@ -2054,6 +2107,35 @@ impl Drop for ProcessEnvironment {
     }
 }
 
+const SEPARATOR_REPLY: &str = "Every step passed.\u{2028}\u{2029}No failures.";
+
+fn separator_message_event() -> JsValue {
+    JsValue::object([
+        ("type", JsValue::String("message_end".into())),
+        (
+            "message",
+            JsValue::object([
+                ("role", JsValue::String("assistant".into())),
+                ("content", JsValue::String(SEPARATOR_REPLY.into())),
+            ]),
+        ),
+    ])
+}
+
+fn separator_messages() -> JsValue {
+    let prompt = "Summarize this log:\n".to_owned() + &"build step ok\u{2028}".repeat(600_000) + "end of log";
+    JsValue::Array(vec![
+        JsValue::object([
+            ("role", JsValue::String("user".into())),
+            ("content", JsValue::String(prompt.into())),
+        ]),
+        JsValue::object([
+            ("role", JsValue::String("assistant".into())),
+            ("content", JsValue::String(SEPARATOR_REPLY.into())),
+        ]),
+    ])
+}
+
 fn run_worker() {
     let arguments = std::env::args().collect::<Vec<_>>();
     let resume_path = argument_value(&arguments, "--session");
@@ -2070,6 +2152,7 @@ fn run_worker() {
         std::env::var("PI_SERVER_WORKER_TEST_SESSION_ID").unwrap_or_else(|_| "dispatch-session".to_owned());
     let persist_session = std::env::var("PI_SERVER_WORKER_TEST_PERSIST_SESSION").is_ok_and(|value| value == "1");
     let mut session_created = false;
+    let mut include_separator_snapshot = false;
     let mut session_manager = None;
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
@@ -2123,6 +2206,13 @@ fn run_worker() {
             stderr.flush().expect("flush worker stderr");
         }
         let request_type = request.get("type").and_then(JsValue::as_string);
+        if request_type.is_some_and(|kind| kind == "emit_separator_snapshot") {
+            include_separator_snapshot = true;
+            let mut stdout = std::io::stdout();
+            writeln!(stdout, "{}", stringify_lossless(&separator_message_event())).unwrap();
+            stdout.flush().unwrap();
+        }
+        let include_messages = include_separator_snapshot && request_type.is_some_and(|kind| kind == "get_messages");
         let is_rename = request_type.is_some_and(|kind| kind == "set_session_name" || kind == "clear_session_name");
         if is_rename && let Ok(path) = std::env::var("PI_SERVER_WORKER_RENAME_CAPTURE") {
             std::fs::write(path, format!("{}\n", stringify_lossless(&request))).expect("capture worker rename request");
@@ -2171,6 +2261,9 @@ fn run_worker() {
                 ("request", request),
             ]),
         );
+        if include_messages {
+            response.insert("data".into(), JsValue::object([("messages", separator_messages())]));
+        }
         let response = JsValue::Object(response);
         writeln!(std::io::stdout(), "{}", stringify_lossless(&response)).expect("write worker response");
         std::io::stdout().flush().expect("flush worker response");

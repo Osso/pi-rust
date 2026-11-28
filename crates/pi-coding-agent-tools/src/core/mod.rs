@@ -30,4 +30,3 @@ pub use pi_coding_agent_models::core::*;
 pub use pi_coding_agent_packages::core::*;
 pub use pi_coding_agent_storage::core::*;
 pub use rules_scope::{RULES_SCOPE_DIRECTORIES, RulesScope};
-pub mod host_relay_resident;

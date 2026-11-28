@@ -537,7 +537,7 @@ async fn detached_completion_mail_is_persisted_once_for_frozen_session_reader() 
 
 #[tokio::test(start_paused = true)]
 async fn delivers_fresh_channel_post_before_newer_expired_relay_tail() {
-    use pi_coding_agent::core::host_relay_store::{RelayChannel, import_relay_channel};
+    use pi_coding_agent::core::host_relay_store::{RelayChannelFrame, import_relay_channel};
     use pi_coding_agent::core::runtime_coordination_format::format_shared_channel_prompt;
     use pi_coding_agent::core::session_control_db::{
         MAILBOX_MESSAGE_RETENTION_MS, PostSharedChannelMessageInput, initialize_shared_channel_cursor_at_tail,
@@ -573,7 +573,7 @@ async fn delivers_fresh_channel_post_before_newer_expired_relay_tail() {
     let now = pi_js_compat::date::js_now_millis() as i64;
     import_relay_channel(
         &JsString::from(&env.control_db),
-        &RelayChannel {
+        &RelayChannelFrame {
             origin_host: "agent-server".into(),
             origin_id: 7,
             sender_session_id: "remote-session".into(),

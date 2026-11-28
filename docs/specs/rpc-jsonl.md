@@ -65,3 +65,5 @@ The new-pin client slice proves byte-stream lifetime/errors only. Historical ser
 - Byte-identical `JSON.stringify` output. Alessio approved stock `serde_json` semantic JSON on August 12, 2026; proven differences include integral floats, negative zero, exponent thresholds, and Rust integers without exact JavaScript Number equivalents. Object-key order follows the Rust serializer rather than a JavaScript object model.
 - JavaScript string chunks containing lone UTF-16 surrogates, which Rust `str` cannot represent.
 - Line-length limits or malformed-JSON validation.
+
+Long JSONL records are scanned in time linear in their length. The pending byte count is the length of the decoded, unterminated line in UTF-8, excluding an incomplete UTF-8 sequence.

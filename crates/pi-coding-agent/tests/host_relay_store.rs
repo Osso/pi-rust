@@ -95,23 +95,23 @@ fn ts_store_rust_sequence_ts_ack_and_lossless_inbound_replay() {
         );
     }
     let first_ts = call(&mut ts, "store", "nextRelayMailbox", json!([a, "peer"]));
-    let first = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"))
+    let first = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), None)
         .unwrap()
         .unwrap();
     assert_eq!(RelayFrame::Mailbox(first.clone()).to_wire(), first_ts);
     assert!(first_ts.contains(r"\ud800"));
     assert!(first_ts.contains(r"\udc00"));
     assert_eq!(
-        next_relay_mailbox(&JsString::from(&a), &JsString::from("peer")).unwrap(),
+        next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), None).unwrap(),
         Some(first.clone())
     );
     let mut changed = first.clone();
     if let JsValue::Object(data) = &mut changed.data {
         data.insert("body".into(), JsValue::String("changed".into()));
     }
-    ack_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), &changed).unwrap();
+    ack_relay_mailbox(&JsString::from(&a), &changed).unwrap();
     assert!(
-        next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"))
+        next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), None)
             .unwrap()
             .is_some()
     );
@@ -119,7 +119,7 @@ fn ts_store_rust_sequence_ts_ack_and_lossless_inbound_replay() {
         &JsString::from(&b),
         &JsString::from("origin"),
         &first,
-        &JsString::from("fixture-local"),
+        &JsString::from("peer"),
     )
     .unwrap();
     let ts_in = call(&mut ts, "db", "listRuntimeMailboxMessages", json!([b]));
@@ -138,23 +138,18 @@ fn ts_store_rust_sequence_ts_ack_and_lossless_inbound_replay() {
         &mut ts,
         "store",
         "ackRelayMailbox",
-        &format!(
-            "[{},{},{}]",
-            json!(a),
-            json!("peer"),
-            RelayFrame::Mailbox(first.clone()).to_wire()
-        ),
+        &format!("[{},{}]", json!(a), RelayFrame::Mailbox(first.clone()).to_wire()),
     );
     mark_runtime_mailbox_message_delivered(&b, 1).unwrap();
     import_relay_mailbox(
         &JsString::from(&b),
         &JsString::from("origin"),
         &first,
-        &JsString::from("fixture-local"),
+        &JsString::from("peer"),
     )
     .unwrap();
     assert!(list_runtime_mailbox_messages(&b).unwrap().is_empty());
-    let second = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"))
+    let second = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), None)
         .unwrap()
         .unwrap();
     assert_eq!(second.seq, 2);
@@ -167,25 +162,19 @@ fn ts_store_rust_sequence_ts_ack_and_lossless_inbound_replay() {
         &mut ts,
         "store",
         "importRelayMailbox",
-        &format!(
-            "[{},{},{},{}]",
-            json!(b),
-            json!("origin"),
-            second_wire,
-            json!("fixture-local")
-        ),
+        &format!("[{},{},{},{}]", json!(b), json!("origin"), second_wire, json!("peer")),
     );
     assert_eq!(list_runtime_mailbox_messages(&b).unwrap()[0].body, "payload");
     import_relay_mailbox(
         &JsString::from(&b),
         &JsString::from("origin"),
         &second,
-        &JsString::from("fixture-local"),
+        &JsString::from("peer"),
     )
     .unwrap();
     assert_eq!(counter(&b, "relay-in:origin"), 2);
-    ack_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), &second).unwrap();
-    let third = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"))
+    ack_relay_mailbox(&JsString::from(&a), &second).unwrap();
+    let third = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), None)
         .unwrap()
         .unwrap();
     assert_eq!(third.seq, 3);
@@ -214,14 +203,14 @@ fn custom_kind_survives_frozen_queue_native_import_and_frozen_read() {
     queued["message"]["kind"] = json!("custom");
     call(&mut ts, "db", "enqueueStoredRuntimeMailboxMessage", json!([a, queued]));
     let frozen = call(&mut ts, "store", "nextRelayMailbox", json!([a, "peer"]));
-    let RelayFrame::Mailbox(mut message) = parse_frame(&frozen).unwrap() else {
+    let RelayFrame::Mailbox(mut message) = parse_frame(&js_json::parse_lossless(&frozen).unwrap()).unwrap() else {
         panic!("mailbox expected")
     };
     import_relay_mailbox(
         &JsString::from(&b),
         &JsString::from("origin"),
         &message,
-        &JsString::from("fixture-local"),
+        &JsString::from("peer"),
     )
     .unwrap();
     let read = ts.request(&json!({"op":"raw","path":b,"args":"SELECT data FROM multi_agent_mailbox_messages"}));
@@ -242,7 +231,7 @@ fn custom_kind_survives_frozen_queue_native_import_and_frozen_read() {
         &JsString::from(&b),
         &JsString::from("origin"),
         &message,
-        &JsString::from("fixture-local"),
+        &JsString::from("peer"),
     )
     .unwrap();
     assert_eq!(counter(&b, "relay-in:origin"), 2);
@@ -259,7 +248,7 @@ fn custom_kind_survives_frozen_queue_native_import_and_frozen_read() {
         &mut ts,
         "store",
         "ackRelayMailbox",
-        &format!("[{},{},{}]", json!(a), json!("peer"), frozen),
+        &format!("[{},{}]", json!(a), frozen),
     );
     assert_eq!(call(&mut ts, "db", "listRuntimeMailboxMessages", json!([a])), "[]");
 }
@@ -270,14 +259,14 @@ fn inbound_collision_rolls_back_cursor_and_sequence_exhaustion_rolls_back_row() 
     let (_b, b) = temp();
     let input: EnqueueStoredRuntimeMailboxMessageInput = serde_json::from_value(input("one")).unwrap();
     enqueue_stored_runtime_mailbox_message(&a, &input).unwrap();
-    let first = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"))
+    let first = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), None)
         .unwrap()
         .unwrap();
     import_relay_mailbox(
         &JsString::from(&b),
         &JsString::from("origin"),
         &first,
-        &JsString::from("fixture-local"),
+        &JsString::from("peer"),
     )
     .unwrap();
     let mut conflict = first.clone();
@@ -290,14 +279,14 @@ fn inbound_collision_rolls_back_cursor_and_sequence_exhaustion_rolls_back_row() 
             &JsString::from(&b),
             &JsString::from("origin"),
             &conflict,
-            &JsString::from("fixture-local")
+            &JsString::from("peer")
         )
         .unwrap_err()
         .to_string()
         .contains("collision")
     );
     assert_eq!(counter(&b, "relay-in:origin"), 1);
-    ack_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), &first).unwrap();
+    ack_relay_mailbox(&JsString::from(&a), &first).unwrap();
     with_control_db(&JsString::from(&a), |db| {
         db.execute(
             "UPDATE shared_channel_cursors SET last_seen_id = 9007199254740991 WHERE session_id = 'relay-out:peer'",
@@ -311,7 +300,7 @@ fn inbound_collision_rolls_back_cursor_and_sequence_exhaustion_rolls_back_row() 
     next.message["id"] = pi_js_compat::js_json!("two");
     enqueue_stored_runtime_mailbox_message(&a, &next).unwrap();
     assert!(
-        next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"))
+        next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), None)
             .unwrap_err()
             .to_string()
             .contains("exhausted")
@@ -338,29 +327,55 @@ fn channel_tail_origin_dedup_expiry_and_monotonic_cursors_match_frozen() {
     };
     post_shared_channel_message(&a, &post("old")).unwrap();
     assert!(
-        next_relay_channel(&JsString::from(&a), &JsString::from("peer"), &JsString::from("origin"))
-            .unwrap()
-            .is_none()
+        next_relay_channel(
+            &JsString::from(&a),
+            &JsString::from("peer"),
+            &JsString::from("origin"),
+            RelayRole::Spoke
+        )
+        .unwrap()
+        .is_none()
     );
     assert_eq!(
-        call(&mut ts, "store", "nextRelayChannel", json!([a, "peer", "origin"])),
+        call(
+            &mut ts,
+            "store",
+            "nextRelayChannel",
+            json!([a, "peer", "origin", "spoke"])
+        ),
         "null"
     );
     let id = post_shared_channel_message(&a, &post("new")).unwrap();
-    let channel = next_relay_channel(&JsString::from(&a), &JsString::from("peer"), &JsString::from("origin"))
+    let channel = next_relay_channel(
+        &JsString::from(&a),
+        &JsString::from("peer"),
+        &JsString::from("origin"),
+        RelayRole::Spoke,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(channel.frame.origin_id, id);
+    assert_eq!(channel.cursor, id);
+    let mut stored = channel.frame.to_value();
+    stored
+        .as_object_mut()
         .unwrap()
-        .unwrap();
-    assert_eq!(channel.origin_id, id);
+        .shift_insert(3, "cursor".into(), JsValue::Number(channel.cursor as f64));
     assert_eq!(
-        RelayFrame::Channel(channel.clone()).to_wire(),
-        call(&mut ts, "store", "nextRelayChannel", json!([a, "peer", "origin"]))
+        js_json::stringify_lossless(&stored),
+        call(
+            &mut ts,
+            "store",
+            "nextRelayChannel",
+            json!([a, "peer", "origin", "spoke"])
+        )
     );
-    import_relay_channel(&JsString::from(&b), &channel).unwrap();
+    import_relay_channel(&JsString::from(&b), &channel.frame).unwrap();
     call(
         &mut ts,
         "store",
         "importRelayChannel",
-        json!([b, channel.to_value().into_serde_lossy()]),
+        json!([b, channel.frame.to_value().into_serde_lossy()]),
     );
     assert_eq!(
         list_shared_channel_messages_after(&b, 0, 100, i64::MAX).unwrap().len(),
@@ -369,19 +384,29 @@ fn channel_tail_origin_dedup_expiry_and_monotonic_cursors_match_frozen() {
     // Imported messages never echo to other peers, including after cursor reset.
     ack_relay_channel(&JsString::from(&b), &JsString::from("other"), 0).unwrap();
     assert!(
-        next_relay_channel(&JsString::from(&b), &JsString::from("other"), &JsString::from("peer"))
-            .unwrap()
-            .is_none()
+        next_relay_channel(
+            &JsString::from(&b),
+            &JsString::from("other"),
+            &JsString::from("peer"),
+            RelayRole::Spoke
+        )
+        .unwrap()
+        .is_none()
     );
     call(&mut ts, "store", "ackRelayChannel", json!([a, "peer", id]));
     ack_relay_channel(&JsString::from(&a), &JsString::from("peer"), 0).unwrap();
     assert_eq!(counter(&a, "relay:peer"), id);
     assert!(
-        next_relay_channel(&JsString::from(&a), &JsString::from("peer"), &JsString::from("origin"))
-            .unwrap()
-            .is_none()
+        next_relay_channel(
+            &JsString::from(&a),
+            &JsString::from("peer"),
+            &JsString::from("origin"),
+            RelayRole::Spoke
+        )
+        .unwrap()
+        .is_none()
     );
-    let mut expired = channel;
+    let mut expired = channel.frame;
     expired.origin_id += 10;
     expired.created_at = "2000-01-01T00:00:00.000Z".into();
     import_relay_channel(&JsString::from(&b), &expired).unwrap();
@@ -390,6 +415,63 @@ fn channel_tail_origin_dedup_expiry_and_monotonic_cursors_match_frozen() {
         1
     );
 }
+#[test]
+fn forwarded_mailbox_preserves_origin_and_uses_new_link_sequence_in_both_runtimes() {
+    let (_a, a) = temp();
+    let (_h, hub) = temp();
+    let (_c, dest) = temp();
+    let mut ts = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
+    let mut queued = input("forwarded");
+    queued["recipientHost"] = json!("dest");
+    call(&mut ts, "db", "enqueueStoredRuntimeMailboxMessage", json!([a, queued]));
+    // A spoke selects any non-local destination, even when its peer is the hub.
+    let expected = call(&mut ts, "store", "nextRelayMailbox", json!([a, "hub", "origin"]));
+    let first = next_relay_mailbox(&a.as_str().into(), &"hub".into(), Some(&"origin".into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(RelayFrame::Mailbox(first.clone()).to_wire(), expected);
+    import_relay_mailbox(&hub.as_str().into(), &"origin".into(), &first, &"hub".into()).unwrap();
+    // A duplicate must not insert a second forwarding row.
+    frozen_import(&mut ts, &hub, "origin", "hub", &first);
+    let forwarded = frozen_next(&mut ts, &hub, "dest");
+    let native = next_relay_mailbox(&hub.as_str().into(), &"dest".into(), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(forwarded, RelayFrame::Mailbox(native.clone()).to_value());
+    assert_eq!(native.session_path, "relay:origin:/fixture/s");
+    assert_eq!(native.data.get("senderHost"), Some(&JsValue::String("origin".into())));
+    frozen_import(&mut ts, &dest, "hub", "dest", &native);
+    assert_eq!(
+        list_runtime_mailbox_messages(&dest).unwrap()[0].sender_host,
+        Some("origin".into())
+    );
+    ack_relay_mailbox(&hub.as_str().into(), &native).unwrap();
+    assert!(list_runtime_mailbox_messages(&hub).unwrap().is_empty());
+    // Reverse import direction: native-produced row is forwarded and consumed by the frozen store.
+    ack_relay_mailbox(&a.as_str().into(), &first).unwrap();
+    let mut queued = input("reverse");
+    queued["recipientHost"] = json!("dest");
+    let input: EnqueueStoredRuntimeMailboxMessageInput = serde_json::from_value(queued).unwrap();
+    enqueue_stored_runtime_mailbox_message(&a, &input).unwrap();
+    let next = next_relay_mailbox(&a.as_str().into(), &"hub".into(), Some(&"origin".into()))
+        .unwrap()
+        .unwrap();
+    frozen_import(&mut ts, &hub, "origin", "hub", &next);
+    let reverse = next_relay_mailbox(&hub.as_str().into(), &"dest".into(), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        frozen_next(&mut ts, &hub, "dest"),
+        RelayFrame::Mailbox(reverse.clone()).to_value()
+    );
+    assert_eq!(reverse.seq, 2);
+    import_relay_mailbox(&dest.as_str().into(), &"hub".into(), &reverse, &"dest".into()).unwrap();
+    assert_eq!(
+        list_runtime_mailbox_messages(&dest).unwrap()[1].sender_host,
+        Some("origin".into())
+    );
+}
+
 #[test]
 fn newly_allocated_invalid_sequence_rolls_back_like_frozen() {
     let (_a, a) = temp();
@@ -403,7 +485,7 @@ fn newly_allocated_invalid_sequence_rolls_back_like_frozen() {
     with_control_db(&JsString::from(&a),|db|{db.execute("INSERT INTO shared_channel_cursors(session_id,agent_id_key,last_seen_id,updated_at) VALUES ('relay-out:peer','',-1,'fixture')",[])?;Ok(())}).unwrap();
     let expected = ts.request(&json!({"op":"store","fn":"nextRelayMailbox","args":json!([a,"peer"]).to_string()}));
     assert_eq!(expected["ok"], false);
-    let error = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer")).unwrap_err();
+    let error = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), None).unwrap_err();
     assert_eq!(expected["error"], error.to_string());
     assert_eq!(counter(&a, "relay-out:peer"), -1);
 }
@@ -427,7 +509,7 @@ fn invalid_stored_sequence_and_expired_rows_match_frozen() {
             Ok(())
         })
         .unwrap();
-        let rust = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"))
+        let rust = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), None)
             .unwrap_err()
             .to_string();
         let peer = ts.request(&json!({"op":"store","fn":"nextRelayMailbox","args":json!([a,"peer"]).to_string()}));
@@ -443,7 +525,7 @@ fn invalid_stored_sequence_and_expired_rows_match_frozen() {
     })
     .unwrap();
     assert!(
-        next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"))
+        next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), None)
             .unwrap()
             .is_none()
     );
@@ -490,8 +572,8 @@ fn text_validation_preserves_utf16_like_frozen() {
 fn parser_preserves_lossless_nested_payload_wire() {
     let wire =
         r#"{"type":"mailbox","seq":1,"sessionPath":"/s","messageId":"m","data":{"body":"\ud800","\udc00":1e400}}"#;
-    let parsed = parse_frame(wire).unwrap();
-    let round = parse_frame(&parsed.to_wire()).unwrap();
+    let parsed = parse_frame(&js_json::parse_lossless(wire).unwrap()).unwrap();
+    let round = parse_frame(&js_json::parse_lossless(parsed.to_wire()).unwrap()).unwrap();
     // JSON.stringify maps Infinity to null, exactly like the frozen transport.
     if let RelayFrame::Mailbox(message) = round {
         assert_eq!(
@@ -540,7 +622,7 @@ fn expired_inspection_advances_cursor_without_reply_and_fresh_inspection_is_answ
     assert!(list_runtime_mailbox_messages(&native_path).unwrap().is_empty());
     assert!(matches!(frozen_next(&mut ts, &frozen_path, "origin"), JsValue::Null));
     assert!(
-        next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"))
+        next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"), None)
             .unwrap()
             .is_none()
     );
@@ -601,7 +683,7 @@ fn expired_inspection_advances_cursor_without_reply_and_fresh_inspection_is_answ
         JsValue::Null
     ));
     assert!(
-        next_relay_mailbox(&JsString::from(&native_inspect_path), &JsString::from("origin"))
+        next_relay_mailbox(&JsString::from(&native_inspect_path), &JsString::from("origin"), None)
             .unwrap()
             .is_none()
     );
@@ -649,7 +731,7 @@ fn expired_inspection_advances_cursor_without_reply_and_fresh_inspection_is_answ
     assert_eq!(counter(&native_inspect_path, "relay-in:origin"), 2);
 
     let mut frozen_reply = frozen_next(&mut ts, &frozen_inspect_path, "origin");
-    let native_reply = next_relay_mailbox(&JsString::from(&native_inspect_path), &JsString::from("origin"))
+    let native_reply = next_relay_mailbox(&JsString::from(&native_inspect_path), &JsString::from("origin"), None)
         .unwrap()
         .unwrap();
     assert!(
@@ -760,7 +842,7 @@ fn inspection_names_request_returns_names_only_system_reply() {
             .unwrap()
             .starts_with("supervisor_inspect_names_reply:")
     );
-    let native_reply = next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"))
+    let native_reply = next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"), None)
         .unwrap()
         .unwrap();
     let mut native_reply = js_json::parse_lossless(RelayFrame::Mailbox(native_reply).to_wire()).unwrap();
@@ -865,7 +947,7 @@ fn remote_user_question_answer_updates_store_once_without_runtime_mail() {
     assert!(list_runtime_mailbox_messages(&native_path).unwrap().is_empty());
     assert!(matches!(frozen_next(&mut ts, &frozen_path, "origin"), JsValue::Null));
     assert!(
-        next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"))
+        next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"), None)
             .unwrap()
             .is_none()
     );
@@ -1000,7 +1082,7 @@ fn same_message_ids_from_different_senders_keep_separate_notices() {
     for (sender, session_path, _) in senders {
         let frozen_wire = call(&mut ts, "store", "nextRelayMailbox", json!([frozen_path, "origin"]));
         let frozen_mail: Value = serde_json::from_str(&frozen_wire).unwrap();
-        let native_mail = next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"))
+        let native_mail = next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"), None)
             .unwrap()
             .unwrap();
         assert_eq!(frozen_mail["sessionPath"], format!("relay:origin:{session_path}"));
@@ -1014,13 +1096,8 @@ fn same_message_ids_from_different_senders_keep_separate_notices() {
             js_json::stringify_lossless(&frozen_wire),
             js_json::stringify_lossless(&native_wire)
         );
-        call(
-            &mut ts,
-            "store",
-            "ackRelayMailbox",
-            json!([frozen_path, "origin", frozen_mail]),
-        );
-        ack_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"), &native_mail).unwrap();
+        call(&mut ts, "store", "ackRelayMailbox", json!([frozen_path, frozen_mail]));
+        ack_relay_mailbox(&JsString::from(&native_path), &native_mail).unwrap();
     }
 }
 
@@ -1059,7 +1136,7 @@ fn session_names_answer_uses_the_fixture_lookup_callback() {
     )
     .unwrap();
 
-    let reply = next_relay_mailbox(&control_db_path, &peer).unwrap().unwrap();
+    let reply = next_relay_mailbox(&control_db_path, &peer, None).unwrap().unwrap();
     assert_eq!(
         reply.message_id,
         "supervisor_inspect_names_reply:inspector:main:fixture-1:inspection"
@@ -1108,7 +1185,7 @@ fn ordinary_remote_mail_queues_the_frozen_not_running_notice() {
     .unwrap();
 
     let mut frozen_notice = frozen_next(&mut ts, &frozen_path, "origin");
-    let native_notice = next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"))
+    let native_notice = next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"), None)
         .unwrap()
         .unwrap();
     let mut native_notice = js_json::parse_lossless(RelayFrame::Mailbox(native_notice).to_wire()).unwrap();

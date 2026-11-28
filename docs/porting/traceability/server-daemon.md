@@ -20,6 +20,12 @@ Source: `packages/coding-agent/src/cli/server-daemon.ts` at pin `4d836f6c5`.
 - `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs` — real process polling, lifecycle and frozen daemon comparisons.
 - `crates/pi-coding-agent/tests/server_protocol.rs` and `server_hub.rs` — framing, socket and hub behavior.
 
+## Re-pin 293fea626 — relay lane
+
+- 20f811c34: `SocketLink` owns a hub-side relay after link registration and releases it before disconnect. Client-free relay envelopes bypass `ServerHub.accept`. Real hub/spoke daemon mail/channel and actual frozen adapter wire tests in `server_daemon.rs`.
+
+- Native EOF discrepancy found by both new relay process tests: offline `ServerHub` inventory retains its writer callback, preventing sender-count closure. `serve_connection` explicitly finishes the output queue after releasing an accepted hub link; queued frames drain while stale callbacks no longer keep the socket alive. Ordinary protocol clients still drain replies from in-flight command tasks before sender-count EOF. `finish_drains_queued_frames_and_closes_while_a_sender_is_retained` covers the queue.
+
 ## Re-pin 293fea626 — server lane
 
 `66cd23341` throttles each published session update to 2 s, retaining the prior published snapshot until the next eligible call; removal is immediate. `84ef135ac` terminates a connector on client stdin closure or stdout broken pipe as well as socket closure. `stdio_connector_exits_when_either_client_stream_closes_while_socket_stays_open` covers both client boundaries.

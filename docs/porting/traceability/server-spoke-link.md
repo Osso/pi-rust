@@ -11,3 +11,7 @@ Source: `packages/coding-agent/src/cli/server-spoke-link.ts` at pin `4d836f6c5`.
 | Output queue and stream failures | `server_wire::FrameWriteQueue` | **VERIFIED (Rust):** the queue test checks the aggregate cap across two valid frames; server wire tests compare per-frame encoding limits with the frozen writer. |
 
 **GAP:** Windows child-process and socket behavior is not implemented or tested. No new dependency was added.
+
+## Re-pin 293fea626 — 20f811c34
+
+The pinned `opened`, `linkFrame`, and `closed` handlers map to `SpokeLinkState.relay`: accepted hello starts (or replaces) the spoke relay using the hub host ID; client-free relay frames go to it; child close drops it before reconnect. Existing retry, tagged client and stop tests are retained. `real_hub_and_spoke_daemons_transfer_mail_and_channel_messages_over_one_link` exercises a real connector and both endpoints.
