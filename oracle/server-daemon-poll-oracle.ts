@@ -17,6 +17,10 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/compat
 type Frame = Record<string, unknown>;
 type ProviderRequest = { id: string; userMessages?: string[] };
 
+function traceSourceStage(stage: string): void {
+	if (process.env.PI_SERVER_POLL_ORACLE_TRACE === "1") console.error(`[source daemon oracle] ${stage}`);
+}
+
 class ServerClient {
 	private readonly lines: ReturnType<typeof createInterface>;
 	private readonly pending = new Map<string, (frame: Frame) => void>();
@@ -150,7 +154,13 @@ async function createProvider(socketPath: string): Promise<{
 		nextRequest: () => {
 			const request = requests.shift();
 			if (request) return Promise.resolve(request);
-			return new Promise((resolve) => waiters.push(resolve));
+			return new Promise((resolve, reject) => {
+			const timeout = setTimeout(() => reject(new Error("Timed out waiting for provider request")), 30_000);
+			waiters.push((request) => {
+				clearTimeout(timeout);
+				resolve(request);
+			});
+		});
 		},
 	};
 }
@@ -216,8 +226,14 @@ async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket
 
 async function stopDaemon(daemon: ChildProcess, runtimeDir: string): Promise<void> {
 	if (daemon.exitCode === null) {
+		const exited = new Promise<void>((resolve) => daemon.once("exit", () => resolve()));
 		daemon.kill("SIGTERM");
-		await new Promise<void>((resolve) => daemon.once("exit", () => resolve()));
+		await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
+		if (daemon.exitCode === null) {
+			const killed = new Promise<void>((resolve) => daemon.once("exit", () => resolve()));
+			daemon.kill("SIGKILL");
+			await killed;
+		}
 	}
 	rmSync(runtimeDir, { recursive: true, force: true });
 }
@@ -262,6 +278,7 @@ function questionProjection(events: Frame[], sessionId: string): Frame[] {
 }
 
 async function runSourceScenario(packageDir: string): Promise<Frame> {
+	traceSourceStage("create temporary paths and provider");
 	const paths = createPaths();
 	const provider = await createProvider(paths.providerSocket);
 	let daemon: ChildProcess | undefined;
@@ -273,11 +290,14 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		rmSync(paths.tempDir, { recursive: true, force: true });
 	};
 	try {
+		traceSourceStage("start source daemon");
 		const startedDaemon = await startDaemon(paths, paths.providerSocket, packageDir);
 		daemon = startedDaemon.daemon;
 		client = startedDaemon.client;
+		traceSourceStage("subscribe to session and question updates");
 		await client.request("list_sessions", { includeEnded: true });
 		await client.request("list_questions");
+		traceSourceStage("start worker and wait for initial session update");
 		const started = await client.request("start_session", { cwd: paths.workspaceDir });
 		if (started.success !== true) throw new Error(`Source start failed: ${JSON.stringify(started)}`);
 		const session = (started.data as Frame).session as Frame;
@@ -286,6 +306,7 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		await client.waitForEvent((event) => event.type === "session_updated" && (event.session as Frame).sessionId === sessionId);
 		const attached = await client.request("attach_session", { sessionId, mode: "control" });
 		if (attached.success !== true) throw new Error(`Source attach failed: ${JSON.stringify(attached)}`);
+		traceSourceStage("send prompt and wait for provider request");
 		await client.request("session_rpc", {
 			sessionId,
 			runtimeInstanceId,
@@ -299,6 +320,7 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		const providerSocket = provider.socket();
 		if (!providerSocket) throw new Error("Headless provider worker did not connect");
 		providerSocket.write(`${JSON.stringify({ type: "response", requestId: request.id, message })}\n`);
+		traceSourceStage("wait for pending question update");
 		const asked = await client.waitForEvent(
 			(event) =>
 				event.type === "question_updated" &&
@@ -306,6 +328,7 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 				(event.question as Frame | undefined)?.state === "pending",
 		);
 		const questionId = (asked.question as Frame).questionId;
+		traceSourceStage("stop worker and wait for removal and cancellation");
 		const stopped = await client.request("stop_session", { sessionId, runtimeInstanceId });
 		if (stopped.success !== true) throw new Error(`Source stop failed: ${JSON.stringify(stopped)}`);
 		await client.waitForEvent((event) => event.type === "session_removed" && event.sessionId === sessionId);
@@ -315,6 +338,7 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 				(event.question as Frame | undefined)?.questionId === questionId &&
 				(event.question as Frame | undefined)?.state === "cancelled",
 		);
+		traceSourceStage("project source events");
 		return {
 			sessions: sessionProjection(client.events, sessionId),
 			questions: questionProjection(client.events, sessionId),
