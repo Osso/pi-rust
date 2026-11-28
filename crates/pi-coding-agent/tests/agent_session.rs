@@ -3094,6 +3094,44 @@ async fn cycle_model_matches_frozen_for_unregistered_scope_and_changed_metadata(
 }
 
 #[tokio::test]
+async fn cycle_model_from_outside_the_scope_selects_its_first_or_last_entry() {
+    use pi_coding_agent::core::model_resolver::ScopedModel;
+
+    // Frozen agent-session.ts _cycleScopedModel (07507161d): an active model outside the scope cycles onto it.
+    let fixture = fixture().await;
+    let registered = fixture.session.model();
+    let mut outside = registered.clone();
+    outside.id = "faux-2".to_owned();
+    let scoped = |name: &str| {
+        let mut model = registered.clone();
+        model.name = name.into();
+        ScopedModel {
+            model,
+            thinking_level: None,
+        }
+    };
+    let cases = [
+        (vec![scoped("Only")], CycleDirection::Forward, "Only"),
+        (vec![scoped("Only")], CycleDirection::Backward, "Only"),
+        (vec![scoped("First"), scoped("Last")], CycleDirection::Forward, "First"),
+        (vec![scoped("First"), scoped("Last")], CycleDirection::Backward, "Last"),
+    ];
+    for (scope, direction, expected) in cases {
+        fixture
+            .session
+            .set_model(outside.clone())
+            .await
+            .expect("set outside model");
+        fixture.session.set_scoped_models(scope);
+        let result = fixture.session.cycle_model(direction).await.expect("cycle");
+        let result = result.expect("cycling from outside the scope selects a scoped model");
+        assert_eq!(result.model.name, expected);
+        assert!(result.is_scoped);
+        assert_eq!(fixture.session.model().id, registered.id);
+    }
+}
+
+#[tokio::test]
 async fn codex_quota_exhaustion_does_not_select_other_accounts_like_frozen() {
     let fixture = fixture_with_multi_agent(
         Default::default(),
