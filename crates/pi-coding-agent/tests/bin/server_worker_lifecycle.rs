@@ -281,7 +281,7 @@ async fn verify_active_worker_updates(
             JsValue::Array(
                 ["get_state", "get_messages", "get_agents"]
                     .into_iter()
-                    .map(JsValue::String)
+                    .map(|command| JsValue::String(command.into()))
                     .collect(),
             ),
         ),
