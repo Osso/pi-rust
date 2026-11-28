@@ -22,10 +22,11 @@ pub mod server_hub;
 pub mod server_launch;
 pub mod server_question_handlers;
 pub mod server_question_utils;
+pub mod server_restore;
 pub mod server_session_admin;
+pub mod server_session_agents;
 #[cfg(unix)]
 pub mod server_spoke_link;
-pub mod server_wire;
 pub mod server_worker;
 pub mod session_picker;
 pub mod sessions_command;

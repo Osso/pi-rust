@@ -1125,6 +1125,20 @@ pub fn list_active_session_metadata(
     list_session_metadata_by_archive_state(&control_db_path.into(), Some(false))
 }
 
+/// `listActiveMainSessionMetadata`: non-archived main sessions, newest first.
+pub fn list_active_main_session_metadata(
+    control_db_path: impl Into<JsString>,
+) -> Result<Vec<SessionMetadata>, ControlDbError> {
+    list_resume_session_metadata(
+        control_db_path,
+        &ResumeSessionMetadataOptions {
+            archived: false,
+            cwd: None,
+            session_path_prefix: None,
+        },
+    )
+}
+
 /// `listArchivedSessionMetadata`.
 pub fn list_archived_session_metadata(
     control_db_path: impl Into<JsString>,

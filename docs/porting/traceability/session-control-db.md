@@ -241,6 +241,10 @@ Source commit `ab81ea03b` moves the registration and session-health helper block
 
 The `ab81ea03b` extraction added no behavior. VERIFIED: the e731 re-pin adds `registerTemporaryRuntimeMailboxWaiter` and `SessionOpenElsewhereError`; `266dd520c` changes temporary routes to require an agent ID. Rust exposes `register_temporary_runtime_mailbox_waiter` and `ControlDbErrorKind::SessionOpenElsewhere`. `suite_session_1::repin_storage_control_eligibility` passes 4/4: it checks source/native live-owner refusal, typed source error identity, unique agent-scoped routes for one session, duplicate rejection, normal route-specific cleanup, stale cleanup after runtime replacement, and absence of session-health rows. Logs: `/tmp/pi-rust-repin3/core-tools/temporary-mailbox-waiter-test.log`, `runtime-mailbox-clippy.log`, and `runtime-mailbox-check.log`. Callers remain with cli-ext (`supervisor/inspect-session`) and core-modes (`interactive-mode`). Snapshot-race retry/exhaustion and several process-identity variants remain unisolated.
 
+## Re-pin 293fea626: main metadata index (`465144318`)
+
+`initialize_schema` creates the partial `session_metadata_main_idx` on `archived_at` with predicate `is_subagent = 0` after adding missing metadata columns. `list_active_main_session_metadata` reuses the existing main-only newest-first query with no cwd/prefix filter; the public parent module exports it and `list_sessions` calls it. The `active_main_session_query_and_partial_index_match_both_initializers` test inspects the persisted partial index before peer initialization and cross-reads native/frozen written main, child and archived records in both initialization orders. Both this test and the existing byte-exact `schema_text_and_pragmas_match_the_typescript_module` pass.
+
 ## Session metadata storage
 
 **VERIFIED:** `1548654da` extracts the metadata helpers. `5e44c5d3d` adds `isSessionRootIndexed` and `markSessionRootIndexed`, and changes `listResumeSessionMetadata` to return an empty array when no rows match. `91f3a0265` adds `name_revision` to metadata upserts so an omitted incoming name does not overwrite an external name.

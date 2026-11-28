@@ -838,7 +838,7 @@ fn execute_questions(
         let abort_subscription =
             subscribe_question_abort(if parsed.blocking { signal.as_ref() } else { None }, &race, &ui);
         let request: JsString = tool_call_id.clone().into();
-        let dialog_options = if mode == ExtensionMode::Tui {
+        let mut dialog_options = if mode == ExtensionMode::Tui {
             None
         } else {
             let controller = AbortController::new();
@@ -857,6 +857,11 @@ fn execute_questions(
             Arc::clone(&race),
             ui.clone(),
         )?;
+        if supervisor.is_some()
+            && let Some(options) = dialog_options.as_mut()
+        {
+            options.review = Some(crate::core::extensions::types::ExtensionUiQuestionReview::Supervisor);
+        }
         let (queue, pending) = queue_questions(
             ui.clone(),
             notification_session_manager,

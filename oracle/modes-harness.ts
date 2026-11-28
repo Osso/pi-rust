@@ -27,7 +27,9 @@ function requiredEnv(name: string): string {
 }
 
 function harnessTools(): string[] {
-	return JSON.parse(process.env.PI_HARNESS_TOOLS_JSON ?? "[]");
+	const tools: string[] = JSON.parse(process.env.PI_HARNESS_TOOLS_JSON ?? "[]");
+	if (process.env.PI_HARNESS_BASH_TOOL === "1") tools.push("bash");
+	return tools;
 }
 
 function endTurnTool(): unknown {

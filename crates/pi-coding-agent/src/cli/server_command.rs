@@ -1,5 +1,6 @@
 //! Server command state types mapped from `coding-agent/src/cli/server-command.ts`.
 
+use std::process::ExitStatus;
 use std::sync::{Arc, Mutex};
 
 use indexmap::{IndexMap, IndexSet};
@@ -20,6 +21,7 @@ pub struct DirectQuestion {
     pub blocking: bool,
     pub created_at: JsString,
     pub questions: JsValue,
+    pub supervisor_review: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -129,11 +131,11 @@ fn response_frame(frame: &JsObject, success: bool) -> JsObject {
 
 pub struct WorkerProcess {
     terminate: Mutex<Option<oneshot::Sender<oneshot::Sender<bool>>>>,
-    exited: watch::Receiver<bool>,
+    exited: watch::Receiver<Option<ExitStatus>>,
 }
 
 impl WorkerProcess {
-    pub fn new(terminate: oneshot::Sender<oneshot::Sender<bool>>, exited: watch::Receiver<bool>) -> Self {
+    pub fn new(terminate: oneshot::Sender<oneshot::Sender<bool>>, exited: watch::Receiver<Option<ExitStatus>>) -> Self {
         Self {
             terminate: Mutex::new(Some(terminate)),
             exited,
@@ -153,11 +155,14 @@ impl WorkerProcess {
         acknowledged.await.unwrap_or(false)
     }
 
-    pub async fn wait_exit(&self) {
+    pub async fn wait_exit(&self) -> Option<ExitStatus> {
         let mut exited = self.exited.clone();
-        while !*exited.borrow() {
+        loop {
+            if let Some(status) = *exited.borrow_and_update() {
+                return Some(status);
+            }
             if exited.changed().await.is_err() {
-                break;
+                return None;
             }
         }
     }

@@ -93,6 +93,7 @@ export async function configureRpcResources(
 		uiProbe?: boolean;
 		questionsProbe?: boolean;
 		questionsTimeout?: number;
+		questionsReview?: boolean;
 		stateProbe?: boolean;
 		fireProbe?: boolean;
 		shutdownCommand?: boolean;
@@ -229,7 +230,7 @@ export async function configureRpcResources(
 									multiSelect: false,
 								},
 							],
-							{ blocking: true, toolCallId: "tool-42", timeout: config.questionsTimeout },
+							{ blocking: true, toolCallId: "tool-42", timeout: config.questionsTimeout, ...(config.questionsReview ? { review: "supervisor" as const } : {}) },
 						);
 						writeFileSync(join(root, "questions-report.json"), JSON.stringify(result));
 					},

@@ -208,7 +208,12 @@ pub(crate) fn direct_question_summary(
     summary.insert(JsString::from("questions"), question.questions.clone());
     insert_string(&mut summary, "createdAt", question.created_at.clone());
     insert_string(&mut summary, "state", "pending".into());
-    insert_string(&mut summary, "review", "none".into());
+    let review = if question.supervisor_review {
+        "supervisor"
+    } else {
+        "none"
+    };
+    insert_string(&mut summary, "review", review.into());
     summary.insert(JsString::from("answerable"), JsValue::Bool(true));
     summary
 }

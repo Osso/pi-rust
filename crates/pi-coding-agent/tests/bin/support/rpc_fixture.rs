@@ -32,6 +32,7 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
     let sandbox_selector_probe = config.get("selectorProbe").and_then(JsValue::as_string) == Some(&"sandbox".into());
     let questions_probe = config.get("questionsProbe").and_then(JsValue::as_bool) == Some(true);
     let questions_timeout = config.get("questionsTimeout").and_then(JsValue::as_f64);
+    let questions_review = config.get("questionsReview").and_then(JsValue::as_bool) == Some(true);
     let state_probe = config.get("stateProbe").and_then(JsValue::as_bool) == Some(true);
     let fire_probe = config.get("fireProbe").and_then(JsValue::as_bool) == Some(true);
     let shutdown_command = config.get("shutdownCommand").and_then(JsValue::as_bool) == Some(true);
@@ -323,6 +324,9 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
                             timeout: questions_timeout,
                             blocking: Some(true),
                             tool_call_id: Some("tool-42".into()),
+                            review: questions_review.then_some(
+                                pi_coding_agent::core::extensions::types::ExtensionUiQuestionReview::Supervisor,
+                            ),
                             ..Default::default()
                         };
                         let result = ui

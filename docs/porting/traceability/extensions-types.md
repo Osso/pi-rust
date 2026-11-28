@@ -192,3 +192,7 @@ dependencies (claim ID and general exec cwd). Corrected locally; no runtime PASS
 
 
 Callable-status prerequisite (2026-10-24): set_status takes Option<ExtensionStatus> and returns Result<(),CallbackError>. The no-op default returns Ok without evaluating a callback; interactive storage and RPC evaluation follow the [status contract](../../specs/extension-status.md). Existing extension/example callers use Text wrapping and Result propagation only.
+
+## Re-pin 293fea626 — server lane
+
+Extension UI dialog options add optional `ExtensionUiQuestionReview::Supervisor`; omission remains the default. `rpc_supervisor_question_review_matches_frozen_dialog_wire` proves exact request/response frames.
