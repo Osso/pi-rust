@@ -724,7 +724,7 @@ impl RpcUiContext {
 impl ExtensionUiContext for RpcUiContext {
     // Frozen RPC sandbox selection reports this error after saving the profile.
     fn theme(&self) -> Result<Arc<crate::modes::interactive::theme::Theme>, CallbackError> {
-        Err("Theme not initialized. Call initTheme() first.".into())
+        crate::modes::interactive::theme::try_current_theme().map_err(CallbackError::from)
     }
 
     fn select<'a>(

@@ -22,7 +22,7 @@
 
 **VERIFIED (pinned source diff):** `rpc-mode.ts` adds `questions` requests with `blocking` and `toolCallId`, converts answer frames to the typed result, emits `extension_ui_dismiss` on abort/timeout, and streams `working_status` for `setWorkingMessage`.
 
-**Native mapping:** `RpcUiContext` sends question requests with optional question-option `preview`, maps answers/cancellation, emits dismiss events from the abort/timeout settlement path, and writes `working_status` records. **VERIFIED (Node v26.11.1 + Rust):** question answer roundtrip/timeout pass 2/2; working-status events pass in `rpc_fire_and_forget_ui_methods_emit_exact_requests_without_editor_state` 1/1. The built-in tool's RPC dispatch, FIFO, and Supervisor/abort races are covered separately in [ask_questions traceability](ask-questions.md#re-pin-4d836f6c5-rpc-question-ui).
+**Native mapping:** `RpcUiContext` sends question requests with optional question-option `preview`, maps answers/cancellation, emits dismiss events from the abort/timeout settlement path, and writes `working_status` records. Its `theme` getter reads the initialized global theme with `try_current_theme`, matching the frozen getter. **VERIFIED (Node v26.11.1 + Rust):** question answer roundtrip/timeout pass 2/2; working-status events pass in `rpc_fire_and_forget_ui_methods_emit_exact_requests_without_editor_state` 1/1; `rpc_noop_surface_and_both_theme_setter_overloads_match_frozen` compares the initialized theme surface 1/1. The built-in tool's RPC dispatch, FIFO, and Supervisor/abort races are covered separately in [ask_questions traceability](ask-questions.md#re-pin-4d836f6c5-rpc-question-ui).
 
 ## Re-pin 4d836f6c5: information, session, and selector dispatch
 
