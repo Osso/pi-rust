@@ -259,12 +259,13 @@ async function stopDaemon(daemon: ChildProcess, runtimeDir: string): Promise<voi
 }
 
 function findWorkerChildPid(parentPid: number): number {
-	const result = spawnSync("ps", ["-A", "-o", "ppid=,pid="], { encoding: "utf8" });
+	// tsx also gives the source daemon an esbuild service child; the worker retitles itself, so skip esbuild.
+	const result = spawnSync("ps", ["-A", "-o", "ppid=,pid=,comm="], { encoding: "utf8" });
 	if (result.error) throw result.error;
 	if (result.status !== 0) throw new Error(`ps failed: ${result.stderr}`);
 	const childPids = result.stdout.split("\n").flatMap((line) => {
-		const [candidateParent, childPid] = line.trim().split(/\s+/).map(Number);
-		return candidateParent === parentPid && Number.isInteger(childPid) ? [childPid] : [];
+		const [candidateParent, childPid, command] = line.trim().split(/\s+/);
+		return Number(candidateParent) === parentPid && command !== "esbuild" ? [Number(childPid)] : [];
 	});
 	if (childPids.length !== 1) throw new Error(`Expected one worker child under ${parentPid}, found ${childPids}`);
 	return childPids[0];
@@ -584,5 +585,6 @@ async function main(): Promise<void> {
 
 void main().catch((error: unknown) => {
 	console.error(error);
-	process.exitCode = 1;
+	// Exit at once so the Rust harness sees EOF instead of waiting on leftover daemon handles.
+	process.exit(1);
 });

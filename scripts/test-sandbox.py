@@ -139,10 +139,12 @@ def private_environment(state, test_tools, node_directory=None):
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "PYTHONDONTWRITEBYTECODE": "1",
+        # Fixed terminal identity: Rust and TS oracles derive color mode from it, so a host
+        # without COLORTERM must not change frozen render comparisons.
+        "TERM": "xterm-256color",
+        "COLORTERM": "truecolor",
     }
     for key in [
-        "TERM",
-        "COLORTERM",
         "LANG",
         "LC_ALL",
         "NO_COLOR",
