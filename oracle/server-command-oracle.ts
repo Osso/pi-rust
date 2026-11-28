@@ -35,6 +35,7 @@ type Frame = Record<string, unknown>;
 type Request = {
 	id: number;
 	frame: Frame;
+	hub?: { hostId: string; sessions: Frame[]; questions?: Frame[] };
 	worker?: {
 		sessionId: string;
 		runtimeInstanceId: string;
@@ -147,6 +148,15 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 		serverInstanceId: "server-instance",
 		revisions: { sessions: 3, questions: 4 },
 		publishUpdates: () => undefined,
+		hub: request.hub
+			? {
+					hostId: request.hub.hostId,
+					cachedSessions: () =>
+						(request.hub?.sessions ?? []).map((session) => ({ ...session, hostId: request.hub?.hostId, stale: false })),
+					cachedQuestions: () =>
+						(request.hub?.questions ?? []).map((question) => ({ ...question, hostId: request.hub?.hostId, stale: false })),
+				}
+			: undefined,
 	};
 	await api.handleCommand(request.frame, client, state);
 	return { responses, writes };

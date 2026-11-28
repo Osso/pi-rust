@@ -440,6 +440,113 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
     );
 }
 
+#[tokio::test]
+async fn list_sessions_combines_local_and_cached_spoke_sessions() {
+    let source_state = tempfile::tempdir().expect("source state directory");
+    let source_agent = tempfile::tempdir().expect("source agent directory");
+    let native_state = tempfile::tempdir().expect("native state directory");
+    let native_agent = tempfile::tempdir().expect("native agent directory");
+    seed_ended_session(source_state.path(), "local-session");
+    seed_ended_session(native_state.path(), "local-session");
+
+    let state_env_name = pi_coding_agent::config::env_state_dir();
+    let agent_env_name = pi_coding_agent::config::env_agent_dir();
+    let source_env = [
+        (
+            state_env_name.as_str(),
+            OsString::from(source_state.path().display().to_string()),
+        ),
+        (
+            agent_env_name.as_str(),
+            OsString::from(source_agent.path().display().to_string()),
+        ),
+    ];
+    let native_env = [
+        (state_env_name.clone(), native_state.path().display().to_string()),
+        (agent_env_name.clone(), native_agent.path().display().to_string()),
+    ];
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().expect("server test environment lock");
+    let _environment = EnvironmentGuard::new(&native_env);
+    let remote_session = json!({"sessionId":"spoke-session","status":"ended"});
+    let frame = json!({"id":"list-mixed","type":"list_sessions"});
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    let expected = source_request(
+        &mut source,
+        &json!({
+            "id":1,
+            "frame":frame.clone(),
+            "hub":{"hostId":"hub-host","sessions":[remote_session.clone()]}
+        }),
+    );
+
+    let JsValue::Object(remote_session) = parse_lossless(remote_session.to_string()).expect("remote row parses") else {
+        panic!("remote session is an object");
+    };
+    let mut hub = ServerHub::new("hub-host".into());
+    let link = hub
+        .register("spoke-host".into(), "spoke-instance".into(), Arc::new(|_| {}))
+        .expect("register spoke");
+    hub.accept(
+        &link,
+        &JsValue::object([
+            ("type", JsValue::String("response".into())),
+            ("id", JsValue::String("hub-1".into())),
+            ("success", JsValue::Bool(true)),
+            (
+                "data",
+                JsValue::object([("sessions", JsValue::Array(vec![JsValue::Object(remote_session)]))]),
+            ),
+        ]),
+    );
+
+    let output = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let output_sink = Arc::clone(&output);
+    let client = Arc::new(Mutex::new(Client {
+        send: Arc::new(move |response| output_sink.lock().expect("client output lock").push(response)),
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+    }));
+    let state = ServerState {
+        workers: Arc::new(Mutex::new(IndexMap::new())),
+        server_instance_id: "server-instance".into(),
+        revisions: Arc::new(Mutex::new(RevisionCounters {
+            sessions: 3,
+            questions: 4,
+        })),
+        publish_updates: Arc::new(|| {}),
+        hub: Mutex::new(Some(hub)),
+    };
+    handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
+
+    let actual = stringify_lossless(&JsValue::object([
+        (
+            "responses",
+            JsValue::Array(output.lock().expect("client output lock").clone()),
+        ),
+        ("writes", JsValue::Array(Vec::new())),
+    ]));
+    let expected = stringify_lossless(expected.get("result").expect("oracle result"));
+    let expected = expected.replace(
+        &source_state.path().display().to_string(),
+        &native_state.path().display().to_string(),
+    );
+    assert_eq!(actual, expected);
+    assert!(
+        client
+            .lock()
+            .expect("client lock")
+            .subscriptions
+            .lock()
+            .expect("subscriptions lock")
+            .contains(&pi_coding_agent::cli::server_command::Subscription::Sessions)
+    );
+}
+
 fn source_request(source: &mut oracle::TsOracle, request: &Value) -> JsValue {
     let request = parse_lossless(request.to_string()).expect("source request parses");
     source.request(&request)
