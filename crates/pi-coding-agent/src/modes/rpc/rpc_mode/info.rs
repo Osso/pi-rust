@@ -2,14 +2,17 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use indexmap::IndexMap;
 use pi_agent_core::agent::types::AgentEvent;
 use pi_ai::request::CallbackError;
 use pi_ai::types::InputSource;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
+use pi_tui::keybindings::{KeyId, KeybindingsConfig};
 use serde::Serialize;
 use tokio::sync::oneshot;
 
 use crate::core::agent_session::{AgentSession, AgentSessionEvent};
+use crate::core::extensions::types::ExtensionShortcut;
 use crate::core::keybindings::KeybindingsManager;
 use crate::core::model_resolver::{ScopedModel, resolve_model_scope};
 use crate::core::share_gist::create_session_gist;
@@ -33,7 +36,7 @@ pub(super) async fn dispatch_info(
         "get_keybindings" => get_keybindings_response(state, command, session)?,
         "get_scoped_models" => scoped_models_response(command, session)?,
         "set_scoped_models" => set_scoped_models_response(command, session).await?,
-        "continue" => return continue_session(session, command).await.map(Some),
+        "continue" => continue_session(session, command).await?,
         "reload" => reload_session(state, session, command).await?,
         "import_session" => import_session(state, command).await?,
         "set_cwd" => set_cwd(state, session, command).await?,
@@ -108,27 +111,42 @@ fn get_keybindings_response(
     let manager = KeybindingsManager::create(state.agent_dir.as_ref()).map_err(CallbackError::from)?;
     let keybindings = manager.get_effective_config();
     let shortcuts = session.extension_runner().get_shortcuts(&keybindings);
-    let mut keybindings_object = JsObject::new();
-    for (key, keys) in keybindings {
-        let value = match keys.as_slice() {
-            [single] => JsValue::String(single.clone()),
-            _ => JsValue::Array(keys.into_iter().map(JsValue::String).collect()),
-        };
-        keybindings_object.insert(key, value);
-    }
-    let mut shortcuts_object = JsObject::new();
-    for (key, shortcut) in shortcuts {
-        let mut value = JsObject::new();
-        if let Some(description) = shortcut.description {
-            value.insert("description".into(), JsValue::String(description));
-        }
-        value.insert("extensionPath".into(), JsValue::String(shortcut.extension_path));
-        shortcuts_object.insert(key, JsValue::Object(value));
-    }
-    let mut data = JsObject::new();
-    data.insert("keybindings".into(), JsValue::Object(keybindings_object));
-    data.insert("shortcuts".into(), JsValue::Object(shortcuts_object));
+    let data = JsObject::from([
+        ("keybindings".into(), serialize_keybindings(keybindings)),
+        ("shortcuts".into(), serialize_shortcuts(shortcuts)),
+    ]);
     success_response(command, JsValue::Object(data))
+}
+
+fn serialize_keybindings(keybindings: KeybindingsConfig) -> JsValue {
+    let bindings = keybindings
+        .into_iter()
+        .map(|(key, keys)| {
+            let value = match keys.as_slice() {
+                [single] => JsValue::String(single.clone()),
+                _ => JsValue::Array(keys.into_iter().map(JsValue::String).collect()),
+            };
+            (key, value)
+        })
+        .collect();
+    JsValue::Object(bindings)
+}
+
+fn serialize_shortcuts(shortcuts: IndexMap<KeyId, ExtensionShortcut>) -> JsValue {
+    let shortcuts = shortcuts
+        .into_iter()
+        .map(|(key, shortcut)| (key, serialize_shortcut(shortcut)))
+        .collect();
+    JsValue::Object(shortcuts)
+}
+
+fn serialize_shortcut(shortcut: ExtensionShortcut) -> JsValue {
+    let mut value = JsObject::new();
+    if let Some(description) = shortcut.description {
+        value.insert("description".into(), JsValue::String(description));
+    }
+    value.insert("extensionPath".into(), JsValue::String(shortcut.extension_path));
+    JsValue::Object(value)
 }
 
 fn scoped_models_response(command: &JsValue, session: &AgentSession) -> Result<JsValue, CallbackError> {

@@ -1,6 +1,6 @@
 # RPC information-command traceability
 
-Frozen source: `packages/coding-agent/src/modes/rpc/rpc-info.ts` at `4d836f6c5` in [source-lock.json](../source-lock.json). The native handlers are in `crates/pi-coding-agent/src/modes/rpc/rpc_mode/info.rs`; command ingress remains in `rpc_mode/input.rs`.
+Frozen source: `packages/coding-agent/src/modes/rpc/rpc-info.ts` at `4d836f6c5` in [source-lock.json](../source-lock.json). The native handlers are in `crates/pi-coding-agent/src/modes/rpc/rpc_mode/info.rs`; command ingress remains in `rpc_mode/input.rs`, which uses `dispatch_info`'s match as the sole information-command classifier.
 
 ## Command map
 
@@ -9,7 +9,7 @@ Frozen source: `packages/coding-agent/src/modes/rpc/rpc-info.ts` at `4d836f6c5` 
 | `get_tools` | Return only active tools as `{name, description}` records. | `rpc_info_commands_match_frozen_wire_data` compares frozen/native output. |
 | `get_extensions` | Return loaded extension paths and load errors; omit other extension fields. | Same process differential; includes empty extension and error lists. |
 | `get_changelog` | Parse the package changelog, normalize links, and return the frozen empty-result message when there are no entries. | Same process differential using the pinned changelog in the native fixture. |
-| `get_keybindings` | Return the effective keybinding object and `Object.fromEntries`-shaped shortcut map. A resolved binding with one key is a string; zero or multiple keys are arrays. | Same process differential compares the full default object. The Rust map uses the effective key count, matching `KeybindingsManager.getResolvedBindings()`. |
+| `get_keybindings` | Read the effective keybindings and shortcuts; `serialize_keybindings` and `serialize_shortcuts` produce the same objects without further I/O. A resolved binding with one key is a string; zero or multiple keys are arrays. | Same process differential compares the full default object. The Rust map uses the effective key count, matching `KeybindingsManager.getResolvedBindings()`. |
 | `get_scoped_models`, `set_scoped_models` | Return `{models:[{provider,id,thinkingLevel?}]}`; accept only string-ID arrays and return the frozen validation response otherwise. | Same process differential covers empty, set, and read-back cases. |
 | `get_project_trust`, `set_project_trust` | Read or write the current-cwd decision and return `{cwd, decision, path}`. | Same process differential covers unset, trusted, and read-back states. |
 | `continue` | Abort when already streaming with no queued messages; otherwise start the continuation/interrupt and respond at run start, or report a pre-start failure. | Empty-session case: `rpc_info_commands_match_frozen_wire_data`. Restored-session continuation: `rpc_mode_continues_an_interrupted_restored_session`. |
