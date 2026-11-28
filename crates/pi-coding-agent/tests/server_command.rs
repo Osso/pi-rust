@@ -19,6 +19,7 @@ use pi_coding_agent::core::session_control_db::{
     claim_next_supervisor_request, complete_supervisor_request, get_control_db_path, post_supervisor_request,
     read_session_metadata, write_session_metadata,
 };
+use pi_coding_agent::utils::iso_time::{format_iso_millis, now_iso_string};
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -451,7 +452,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
                 dialog_id: "dialog-1".into(),
                 tool_call_id: "tool-1".into(),
                 blocking: true,
-                created_at: "2026-11-27T12:00:00.000Z".into(),
+                created_at: now_iso_string().into(),
                 questions: JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
             },
         )]),
@@ -980,7 +981,7 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
     let machine_snapshot = json!([{
         "hostId":"hub-host",
         "status":"online",
-        "lastSeenAt":"2026-11-27T12:00:00.000Z"
+        "lastSeenAt":now_iso_string()
     }]);
     let frame = json!({"id":"machines","type":"list_machines"});
     let mut source = oracle::TsOracle::spawn_with_environment(
@@ -1135,6 +1136,7 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
     let settings = r#"{"supervisor":{"sessionId":"supervisor-local"}}"#;
     std::fs::write(source_agent.path().join("settings.json"), settings).expect("write source settings");
     std::fs::write(native_agent.path().join("settings.json"), settings).expect("write native settings");
+    let (created_at, revised_at) = question_fixture_timestamps(pi_js_compat::date::js_now_millis() as i64);
     for (root, agent) in [
         (source_state.path(), source_agent.path()),
         (native_state.path(), native_agent.path()),
@@ -1142,7 +1144,7 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         for id in ["rename-session", "archive-session", "delete-session"] {
             seed_ended_session(root, id);
         }
-        seed_answered_agent_question(root);
+        seed_answered_agent_question(root, &created_at, &revised_at);
         assert!(agent.join("settings.json").exists());
     }
     let state_env_name = pi_coding_agent::config::env_state_dir();
@@ -1193,7 +1195,12 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
             expected
         };
         assert_eq!(actual, expected, "frozen admin frame: {frame}");
-        if frame["type"] == "answer_question" || frame["type"] == "list_sessions" {
+        if frame["type"] == "answer_question" {
+            let accepted_answers = (frame["id"] == "answer-retry").then_some(&frame["answers"]);
+            assert_agent_answer_result(&actual, accepted_answers);
+            continue;
+        }
+        if frame["type"] == "list_sessions" {
             continue;
         }
         let (id, source_path, native_path) = match frame["type"].as_str().unwrap() {
@@ -1424,13 +1431,14 @@ async fn escalated_open_and_cancelled_answers_match_frozen_handler() {
     std::fs::write(source_agent.path().join("settings.json"), settings).expect("write source settings");
     std::fs::write(native_agent.path().join("settings.json"), settings).expect("write native settings");
 
-    let source_open = seed_open_agent_question(source_state.path());
-    let source_cancelled = seed_open_agent_question(source_state.path());
-    let native_open = seed_open_agent_question(native_state.path());
-    let native_cancelled = seed_open_agent_question(native_state.path());
+    let (created_at, cancelled_at) = question_fixture_timestamps(pi_js_compat::date::js_now_millis() as i64);
+    let source_open = seed_open_agent_question(source_state.path(), &created_at);
+    let source_cancelled = seed_open_agent_question(source_state.path(), &created_at);
+    let native_open = seed_open_agent_question(native_state.path(), &created_at);
+    let native_cancelled = seed_open_agent_question(native_state.path(), &created_at);
     assert_eq!((source_open, source_cancelled), (native_open, native_cancelled));
-    mark_question_cancelled(source_state.path(), source_cancelled);
-    mark_question_cancelled(native_state.path(), native_cancelled);
+    mark_question_cancelled(source_state.path(), source_cancelled, &cancelled_at);
+    mark_question_cancelled(native_state.path(), native_cancelled, &cancelled_at);
 
     let state_env_name = pi_coding_agent::config::env_state_dir();
     let agent_env_name = pi_coding_agent::config::env_agent_dir();
@@ -1472,6 +1480,8 @@ async fn escalated_open_and_cancelled_answers_match_frozen_handler() {
             stringify_lossless(expected.get("result").expect("oracle result")),
             "frozen answer frame: {frame}"
         );
+        let accepted_answers = (status == "completed").then_some(&frame["answers"]);
+        assert_agent_answer_result(&actual, accepted_answers);
         let (source_status, source_response) =
             read_question_response(&get_control_db_path(source_state.path().display().to_string()), id);
         let (native_status, native_response) =
@@ -1489,7 +1499,29 @@ async fn escalated_open_and_cancelled_answers_match_frozen_handler() {
     }
 }
 
-fn seed_open_agent_question(root: &std::path::Path) -> i64 {
+fn assert_agent_answer_result(actual: &str, accepted_answers: Option<&Value>) {
+    let result: Value = serde_json::from_str(actual).expect("answer result is JSON");
+    let response = &result["responses"][0];
+    if let Some(answers) = accepted_answers {
+        assert_eq!(response["success"], json!(true));
+        assert_eq!(response["data"]["question"]["state"], "answered");
+        assert_eq!(&response["data"]["question"]["answers"], answers);
+        assert_eq!(response["data"]["delivery"], "delivered");
+    } else {
+        assert_eq!(response["success"], json!(false));
+        assert_eq!(response["error"]["code"], "already_resolved");
+    }
+}
+
+fn question_fixture_timestamps(now_ms: i64) -> (String, String) {
+    const HOUR_MS: i64 = 60 * 60 * 1_000;
+    (
+        format_iso_millis(now_ms - 2 * HOUR_MS),
+        format_iso_millis(now_ms - HOUR_MS),
+    )
+}
+
+fn seed_open_agent_question(root: &std::path::Path, created_at: &str) -> i64 {
     let db = get_control_db_path(root.display().to_string());
     let route = SupervisorReplyRoute {
         session_id: "requester-session".into(),
@@ -1528,13 +1560,13 @@ fn seed_open_agent_question(root: &std::path::Path) -> i64 {
         .expect("open question control database")
         .execute(
             "UPDATE supervisor_requests SET created_at = ?1 WHERE id = ?2",
-            params!["2026-11-27T11:00:00.000Z", request_id],
+            params![created_at, request_id],
         )
         .expect("set deterministic question timestamp");
     request_id
 }
 
-fn mark_question_cancelled(root: &std::path::Path, request_id: i64) {
+fn mark_question_cancelled(root: &std::path::Path, request_id: i64, completed_at: &str) {
     let db = get_control_db_path(root.display().to_string());
     let response = stringify_lossless(&JsValue::object([
         ("kind", JsValue::String("error".into())),
@@ -1544,7 +1576,7 @@ fn mark_question_cancelled(root: &std::path::Path, request_id: i64) {
         .expect("open question control database")
         .execute(
             "UPDATE supervisor_requests SET status = 'cancelled', completed_at = ?1, response_json = ?2 WHERE id = ?3",
-            params!["2026-11-27T12:00:00.000Z", response, request_id],
+            params![completed_at, response, request_id],
         )
         .expect("mark question cancelled");
 }
@@ -1569,7 +1601,7 @@ fn normalized_question_response(mut response: JsObject) -> JsObject {
     response
 }
 
-fn seed_answered_agent_question(root: &std::path::Path) {
+fn seed_answered_agent_question(root: &std::path::Path, created_at: &str, revised_at: &str) {
     let db = get_control_db_path(root.display().to_string());
     let route = SupervisorReplyRoute {
         session_id: "requester-session".into(),
@@ -1603,9 +1635,9 @@ fn seed_answered_agent_question(root: &std::path::Path) {
         &claim_token,
         &js_json::to_value(&json!({
             "kind":"answer",
-            "answers":{"Name":"Alice"},
+            "answers":{"Name":{"answer":"Alice","reason":""}},
             "answeredBy":"user",
-            "revisedAt":"2026-11-27T12:00:00.000Z"
+            "revisedAt":revised_at
         }))
         .expect("serialize frozen response"),
     )
@@ -1614,7 +1646,7 @@ fn seed_answered_agent_question(root: &std::path::Path) {
         .expect("open question control database")
         .execute(
             "UPDATE supervisor_requests SET created_at = ?1 WHERE id = ?2",
-            params!["2026-11-27T11:00:00.000Z", request_id],
+            params![created_at, request_id],
         )
         .expect("set deterministic question timestamp");
 }
