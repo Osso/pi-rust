@@ -62,6 +62,7 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
             "frame":{"id":"q-5","type":"answer_question","questionId":"q1","answers":{"Name":"Bob"}},
             "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","answeredDirectQuestion":true,"answeredAnswers":{"Name":"Alice"}}
         }),
+        json!({"id":9,"frame":{"id":"q-6","type":"answer_question","questionId":"q1","answers":[]}}),
     ];
     let mut source = oracle::TsOracle::spawn(
         "server-command-oracle.ts",
@@ -82,6 +83,73 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
         let actual = run_command(request["frame"].clone(), setup).await;
         let expected = expected.get("result").expect("oracle result");
         assert_eq!(actual, stringify_lossless(expected), "frozen request: {request}");
+    }
+}
+
+#[tokio::test]
+async fn missing_escalated_questions_match_frozen_handler_errors() {
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().expect("server test environment lock");
+    for (case, settings, expected) in [
+        (
+            "local-missing",
+            r#"{"supervisor":{"sessionId":"supervisor-local"}}"#,
+            "Question not found",
+        ),
+        (
+            "remote-store",
+            r#"{"supervisor":{"host":"remote-host"}}"#,
+            "Question not found on this host; the question store is on remote-host",
+        ),
+    ] {
+        let source_state = tempfile::tempdir().expect("source state directory");
+        let source_agent = tempfile::tempdir().expect("source agent directory");
+        let native_state = tempfile::tempdir().expect("native state directory");
+        let native_agent = tempfile::tempdir().expect("native agent directory");
+        std::fs::write(source_agent.path().join("settings.json"), settings).expect("write source settings");
+        std::fs::write(native_agent.path().join("settings.json"), settings).expect("write native settings");
+        let state_env_name = pi_coding_agent::config::env_state_dir();
+        let agent_env_name = pi_coding_agent::config::env_agent_dir();
+        let source_env = [
+            (
+                state_env_name.as_str(),
+                OsString::from(source_state.path().display().to_string()),
+            ),
+            (
+                agent_env_name.as_str(),
+                OsString::from(source_agent.path().display().to_string()),
+            ),
+        ];
+        let native_env = [
+            (state_env_name.clone(), native_state.path().display().to_string()),
+            (agent_env_name.clone(), native_agent.path().display().to_string()),
+        ];
+        let _environment = EnvironmentGuard::new(&native_env);
+        let mut source = oracle::TsOracle::spawn_with_environment(
+            "server-command-oracle.ts",
+            "packages/coding-agent/src/cli/server-command.ts",
+            &source_env,
+        );
+        let frame = json!({
+            "id":format!("missing-{case}"),
+            "type":"answer_question",
+            "questionId":"a404",
+            "answers":{"Name":"Alice"}
+        });
+        let expected_result = source_request(&mut source, &json!({"id":1,"frame":frame}));
+        let expected_result = expected_result.get("result").expect("oracle result");
+        let actual_result = run_command(frame.clone(), None).await;
+        assert_eq!(actual_result, stringify_lossless(expected_result), "{case}: {frame}");
+        let response = parse_lossless(&actual_result).expect("response parses");
+        let frames = response
+            .get("responses")
+            .and_then(JsValue::as_array)
+            .expect("response frames");
+        let error = frames
+            .first()
+            .and_then(|frame| frame.get("error"))
+            .expect("command error");
+        let message = error.get("message").and_then(JsValue::as_string);
+        assert_eq!(message, Some(&JsString::from(expected)));
     }
 }
 
