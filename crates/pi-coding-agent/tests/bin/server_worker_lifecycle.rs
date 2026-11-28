@@ -402,7 +402,7 @@ async fn verify_active_worker_updates(
         Some(&JsString::from("pending"))
     );
     let question_id = pending.get("questionId").expect("question ID").clone();
-    let (listed, mut list_events) = send_daemon_command(
+    let (listed, list_events) = send_daemon_command(
         client,
         JsValue::object([
             ("id", JsValue::String("sessions-after-prompt".into())),
@@ -493,6 +493,27 @@ async fn verify_active_worker_updates(
         project_question_event(&pending_question, session_id),
         project_question_event(&cancelled_question, session_id),
     ]);
+    let actual_summary = JsValue::object([
+        (
+            "firstMessage",
+            updated_summary
+                .get("firstMessage")
+                .expect("prompt first message")
+                .clone(),
+        ),
+        (
+            "messageCount",
+            updated_summary
+                .get("messageCount")
+                .expect("prompt message count")
+                .clone(),
+        ),
+    ]);
+    assert_eq!(
+        stringify_lossless(&actual_summary),
+        stringify_lossless(expected.get("summary").expect("frozen prompted session summary")),
+        "Rust and frozen daemon list the same prompt metadata"
+    );
     assert_eq!(
         stringify_lossless(&actual_sessions),
         stringify_lossless(expected.get("sessions").expect("frozen session events")),
@@ -1381,6 +1402,11 @@ fn append_test_worker_message(session_file: &str, cwd: &Path) {
         Some(&JsString::from(cwd.display().to_string())),
     )
     .expect("open worker session for message append");
+    let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
+    let control_db_path = get_control_db_path(state_root);
+    session
+        .set_metadata_control_db_path(Some(&control_db_path), Default::default())
+        .expect("bind worker session to control database");
     session
         .append_message(AgentMessage::User(UserMessage {
             role: UserRole::Tag,

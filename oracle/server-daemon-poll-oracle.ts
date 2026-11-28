@@ -1,14 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createConnection, createServer, type Socket } from "node:net";
-import {
-	mkdtempSync,
-	mkdirSync,
-	existsSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdtempSync, mkdirSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -78,7 +71,13 @@ class ServerClient {
 	}
 }
 
-function createPaths(): { tempDir: string; agentDir: string; sessionDir: string; workspaceDir: string; providerSocket: string } {
+function createPaths(): {
+	tempDir: string;
+	agentDir: string;
+	sessionDir: string;
+	workspaceDir: string;
+	providerSocket: string;
+} {
 	const tempDir = mkdtempSync(join(tmpdir(), "pi-server-poll-oracle-"));
 	const paths = {
 		tempDir,
@@ -100,11 +99,11 @@ function createPaths(): { tempDir: string; agentDir: string; sessionDir: string;
 						{
 							id: "headless-faux-1",
 							name: "Headless Faux",
-						reasoning: false,
-						input: ["text"],
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-						contextWindow: 128000,
-						maxTokens: 16384,
+							reasoning: false,
+							input: ["text"],
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+							contextWindow: 128000,
+							maxTokens: 16384,
 						},
 					],
 				},
@@ -194,8 +193,8 @@ async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket
 	delete storedSettings.supervisor;
 	writeFileSync(settingsPath, JSON.stringify(storedSettings));
 	const nodeOptions = [process.env.NODE_OPTIONS, `--require ${tsxPreflightPath}`, `--import ${tsxLoader}`]
-			.filter(Boolean)
-			.join(" ");
+		.filter(Boolean)
+		.join(" ");
 	const daemon = spawn(
 		process.execPath,
 		["--experimental-strip-types", "--import", pathToFileURL(preloadPath).href, cliPath, "server"],
@@ -251,7 +250,8 @@ function sessionProjection(events: Frame[], sessionId: string): Frame[] {
 		.filter((event) => event.sessionId === sessionId || (event.session as Frame | undefined)?.sessionId === sessionId)
 		.filter((event) => event.type === "session_updated" || event.type === "session_removed")
 		.map((event) => {
-			if (event.type === "session_removed") return { type: event.type, revision: event.revision, sessionId: "$session" };
+			if (event.type === "session_removed")
+				return { type: event.type, revision: event.revision, sessionId: "$session" };
 			const session = event.session as Frame;
 			return {
 				type: event.type,
@@ -311,7 +311,9 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		const session = (started.data as Frame).session as Frame;
 		const sessionId = session.sessionId as string;
 		const runtimeInstanceId = session.runtimeInstanceId as string;
-		await client.waitForEvent((event) => event.type === "session_updated" && (event.session as Frame).sessionId === sessionId);
+		await client.waitForEvent(
+			(event) => event.type === "session_updated" && (event.session as Frame).sessionId === sessionId,
+		);
 		const attached = await client.request("attach_session", { sessionId, mode: "control" });
 		if (attached.success !== true) throw new Error(`Source attach failed: ${JSON.stringify(attached)}`);
 		traceSourceStage("send prompt and wait for provider request");
@@ -336,6 +338,10 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 				(event.question as Frame | undefined)?.state === "pending",
 		);
 		const questionId = (asked.question as Frame).questionId;
+		const listed = await client.request("list_sessions");
+		if (listed.success !== true) throw new Error(`Source list failed: ${JSON.stringify(listed)}`);
+		const sessionSummary = ((listed.data as Frame).sessions as Frame[]).find((item) => item.sessionId === sessionId);
+		if (!sessionSummary) throw new Error("Source list omitted the prompted session");
 		traceSourceStage("stop worker and wait for removal and cancellation");
 		const stopped = await client.request("stop_session", { sessionId, runtimeInstanceId });
 		if (stopped.success !== true) throw new Error(`Source stop failed: ${JSON.stringify(stopped)}`);
@@ -352,6 +358,10 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		return {
 			sessions: sessionProjection(client.events, sessionId),
 			questions: questionProjection(client.events, sessionId),
+			summary: {
+				firstMessage: sessionSummary.firstMessage,
+				messageCount: sessionSummary.messageCount,
+			},
 		};
 	} finally {
 		await cleanup();
