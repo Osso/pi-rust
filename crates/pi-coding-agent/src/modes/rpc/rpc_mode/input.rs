@@ -236,100 +236,114 @@ fn decode_core_image(value: &JsValue, field: &str) -> Result<pi_ai::types::Image
 pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> Result<Option<JsValue>, CallbackError> {
     property(command, "id")?;
     let raw_type = property(command, "type")?;
-    let tag = raw_type
+    let Some(tag) = raw_type
         .and_then(JsValue::as_string)
-        .and_then(|name| name.to_utf8().ok());
-    let tag = tag.as_deref();
-    if tag == Some("prompt") {
-        let message = core_field(command, "message", "prompt.message", "a string")?;
-        let images = core_images(command, "prompt.images", false)?;
-        let streaming = optional_core_field(
-            command,
-            "streamingBehavior",
-            "prompt.streamingBehavior",
-            "steer or followUp",
-        )?;
-        start_prompt(
-            state,
-            command.get("id").cloned(),
-            message,
-            images,
-            streaming.map(to_session_streaming_behavior),
-        );
+        .and_then(|name| name.to_utf8().ok())
+    else {
+        return unknown_command_response(command).map(Some);
+    };
+    if tag == "prompt" {
+        dispatch_start_prompt(state, command)?;
         return Ok(None);
     }
     let session = state.current_session();
-    if let Some(
-        tag @ ("get_tools" | "get_extensions" | "get_changelog" | "share_session" | "get_keybindings"
-        | "get_scoped_models" | "set_scoped_models" | "continue" | "reload" | "import_session" | "set_cwd"
-        | "get_project_trust" | "set_project_trust"),
-    ) = tag
-    {
-        return super::info::dispatch_info(state, &session, command, tag).await;
+    if let Some(response) = super::info::dispatch_info(state, &session, command, &tag).await? {
+        return Ok(Some(response));
     }
-    if tag == Some("list_sessions") {
-        return super::sessions::dispatch_list_sessions(state, &session, command)
+    match tag.as_str() {
+        "list_sessions" => super::sessions::dispatch_list_sessions(state, &session, command)
             .await
-            .map(Some);
+            .map(Some),
+        tag @ ("get_agents" | "get_agent_messages" | "steer_agent") => {
+            dispatch_rpc_agent_command(state, &session, command, tag).await
+        }
+        tag => dispatch_session_command(state, &session, command, tag).await.map(Some),
     }
-    if let Some(tag @ ("get_agents" | "get_agent_messages" | "steer_agent")) = tag {
-        let (session_id, session_dir) = {
-            let session_manager = session.session_manager();
-            (
-                session_manager.get_session_id().clone(),
-                session_manager.get_session_dir().clone(),
-            )
-        };
-        return super::agents::dispatch_agent_command(state.agents.as_ref(), &session_id, &session_dir, command, tag)
-            .await;
-    }
+}
+
+fn dispatch_start_prompt(state: &Arc<RpcState>, command: &JsValue) -> Result<(), CallbackError> {
+    let message = core_field(command, "message", "prompt.message", "a string")?;
+    let images = core_images(command, "prompt.images", false)?;
+    let streaming = optional_core_field(
+        command,
+        "streamingBehavior",
+        "prompt.streamingBehavior",
+        "steer or followUp",
+    )?;
+    start_prompt(
+        state,
+        command.get("id").cloned(),
+        message,
+        images,
+        streaming.map(to_session_streaming_behavior),
+    );
+    Ok(())
+}
+
+async fn dispatch_rpc_agent_command(
+    state: &RpcState,
+    session: &AgentSession,
+    command: &JsValue,
+    tag: &str,
+) -> Result<Option<JsValue>, CallbackError> {
+    let (session_id, session_dir) = {
+        let session_manager = session.session_manager();
+        (
+            session_manager.get_session_id().clone(),
+            session_manager.get_session_dir().clone(),
+        )
+    };
+    super::agents::dispatch_agent_command(state.agents.as_ref(), &session_id, &session_dir, command, tag).await
+}
+
+async fn dispatch_session_command(
+    state: &Arc<RpcState>,
+    session: &AgentSession,
+    command: &JsValue,
+    tag: &str,
+) -> Result<JsValue, CallbackError> {
     let data = match tag {
-        Some(tag @ ("steer" | "follow_up" | "abort" | "interrupt")) => {
-            dispatch_prompting(&session, command, tag).await?
+        "steer" | "follow_up" | "abort" | "interrupt" => dispatch_prompting(session, command, tag).await?,
+        "new_session" | "switch_session" | "fork" | "clone" => {
+            dispatch_transition(state, session, command, tag).await?
         }
-        Some(tag @ ("new_session" | "switch_session" | "fork" | "clone")) => {
-            dispatch_transition(state, &session, command, tag).await?
+        "set_model" | "cycle_model" | "get_available_models" | "set_thinking_level" | "cycle_thinking_level" => {
+            dispatch_model(session, command, tag).await?
         }
-        Some(
-            tag
-            @ ("set_model" | "cycle_model" | "get_available_models" | "set_thinking_level" | "cycle_thinking_level"),
-        ) => dispatch_model(&session, command, tag).await?,
-        Some(
-            tag @ ("set_steering_mode"
-            | "set_follow_up_mode"
-            | "set_auto_compaction"
-            | "set_auto_retry"
-            | "set_session_name"
-            | "clear_session_name"),
-        ) => dispatch_settings(&session, command, tag)?,
-        Some(tag @ ("compact" | "bash" | "abort_retry" | "abort_bash" | "export_html")) => {
-            dispatch_operation(&session, command, tag).await?
+        "set_steering_mode"
+        | "set_follow_up_mode"
+        | "set_auto_compaction"
+        | "set_auto_retry"
+        | "set_session_name"
+        | "clear_session_name" => dispatch_settings(session, command, tag)?,
+        "compact" | "bash" | "abort_retry" | "abort_bash" | "export_html" => {
+            dispatch_operation(session, command, tag).await?
         }
-        Some("clear_queue") => {
+        "clear_queue" => {
             let (steering, follow_up) = session.clear_queue();
             Some(pi_js_compat::js_json!({"steering":steering,"followUp":follow_up}))
         }
-        Some("navigate_tree") => dispatch_navigate_tree(&session, command).await?,
-        Some("abort_branch_summary") => {
+        "navigate_tree" => dispatch_navigate_tree(session, command).await?,
+        "abort_branch_summary" => {
             session.abort_branch_summary();
             None
         }
-        Some(
-            tag @ ("get_state"
-            | "get_session_stats"
-            | "get_fork_messages"
-            | "get_entries"
-            | "get_tree"
-            | "get_last_assistant_text"
-            | "get_messages"
-            | "get_commands"),
-        ) => dispatch_query(state, &session, command, tag)?,
-        _ => {
-            let error = JsString::from("Unknown command: ") + string_value(raw_type)?;
-            return command_response(command, false, Some(("error", JsValue::String(error)))).map(Some);
-        }
+        "get_state"
+        | "get_session_stats"
+        | "get_fork_messages"
+        | "get_entries"
+        | "get_tree"
+        | "get_last_assistant_text"
+        | "get_messages"
+        | "get_commands" => dispatch_query(state, session, command, tag)?,
+        _ => return unknown_command_response(command),
     };
-    command_response(command, true, data.map(|data| ("data", data))).map(Some)
+    command_response(command, true, data.map(|data| ("data", data)))
+}
+
+fn unknown_command_response(command: &JsValue) -> Result<JsValue, CallbackError> {
+    let error = JsString::from("Unknown command: ") + string_value(command.get("type"))?;
+    command_response(command, false, Some(("error", JsValue::String(error))))
 }
 
 async fn dispatch_prompting(

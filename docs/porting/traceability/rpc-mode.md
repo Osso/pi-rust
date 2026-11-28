@@ -28,7 +28,7 @@
 
 **VERIFIED (pinned source diff):** `rpc-mode.ts` delegates RPC information commands, session listing, and approval/sandbox selectors to the current-pin `rpc-info.ts`, `rpc-sessions.ts`, and `rpc-selectors.ts` modules.
 
-**Native mapping:** `rpc_mode/input.rs` dispatches to `info.rs`, `sessions.rs`, or `selectors.rs`; `rpc_command_context_actions` binds both first-party selector flows to RPC UI dialogs. Module maps: [information commands](rpc-info.md), [session listing](rpc-sessions.md), and [selectors](rpc-selectors.md).
+**Native mapping:** `rpc_mode/input.rs` dispatches to the single information-command match in `info.rs`, session listing in `sessions.rs`, and a separate agent-command helper that captures the current session identity/directory. `rpc_command_context_actions` binds both first-party flows in `selectors.rs` to RPC UI dialogs. Module maps: [information commands](rpc-info.md), [session listing](rpc-sessions.md), and [selectors](rpc-selectors.md).
 
 **VERIFIED (Node v26.11.1 + Rust):** the final `differential_rpc_mode::rpc_` filter passes 50/50. It includes information/session responses, private-gist success, approval persistence, the sandbox theme-error notification with no status frame, and restored-session `continue`.
 
