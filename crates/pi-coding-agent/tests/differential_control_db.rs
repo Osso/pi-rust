@@ -777,7 +777,7 @@ fn detached_artifact_listing_reads_source_and_rust_databases() {
     let (_rust_directory, rust_db) = temp_db();
     let mut oracle = oracle::TsOracle::spawn("control-db-oracle.mts", "session-names:packages/coding-agent/src");
     let base = pi_js_compat::date::js_now_millis() as i64 - 10_000;
-    let time = |seconds| pi_coding_agent::utils::iso_time::format_iso_millis(base + seconds * 1_000);
+    let time = |seconds: i64| pi_coding_agent::utils::iso_time::format_iso_millis(base + seconds * 1_000);
     let created = time(0);
     let agents = [
         artifact_agent("eligible-bash", "completed", &created, &time(1), "Bash output"),
