@@ -32,7 +32,7 @@ enum WorkerSetup {
     ControlConflict,
 }
 
-static SERVER_ENVIRONMENT_LOCK: Mutex<()> = Mutex::new(());
+static SERVER_ENVIRONMENT_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
 
 #[tokio::test]
 async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
@@ -56,7 +56,7 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
         (state_env_name.clone(), native_state.path().display().to_string()),
         (agent_env_name.clone(), native_agent.path().display().to_string()),
     ];
-    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().expect("server test environment lock");
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let _environment = EnvironmentGuard::new(&native_env);
     let requests = [
         json!({"id":1,"frame":{"id":"u-1","type":"mystery"}}),
@@ -179,7 +179,7 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
 
 #[tokio::test]
 async fn missing_escalated_questions_match_frozen_handler_errors() {
-    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().expect("server test environment lock");
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     for (case, settings, expected) in [
         (
             "local-missing",
@@ -465,7 +465,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         (state_env_name.clone(), native_state.path().display().to_string()),
         (agent_env_name.clone(), native_agent.path().display().to_string()),
     ];
-    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().expect("server test environment lock");
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let _environment = EnvironmentGuard::new(&native_env);
     let remote_session = json!({"sessionId":"spoke-session","status":"ended"});
     let frame = json!({"id":"list-mixed","type":"list_sessions"});
@@ -479,7 +479,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         &json!({
             "id":1,
             "frame":frame.clone(),
-            "hub":{"hostId":"hub-host","sessions":[remote_session.clone()]}
+            "hub":{"hostId":"hub-host","spokeHostId":"spoke-host","sessions":[remote_session.clone()]}
         }),
     );
 
@@ -672,7 +672,7 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         (state_env_name.clone(), native_state.path().display().to_string()),
         (agent_env_name.clone(), native_agent.path().display().to_string()),
     ];
-    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().expect("server test environment lock");
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let _environment = EnvironmentGuard::new(&native_env);
     let mut source = oracle::TsOracle::spawn_with_environment(
         "server-command-oracle.ts",
@@ -803,7 +803,7 @@ async fn escalated_open_and_cancelled_answers_match_frozen_handler() {
         (state_env_name.clone(), native_state.path().display().to_string()),
         (agent_env_name.clone(), native_agent.path().display().to_string()),
     ];
-    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().expect("server test environment lock");
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let _environment = EnvironmentGuard::new(&native_env);
     let mut source = oracle::TsOracle::spawn_with_environment(
         "server-command-oracle.ts",

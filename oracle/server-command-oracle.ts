@@ -35,7 +35,7 @@ type Frame = Record<string, unknown>;
 type Request = {
 	id: number;
 	frame: Frame;
-	hub?: { hostId: string; sessions: Frame[]; questions?: Frame[] };
+	hub?: { hostId: string; spokeHostId?: string; sessions: Frame[]; questions?: Frame[] };
 	worker?: {
 		sessionId: string;
 		runtimeInstanceId: string;
@@ -152,7 +152,11 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 			? {
 					hostId: request.hub.hostId,
 					cachedSessions: () =>
-						(request.hub?.sessions ?? []).map((session) => ({ ...session, hostId: request.hub?.hostId, stale: false })),
+						(request.hub?.sessions ?? []).map((session) => ({
+							...session,
+							hostId: request.hub?.spokeHostId ?? request.hub?.hostId,
+							stale: false,
+						})),
 					cachedQuestions: () =>
 						(request.hub?.questions ?? []).map((question) => ({ ...question, hostId: request.hub?.hostId, stale: false })),
 				}
