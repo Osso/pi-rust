@@ -10693,6 +10693,25 @@ impl InteractiveMode {
         receiver.await.ok().flatten()
     }
 
+    /// Frozen renameSessionFromSelector: the active session renames through the live session,
+    /// other sessions through the control DB.
+    fn rename_session_from_selector(&self, path: &JsString, next_name: Option<&JsString>) -> Result<(), JsString> {
+        let Some(control_db_path) = self.options.control_db_path.as_ref() else {
+            return Ok(());
+        };
+        let session = self.session();
+        let is_active = session.session_manager().get_session_file() == Some(path);
+        if !is_active {
+            return crate::core::session_control_db::write_session_name(control_db_path, path, next_name, None)
+                .map(|_| ())
+                .map_err(|error| error.message().clone());
+        }
+        session
+            .set_session_name(next_name.filter(|name| !name.is_empty()), None)
+            .map(|_| ())
+            .map_err(|error| error.message().clone())
+    }
+
     fn show_session_selector(&self) {
         let session = self.session();
         let (cwd, session_dir, current_file) = {
@@ -10804,25 +10823,12 @@ impl InteractiveMode {
         let request_render: Rc<dyn Fn()> = Rc::new(move || {
             with_mode(mode_id, |mode| mode.ui.request_render());
         });
-        let rename_session: RenameSessionFn = {
-            let control_db_path = control_db_path.clone();
-            Rc::new(move |path: JsString, next_name: Option<JsString>| {
-                let control_db_path = control_db_path.clone();
-                Box::pin(async move {
-                    let Some(control_db_path) = control_db_path else {
-                        return Ok(());
-                    };
-                    crate::core::session_control_db::write_session_name(
-                        &control_db_path,
-                        &path,
-                        next_name.as_ref(),
-                        None,
-                    )
-                    .map_err(|error| error.message().clone())?;
-                    Ok(())
-                })
-            })
-        };
+        let rename_session: RenameSessionFn = Rc::new(move |path: JsString, next_name: Option<JsString>| {
+            let result = with_mode(mode_id, |mode| {
+                mode.rename_session_from_selector(&path, next_name.as_ref())
+            });
+            Box::pin(async move { result.unwrap_or(Ok(())) })
+        });
 
         let selector = Rc::new(tokio::sync::Mutex::new(SessionSelectorComponent::new(
             current_loader,
@@ -14299,6 +14305,46 @@ mod ui_tests {
             mismatches.is_empty(),
             "timeout reason/lifetime mismatches: {mismatches:?}"
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn resume_selector_rename_of_the_active_session_updates_the_live_session_like_frozen() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (built, _terminal, _faux, temp) = build_mode_with_persisted_session().await;
+                let control_db = js_path(&temp.path().join("selector-control.sqlite"));
+                let terminal: Rc<RefCell<dyn Terminal>> = Rc::new(RefCell::new(CaptureTerminal {
+                    rows: 24,
+                    columns: 80,
+                    writes: Vec::new(),
+                    titles: Vec::new(),
+                    events: Vec::new(),
+                    progress: Vec::new(),
+                    start_error: None,
+                    lifecycle_observer: None,
+                }));
+                let mode = InteractiveMode::new(
+                    built.runtime.clone(),
+                    InteractiveModeOptions {
+                        control_db_path: Some(control_db.clone()),
+                        ..Default::default()
+                    },
+                    Some(terminal),
+                )
+                .await
+                .unwrap();
+                let active = mode.session().session_manager().get_session_file().cloned().unwrap();
+                mode.rename_session_from_selector(&active, Some(&JsString::from("after")))
+                    .unwrap();
+                assert_eq!(
+                    mode.session().session_manager().get_session_name(),
+                    Some(JsString::from("after"))
+                );
+                mode.rename_session_from_selector(&active, Some(&JsString::from("")))
+                    .unwrap();
+                assert_eq!(mode.session().session_manager().get_session_name(), None);
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]

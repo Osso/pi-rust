@@ -879,3 +879,5 @@ VERIFIED (cross-lane instruction): Rust uses a local `GENERIC_GOAL_CONTINUATION`
 
 ## Re-pin 293fea626 (RPC/misc lane)
 24ea0bc42: accept absent previous multi-agent snapshot, publish current, and refresh selected child footer model when previous model differs. `viewed_child_footer_refreshes_after_store_model_update` verifies the rendered footer changes after the selected child's published model changes. 9e6b9eacd: import pi-ai narration classifier; `signed_thinking_end_refreshes_hidden_public_narration` verifies the rendering transition. Approved Mermaid delta unchanged.
+
+Bug hunt 2026-11-28 (pin 293fea626): the `/resume` selector rename now follows frozen `renameSessionFromSelector` (interactive-mode.ts:5896-5905). For the active session file it calls the live `set_session_name`, and an empty name clears it. Other files still write to the control DB. Before this fix, every path wrote to the control DB and skipped the live session. Proof: `resume_selector_rename_of_the_active_session_updates_the_live_session_like_frozen`.
