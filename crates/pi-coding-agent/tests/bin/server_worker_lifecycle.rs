@@ -122,16 +122,6 @@ async fn dispatch_daemon_polling() {
     let agent_env = pi_coding_agent::config::env_agent_dir();
     let state_env = pi_coding_agent::config::env_state_dir();
     let rename_capture = tempfile::NamedTempFile::new().expect("rename request capture path");
-    let source_env = [
-        (agent_env.as_str(), OsString::from(agent_dir.path().as_os_str())),
-        (state_env.as_str(), OsString::from(state_dir.path().as_os_str())),
-        ("HOME", OsString::from(home_dir.path().as_os_str())),
-    ];
-    let mut command_source = source_oracle::TsOracle::spawn_with_environment(
-        "server-command-oracle.ts",
-        "packages/coding-agent/src/cli/server-command.ts",
-        &source_env,
-    );
     let executable = std::env::current_exe().expect("test worker executable");
     let mut server = Command::new(executable)
         .arg("--daemon-server")
@@ -240,12 +230,83 @@ async fn dispatch_daemon_polling() {
             session_file: &session_file,
             worker_cwd: &worker_cwd,
         },
-        &mut command_source,
-        rename_capture.path(),
+    )
+    .await;
+    verify_worker_rename_after_polling(
+        &mut client,
+        WorkerRenameProcessPaths {
+            project_dir: project_dir.path(),
+            agent_dir: agent_dir.path(),
+            state_dir: state_dir.path(),
+            home_dir: home_dir.path(),
+            capture_path: rename_capture.path(),
+        },
     )
     .await;
     drop(client);
     stop_daemon(&mut server).await;
+}
+
+struct WorkerRenameProcessPaths<'a> {
+    project_dir: &'a Path,
+    agent_dir: &'a Path,
+    state_dir: &'a Path,
+    home_dir: &'a Path,
+    capture_path: &'a Path,
+}
+
+async fn verify_worker_rename_after_polling(client: &mut BufReader<UnixStream>, paths: WorkerRenameProcessPaths<'_>) {
+    let (started, _) = send_daemon_command(
+        client,
+        JsValue::object([
+            ("id", JsValue::String("rename-worker-start".into())),
+            ("type", JsValue::String("start_session".into())),
+            ("cwd", JsValue::String(paths.project_dir.display().to_string().into())),
+        ]),
+        "rename-worker-start",
+    )
+    .await;
+    assert_eq!(started.get("success").and_then(JsValue::as_bool), Some(true));
+    let session = started
+        .get("data")
+        .and_then(|data| data.get("session"))
+        .expect("renamed worker session summary");
+    let session_id = session
+        .get("sessionId")
+        .and_then(JsValue::as_string)
+        .expect("renamed worker session ID");
+    let runtime_id = session
+        .get("runtimeInstanceId")
+        .and_then(JsValue::as_string)
+        .expect("renamed worker runtime ID");
+    let session_path = session
+        .get("sessionPath")
+        .and_then(JsValue::as_string)
+        .expect("renamed worker session path");
+    let state_env = pi_coding_agent::config::env_state_dir();
+    let agent_env = pi_coding_agent::config::env_agent_dir();
+    let source_env = [
+        (state_env.as_str(), OsString::from(paths.state_dir.as_os_str())),
+        (agent_env.as_str(), OsString::from(paths.agent_dir.as_os_str())),
+        ("HOME", OsString::from(paths.home_dir.as_os_str())),
+    ];
+    let mut source = source_oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    let cwd = JsString::from(paths.project_dir.display().to_string());
+    let mut rename_context = WorkerRenameContext {
+        source: &mut source,
+        capture_path: paths.capture_path,
+        session_id,
+        runtime_id,
+        session_path,
+        cwd: &cwd,
+    };
+    for (request_number, name, expected_success) in [(1, "  Accepted  ", true), (2, "Refused", false), (3, "", true)] {
+        assert_worker_rename(client, &mut rename_context, request_number, name, expected_success).await;
+    }
 }
 
 struct ActiveWorkerUpdateContext<'a> {
@@ -267,12 +328,7 @@ struct WorkerRenameContext<'a> {
     cwd: &'a JsString,
 }
 
-async fn verify_active_worker_updates(
-    client: &mut BufReader<UnixStream>,
-    context: ActiveWorkerUpdateContext<'_>,
-    command_source: &mut source_oracle::TsOracle,
-    rename_capture_path: &Path,
-) {
+async fn verify_active_worker_updates(client: &mut BufReader<UnixStream>, context: ActiveWorkerUpdateContext<'_>) {
     let ActiveWorkerUpdateContext {
         started_response,
         started_event,
@@ -308,17 +364,6 @@ async fn verify_active_worker_updates(
         Some(&JsString::from("Stop the session before archiving it"))
     );
 
-    let mut rename_context = WorkerRenameContext {
-        source: command_source,
-        capture_path: rename_capture_path,
-        session_id,
-        runtime_id,
-        session_path: session_file,
-        cwd: worker_cwd,
-    };
-    for (request_number, name, expected_success) in [(1, "  Accepted  ", true), (2, "Refused", false), (3, "", true)] {
-        assert_worker_rename(client, &mut rename_context, request_number, name, expected_success).await;
-    }
     verify_worker_attach_and_rpc(client, socket_path, session_id, runtime_id, session_file, worker_cwd).await;
     verify_daemon_question_polling(
         client,
@@ -536,7 +581,7 @@ async fn verify_worker_attach_and_rpc(
         ("sessionPath", JsValue::String(session_file.clone())),
         ("cwd", JsValue::String(worker_cwd.clone())),
         ("testEnv", JsValue::String("from-overlay".into())),
-        ("requestNumber", JsValue::Number(4.0)),
+        ("requestNumber", JsValue::Number(1.0)),
         (
             "rpcResponses",
             JsValue::Array(
@@ -592,7 +637,7 @@ async fn verify_worker_attach_and_rpc(
         ("cwd", JsValue::String(worker_cwd.clone())),
         ("testEnv", JsValue::String("from-overlay".into())),
         ("attachmentMode", JsValue::String("control".into())),
-        ("requestNumber", JsValue::Number(7.0)),
+        ("requestNumber", JsValue::Number(4.0)),
         (
             "rpcResponses",
             JsValue::Array(vec![JsValue::String("get_state".into())]),
@@ -1064,7 +1109,7 @@ async fn verify_observer_rpc(
         ("frame", attach_frame.clone()),
         (
             "worker",
-            worker(8.0, None, &["get_state", "get_messages", "get_agents"]),
+            worker(5.0, None, &["get_state", "get_messages", "get_agents"]),
         ),
     ]));
     let expected_attach = source_attach
@@ -1109,7 +1154,7 @@ async fn verify_observer_rpc(
         let source_rpc = source.request(&JsValue::object([
             ("id", JsValue::Number((4 + index) as f64)),
             ("frame", frame.clone()),
-            ("worker", worker(11.0 + index as f64, Some("observe"), &[command_type])),
+            ("worker", worker(8.0 + index as f64, Some("observe"), &[command_type])),
         ]));
         let expected_rpc = source_rpc
             .get("result")
