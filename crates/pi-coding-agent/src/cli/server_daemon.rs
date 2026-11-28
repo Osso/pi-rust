@@ -421,8 +421,12 @@ async fn serve_connection(
         }
     };
     log_connection_exit(&outcome);
+    let is_hub_link = link.token.is_some();
     release_connection(link, &client, &state, &clients);
-    output.finish();
+    if is_hub_link {
+        // The cached offline link retains a writer; ordinary protocol commands release theirs after responding.
+        output.finish();
+    }
     drop(client);
     drop(output);
     finish_connection_writer(writer_task, outcome).await;
