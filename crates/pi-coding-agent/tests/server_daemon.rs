@@ -27,7 +27,6 @@ fn default_hub_command_matches_frozen_server_daemon() {
     assert_eq!(serde_json::json!(actual), expected["command"]);
 }
 
-#[test]
 #[tokio::test]
 async fn stdio_connector_missing_socket_error_matches_frozen_command() {
     let runtime = tempfile::tempdir().expect("runtime directory");
