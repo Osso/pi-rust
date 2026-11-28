@@ -1,24 +1,40 @@
 use std::io::{BufRead, Write};
+use std::path::Path;
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use indexmap::{IndexMap, IndexSet};
 use pi_coding_agent::cli::server_command::{Client, DirectQuestion, RevisionCounters, ServerState, SharedWorker};
 use pi_coding_agent::cli::server_command_handlers::{handle_command, release_client};
+use pi_coding_agent::cli::server_daemon::handle_server_command;
 use pi_coding_agent::cli::server_worker::{rpc_command, start_worker};
-use pi_coding_agent::core::session_control_db::{WritableSessionMetadata, get_control_db_path, write_session_metadata};
+use pi_coding_agent::core::session_control_db::{
+    WritableSessionMetadata, get_control_db_path, remove_session_metadata, write_session_metadata,
+};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::process::{Child, Command};
 use tokio::runtime::Builder;
 
 fn main() {
-    if std::env::args().any(|argument| argument == "--mode") {
+    let arguments = std::env::args().collect::<Vec<_>>();
+    if arguments.iter().any(|argument| argument == "--mode") {
         run_worker();
-    } else {
-        Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("test runtime builds")
-            .block_on(run_test());
+        return;
     }
+    let runtime = Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime builds");
+    if arguments.iter().any(|argument| argument == "--daemon-server") {
+        let status = runtime
+            .block_on(handle_server_command(&["server".to_owned()]))
+            .expect("daemon command is handled");
+        std::process::exit(status);
+    }
+    runtime.block_on(run_test());
 }
 
 async fn run_test() {
@@ -73,6 +89,7 @@ async fn run_test() {
     );
     stop_worker(&worker).await;
     dispatch_process_lifecycle(cwd.path()).await;
+    dispatch_daemon_polling().await;
 
     let missing_cwd = cwd.path().join("missing");
     let failed = start_worker(JsString::from(missing_cwd.display().to_string()), None, None)
@@ -82,6 +99,269 @@ async fn run_test() {
         .await
         .expect_err("closed stdin rejects the command");
     assert_eq!(error, JsString::from("RPC worker stdin is closed"));
+}
+
+async fn dispatch_daemon_polling() {
+    let runtime_dir = tempfile::tempdir().expect("daemon runtime directory");
+    let project_dir = tempfile::tempdir().expect("worker project directory");
+    let agent_dir = tempfile::tempdir().expect("worker agent directory");
+    let state_dir = tempfile::tempdir().expect("worker state directory");
+    let home_dir = tempfile::tempdir().expect("worker home directory");
+    let session_file = state_dir.path().join("sessions/daemon-worker.jsonl");
+    let socket_path = runtime_dir.path().join("pi/server.sock");
+    let agent_env = pi_coding_agent::config::env_agent_dir();
+    let state_env = pi_coding_agent::config::env_state_dir();
+    let executable = std::env::current_exe().expect("test worker executable");
+    let mut server = Command::new(executable)
+        .arg("--daemon-server")
+        .env("XDG_RUNTIME_DIR", runtime_dir.path())
+        .env(&agent_env, agent_dir.path())
+        .env(&state_env, state_dir.path())
+        .env("HOME", home_dir.path())
+        .env("PI_SERVER_WORKER_TEST_SESSION_FILE", &session_file)
+        .env("PI_SERVER_WORKER_TEST_SESSION_ID", "daemon-worker")
+        .env("PI_SERVER_WORKER_TEST_PERSIST_SESSION", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("daemon test process starts");
+    wait_for_daemon_socket(&mut server, &socket_path).await;
+
+    let socket = UnixStream::connect(&socket_path)
+        .await
+        .expect("daemon accepts a client");
+    let mut client = BufReader::new(socket);
+    for (id, request) in [
+        (
+            "hello",
+            JsValue::object([
+                ("id", JsValue::String("hello".into())),
+                ("type", JsValue::String("hello".into())),
+                ("version", JsValue::Number(1.0)),
+            ]),
+        ),
+        (
+            "sessions",
+            JsValue::object([
+                ("id", JsValue::String("sessions".into())),
+                ("type", JsValue::String("list_sessions".into())),
+            ]),
+        ),
+        (
+            "questions",
+            JsValue::object([
+                ("id", JsValue::String("questions".into())),
+                ("type", JsValue::String("list_questions".into())),
+            ]),
+        ),
+    ] {
+        let (response, _) = send_daemon_command(&mut client, request, id).await;
+        assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
+    }
+
+    let (started, mut start_events) = send_daemon_command(
+        &mut client,
+        JsValue::object([
+            ("id", JsValue::String("start".into())),
+            ("type", JsValue::String("start_session".into())),
+            ("cwd", JsValue::String(project_dir.path().display().to_string().into())),
+        ]),
+        "start",
+    )
+    .await;
+    assert_eq!(started.get("success").and_then(JsValue::as_bool), Some(true));
+    let started_session = started
+        .get("data")
+        .and_then(|data| data.get("session"))
+        .expect("start response has the worker session");
+    let session_id = started_session
+        .get("sessionId")
+        .and_then(JsValue::as_string)
+        .expect("worker session ID")
+        .clone();
+    let runtime_id = started_session
+        .get("runtimeInstanceId")
+        .and_then(JsValue::as_string)
+        .expect("worker runtime ID")
+        .clone();
+    let started_event = match take_daemon_event(&mut start_events, "session_updated") {
+        Some(event) => event,
+        None => read_daemon_event(&mut client, "session_updated").await,
+    };
+    assert_eq!(started_event.get("revision").and_then(JsValue::as_f64), Some(1.0));
+    assert_eq!(
+        started_event
+            .get("session")
+            .and_then(|session| session.get("sessionId"))
+            .and_then(JsValue::as_string),
+        Some(&session_id)
+    );
+
+    let (attached, _) = send_daemon_command(
+        &mut client,
+        JsValue::object([
+            ("id", JsValue::String("attach".into())),
+            ("type", JsValue::String("attach_session".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("mode", JsValue::String("control".into())),
+        ]),
+        "attach",
+    )
+    .await;
+    assert_eq!(attached.get("success").and_then(JsValue::as_bool), Some(true));
+
+    let (rpc, mut rpc_events) = send_daemon_command(
+        &mut client,
+        JsValue::object([
+            ("id", JsValue::String("emit-question".into())),
+            ("type", JsValue::String("session_rpc".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+            (
+                "command",
+                JsValue::object([("type", JsValue::String("emit_question".into()))]),
+            ),
+        ]),
+        "emit-question",
+    )
+    .await;
+    assert_eq!(rpc.get("success").and_then(JsValue::as_bool), Some(true));
+    let pending_question = match take_daemon_event(&mut rpc_events, "question_updated") {
+        Some(event) => event,
+        None => read_daemon_event(&mut client, "question_updated").await,
+    };
+    assert_eq!(pending_question.get("revision").and_then(JsValue::as_f64), Some(1.0));
+    let pending = pending_question.get("question").expect("pending question summary");
+    assert_eq!(
+        pending.get("state").and_then(JsValue::as_string),
+        Some(&JsString::from("pending"))
+    );
+    let question_id = pending.get("questionId").expect("question ID").clone();
+
+    let (stopped, mut stop_events) = send_daemon_command(
+        &mut client,
+        JsValue::object([
+            ("id", JsValue::String("stop".into())),
+            ("type", JsValue::String("stop_session".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("runtimeInstanceId", JsValue::String(runtime_id)),
+        ]),
+        "stop",
+    )
+    .await;
+    assert_eq!(stopped.get("success").and_then(JsValue::as_bool), Some(true));
+    let ended_session = match take_daemon_event(&mut stop_events, "session_updated") {
+        Some(event) => event,
+        None => read_daemon_event(&mut client, "session_updated").await,
+    };
+    assert_eq!(ended_session.get("revision").and_then(JsValue::as_f64), Some(2.0));
+    assert_eq!(
+        ended_session
+            .get("session")
+            .and_then(|session| session.get("status"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("ended"))
+    );
+    let cancelled_question = match take_daemon_event(&mut stop_events, "question_updated") {
+        Some(event) => event,
+        None => read_daemon_event(&mut client, "question_updated").await,
+    };
+    assert_eq!(cancelled_question.get("revision").and_then(JsValue::as_f64), Some(2.0));
+    let cancelled = cancelled_question.get("question").expect("cancelled question summary");
+    assert_eq!(cancelled.get("questionId"), Some(&question_id));
+    assert_eq!(
+        cancelled.get("state").and_then(JsValue::as_string),
+        Some(&JsString::from("cancelled"))
+    );
+    assert_eq!(cancelled.get("answerable").and_then(JsValue::as_bool), Some(false));
+
+    let removed_session = match take_daemon_event(&mut stop_events, "session_removed") {
+        Some(event) => event,
+        None => read_daemon_event(&mut client, "session_removed").await,
+    };
+    assert_eq!(removed_session.get("revision").and_then(JsValue::as_f64), Some(3.0));
+    assert_eq!(
+        removed_session.get("sessionId").and_then(JsValue::as_string),
+        Some(&session_id)
+    );
+
+    drop(client);
+    stop_daemon(&mut server).await;
+}
+
+async fn send_daemon_command(
+    client: &mut BufReader<UnixStream>,
+    request: JsValue,
+    response_id: &str,
+) -> (JsValue, Vec<JsValue>) {
+    client
+        .get_mut()
+        .write_all(format!("{}\n", stringify_lossless(&request)).as_bytes())
+        .await
+        .expect("daemon request writes");
+    let mut events = Vec::new();
+    loop {
+        let frame = read_daemon_frame(client).await;
+        if frame.get("id").and_then(JsValue::as_string) == Some(&JsString::from(response_id)) {
+            return (frame, events);
+        }
+        events.push(frame);
+    }
+}
+
+async fn read_daemon_event(client: &mut BufReader<UnixStream>, event_type: &str) -> JsValue {
+    loop {
+        let frame = read_daemon_frame(client).await;
+        if frame.get("type").and_then(JsValue::as_string) == Some(&JsString::from(event_type)) {
+            return frame;
+        }
+    }
+}
+
+async fn read_daemon_frame(client: &mut BufReader<UnixStream>) -> JsValue {
+    let mut line = String::new();
+    let bytes = tokio::time::timeout(Duration::from_secs(8), client.read_line(&mut line))
+        .await
+        .expect("daemon frame arrives")
+        .expect("daemon frame is readable");
+    assert_ne!(bytes, 0, "daemon connection remains open");
+    parse_lossless(&line).expect("daemon frame is valid JSON")
+}
+
+fn take_daemon_event(events: &mut Vec<JsValue>, event_type: &str) -> Option<JsValue> {
+    let index = events
+        .iter()
+        .position(|frame| frame.get("type").and_then(JsValue::as_string) == Some(&JsString::from(event_type)))?;
+    Some(events.remove(index))
+}
+
+async fn wait_for_daemon_socket(server: &mut Child, path: &Path) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(status) = server.try_wait().expect("check daemon process") {
+                panic!("daemon exited before binding its socket: {status}");
+            }
+            if path.exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("daemon binds the Unix socket");
+}
+
+async fn stop_daemon(server: &mut Child) {
+    let pid = rustix::process::Pid::from_raw(server.id().expect("daemon process ID") as i32)
+        .expect("daemon process ID fits a native PID");
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("SIGTERM stops daemon");
+    let status = tokio::time::timeout(Duration::from_secs(5), server.wait())
+        .await
+        .expect("daemon exits after SIGTERM")
+        .expect("daemon exit status is available");
+    assert!(status.success(), "daemon exited with {status}");
 }
 
 fn command(kind: &str) -> JsObject {
@@ -558,10 +838,38 @@ fn run_worker() {
     let test_env = std::env::var("PI_SERVER_WORKER_TEST_VALUE").unwrap_or_default();
     let session_file = std::env::var("PI_SERVER_WORKER_TEST_SESSION_FILE")
         .unwrap_or_else(|_| "/sessions/dispatch-session.jsonl".to_owned());
+    let session_id =
+        std::env::var("PI_SERVER_WORKER_TEST_SESSION_ID").unwrap_or_else(|_| "dispatch-session".to_owned());
+    let persist_session = std::env::var("PI_SERVER_WORKER_TEST_PERSIST_SESSION").is_ok_and(|value| value == "1");
+    let mut session_created = false;
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let line = line.expect("read worker request");
         let request = parse_lossless(line).expect("worker request is JSON");
+        if persist_session
+            && !session_created
+            && request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("get_state"))
+        {
+            seed_test_worker_session(&session_file, &session_id, &cwd);
+            session_created = true;
+        }
+        if persist_session && request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("emit_question"))
+        {
+            let event = JsValue::object([
+                ("type", JsValue::String("extension_ui_request".into())),
+                ("method", JsValue::String("questions".into())),
+                ("id", JsValue::String("dialog-1".into())),
+                ("toolCallId", JsValue::String("tool-1".into())),
+                ("blocking", JsValue::Bool(true)),
+                (
+                    "questions",
+                    JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+                ),
+            ]);
+            let mut stdout = std::io::stdout();
+            writeln!(stdout, "{}", stringify_lossless(&event)).expect("write pending question event");
+            stdout.flush().expect("flush pending question event");
+        }
         if request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("extension_ui_response"))
             && let Ok(path) = std::env::var("PI_SERVER_WORKER_ANSWER_CAPTURE")
         {
@@ -602,7 +910,7 @@ fn run_worker() {
                             .map(|value| JsValue::String(value.clone().into()))
                             .unwrap_or(JsValue::Null),
                     ),
-                    ("sessionId", JsValue::String("dispatch-session".into())),
+                    ("sessionId", JsValue::String(session_id.clone().into())),
                     ("sessionFile", JsValue::String(session_file.clone().into())),
                     ("testEnv", JsValue::String(test_env.clone().into())),
                     ("request", request),
@@ -612,6 +920,46 @@ fn run_worker() {
         writeln!(std::io::stdout(), "{}", stringify_lossless(&response)).expect("write worker response");
         std::io::stdout().flush().expect("flush worker response");
     }
+    if persist_session && session_created {
+        std::thread::sleep(Duration::from_millis(700));
+        let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
+        remove_session_metadata(get_control_db_path(state_root), JsString::from(session_file.clone()))
+            .expect("remove worker session metadata");
+        std::fs::remove_file(session_file).expect("remove empty worker transcript");
+    }
+}
+
+fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) {
+    let session_path = Path::new(session_file);
+    std::fs::create_dir_all(session_path.parent().expect("session directory")).expect("create session directory");
+    std::fs::write(
+        session_path,
+        format!("{{\"type\":\"session\",\"version\":3,\"id\":\"{session_id}\"}}\n"),
+    )
+    .expect("write worker transcript");
+    let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
+    write_session_metadata(
+        get_control_db_path(state_root),
+        &WritableSessionMetadata {
+            session_path: session_file.into(),
+            id: session_id.into(),
+            cwd: cwd.display().to_string().into(),
+            name: None,
+            parent_session_path: None,
+            archived_at: None,
+            is_archived: Some(false),
+            is_subagent: Some(false),
+            subagent_name: None,
+            model_provider: None,
+            model_id: None,
+            thinking_level: None,
+            created_at: "2026-11-27T12:00:00.000Z".into(),
+            modified_at: "2026-11-27T12:00:00.000Z".into(),
+            message_count: 0,
+            first_message: JsString::default(),
+        },
+    )
+    .expect("write worker session metadata");
 }
 
 fn argument_value(arguments: &[String], flag: &str) -> Option<String> {

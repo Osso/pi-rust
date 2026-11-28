@@ -9,7 +9,6 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use pi_coding_agent::core::session_control_db::{WritableSessionMetadata, get_control_db_path, write_session_metadata};
 use pi_js_compat::js_json::{JsString, JsValue, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -231,72 +230,6 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         );
     }
 
-    stop_server(&mut server, &socket_path).await;
-}
-
-#[tokio::test]
-async fn daemon_publishes_session_update_revision() {
-    let runtime = tempfile::tempdir().expect("runtime directory");
-    let agent_dir = tempfile::tempdir().expect("agent directory");
-    let state_dir = tempfile::tempdir().expect("state directory");
-    let home = tempfile::tempdir().expect("home directory");
-
-    let agent_env = pi_coding_agent::config::env_agent_dir();
-    let state_env = pi_coding_agent::config::env_state_dir();
-    let socket_path = runtime.path().join("pi/server.sock");
-    let mut server = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
-        .arg("server")
-        .env("XDG_RUNTIME_DIR", runtime.path())
-        .env(&agent_env, agent_dir.path())
-        .env(&state_env, state_dir.path())
-        .env("HOME", home.path())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .expect("server process starts");
-    wait_for_socket(&mut server, &socket_path).await;
-
-    let socket = UnixStream::connect(&socket_path)
-        .await
-        .expect("daemon socket accepts a client");
-    let mut client = tokio::io::BufReader::new(socket);
-    for (request, expected_id) in [
-        (r#"{"id":"hello","type":"hello","version":1}"#, "hello"),
-        (r#"{"id":"sessions","type":"list_sessions"}"#, "sessions"),
-    ] {
-        client
-            .get_mut()
-            .write_all(format!("{request}\n").as_bytes())
-            .await
-            .expect("command frame writes");
-        let response = read_socket_frame(&mut client).await;
-        assert_eq!(
-            response.get("id").and_then(JsValue::as_string),
-            Some(&JsString::from(expected_id))
-        );
-        assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
-    }
-
-    seed_ended_session(state_dir.path(), "daemon-session");
-    let added_session = tokio::time::timeout(Duration::from_secs(5), read_socket_frame(&mut client))
-        .await
-        .expect("session update event arrives");
-    assert_eq!(
-        added_session.get("type").and_then(JsValue::as_string),
-        Some(&JsString::from("session_updated"))
-    );
-    assert_eq!(added_session.get("revision").and_then(JsValue::as_f64), Some(1.0));
-    assert_eq!(
-        added_session
-            .get("session")
-            .and_then(|session| session.get("sessionId"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("daemon-session"))
-    );
-
-    drop(client);
     stop_server(&mut server, &socket_path).await;
 }
 
@@ -554,39 +487,6 @@ async fn spoke_link_retries_after_exit_and_routes_tagged_client_frames() {
         .insert("client".into(), JsValue::String("probe".into()));
     assert_eq!(stringify_lossless(&actual), stringify_lossless(&expected_frame));
     stop_server(&mut server, &socket_path).await;
-}
-
-fn seed_ended_session(state_root: &Path, session_id: &str) {
-    let session_dir = state_root.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("create session directory");
-    let session_path = session_dir.join(format!("{session_id}.jsonl"));
-    std::fs::write(
-        &session_path,
-        format!("{{\"type\":\"session\",\"version\":3,\"id\":\"{session_id}\"}}\n"),
-    )
-    .expect("write session transcript");
-    write_session_metadata(
-        get_control_db_path(state_root.display().to_string()),
-        &WritableSessionMetadata {
-            session_path: session_path.display().to_string().into(),
-            id: session_id.into(),
-            cwd: state_root.display().to_string().into(),
-            name: None,
-            parent_session_path: None,
-            archived_at: None,
-            is_archived: Some(false),
-            is_subagent: Some(false),
-            subagent_name: None,
-            model_provider: None,
-            model_id: None,
-            thinking_level: None,
-            created_at: "2026-11-27T12:00:00.000Z".into(),
-            modified_at: "2026-11-27T12:00:00.000Z".into(),
-            message_count: 1,
-            first_message: "daemon polling fixture".into(),
-        },
-    )
-    .expect("write session metadata");
 }
 
 fn normalize_instance_id(expected: &mut JsValue, actual: &JsValue) {
