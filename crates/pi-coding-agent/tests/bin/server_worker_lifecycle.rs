@@ -216,6 +216,7 @@ async fn dispatch_daemon_polling() {
     let worker_cwd = JsString::from(project_dir.path().display().to_string());
     verify_active_worker_updates(
         &mut client,
+        &started_event,
         &socket_path,
         &session_id,
         &runtime_id,
@@ -229,6 +230,7 @@ async fn dispatch_daemon_polling() {
 
 async fn verify_active_worker_updates(
     client: &mut BufReader<UnixStream>,
+    started_event: &JsValue,
     socket_path: &Path,
     session_id: &JsString,
     runtime_id: &JsString,
@@ -441,6 +443,84 @@ async fn verify_active_worker_updates(
         removed_session.get("sessionId").and_then(JsValue::as_string),
         Some(session_id)
     );
+    let mut daemon_oracle = source_oracle::TsOracle::spawn(
+        "server-daemon-poll-oracle.ts",
+        "packages/coding-agent/src/cli/server-daemon.ts",
+    );
+    let expected = daemon_oracle.request(&JsValue::object([]));
+    let actual_sessions = JsValue::Array(vec![
+        project_session_event(started_event, session_id),
+        project_session_event(&released_session, session_id),
+        project_session_event(&removed_session, session_id),
+    ]);
+    let actual_questions = JsValue::Array(vec![
+        project_question_event(&pending_question, session_id),
+        project_question_event(&cancelled_question, session_id),
+    ]);
+    assert_eq!(
+        stringify_lossless(&actual_sessions),
+        stringify_lossless(expected.get("sessions").expect("frozen session events")),
+        "session update and removal frames match the frozen daemon process"
+    );
+    assert_eq!(
+        stringify_lossless(&actual_questions),
+        stringify_lossless(expected.get("questions").expect("frozen question events")),
+        "pending and cancelled question frames match the frozen daemon process"
+    );
+}
+
+fn project_session_event(event: &JsValue, session_id: &JsString) -> JsValue {
+    let event_type = event.get("type").expect("daemon event type").clone();
+    let revision = event.get("revision").expect("daemon event revision").clone();
+    if event_type.as_string() == Some(&JsString::from("session_removed")) {
+        return JsValue::object([
+            ("type", event_type),
+            ("revision", revision),
+            ("sessionId", JsValue::String("$session".into())),
+        ]);
+    }
+    let session = event.get("session").expect("session update payload");
+    assert_eq!(session.get("sessionId").and_then(JsValue::as_string), Some(session_id));
+    JsValue::object([
+        ("type", event_type),
+        ("revision", revision),
+        (
+            "session",
+            JsValue::object([
+                ("sessionId", JsValue::String("$session".into())),
+                ("status", session.get("status").expect("session status").clone()),
+                ("owner", session.get("owner").expect("session owner").clone()),
+                (
+                    "attachment",
+                    session.get("attachment").expect("session attachment").clone(),
+                ),
+            ]),
+        ),
+    ])
+}
+
+fn project_question_event(event: &JsValue, session_id: &JsString) -> JsValue {
+    let question = event.get("question").expect("question update payload");
+    assert_eq!(question.get("sessionId").and_then(JsValue::as_string), Some(session_id));
+    JsValue::object([
+        ("type", event.get("type").expect("question event type").clone()),
+        (
+            "revision",
+            event.get("revision").expect("question event revision").clone(),
+        ),
+        (
+            "question",
+            JsValue::object([
+                ("questionId", JsValue::String("$question".into())),
+                ("sessionId", JsValue::String("$session".into())),
+                ("state", question.get("state").expect("question state").clone()),
+                (
+                    "answerable",
+                    question.get("answerable").expect("question answerability").clone(),
+                ),
+            ]),
+        ),
+    ])
 }
 
 async fn verify_observer_rpc(

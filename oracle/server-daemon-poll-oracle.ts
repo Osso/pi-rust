@@ -1,0 +1,332 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { createInterface } from "node:readline";
+import { createConnection, createServer, type Socket } from "node:net";
+import {
+	mkdtempSync,
+	mkdirSync,
+	existsSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/compat";
+
+type Frame = Record<string, unknown>;
+type ProviderRequest = { id: string; userMessages?: string[] };
+
+class ServerClient {
+	private readonly lines: ReturnType<typeof createInterface>;
+	private readonly pending = new Map<string, (frame: Frame) => void>();
+	readonly events: Frame[] = [];
+	private requestId = 0;
+
+	constructor(private readonly socket: Socket) {
+		this.lines = createInterface({ input: socket, crlfDelay: Infinity });
+		this.lines.on("line", (line) => {
+			const frame = JSON.parse(line) as Frame;
+			if (frame.type === "response" && typeof frame.id === "string") {
+				this.pending.get(frame.id)?.(frame);
+				this.pending.delete(frame.id);
+			} else this.events.push(frame);
+		});
+	}
+
+	static async connect(path: string): Promise<ServerClient> {
+		const socket = createConnection(path);
+		await new Promise<void>((resolve, reject) => {
+			socket.once("connect", resolve);
+			socket.once("error", reject);
+		});
+		return new ServerClient(socket);
+	}
+
+	request(type: string, fields: Frame = {}): Promise<Frame> {
+		const id = `oracle-${++this.requestId}`;
+		return new Promise((resolve, reject) => {
+			const timeout = setTimeout(() => {
+				this.pending.delete(id);
+				reject(new Error(`Timed out waiting for ${type}`));
+			}, 30_000);
+			this.pending.set(id, (frame) => {
+				clearTimeout(timeout);
+				resolve(frame);
+			});
+			this.socket.write(`${JSON.stringify({ id, type, ...fields })}\n`);
+		});
+	}
+
+	async waitForEvent(predicate: (event: Frame) => boolean): Promise<Frame> {
+		const deadline = Date.now() + 30_000;
+		while (Date.now() < deadline) {
+			const event = this.events.find(predicate);
+			if (event) return event;
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		throw new Error("Timed out waiting for daemon event");
+	}
+
+	close(): void {
+		this.lines.close();
+		this.socket.destroy();
+	}
+}
+
+function createPaths(): { tempDir: string; agentDir: string; sessionDir: string; workspaceDir: string; providerSocket: string } {
+	const tempDir = mkdtempSync(join(tmpdir(), "pi-server-poll-oracle-"));
+	const paths = {
+		tempDir,
+		agentDir: join(tempDir, "agent"),
+		sessionDir: join(tempDir, "sessions"),
+		workspaceDir: join(tempDir, "workspace"),
+		providerSocket: join(tempDir, "provider.sock"),
+	};
+	for (const path of [paths.agentDir, paths.sessionDir, paths.workspaceDir]) mkdirSync(path, { recursive: true });
+	writeFileSync(
+		join(paths.agentDir, "models.json"),
+		JSON.stringify({
+			providers: {
+				"headless-faux": {
+					api: "headless-faux",
+					apiKey: "test-key",
+					baseUrl: "http://localhost:0",
+					models: [
+						{
+							id: "headless-faux-1",
+							name: "Headless Faux",
+						reasoning: false,
+						input: ["text"],
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						contextWindow: 128000,
+						maxTokens: 16384,
+						},
+					],
+				},
+			},
+		}),
+	);
+	return paths;
+}
+
+async function createProvider(socketPath: string): Promise<{
+	server: ReturnType<typeof createServer>;
+	socket: () => Socket | undefined;
+	nextRequest: () => Promise<ProviderRequest>;
+}> {
+	let providerSocket: Socket | undefined;
+	const requests: ProviderRequest[] = [];
+	const waiters: Array<(request: ProviderRequest) => void> = [];
+	const server = createServer((client) => {
+		providerSocket = client;
+		let input = "";
+		client.setEncoding("utf8");
+		client.on("data", (chunk: string) => {
+			input += chunk;
+			while (true) {
+				const newline = input.indexOf("\n");
+				if (newline === -1) return;
+				const line = input.slice(0, newline);
+				input = input.slice(newline + 1);
+				if (!line) continue;
+				const request = JSON.parse(line) as ProviderRequest;
+				const waiter = waiters.shift();
+				if (waiter) waiter(request);
+				else requests.push(request);
+			}
+		});
+	});
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(socketPath, () => {
+			server.off("error", reject);
+			resolve();
+		});
+	});
+	return {
+		server,
+		socket: () => providerSocket,
+		nextRequest: () => {
+			const request = requests.shift();
+			if (request) return Promise.resolve(request);
+			return new Promise((resolve) => waiters.push(resolve));
+		},
+	};
+}
+
+async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket: string, packageDir: string) {
+	const runtimeDir = join(paths.tempDir, "runtime");
+	mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+	const cliPath = join(packageDir, "src/cli.ts");
+	const preloadPath = join(packageDir, "test/suite/fixtures/headless-pi-provider-preload.ts");
+	const settingsModule = await import(pathToFileURL(join(packageDir, "src/core/settings-manager.ts")).href);
+	const settings = settingsModule.SettingsManager.create(paths.workspaceDir, paths.agentDir, { projectTrusted: true });
+	settings.setDefaultModelAndProvider("headless-faux", "headless-faux-1");
+	const settingsPath = join(paths.agentDir, "settings.json");
+	const storedSettings = JSON.parse(readFileSync(settingsPath, "utf8")) as Frame;
+	storedSettings.approvalPolicy = "auto-approve";
+	storedSettings.approvalPreset = "auto-approve";
+	storedSettings.agents = { background: { context: "fresh" } };
+	storedSettings.disabledExtensions = ["claude-memory-enrich"];
+	delete storedSettings.supervisor;
+	writeFileSync(settingsPath, JSON.stringify(storedSettings));
+	const daemon = spawn(
+		process.execPath,
+		["--experimental-strip-types", "--import", pathToFileURL(preloadPath).href, ...process.execArgv, cliPath, "server"],
+		{
+			cwd: paths.workspaceDir,
+			env: {
+				...process.env,
+				XDG_RUNTIME_DIR: runtimeDir,
+				PI_CODING_AGENT_DIR: paths.agentDir,
+				PI_CODING_AGENT_STATE_DIR: paths.agentDir,
+				PI_CODING_AGENT_SESSION_DIR: paths.sessionDir,
+				PI_HEADLESS_PROVIDER_SOCKET: providerSocket,
+			},
+			stdio: ["ignore", "ignore", "pipe"],
+		},
+	);
+	let stderr = "";
+	daemon.stderr?.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+	const socketPath = join(runtimeDir, "pi", "server.sock");
+	const deadline = Date.now() + 30_000;
+	while (Date.now() < deadline) {
+		if (daemon.exitCode !== null) throw new Error(`Source daemon exited: ${stderr}`);
+		if (existsSync(socketPath)) {
+			try {
+				return { daemon, client: await ServerClient.connect(socketPath), runtimeDir, stderr: () => stderr };
+			} catch {
+				// The socket path can exist before the server accepts connections.
+			}
+		}
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	throw new Error(`Source daemon did not accept connections: ${stderr}`);
+}
+
+async function stopDaemon(daemon: ChildProcess, runtimeDir: string): Promise<void> {
+	if (daemon.exitCode === null) {
+		daemon.kill("SIGTERM");
+		await new Promise<void>((resolve) => daemon.once("exit", () => resolve()));
+	}
+	rmSync(runtimeDir, { recursive: true, force: true });
+}
+
+function sessionProjection(events: Frame[], sessionId: string): Frame[] {
+	return events
+		.filter((event) => event.sessionId === sessionId || (event.session as Frame | undefined)?.sessionId === sessionId)
+		.filter((event) => event.type === "session_updated" || event.type === "session_removed")
+		.map((event) => {
+			if (event.type === "session_removed") return { type: event.type, revision: event.revision, sessionId: "$session" };
+			const session = event.session as Frame;
+			return {
+				type: event.type,
+				revision: event.revision,
+				session: {
+					sessionId: "$session",
+					status: session.status,
+					owner: session.owner,
+					attachment: session.attachment,
+				},
+			};
+		});
+}
+
+function questionProjection(events: Frame[], sessionId: string): Frame[] {
+	return events
+		.filter((event) => event.type === "question_updated")
+		.filter((event) => (event.question as Frame | undefined)?.sessionId === sessionId)
+		.map((event) => {
+			const question = event.question as Frame;
+			return {
+				type: event.type,
+				revision: event.revision,
+				question: {
+					questionId: "$question",
+					sessionId: "$session",
+					state: question.state,
+					answerable: question.answerable,
+				},
+			};
+		});
+}
+
+async function runSourceScenario(packageDir: string): Promise<Frame> {
+	const paths = createPaths();
+	const provider = await createProvider(paths.providerSocket);
+	let daemon: ChildProcess | undefined;
+	let client: ServerClient | undefined;
+	const cleanup = async () => {
+		client?.close();
+		if (daemon) await stopDaemon(daemon, join(paths.tempDir, "runtime"));
+		await new Promise<void>((resolve) => provider.server.close(() => resolve()));
+		rmSync(paths.tempDir, { recursive: true, force: true });
+	};
+	try {
+		const startedDaemon = await startDaemon(paths, paths.providerSocket, packageDir);
+		daemon = startedDaemon.daemon;
+		client = startedDaemon.client;
+		await client.request("list_sessions", { includeEnded: true });
+		await client.request("list_questions");
+		const started = await client.request("start_session", { cwd: paths.workspaceDir });
+		if (started.success !== true) throw new Error(`Source start failed: ${JSON.stringify(started)}`);
+		const session = (started.data as Frame).session as Frame;
+		const sessionId = session.sessionId as string;
+		const runtimeInstanceId = session.runtimeInstanceId as string;
+		await client.waitForEvent((event) => event.type === "session_updated" && (event.session as Frame).sessionId === sessionId);
+		const attached = await client.request("attach_session", { sessionId, mode: "control" });
+		if (attached.success !== true) throw new Error(`Source attach failed: ${JSON.stringify(attached)}`);
+		await client.request("session_rpc", {
+			sessionId,
+			runtimeInstanceId,
+			command: { type: "prompt", message: "Ask, then stop the source worker." },
+		});
+		const request = await provider.nextRequest();
+		const message = fauxAssistantMessage(
+			[fauxToolCall("ask_questions", { blocking: true, questions: [{ question: "Never answered?" }] })],
+			{ stopReason: "toolUse" },
+		);
+		const providerSocket = provider.socket();
+		if (!providerSocket) throw new Error("Headless provider worker did not connect");
+		providerSocket.write(`${JSON.stringify({ type: "response", requestId: request.id, message })}\n`);
+		const asked = await client.waitForEvent(
+			(event) =>
+				event.type === "question_updated" &&
+				(event.question as Frame | undefined)?.sessionId === sessionId &&
+				(event.question as Frame | undefined)?.state === "pending",
+		);
+		const questionId = (asked.question as Frame).questionId;
+		const stopped = await client.request("stop_session", { sessionId, runtimeInstanceId });
+		if (stopped.success !== true) throw new Error(`Source stop failed: ${JSON.stringify(stopped)}`);
+		await client.waitForEvent((event) => event.type === "session_removed" && event.sessionId === sessionId);
+		await client.waitForEvent(
+			(event) =>
+				event.type === "question_updated" &&
+				(event.question as Frame | undefined)?.questionId === questionId &&
+				(event.question as Frame | undefined)?.state === "cancelled",
+		);
+		return {
+			sessions: sessionProjection(client.events, sessionId),
+			questions: questionProjection(client.events, sessionId),
+		};
+	} finally {
+		await cleanup();
+	}
+}
+
+async function main(): Promise<void> {
+	const sourceModule = process.argv[2];
+	if (!sourceModule) throw new Error("server daemon poll oracle requires the pinned source module path");
+	const packageDir = dirname(dirname(dirname(sourceModule)));
+	const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+	for await (const _line of lines) {
+		const result = await runSourceScenario(packageDir);
+		process.stdout.write(`${JSON.stringify(result)}\n`);
+	}
+}
+
+void main().catch((error: unknown) => {
+	console.error(error);
+	process.exitCode = 1;
+});
