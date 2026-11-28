@@ -256,33 +256,7 @@ struct WorkerRenameProcessPaths<'a> {
 }
 
 async fn verify_worker_rename_after_polling(client: &mut BufReader<UnixStream>, paths: WorkerRenameProcessPaths<'_>) {
-    let (started, _) = send_daemon_command(
-        client,
-        JsValue::object([
-            ("id", JsValue::String("rename-worker-start".into())),
-            ("type", JsValue::String("start_session".into())),
-            ("cwd", JsValue::String(paths.project_dir.display().to_string().into())),
-        ]),
-        "rename-worker-start",
-    )
-    .await;
-    assert_eq!(started.get("success").and_then(JsValue::as_bool), Some(true));
-    let session = started
-        .get("data")
-        .and_then(|data| data.get("session"))
-        .expect("renamed worker session summary");
-    let session_id = session
-        .get("sessionId")
-        .and_then(JsValue::as_string)
-        .expect("renamed worker session ID");
-    let runtime_id = session
-        .get("runtimeInstanceId")
-        .and_then(JsValue::as_string)
-        .expect("renamed worker runtime ID");
-    let session_path = session
-        .get("sessionPath")
-        .and_then(JsValue::as_string)
-        .expect("renamed worker session path");
+    let (session_id, runtime_id, session_path) = start_rename_worker(client, paths.project_dir).await;
     let state_env = pi_coding_agent::config::env_state_dir();
     let agent_env = pi_coding_agent::config::env_agent_dir();
     let source_env = [
@@ -299,14 +273,48 @@ async fn verify_worker_rename_after_polling(client: &mut BufReader<UnixStream>, 
     let mut rename_context = WorkerRenameContext {
         source: &mut source,
         capture_path: paths.capture_path,
-        session_id,
-        runtime_id,
-        session_path,
+        session_id: &session_id,
+        runtime_id: &runtime_id,
+        session_path: &session_path,
         cwd: &cwd,
     };
     for (request_number, name, expected_success) in [(1, "  Accepted  ", true), (2, "Refused", false), (3, "", true)] {
         assert_worker_rename(client, &mut rename_context, request_number, name, expected_success).await;
     }
+}
+
+async fn start_rename_worker(client: &mut BufReader<UnixStream>, cwd: &Path) -> (JsString, JsString, JsString) {
+    let (started, _) = send_daemon_command(
+        client,
+        JsValue::object([
+            ("id", JsValue::String("rename-worker-start".into())),
+            ("type", JsValue::String("start_session".into())),
+            ("cwd", JsValue::String(cwd.display().to_string().into())),
+        ]),
+        "rename-worker-start",
+    )
+    .await;
+    assert_eq!(started.get("success").and_then(JsValue::as_bool), Some(true));
+    let session = started
+        .get("data")
+        .and_then(|data| data.get("session"))
+        .expect("renamed worker session summary");
+    let session_id = session
+        .get("sessionId")
+        .and_then(JsValue::as_string)
+        .expect("renamed worker session ID")
+        .clone();
+    let runtime_id = session
+        .get("runtimeInstanceId")
+        .and_then(JsValue::as_string)
+        .expect("renamed worker runtime ID")
+        .clone();
+    let session_path = session
+        .get("sessionPath")
+        .and_then(JsValue::as_string)
+        .expect("renamed worker session path")
+        .clone();
+    (session_id, runtime_id, session_path)
 }
 
 struct ActiveWorkerUpdateContext<'a> {
@@ -1178,12 +1186,6 @@ async fn assert_worker_rename(
     name: &str,
     expected_success: bool,
 ) {
-    let source = &mut *context.source;
-    let capture_path = context.capture_path;
-    let session_id = context.session_id;
-    let runtime_id = context.runtime_id;
-    let session_path = context.session_path;
-    let cwd = context.cwd;
     let request_id = if expected_success { "rename-ok" } else { "rename" };
     let command_type = if name.trim().is_empty() {
         "clear_session_name"
@@ -1193,15 +1195,37 @@ async fn assert_worker_rename(
     let frame = JsValue::object([
         ("id", JsValue::String(request_id.into())),
         ("type", JsValue::String("rename_session".into())),
-        ("sessionId", JsValue::String(session_id.clone())),
+        ("sessionId", JsValue::String(context.session_id.clone())),
         ("name", JsValue::String(name.into())),
     ]);
+    let expected = expected_worker_rename(context, &frame, previous_request_number, command_type, expected_success);
+
+    let (response, _) = send_daemon_command(client, frame, request_id).await;
+    assert_worker_rename_response(&response, &expected.response, name, expected_success);
+    assert_eq!(
+        std::fs::read_to_string(context.capture_path).expect("read captured worker rename request"),
+        expected.request_line
+    );
+}
+
+struct FrozenWorkerRename {
+    response: JsValue,
+    request_line: String,
+}
+
+fn expected_worker_rename(
+    context: &mut WorkerRenameContext<'_>,
+    frame: &JsValue,
+    request_number: u64,
+    command_type: &str,
+    expected_success: bool,
+) -> FrozenWorkerRename {
     let mut worker_fields = vec![
-        ("sessionId", JsValue::String(session_id.clone())),
-        ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
-        ("sessionPath", JsValue::String(session_path.clone())),
-        ("cwd", JsValue::String(cwd.clone())),
-        ("requestNumber", JsValue::Number(previous_request_number as f64)),
+        ("sessionId", JsValue::String(context.session_id.clone())),
+        ("runtimeInstanceId", JsValue::String(context.runtime_id.clone())),
+        ("sessionPath", JsValue::String(context.session_path.clone())),
+        ("cwd", JsValue::String(context.cwd.clone())),
+        ("requestNumber", JsValue::Number(request_number as f64)),
     ];
     if expected_success {
         worker_fields.push((
@@ -1214,31 +1238,30 @@ async fn assert_worker_rename(
             JsValue::object([(command_type, JsValue::String("rename refused by test".into()))]),
         ));
     }
-    let expected = source.request(&JsValue::object([
+    let expected = context.source.request(&JsValue::object([
         ("id", JsValue::Number(1.0)),
         ("frame", frame.clone()),
         ("worker", JsValue::object(worker_fields)),
     ]));
     let result = expected.get("result").expect("frozen command result");
-    let expected_response = result
+    let response = result
         .get("responses")
         .and_then(JsValue::as_array)
         .and_then(|responses| responses.first())
-        .expect("frozen rename response");
-    let expected_write = result
+        .expect("frozen rename response")
+        .clone();
+    let request_line = result
         .get("writes")
         .and_then(JsValue::as_array)
         .and_then(|writes| writes.first())
         .and_then(JsValue::as_string)
         .expect("frozen worker rename request")
         .to_utf8_lossy();
+    FrozenWorkerRename { response, request_line }
+}
 
-    let (response, _) = send_daemon_command(client, frame, request_id).await;
-    assert_eq!(stringify_lossless(&response), stringify_lossless(expected_response));
-    assert_eq!(
-        std::fs::read_to_string(capture_path).expect("read captured worker rename request"),
-        expected_write
-    );
+fn assert_worker_rename_response(response: &JsValue, expected: &JsValue, name: &str, expected_success: bool) {
+    assert_eq!(stringify_lossless(response), stringify_lossless(expected));
     assert_eq!(
         response.get("success").and_then(JsValue::as_bool),
         Some(expected_success)
