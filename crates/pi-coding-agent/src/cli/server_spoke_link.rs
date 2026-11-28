@@ -1,5 +1,6 @@
 //! Outbound hub links mapped from `coding-agent/src/cli/server-spoke-link.ts`.
 
+use std::ops::ControlFlow;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -7,7 +8,7 @@ use std::time::Duration;
 use indexmap::{IndexMap, IndexSet};
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use tokio::io::AsyncReadExt;
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -79,29 +80,7 @@ async fn run_link_child(
     stop: &mut watch::Receiver<bool>,
     attempt: &mut usize,
 ) {
-    let executable = encode_node_utf8(&command[0]);
-    let mut child = match Command::new(executable)
-        .args(command.iter().skip(1).map(encode_node_utf8))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(error) => {
-            let message = pi_js_compat::node_fs::node_spawn_error_record(&error, &command[0]).message;
-            eprintln!("pi server link: {}", encode_node_utf8(&message));
-            return;
-        }
-    };
-    let Some(stdin) = child.stdin.take() else {
-        eprintln!("pi server link: Hub link stdio is not piped");
-        terminate_and_wait(&mut child).await;
-        return;
-    };
-    let Some(stdout) = child.stdout.take() else {
-        eprintln!("pi server link: Hub link stdio is not piped");
-        terminate_and_wait(&mut child).await;
+    let Some((mut child, stdin, stdout)) = spawn_link_child(command).await else {
         return;
     };
     let (writer, mut writer_task) = FrameWriteQueue::spawn(stdin);
@@ -120,25 +99,7 @@ async fn run_link_child(
             _ = wait_for_stop(stop) => LinkExit::Stopped,
         }
     };
-    match outcome {
-        LinkExit::Output(Ok(HubReadExit::Ended)) => wait_for_child_close(&mut child, stop).await,
-        LinkExit::Output(Err(error)) => {
-            eprintln!("pi server link: {}", encode_node_utf8(&error));
-            terminate_and_wait(&mut child).await;
-        }
-        LinkExit::Output(Ok(HubReadExit::Terminate)) | LinkExit::Stopped => {
-            terminate_and_wait(&mut child).await;
-        }
-        LinkExit::Writer(Ok(Err(error))) => {
-            eprintln!("pi server link: {error}");
-            terminate_and_wait(&mut child).await;
-        }
-        LinkExit::Writer(Err(error)) => {
-            eprintln!("pi server link: {error}");
-            terminate_and_wait(&mut child).await;
-        }
-        LinkExit::Writer(Ok(Ok(()))) => terminate_and_wait(&mut child).await,
-    }
+    finish_link_child(&mut child, stop, outcome).await;
     drop(writer);
     if !writer_task.is_finished() {
         writer_task.abort();
@@ -146,6 +107,44 @@ async fn run_link_child(
     for client in clients_for_link.into_values() {
         drop_client(&client, clients, &state.workers);
     }
+}
+
+async fn spawn_link_child(command: &[JsString]) -> Option<(Child, ChildStdin, ChildStdout)> {
+    let executable = encode_node_utf8(&command[0]);
+    let mut child = match Command::new(executable)
+        .args(command.iter().skip(1).map(encode_node_utf8))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            let message = pi_js_compat::node_fs::node_spawn_error_record(&error, &command[0]).message;
+            eprintln!("pi server link: {}", encode_node_utf8(&message));
+            return None;
+        }
+    };
+    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        eprintln!("pi server link: Hub link stdio is not piped");
+        terminate_and_wait(&mut child).await;
+        return None;
+    };
+    Some((child, stdin, stdout))
+}
+
+async fn finish_link_child(child: &mut Child, stop: &mut watch::Receiver<bool>, outcome: LinkExit) {
+    match outcome {
+        LinkExit::Output(Ok(HubReadExit::Ended)) => {
+            wait_for_child_close(child, stop).await;
+            return;
+        }
+        LinkExit::Output(Err(error)) => eprintln!("pi server link: {}", encode_node_utf8(&error)),
+        LinkExit::Writer(Ok(Err(error))) => eprintln!("pi server link: {error}"),
+        LinkExit::Writer(Err(error)) => eprintln!("pi server link: {error}"),
+        LinkExit::Output(Ok(HubReadExit::Terminate)) | LinkExit::Stopped | LinkExit::Writer(Ok(Ok(()))) => {}
+    }
+    terminate_and_wait(child).await;
 }
 
 enum LinkExit {
@@ -182,52 +181,61 @@ async fn read_hub_output(
             .push(&buffer[..count])
             .map_err(|error| JsString::from(error.to_string()))?
         {
-            let frame = match decoded {
-                DecodedFrame::Object(frame) => frame,
-                DecodedFrame::Invalid(line) => {
-                    eprintln!(
-                        "pi server link: invalid frame from hub: {}",
-                        invalid_frame_preview(&line)
-                    );
-                    return Ok(HubReadExit::Terminate);
-                }
-            };
-            let Some(object) = frame.as_object() else {
-                continue;
-            };
-            let client_id = object.get("client").and_then(JsValue::as_string).map(encode_node_utf8);
-            let mut body = object.clone();
-            body.shift_remove(&JsString::from("client"));
-            let kind = body.get("type").and_then(JsValue::as_string);
-            match kind.map(encode_node_utf8).as_deref() {
-                Some("link_hello_ack") => *attempt = 0,
-                Some("link_hello_rejected") => {
-                    let error = body
-                        .get("error")
-                        .map(pi_js_compat::js_json::stringify_lossless)
-                        .unwrap_or_default();
-                    eprintln!("pi server link: hub refused this host: {error}");
-                    return Ok(HubReadExit::Terminate);
-                }
-                Some("client_closed") if client_id.is_some() => {
-                    if let Some(id) = client_id.as_ref()
-                        && let Some(client) = local_clients.shift_remove(id)
-                    {
-                        drop_client(&client, clients, &state.workers);
-                    }
-                }
-                _ => {
-                    if let Some(id) = client_id {
-                        let client = client_for(id, local_clients, clients, writer);
-                        let state = Arc::clone(state);
-                        tokio::spawn(async move {
-                            handle_command(body, client, &state).await;
-                        });
-                    }
-                }
+            if dispatch_hub_frame(decoded, local_clients, state, clients, writer, attempt).is_break() {
+                return Ok(HubReadExit::Terminate);
             }
         }
     }
+}
+
+fn dispatch_hub_frame(
+    decoded: DecodedFrame,
+    local_clients: &mut IndexMap<String, SharedClient>,
+    state: &Arc<ServerState>,
+    clients: &ServerClients,
+    writer: &FrameWriteQueue,
+    attempt: &mut usize,
+) -> ControlFlow<()> {
+    let mut body = match decoded {
+        DecodedFrame::Object(JsValue::Object(body)) => body,
+        DecodedFrame::Object(_) => return ControlFlow::Continue(()),
+        DecodedFrame::Invalid(line) => {
+            eprintln!(
+                "pi server link: invalid frame from hub: {}",
+                invalid_frame_preview(&line)
+            );
+            return ControlFlow::Break(());
+        }
+    };
+    let client_id = body
+        .shift_remove(&JsString::from("client"))
+        .and_then(|value| value.as_string().map(encode_node_utf8));
+    let kind = body.get("type").and_then(JsValue::as_string).map(encode_node_utf8);
+    match (kind.as_deref(), client_id) {
+        (Some("link_hello_ack"), _) => *attempt = 0,
+        (Some("link_hello_rejected"), _) => {
+            let error = body
+                .get("error")
+                .map(pi_js_compat::js_json::stringify_lossless)
+                .unwrap_or_default();
+            eprintln!("pi server link: hub refused this host: {error}");
+            return ControlFlow::Break(());
+        }
+        (Some("client_closed"), Some(id)) => {
+            if let Some(client) = local_clients.shift_remove(&id) {
+                drop_client(&client, clients, &state.workers);
+            }
+        }
+        (_, Some(id)) => {
+            let client = client_for(id, local_clients, clients, writer);
+            let state = Arc::clone(state);
+            tokio::spawn(async move {
+                handle_command(body, client, &state).await;
+            });
+        }
+        (_, None) => {}
+    }
+    ControlFlow::Continue(())
 }
 
 fn invalid_frame_preview(line: &JsString) -> String {

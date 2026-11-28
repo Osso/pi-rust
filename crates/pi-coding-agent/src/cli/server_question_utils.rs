@@ -31,13 +31,13 @@ impl<'a> From<&'a Worker> for WorkerQuestionView<'a> {
 
 /// Returns the configured Supervisor host or the local hostname.
 pub fn question_store_host() -> Result<JsString, ControlDbError> {
-    let settings = create_settings_manager()?;
+    let settings = load_server_question_settings()?;
     Ok(supervisor_host(&settings).unwrap_or_else(local_hostname))
 }
 
 /// Opens the local question store only when this host owns the configured Supervisor session.
 pub fn control_center() -> Result<Option<QuestionCenter>, ControlDbError> {
-    let settings = create_settings_manager()?;
+    let settings = load_server_question_settings()?;
     let hostname = local_hostname();
     let host = supervisor_host(&settings).unwrap_or_else(|| hostname.clone());
     if host != hostname {
@@ -166,7 +166,7 @@ pub fn same_answers(left: Option<&JsObject>, right: &JsObject) -> bool {
             .all(|(question, answer)| left.get(question) == Some(answer))
 }
 
-pub(crate) fn create_settings_manager() -> Result<SettingsManager, ControlDbError> {
+pub(crate) fn load_server_question_settings() -> Result<SettingsManager, ControlDbError> {
     let cwd = crate::utils::paths::process_cwd().map_err(|error| ControlDbError::new(error.to_string()))?;
     let agent_dir = get_agent_dir().map_err(|error| ControlDbError::new(error.message().clone()))?;
     SettingsManager::create(
@@ -193,7 +193,11 @@ fn local_hostname() -> JsString {
     pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str())
 }
 
-fn direct_question_summary(question_id: &JsString, session_id: &JsString, question: &DirectQuestion) -> JsObject {
+pub(crate) fn direct_question_summary(
+    question_id: &JsString,
+    session_id: &JsString,
+    question: &DirectQuestion,
+) -> JsObject {
     let mut summary = JsObject::new();
     insert_string(&mut summary, "questionId", question_id.clone());
     insert_string(&mut summary, "sessionId", session_id.clone());

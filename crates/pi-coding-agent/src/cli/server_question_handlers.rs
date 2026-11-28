@@ -4,7 +4,9 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::cli::server_command::{AnsweredDirectQuestion, CommandContext, DirectQuestion, SharedWorker};
-use crate::cli::server_question_utils::{control_center, make_question_summary, question_store_host, same_answers};
+use crate::cli::server_question_utils::{
+    control_center, direct_question_summary, make_question_summary, question_store_host, same_answers,
+};
 use crate::cli::server_worker::write_worker_line;
 use crate::questions::question_center::{
     AgentQuestionEntry, AgentQuestionState, QuestionCenter, QuestionEntry, answer_agent_question, list_question_entries,
@@ -137,17 +139,8 @@ fn direct_answered_summary(
     direct: &DirectQuestion,
     answers: &JsObject,
 ) -> JsObject {
-    let mut question = JsObject::new();
-    question.insert("questionId".into(), JsValue::String(question_id.clone()));
-    question.insert("sessionId".into(), JsValue::String(session_id.clone()));
-    question.insert("originSessionId".into(), JsValue::String(session_id.clone()));
-    question.insert("agentId".into(), JsValue::Null);
-    question.insert("toolCallId".into(), JsValue::String(direct.tool_call_id.clone()));
-    question.insert("blocking".into(), JsValue::Bool(direct.blocking));
-    question.insert("questions".into(), direct.questions.clone());
-    question.insert("createdAt".into(), JsValue::String(direct.created_at.clone()));
+    let mut question = direct_question_summary(question_id, session_id, direct);
     question.insert("state".into(), JsValue::String("answered".into()));
-    question.insert("review".into(), JsValue::String("none".into()));
     question.insert("answerable".into(), JsValue::Bool(false));
     question.insert("answers".into(), JsValue::Object(answers.clone()));
     question.insert("answeredBy".into(), JsValue::String("user".into()));

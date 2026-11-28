@@ -1,21 +1,23 @@
 //! Unix-socket server daemon mapped from `coding-agent/src/cli/server-daemon.ts`.
 
-use std::io::{self, IsTerminal};
-use std::os::fd::{AsFd, BorrowedFd};
+use std::io;
+use std::ops::ControlFlow;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream as BlockingUnixStream;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use indexmap::{IndexMap, IndexSet};
+use nix::sys::select::{FD_SETSIZE, FdSet, select};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
-use rustix::fs::{FileType, OFlags, fcntl_getfl, fcntl_setfl, fstat};
-use tokio::io::unix::AsyncFd;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, Interest};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::watch;
-use tokio::task::JoinSet;
+use tokio::sync::{mpsc, watch};
+use tokio::task::{JoinHandle, JoinSet};
 
 use crate::cli::server_command::{
     Client, ClientSend, PROTOCOL_VERSION, RevisionCounters, ServerClients, ServerState, SharedClient, SharedWorker,
@@ -101,30 +103,26 @@ async fn run_stdio_connector(path: &Path) -> Result<(), JsString> {
 
 #[cfg(unix)]
 async fn relay_connector_stdio(socket: UnixStream) -> io::Result<()> {
-    let stdin = std::io::stdin();
-    let input = stdin.as_fd();
-    let file_type = FileType::from_raw_mode(fstat(input)?.st_mode);
-    let pollable = stdin.is_terminal() || matches!(file_type, FileType::Fifo | FileType::Socket);
-    let original_flags = if pollable {
-        let flags = fcntl_getfl(input)?;
-        // Tokio's blocking stdin read would keep the runtime alive after socket EOF.
-        fcntl_setfl(input, flags | OFlags::NONBLOCK)?;
-        Some(flags)
-    } else {
-        None
-    };
-    let result = copy_connector_streams(socket, input, pollable).await;
-    if let Some(flags) = original_flags {
-        let restored = fcntl_setfl(input, flags).map_err(io::Error::from);
-        return result.and(restored);
-    }
-    result
+    // Tokio's stdin cannot cancel an in-flight read. The reader below waits for
+    // stdin readiness or closure of the cancellation socket instead.
+    let (cancel_read, cancel_write) = BlockingUnixStream::pair()?;
+    let (sender, receiver) = mpsc::channel(1);
+    let stdin_task = tokio::task::spawn_blocking(move || {
+        let stdin = std::io::stdin();
+        if let Err(error) = read_connector_stdin(stdin.as_fd(), cancel_read.as_fd(), &sender) {
+            let _ = sender.blocking_send(Err(error));
+        }
+    });
+    let result = copy_connector_streams(socket, receiver).await;
+    drop(cancel_write);
+    let joined = stdin_task.await.map_err(io::Error::other);
+    result.and(joined)
 }
 
 #[cfg(unix)]
-async fn copy_connector_streams(socket: UnixStream, stdin: BorrowedFd<'_>, pollable: bool) -> io::Result<()> {
+async fn copy_connector_streams(socket: UnixStream, stdin: mpsc::Receiver<io::Result<Vec<u8>>>) -> io::Result<()> {
     let (mut reader, mut writer) = socket.into_split();
-    let input_to_socket = copy_connector_input(stdin, pollable, &mut writer);
+    let input_to_socket = copy_connector_input(stdin, &mut writer);
     let socket_to_output = async {
         let mut stdout = tokio::io::stdout();
         tokio::io::copy(&mut reader, &mut stdout).await?;
@@ -141,30 +139,64 @@ async fn copy_connector_streams(socket: UnixStream, stdin: BorrowedFd<'_>, polla
 }
 
 #[cfg(unix)]
-async fn copy_connector_input(stdin: BorrowedFd<'_>, pollable: bool, writer: &mut OwnedWriteHalf) -> io::Result<()> {
-    if pollable {
-        copy_pollable_stdin(stdin, writer).await?;
-    } else {
-        let mut file = tokio::fs::File::from_std(stdin.try_clone_to_owned()?.into());
-        tokio::io::copy(&mut file, writer).await?;
+async fn copy_connector_input(
+    mut stdin: mpsc::Receiver<io::Result<Vec<u8>>>,
+    writer: &mut OwnedWriteHalf,
+) -> io::Result<()> {
+    while let Some(chunk) = stdin.recv().await {
+        writer.write_all(&chunk?).await?;
     }
     writer.shutdown().await
 }
 
 #[cfg(unix)]
-async fn copy_pollable_stdin(stdin: BorrowedFd<'_>, writer: &mut OwnedWriteHalf) -> io::Result<()> {
-    let input = AsyncFd::with_interest(stdin, Interest::READABLE)?;
+fn read_connector_stdin(
+    stdin: BorrowedFd<'_>,
+    cancel: BorrowedFd<'_>,
+    sender: &mpsc::Sender<io::Result<Vec<u8>>>,
+) -> io::Result<()> {
+    let flags = fcntl_getfl(stdin)?;
+    fcntl_setfl(stdin, flags | OFlags::NONBLOCK)?;
+    let result = read_stdin_chunks(stdin, cancel, sender);
+    let restored = fcntl_setfl(stdin, flags).map_err(io::Error::from);
+    result.and(restored)
+}
+
+#[cfg(unix)]
+fn read_stdin_chunks(
+    stdin: BorrowedFd<'_>,
+    cancel: BorrowedFd<'_>,
+    sender: &mpsc::Sender<io::Result<Vec<u8>>>,
+) -> io::Result<()> {
     let mut buffer = [0_u8; 8192];
-    loop {
-        let count = input
-            .async_io(Interest::READABLE, |fd| {
-                rustix::io::read(fd, &mut buffer[..]).map_err(io::Error::from)
-            })
-            .await?;
-        if count == 0 {
+    while wait_for_connector_stdin(stdin, cancel)? {
+        let count = match rustix::io::read(stdin, &mut buffer[..]) {
+            Ok(0) => return Ok(()),
+            Ok(count) => count,
+            Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if sender.blocking_send(Ok(buffer[..count].to_vec())).is_err() {
             return Ok(());
         }
-        writer.write_all(&buffer[..count]).await?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn wait_for_connector_stdin(stdin: BorrowedFd<'_>, cancel: BorrowedFd<'_>) -> io::Result<bool> {
+    if cancel.as_raw_fd() as usize >= FD_SETSIZE {
+        return Err(io::Error::other("stdin cancellation descriptor exceeds FD_SETSIZE"));
+    }
+    loop {
+        let mut readable = FdSet::new();
+        readable.insert(stdin);
+        readable.insert(cancel);
+        match select(None, &mut readable, None, None, None) {
+            Ok(_) => return Ok(!readable.contains(cancel)),
+            Err(nix::errno::Errno::EINTR) => continue,
+            Err(error) => return Err(error.into()),
+        }
     }
 }
 
@@ -178,13 +210,36 @@ async fn run_server() -> Result<(), JsString> {
     let path = socket_path().map_err(|error| JsString::from(error.to_string()))?;
     let settings = load_server_settings()?;
     let host_id = crate::cli::server_wire::server_host_id();
-    let mut hub = (settings.hub.as_ref() == Some(&host_id)).then(|| ServerHub::new(host_id.clone()));
-    let workers = Arc::new(Mutex::new(IndexMap::new()));
     let clients: ServerClients = Arc::new(Mutex::new(Vec::new()));
+    let state = initialize_server_state(&settings, &host_id, &clients)?;
+    let listener = bind_server_listener(&path).await?;
+    let (shutdown_sender, _shutdown_receiver) = watch::channel(false);
+    let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
+    let spoke_link = launch_configured_spoke(&settings, &host_id, &state, &clients)?;
+
+    let result = serve_until_shutdown(listener, Arc::clone(&state), clients, shutdown_sender).await;
+    if let Some((stop, task)) = spoke_link {
+        let _ = stop.send(true);
+        let _ = task.await;
+    }
+    update_task.abort();
+    terminate_workers(&state.workers).await;
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
+#[cfg(unix)]
+fn initialize_server_state(
+    settings: &ServerSettings,
+    host_id: &JsString,
+    clients: &ServerClients,
+) -> Result<Arc<ServerState>, JsString> {
+    let mut hub = (settings.hub.as_ref() == Some(host_id)).then(|| ServerHub::new(host_id.clone()));
+    let workers = Arc::new(Mutex::new(IndexMap::new()));
     let revisions = Arc::new(Mutex::new(RevisionCounters::default()));
-    let publish_updates = create_update_publisher(Arc::clone(&workers), Arc::clone(&clients), Arc::clone(&revisions));
+    let publish_updates = create_update_publisher(Arc::clone(&workers), Arc::clone(clients), Arc::clone(&revisions));
     if let Some(hub) = hub.as_mut() {
-        let clients = Arc::clone(&clients);
+        let clients = Arc::clone(clients);
         hub.add_listener(Arc::new(move |frame| {
             if let Some(subscription) = hub_event_scope(&frame) {
                 broadcast(&clients, subscription, &[frame]);
@@ -194,52 +249,51 @@ async fn run_server() -> Result<(), JsString> {
     let server_instance_id = pi_ai::utils::random_uuid::random_uuid()
         .map(JsString::from)
         .map_err(|error| JsString::from(error.to_string()))?;
-    let state = Arc::new(ServerState {
-        workers: Arc::clone(&workers),
-        server_instance_id: server_instance_id.clone(),
+    Ok(Arc::new(ServerState {
+        workers,
+        server_instance_id,
         revisions,
         publish_updates,
         hub: Mutex::new(hub),
-    });
-    prepare_socket_directory(&path)?;
-    remove_stale_socket(&path).await?;
-    let listener = UnixListener::bind(&path).map_err(|error| unix_socket_listen_error(&path, error))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(SOCKET_MODE))
-        .map_err(|error| socket_fs_error("chmod", &path, error))?;
+    }))
+}
 
-    let (shutdown_sender, _shutdown_receiver) = watch::channel(false);
-    let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
-    let spoke_link = match (&settings.hub, state.hub.lock().expect("server hub lock").is_none()) {
-        (Some(hub_name), true) if !hub_name.is_empty() => {
-            let command = settings
-                .hub_command
-                .clone()
-                .unwrap_or_else(|| default_hub_command(hub_name));
-            let hello = object([
-                ("type", JsValue::String("link_hello".into())),
-                ("version", JsValue::Number(PROTOCOL_VERSION as f64)),
-                ("hostId", JsValue::String(host_id)),
-                ("serverInstanceId", JsValue::String(server_instance_id)),
-            ]);
-            Some(start_spoke_link(
-                command,
-                hello,
-                Arc::clone(&state),
-                Arc::clone(&clients),
-            )?)
-        }
-        _ => None,
+#[cfg(unix)]
+async fn bind_server_listener(path: &Path) -> Result<UnixListener, JsString> {
+    prepare_socket_directory(path)?;
+    remove_stale_socket(path).await?;
+    let listener = UnixListener::bind(path).map_err(|error| unix_socket_listen_error(path, error))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(SOCKET_MODE))
+        .map_err(|error| socket_fs_error("chmod", path, error))?;
+    Ok(listener)
+}
+
+type SpokeLinkTask = (watch::Sender<bool>, JoinHandle<()>);
+
+#[cfg(unix)]
+fn launch_configured_spoke(
+    settings: &ServerSettings,
+    host_id: &JsString,
+    state: &Arc<ServerState>,
+    clients: &ServerClients,
+) -> Result<Option<SpokeLinkTask>, JsString> {
+    let Some(hub_name) = settings.hub.as_ref().filter(|name| !name.is_empty()) else {
+        return Ok(None);
     };
-
-    let result = serve_until_shutdown(listener, Arc::clone(&state), clients, shutdown_sender).await;
-    if let Some((stop, task)) = spoke_link {
-        let _ = stop.send(true);
-        let _ = task.await;
+    if state.hub.lock().expect("server hub lock").is_some() {
+        return Ok(None);
     }
-    update_task.abort();
-    terminate_workers(&workers).await;
-    let _ = std::fs::remove_file(&path);
-    result
+    let command = settings
+        .hub_command
+        .clone()
+        .unwrap_or_else(|| default_hub_command(hub_name));
+    let hello = object([
+        ("type", JsValue::String("link_hello".into())),
+        ("version", JsValue::Number(PROTOCOL_VERSION as f64)),
+        ("hostId", JsValue::String(host_id.clone())),
+        ("serverInstanceId", JsValue::String(state.server_instance_id.clone())),
+    ]);
+    start_spoke_link(command, hello, Arc::clone(state), Arc::clone(clients)).map(Some)
 }
 
 #[cfg(not(unix))]
@@ -362,31 +416,47 @@ async fn serve_connection(
             _ = wait_for_shutdown(&mut shutdown) => ConnectionExit::Shutdown,
         }
     };
-    match &outcome {
+    log_connection_exit(&outcome);
+    release_connection(link, &client, &state, &clients);
+    drop(client);
+    drop(output);
+    finish_connection_writer(writer_task, outcome).await;
+}
+
+#[cfg(unix)]
+fn log_connection_exit(outcome: &ConnectionExit) {
+    match outcome {
         ConnectionExit::Read(Err(error)) => eprintln!("pi server connection: {}", encode_node_utf8(error)),
         ConnectionExit::Writer(Ok(Err(error))) => eprintln!("pi server connection: {error}"),
         ConnectionExit::Writer(Err(error)) => eprintln!("pi server connection: {error}"),
         _ => {}
     }
-    if let Some(link) = link {
-        if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
-            hub.disconnect(&link);
-        }
-    } else {
-        release_protocol_client(&client, &state, &clients);
+}
+
+#[cfg(unix)]
+fn release_connection(link: Option<HubLinkToken>, client: &SharedClient, state: &ServerState, clients: &ServerClients) {
+    let Some(link) = link else {
+        release_protocol_client(client, state, clients);
+        return;
+    };
+    if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+        hub.disconnect(&link);
     }
-    drop(client);
-    drop(output);
-    if !writer_task.is_finished() {
-        if matches!(outcome, ConnectionExit::Read(Ok(()))) {
-            if let Err(error) = (&mut writer_task).await
-                && !error.is_cancelled()
-            {
-                eprintln!("pi server connection: {error}");
-            }
-        } else {
-            writer_task.abort();
-        }
+}
+
+#[cfg(unix)]
+async fn finish_connection_writer(writer_task: JoinHandle<Result<(), FrameWriteFailure>>, outcome: ConnectionExit) {
+    if writer_task.is_finished() {
+        return;
+    }
+    if !matches!(outcome, ConnectionExit::Read(Ok(()))) {
+        writer_task.abort();
+        return;
+    }
+    if let Err(error) = writer_task.await
+        && !error.is_cancelled()
+    {
+        eprintln!("pi server connection: {error}");
     }
 }
 
@@ -398,10 +468,7 @@ enum ConnectionExit {
 
 #[cfg(unix)]
 fn create_socket_client(output: &FrameWriteQueue, state: &ServerState, clients: &ServerClients) -> SharedClient {
-    let output = output.clone();
-    let send: ClientSend = Arc::new(move |frame| {
-        let _ = output.enqueue(&frame);
-    });
+    let send = queue_frame_sender(output);
     let hub_client = state
         .hub
         .lock()
@@ -416,6 +483,14 @@ fn create_socket_client(output: &FrameWriteQueue, state: &ServerState, clients: 
     }));
     clients.lock().expect("server clients lock").push(Arc::clone(&client));
     client
+}
+
+#[cfg(unix)]
+fn queue_frame_sender(output: &FrameWriteQueue) -> ClientSend {
+    let output = output.clone();
+    Arc::new(move |frame| {
+        let _ = output.enqueue(&frame);
+    })
 }
 
 #[cfg(unix)]
@@ -441,106 +516,83 @@ async fn read_socket_frames(
             .push(&buffer[..count])
             .map_err(|error| JsString::from(error.to_string()))?
         {
-            let frame = match decoded {
-                DecodedFrame::Object(frame) => frame,
-                DecodedFrame::Invalid(_) => {
-                    let error = object([
-                        ("type", JsValue::String("response".into())),
-                        ("success", JsValue::Bool(false)),
-                        (
-                            "error",
-                            object([
-                                ("code", JsValue::String("invalid_json".into())),
-                                ("message", JsValue::String("Invalid JSON frame".into())),
-                            ]),
-                        ),
-                    ]);
-                    let _ = output.enqueue(&error);
-                    continue;
-                }
-            };
-            if let Some(link) = link.as_ref() {
-                if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
-                    hub.accept(link, &frame);
-                }
-                continue;
+            if dispatch_socket_frame(decoded, &output, &client, &state, &clients, link).is_break() {
+                return Ok(());
             }
-            if frame
-                .get("type")
-                .and_then(JsValue::as_string)
-                .is_some_and(|kind| kind == "link_hello")
-            {
-                let token = register_link(&frame, &output, &state);
-                if token.is_some() {
-                    release_protocol_client(&client, &state, &clients);
-                    *link = token;
-                } else {
-                    return Ok(());
-                }
-                continue;
-            }
-            let state = Arc::clone(&state);
-            let client = Arc::clone(&client);
-            tokio::spawn(async move {
-                handle_command(frame.as_object().cloned().unwrap_or_default(), client, &state).await;
-            });
         }
     }
 }
 
 #[cfg(unix)]
-fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState) -> Option<HubLinkToken> {
-    let reject = |code: &str, message: &str| {
-        let response = object([
-            ("type", JsValue::String("link_hello_rejected".into())),
-            (
-                "error",
-                object([
-                    ("code", JsValue::String(code.into())),
-                    ("message", JsValue::String(message.into())),
-                ]),
-            ),
-        ]);
-        let _ = output.enqueue(&response);
+fn dispatch_socket_frame(
+    decoded: DecodedFrame,
+    output: &FrameWriteQueue,
+    client: &SharedClient,
+    state: &Arc<ServerState>,
+    clients: &ServerClients,
+    link: &mut Option<HubLinkToken>,
+) -> ControlFlow<()> {
+    let DecodedFrame::Object(frame) = decoded else {
+        let _ = output.enqueue(&invalid_json_response());
+        return ControlFlow::Continue(());
     };
+    if let Some(link) = link.as_ref() {
+        if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+            hub.accept(link, &frame);
+        }
+        return ControlFlow::Continue(());
+    }
+    let is_hello = frame
+        .get("type")
+        .and_then(JsValue::as_string)
+        .is_some_and(|kind| kind == "link_hello");
+    if is_hello {
+        let Some(token) = register_link(&frame, output, state) else {
+            return ControlFlow::Break(());
+        };
+        release_protocol_client(client, state, clients);
+        *link = Some(token);
+        return ControlFlow::Continue(());
+    }
+    let state = Arc::clone(state);
+    let client = Arc::clone(client);
+    tokio::spawn(async move {
+        handle_command(frame.as_object().cloned().unwrap_or_default(), client, &state).await;
+    });
+    ControlFlow::Continue(())
+}
+
+#[cfg(unix)]
+fn invalid_json_response() -> JsValue {
+    object([
+        ("type", JsValue::String("response".into())),
+        ("success", JsValue::Bool(false)),
+        (
+            "error",
+            object([
+                ("code", JsValue::String("invalid_json".into())),
+                ("message", JsValue::String("Invalid JSON frame".into())),
+            ]),
+        ),
+    ])
+}
+
+#[cfg(unix)]
+fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState) -> Option<HubLinkToken> {
     let mut guard = state.hub.lock().expect("server hub lock");
     let Some(hub) = guard.as_mut() else {
-        reject("not_hub", "This server is not the hub");
-        return None;
+        return reject_link_hello(output, "not_hub", "This server is not the hub");
     };
-    let version = frame.get("version").and_then(JsValue::as_f64);
-    let host_id = frame.get("hostId").and_then(JsValue::as_string);
-    let server_instance_id = frame.get("serverInstanceId").and_then(JsValue::as_string);
-    if version != Some(PROTOCOL_VERSION as f64)
-        || host_id.is_none_or(JsString::is_empty)
-        || server_instance_id.is_none()
-    {
-        reject(
-            "invalid_link_hello",
-            "version 1, hostId, and serverInstanceId are required",
-        );
-        return None;
-    }
-    let host_id = host_id.expect("validated spoke host ID");
-    if host_id == &hub.host_id {
-        reject("invalid_link_hello", "A spoke cannot use the hub's host ID");
-        return None;
-    }
-    let Some(link) = hub.register(
-        host_id.clone(),
-        server_instance_id.expect("validated instance ID").clone(),
-        Arc::new({
-            let output = output.clone();
-            move |frame| {
-                let _ = output.enqueue(&frame);
-            }
-        }),
-    ) else {
-        reject(
+    let (host_id, server_instance_id) = match validate_link_hello(frame, &hub.host_id) {
+        Ok(identity) => identity,
+        Err(message) => return reject_link_hello(output, "invalid_link_hello", message),
+    };
+    let Some(link) = hub.register(host_id.clone(), server_instance_id.clone(), queue_frame_sender(output)) else {
+        return reject_link_hello(
+            output,
             "duplicate_host",
             &format!("A live link already exists for {}", encode_node_utf8(host_id)),
         );
-        return None;
     };
     let ack = object([
         ("type", JsValue::String("link_hello_ack".into())),
@@ -549,6 +601,42 @@ fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState)
     ]);
     let _ = output.enqueue(&ack);
     Some(link)
+}
+
+#[cfg(unix)]
+fn validate_link_hello<'a>(
+    frame: &'a JsValue,
+    hub_host_id: &JsString,
+) -> Result<(&'a JsString, &'a JsString), &'static str> {
+    let version_valid = frame.get("version").and_then(JsValue::as_f64) == Some(PROTOCOL_VERSION as f64);
+    let host_id = frame
+        .get("hostId")
+        .and_then(JsValue::as_string)
+        .filter(|host| !host.is_empty());
+    let server_instance_id = frame.get("serverInstanceId").and_then(JsValue::as_string);
+    let (true, Some(host_id), Some(server_instance_id)) = (version_valid, host_id, server_instance_id) else {
+        return Err("version 1, hostId, and serverInstanceId are required");
+    };
+    if host_id == hub_host_id {
+        return Err("A spoke cannot use the hub's host ID");
+    }
+    Ok((host_id, server_instance_id))
+}
+
+#[cfg(unix)]
+fn reject_link_hello(output: &FrameWriteQueue, code: &str, message: &str) -> Option<HubLinkToken> {
+    let response = object([
+        ("type", JsValue::String("link_hello_rejected".into())),
+        (
+            "error",
+            object([
+                ("code", JsValue::String(code.into())),
+                ("message", JsValue::String(message.into())),
+            ]),
+        ),
+    ]);
+    let _ = output.enqueue(&response);
+    None
 }
 
 #[cfg(unix)]
@@ -589,67 +677,82 @@ fn publish_updates(
 ) -> Result<(), JsString> {
     let (current_sessions, current_questions) = collect_update_snapshots(workers)?;
     let mut previous = snapshots.lock().expect("server update snapshot lock");
-    let mut session_events = Vec::new();
-    let mut question_events = Vec::new();
-    {
+    let (session_events, question_events) = {
         let mut revisions = revisions.lock().expect("server revisions lock");
-        for (session_id, (serialized, session)) in &current_sessions {
-            if previous.sessions.get(session_id).map(|(prior, _)| prior) != Some(serialized) {
-                revisions.sessions += 1;
-                session_events.push(object([
-                    ("type", JsValue::String("session_updated".into())),
-                    ("revision", JsValue::Number(revisions.sessions as f64)),
-                    ("session", session.clone()),
-                ]));
-            }
-        }
-        for session_id in previous.sessions.keys() {
-            if !current_sessions.contains_key(session_id) {
-                revisions.sessions += 1;
-                session_events.push(object([
-                    ("type", JsValue::String("session_removed".into())),
-                    ("revision", JsValue::Number(revisions.sessions as f64)),
-                    ("sessionId", JsValue::String(session_id.clone())),
-                ]));
-            }
-        }
-        for (question_id, (serialized, question)) in &current_questions {
-            if previous.questions.get(question_id).map(|(prior, _)| prior) != Some(serialized) {
-                revisions.questions += 1;
-                question_events.push(object([
-                    ("type", JsValue::String("question_updated".into())),
-                    ("revision", JsValue::Number(revisions.questions as f64)),
-                    ("question", question.clone()),
-                ]));
-            }
-        }
-        for (question_id, (_, question)) in &previous.questions {
-            if current_questions.contains_key(question_id)
-                || question
-                    .get("state")
-                    .and_then(JsValue::as_string)
-                    .is_none_or(|state| state != "pending")
-            {
-                continue;
-            }
-            let mut cancelled = question.clone();
-            if let Some(cancelled) = cancelled.as_object_mut() {
-                cancelled.insert("state".into(), JsValue::String("cancelled".into()));
-                cancelled.insert("answerable".into(), JsValue::Bool(false));
-            }
-            revisions.questions += 1;
-            question_events.push(object([
-                ("type", JsValue::String("question_updated".into())),
-                ("revision", JsValue::Number(revisions.questions as f64)),
-                ("question", cancelled),
-            ]));
-        }
-    }
+        (
+            session_update_events(&previous.sessions, &current_sessions, &mut revisions.sessions),
+            question_update_events(&previous.questions, &current_questions, &mut revisions.questions),
+        )
+    };
     broadcast(clients, Subscription::Sessions, &session_events);
     broadcast(clients, Subscription::Questions, &question_events);
     previous.sessions = current_sessions;
     previous.questions = current_questions;
     Ok(())
+}
+
+#[cfg(unix)]
+fn session_update_events(previous: &UpdateSnapshot, current: &UpdateSnapshot, revision: &mut u64) -> Vec<JsValue> {
+    let mut events = changed_update_events(previous, current, revision, "session_updated", "session");
+    for session_id in previous.keys() {
+        if !current.contains_key(session_id) {
+            events.push(next_revision_event(
+                revision,
+                "session_removed",
+                "sessionId",
+                JsValue::String(session_id.clone()),
+            ));
+        }
+    }
+    events
+}
+
+#[cfg(unix)]
+fn question_update_events(previous: &UpdateSnapshot, current: &UpdateSnapshot, revision: &mut u64) -> Vec<JsValue> {
+    let mut events = changed_update_events(previous, current, revision, "question_updated", "question");
+    for (question_id, (_, question)) in previous {
+        let pending = question
+            .get("state")
+            .and_then(JsValue::as_string)
+            .is_some_and(|state| state == "pending");
+        if current.contains_key(question_id) || !pending {
+            continue;
+        }
+        let mut cancelled = question.clone();
+        if let Some(cancelled) = cancelled.as_object_mut() {
+            cancelled.insert("state".into(), JsValue::String("cancelled".into()));
+            cancelled.insert("answerable".into(), JsValue::Bool(false));
+        }
+        events.push(next_revision_event(revision, "question_updated", "question", cancelled));
+    }
+    events
+}
+
+#[cfg(unix)]
+fn changed_update_events(
+    previous: &UpdateSnapshot,
+    current: &UpdateSnapshot,
+    revision: &mut u64,
+    event_type: &str,
+    value_key: &'static str,
+) -> Vec<JsValue> {
+    let mut events = Vec::new();
+    for (id, (serialized, value)) in current {
+        if previous.get(id).map(|(prior, _)| prior) != Some(serialized) {
+            events.push(next_revision_event(revision, event_type, value_key, value.clone()));
+        }
+    }
+    events
+}
+
+#[cfg(unix)]
+fn next_revision_event(revision: &mut u64, event_type: &str, value_key: &'static str, value: JsValue) -> JsValue {
+    *revision += 1;
+    object([
+        ("type", JsValue::String(event_type.into())),
+        ("revision", JsValue::Number(*revision as f64)),
+        (value_key, value),
+    ])
 }
 
 #[cfg(unix)]

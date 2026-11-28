@@ -250,31 +250,51 @@ where
         let Some(QueuedFrame::Bytes(bytes)) = frame else {
             return Ok(());
         };
-        let mut remaining = bytes.as_slice();
-        while !remaining.is_empty() {
-            let mut write = Box::pin(writer.write(remaining));
-            loop {
-                tokio::select! {
-                    result = &mut write => match result {
-                        Ok(0) => {
-                            closed.store(true, Ordering::Release);
-                            return Err(FrameWriteFailure::Io(std::io::Error::from(std::io::ErrorKind::WriteZero)));
-                        }
-                        Ok(count) => {
-                            queued_bytes.fetch_sub(count, Ordering::AcqRel);
-                            remaining = &remaining[count..];
-                            break;
-                        }
-                        Err(error) => {
-                            closed.store(true, Ordering::Release);
-                            return Err(FrameWriteFailure::Io(error));
-                        }
-                    },
-                    changed = failure.changed() => {
-                        if changed.is_ok() && let Some(error) = failure.borrow().clone() {
-                            return Err(FrameWriteFailure::Buffer(error));
-                        }
-                    }
+        write_frame_bytes(writer, &bytes, queued_bytes, closed, &mut failure).await?;
+    }
+}
+
+async fn write_frame_bytes<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    mut remaining: &[u8],
+    queued_bytes: &AtomicUsize,
+    closed: &AtomicBool,
+    failure: &mut watch::Receiver<Option<ServerWireError>>,
+) -> Result<(), FrameWriteFailure> {
+    while !remaining.is_empty() {
+        let count = match write_frame_chunk(writer, remaining, failure).await {
+            Ok(count) => count,
+            Err(error) => {
+                if matches!(error, FrameWriteFailure::Io(_)) {
+                    closed.store(true, Ordering::Release);
+                }
+                return Err(error);
+            }
+        };
+        queued_bytes.fetch_sub(count, Ordering::AcqRel);
+        remaining = &remaining[count..];
+    }
+    Ok(())
+}
+
+async fn write_frame_chunk<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    remaining: &[u8],
+    failure: &mut watch::Receiver<Option<ServerWireError>>,
+) -> Result<usize, FrameWriteFailure> {
+    let write = writer.write(remaining);
+    tokio::pin!(write);
+    loop {
+        tokio::select! {
+            result = &mut write => {
+                return match result {
+                    Ok(0) => Err(FrameWriteFailure::Io(std::io::Error::from(std::io::ErrorKind::WriteZero))),
+                    result => result.map_err(FrameWriteFailure::Io),
+                };
+            }
+            changed = failure.changed() => {
+                if changed.is_ok() && let Some(error) = failure.borrow().clone() {
+                    return Err(FrameWriteFailure::Buffer(error));
                 }
             }
         }
