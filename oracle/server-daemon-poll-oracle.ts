@@ -168,6 +168,7 @@ async function createProvider(socketPath: string): Promise<{
 async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket: string, packageDir: string) {
 	const runtimeDir = join(paths.tempDir, "runtime");
 	mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+	const sourceRoot = dirname(dirname(packageDir));
 	const cliPath = join(packageDir, "src/cli.ts");
 	const preloadPath = join(packageDir, "test/suite/fixtures/headless-pi-provider-preload.ts");
 	const settingsPath = join(paths.agentDir, "settings.json");
@@ -202,6 +203,7 @@ async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket
 				PI_CODING_AGENT_STATE_DIR: paths.agentDir,
 				PI_CODING_AGENT_SESSION_DIR: paths.sessionDir,
 				PI_HEADLESS_PROVIDER_SOCKET: providerSocket,
+				TSX_TSCONFIG_PATH: join(sourceRoot, "tsconfig.json"),
 			},
 			stdio: ["ignore", "ignore", "pipe"],
 		},
