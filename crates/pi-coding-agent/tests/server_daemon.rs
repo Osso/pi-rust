@@ -12,8 +12,8 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, WritableSessionMetadata,
-    claim_next_supervisor_request, complete_supervisor_request, get_control_db_path, post_supervisor_request,
-    write_session_metadata,
+    claim_next_supervisor_request, complete_supervisor_request, get_control_db_path, list_question_requests,
+    post_supervisor_request, write_session_metadata,
 };
 use pi_js_compat::js_json::{JsString, JsValue, parse_lossless, stringify_lossless};
 use rusqlite::{Connection, params};
@@ -352,10 +352,16 @@ async fn daemon_publishes_session_and_cancelled_question_revision_sequences() {
     );
 
     let control_db = get_control_db_path(state_dir.path().display().to_string());
-    Connection::open(control_db.to_utf8_lossy())
+    let deleted = Connection::open(control_db.to_utf8_lossy())
         .expect("open control database")
         .execute("DELETE FROM supervisor_requests WHERE id = ?1", params![question_id])
         .expect("remove pending question record");
+    assert_eq!(deleted, 1, "remove the pending supervisor question");
+    assert!(
+        list_question_requests(control_db.clone())
+            .expect("list remaining questions")
+            .is_empty()
+    );
     let cancelled_question = tokio::time::timeout(Duration::from_secs(5), read_socket_frame(&mut client))
         .await
         .expect("cancelled question event arrives");
