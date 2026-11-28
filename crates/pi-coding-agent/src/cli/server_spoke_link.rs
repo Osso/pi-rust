@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use indexmap::{IndexMap, IndexSet};
-use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::watch;
@@ -196,17 +196,29 @@ fn dispatch_hub_frame(
     writer: &FrameWriteQueue,
     attempt: &mut usize,
 ) -> ControlFlow<()> {
-    let mut body = match decoded {
-        DecodedFrame::Object(JsValue::Object(body)) => body,
-        DecodedFrame::Object(_) => return ControlFlow::Continue(()),
+    match decoded {
+        DecodedFrame::Object(JsValue::Object(body)) => {
+            dispatch_hub_object(body, local_clients, state, clients, writer, attempt)
+        }
+        DecodedFrame::Object(_) => ControlFlow::Continue(()),
         DecodedFrame::Invalid(line) => {
             eprintln!(
                 "pi server link: invalid frame from hub: {}",
                 invalid_frame_preview(&line)
             );
-            return ControlFlow::Break(());
+            ControlFlow::Break(())
         }
-    };
+    }
+}
+
+fn dispatch_hub_object(
+    mut body: JsObject,
+    local_clients: &mut IndexMap<String, SharedClient>,
+    state: &Arc<ServerState>,
+    clients: &ServerClients,
+    writer: &FrameWriteQueue,
+    attempt: &mut usize,
+) -> ControlFlow<()> {
     let client_id = body
         .shift_remove(&JsString::from("client"))
         .and_then(|value| value.as_string().map(encode_node_utf8));
@@ -214,10 +226,7 @@ fn dispatch_hub_frame(
     match (kind.as_deref(), client_id) {
         (Some("link_hello_ack"), _) => *attempt = 0,
         (Some("link_hello_rejected"), _) => {
-            let error = body
-                .get("error")
-                .map(pi_js_compat::js_json::stringify_lossless)
-                .unwrap_or_default();
+            let error = body.get("error").map(stringify_lossless).unwrap_or_default();
             eprintln!("pi server link: hub refused this host: {error}");
             return ControlFlow::Break(());
         }
