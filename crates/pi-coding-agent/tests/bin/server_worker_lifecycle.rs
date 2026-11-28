@@ -121,6 +121,7 @@ async fn dispatch_daemon_polling() {
         .env("PI_SERVER_WORKER_TEST_SESSION_FILE", &session_file)
         .env("PI_SERVER_WORKER_TEST_SESSION_ID", "daemon-worker")
         .env("PI_SERVER_WORKER_TEST_PERSIST_SESSION", "1")
+        .env("PI_SERVER_WORKER_TEST_RENAME_FAIL", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -194,6 +195,33 @@ async fn dispatch_daemon_polling() {
             .and_then(|session| session.get("sessionId"))
             .and_then(JsValue::as_string),
         Some(&session_id)
+    );
+
+    let (rename, _) = send_daemon_command(
+        &mut client,
+        JsValue::object([
+            ("id", JsValue::String("rename".into())),
+            ("type", JsValue::String("rename_session".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("name", JsValue::String("Refused".into())),
+        ]),
+        "rename",
+    )
+    .await;
+    assert_eq!(rename.get("success").and_then(JsValue::as_bool), Some(false));
+    assert_eq!(
+        rename
+            .get("error")
+            .and_then(|error| error.get("code"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("rename_failed"))
+    );
+    assert_eq!(
+        rename
+            .get("error")
+            .and_then(|error| error.get("message"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("rename refused by test"))
     );
 
     let (attached, _) = send_daemon_command(
@@ -861,41 +889,48 @@ fn run_worker() {
                 .expect("write worker stderr");
             stderr.flush().expect("flush worker stderr");
         }
-        let response = JsValue::object([
-            ("type", JsValue::String("response".into())),
-            ("id", request.get("id").cloned().unwrap_or(JsValue::Null)),
-            (
-                "command",
-                request
-                    .get("type")
-                    .cloned()
-                    .unwrap_or_else(|| JsValue::String("undefined".into())),
-            ),
-            ("success", JsValue::Bool(true)),
-            (
-                "data",
-                JsValue::object([
-                    ("cwd", JsValue::String(cwd.display().to_string().into())),
-                    (
-                        "resumePath",
-                        resume_path
-                            .as_ref()
-                            .map(|value| JsValue::String(value.clone().into()))
-                            .unwrap_or(JsValue::Null),
-                    ),
-                    (
-                        "name",
-                        name.as_ref()
-                            .map(|value| JsValue::String(value.clone().into()))
-                            .unwrap_or(JsValue::Null),
-                    ),
-                    ("sessionId", JsValue::String(session_id.clone().into())),
-                    ("sessionFile", JsValue::String(session_file.clone().into())),
-                    ("testEnv", JsValue::String(test_env.clone().into())),
-                    ("request", request),
-                ]),
-            ),
-        ]);
+        let request_type = request.get("type").and_then(JsValue::as_string);
+        let refuse_rename = persist_session
+            && std::env::var("PI_SERVER_WORKER_TEST_RENAME_FAIL").is_ok_and(|value| value == "1")
+            && request_type.is_some_and(|kind| kind == "set_session_name" || kind == "clear_session_name");
+        let mut response = JsObject::new();
+        response.insert("type".into(), JsValue::String("response".into()));
+        response.insert("id".into(), request.get("id").cloned().unwrap_or(JsValue::Null));
+        response.insert(
+            "command".into(),
+            request
+                .get("type")
+                .cloned()
+                .unwrap_or_else(|| JsValue::String("undefined".into())),
+        );
+        response.insert("success".into(), JsValue::Bool(!refuse_rename));
+        if refuse_rename {
+            response.insert("error".into(), JsValue::String("rename refused by test".into()));
+        }
+        response.insert(
+            "data".into(),
+            JsValue::object([
+                ("cwd", JsValue::String(cwd.display().to_string().into())),
+                (
+                    "resumePath",
+                    resume_path
+                        .as_ref()
+                        .map(|value| JsValue::String(value.clone().into()))
+                        .unwrap_or(JsValue::Null),
+                ),
+                (
+                    "name",
+                    name.as_ref()
+                        .map(|value| JsValue::String(value.clone().into()))
+                        .unwrap_or(JsValue::Null),
+                ),
+                ("sessionId", JsValue::String(session_id.clone().into())),
+                ("sessionFile", JsValue::String(session_file.clone().into())),
+                ("testEnv", JsValue::String(test_env.clone().into())),
+                ("request", request),
+            ]),
+        );
+        let response = JsValue::Object(response);
         writeln!(std::io::stdout(), "{}", stringify_lossless(&response)).expect("write worker response");
         std::io::stdout().flush().expect("flush worker response");
     }
