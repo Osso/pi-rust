@@ -89,7 +89,8 @@ async fn run_link_child(
     {
         Ok(child) => child,
         Err(error) => {
-            eprintln!("pi server link: {error}");
+            let message = pi_js_compat::node_fs::node_spawn_error_record(&error, &command[0]).message;
+            eprintln!("pi server link: {}", encode_node_utf8(&message));
             return;
         }
     };
