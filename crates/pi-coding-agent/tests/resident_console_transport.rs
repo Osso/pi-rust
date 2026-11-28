@@ -646,3 +646,27 @@ fn exposes_the_protocol_version_and_service_names() {
         json!(["architect"])
     );
 }
+
+#[tokio::test]
+async fn close_destroys_open_connections_so_they_cannot_submit_prompts() {
+    let (_directory, path) = socket_path();
+    let host = TestHost::new();
+    let server = ResidentConsoleServer::new(options(&path, Arc::clone(&host)));
+    server.start().await.unwrap();
+    let attach = b"{\"type\":\"attach\",\"version\":1,\"service\":\"architect\"}\n";
+    let mut reader = BufReader::new(UnixStream::connect(&path).await.unwrap());
+    reader.get_mut().write_all(attach).await.unwrap();
+    let mut line = String::new();
+    reader.read_line(&mut line).await.unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["type"], "attached");
+
+    // Frozen close() destroys every socket: the connection must not keep serving the closed server.
+    server.close().await.unwrap();
+    let stream = reader.get_mut();
+    let _ = stream.write_all(attach).await;
+    let _ = stream
+        .write_all(b"{\"type\":\"prompt\",\"id\":\"late\",\"text\":\"after close\"}\n")
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(host.prompts().is_empty(), "{:?}", host.prompts());
+}

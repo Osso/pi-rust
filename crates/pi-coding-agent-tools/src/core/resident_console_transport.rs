@@ -132,6 +132,8 @@ pub struct ResidentConsoleServer<Entry, Event> {
     socket_path: JsString,
     state: Arc<ServerState<Entry, Event>>,
     accept_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Per-connection readers; close() aborts them like frozen close() destroys each socket.
+    connection_tasks: Arc<Mutex<Vec<tokio::task::AbortHandle>>>,
 }
 
 impl<Entry, Event> ResidentConsoleServer<Entry, Event>
@@ -151,6 +153,7 @@ where
                 next_connection: AtomicU64::new(1),
             }),
             accept_task: Mutex::new(None),
+            connection_tasks: Arc::default(),
         }
     }
 
@@ -178,9 +181,15 @@ where
         let listener = listen_with_stale_socket_recovery(&self.socket_path, "Resident console socket").await?;
         set_private_socket_mode(Path::new(&encode_node_utf8(&self.socket_path)))?;
         let state = Arc::clone(&self.state);
+        let connection_tasks = Arc::clone(&self.connection_tasks);
         let task = tokio::spawn(async move {
             while let Ok((stream, _address)) = listener.accept().await {
-                tokio::spawn(serve_connection(Arc::clone(&state), stream));
+                let reader = tokio::spawn(serve_connection(Arc::clone(&state), stream));
+                let mut tasks = connection_tasks
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                tasks.retain(|task| !task.is_finished());
+                tasks.push(reader.abort_handle());
             }
         });
         *self.accept_task() = Some(task);
@@ -192,6 +201,15 @@ where
             task.abort();
         }
         self.state.release_owner();
+        let readers = std::mem::take(
+            &mut *self
+                .connection_tasks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for reader in readers {
+            reader.abort();
+        }
         for (_, sender) in self.state.connections().drain(..) {
             let _ = sender.send(None);
         }
