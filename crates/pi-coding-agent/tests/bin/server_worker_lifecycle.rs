@@ -130,6 +130,7 @@ async fn dispatch_daemon_polling() {
         .env("HOME", home_dir.path())
         .env("PI_SERVER_WORKER_TEST_SESSION_FILE", &session_file)
         .env("PI_SERVER_WORKER_TEST_SESSION_ID", "daemon-worker")
+        .env("PI_SERVER_WORKER_TEST_LISTENER_PID_FROM_WORKER", "1")
         .env("PI_SERVER_WORKER_TEST_VALUE", "from-overlay")
         .env("PI_SERVER_WORKER_TEST_PERSIST_SESSION", "1")
         .env("PI_SERVER_WORKER_TEST_RENAME_FAIL", "1")
@@ -1803,10 +1804,7 @@ fn run_worker() {
     if persist_session && session_created {
         drop(session_manager.take());
         let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
-        let listener_pid = std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
-            .expect("daemon listener process ID")
-            .parse::<u32>()
-            .expect("daemon listener process ID is a number");
+        let listener_pid = test_worker_listener_pid();
         retire_runtime_mailbox_listener(
             get_control_db_path(state_root),
             &RuntimeMailboxAddress {
@@ -1817,6 +1815,16 @@ fn run_worker() {
         )
         .expect("retire worker session listener");
     }
+}
+
+fn test_worker_listener_pid() -> u32 {
+    if std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID_FROM_WORKER").is_ok_and(|value| value == "1") {
+        return std::process::id();
+    }
+    std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
+        .expect("daemon listener process ID")
+        .parse::<u32>()
+        .expect("daemon listener process ID is a number")
 }
 
 fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) -> SessionManager {
@@ -1838,10 +1846,7 @@ fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) ->
         .set_metadata_control_db_path(Some(&control_db_path), Default::default())
         .expect("bind worker session to control database");
     let session_path = JsString::from(session_file);
-    let listener_pid = std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
-        .expect("daemon listener process ID")
-        .parse::<u32>()
-        .expect("daemon listener process ID is a number");
+    let listener_pid = test_worker_listener_pid();
     register_runtime_mailbox_listener(
         control_db_path.clone(),
         &RuntimeMailboxAddress {
