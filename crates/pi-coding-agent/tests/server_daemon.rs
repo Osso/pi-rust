@@ -301,7 +301,7 @@ async fn daemon_publishes_session_and_cancelled_question_revision_sequences() {
         added_question.get("type").and_then(JsValue::as_string),
         Some(&JsString::from("question_updated"))
     );
-    assert_eq!(added_question.get("revision").and_then(JsValue::as_number), Some(1.0));
+    assert_eq!(added_question.get("revision").and_then(JsValue::as_f64), Some(1.0));
     assert_eq!(
         added_question
             .get("question")
@@ -324,7 +324,7 @@ async fn daemon_publishes_session_and_cancelled_question_revision_sequences() {
         added_session.get("type").and_then(JsValue::as_string),
         Some(&JsString::from("session_updated"))
     );
-    assert_eq!(added_session.get("revision").and_then(JsValue::as_number), Some(1.0));
+    assert_eq!(added_session.get("revision").and_then(JsValue::as_f64), Some(1.0));
     assert_eq!(
         added_session
             .get("session")
@@ -341,7 +341,7 @@ async fn daemon_publishes_session_and_cancelled_question_revision_sequences() {
         removed_session.get("type").and_then(JsValue::as_string),
         Some(&JsString::from("session_removed"))
     );
-    assert_eq!(removed_session.get("revision").and_then(JsValue::as_number), Some(2.0));
+    assert_eq!(removed_session.get("revision").and_then(JsValue::as_f64), Some(2.0));
     assert_eq!(
         removed_session.get("sessionId").and_then(JsValue::as_string),
         Some(&JsString::from("daemon-session"))
@@ -359,10 +359,7 @@ async fn daemon_publishes_session_and_cancelled_question_revision_sequences() {
         cancelled_question.get("type").and_then(JsValue::as_string),
         Some(&JsString::from("question_updated"))
     );
-    assert_eq!(
-        cancelled_question.get("revision").and_then(JsValue::as_number),
-        Some(2.0)
-    );
+    assert_eq!(cancelled_question.get("revision").and_then(JsValue::as_f64), Some(2.0));
     let question = cancelled_question.get("question").expect("cancelled question summary");
     assert_eq!(
         question.get("questionId"),
