@@ -20,6 +20,8 @@ use pi_coding_agent::core::session_control_db::{
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command;
 use tokio::sync::Mutex as AsyncMutex;
 
 #[derive(Clone, Copy)]
@@ -163,11 +165,6 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
             "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"observe"}
         }),
         json!({
-            "id":35,
-            "frame":{"id":"rpc-ui-response","type":"session_rpc","sessionId":"s1","runtimeInstanceId":"runtime-1","command":{"type":"extension_ui_response","id":"dialog-1","confirmed":true}},
-            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"control"}
-        }),
-        json!({
             "id":25,
             "frame":{"id":"start-5","type":"start_session","cwd":"/tmp","resumeSessionId":"absent-session"}
         }),
@@ -214,6 +211,136 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
         let expected = expected.get("result").expect("oracle result");
         assert_eq!(actual, stringify_lossless(expected), "frozen request: {request}");
     }
+}
+
+#[tokio::test]
+async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
+    let session_id = JsString::from("s1");
+    let runtime_id = JsString::from("runtime-1");
+    let frame = JsValue::object([
+        ("id", JsValue::String("rpc-ui-response".into())),
+        ("type", JsValue::String("session_rpc".into())),
+        ("sessionId", JsValue::String(session_id.clone())),
+        ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+        (
+            "command",
+            JsValue::object([
+                ("type", JsValue::String("extension_ui_response".into())),
+                ("id", JsValue::String("dialog-1".into())),
+                ("confirmed", JsValue::Bool(true)),
+            ]),
+        ),
+    ]);
+    let mut source = oracle::TsOracle::spawn(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+    );
+    let expected = source.request(&JsValue::object([
+        ("id", JsValue::Number(1.0)),
+        ("frame", frame.clone()),
+        (
+            "worker",
+            JsValue::object([
+                ("sessionId", JsValue::String(session_id.clone())),
+                ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+                ("attachmentMode", JsValue::String("control".into())),
+            ]),
+        ),
+    ]));
+    let expected_result = expected.get("result").expect("frozen result");
+    let expected_response = expected_result
+        .get("responses")
+        .and_then(JsValue::as_array)
+        .and_then(|responses| responses.first())
+        .expect("frozen response");
+    let expected_write = expected_result
+        .get("writes")
+        .and_then(JsValue::as_array)
+        .and_then(|writes| writes.first())
+        .and_then(JsValue::as_string)
+        .expect("frozen worker line")
+        .to_utf8_lossy()
+        .into_owned();
+
+    let mut child = Command::new("cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("start line-capturing worker");
+    let stdin = child.stdin.take().expect("worker stdin");
+    let stdout = child.stdout.take().expect("worker stdout");
+    let worker = Arc::new(Mutex::new(Worker {
+        child: None,
+        stdin: Some(Arc::new(AsyncMutex::new(stdin))),
+        session_id: session_id.clone(),
+        session_path: None,
+        cwd: "/tmp".into(),
+        name: None,
+        runtime_instance_id: runtime_id.clone(),
+        sequence: 0,
+        request_number: 0,
+        pending: IndexMap::new(),
+        clients: Vec::new(),
+        direct_questions: IndexMap::new(),
+        answered_direct_questions: IndexMap::new(),
+        stderr: JsString::default(),
+    }));
+    let responses = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let response_sink = Arc::clone(&responses);
+    let client = Arc::new(Mutex::new(Client {
+        send: Arc::new(move |response| response_sink.lock().expect("response lock").push(response)),
+        attachments: Mutex::new(IndexMap::from([(
+            session_id.clone(),
+            Attachment {
+                mode: AttachmentMode::Control,
+                buffering: false,
+                events: Vec::new(),
+            },
+        )])),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+    }));
+    worker.lock().expect("worker lock").clients.push(Arc::clone(&client));
+    let workers = Arc::new(Mutex::new(IndexMap::from([(session_id.clone(), Arc::clone(&worker))])));
+    let state = ServerState {
+        workers: Arc::clone(&workers),
+        server_instance_id: "server-instance".into(),
+        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
+        publish_updates: Arc::new(|| {}),
+        hub: Mutex::new(None),
+    };
+    let JsValue::Object(frame) = frame else {
+        unreachable!();
+    };
+    handle_command(frame, Arc::clone(&client), &state).await;
+    let response = responses
+        .lock()
+        .expect("response lock")
+        .first()
+        .cloned()
+        .expect("native response");
+    assert_eq!(stringify_lossless(&response), stringify_lossless(expected_response));
+
+    let mut stdout = BufReader::new(stdout);
+    let mut written_line = String::new();
+    let bytes = tokio::time::timeout(Duration::from_secs(2), stdout.read_line(&mut written_line))
+        .await
+        .expect("fake worker receives extension UI response")
+        .expect("fake worker line is readable");
+    assert_ne!(bytes, 0, "fake worker stdout stays open");
+    assert_eq!(written_line, expected_write);
+
+    worker.lock().expect("worker lock").stdin.take();
+    drop(state);
+    drop(workers);
+    drop(worker);
+    drop(client);
+    let status = tokio::time::timeout(Duration::from_secs(2), child.wait())
+        .await
+        .expect("line-capturing worker exits")
+        .expect("line-capturing worker is readable");
+    assert!(status.success());
 }
 
 #[tokio::test]
