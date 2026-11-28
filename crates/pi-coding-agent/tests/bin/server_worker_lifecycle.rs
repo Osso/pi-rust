@@ -447,7 +447,7 @@ async fn verify_active_worker_updates(
         "server-daemon-poll-oracle.ts",
         "packages/coding-agent/src/cli/server-daemon.ts",
     );
-    let expected = daemon_oracle.request(&JsValue::object([]));
+    let expected = daemon_oracle.request(&JsValue::object(Vec::<(&str, JsValue)>::new()));
     let actual_sessions = JsValue::Array(vec![
         project_session_event(started_event, session_id),
         project_session_event(&released_session, session_id),
