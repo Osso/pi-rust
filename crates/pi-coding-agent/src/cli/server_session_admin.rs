@@ -92,7 +92,7 @@ async fn rename_session(
         return rename_worker_session(context, &worker, name).await;
     }
     if session.get("status").and_then(JsValue::as_string) != Some(&JsString::from("ended")) {
-        context.fail("running", "The session runs in a terminal: rename it");
+        context.fail("running", "The session runs in a terminal: rename it there");
         return Ok(false);
     }
     let control_db = control_db_path().map_err(|error| error.message().clone())?;

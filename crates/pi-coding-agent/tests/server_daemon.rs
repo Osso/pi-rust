@@ -10,8 +10,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use pi_js_compat::js_json::{JsValue, parse_lossless, stringify_lossless};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+use tokio::net::{UnixListener, UnixStream};
 
 #[test]
 fn default_hub_command_matches_frozen_server_daemon() {
@@ -255,6 +255,91 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
     }
 
     stop_server(&mut server, &socket_path).await;
+}
+
+#[tokio::test]
+async fn parity_daemon_ignores_an_empty_hub_setting() {
+    let runtime = tempfile::tempdir().expect("runtime directory");
+    let agent = tempfile::tempdir().expect("agent settings directory");
+    let state = tempfile::tempdir().expect("state directory");
+    let home = tempfile::tempdir().expect("home directory");
+    std::fs::write(
+        agent.path().join("settings.json"),
+        r#"{"server":{"hub":"","hubCommand":[]}}"#,
+    )
+    .expect("write empty hub setting");
+    let socket_path = runtime.path().join("pi/server.sock");
+    let mut server = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .arg("server")
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env("PI_SERVER_HOST_ID", "empty-hub-test-host")
+        .env(pi_coding_agent::config::env_agent_dir(), agent.path())
+        .env(pi_coding_agent::config::env_state_dir(), state.path())
+        .env("HOME", home.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("server starts");
+    wait_for_socket(&mut server, &socket_path).await;
+    let mut stream = UnixStream::connect(&socket_path)
+        .await
+        .expect("empty hub setting does not start the invalid spoke command");
+    stream
+        .write_all(b"{\"id\":\"hello\",\"type\":\"hello\",\"version\":1}\n")
+        .await
+        .expect("send hello");
+    let mut reader = tokio::io::BufReader::new(stream);
+    let response = read_socket_frame(&mut reader).await;
+    assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
+    let features = response
+        .get("data")
+        .and_then(|data| data.get("features"))
+        .expect("server features");
+    assert_eq!(stringify_lossless(features), r#"["sessions","rpc","questions"]"#);
+    drop(reader);
+    stop_server(&mut server, &socket_path).await;
+}
+
+#[tokio::test]
+async fn parity_stdio_connectors_exit_when_socket_closes_with_stdin_open() {
+    let runtime = tempfile::tempdir().expect("runtime directory");
+    let directory = runtime.path().join("pi");
+    std::fs::create_dir(&directory).expect("create socket directory");
+    let listener = UnixListener::bind(directory.join("server.sock")).expect("bind test socket");
+    for mode in ["--stdio", "--link"] {
+        let mut connector = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+            .args(["server", mode])
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("connector starts");
+        let mut input = connector.stdin.take().expect("connector stdin is piped");
+        input.write_all(b"request\n").await.expect("write connector input");
+        let (mut peer, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("connector reaches the socket")
+            .expect("accept connector");
+        let mut request = [0; 8];
+        tokio::time::timeout(Duration::from_secs(5), peer.read_exact(&mut request))
+            .await
+            .expect("connector forwards stdin")
+            .expect("read forwarded input");
+        assert_eq!(&request, b"request\n");
+        peer.write_all(b"response\n").await.expect("write connector response");
+        drop(peer);
+        let output = tokio::time::timeout(Duration::from_secs(5), connector.wait_with_output())
+            .await
+            .expect("connector exits while its stdin pipe is still open")
+            .expect("connector exit status");
+        drop(input);
+        assert!(output.status.success(), "connector {mode} failed: {:?}", output.stderr);
+        assert_eq!(&output.stdout, b"response\n");
+    }
 }
 
 #[tokio::test]

@@ -15,9 +15,9 @@ use pi_coding_agent::cli::server_command::{
 use pi_coding_agent::cli::server_command_handlers::handle_command;
 use pi_coding_agent::cli::server_hub::ServerHub;
 use pi_coding_agent::core::session_control_db::{
-    PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, WritableSessionMetadata,
-    claim_next_supervisor_request, complete_supervisor_request, get_control_db_path, post_supervisor_request,
-    read_session_metadata, write_session_metadata,
+    PostSupervisorRequestInput, RuntimeMailboxAddress, SupervisorReplyRoute, SupervisorRequestKind,
+    WritableSessionMetadata, claim_next_supervisor_request, complete_supervisor_request, get_control_db_path,
+    post_supervisor_request, read_session_metadata, register_runtime_mailbox_listener, write_session_metadata,
 };
 use pi_coding_agent::utils::iso_time::{format_iso_millis, now_iso_string};
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
@@ -214,6 +214,63 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
         let expected = expected.get("result").expect("oracle result");
         assert_eq!(actual, stringify_lossless(expected), "frozen request: {request}");
     }
+}
+
+#[tokio::test]
+async fn parity_rpc_reports_missing_attachment_before_stale_runtime() {
+    let response = run_command(
+        json!({
+            "id":"rpc-reconnect","type":"session_rpc","sessionId":"s1",
+            "runtimeInstanceId":"previous-runtime","command":{"type":"get_state"}
+        }),
+        Some(WorkerSetup::ManagedRunning),
+    )
+    .await;
+    assert_eq!(
+        response,
+        r#"{"responses":[{"type":"response","id":"rpc-reconnect","command":"session_rpc","success":false,"error":{"code":"not_attached","message":"Attach to the session first"}}],"writes":[]}"#
+    );
+}
+
+#[tokio::test]
+async fn parity_rename_reports_where_to_rename_a_live_terminal_session() {
+    let state = tempfile::tempdir().expect("session state directory");
+    let agent = tempfile::tempdir().expect("agent settings directory");
+    let session_id = "live-terminal";
+    seed_ended_session(state.path(), session_id);
+    let database = get_control_db_path(state.path().display().to_string());
+    let session_path = state.path().join("sessions/live-terminal.jsonl");
+    register_runtime_mailbox_listener(
+        database,
+        &RuntimeMailboxAddress {
+            agent_id: None,
+            session_id: session_id.into(),
+        },
+        std::process::id(),
+        Some(&JsString::from(session_path.display().to_string())),
+        Default::default(),
+    )
+    .expect("register a live external session");
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let _environment = EnvironmentGuard::new(&[
+        (
+            pi_coding_agent::config::env_state_dir(),
+            state.path().display().to_string(),
+        ),
+        (
+            pi_coding_agent::config::env_agent_dir(),
+            agent.path().display().to_string(),
+        ),
+    ]);
+    let response = run_command(
+        json!({"id":"rename-live","type":"rename_session","sessionId":session_id,"name":"New title"}),
+        None,
+    )
+    .await;
+    assert_eq!(
+        response,
+        r#"{"responses":[{"type":"response","id":"rename-live","command":"rename_session","success":false,"error":{"code":"running","message":"The session runs in a terminal: rename it there"}}],"writes":[]}"#
+    );
 }
 
 #[tokio::test]

@@ -1,5 +1,7 @@
 //! Unix-socket server daemon mapped from `coding-agent/src/cli/server-daemon.ts`.
 
+use std::io::{self, IsTerminal};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -7,7 +9,10 @@ use std::time::Duration;
 
 use indexmap::{IndexMap, IndexSet};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use rustix::fs::{FileType, OFlags, fcntl_getfl, fcntl_setfl, fstat};
+use tokio::io::unix::AsyncFd;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, Interest};
+use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -89,26 +94,78 @@ async fn run_stdio_connector(path: &Path) -> Result<(), JsString> {
     let socket = UnixStream::connect(path)
         .await
         .map_err(|error| unix_socket_connect_error(path, error))?;
+    relay_connector_stdio(socket)
+        .await
+        .map_err(|error| JsString::from(error.to_string()))
+}
+
+#[cfg(unix)]
+async fn relay_connector_stdio(socket: UnixStream) -> io::Result<()> {
+    let stdin = std::io::stdin();
+    let input = stdin.as_fd();
+    let file_type = FileType::from_raw_mode(fstat(input)?.st_mode);
+    let pollable = stdin.is_terminal() || matches!(file_type, FileType::Fifo | FileType::Socket);
+    let original_flags = if pollable {
+        let flags = fcntl_getfl(input)?;
+        // Tokio's blocking stdin read would keep the runtime alive after socket EOF.
+        fcntl_setfl(input, flags | OFlags::NONBLOCK)?;
+        Some(flags)
+    } else {
+        None
+    };
+    let result = copy_connector_streams(socket, input, pollable).await;
+    if let Some(flags) = original_flags {
+        let restored = fcntl_setfl(input, flags).map_err(io::Error::from);
+        return result.and(restored);
+    }
+    result
+}
+
+#[cfg(unix)]
+async fn copy_connector_streams(socket: UnixStream, stdin: BorrowedFd<'_>, pollable: bool) -> io::Result<()> {
     let (mut reader, mut writer) = socket.into_split();
-    let mut stdin = tokio::io::stdin();
-    let mut stdout = tokio::io::stdout();
-    let input_to_socket = async {
-        tokio::io::copy(&mut stdin, &mut writer)
-            .await
-            .map_err(|error| JsString::from(error.to_string()))?;
-        writer
-            .shutdown()
-            .await
-            .map_err(|error| JsString::from(error.to_string()))
-    };
+    let input_to_socket = copy_connector_input(stdin, pollable, &mut writer);
     let socket_to_output = async {
-        tokio::io::copy(&mut reader, &mut stdout)
-            .await
-            .map_err(|error| JsString::from(error.to_string()))?;
-        stdout.flush().await.map_err(|error| JsString::from(error.to_string()))
+        let mut stdout = tokio::io::stdout();
+        tokio::io::copy(&mut reader, &mut stdout).await?;
+        stdout.flush().await
     };
-    tokio::try_join!(input_to_socket, socket_to_output)?;
-    Ok(())
+    tokio::pin!(input_to_socket, socket_to_output);
+    tokio::select! {
+        result = &mut input_to_socket => {
+            result?;
+            socket_to_output.await
+        }
+        result = &mut socket_to_output => result,
+    }
+}
+
+#[cfg(unix)]
+async fn copy_connector_input(stdin: BorrowedFd<'_>, pollable: bool, writer: &mut OwnedWriteHalf) -> io::Result<()> {
+    if pollable {
+        copy_pollable_stdin(stdin, writer).await?;
+    } else {
+        let mut file = tokio::fs::File::from_std(stdin.try_clone_to_owned()?.into());
+        tokio::io::copy(&mut file, writer).await?;
+    }
+    writer.shutdown().await
+}
+
+#[cfg(unix)]
+async fn copy_pollable_stdin(stdin: BorrowedFd<'_>, writer: &mut OwnedWriteHalf) -> io::Result<()> {
+    let input = AsyncFd::with_interest(stdin, Interest::READABLE)?;
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let count = input
+            .async_io(Interest::READABLE, |fd| {
+                rustix::io::read(fd, &mut buffer[..]).map_err(io::Error::from)
+            })
+            .await?;
+        if count == 0 {
+            return Ok(());
+        }
+        writer.write_all(&buffer[..count]).await?;
+    }
 }
 
 #[cfg(not(unix))]
@@ -153,7 +210,7 @@ async fn run_server() -> Result<(), JsString> {
     let (shutdown_sender, _shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
     let spoke_link = match (&settings.hub, state.hub.lock().expect("server hub lock").is_none()) {
-        (Some(hub_name), true) => {
+        (Some(hub_name), true) if !hub_name.is_empty() => {
             let command = settings
                 .hub_command
                 .clone()
@@ -180,7 +237,7 @@ async fn run_server() -> Result<(), JsString> {
         let _ = task.await;
     }
     update_task.abort();
-    terminate_workers(&workers);
+    terminate_workers(&workers).await;
     let _ = std::fs::remove_file(&path);
     result
 }
@@ -639,11 +696,15 @@ async fn update_timer(state: Arc<ServerState>) {
 }
 
 #[cfg(unix)]
-fn terminate_workers(workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>) {
-    for worker in workers.lock().expect("server worker map lock").values() {
-        if let Some(child) = worker.lock().expect("worker state lock").child.as_ref() {
-            child.kill();
-        }
+async fn terminate_workers(workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>) {
+    let processes = workers
+        .lock()
+        .expect("server worker map lock")
+        .values()
+        .filter_map(|worker| worker.lock().expect("worker state lock").child.clone())
+        .collect::<Vec<_>>();
+    for process in processes {
+        process.kill().await;
     }
 }
 

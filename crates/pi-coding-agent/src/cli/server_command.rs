@@ -128,24 +128,29 @@ fn response_frame(frame: &JsObject, success: bool) -> JsObject {
 }
 
 pub struct WorkerProcess {
-    terminate: Mutex<Option<oneshot::Sender<()>>>,
+    terminate: Mutex<Option<oneshot::Sender<oneshot::Sender<bool>>>>,
     exited: watch::Receiver<bool>,
 }
 
 impl WorkerProcess {
-    pub fn new(terminate: oneshot::Sender<()>, exited: watch::Receiver<bool>) -> Self {
+    pub fn new(terminate: oneshot::Sender<oneshot::Sender<bool>>, exited: watch::Receiver<bool>) -> Self {
         Self {
             terminate: Mutex::new(Some(terminate)),
             exited,
         }
     }
 
-    pub fn kill(&self) -> bool {
-        self.terminate
-            .lock()
-            .expect("worker termination lock")
-            .take()
-            .is_some_and(|terminate| terminate.send(()).is_ok())
+    /// Sends SIGTERM, returning only after the process watcher attempts to deliver it.
+    pub async fn kill(&self) -> bool {
+        let terminate = self.terminate.lock().expect("worker termination lock").take();
+        let Some(terminate) = terminate else {
+            return false;
+        };
+        let (acknowledge, acknowledged) = oneshot::channel();
+        if terminate.send(acknowledge).is_err() {
+            return false;
+        }
+        acknowledged.await.unwrap_or(false)
     }
 
     pub async fn wait_exit(&self) {

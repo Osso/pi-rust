@@ -32,10 +32,12 @@ fn main() {
         run_worker();
         return;
     }
-    let runtime = Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("test runtime builds");
+    let mut builder = if arguments.iter().any(|argument| argument == "--current-thread") {
+        Builder::new_current_thread()
+    } else {
+        Builder::new_multi_thread()
+    };
+    let runtime = builder.enable_all().build().expect("test runtime builds");
     if arguments.iter().any(|argument| argument == "--daemon-server") {
         let listener_pid = std::process::id().to_string();
         let _listener_pid = ProcessEnvironment::set("PI_SERVER_WORKER_TEST_LISTENER_PID", &listener_pid);
@@ -44,7 +46,14 @@ fn main() {
             .expect("daemon command is handled");
         std::process::exit(status);
     }
-    runtime.block_on(run_test());
+    if arguments
+        .iter()
+        .any(|argument| argument == "worker_start_failure_and_daemon_shutdown_send_sigterm")
+    {
+        runtime.block_on(worker_start_failure_and_daemon_shutdown_send_sigterm());
+    } else {
+        runtime.block_on(run_test());
+    }
 }
 
 async fn run_test() {
@@ -100,6 +109,7 @@ async fn run_test() {
     stop_worker(&worker).await;
     dispatch_process_lifecycle(cwd.path()).await;
     dispatch_daemon_polling().await;
+    worker_start_failure_and_daemon_shutdown_send_sigterm().await;
 
     let missing_cwd = cwd.path().join("missing");
     let failed = start_worker(JsString::from(missing_cwd.display().to_string()), None, None)
@@ -109,6 +119,76 @@ async fn run_test() {
         .await
         .expect_err("closed stdin rejects the command");
     assert_eq!(error, JsString::from("RPC worker stdin is closed"));
+}
+
+async fn worker_start_failure_and_daemon_shutdown_send_sigterm() {
+    let runtime_dir = tempfile::tempdir().expect("daemon runtime directory");
+    let project_dir = tempfile::tempdir().expect("worker project directory");
+    let agent_dir = tempfile::tempdir().expect("worker agent directory");
+    let state_dir = tempfile::tempdir().expect("worker state directory");
+    let home_dir = tempfile::tempdir().expect("worker home directory");
+    let markers = tempfile::tempdir().expect("worker signal markers");
+    let socket_path = runtime_dir.path().join("pi/server.sock");
+    let mut server = Command::new(std::env::current_exe().expect("test worker executable"))
+        .args(["--daemon-server", "--current-thread"])
+        .env("XDG_RUNTIME_DIR", runtime_dir.path())
+        .env(pi_coding_agent::config::env_agent_dir(), agent_dir.path())
+        .env(pi_coding_agent::config::env_state_dir(), state_dir.path())
+        .env("HOME", home_dir.path())
+        .env("PI_SERVER_WORKER_SIGNAL_MARKERS", markers.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("daemon test process starts");
+    wait_for_daemon_socket(&mut server, &socket_path).await;
+    let socket = UnixStream::connect(&socket_path)
+        .await
+        .expect("daemon accepts connection");
+    let mut client = BufReader::new(socket);
+    let failed = start_signal_worker(&mut client, project_dir.path(), "failed").await;
+    assert_eq!(failed.get("success").and_then(JsValue::as_bool), Some(false));
+    assert_eq!(
+        failed
+            .get("error")
+            .and_then(|error| error.get("message"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("RPC worker did not report a session ID"))
+    );
+    let started = start_signal_worker(&mut client, project_dir.path(), "running").await;
+    assert_eq!(started.get("success").and_then(JsValue::as_bool), Some(true));
+    drop(client);
+    stop_daemon(&mut server).await;
+    let failed_marker = markers.path().join("failed");
+    let running_marker = markers.path().join("running");
+    let _ = tokio::time::timeout(Duration::from_secs(12), async {
+        while !failed_marker.exists() || !running_marker.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let failed_signal = std::fs::read_to_string(failed_marker).ok();
+    let running_signal = std::fs::read_to_string(running_marker).ok();
+    assert_eq!(
+        [failed_signal.as_deref(), running_signal.as_deref()],
+        [Some("SIGTERM"), Some("SIGTERM")]
+    );
+}
+
+async fn start_signal_worker(client: &mut BufReader<UnixStream>, cwd: &Path, name: &str) -> JsValue {
+    let (response, _) = send_daemon_command(
+        client,
+        JsValue::object([
+            ("id", JsValue::String(name.into())),
+            ("type", JsValue::String("start_session".into())),
+            ("cwd", JsValue::String(cwd.display().to_string().into())),
+            ("name", JsValue::String(name.into())),
+        ]),
+        name,
+    )
+    .await;
+    response
 }
 
 async fn dispatch_daemon_polling() {
@@ -1383,7 +1463,7 @@ async fn stop_worker(worker: &SharedWorker) {
         .child
         .clone()
         .expect("worker process handle");
-    assert!(child.kill(), "worker termination request is accepted");
+    assert!(child.kill().await, "worker termination request is accepted");
     child.wait_exit().await;
 }
 
@@ -1840,6 +1920,10 @@ fn run_worker() {
     let arguments = std::env::args().collect::<Vec<_>>();
     let resume_path = argument_value(&arguments, "--session");
     let name = argument_value(&arguments, "--name");
+    if let Some(markers) = std::env::var_os("PI_SERVER_WORKER_SIGNAL_MARKERS") {
+        run_signal_worker(Path::new(&markers), name.as_deref().expect("signal worker name"));
+        return;
+    }
     let cwd = std::env::current_dir().expect("worker current directory");
     let test_env = std::env::var("PI_SERVER_WORKER_TEST_VALUE").unwrap_or_default();
     let session_file = std::env::var("PI_SERVER_WORKER_TEST_SESSION_FILE")
@@ -1970,6 +2054,46 @@ fn run_worker() {
         )
         .expect("retire worker session listener");
     }
+}
+
+fn run_signal_worker(markers: &Path, name: &str) {
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("signal worker runtime");
+    runtime.block_on(async {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        let mut terminate = signal(SignalKind::terminate()).expect("register SIGTERM receiver");
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).expect("read worker startup RPC");
+        let request = parse_lossless(&line).expect("parse worker startup RPC");
+        assert_eq!(
+            request.get("type").and_then(JsValue::as_string),
+            Some(&"get_state".into())
+        );
+        let session_id = if name == "failed" { "" } else { "signal-worker" };
+        let response = JsValue::object([
+            ("type", JsValue::String("response".into())),
+            ("id", request.get("id").expect("worker startup RPC ID").clone()),
+            ("command", JsValue::String("get_state".into())),
+            ("success", JsValue::Bool(true)),
+            (
+                "data",
+                JsValue::object([("sessionId", JsValue::String(session_id.into()))]),
+            ),
+        ]);
+        let mut stdout = std::io::stdout();
+        writeln!(stdout, "{}", stringify_lossless(&response)).expect("write worker startup RPC response");
+        stdout.flush().expect("flush worker startup RPC response");
+        let received = tokio::time::timeout(Duration::from_secs(10), terminate.recv()).await;
+        let observed = if matches!(received, Ok(Some(()))) {
+            "SIGTERM"
+        } else {
+            "no SIGTERM"
+        };
+        std::fs::write(markers.join(name), observed).expect("write observed worker termination");
+    });
 }
 
 fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) -> SessionManager {

@@ -406,7 +406,7 @@ fn supervise_worker_process(
     child: Child,
     stdout: ChildStdout,
     stderr: Option<ChildStderr>,
-    termination: oneshot::Receiver<()>,
+    termination: oneshot::Receiver<oneshot::Sender<bool>>,
     exited: watch::Sender<bool>,
     worker: &SharedWorker,
 ) {
@@ -421,7 +421,7 @@ fn take_worker_stdout(child: &mut Child) -> Result<ChildStdout, JsString> {
     match child.stdout.take() {
         Some(stdout) => Ok(stdout),
         None => {
-            let _ = child.start_kill();
+            let _ = crate::utils::child_process::send_child_sigterm(child);
             Err(JsString::from("RPC worker stdout is not piped"))
         }
     }
@@ -514,7 +514,7 @@ where
 }
 
 fn spawn_exit_watcher(
-    process: Option<(Child, oneshot::Receiver<()>)>,
+    process: Option<(Child, oneshot::Receiver<oneshot::Sender<bool>>)>,
     worker: SharedWorker,
     exited: watch::Sender<bool>,
 ) {
@@ -522,8 +522,11 @@ fn spawn_exit_watcher(
         if let Some((mut child, terminate)) = process {
             tokio::select! {
                 _ = child.wait() => {}
-                _ = terminate => {
-                    let _ = child.start_kill();
+                request = terminate => {
+                    if let Ok(acknowledge) = request {
+                        let signalled = crate::utils::child_process::send_child_sigterm(&child).is_ok();
+                        let _ = acknowledge.send(signalled);
+                    }
                     let _ = child.wait().await;
                 }
             }
@@ -700,7 +703,7 @@ mod tests {
             .child
             .clone()
             .expect("worker process handle");
-        assert!(child.kill(), "process termination request is accepted");
+        assert!(child.kill().await, "process termination request is accepted");
         let response = tokio::time::timeout(Duration::from_secs(5), pending)
             .await
             .expect("process exit resolves unbounded command")
@@ -737,7 +740,7 @@ mod tests {
             .child
             .clone()
             .expect("worker process handle");
-        assert!(child.kill(), "fixture process stops");
+        assert!(child.kill().await, "fixture process stops");
     }
 
     #[test]

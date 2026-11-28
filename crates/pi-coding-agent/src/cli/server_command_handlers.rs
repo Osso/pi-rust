@@ -319,12 +319,12 @@ async fn register_started_worker(
     let session_id = match verify_worker_start(&worker, resume_session_id).await {
         Ok(session_id) => session_id,
         Err(error) => {
-            remove_starting_worker(state, &reservation, &worker);
+            remove_starting_worker(state, &reservation, &worker).await;
             return Err(error);
         }
     };
     if !session_id_is_available(state, &session_id, &worker) {
-        remove_starting_worker(state, &reservation, &worker);
+        remove_starting_worker(state, &reservation, &worker).await;
         return Err(JsString::from("Session is already managed by this server"));
     }
     install_started_worker(state, &reservation, &session_id, worker);
@@ -348,14 +348,15 @@ fn reserve_starting_worker(
     reservation
 }
 
-fn remove_starting_worker(state: &ServerState, reservation: &JsString, worker: &SharedWorker) {
+async fn remove_starting_worker(state: &ServerState, reservation: &JsString, worker: &SharedWorker) {
     state
         .workers
         .lock()
         .expect("server worker map lock")
         .shift_remove(reservation);
-    if let Some(process) = worker.lock().expect("worker state lock").child.clone() {
-        process.kill();
+    let process = worker.lock().expect("worker state lock").child.clone();
+    if let Some(process) = process {
+        process.kill().await;
     }
 }
 
@@ -803,15 +804,15 @@ fn attached_rpc_worker(
         context.fail("not_attached", "Attach to the session first");
         return None;
     };
-    let (worker_session_id, worker_runtime_id, _) = worker_details(&worker);
+    let Some(mode) = client_attachment_mode(context.client, session_id) else {
+        context.fail("not_attached", "Attach to the session first");
+        return None;
+    };
+    let (_, worker_runtime_id, _) = worker_details(&worker);
     if runtime_id != &worker_runtime_id {
         context.fail("stale_runtime", "Runtime instance ID does not match");
         return None;
     }
-    let Some(mode) = client_attachment_mode(context.client, &worker_session_id) else {
-        context.fail("not_attached", "Attach to the session first");
-        return None;
-    };
     Some((worker, mode))
 }
 
