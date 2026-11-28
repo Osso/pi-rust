@@ -198,7 +198,7 @@ async fn read_hub_output(
                 Some("link_hello_rejected") => {
                     let error = body
                         .get("error")
-                        .map(|value| pi_js_compat::js_json::stringify_lossless(value))
+                        .map(pi_js_compat::js_json::stringify_lossless)
                         .unwrap_or_default();
                     eprintln!("pi server link: hub refused this host: {error}");
                     return Ok(HubReadExit::Terminate);

@@ -29,10 +29,13 @@ const SERVER_DIR_MODE: u32 = 0o700;
 const SOCKET_MODE: u32 = 0o600;
 const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
 
+type SnapshotEntry = (String, JsValue);
+type UpdateSnapshot = IndexMap<JsString, SnapshotEntry>;
+
 #[derive(Default)]
 struct UpdateSnapshots {
-    sessions: IndexMap<JsString, (String, JsValue)>,
-    questions: IndexMap<JsString, (String, JsValue)>,
+    sessions: UpdateSnapshot,
+    questions: UpdateSnapshot,
 }
 
 struct ServerSettings {
@@ -595,13 +598,7 @@ fn publish_updates(
 #[cfg(unix)]
 fn collect_update_snapshots(
     workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
-) -> Result<
-    (
-        IndexMap<JsString, (String, JsValue)>,
-        IndexMap<JsString, (String, JsValue)>,
-    ),
-    JsString,
-> {
+) -> Result<(UpdateSnapshot, UpdateSnapshot), JsString> {
     let workers = workers.lock().expect("server worker map lock");
     let sessions = session_summaries(&workers).map_err(|error| error.message().clone())?;
     let worker_states = workers
@@ -698,7 +695,7 @@ async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
 #[cfg(unix)]
 fn socket_io_error(operation: &str, path: &Path, error: std::io::Error) -> JsString {
     let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
-    JsString::from(pi_js_compat::node_fs::node_fs_error(&error, operation, &path))
+    pi_js_compat::node_fs::node_fs_error(&error, operation, &path)
 }
 
 #[cfg(unix)]
