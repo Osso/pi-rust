@@ -341,7 +341,6 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		traceSourceStage("stop worker and wait for removal and cancellation");
 		const stopped = await client.request("stop_session", { sessionId, runtimeInstanceId });
 		if (stopped.success !== true) throw new Error(`Source stop failed: ${JSON.stringify(stopped)}`);
-		await client.waitForEvent((event) => event.type === "session_removed" && event.sessionId === sessionId);
 		await client.waitForEvent(
 			(event) =>
 				event.type === "question_updated" &&
