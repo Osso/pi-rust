@@ -61,6 +61,8 @@ use crate::core::tools::read::ReadToolOptions;
 use crate::core::tools::{ToolsOptions, create_tool_definitions_for_available_executables};
 use crate::utils::frontmatter::strip_frontmatter;
 
+pub const RPC_TOOL_CALL_ID_PREFIX: &str = "rpc-tool:";
+
 const BUILT_IN_COMPACTION_DISABLED_MESSAGE: &str =
     "Built-in compaction is disabled; enable compaction or configure a compaction extension";
 const DUPLICATE_TURN_GUARD_PROMPT: &str =
@@ -2232,6 +2234,7 @@ impl AgentSession {
             selected_tools: Some(valid_tool_names),
             tool_snippets: Some(tool_snippets),
             prompt_guidelines: Some(prompt_guidelines),
+            child_agent: self.inner.multi_agent_agent_id.is_some() || self.inner.multi_agent_requires_agent_id,
         };
         let prompt = build_system_prompt(&options)?;
         *lock(&self.inner.base_system_prompt_options) = Some(options);
@@ -9279,14 +9282,14 @@ impl AgentSession {
         commands
     }
 
-    async fn call_active_tool(
+    pub async fn call_active_tool(
         &self,
         tool_name: &str,
         params: JsValue,
         signal: Option<AbortSignal>,
         active_tool_call_id: Option<String>,
     ) -> Result<pi_agent_core::agent::types::AgentToolResult, crate::core::extensions::types::HandlerError> {
-        let tool = self.resolve_active_tool_for_programmatic_call(tool_name)?;
+        let tool = self.resolve_active_tool_for_programmatic_call(tool_name, active_tool_call_id.as_deref())?;
         let tool_call_id = active_tool_call_id.unwrap_or_else(|| format!("pyrun:{tool_name}:{}", now_millis()));
         let before_context = self.prepare_active_tool_call(tool_name, &tool_call_id, params, tool.as_ref())?;
         self.execute_active_tool_call(tool, tool_call_id, signal, before_context)
@@ -9296,6 +9299,7 @@ impl AgentSession {
     fn resolve_active_tool_for_programmatic_call(
         &self,
         tool_name: &str,
+        active_tool_call_id: Option<&str>,
     ) -> Result<Arc<dyn pi_agent_core::agent::types::AgentTool>, crate::core::extensions::types::HandlerError> {
         if self.inner.no_supervisor
             && crate::core::tool_capabilities::STANDALONE_DISABLED_TOOL_NAMES.contains(&tool_name)
@@ -9310,7 +9314,7 @@ impl AgentSession {
                 "Tool is not active: {tool_name}"
             )));
         }
-        if tool_name == "pyrun_eval" {
+        if tool_name == "pyrun_eval" && !active_tool_call_id.is_some_and(|id| id.starts_with(RPC_TOOL_CALL_ID_PREFIX)) {
             return Err(crate::core::extensions::types::HandlerError::new(
                 "pyrun_eval cannot call itself through pi.tools.call",
             ));

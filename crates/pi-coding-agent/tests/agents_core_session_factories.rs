@@ -1893,6 +1893,7 @@ async fn attached_session_opens_the_transcript_with_child_settings() {
     agent.transcript = Some(AgentTranscriptMetadata {
         session_id: target_id.clone(),
         path: Some(target_path.clone()),
+        host: None,
     });
 
     let child = factory
@@ -1982,6 +1983,7 @@ async fn attached_session_rejects_missing_paths_and_session_mismatches() {
     agent.transcript = Some(AgentTranscriptMetadata {
         session_id: "different-session".to_owned().into(),
         path: Some(target_path.clone()),
+        host: None,
     });
     let error = factory
         .call(input(&target_path.to_utf8().expect("utf-8 test path"), agent))

@@ -16,6 +16,7 @@ pub mod permissions;
 pub mod project_trust;
 pub mod prompt_templates;
 pub mod provider_attribution;
+pub mod remote_host;
 pub mod resident_console_transport;
 pub mod resource_loader;
 pub mod rules_scope;

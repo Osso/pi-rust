@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";

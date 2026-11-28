@@ -220,6 +220,18 @@ pub struct AgentTranscriptMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<JsString>,
     pub session_id: JsString,
+    /// Host ID for a remote server worker, which has no local transcript path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<JsString>,
+}
+
+impl AgentTranscriptMetadata {
+    fn copy_for_snapshot(&self) -> Self {
+        Self {
+            host: self.host.clone().filter(|host| !host.is_empty()),
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2973,6 +2985,10 @@ fn restore_agent_snapshot(agent: AgentNode) -> AgentNode {
 
 pub fn copy_agent(agent: &AgentNode) -> AgentNode {
     let mut copied = agent.clone();
+    copied.transcript = agent
+        .transcript
+        .as_ref()
+        .map(AgentTranscriptMetadata::copy_for_snapshot);
     copied.key_order.retain(|(path, _)| {
         let Some(field) = path.first() else {
             return true;
@@ -3036,7 +3052,7 @@ fn copy_transcript(
         return Ok(None);
     };
     validate_optional_path(transcript.path.as_ref(), "agent_transcript.path")?;
-    Ok(Some(transcript.clone()))
+    Ok(Some(transcript.copy_for_snapshot()))
 }
 
 fn validate_absolute_path(path: &JsString, context: &str) -> Result<(), MultiAgentStoreError> {

@@ -4,6 +4,7 @@ Match `coding-agent/src/core/tools/bash.ts` and `bash-runner.ts` at immutable `2
 
 ## What it must do
 
+- [x] An optional remote server `host` and `cwd` route the original command and timeout through the hub, before local command or process setup. Omitted/local host keeps local shell behavior; direct remote use requires an extension context.
 - [x] Preserve truthy command-prefix behavior, pass the spawn hook's command/cwd/env to both execution paths, and inherit ordinary PI_* environment values without stripping or injecting legacy session metadata.
 - [x] Preserve custom-operation timeout values, initial/stream/final updates, split timeout error mapping, detached status text and truthy optional log paths. Custom exit codes retain the full declared binary64 domain through the tool/executor/session/UI carriers, with JS number status spelling. A null custom-operation exit code fails with `Command terminated without an exit code`.
 - [x] Map local signal termination to `128 + signal`; when background writers keep pipes open after the shell exits, timeout errors include the shell code and its one-decimal exit time. Preserve plain timeout text when the shell is still running.

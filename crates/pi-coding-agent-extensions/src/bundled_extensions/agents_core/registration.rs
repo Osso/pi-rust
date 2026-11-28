@@ -146,9 +146,11 @@ fn register_session_shutdown_hook(
         let future: crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> =
             Box::pin(async move {
                 registration.runtime_lifecycle_mirror.dispose();
-                if event.reason == crate::core::extensions::types::SessionShutdownReason::Reload
-                    || is_child_agent_runtime(&ctx)?
-                {
+                let is_child = is_child_agent_runtime(&ctx)?;
+                if !is_child {
+                    crate::core::remote_host::stop_remote_tool_sessions().await;
+                }
+                if event.reason == crate::core::extensions::types::SessionShutdownReason::Reload || is_child {
                     return Ok(None);
                 }
                 registration.store.invalidate_in_flight_dispatches();
@@ -302,11 +304,11 @@ fn register_spawn_agent_tool(
     pi.register_tool(tool_definition(
         "spawn_agent",
         "Spawn Agent",
-        "Create a child agent record and optionally dispatch it through the multi-agent runtime.",
+        "Create a child agent record and optionally dispatch it through the multi-agent runtime on a pi server host.",
         Some(vec![
             "For read-only codebase research or exploration, prefer spawn_agent with agentType \"explore\".".into(),
             "Child agents can only request one read-only \"explore\" consultation at a time. Omit parentId; the tool waits for the consultation to finish and the result arrives through the mailbox.".into(),
-            "In main sessions, context defaults to \"inherit\"; choose \"fresh\" explicitly for isolated work, verification, or falsification. Reviewer profiles default to fresh context.".into(),
+            "In main sessions, context defaults to \"inherit\"; choose \"fresh\" explicitly for isolated work, verification, or falsification. Reviewer profiles default to fresh context. Set host to run the child on another pi server machine.".into(),
             "In main sessions, use agentType \"implement\" for scoped code changes, \"verifier\" for proof commands before completion, and \"reviewer\" for final code review or second opinions.".into(),
         ]),
         spawn_agent_schema(),

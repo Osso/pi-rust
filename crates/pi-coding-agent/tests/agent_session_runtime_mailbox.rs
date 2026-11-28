@@ -340,6 +340,7 @@ fn reserve_agent(store: &Arc<MultiAgentStore>, env: &TestEnv, id: &str, parent_i
                 transcript: Some(pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
                     session_id: session_id(env),
                     path: Some(session_path(env)),
+                    host: None,
                 }),
                 event_stream: None,
                 worker: None,

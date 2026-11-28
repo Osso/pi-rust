@@ -10,11 +10,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::core::extensions::types::{BoxFuture, ExtensionApi, ExtensionContext, HandlerError, ToolDefinition};
+use crate::core::remote_host::run_remote_tool;
 use crate::utils::child_process::node_spawn_error_message;
 
 const BROWSER_CLI_EXECUTABLE: &str = "browser-cli";
 
-const BROWSER_CLI_PROMPT_GUIDELINES: [&str; 7] = [
+const BROWSER_CLI_PROMPT_GUIDELINES: [&str; 8] = [
+    "Use host to run browser-cli on another pi server machine.",
     "When spawn_agent is available, use a fresh agentType \"browser\" for multi-step browser workflows; direct browser-cli use remains allowed for simple actions.",
     "Pass deterministic command sequences in one ordered commands batch. Use separate calls when an intermediate result determines the next action.",
     "Each agent drives its own dedicated background tab (BROWSER_CLI_SESSION is set automatically); `tabs list` marks it with *. Never activate or navigate other tabs.",
@@ -82,7 +84,7 @@ pub fn create_browser_cli_tool_definition(options: BrowserCliExtensionOptions) -
     ToolDefinition {
         name: "browser-cli".to_owned(),
         label: "Browser CLI".into(),
-        description: "Run ordered browser-cli argv commands sequentially and return each command result.".into(),
+        description: "Run ordered browser-cli argv commands sequentially on this machine or a pi server host and return each command result.".into(),
         prompt_snippet: Some("Control the browser through ordered browser-cli command batches.".into()),
         prompt_guidelines: Some(
             BROWSER_CLI_PROMPT_GUIDELINES
@@ -105,7 +107,12 @@ pub fn create_browser_cli_tool_definition(options: BrowserCliExtensionOptions) -
                   ctx: Option<ExtensionContext>| {
                 let run_command = Arc::clone(&run_command);
                 Box::pin(async move {
-                    let session = browser_cli_session(ctx.as_ref())?;
+                    let ctx = ctx.as_ref().ok_or_else(|| HandlerError::new("browser-cli needs a session ID to select its dedicated tab"))?;
+                    let forwarded = pi_js_compat::js_json!({"commands":params.get("commands").cloned().unwrap_or(JsValue::Null)});
+                    if let Some(remote) = run_remote_tool(ctx, params.get("host"), "~".into(), "browser-cli", forwarded, signal.as_ref()).await? {
+                        return Ok(remote);
+                    }
+                    let session = browser_cli_session(Some(ctx))?;
                     execute_browser_cli(run_command, params, session, signal).await
                 })
             },
@@ -136,6 +143,7 @@ fn browser_cli_schema() -> serde_json::Value {
         "type": "object",
         "required": ["commands"],
         "properties": {
+            "host": {"type":"string", "description":"pi server host ID; omit to run on this machine."},
             "commands": {
                 "type": "array",
                 "items": {

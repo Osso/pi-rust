@@ -44,6 +44,22 @@ pub fn server_host_id() -> JsString {
         .unwrap_or_else(|| pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str()))
 }
 
+/// Returns the default SSH connector command for a spoke or remote client.
+pub fn default_hub_command(hub: &JsString) -> Vec<JsString> {
+    vec![
+        "ssh".into(),
+        "-T".into(),
+        "-o".into(),
+        "BatchMode=yes".into(),
+        "-o".into(),
+        "ConnectTimeout=10".into(),
+        hub.clone(),
+        "~/.local/bin/pi".into(),
+        "server".into(),
+        "--link".into(),
+    ]
+}
+
 /// Resolves `$XDG_RUNTIME_DIR/pi/server.sock`.
 pub fn socket_path() -> Result<PathBuf, ServerWireError> {
     let runtime_directory = pi_js_compat::process_env::get_native("XDG_RUNTIME_DIR")

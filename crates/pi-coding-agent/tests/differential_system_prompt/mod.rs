@@ -131,6 +131,11 @@ fn cases() -> Vec<BuildSystemPromptOptions> {
         ..base("/repo/project")
     });
     cases.push(BuildSystemPromptOptions {
+        selected_tools: Some(vec!["spawn_agent".to_owned()]),
+        child_agent: true,
+        ..base("/repo/project")
+    });
+    cases.push(BuildSystemPromptOptions {
         selected_tools: Some(vec!["read".to_owned(), "grep".to_owned(), "find".to_owned()]),
         ..base("/repo/project")
     });

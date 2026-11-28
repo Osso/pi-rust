@@ -27,6 +27,7 @@ use crate::core::extensions::types::{
     ToolResultRenderer, UserMessageContent, UserMessageDelivery, infallible_render_result,
 };
 use crate::core::permissions::presets::SandboxProfileName;
+use crate::core::remote_host::run_remote_tool;
 use crate::core::session_manager::{SessionInfo, SessionManager};
 use crate::modes::interactive::theme::{Theme, ThemeColor, highlight_code};
 
@@ -34,7 +35,8 @@ use super::eval_tool::{PyrunEvalParams, PyrunPiRequestDispatcher, create_pyrun_e
 use super::runner::{PiRequest, PyrunRunnerClient, PyrunRunnerOptions, resolve_pyrun_runner_options};
 
 const PYRUN_PROMPT_SNIPPET: &str = "Evaluate Python through the canonical Pyrun JSONL runtime adapter";
-const PYRUN_PROMPT_GUIDELINES: [&str; 18] = [
+const PYRUN_PROMPT_GUIDELINES: [&str; 19] = [
+    "Use host to run Pyrun on another pi server machine; cwd can select its working directory.",
     "Each pyrun_eval runs in a fresh Python with an empty ctx. To keep ctx across calls, pass the same session_id; only ctx persists, other globals start empty on each call. A call to a session that is still running fails at once. Omit session_id for one-off calls; never use it to label or describe a call, because each distinct name keeps a Python process alive for up to an hour.",
     "Pi delegates Python/Pyrun runtime semantics to the Pyrun JSONL runner; Pi does not implement helper behavior locally.",
     "Do not use MCP for Pi's built-in pyrun_eval path; use the JSONL runner boundary.",
@@ -792,6 +794,8 @@ fn pyrun_parameters() -> serde_json::Value {
     serde_json::json!({
         "type": "object",
         "properties": {
+            "host": {"type":"string", "description":"pi server host ID; omit to run on this machine."},
+            "cwd": {"type":"string", "description":"Working directory on the remote host; defaults to the current cwd."},
             "code": {"type": "string", "description": "Python source to evaluate."},
             "session_id": {"type": "string", "description": "Name of a Pyrun session whose Python process and ctx persist across calls in this Pi session; other globals start empty on each call, so keep values in ctx. Omit unless a later call reuses this ctx: it is not a label, and each name keeps a Python process for up to an hour."}
         },
@@ -872,6 +876,8 @@ pub fn create_pyrun_tool_definition(evaluate: PyrunEvaluate, options: PyrunToolD
                         .cloned()
                         .unwrap_or_default(),
                     session_id: params.get("session_id").and_then(Value::as_string).cloned(),
+                    host: params.get("host").and_then(Value::as_string).cloned(),
+                    cwd: params.get("cwd").and_then(Value::as_string).cloned(),
                 };
                 evaluate(params, ctx, on_update, signal, Some(_tool_call_id)).await
             }) as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
@@ -884,7 +890,7 @@ pub fn create_pyrun_tool_definition(evaluate: PyrunEvaluate, options: PyrunToolD
     ToolDefinition {
         name: "pyrun_eval".into(),
         label: "Pyrun Eval".into(),
-        description: "Evaluate Python/Pyrun code through the canonical Pyrun JSONL runtime adapter.".into(),
+        description: "Evaluate Python/Pyrun code locally or on a pi server host through the canonical Pyrun JSONL runtime adapter.".into(),
         prompt_snippet: Some(options.prompt_snippet.unwrap_or_else(|| PYRUN_PROMPT_SNIPPET.into())),
         prompt_guidelines: Some(
             options
@@ -1004,6 +1010,23 @@ async fn respond_to_detached_pyrun_bridge_request(
     }
 }
 
+async fn evaluate_remote_pyrun(
+    params: &PyrunEvalParams,
+    ctx: &ExtensionContext,
+    signal: Option<&pi_js_compat::abort::AbortSignal>,
+) -> Result<Option<AgentToolResult>, HandlerError> {
+    let cwd = match &params.cwd {
+        Some(cwd) => cwd.clone(),
+        None => ctx.cwd()?,
+    };
+    let host = params.host.clone().map(Value::String);
+    let mut forwarded = Map::from([("code".into(), Value::String(params.code.clone()))]);
+    if let Some(session_id) = params.session_id.as_ref().filter(|session_id| !session_id.is_empty()) {
+        forwarded.insert("session_id".into(), Value::String(session_id.clone()));
+    }
+    run_remote_tool(ctx, host.as_ref(), cwd, "pyrun_eval", Value::Object(forwarded), signal).await
+}
+
 /// `pyrunExtension`.
 pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions) -> Result<(), HandlerError> {
     let command = super::runner::resolve_pyrun_runner_command(None);
@@ -1029,6 +1052,9 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
         let options = options_for_evaluate.clone();
         let bwrap_command = bwrap_command.clone();
         Box::pin(async move {
+            if let Some(remote) = evaluate_remote_pyrun(&params, &ctx, signal.as_ref()).await? {
+                return Ok(remote);
+            }
             let (evaluate, _pi_bridge, _runner_options) = executor_for(&slot, &ctx, &dispatch, &bwrap_command)?;
             let store = match options.background_jobs_store {
                 Some(store) => Some(store),
@@ -1038,18 +1064,17 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
                 Some(registry) => Some(registry),
                 None => ctx.tool_detach_registry()?,
             };
-            if store
-                .as_ref()
-                .is_none_or(|store| store.get_persistence_target().is_none())
-                || detach_registry.is_none()
-            {
+            let persisted_store = store.filter(|store| store.get_persistence_target().is_some());
+            let agent_id = ctx.tool_execution_agent_id.clone().map(JsString::from);
+            let (Some(store), Some(detach_registry), Some(agent_id)) = (persisted_store, detach_registry, agent_id)
+            else {
                 return evaluate(params, ctx, on_update, signal, tool_call_id).await;
-            }
+            };
             super::detached_evaluation::run_durable_detachable_pyrun_evaluation(
                 super::detached_evaluation::DurablePyrunEvaluationInput {
-                    agent_id: ctx.tool_execution_agent_id.clone().map(JsString::from),
+                    agent_id: Some(agent_id),
                     ctx,
-                    detach_registry: detach_registry.expect("checked"),
+                    detach_registry,
                     dispatch_pi_request: dispatch,
                     on_update,
                     params,
@@ -1057,7 +1082,7 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
                     tool_call_id: tool_call_id.map(JsString::from),
                     runner_options: _runner_options,
                     signal,
-                    store: store.expect("checked"),
+                    store,
                 },
             )
             .await

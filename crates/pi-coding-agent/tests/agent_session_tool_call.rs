@@ -414,6 +414,28 @@ async fn programmatic_tool_call_checks_active_state_before_argument_validation()
 }
 
 #[tokio::test]
+async fn rpc_programmatic_call_can_invoke_active_pyrun_without_relaxing_nested_calls() {
+    let test = setup_programmatic_call_fixture(None).await;
+    let result = test
+        .fixture
+        .session
+        .call_active_tool(
+            "pyrun_eval",
+            json!({"text":"input"}).into(),
+            None,
+            Some("rpc-tool:fixture".into()),
+        )
+        .await
+        .expect("RPC can invoke an active Pyrun tool");
+    assert_eq!(result.details, Some(json!({"hook":"success"}).into()));
+    let observations = test.observations.after.lock().unwrap();
+    assert_eq!(observations[0].tool_call_id, "rpc-tool:fixture");
+    assert_eq!(observations[0].input, "rewritten");
+    drop(observations);
+    test.fixture.session.dispose();
+}
+
+#[tokio::test]
 async fn standalone_programmatic_call_rejects_disabled_tools_first() {
     let test = setup_programmatic_call_fixture(Some(true)).await;
     let error = test

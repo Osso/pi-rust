@@ -103,6 +103,7 @@ async fn run_fresh_evaluation(detach: bool) {
         params: PyrunEvalParams {
             code: if detach { "detached" } else { "foreground" }.into(),
             session_id: None,
+            ..Default::default()
         },
         pi_bridge_enabled: false,
         tool_call_id: Some("fresh-call".into()),
@@ -227,6 +228,7 @@ for line in sys.stdin:
                 }
                 .into(),
                 session_id: session_id.map(JsString::from),
+                ..Default::default()
             },
             pi_bridge_enabled: false,
             tool_call_id: Some(format!("call-{agent_id}").into()),

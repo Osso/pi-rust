@@ -1,5 +1,9 @@
 # Agents-core runtime — re-pin 258073c32 (historical audit from 4f9e6f8a4)
 
+## Re-pin 293fea626: remote placement (`eee8af1b5`, `0cc3331b7`, `1f08db623`)
+
+`spawn_agent` schema and admission now accept a trimmed host ID and optional cwd; hostless cwd and remote inherited context fail before admission. Remote dispatch selects a fresh server-session factory, omits local model metadata, records the remote transcript, and includes host in the dispatch message. Recovery chooses the remote attached factory before the local path case. Agents-core main shutdown closes cached tool workers, including reload, but child shutdown does not. Proofs: four spawn admission/lifecycle tests, both deterministic frozen registration/module comparisons, [remote child](remote-child-session.md) and [remote host](remote-host.md), all passing after server and relay integration.
+
 Historical source: `packages/coding-agent/extensions/agents-core/src/runtime.ts`, 3,326 lines at `4f9e6f8a4`. Current-pin source modules and native implementation: `packages/coding-agent/extensions/agents-core/src/` at [the common pin](../source-lock.json), and `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/`. Contract: [agents-core runtime](../../specs/agents-core-runtime.md).
 
 The 4f9e6f8a4 whole-module audit completed 2026-10-25 under the approved lighter-proof rule. The assigned `258073c32` extraction rows were audited against the current TypeScript modules and existing Rust behavior on 2026-11-24; the row-level symbol/branch and test map follows. Non-persistence closure uses whole-module source audit plus behavioral tests. The [control-DB reciprocal proof](session-control-db.md) and [runtime mailbox acceptance proof](runtime-mailbox-acceptance.md) remain separate authorities. This is not a workspace-wide acceptance claim.

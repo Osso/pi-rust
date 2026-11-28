@@ -55,6 +55,7 @@ impl Fixture {
             agent.transcript = Some(pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
                 session_id: format!("session-{id}").into(),
                 path: None,
+                host: None,
             });
             pi_coding_agent::core::session_control_db::bootstrap_multi_agent_agent(
                 &db,

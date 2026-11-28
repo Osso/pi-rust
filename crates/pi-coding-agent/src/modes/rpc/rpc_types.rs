@@ -54,6 +54,10 @@ pub enum RpcCommandBody {
 
     // State
     GetState,
+    CallTool {
+        tool_name: JsString,
+        params: JsValue,
+    },
     GetTools,
     GetExtensions,
     GetChangelog,
@@ -222,6 +226,10 @@ fn decode_command_body(value: &JsValue) -> Result<RpcCommandBody, String> {
             parent_session: optional_command_field(value, "parentSession")?,
         },
         "get_state" => Body::GetState,
+        "call_tool" => Body::CallTool {
+            tool_name: command_field(value, "toolName")?,
+            params: command_field(value, "params")?,
+        },
         "get_tools" => Body::GetTools,
         "get_extensions" => Body::GetExtensions,
         "get_changelog" => Body::GetChangelog,
@@ -332,6 +340,7 @@ impl RpcCommandBody {
             Self::Interrupt => "interrupt",
             Self::NewSession { .. } => "new_session",
             Self::GetState => "get_state",
+            Self::CallTool { .. } => "call_tool",
             Self::GetTools => "get_tools",
             Self::GetExtensions => "get_extensions",
             Self::GetChangelog => "get_changelog",
@@ -563,7 +572,7 @@ pub fn is_known_command_type(name: &str) -> bool {
 }
 
 /// Every `RpcCommand["type"]` discriminator in declaration order.
-pub const COMMAND_TYPES: [&str; 54] = [
+pub const COMMAND_TYPES: [&str; 55] = [
     "prompt",
     "steer",
     "follow_up",
@@ -571,6 +580,7 @@ pub const COMMAND_TYPES: [&str; 54] = [
     "interrupt",
     "new_session",
     "get_state",
+    "call_tool",
     "get_tools",
     "get_extensions",
     "get_changelog",

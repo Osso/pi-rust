@@ -6,6 +6,7 @@ Frozen source: `packages/coding-agent/src/modes/rpc/rpc-info.ts` at `4d836f6c5` 
 
 | Frozen command | Native behavior | Proof |
 |---|---|---|
+| `call_tool` | Call the active tool with `rpc-tool:<id or call>`; return `{result}` on success and the existing RPC error response on lookup/gate failure. | `rpc_call_tool_matches_frozen_success_and_inactive_responses` checks complete frozen/native response lines. |
 | `get_tools` | Return only active tools as `{name, description}` records. | `rpc_info_commands_match_frozen_wire_data` compares frozen/native output. |
 | `get_extensions` | Return loaded extension paths and load errors; omit other extension fields. | Same process differential; includes empty extension and error lists. |
 | `get_changelog` | Parse the package changelog, normalize links, and return the frozen empty-result message when there are no entries. | Same process differential using the pinned changelog in the native fixture. |

@@ -1,5 +1,7 @@
 # `server-command.ts`
 
+Re-pin `da40d2590`, `1297a20c6`: `start_session` resolves exactly `~` using the target host's home, stores the true-only `toolSession` flag, and returns its summary even though ordinary listing/update excludes it. Attach and stop also return the hidden worker's summary. `install_started_worker` excludes tool workers from restart ownership; the mixed native/frozen `tool_session_is_excluded_from_owned_session_restart` materializes both worker transcripts, compares the owned-session rows, restarts each daemon, requires the ordinary worker to reopen, and verifies the tool worker cannot attach. See `server_remote` and [server-worker](server-worker.md).
+
 Source: `packages/coding-agent/src/cli/server-command.ts` at pin `4d836f6c5`.
 
 ## Coverage matrix

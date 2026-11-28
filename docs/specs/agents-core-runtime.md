@@ -27,6 +27,7 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - [x] Runtime recovery does not depend on parent agent journal entries. Production spawn and completion write no legacy parent agent journal entries.
 - [x] Child construction and transcript errors fail explicitly. Resume reservation errors propagate after attachment admission; they do not become successful undispatched results. Shutdown and disposal run in source order; a child shutdown does not invalidate shared parent dispatches.
 - [x] If the caller aborts while child construction is pending, forward the reason to the factory. If it returns a session after abort, dispose it, fail the child and do not dispatch the prompt.
+- [x] `spawn_agent` accepts a server `host` and optional `cwd`; remote children always run as fresh main workers on the target with its own model and tools. The result records `transcript: {host, sessionId}` without a local path. On parent restart, reattach to the active worker without replaying the assignment. Its `agent_settled` event determines completion; stop the worker after terminal settlement. Only cancellation aborts the remote run; steering is not delivered to it.
 
 ### Child explore consultations
 

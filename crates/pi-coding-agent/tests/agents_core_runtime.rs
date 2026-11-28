@@ -362,6 +362,7 @@ fn seed_child_named_under_parent(
                     transcript: Some(pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
                         session_id: transcript_session.to_owned().into(),
                         path: Some(format!("/tmp/{transcript_session}.jsonl").into()),
+                        host: None,
                     }),
                     event_stream: None,
                     worker: None,
@@ -498,6 +499,7 @@ impl FakeSession {
                 pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
                     session_id: session_id.to_owned().into(),
                     path: Some(format!("/tmp/{session_id}.jsonl").into()),
+                    host: None,
                 }
             }),
             summary: summary.to_owned(),
@@ -812,6 +814,40 @@ async fn spawn_agent_rejects_missing_runtime_and_invalid_prompts() {
         invalid_context.expect_err("invalid context").message,
         "spawn_agent context must be \"fresh\" or \"inherit\""
     );
+}
+
+#[tokio::test]
+async fn spawn_agent_validates_remote_host_cwd_and_context() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    for (params, message) in [
+        (
+            json!({"prompt":"work", "host":"  "}),
+            "spawn_agent host must be a non-empty pi server host ID",
+        ),
+        (
+            json!({"prompt":"work", "cwd":"/remote"}),
+            "spawn_agent cwd requires host",
+        ),
+        (
+            json!({"prompt":"work", "host":"spoke", "context":"inherit"}),
+            "spawn_agent on another host starts a fresh session; context \"inherit\" is unavailable",
+        ),
+    ] {
+        let error = spawn_agent(spawn_runtime_input(
+            Arc::clone(&store),
+            ctx.clone(),
+            &handles,
+            fake_factory("not dispatched", false),
+            params,
+        ))
+        .await
+        .expect_err("invalid placement must fail before starting a child");
+        assert_eq!(error.message, message);
+    }
+    assert!(store.list_active_agents().is_empty());
 }
 
 #[tokio::test]
@@ -2284,6 +2320,7 @@ async fn assert_recovery_dispatch(invalid_transcript: bool) {
                 session.transcript = Some(pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
                     path: Some("relative".into()),
                     session_id: "invalid".into(),
+                    host: None,
                 });
             }
             let prompts = Arc::clone(&observed_prompts);
@@ -3198,7 +3235,15 @@ async fn registration_exposes_the_source_tools_and_commands() {
     assert_eq!(spawn.label, "Spawn Agent");
     assert_eq!(
         spawn.description,
-        "Create a child agent record and optionally dispatch it through the multi-agent runtime."
+        "Create a child agent record and optionally dispatch it through the multi-agent runtime on a pi server host."
+    );
+    assert!(
+        spawn
+            .prompt_guidelines
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|line| line.ends_with("Set host to run the child on another pi server machine."))
     );
     assert_eq!(
         Value::from(spawn.parameters.clone()),
@@ -3215,7 +3260,9 @@ async fn registration_exposes_the_source_tools_and_commands() {
                 },
                 "displayName": {"type": "string", "description": "Short task slug shown in the agent status list, e.g. fix-footer-count (max ~24 chars)."},
                 "parentId": {"type": "string"},
-                "prompt": {"type": "string"}
+                "prompt": {"type": "string"},
+                "host": {"type":"string","description":"pi server host ID of another machine (e.g. aso); the child runs there as a fresh session, started through the server.hub."},
+                "cwd": {"type":"string","description":"Working directory on host; requires host. Defaults to the current cwd."}
             }
         })
     );

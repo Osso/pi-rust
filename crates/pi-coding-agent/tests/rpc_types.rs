@@ -592,6 +592,13 @@ fn parses_every_extension_ui_response_shape() {
 
 #[test]
 fn parses_new_rpc_commands_and_serializes_questions_ui_frames() {
+    assert_eq!(
+        parse(r#"{"type":"call_tool","toolName":"bash","params":{"command":"printf hello"}}"#).body,
+        RpcCommandBody::CallTool {
+            tool_name: "bash".into(),
+            params: pi_js_compat::js_json!({"command":"printf hello"}),
+        }
+    );
     assert_eq!(parse(r#"{"type":"get_tools"}"#).body, RpcCommandBody::GetTools);
     assert_eq!(
         parse(r#"{"type":"clear_session_name"}"#).body,

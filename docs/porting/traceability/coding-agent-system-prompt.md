@@ -23,3 +23,7 @@ The optional second lookup of a tool snippet is guarded with `?? ""`. For ordina
 ## Re-pin delta: e731bb033
 
 When both `spawn_agent` and `pyrun_eval` are selected, the runtime bridge guideline now says that `pi.agents.select(agent_id)` is for non-interactive modes only because the user owns the TUI view. `differential_system_prompt::system_prompt_matches_the_pinned_typescript_source` compares this exact prompt against the current pin.
+
+## Re-pin 293fea626 (`7684706ef`)
+
+`AgentSession::rebuild_system_prompt` sets `BuildSystemPromptOptions.child_agent` when an agent ID is present or required. `build_system_prompt` retains the explore guideline for a child but omits the five main-only delegation bullets. Native `child_system_prompt_delegation_keeps_only_explore` failed before the delta; the frozen prompt differential also includes the child option. The SDK test `session_role_controls_spawn_agent_delegation_prompt` checks the complete session setup for a main runtime, a child with an ID, and a child that requires an ID but has not acquired one. After integration: seven system-prompt tests, the SDK regression, and the frozen prompt differential pass.

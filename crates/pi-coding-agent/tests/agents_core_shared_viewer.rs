@@ -470,6 +470,7 @@ fn lifecycle_trace_filters_child_end_turns_before_agent_creation() {
     agent.transcript = Some(AgentTranscriptMetadata {
         session_id: "child-session".into(),
         path: Some(child_session_path),
+        host: None,
     });
     let agents = [agent.clone()];
 

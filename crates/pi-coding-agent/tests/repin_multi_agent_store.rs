@@ -247,6 +247,7 @@ fn shallow_copy_nested_extras_roundtrip_through_frozen_control_db() {
         "createdAt": now,
         "updatedAt": now,
         "cwd": "/repo",
+        "transcript": {"sessionId":"routed-session", "host":"spoke-id"},
         "permission": {"policy":"read-only", "narrowed":true, "futurePermission":{"mode":"future"}},
         "model": {"providerId":"provider", "modelId":"model", "futureModel":["future"]},
         "slot": {"index":1, "pinned":true, "futureSlot":"future"},
@@ -264,6 +265,10 @@ fn shallow_copy_nested_extras_roundtrip_through_frozen_control_db() {
     let store = MultiAgentStore::from_session_manager(&session, MultiAgentStoreOptions::default()).unwrap();
     let source_snapshot = store.get_agent(&"source-written".into()).unwrap();
     let native_source_value = pi_js_compat::js_json::to_value(&source_snapshot).unwrap();
+    assert_eq!(
+        native_source_value["transcript"],
+        pi_js_compat::js_json::JsValue::from(json!({"sessionId":"routed-session", "host":"spoke-id"}))
+    );
     assert_eq!(
         native_source_value["permission"]["futurePermission"]["mode"],
         pi_js_compat::js_json::JsValue::String("future".into())

@@ -25,6 +25,8 @@ pub const STREAMED_CONSOLE_BYTE_LIMIT: usize = 1_048_576;
 pub struct PyrunEvalParams {
     pub code: JsString,
     pub session_id: Option<JsString>,
+    pub host: Option<JsString>,
+    pub cwd: Option<JsString>,
 }
 
 pub type PyrunPiRequestDispatcher = Arc<

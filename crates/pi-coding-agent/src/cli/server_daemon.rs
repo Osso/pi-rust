@@ -33,7 +33,7 @@ use crate::cli::server_worker::session_summaries;
 use crate::core::host_relay_store::RelayRole;
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent_base::server_wire::{
-    DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, server_host_id, socket_path,
+    DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, default_hub_command, server_host_id, socket_path,
 };
 
 const SERVER_DIR_MODE: u32 = 0o700;
@@ -81,25 +81,6 @@ pub async fn handle_server_command(args: &[String]) -> Option<i32> {
             Some(1)
         }
     }
-}
-
-/// Returns the default SSH command used by a spoke when no command override is set.
-pub fn default_hub_command(hub: &JsString) -> Vec<JsString> {
-    [
-        "ssh".to_owned(),
-        "-T".to_owned(),
-        "-o".to_owned(),
-        "BatchMode=yes".to_owned(),
-        "-o".to_owned(),
-        "ConnectTimeout=10".to_owned(),
-        encode_node_utf8(hub),
-        "~/.local/bin/pi".to_owned(),
-        "server".to_owned(),
-        "--link".to_owned(),
-    ]
-    .into_iter()
-    .map(JsString::from)
-    .collect()
 }
 
 #[cfg(unix)]
@@ -908,7 +889,7 @@ fn collect_update_snapshots(
     workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
 ) -> Result<(UpdateSnapshot, UpdateSnapshot), JsString> {
     let workers = workers.lock().expect("server worker map lock");
-    let sessions = session_summaries(&workers).map_err(|error| error.message().clone())?;
+    let sessions = session_summaries(&workers, false).map_err(|error| error.message().clone())?;
     let worker_states = workers
         .values()
         .map(|worker| worker.lock().expect("worker state lock"))

@@ -146,6 +146,7 @@ async fn callable_status_getter_and_checked_render_preserve_original_throw() {
                     &PyrunEvalParams {
                         code: "pass".into(),
                         session_id: None,
+                        ..Default::default()
                     },
                     &context,
                     true,
@@ -322,6 +323,7 @@ async fn pyrun_disabled_bridge_does_not_read_callable_footer_statuses() {
         &PyrunEvalParams {
             code: "pass".into(),
             session_id: None,
+            ..Default::default()
         },
         &context,
         false,

@@ -2561,6 +2561,26 @@ fn second_entry_id(response: &str) -> String {
 }
 
 #[test]
+fn rpc_call_tool_matches_frozen_success_and_inactive_responses() {
+    let (mut session, _root) = Session::start();
+    let (source, native) = session.command(json!({
+        "id":"remote-1", "type":"call_tool", "toolName":"end_turn", "params":{"reason":"Fixture complete"}
+    }));
+    session.assert_same(&source, &native);
+    let response: Value = serde_json::from_str(&native).expect("call_tool response");
+    assert_eq!(response["success"], true);
+    assert_eq!(response["data"]["result"]["details"]["reason"], "Fixture complete");
+
+    let (source, native) = session.command(json!({
+        "id":"remote-2", "type":"call_tool", "toolName":"not-active", "params":{}
+    }));
+    session.assert_same(&source, &native);
+    let response: Value = serde_json::from_str(&native).expect("inactive call_tool response");
+    assert_eq!(response["success"], false);
+    assert_eq!(response["error"], "Tool is not active: not-active");
+}
+
+#[test]
 fn rpc_info_commands_match_frozen_wire_data() {
     let (mut session, root) = Session::start();
     for command in [

@@ -14,14 +14,15 @@ type Worker = {
 	directQuestions: Map<string, unknown>;
 	answeredDirectQuestions: Map<string, unknown>;
 	stderr: string;
+	toolSession?: boolean;
 };
 type ServerWorkerApi = {
 	parseWorkerLine: (worker: Worker, line: string) => void;
 	rpcCommand: (worker: Worker, command: Record<string, unknown>) => Promise<unknown>;
-	sessionSummaries: (workers: Map<string, Worker>) => unknown[];
+	sessionSummaries: (workers: Map<string, Worker>, options?: { includeToolSessions?: boolean }) => unknown[];
 	sessionPathForId: (sessionId: string) => string | undefined;
 };
-type Request = { id: number; operation: string; sessionId?: string };
+type Request = { id: number; operation: string; sessionId?: string; toolSession?: boolean; includeToolSessions?: boolean };
 
 const RealDate = Date;
 const FrozenDate = class extends RealDate {
@@ -135,7 +136,7 @@ async function runOperation(api: ServerWorkerApi, request: Request): Promise<unk
 		case "rpc":
 			return runRpc(api);
 		case "summaries":
-			return api.sessionSummaries(new Map([["worker", { sessionId: "s-owned", runtimeInstanceId: "r-owned" } as Worker]]));
+			return api.sessionSummaries(new Map([["worker", { sessionId: "s-owned", runtimeInstanceId: "r-owned", toolSession: request.toolSession } as Worker]]), { includeToolSessions: request.includeToolSessions });
 		case "path":
 			return api.sessionPathForId(request.sessionId ?? "");
 		default:

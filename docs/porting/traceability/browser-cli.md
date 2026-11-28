@@ -1,12 +1,14 @@
 # Browser CLI extension traceability
 
+Re-pin `293fea626` (`0cc3331b7`, `da40d2590`): the tool exposes `host`, invokes the shared remote session before the local command path, and passes `~` (the target home), not the caller's cwd. Omitted/local target keeps local execution and the existing tab key. `server_remote` checks remote output and the identical tab key on two calls in both native/frozen directions. Both extension tests and the executable-availability test also pass after integration. See [remote-host](remote-host.md).
+
 Source: `packages/coding-agent/extensions/browser-cli/src/index.ts`, common pin `4f9e6f8a4`. Rust: `crates/pi-coding-agent-extensions/src/bundled_extensions/browser_cli.rs`.
 
 | Frozen symbol / branch | Native item | Proof |
 |---|---|---|
 | default factory executable-availability gate | `browser_cli_extension` | standalone `browser_cli_availability`: absent, non-executable and executable PATH entries |
 | exported result/execution/batch interfaces and injected runner/options | native structs/type aliases, exact JsString output/argv/session | existing native/frozen callback differential plus raw-result serialization roundtrip |
-| exported tool factory: metadata, seven guidelines, schema and sequential mode | `create_browser_cli_tool_definition`, `browser_cli_schema` | `suite_extensions::bundled_extensions_tools::browser_cli_matches_typescript` |
+| exported tool factory: metadata, eight guidelines, schema and sequential mode | `create_browser_cli_tool_definition`, `browser_cli_schema` | `suite_extensions::bundled_extensions_tools::browser_cli_matches_typescript` |
 | exported dedicated session id: tool agent, runtime agent, main; absent/empty session throws | `browser_cli_session` | existing callback fixture checks exact session; real child environment test |
 | ordered batch, stop on nonzero/null, args copied, preserve earlier output on failure | `run_browser_cli_batch`, `wait_for_abort` | `suite_extensions::bundled_extensions_tools::browser_cli_matches_typescript` checks earlier stdout/stderr, failing stdout/stderr and exit-code order; native abort test |
 | default runner: pre-abort, spawn args/session env, remove BROWSER_CLI_TAB, capture streams/exit code | `run_browser_cli_command` | real env child; existing injected-runner differential |

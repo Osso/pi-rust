@@ -200,6 +200,7 @@ fn notifies_subscribers_for_transcript_metadata_updates() {
     let transcript = pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
         session_id: "child-session".into(),
         path: Some("/tmp/child-session.jsonl".into()),
+        host: None,
     };
     let result = store.update_agent_transcript(&spawned.id, &transcript).expect("update");
     assert!(matches!(
@@ -346,6 +347,7 @@ fn pinned_slots_preserve_metadata_and_conflict_with_occupants() {
     input.transcript = Some(pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
         session_id: "session-1".into(),
         path: Some("/tmp/sessions/child.jsonl".into()),
+        host: None,
     });
     input.worktree = Some(pi_coding_agent::core::multi_agent_store::AgentWorktree {
         path: "/repo-worktrees/worker".into(),
@@ -689,6 +691,7 @@ fn persisted_metadata_updates_survive_reopen() {
     let transcript = pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
         session_id: "child".into(),
         path: Some("/tmp/child.jsonl".into()),
+        host: None,
     };
     store.update_agent_transcript(&spawned.id, &transcript).expect("update");
     let state = read_multi_agent_state(&session.control_db_path, &session.session_path)
@@ -812,6 +815,7 @@ fn listeners_registered_on_restored_sessions_are_dropped_by_restore() {
     let transcript = pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
         session_id: "child".into(),
         path: Some("/tmp/child.jsonl".into()),
+        host: None,
     };
     store.update_agent_transcript(&spawned.id, &transcript).expect("update");
     assert_eq!(*notified.lock().expect("notified"), 1);

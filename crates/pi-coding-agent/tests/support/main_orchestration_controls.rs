@@ -198,6 +198,7 @@ fn seed_active_child(
                 transcript: Some(AgentTranscriptMetadata {
                     session_id: format!("{id}-transcript").into(),
                     path: Some(format!("/tmp/{id}-transcript.jsonl").into()),
+                    host: None,
                 }),
                 event_stream: None,
                 worker: None,
