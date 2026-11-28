@@ -121,6 +121,17 @@ async fn dispatch_daemon_polling() {
     let socket_path = runtime_dir.path().join("pi/server.sock");
     let agent_env = pi_coding_agent::config::env_agent_dir();
     let state_env = pi_coding_agent::config::env_state_dir();
+    let rename_capture = tempfile::NamedTempFile::new().expect("rename request capture path");
+    let source_env = [
+        (agent_env.as_str(), OsString::from(agent_dir.path().as_os_str())),
+        (state_env.as_str(), OsString::from(state_dir.path().as_os_str())),
+        ("HOME", OsString::from(home_dir.path().as_os_str())),
+    ];
+    let mut command_source = source_oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
     let executable = std::env::current_exe().expect("test worker executable");
     let mut server = Command::new(executable)
         .arg("--daemon-server")
@@ -133,6 +144,7 @@ async fn dispatch_daemon_polling() {
         .env("PI_SERVER_WORKER_TEST_VALUE", "from-overlay")
         .env("PI_SERVER_WORKER_TEST_PERSIST_SESSION", "1")
         .env("PI_SERVER_WORKER_TEST_RENAME_FAIL", "1")
+        .env("PI_SERVER_WORKER_RENAME_CAPTURE", rename_capture.path())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -228,6 +240,8 @@ async fn dispatch_daemon_polling() {
             session_file: &session_file,
             worker_cwd: &worker_cwd,
         },
+        &mut command_source,
+        rename_capture.path(),
     )
     .await;
     drop(client);
@@ -244,7 +258,12 @@ struct ActiveWorkerUpdateContext<'a> {
     worker_cwd: &'a JsString,
 }
 
-async fn verify_active_worker_updates(client: &mut BufReader<UnixStream>, context: ActiveWorkerUpdateContext<'_>) {
+async fn verify_active_worker_updates(
+    client: &mut BufReader<UnixStream>,
+    context: ActiveWorkerUpdateContext<'_>,
+    command_source: &mut source_oracle::TsOracle,
+    rename_capture_path: &Path,
+) {
     let ActiveWorkerUpdateContext {
         started_response,
         started_event,
@@ -280,8 +299,45 @@ async fn verify_active_worker_updates(client: &mut BufReader<UnixStream>, contex
         Some(&JsString::from("Stop the session before archiving it"))
     );
 
-    assert_worker_rename(client, session_id, "Accepted", true).await;
-    assert_worker_rename(client, session_id, "Refused", false).await;
+    assert_worker_rename(
+        client,
+        command_source,
+        rename_capture_path,
+        session_id,
+        runtime_id,
+        session_file,
+        worker_cwd,
+        1,
+        "  Accepted  ",
+        true,
+    )
+    .await;
+    assert_worker_rename(
+        client,
+        command_source,
+        rename_capture_path,
+        session_id,
+        runtime_id,
+        session_file,
+        worker_cwd,
+        2,
+        "Refused",
+        false,
+    )
+    .await;
+    assert_worker_rename(
+        client,
+        command_source,
+        rename_capture_path,
+        session_id,
+        runtime_id,
+        session_file,
+        worker_cwd,
+        3,
+        "",
+        true,
+    )
+    .await;
     verify_worker_attach_and_rpc(client, socket_path, session_id, runtime_id, session_file, worker_cwd).await;
     verify_daemon_question_polling(
         client,
@@ -499,7 +555,7 @@ async fn verify_worker_attach_and_rpc(
         ("sessionPath", JsValue::String(session_file.clone())),
         ("cwd", JsValue::String(worker_cwd.clone())),
         ("testEnv", JsValue::String("from-overlay".into())),
-        ("requestNumber", JsValue::Number(3.0)),
+        ("requestNumber", JsValue::Number(4.0)),
         (
             "rpcResponses",
             JsValue::Array(
@@ -555,7 +611,7 @@ async fn verify_worker_attach_and_rpc(
         ("cwd", JsValue::String(worker_cwd.clone())),
         ("testEnv", JsValue::String("from-overlay".into())),
         ("attachmentMode", JsValue::String("control".into())),
-        ("requestNumber", JsValue::Number(6.0)),
+        ("requestNumber", JsValue::Number(7.0)),
         (
             "rpcResponses",
             JsValue::Array(vec![JsValue::String("get_state".into())]),
@@ -1027,7 +1083,7 @@ async fn verify_observer_rpc(
         ("frame", attach_frame.clone()),
         (
             "worker",
-            worker(7.0, None, &["get_state", "get_messages", "get_agents"]),
+            worker(8.0, None, &["get_state", "get_messages", "get_agents"]),
         ),
     ]));
     let expected_attach = source_attach
@@ -1072,7 +1128,7 @@ async fn verify_observer_rpc(
         let source_rpc = source.request(&JsValue::object([
             ("id", JsValue::Number((4 + index) as f64)),
             ("frame", frame.clone()),
-            ("worker", worker(10.0 + index as f64, Some("observe"), &[command_type])),
+            ("worker", worker(11.0 + index as f64, Some("observe"), &[command_type])),
         ]));
         let expected_rpc = source_rpc
             .get("result")
@@ -1091,33 +1147,83 @@ async fn verify_observer_rpc(
 
 async fn assert_worker_rename(
     client: &mut BufReader<UnixStream>,
+    source: &mut source_oracle::TsOracle,
+    rename_capture_path: &Path,
     session_id: &JsString,
+    runtime_id: &JsString,
+    session_path: &JsString,
+    cwd: &JsString,
+    previous_request_number: u64,
     name: &str,
     expected_success: bool,
 ) {
     let request_id = if expected_success { "rename-ok" } else { "rename" };
-    let (response, _) = send_daemon_command(
-        client,
-        JsValue::object([
-            ("id", JsValue::String(request_id.into())),
-            ("type", JsValue::String("rename_session".into())),
-            ("sessionId", JsValue::String(session_id.clone())),
-            ("name", JsValue::String(name.into())),
-        ]),
-        request_id,
-    )
-    .await;
+    let command_type = if name.trim().is_empty() {
+        "clear_session_name"
+    } else {
+        "set_session_name"
+    };
+    let frame = JsValue::object([
+        ("id", JsValue::String(request_id.into())),
+        ("type", JsValue::String("rename_session".into())),
+        ("sessionId", JsValue::String(session_id.clone())),
+        ("name", JsValue::String(name.into())),
+    ]);
+    let mut worker_fields = vec![
+        ("sessionId", JsValue::String(session_id.clone())),
+        ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+        ("sessionPath", JsValue::String(session_path.clone())),
+        ("cwd", JsValue::String(cwd.clone())),
+        ("requestNumber", JsValue::Number(previous_request_number as f64)),
+    ];
+    if expected_success {
+        worker_fields.push((
+            "rpcResponses",
+            JsValue::Array(vec![JsValue::String(command_type.into())]),
+        ));
+    } else {
+        worker_fields.push((
+            "rpcFailures",
+            JsValue::object([(command_type, JsValue::String("rename refused by test".into()))]),
+        ));
+    }
+    let expected = source.request(&JsValue::object([
+        ("id", JsValue::Number(1.0)),
+        ("frame", frame.clone()),
+        ("worker", JsValue::object(worker_fields)),
+    ]));
+    let result = expected.get("result").expect("frozen command result");
+    let expected_response = result
+        .get("responses")
+        .and_then(JsValue::as_array)
+        .and_then(|responses| responses.first())
+        .expect("frozen rename response");
+    let expected_write = result
+        .get("writes")
+        .and_then(JsValue::as_array)
+        .and_then(|writes| writes.first())
+        .and_then(JsValue::as_string)
+        .expect("frozen worker rename request")
+        .to_utf8_lossy();
+
+    let (response, _) = send_daemon_command(client, frame, request_id).await;
+    assert_eq!(stringify_lossless(&response), stringify_lossless(expected_response));
+    assert_eq!(
+        std::fs::read_to_string(rename_capture_path).expect("read captured worker rename request"),
+        expected_write
+    );
     assert_eq!(
         response.get("success").and_then(JsValue::as_bool),
         Some(expected_success)
     );
     if expected_success {
+        let expected_name = (!name.trim().is_empty()).then(|| JsString::from(name.trim()));
         assert_eq!(
             response
                 .get("data")
                 .and_then(|data| data.get("name"))
                 .and_then(JsValue::as_string),
-            Some(&JsString::from(name))
+            expected_name.as_ref()
         );
     } else {
         assert_eq!(
@@ -1745,6 +1851,10 @@ fn run_worker() {
             stderr.flush().expect("flush worker stderr");
         }
         let request_type = request.get("type").and_then(JsValue::as_string);
+        let is_rename = request_type.is_some_and(|kind| kind == "set_session_name" || kind == "clear_session_name");
+        if is_rename && let Ok(path) = std::env::var("PI_SERVER_WORKER_RENAME_CAPTURE") {
+            std::fs::write(path, stringify_lossless(&request)).expect("capture worker rename request");
+        }
         let refuse_rename = persist_session
             && std::env::var("PI_SERVER_WORKER_TEST_RENAME_FAIL").is_ok_and(|value| value == "1")
             && request_type.is_some_and(|kind| kind == "set_session_name")

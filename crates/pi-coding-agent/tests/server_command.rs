@@ -1,3 +1,5 @@
+#[path = "support/executable_script.rs"]
+mod executable_script;
 #[path = "support/oracle.rs"]
 mod oracle;
 
@@ -1172,6 +1174,7 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
     for frame in [
         json!({"id":"list","type":"list_sessions"}),
         json!({"id":"rename","type":"rename_session","sessionId":"rename-session","name":"  New title  "}),
+        json!({"id":"rename-clear","type":"rename_session","sessionId":"rename-session","name":""}),
         json!({"id":"archive","type":"archive_session","sessionId":"archive-session"}),
         json!({"id":"delete","type":"delete_session","sessionId":"delete-session"}),
         json!({"id":"answer-retry","type":"answer_question","questionId":"a1","answers":{"Name":"Alice"}}),
@@ -1316,6 +1319,77 @@ async fn session_admin_error_responses_match_frozen_handlers() {
         );
         assert_eq!(actual, expected, "frozen admin error frame: {frame}");
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn delete_failure_response_matches_the_frozen_command_handler() {
+    let source_state = tempfile::tempdir().expect("source state directory");
+    let source_agent = tempfile::tempdir().expect("source agent directory");
+    let native_state = tempfile::tempdir().expect("native state directory");
+    let native_agent = tempfile::tempdir().expect("native agent directory");
+    let tool_dir = tempfile::tempdir().expect("fake trash directory");
+    let trash = tool_dir.path().join("trash");
+    executable_script::write_executable_script(&trash, "#!/bin/sh\nprintf 'fixture trash failure\\n' >&2\nexit 1\n");
+    seed_ended_session(source_state.path(), "delete-failure");
+    seed_ended_session(native_state.path(), "delete-failure");
+
+    let path = format!(
+        "{}:{}",
+        tool_dir.path().display(),
+        std::env::var("PATH").expect("PATH is set")
+    );
+    let state_env_name = pi_coding_agent::config::env_state_dir();
+    let agent_env_name = pi_coding_agent::config::env_agent_dir();
+    let source_env = [
+        (
+            state_env_name.as_str(),
+            OsString::from(source_state.path().display().to_string()),
+        ),
+        (
+            agent_env_name.as_str(),
+            OsString::from(source_agent.path().display().to_string()),
+        ),
+        ("PATH", OsString::from(path.clone())),
+    ];
+    let native_env = [
+        (state_env_name, native_state.path().display().to_string()),
+        (agent_env_name, native_agent.path().display().to_string()),
+        ("PATH".to_owned(), path),
+    ];
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let _environment = EnvironmentGuard::new(&native_env);
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    let frame = json!({"id":"delete-failure","type":"delete_session","sessionId":"delete-failure"});
+    let expected = source_request(&mut source, &json!({"id":1,"frame":frame}));
+    let expected = stringify_lossless(expected.get("result").expect("oracle result")).replace(
+        &source_state.path().display().to_string(),
+        &native_state.path().display().to_string(),
+    );
+    let actual = parse_lossless(
+        run_command(
+            json!({"id":"delete-failure","type":"delete_session","sessionId":"delete-failure"}),
+            None,
+        )
+        .await,
+    )
+    .expect("native delete response parses");
+    assert_eq!(stringify_lossless(&actual), expected);
+    assert_eq!(
+        actual
+            .get("responses")
+            .and_then(JsValue::as_array)
+            .and_then(|responses| responses.first())
+            .and_then(|response| response.get("error"))
+            .and_then(|error| error.get("code"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("delete_failed"))
+    );
+    assert!(native_state.path().join("sessions/delete-failure.jsonl").exists());
 }
 
 #[tokio::test]

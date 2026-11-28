@@ -28,7 +28,7 @@ fn default_hub_command_matches_frozen_server_daemon() {
 }
 
 #[tokio::test]
-async fn stdio_connector_missing_socket_error_matches_frozen_command() {
+async fn server_command_errors_match_frozen_daemon() {
     let runtime = tempfile::tempdir().expect("runtime directory");
     let agent_dir = tempfile::tempdir().expect("agent directory");
     let state_dir = tempfile::tempdir().expect("state directory");
@@ -69,6 +69,30 @@ async fn stdio_connector_missing_socket_error_matches_frozen_command() {
     assert_eq!(
         String::from_utf8(output.stderr).expect("stderr is UTF-8"),
         format!("{error_line}\n")
+    );
+
+    let usage_expected: serde_json::Value = source.request(&serde_json::json!({
+        "id": 5,
+        "operation": "server-command",
+        "args": ["server", "--invalid"],
+    }));
+    let usage_output = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(["server", "--invalid"])
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env(&agent_env, agent_dir.path())
+        .env(&state_env, state_dir.path())
+        .env("HOME", home.path())
+        .output()
+        .await
+        .expect("invalid server command process starts");
+    assert_eq!(usage_expected["handled"], true);
+    assert_eq!(usage_expected["exitCode"], 1);
+    assert_eq!(usage_output.status.code(), Some(1));
+    assert!(usage_output.stdout.is_empty());
+    let usage_error = usage_expected["errors"][0].as_str().expect("frozen usage error line");
+    assert_eq!(
+        String::from_utf8(usage_output.stderr).expect("stderr is UTF-8"),
+        format!("{usage_error}\n")
     );
 }
 

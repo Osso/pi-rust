@@ -61,6 +61,7 @@ type Request = {
 		testEnv?: string;
 		requestNumber?: number;
 		rpcResponses?: string[];
+		rpcFailures?: Record<string, string>;
 	};
 };
 type ServerCommandApi = {
@@ -80,26 +81,31 @@ function respondToConfiguredRpc(
 ): void {
 	const command = JSON.parse(line) as Frame;
 	const commandType = String(command.type);
-	if (!setup.rpcResponses?.includes(commandType)) return;
+	const failure = setup.rpcFailures?.[commandType];
+	if (!setup.rpcResponses?.includes(commandType) && failure === undefined) return;
 	const id = String(command.id);
 	const resolve = pending.get(id);
 	if (!resolve) return;
 
-	resolve({
-		type: "response",
-		id,
-		command: commandType,
-		success: true,
-		data: {
-			cwd: setup.cwd ?? "/tmp",
-			resumePath: setup.resumePath ?? null,
-			name: setup.name ?? null,
-			sessionId: setup.sessionId,
-			sessionFile: setup.sessionPath ?? "",
-			testEnv: setup.testEnv ?? "",
-			request: command,
-		},
-	});
+	if (failure !== undefined) {
+		resolve({ type: "response", id, command: commandType, success: false, error: failure });
+	} else {
+		resolve({
+			type: "response",
+			id,
+			command: commandType,
+			success: true,
+			data: {
+				cwd: setup.cwd ?? "/tmp",
+				resumePath: setup.resumePath ?? null,
+				name: setup.name ?? null,
+				sessionId: setup.sessionId,
+				sessionFile: setup.sessionPath ?? "",
+				testEnv: setup.testEnv ?? "",
+				request: command,
+			},
+		});
+	}
 	pending.delete(id);
 }
 
