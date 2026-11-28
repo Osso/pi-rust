@@ -12,3 +12,5 @@ Source: `packages/coding-agent/src/cli/server-wire.ts` at pin `4d836f6c5`.
 | `readFrames` | `cli::server_wire::FrameDecoder::push` | `server_protocol.rs` compares source-to-Rust frame decoding, including UTF-8 split across chunks, and checks CRLF, blank lines, invalid JSON, arrays, and the receive limit. Stream error handling is covered at the daemon boundary. |
 
 No new dependency was added. The TS source remains read-only.
+
+- 42e8ca4cd: `FrameDecoder` uses the shared linear LF splitter and emits valid records before an oversized tail fails. Completed frames are trimmed for blank detection, measured after CR stripping; incomplete frames use the pending decoded byte count. `server_protocol` retains source/native reciprocal framing, adds U+2028/U+2029 and the native 40 MB/64 KiB chunk case, and checks a valid frame preceding the oversized tail.

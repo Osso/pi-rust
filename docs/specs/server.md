@@ -71,3 +71,5 @@ Pi server provides a local session host and an optional hub for remote machines.
 - Recovery of active turns after daemon or host failure; users must resume an ended transcript.
 - SQLite implementation details in `sqlite.ts`; tracked in the misc lane.
 - `pi server --help`; the frozen server contract does not support it.
+
+Server frame boundaries are LF only; U+2028 and U+2029 can occur in JSON strings and must remain intact in worker snapshots and events. Long frames are read in time linear in their length.

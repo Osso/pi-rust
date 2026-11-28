@@ -177,13 +177,13 @@ async fn read_hub_output(
         if count == 0 {
             return Ok(HubReadExit::Ended);
         }
-        for decoded in decoder
-            .push(&buffer[..count])
-            .map_err(|error| JsString::from(error.to_string()))?
-        {
-            if dispatch_hub_frame(decoded, local_clients, state, clients, writer, attempt).is_break() {
-                return Ok(HubReadExit::Terminate);
-            }
+        let flow = decoder
+            .push(&buffer[..count], |decoded| {
+                dispatch_hub_frame(decoded, local_clients, state, clients, writer, attempt)
+            })
+            .map_err(|error| JsString::from(error.to_string()))?;
+        if flow.is_break() {
+            return Ok(HubReadExit::Terminate);
         }
     }
 }

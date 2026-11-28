@@ -512,13 +512,13 @@ async fn read_socket_frames(
         if count == 0 {
             return Ok(());
         }
-        for decoded in decoder
-            .push(&buffer[..count])
-            .map_err(|error| JsString::from(error.to_string()))?
-        {
-            if dispatch_socket_frame(decoded, &output, &client, &state, &clients, link).is_break() {
-                return Ok(());
-            }
+        let flow = decoder
+            .push(&buffer[..count], |decoded| {
+                dispatch_socket_frame(decoded, &output, &client, &state, &clients, link)
+            })
+            .map_err(|error| JsString::from(error.to_string()))?;
+        if flow.is_break() {
+            return Ok(());
         }
     }
 }

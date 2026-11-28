@@ -91,6 +91,21 @@ async fn run_test() {
             .and_then(JsValue::as_string),
         Some(&JsString::from("server-1"))
     );
+    let text = "build step ok\u{2028}".repeat(600_000) + "end\u{2029}of log";
+    let message = JsValue::object([
+        ("type", JsValue::String("get_messages".into())),
+        ("text", JsValue::String(text.as_str().into())),
+    ]);
+    let response = rpc_command(&worker, message.as_object().unwrap().clone())
+        .await
+        .expect("worker stdout retains Unicode separators in large get_messages response");
+    assert_eq!(
+        response
+            .get("data")
+            .and_then(|data| data.get("request"))
+            .and_then(|request| request.get("text")),
+        Some(&JsValue::String(text.into()))
+    );
     rpc_command(&worker, command("stderr"))
         .await
         .expect("stderr fixture responds");

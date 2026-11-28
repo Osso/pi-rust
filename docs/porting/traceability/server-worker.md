@@ -16,3 +16,5 @@ Source: `packages/coding-agent/src/cli/server-worker.ts` at pin `4d836f6c5`.
 | Platform and OS fault shapes | The native process uses Tokio and the host executable. | **GAP:** Windows-specific process behavior and Node/libuv OS error wording are not compared. These follow the approved platform/runtime gap; POSIX process, environment, stdio, and ordinary exit behavior are tested. |
 
 The worker module is ported. Server command dispatch, daemon integration, and spoke lifecycle remain in their own traceability rows. No dependency was added.
+
+- 42e8ca4cd: the native worker reader already uses `read_until(b'\n')`, linear and LF-only; remove one CR even on its last unterminated line. The process lifecycle fixture handles a real large get_messages response with both U+2028 and U+2029 intact.

@@ -1759,7 +1759,9 @@ fn reciprocal_session_info_listing_progress_and_continue_use_persisted_records()
         }),
     )
     .unwrap();
-    native.append_message(user("native prompt 😀")).unwrap();
+    native
+        .append_message(user("Fix the parser\u{2028}and the lexer\u{2029}😀"))
+        .unwrap();
     native.append_message(assistant("native response")).unwrap();
     fs::write(format!("{dir}/invalid.jsonl"), "not JSON\n").unwrap();
     for path in [&first, &native.get_session_file().unwrap().to_utf8().unwrap()] {
