@@ -26,6 +26,8 @@ use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 use tokio::runtime::Builder;
 
+const POLLED_SESSION_PROMPT: &str = "Ask, then stop the source worker.";
+
 fn main() {
     let arguments = std::env::args().collect::<Vec<_>>();
     if arguments.iter().any(|argument| argument == "--mode") {
@@ -146,7 +148,7 @@ async fn worker_start_failure_and_daemon_shutdown_send_sigterm() {
     let socket = UnixStream::connect(&socket_path)
         .await
         .expect("daemon accepts connection");
-    let mut client = BufReader::new(socket);
+    let mut client = DaemonClient::new(socket);
     let failed = start_signal_worker(&mut client, project_dir.path(), "failed").await;
     assert_eq!(failed.get("success").and_then(JsValue::as_bool), Some(false));
     assert_eq!(
@@ -176,7 +178,7 @@ async fn worker_start_failure_and_daemon_shutdown_send_sigterm() {
     );
 }
 
-async fn start_signal_worker(client: &mut BufReader<UnixStream>, cwd: &Path, name: &str) -> JsValue {
+async fn start_signal_worker(client: &mut DaemonClient, cwd: &Path, name: &str) -> JsValue {
     let (response, _) = send_daemon_command(
         client,
         JsValue::object([
@@ -226,7 +228,7 @@ async fn dispatch_daemon_polling() {
     let socket = UnixStream::connect(&socket_path)
         .await
         .expect("daemon accepts a client");
-    let mut client = BufReader::new(socket);
+    let mut client = DaemonClient::new(socket);
     for (id, request) in [
         (
             "hello",
@@ -255,7 +257,7 @@ async fn dispatch_daemon_polling() {
         assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
     }
 
-    let (started, mut start_events) = send_daemon_command(
+    let (started, _) = send_daemon_command(
         &mut client,
         JsValue::object([
             ("id", JsValue::String("start".into())),
@@ -280,21 +282,13 @@ async fn dispatch_daemon_polling() {
         .and_then(JsValue::as_string)
         .expect("worker runtime ID")
         .clone();
-    let started_event = wait_for_daemon_event(&mut client, &mut start_events, "session_updated").await;
-    assert_eq!(started_event.get("revision").and_then(JsValue::as_f64), Some(1.0));
-    assert_eq!(
+    let started_event = wait_for_session_update(&mut client, &session_id, is_owned_running_session).await;
+    assert!(
         started_event
             .get("session")
-            .and_then(|session| session.get("sessionId"))
-            .and_then(JsValue::as_string),
-        Some(&session_id)
-    );
-    assert_eq!(
-        started_event
-            .get("session")
-            .and_then(|session| session.get("status"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("running"))
+            .expect("owned session update")
+            .get("firstMessage")
+            .is_none()
     );
 
     let session_file = JsString::from(session_file.display().to_string());
@@ -335,7 +329,7 @@ struct WorkerRenameProcessPaths<'a> {
     capture_path: &'a Path,
 }
 
-async fn verify_worker_rename_after_polling(client: &mut BufReader<UnixStream>, paths: WorkerRenameProcessPaths<'_>) {
+async fn verify_worker_rename_after_polling(client: &mut DaemonClient, paths: WorkerRenameProcessPaths<'_>) {
     let (session_id, runtime_id, session_path) = start_rename_worker(client, paths.project_dir).await;
     let state_env = pi_coding_agent::config::env_state_dir();
     let agent_env = pi_coding_agent::config::env_agent_dir();
@@ -363,7 +357,7 @@ async fn verify_worker_rename_after_polling(client: &mut BufReader<UnixStream>, 
     }
 }
 
-async fn start_rename_worker(client: &mut BufReader<UnixStream>, cwd: &Path) -> (JsString, JsString, JsString) {
+async fn start_rename_worker(client: &mut DaemonClient, cwd: &Path) -> (JsString, JsString, JsString) {
     let (started, _) = send_daemon_command(
         client,
         JsValue::object([
@@ -416,7 +410,7 @@ struct WorkerRenameContext<'a> {
     cwd: &'a JsString,
 }
 
-async fn verify_active_worker_updates(client: &mut BufReader<UnixStream>, context: ActiveWorkerUpdateContext<'_>) {
+async fn verify_active_worker_updates(client: &mut DaemonClient, context: ActiveWorkerUpdateContext<'_>) {
     let ActiveWorkerUpdateContext {
         started_response,
         started_event,
@@ -466,7 +460,7 @@ async fn verify_active_worker_updates(client: &mut BufReader<UnixStream>, contex
 }
 
 async fn verify_daemon_question_polling(
-    client: &mut BufReader<UnixStream>,
+    client: &mut DaemonClient,
     started_response: &JsValue,
     started_event: &JsValue,
     archive_active: &JsValue,
@@ -474,7 +468,7 @@ async fn verify_daemon_question_polling(
     session_id: &JsString,
     runtime_id: &JsString,
 ) {
-    let (rpc, mut rpc_events) = send_daemon_command(
+    let (rpc, _) = send_daemon_command(
         client,
         JsValue::object([
             ("id", JsValue::String("emit-question".into())),
@@ -490,7 +484,7 @@ async fn verify_daemon_question_polling(
     )
     .await;
     assert_eq!(rpc.get("success").and_then(JsValue::as_bool), Some(true));
-    let pending_question = wait_for_daemon_event(client, &mut rpc_events, "question_updated").await;
+    let pending_question = wait_for_question_update(client, session_id, "pending").await;
     assert_eq!(pending_question.get("revision").and_then(JsValue::as_f64), Some(1.0));
     let pending = pending_question.get("question").expect("pending question summary");
     assert_eq!(
@@ -498,7 +492,7 @@ async fn verify_daemon_question_polling(
         Some(&JsString::from("pending"))
     );
     let question_id = pending.get("questionId").expect("question ID").clone();
-    let (listed, list_events) = send_daemon_command(
+    let (listed, _) = send_daemon_command(
         client,
         JsValue::object([
             ("id", JsValue::String("sessions-after-prompt".into())),
@@ -519,14 +513,15 @@ async fn verify_daemon_question_polling(
         .expect("prompted session remains listed");
     assert_eq!(
         updated_summary.get("firstMessage").and_then(JsValue::as_string),
-        Some(&JsString::from("Ask, then stop the source worker."))
+        Some(&JsString::from(POLLED_SESSION_PROMPT))
     );
-    rpc_events.extend(list_events);
-    let message_updated = wait_for_daemon_event(client, &mut rpc_events, "session_updated").await;
-    assert_eq!(message_updated.get("revision").and_then(JsValue::as_f64), Some(2.0));
+    let message_updated = wait_for_session_update(client, session_id, |session| {
+        is_owned_running_session(session) && field_is(session, "firstMessage", POLLED_SESSION_PROMPT)
+    })
+    .await;
 
     let release_projection = verify_client_release(client, socket_path, session_id, runtime_id).await;
-    let (stopped, mut stop_events) = send_daemon_command(
+    let (stopped, _) = send_daemon_command(
         client,
         JsValue::object([
             ("id", JsValue::String("stop".into())),
@@ -538,16 +533,9 @@ async fn verify_daemon_question_polling(
     )
     .await;
     assert_eq!(stopped.get("success").and_then(JsValue::as_bool), Some(true));
-    let ended_session = wait_for_daemon_event(client, &mut stop_events, "session_updated").await;
-    assert_eq!(ended_session.get("revision").and_then(JsValue::as_f64), Some(3.0));
-    assert_eq!(
-        ended_session
-            .get("session")
-            .and_then(|session| session.get("status"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("ended"))
-    );
-    let cancelled_question = wait_for_daemon_event(client, &mut stop_events, "question_updated").await;
+    let ended_session =
+        wait_for_session_update(client, session_id, |session| field_is(session, "status", "ended")).await;
+    let cancelled_question = wait_for_question_update(client, session_id, "cancelled").await;
     assert_eq!(cancelled_question.get("revision").and_then(JsValue::as_f64), Some(2.0));
     let cancelled = cancelled_question.get("question").expect("cancelled question summary");
     assert_eq!(cancelled.get("questionId"), Some(&question_id));
@@ -557,7 +545,7 @@ async fn verify_daemon_question_polling(
     );
     assert_eq!(cancelled.get("answerable").and_then(JsValue::as_bool), Some(false));
 
-    let (deleted, mut delete_events) = send_daemon_command(
+    let (deleted, _) = send_daemon_command(
         client,
         JsValue::object([
             ("id", JsValue::String("delete-ended".into())),
@@ -568,12 +556,11 @@ async fn verify_daemon_question_polling(
     )
     .await;
     assert_eq!(deleted.get("success").and_then(JsValue::as_bool), Some(true));
-    let removed_session = wait_for_daemon_event(client, &mut delete_events, "session_removed").await;
-    assert_eq!(removed_session.get("revision").and_then(JsValue::as_f64), Some(4.0));
-    assert_eq!(
-        removed_session.get("sessionId").and_then(JsValue::as_string),
-        Some(session_id)
-    );
+    let removed_session = wait_for_poll_event(client, |event| {
+        field_is(event, "type", "session_removed")
+            && event.get("sessionId").and_then(JsValue::as_string) == Some(session_id)
+    })
+    .await;
     let abrupt_exit = verify_abrupt_worker_exit_with_real_pi().await;
 
     let mut daemon_oracle = source_oracle::TsOracle::spawn(
@@ -606,16 +593,32 @@ async fn verify_daemon_question_polling(
         stringify_lossless(expected.get("abruptExit").expect("frozen abrupt-exit state")),
         "abrupt worker exit removes ownership and preserves the ended session"
     );
-    let actual_sessions = JsValue::Array(vec![
-        project_session_event(started_event, session_id),
-        project_session_event(&message_updated, session_id),
-        project_session_event(&ended_session, session_id),
-        project_session_event(&removed_session, session_id),
-    ]);
-    let actual_questions = JsValue::Array(vec![
-        project_question_event(&pending_question, session_id),
-        project_question_event(&cancelled_question, session_id),
-    ]);
+    let actual_session_stream = client
+        .poll_events
+        .iter()
+        .filter(|event| is_session_poll_event(event))
+        .map(|event| project_session_event(event, session_id))
+        .collect::<Vec<_>>();
+    let actual_checkpoint_revisions = [started_event, &message_updated, &ended_session, &removed_session]
+        .map(|event| event.get("revision").expect("checkpoint revision").clone());
+    let actual_sessions = settled_session_projection(&actual_session_stream, &actual_checkpoint_revisions);
+    let expected_session_stream = expected
+        .get("sessions")
+        .and_then(JsValue::as_array)
+        .expect("frozen session event stream");
+    let expected_checkpoint_revisions = expected
+        .get("sessionCheckpoints")
+        .and_then(JsValue::as_array)
+        .expect("frozen session checkpoint revisions");
+    let expected_sessions = settled_session_projection(expected_session_stream, expected_checkpoint_revisions);
+    let actual_questions = JsValue::Array(
+        client
+            .poll_events
+            .iter()
+            .filter(|event| field_is(event, "type", "question_updated"))
+            .map(|event| project_question_event(event, session_id))
+            .collect(),
+    );
     let actual_summary = JsValue::object([(
         "firstMessage",
         updated_summary
@@ -630,8 +633,8 @@ async fn verify_daemon_question_polling(
     );
     assert_eq!(
         stringify_lossless(&actual_sessions),
-        stringify_lossless(expected.get("sessions").expect("frozen session events")),
-        "session update and removal frames match the frozen daemon process"
+        stringify_lossless(&expected_sessions),
+        "settled session update and removal frames match the frozen daemon process"
     );
     assert_eq!(
         stringify_lossless(&actual_questions),
@@ -641,7 +644,7 @@ async fn verify_daemon_question_polling(
 }
 
 async fn verify_worker_attach_and_rpc(
-    client: &mut BufReader<UnixStream>,
+    client: &mut DaemonClient,
     socket_path: &Path,
     session_id: &JsString,
     runtime_id: &JsString,
@@ -760,7 +763,7 @@ async fn verify_worker_attach_and_rpc(
 }
 
 async fn verify_client_release(
-    client: &mut BufReader<UnixStream>,
+    client: &mut DaemonClient,
     socket_path: &Path,
     session_id: &JsString,
     runtime_id: &JsString,
@@ -781,7 +784,7 @@ async fn verify_client_release(
     let release_socket = UnixStream::connect(socket_path)
         .await
         .expect("daemon accepts the temporary control client");
-    let mut release_client = BufReader::new(release_socket);
+    let mut release_client = DaemonClient::new(release_socket);
     let (temporary_attach, _) = send_daemon_command(
         &mut release_client,
         JsValue::object([
@@ -914,7 +917,7 @@ async fn verify_abrupt_worker_exit_with_real_pi() -> JsValue {
     let socket = UnixStream::connect(&socket_path)
         .await
         .expect("real pi daemon accepts the abrupt-exit client");
-    let mut client = BufReader::new(socket);
+    let mut client = DaemonClient::new(socket);
     let (listed_before_start, _) = send_daemon_command(
         &mut client,
         JsValue::object([
@@ -991,7 +994,7 @@ async fn verify_abrupt_worker_exit_with_real_pi() -> JsValue {
 }
 
 async fn wait_for_worker_exit_event(
-    client: &mut BufReader<UnixStream>,
+    client: &mut DaemonClient,
     events: &mut Vec<JsValue>,
     session_id: &JsString,
 ) -> JsValue {
@@ -1105,6 +1108,7 @@ fn project_session_event(event: &JsValue, session_id: &JsString) -> JsValue {
     let event_type = event.get("type").expect("daemon event type").clone();
     let revision = event.get("revision").expect("daemon event revision").clone();
     if event_type.as_string() == Some(&JsString::from("session_removed")) {
+        assert_eq!(event.get("sessionId").and_then(JsValue::as_string), Some(session_id));
         return JsValue::object([
             ("type", event_type),
             ("revision", revision),
@@ -1126,9 +1130,73 @@ fn project_session_event(event: &JsValue, session_id: &JsString) -> JsValue {
                     "attachment",
                     session.get("attachment").expect("session attachment").clone(),
                 ),
+                (
+                    "firstMessage",
+                    session.get("firstMessage").cloned().unwrap_or(JsValue::Null),
+                ),
             ]),
         ),
     ])
+}
+
+fn settled_session_projection(stream: &[JsValue], checkpoints: &[JsValue]) -> JsValue {
+    assert_eq!(checkpoints.len(), 4, "start, prompt, stop, delete checkpoints");
+    let mut settled = Vec::new();
+    for (index, raw) in stream.iter().enumerate() {
+        let raw_revision = raw.get("revision").expect("raw session revision");
+        assert_eq!(
+            raw_revision,
+            &JsValue::Number((index + 1) as f64),
+            "every published revision is contiguous"
+        );
+        let is_checkpoint = checkpoints.get(settled.len()) == Some(raw_revision);
+        // Only the timer-dependent count of intervening updates differs across runtimes.
+        // Each raw revision is checked above; compare the settled frames in checkpoint order.
+        let ordinal = settled.len() + usize::from(is_checkpoint);
+        let mut frame = raw.clone();
+        frame
+            .as_object_mut()
+            .expect("session event object")
+            .insert("revision".into(), JsValue::Number(ordinal as f64));
+        if is_checkpoint {
+            settled.push(frame);
+        } else {
+            assert_intervening_session_event(&frame, &settled);
+        }
+    }
+    assert_eq!(
+        settled.len(),
+        checkpoints.len(),
+        "all checkpoints occur in revision order"
+    );
+    JsValue::Array(settled)
+}
+
+fn assert_intervening_session_event(frame: &JsValue, settled: &[JsValue]) {
+    assert!(
+        field_is(frame, "type", "session_updated"),
+        "unexpected extra session event: {frame:?}"
+    );
+    if settled.last() == Some(frame) {
+        return; // Other, unprojected metadata changed without a new settled state.
+    }
+    let first_message = match settled.len() {
+        0 => JsValue::Null,
+        2 => JsValue::String(POLLED_SESSION_PROMPT.into()),
+        _ => panic!("unexpected session state between checkpoints: {frame:?}"),
+    };
+    let external_running = JsValue::object([
+        ("sessionId", JsValue::String("$session".into())),
+        ("status", JsValue::String("running".into())),
+        ("owner", JsValue::String("external".into())),
+        ("attachment", JsValue::String("terminal".into())),
+        ("firstMessage", first_message),
+    ]);
+    assert_eq!(
+        frame.get("session"),
+        Some(&external_running),
+        "only startup/stop ownership transitions may intervene"
+    );
 }
 
 fn project_question_event(event: &JsValue, session_id: &JsString) -> JsValue {
@@ -1209,7 +1277,7 @@ async fn verify_observer_rpc(
     let socket = UnixStream::connect(socket_path)
         .await
         .expect("daemon accepts observer client");
-    let mut observer = BufReader::new(socket);
+    let mut observer = DaemonClient::new(socket);
     let (attached, _) = send_daemon_command(&mut observer, attach_frame, "observer-attach").await;
     let actual_data = attached.get("data").expect("observer attach data");
     let expected_data = expected_attach.get("data").expect("frozen observer attach data");
@@ -1260,7 +1328,7 @@ async fn verify_observer_rpc(
 }
 
 async fn assert_worker_rename(
-    client: &mut BufReader<UnixStream>,
+    client: &mut DaemonClient,
     context: &mut WorkerRenameContext<'_>,
     previous_request_number: u64,
     name: &str,
@@ -1373,12 +1441,81 @@ fn assert_worker_rename_response(response: &JsValue, expected: &JsValue, name: &
     }
 }
 
+struct DaemonClient {
+    reader: BufReader<UnixStream>,
+    poll_events: Vec<JsValue>,
+}
+
+impl DaemonClient {
+    fn new(socket: UnixStream) -> Self {
+        Self {
+            reader: BufReader::new(socket),
+            poll_events: Vec::new(),
+        }
+    }
+}
+
+fn field_is(value: &JsValue, field: &str, expected: &str) -> bool {
+    value
+        .get(field)
+        .and_then(JsValue::as_string)
+        .is_some_and(|text| text == expected)
+}
+
+fn is_session_poll_event(event: &JsValue) -> bool {
+    field_is(event, "type", "session_updated") || field_is(event, "type", "session_removed")
+}
+
+fn is_owned_running_session(session: &JsValue) -> bool {
+    field_is(session, "status", "running")
+        && field_is(session, "owner", "server")
+        && field_is(session, "attachment", "rpc")
+}
+
+async fn wait_for_session_update(
+    client: &mut DaemonClient,
+    session_id: &JsString,
+    matches: impl Fn(&JsValue) -> bool,
+) -> JsValue {
+    wait_for_poll_event(client, |event| {
+        let Some(session) = event.get("session") else {
+            return false;
+        };
+        session.get("sessionId").and_then(JsValue::as_string) == Some(session_id) && matches(session)
+    })
+    .await
+}
+
+async fn wait_for_question_update(client: &mut DaemonClient, session_id: &JsString, state: &str) -> JsValue {
+    wait_for_poll_event(client, |event| {
+        let Some(question) = event.get("question") else {
+            return false;
+        };
+        question.get("sessionId").and_then(JsValue::as_string) == Some(session_id) && field_is(question, "state", state)
+    })
+    .await
+}
+
+async fn wait_for_poll_event(client: &mut DaemonClient, matches: impl Fn(&JsValue) -> bool) -> JsValue {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            if let Some(event) = client.poll_events.iter().find(|event| matches(event)) {
+                return event.clone();
+            }
+            read_daemon_frame(client).await;
+        }
+    })
+    .await
+    .expect("daemon publishes the settled checkpoint")
+}
+
 async fn send_daemon_command(
-    client: &mut BufReader<UnixStream>,
+    client: &mut DaemonClient,
     request: JsValue,
     response_id: &str,
 ) -> (JsValue, Vec<JsValue>) {
     client
+        .reader
         .get_mut()
         .write_all(format!("{}\n", stringify_lossless(&request)).as_bytes())
         .await
@@ -1393,11 +1530,7 @@ async fn send_daemon_command(
     }
 }
 
-async fn wait_for_daemon_event(
-    client: &mut BufReader<UnixStream>,
-    events: &mut Vec<JsValue>,
-    event_type: &str,
-) -> JsValue {
+async fn wait_for_daemon_event(client: &mut DaemonClient, events: &mut Vec<JsValue>, event_type: &str) -> JsValue {
     loop {
         if let Some(event) = take_daemon_event(events, event_type) {
             return event;
@@ -1406,14 +1539,18 @@ async fn wait_for_daemon_event(
     }
 }
 
-async fn read_daemon_frame(client: &mut BufReader<UnixStream>) -> JsValue {
+async fn read_daemon_frame(client: &mut DaemonClient) -> JsValue {
     let mut line = String::new();
-    let bytes = tokio::time::timeout(Duration::from_secs(8), client.read_line(&mut line))
+    let bytes = tokio::time::timeout(Duration::from_secs(8), client.reader.read_line(&mut line))
         .await
         .expect("daemon frame arrives")
         .expect("daemon frame is readable");
     assert_ne!(bytes, 0, "daemon connection remains open");
-    parse_lossless(&line).expect("daemon frame is valid JSON")
+    let frame = parse_lossless(&line).expect("daemon frame is valid JSON");
+    if is_session_poll_event(&frame) || field_is(&frame, "type", "question_updated") {
+        client.poll_events.push(frame.clone());
+    }
+    frame
 }
 
 fn take_daemon_event(events: &mut Vec<JsValue>, event_type: &str) -> Option<JsValue> {
@@ -1951,7 +2088,7 @@ fn run_worker() {
                 .expect("worker session manager")
                 .append_message(AgentMessage::User(UserMessage {
                     role: UserRole::Tag,
-                    content: UserContent::Text(JsString::from("Ask, then stop the source worker.")),
+                    content: UserContent::Text(JsString::from(POLLED_SESSION_PROMPT)),
                     input_source: None,
                     provider_native: None,
                     timestamp: 1.0,

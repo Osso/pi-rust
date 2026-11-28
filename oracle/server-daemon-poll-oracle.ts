@@ -10,6 +10,8 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/compat
 type Frame = Record<string, unknown>;
 type ProviderRequest = { id: string; userMessages?: string[] };
 
+const POLLED_SESSION_PROMPT = "Ask, then stop the source worker.";
+
 function traceSourceStage(stage: string): void {
 	if (process.env.PI_SERVER_POLL_ORACLE_TRACE === "1") console.error(`[source daemon oracle] ${stage}`);
 }
@@ -302,27 +304,48 @@ function rpcResponseProjection(response: Frame): Frame {
 
 function sessionProjection(events: Frame[], sessionId: string): Frame[] {
 	return events
-		.filter((event) => event.sessionId === sessionId || (event.session as Frame | undefined)?.sessionId === sessionId)
 		.filter((event) => event.type === "session_updated" || event.type === "session_removed")
-		.map((event) => {
-			if (event.type === "session_removed")
-				return {
-					type: event.type,
-					revision: event.revision,
-					sessionId: "$session",
-				};
-			const session = event.session as Frame;
-			return {
-				type: event.type,
-				revision: event.revision,
-				session: {
-					sessionId: "$session",
-					status: session.status,
-					owner: session.owner,
-					attachment: session.attachment,
-				},
-			};
-		});
+		.map((event) => projectSessionEvent(event, sessionId));
+}
+
+function projectSessionEvent(event: Frame, sessionId: string): Frame {
+	if (event.type === "session_removed") {
+		if (event.sessionId !== sessionId) throw new Error("Unexpected removed session ID");
+		return {
+			type: event.type,
+			revision: event.revision,
+			sessionId: "$session",
+		};
+	}
+	const session = event.session as Frame;
+	if (session.sessionId !== sessionId) throw new Error("Unexpected updated session ID");
+	return {
+		type: event.type,
+		revision: event.revision,
+		session: {
+			sessionId: "$session",
+			status: session.status,
+			owner: session.owner,
+			attachment: session.attachment,
+			firstMessage: session.firstMessage ?? null,
+		},
+	};
+}
+
+function isOwnedRunningSession(session: Frame): boolean {
+	return session.status === "running" && session.owner === "server" && session.attachment === "rpc";
+}
+
+function waitForSessionUpdate(
+	client: ServerClient,
+	sessionId: string,
+	matches: (session: Frame) => boolean,
+): Promise<Frame> {
+	return client.waitForEvent((event) => {
+		if (event.type !== "session_updated") return false;
+		const session = event.session as Frame;
+		return session.sessionId === sessionId && matches(session);
+	});
 }
 
 function questionProjection(events: Frame[], sessionId: string): Frame[] {
@@ -370,12 +393,7 @@ async function verifyClientRelease(
 	}
 	if (!temporaryAttach) throw new Error("Source release client did not attach");
 
-	const reattached = await client.request("attach_session", {
-		sessionId,
-		mode: "control",
-	});
-	if (reattached.success !== true)
-		throw new Error(`Source reattach after client release failed: ${JSON.stringify(reattached)}`);
+	const reattached = await waitForReleasedControl(client, sessionId);
 	const rpc = await client.request("session_rpc", {
 		sessionId,
 		runtimeInstanceId,
@@ -388,6 +406,21 @@ async function verifyClientRelease(
 		reattached: commandSessionProjection(reattached, sessionId),
 		rpc: rpcResponseProjection(rpc),
 	};
+}
+
+async function waitForReleasedControl(client: ServerClient, sessionId: string): Promise<Frame> {
+	const deadline = Date.now() + 2_000;
+	for (;;) {
+		const response = await client.request("attach_session", {
+			sessionId,
+			mode: "control",
+		});
+		if (response.success === true) return response;
+		const busy = (response.error as Frame | undefined)?.code === "controller_busy";
+		if (!busy || Date.now() >= deadline)
+			throw new Error(`Source reattach after client release failed: ${JSON.stringify(response)}`);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
 }
 
 async function startAbruptExitSession(
@@ -492,9 +525,9 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		const session = (started.data as Frame).session as Frame;
 		const sessionId = session.sessionId as string;
 		const runtimeInstanceId = session.runtimeInstanceId as string;
-		await client.waitForEvent(
-			(event) => event.type === "session_updated" && (event.session as Frame).sessionId === sessionId,
-		);
+		const startedEvent = await waitForSessionUpdate(client, sessionId, isOwnedRunningSession);
+		if ((startedEvent.session as Frame).firstMessage !== undefined)
+			throw new Error("New worker already has a first message");
 		const archiveActive = await client.request("archive_session", { sessionId }, "archive-active");
 		const attached = await client.request("attach_session", {
 			sessionId,
@@ -505,7 +538,7 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		await client.request("session_rpc", {
 			sessionId,
 			runtimeInstanceId,
-			command: { type: "prompt", message: "Ask, then stop the source worker." },
+			command: { type: "prompt", message: POLLED_SESSION_PROMPT },
 		});
 		const request = await provider.nextRequest();
 		const message = fauxAssistantMessage(
@@ -532,6 +565,11 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		if (listed.success !== true) throw new Error(`Source list failed: ${JSON.stringify(listed)}`);
 		const sessionSummary = ((listed.data as Frame).sessions as Frame[]).find((item) => item.sessionId === sessionId);
 		if (!sessionSummary) throw new Error("Source list omitted the prompted session");
+		const messageUpdated = await waitForSessionUpdate(
+			client,
+			sessionId,
+			(session) => isOwnedRunningSession(session) && session.firstMessage === POLLED_SESSION_PROMPT,
+		);
 		const release = await verifyClientRelease(
 			client,
 			join(startedDaemon.runtimeDir, "pi", "server.sock"),
@@ -544,6 +582,7 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 			runtimeInstanceId,
 		});
 		if (stopped.success !== true) throw new Error(`Source stop failed: ${JSON.stringify(stopped)}`);
+		const endedSession = await waitForSessionUpdate(client, sessionId, (session) => session.status === "ended");
 		await client.waitForEvent(
 			(event) =>
 				event.type === "question_updated" &&
@@ -552,7 +591,13 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		);
 		const deleted = await client.request("delete_session", { sessionId });
 		if (deleted.success !== true) throw new Error(`Source delete failed: ${JSON.stringify(deleted)}`);
-		await client.waitForEvent((event) => event.type === "session_removed" && event.sessionId === sessionId);
+		const removedSession = await client.waitForEvent(
+			(event) => event.type === "session_removed" && event.sessionId === sessionId,
+		);
+		const sessions = sessionProjection(client.events, sessionId);
+		const sessionCheckpoints = [startedEvent, messageUpdated, endedSession, removedSession].map(
+			(event) => event.revision,
+		);
 
 		const abruptExit = await verifyAbruptWorkerExit(client, paths.workspaceDir, provider, startedDaemon.daemon);
 
@@ -563,7 +608,8 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 			stop: commandSessionProjection(stopped, sessionId),
 			release,
 			abruptExit,
-			sessions: sessionProjection(client.events, sessionId),
+			sessions,
+			sessionCheckpoints,
 			questions: questionProjection(client.events, sessionId),
 			summary: { firstMessage: sessionSummary.firstMessage },
 		};
