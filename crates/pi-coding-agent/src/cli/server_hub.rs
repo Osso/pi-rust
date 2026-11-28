@@ -6,8 +6,6 @@ use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
 
 const HUB_CLIENT: &str = "hub";
-const INITIAL_DELAY_MS: u64 = 1_000;
-const MAX_DELAY_MS: u64 = 30_000;
 const INVENTORY_EVENTS: [&str; 3] = ["session_updated", "session_removed", "question_updated"];
 
 pub type HubWrite = Arc<dyn Fn(JsValue) + Send + Sync>;
@@ -469,13 +467,6 @@ impl ServerHub {
         let link = self.links.get_mut(&token.host_id)?;
         (link.generation == token.generation).then_some(link)
     }
-}
-
-/// Computes the jittered retry delay for a zero-based reconnect attempt.
-pub fn reconnect_delay(attempt: usize, random_value: f64) -> u64 {
-    let exponent = attempt.min(5) as u32;
-    let ceiling = (INITIAL_DELAY_MS << exponent).min(MAX_DELAY_MS);
-    (ceiling as f64 / 2.0 + random_value * ceiling as f64 / 2.0).round() as u64
 }
 
 fn track(link: &mut HubLink, pending: PendingRequest) -> String {

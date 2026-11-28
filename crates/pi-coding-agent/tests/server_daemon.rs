@@ -12,6 +12,40 @@ use pi_js_compat::js_json::{JsValue, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
+#[test]
+fn default_hub_command_matches_frozen_server_daemon() {
+    let mut source = oracle::TsOracle::spawn(
+        "server-daemon-oracle.ts",
+        "packages/coding-agent/src/cli/server-daemon.ts",
+    );
+    let expected: serde_json::Value = source.request(&serde_json::json!({"id":1,"hub":"hub.example"}));
+    let actual = pi_coding_agent::cli::server_daemon::default_hub_command(&"hub.example".into())
+        .iter()
+        .map(pi_js_compat::js_json::encode_node_utf8)
+        .collect::<Vec<_>>();
+    assert_eq!(serde_json::json!(actual), expected["command"]);
+}
+
+#[test]
+fn spoke_reconnect_delay_matches_frozen_full_jitter_and_cap() {
+    let mut source = oracle::TsOracle::spawn(
+        "server-spoke-link-oracle.ts",
+        "packages/coding-agent/src/cli/server-spoke-link.ts",
+    );
+    for (id, attempts, random_value) in [(1, vec![0, 1, 2, 10], 1.0), (2, vec![0], 0.0), (3, vec![0, 1, 5], 0.5)] {
+        let expected: serde_json::Value = source.request(&serde_json::json!({
+            "id": id,
+            "attempts": attempts,
+            "randomValue": random_value,
+        }));
+        let actual = attempts
+            .into_iter()
+            .map(|attempt| pi_coding_agent::cli::server_spoke_link::reconnect_delay(attempt, random_value))
+            .collect::<Vec<_>>();
+        assert_eq!(serde_json::json!(actual), expected["delays"]);
+    }
+}
+
 #[tokio::test]
 async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
     let runtime = tempfile::tempdir().expect("runtime directory");

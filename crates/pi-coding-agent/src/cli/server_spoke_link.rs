@@ -13,8 +13,17 @@ use tokio::task::JoinHandle;
 
 use crate::cli::server_command::{Client, ClientSend, ServerClients, ServerState, SharedClient, SharedWorker};
 use crate::cli::server_command_handlers::{handle_command, release_client};
-use crate::cli::server_hub::reconnect_delay;
 use crate::cli::server_wire::{DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue};
+
+const INITIAL_DELAY_MS: u64 = 1_000;
+const MAX_DELAY_MS: u64 = 30_000;
+
+/// Computes the jittered retry delay for a zero-based reconnect attempt.
+pub fn reconnect_delay(attempt: usize, random_value: f64) -> u64 {
+    let exponent = attempt.min(5) as u32;
+    let ceiling = (INITIAL_DELAY_MS << exponent).min(MAX_DELAY_MS);
+    (ceiling as f64 / 2.0 + random_value * ceiling as f64 / 2.0).round() as u64
+}
 
 /// Starts reconnecting to the configured hub command and returns its stop signal and task.
 pub fn start_spoke_link(

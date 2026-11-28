@@ -3,7 +3,7 @@ mod oracle;
 
 use std::sync::{Arc, Mutex};
 
-use pi_coding_agent::cli::server_hub::{ServerHub, reconnect_delay};
+use pi_coding_agent::cli::server_hub::ServerHub;
 use pi_js_compat::js_json::{JsValue, parse_lossless};
 use serde_json::{Value, json};
 
@@ -331,13 +331,4 @@ fn hub_client_removal_clears_pending_requests_and_closes_spoke_client_state() {
         "clientFrames": client_frames.lock().expect("client frames lock").iter().map(wire).collect::<Vec<_>>(),
     });
     assert_eq!(actual, expected["result"]);
-}
-
-#[test]
-fn hub_reconnect_delay_matches_the_pinned_jitter_window() {
-    assert_eq!(
-        [0, 1, 2, 10].map(|attempt| reconnect_delay(attempt, 1.0)),
-        [1_000, 2_000, 4_000, 30_000]
-    );
-    assert_eq!(reconnect_delay(0, 0.0), 500);
 }
