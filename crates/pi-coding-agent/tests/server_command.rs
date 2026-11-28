@@ -1330,7 +1330,10 @@ async fn delete_failure_response_matches_the_frozen_command_handler() {
     let native_agent = tempfile::tempdir().expect("native agent directory");
     let tool_dir = tempfile::tempdir().expect("fake trash directory");
     let trash = tool_dir.path().join("trash");
-    executable_script::write_executable_script(&trash, "#!/bin/sh\nprintf 'fixture trash failure\\n' >&2\nexit 1\n");
+    executable_script::write_executable_script(
+        &trash,
+        "#!/bin/sh\nfor path in \"$@\"; do\n  if [ -f \"$path\" ]; then\n    rm -f \"$path\"\n    mkdir \"$path\"\n  fi\ndone\nprintf 'fixture trash failure\\n' >&2\nexit 1\n",
+    );
     seed_ended_session(source_state.path(), "delete-failure");
     seed_ended_session(native_state.path(), "delete-failure");
 
@@ -1389,7 +1392,7 @@ async fn delete_failure_response_matches_the_frozen_command_handler() {
             .and_then(JsValue::as_string),
         Some(&JsString::from("delete_failed"))
     );
-    assert!(native_state.path().join("sessions/delete-failure.jsonl").exists());
+    assert!(native_state.path().join("sessions/delete-failure.jsonl").is_dir());
 }
 
 #[tokio::test]
