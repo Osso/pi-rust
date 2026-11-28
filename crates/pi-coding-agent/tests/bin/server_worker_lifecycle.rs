@@ -207,8 +207,18 @@ async fn dispatch_daemon_polling() {
         Some(&JsString::from("running"))
     );
 
+    verify_active_worker_updates(&mut client, &session_id, &runtime_id).await;
+    drop(client);
+    stop_daemon(&mut server).await;
+}
+
+async fn verify_active_worker_updates(
+    client: &mut BufReader<UnixStream>,
+    session_id: &JsString,
+    runtime_id: &JsString,
+) {
     let (archive_active, _) = send_daemon_command(
-        &mut client,
+        client,
         JsValue::object([
             ("id", JsValue::String("archive-active".into())),
             ("type", JsValue::String("archive_session".into())),
@@ -233,55 +243,10 @@ async fn dispatch_daemon_polling() {
         Some(&JsString::from("Stop the session before archiving it"))
     );
 
-    let (renamed, _) = send_daemon_command(
-        &mut client,
-        JsValue::object([
-            ("id", JsValue::String("rename-ok".into())),
-            ("type", JsValue::String("rename_session".into())),
-            ("sessionId", JsValue::String(session_id.clone())),
-            ("name", JsValue::String("Accepted".into())),
-        ]),
-        "rename-ok",
-    )
-    .await;
-    assert_eq!(renamed.get("success").and_then(JsValue::as_bool), Some(true));
-    assert_eq!(
-        renamed
-            .get("data")
-            .and_then(|data| data.get("name"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("Accepted"))
-    );
-
-    let (rename, _) = send_daemon_command(
-        &mut client,
-        JsValue::object([
-            ("id", JsValue::String("rename".into())),
-            ("type", JsValue::String("rename_session".into())),
-            ("sessionId", JsValue::String(session_id.clone())),
-            ("name", JsValue::String("Refused".into())),
-        ]),
-        "rename",
-    )
-    .await;
-    assert_eq!(rename.get("success").and_then(JsValue::as_bool), Some(false));
-    assert_eq!(
-        rename
-            .get("error")
-            .and_then(|error| error.get("code"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("rename_failed"))
-    );
-    assert_eq!(
-        rename
-            .get("error")
-            .and_then(|error| error.get("message"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("rename refused by test"))
-    );
-
+    assert_worker_rename(client, session_id, "Accepted", true).await;
+    assert_worker_rename(client, session_id, "Refused", false).await;
     let (attached, _) = send_daemon_command(
-        &mut client,
+        client,
         JsValue::object([
             ("id", JsValue::String("attach".into())),
             ("type", JsValue::String("attach_session".into())),
@@ -294,7 +259,7 @@ async fn dispatch_daemon_polling() {
     assert_eq!(attached.get("success").and_then(JsValue::as_bool), Some(true));
 
     let (rpc, mut rpc_events) = send_daemon_command(
-        &mut client,
+        client,
         JsValue::object([
             ("id", JsValue::String("emit-question".into())),
             ("type", JsValue::String("session_rpc".into())),
@@ -309,7 +274,7 @@ async fn dispatch_daemon_polling() {
     )
     .await;
     assert_eq!(rpc.get("success").and_then(JsValue::as_bool), Some(true));
-    let pending_question = wait_for_daemon_event(&mut client, &mut rpc_events, "question_updated").await;
+    let pending_question = wait_for_daemon_event(client, &mut rpc_events, "question_updated").await;
     assert_eq!(pending_question.get("revision").and_then(JsValue::as_f64), Some(1.0));
     let pending = pending_question.get("question").expect("pending question summary");
     assert_eq!(
@@ -319,18 +284,18 @@ async fn dispatch_daemon_polling() {
     let question_id = pending.get("questionId").expect("question ID").clone();
 
     let (stopped, mut stop_events) = send_daemon_command(
-        &mut client,
+        client,
         JsValue::object([
             ("id", JsValue::String("stop".into())),
             ("type", JsValue::String("stop_session".into())),
             ("sessionId", JsValue::String(session_id.clone())),
-            ("runtimeInstanceId", JsValue::String(runtime_id)),
+            ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
         ]),
         "stop",
     )
     .await;
     assert_eq!(stopped.get("success").and_then(JsValue::as_bool), Some(true));
-    let released_session = wait_for_daemon_event(&mut client, &mut stop_events, "session_updated").await;
+    let released_session = wait_for_daemon_event(client, &mut stop_events, "session_updated").await;
     assert_eq!(released_session.get("revision").and_then(JsValue::as_f64), Some(2.0));
     assert_eq!(
         released_session
@@ -346,9 +311,9 @@ async fn dispatch_daemon_polling() {
             .and_then(JsValue::as_string),
         Some(&JsString::from("terminal"))
     );
-    let removed_session = wait_for_daemon_event(&mut client, &mut stop_events, "session_removed").await;
+    let removed_session = wait_for_daemon_event(client, &mut stop_events, "session_removed").await;
     assert_eq!(removed_session.get("revision").and_then(JsValue::as_f64), Some(3.0));
-    let cancelled_question = wait_for_daemon_event(&mut client, &mut stop_events, "question_updated").await;
+    let cancelled_question = wait_for_daemon_event(client, &mut stop_events, "question_updated").await;
     assert_eq!(cancelled_question.get("revision").and_then(JsValue::as_f64), Some(2.0));
     let cancelled = cancelled_question.get("question").expect("cancelled question summary");
     assert_eq!(cancelled.get("questionId"), Some(&question_id));
@@ -359,11 +324,56 @@ async fn dispatch_daemon_polling() {
     assert_eq!(cancelled.get("answerable").and_then(JsValue::as_bool), Some(false));
     assert_eq!(
         removed_session.get("sessionId").and_then(JsValue::as_string),
-        Some(&session_id)
+        Some(session_id)
     );
+}
 
-    drop(client);
-    stop_daemon(&mut server).await;
+async fn assert_worker_rename(
+    client: &mut BufReader<UnixStream>,
+    session_id: &JsString,
+    name: &str,
+    expected_success: bool,
+) {
+    let request_id = if expected_success { "rename-ok" } else { "rename" };
+    let (response, _) = send_daemon_command(
+        client,
+        JsValue::object([
+            ("id", JsValue::String(request_id.into())),
+            ("type", JsValue::String("rename_session".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("name", JsValue::String(name.into())),
+        ]),
+        request_id,
+    )
+    .await;
+    assert_eq!(
+        response.get("success").and_then(JsValue::as_bool),
+        Some(expected_success)
+    );
+    if expected_success {
+        assert_eq!(
+            response
+                .get("data")
+                .and_then(|data| data.get("name"))
+                .and_then(JsValue::as_string),
+            Some(&JsString::from(name))
+        );
+    } else {
+        assert_eq!(
+            response
+                .get("error")
+                .and_then(|error| error.get("code"))
+                .and_then(JsValue::as_string),
+            Some(&JsString::from("rename_failed"))
+        );
+        assert_eq!(
+            response
+                .get("error")
+                .and_then(|error| error.get("message"))
+                .and_then(JsValue::as_string),
+            Some(&JsString::from("rename refused by test"))
+        );
+    }
 }
 
 async fn send_daemon_command(
