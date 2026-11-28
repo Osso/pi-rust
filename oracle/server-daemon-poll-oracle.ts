@@ -40,8 +40,8 @@ class ServerClient {
 		return new ServerClient(socket);
 	}
 
-	request(type: string, fields: Frame = {}): Promise<Frame> {
-		const id = `oracle-${++this.requestId}`;
+	request(type: string, fields: Frame = {}, requestId?: string): Promise<Frame> {
+		const id = requestId ?? `oracle-${++this.requestId}`;
 		return new Promise((resolve, reject) => {
 			const timeout = setTimeout(() => {
 				this.pending.delete(id);
@@ -311,6 +311,7 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		const session = (started.data as Frame).session as Frame;
 		const sessionId = session.sessionId as string;
 		const runtimeInstanceId = session.runtimeInstanceId as string;
+		const archiveActive = await client.request("archive_session", { sessionId }, "archive-active");
 		await client.waitForEvent(
 			(event) => event.type === "session_updated" && (event.session as Frame).sessionId === sessionId,
 		);
@@ -356,6 +357,7 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		await client.waitForEvent((event) => event.type === "session_removed" && event.sessionId === sessionId);
 		traceSourceStage("project source events");
 		return {
+			archiveActive,
 			sessions: sessionProjection(client.events, sessionId),
 			questions: questionProjection(client.events, sessionId),
 			summary: { firstMessage: sessionSummary.firstMessage },

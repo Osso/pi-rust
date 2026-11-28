@@ -483,6 +483,11 @@ async fn verify_active_worker_updates(
         "packages/coding-agent/src/cli/server-daemon.ts",
     );
     let expected = daemon_oracle.request(&JsValue::object(Vec::<(&str, JsValue)>::new()));
+    assert_eq!(
+        stringify_lossless(&archive_active),
+        stringify_lossless(expected.get("archiveActive").expect("frozen active archive response")),
+        "live-worker archive rejection matches the frozen daemon"
+    );
     let actual_sessions = JsValue::Array(vec![
         project_session_event(started_event, session_id),
         project_session_event(&message_updated, session_id),
