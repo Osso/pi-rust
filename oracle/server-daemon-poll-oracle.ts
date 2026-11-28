@@ -1,9 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { createInterface } from "node:readline";
-import { createConnection, createServer, type Socket } from "node:net";
 import { mkdtempSync, mkdirSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/compat";
 
@@ -214,7 +214,9 @@ async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket
 		},
 	);
 	let stderr = "";
-	daemon.stderr?.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+	daemon.stderr?.on("data", (chunk: Buffer) => {
+		stderr += chunk.toString();
+	});
 	const socketPath = join(runtimeDir, "pi", "server.sock");
 	const deadline = Date.now() + 30_000;
 	while (Date.now() < deadline) {
