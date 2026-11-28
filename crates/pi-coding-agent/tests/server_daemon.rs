@@ -9,7 +9,14 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use pi_js_compat::js_json::{JsValue, parse_lossless, stringify_lossless};
+use indexmap::IndexMap;
+use pi_coding_agent::core::session_control_db::{
+    PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, WritableSessionMetadata,
+    claim_next_supervisor_request, complete_supervisor_request, get_control_db_path, post_supervisor_request,
+    write_session_metadata,
+};
+use pi_js_compat::js_json::{JsString, JsValue, parse_lossless, stringify_lossless};
+use rusqlite::{Connection, params};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
@@ -230,6 +237,146 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         );
     }
 
+    stop_server(&mut server, &socket_path).await;
+}
+
+#[tokio::test]
+async fn daemon_publishes_session_and_cancelled_question_revision_sequences() {
+    let runtime = tempfile::tempdir().expect("runtime directory");
+    let agent_dir = tempfile::tempdir().expect("agent directory");
+    let state_dir = tempfile::tempdir().expect("state directory");
+    let home = tempfile::tempdir().expect("home directory");
+    std::fs::write(
+        agent_dir.path().join("settings.json"),
+        serde_json::json!({"supervisor":{"sessionId":"supervisor-local"}}).to_string(),
+    )
+    .expect("write supervisor settings");
+
+    let agent_env = pi_coding_agent::config::env_agent_dir();
+    let state_env = pi_coding_agent::config::env_state_dir();
+    let socket_path = runtime.path().join("pi/server.sock");
+    let mut server = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .arg("server")
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env(&agent_env, agent_dir.path())
+        .env(&state_env, state_dir.path())
+        .env("HOME", home.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("server process starts");
+    wait_for_socket(&mut server, &socket_path).await;
+
+    let socket = UnixStream::connect(&socket_path)
+        .await
+        .expect("daemon socket accepts a client");
+    let mut client = tokio::io::BufReader::new(socket);
+    for (request, expected_id) in [
+        (r#"{"id":"hello","type":"hello","version":1}"#, "hello"),
+        (r#"{"id":"sessions","type":"list_sessions"}"#, "sessions"),
+    ] {
+        client
+            .get_mut()
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .expect("command frame writes");
+        let response = read_socket_frame(&mut client).await;
+        assert_eq!(
+            response.get("id").and_then(JsValue::as_string),
+            Some(&JsString::from(expected_id))
+        );
+        assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
+    }
+
+    let question_id = seed_pending_supervisor_question(state_dir.path());
+    client
+        .get_mut()
+        .write_all(b"{\"id\":\"questions\",\"type\":\"list_questions\"}\n")
+        .await
+        .expect("question list request writes");
+    let added_question = read_socket_frame(&mut client).await;
+    assert_eq!(
+        added_question.get("type").and_then(JsValue::as_string),
+        Some(&JsString::from("question_updated"))
+    );
+    assert_eq!(added_question.get("revision").and_then(JsValue::as_number), Some(1.0));
+    assert_eq!(
+        added_question
+            .get("question")
+            .and_then(|question| question.get("state"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("pending"))
+    );
+    let question_list = read_socket_frame(&mut client).await;
+    assert_eq!(
+        question_list.get("id").and_then(JsValue::as_string),
+        Some(&JsString::from("questions"))
+    );
+    assert_eq!(question_list.get("success").and_then(JsValue::as_bool), Some(true));
+
+    seed_ended_session(state_dir.path(), "daemon-session");
+    let added_session = tokio::time::timeout(Duration::from_secs(5), read_socket_frame(&mut client))
+        .await
+        .expect("session update event arrives");
+    assert_eq!(
+        added_session.get("type").and_then(JsValue::as_string),
+        Some(&JsString::from("session_updated"))
+    );
+    assert_eq!(added_session.get("revision").and_then(JsValue::as_number), Some(1.0));
+    assert_eq!(
+        added_session
+            .get("session")
+            .and_then(|session| session.get("sessionId"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("daemon-session"))
+    );
+
+    std::fs::remove_file(state_dir.path().join("sessions/daemon-session.jsonl")).expect("remove session transcript");
+    let removed_session = tokio::time::timeout(Duration::from_secs(5), read_socket_frame(&mut client))
+        .await
+        .expect("session removal event arrives");
+    assert_eq!(
+        removed_session.get("type").and_then(JsValue::as_string),
+        Some(&JsString::from("session_removed"))
+    );
+    assert_eq!(removed_session.get("revision").and_then(JsValue::as_number), Some(2.0));
+    assert_eq!(
+        removed_session.get("sessionId").and_then(JsValue::as_string),
+        Some(&JsString::from("daemon-session"))
+    );
+
+    let control_db = get_control_db_path(state_dir.path().display().to_string());
+    Connection::open(control_db.to_utf8_lossy())
+        .expect("open control database")
+        .execute("DELETE FROM supervisor_requests WHERE id = ?1", params![question_id])
+        .expect("remove pending question record");
+    let cancelled_question = tokio::time::timeout(Duration::from_secs(5), read_socket_frame(&mut client))
+        .await
+        .expect("cancelled question event arrives");
+    assert_eq!(
+        cancelled_question.get("type").and_then(JsValue::as_string),
+        Some(&JsString::from("question_updated"))
+    );
+    assert_eq!(
+        cancelled_question.get("revision").and_then(JsValue::as_number),
+        Some(2.0)
+    );
+    let question = cancelled_question.get("question").expect("cancelled question summary");
+    assert_eq!(
+        question.get("questionId"),
+        added_question
+            .get("question")
+            .and_then(|question| question.get("questionId"))
+    );
+    assert_eq!(
+        question.get("state").and_then(JsValue::as_string),
+        Some(&JsString::from("cancelled"))
+    );
+    assert_eq!(question.get("answerable").and_then(JsValue::as_bool), Some(false));
+
+    drop(client);
     stop_server(&mut server, &socket_path).await;
 }
 
@@ -487,6 +634,84 @@ async fn spoke_link_retries_after_exit_and_routes_tagged_client_frames() {
         .insert("client".into(), JsValue::String("probe".into()));
     assert_eq!(stringify_lossless(&actual), stringify_lossless(&expected_frame));
     stop_server(&mut server, &socket_path).await;
+}
+
+fn seed_pending_supervisor_question(state_root: &Path) -> i64 {
+    let control_db = get_control_db_path(state_root.display().to_string());
+    let route = SupervisorReplyRoute {
+        session_id: "daemon-requester".into(),
+        agent_id: None,
+        request_id: "daemon-question".into(),
+        host: None,
+    };
+    let request_id = post_supervisor_request(
+        control_db.clone(),
+        &PostSupervisorRequestInput {
+            sender_session_id: "daemon-requester".into(),
+            project_id: "server-daemon-tests".into(),
+            kind: SupervisorRequestKind::Question,
+            payload: IndexMap::from([(
+                JsString::from("questions"),
+                JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+            )]),
+            reply_to: Some(pi_js_compat::js_json::to_value(&route).expect("serialize reply route")),
+            deadline_at: "9999-12-31T23:59:59.999Z".to_owned(),
+        },
+    )
+    .expect("post pending question");
+    let claim_token = JsString::from("server-daemon-open-question");
+    let claimed = claim_next_supervisor_request(control_db.clone(), &claim_token)
+        .expect("claim question")
+        .expect("question is claimable");
+    assert_eq!(claimed.id, request_id);
+    complete_supervisor_request(
+        control_db.clone(),
+        request_id,
+        &claim_token,
+        &pi_js_compat::js_json::to_value(&serde_json::json!({"kind":"escalate"})).expect("serialize escalation"),
+    )
+    .expect("escalate pending question");
+    Connection::open(control_db.to_utf8_lossy())
+        .expect("open question database")
+        .execute(
+            "UPDATE supervisor_requests SET created_at = ?1 WHERE id = ?2",
+            params!["2026-11-27T11:00:00.000Z", request_id],
+        )
+        .expect("set question timestamp");
+    request_id
+}
+
+fn seed_ended_session(state_root: &Path, session_id: &str) {
+    let session_dir = state_root.join("sessions");
+    std::fs::create_dir_all(&session_dir).expect("create session directory");
+    let session_path = session_dir.join(format!("{session_id}.jsonl"));
+    std::fs::write(
+        &session_path,
+        format!("{{\"type\":\"session\",\"version\":3,\"id\":\"{session_id}\"}}\n"),
+    )
+    .expect("write session transcript");
+    write_session_metadata(
+        get_control_db_path(state_root.display().to_string()),
+        &WritableSessionMetadata {
+            session_path: session_path.display().to_string().into(),
+            id: session_id.into(),
+            cwd: state_root.display().to_string().into(),
+            name: None,
+            parent_session_path: None,
+            archived_at: None,
+            is_archived: Some(false),
+            is_subagent: Some(false),
+            subagent_name: None,
+            model_provider: None,
+            model_id: None,
+            thinking_level: None,
+            created_at: "2026-11-27T12:00:00.000Z".into(),
+            modified_at: "2026-11-27T12:00:00.000Z".into(),
+            message_count: 1,
+            first_message: "daemon polling fixture".into(),
+        },
+    )
+    .expect("write session metadata");
 }
 
 fn normalize_instance_id(expected: &mut JsValue, actual: &JsValue) {
