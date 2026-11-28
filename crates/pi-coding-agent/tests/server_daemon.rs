@@ -320,7 +320,7 @@ async fn hub_acknowledges_one_link_and_rejects_a_live_duplicate_host() {
         Some(&"spoke-host".into())
     );
     let session_event = parse_lossless(
-        r#"{"type":"session_updated","revision":1,"session":{"sessionId":"session-1","status":"running"}}"#,
+        r#"{"type":"session_updated","revision":1,"session":{"sessionId":"session-1","status":"running"},"client":"hub"}"#,
     )
     .expect("session event is valid JSON");
     first
