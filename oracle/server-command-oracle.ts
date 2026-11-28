@@ -55,6 +55,12 @@ type Request = {
 		answeredAnswers?: Record<string, string>;
 		sessionPath?: string;
 		controlConflict?: boolean;
+		cwd?: string;
+		resumePath?: string | null;
+		name?: string | null;
+		testEnv?: string;
+		requestNumber?: number;
+		rpcResponses?: string[];
 	};
 };
 type ServerCommandApi = {
@@ -65,6 +71,36 @@ function readSourcePath(): string {
 	const sourcePath = process.argv[2];
 	if (sourcePath === undefined) throw new Error("server command oracle requires a source module path");
 	return sourcePath;
+}
+
+function respondToConfiguredRpc(
+	line: string,
+	setup: NonNullable<Request["worker"]>,
+	pending: Map<string, (response: unknown) => void>,
+): void {
+	const command = JSON.parse(line) as Frame;
+	const commandType = String(command.type);
+	if (!setup.rpcResponses?.includes(commandType)) return;
+	const id = String(command.id);
+	const resolve = pending.get(id);
+	if (!resolve) return;
+
+	resolve({
+		type: "response",
+		id,
+		command: commandType,
+		success: true,
+		data: {
+			cwd: setup.cwd ?? "/tmp",
+			resumePath: setup.resumePath ?? null,
+			name: setup.name ?? null,
+			sessionId: setup.sessionId,
+			sessionFile: setup.sessionPath ?? "",
+			testEnv: setup.testEnv ?? "",
+			request: command,
+		},
+	});
+	pending.delete(id);
 }
 
 async function runRequest(api: ServerCommandApi, request: Request): Promise<Record<string, unknown>> {
@@ -80,12 +116,15 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 	const workers = new Map<string, Worker>();
 	if (request.worker) {
 		const setup = request.worker;
+		const pending = new Map<string, (response: unknown) => void>();
 		const worker: Worker = {
 			child: {
 				stdin: {
 					writable: setup.stdinWritable ?? true,
-					write: (line: string) => {
+					write: (line: string, callback?: (error?: Error | null) => void) => {
 						writes.push(line);
+						respondToConfiguredRpc(line, setup, pending);
+						callback?.(null);
 						return true;
 					},
 				},
@@ -96,12 +135,12 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 			} as unknown as ChildProcess,
 			sessionId: setup.sessionId,
 			sessionPath: setup.sessionPath,
-			cwd: "/tmp",
-			name: null,
+			cwd: setup.cwd ?? "/tmp",
+			name: setup.name ?? null,
 			runtimeInstanceId: setup.runtimeInstanceId,
 			sequence: 0,
-			requestNumber: 0,
-			pending: new Map(),
+			requestNumber: setup.requestNumber ?? 0,
+			pending,
 			clients: new Set(),
 			directQuestions: new Map(),
 			answeredDirectQuestions: new Map(),
