@@ -2,7 +2,55 @@
   [
     "M",
     [
+      "packages/ai/CHANGELOG.md"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/ai/src/api/transform-messages.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/ai/src/index.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/ai/src/utils/narration.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/ai/test/anthropic-narration-replay.test.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/ai/test/transform-messages-cross-model-thinking.test.ts"
+    ]
+  ],
+  [
+    "M",
+    [
       "packages/coding-agent/CHANGELOG.md"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/docs/extensions.md"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/docs/packages.md"
     ]
   ],
   [
@@ -12,7 +60,7 @@
     ]
   ],
   [
-    "A",
+    "M",
     [
       "packages/coding-agent/docs/server.md"
     ]
@@ -20,49 +68,97 @@
   [
     "M",
     [
-      "packages/coding-agent/extensions/goal/src/goal-review-evidence.ts"
+      "packages/coding-agent/docs/sessions.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/extensions/goal/src/goal-scheduling.ts"
+      "packages/coding-agent/docs/usage.md"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/extensions/goal/src/index.ts"
+      "packages/coding-agent/extensions/agents-core/src/contracts.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/extensions/run-plan/src/index.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/extensions/supervisor-session/src/index.ts"
+      "packages/coding-agent/extensions/agents-core/src/dispatch.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/extensions/supervisor-session/src/interrupt-session-tool.ts"
+      "packages/coding-agent/extensions/agents-core/src/remote-child-session.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/extensions/agents-core/src/remote-host.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/cli/control-command.ts"
+      "packages/coding-agent/extensions/agents-core/src/runtime.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/cli/questions-list.ts"
+      "packages/coding-agent/extensions/ask-secret/src/index.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/extensions/browser-cli/src/index.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/extensions/claude-bridge/src/convert.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/extensions/default-footer/src/index.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/extensions/default-footer/src/pull-request-rpc-status.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/extensions/default-footer/src/reply-speed.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/extensions/pyrun/src/detached-runner.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/extensions/pyrun/src/index.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/extensions/session-autoname/src/index.ts"
     ]
   ],
   [
@@ -72,37 +168,25 @@
     ]
   ],
   [
-    "A",
+    "M",
     [
       "packages/coding-agent/src/cli/server-command.ts"
     ]
   ],
   [
-    "A",
+    "M",
     [
       "packages/coding-agent/src/cli/server-daemon.ts"
     ]
   ],
   [
-    "A",
-    [
-      "packages/coding-agent/src/cli/server-hub.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/cli/server-launch.ts"
-    ]
-  ],
-  [
-    "A",
+    "M",
     [
       "packages/coding-agent/src/cli/server-question-handlers.ts"
     ]
   ],
   [
-    "A",
+    "M",
     [
       "packages/coding-agent/src/cli/server-question-utils.ts"
     ]
@@ -110,25 +194,43 @@
   [
     "A",
     [
-      "packages/coding-agent/src/cli/server-session-admin.ts"
+      "packages/coding-agent/src/cli/server-relay.ts"
     ]
   ],
   [
     "A",
+    [
+      "packages/coding-agent/src/cli/server-restore.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/src/cli/server-session-agents.ts"
+    ]
+  ],
+  [
+    "M",
     [
       "packages/coding-agent/src/cli/server-spoke-link.ts"
     ]
   ],
   [
-    "A",
+    "M",
     [
       "packages/coding-agent/src/cli/server-wire.ts"
     ]
   ],
   [
-    "A",
+    "M",
     [
       "packages/coding-agent/src/cli/server-worker.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/agent-session-tool-call.ts"
     ]
   ],
   [
@@ -138,27 +240,117 @@
     ]
   ],
   [
-    "A",
+    "M",
     [
-      "packages/coding-agent/src/core/blocked-turn-mailbox.ts"
+      "packages/coding-agent/src/core/assistant-narration.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/compaction/utils.ts"
+      "packages/coding-agent/src/core/detached-bash-runner.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/core/extensions/types.ts"
+      "packages/coding-agent/src/core/detached-job-cleanup.ts"
     ]
   ],
   [
     "A",
+    [
+      "packages/coding-agent/src/core/detached-runner-scope.ts"
+    ]
+  ],
+  [
+    "M",
     [
       "packages/coding-agent/src/core/extensions/ui-dialogs.ts"
+    ]
+  ],
+  [
+    "D",
+    [
+      "packages/coding-agent/src/core/host-relay-client.ts"
+    ]
+  ],
+  [
+    "D",
+    [
+      "packages/coding-agent/src/core/host-relay-resident.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/host-relay-store.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/host-relay.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/multi-agent-mailbox-state.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/multi-agent-snapshots.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/multi-agent-store.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/multi-agent-types.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/session-control-db.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/session-control-db/connection.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/session-control-db/detached-job-artifacts.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/session-control-db/session-metadata.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/session-directory.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/session-manager.ts"
     ]
   ],
   [
@@ -170,13 +362,25 @@
   [
     "M",
     [
-      "packages/coding-agent/src/core/sqlite.ts"
+      "packages/coding-agent/src/core/system-prompt.ts"
     ]
   ],
   [
     "M",
     [
       "packages/coding-agent/src/core/tools/ask-questions.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/tools/bash.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/core/tools/channel-post.ts"
     ]
   ],
   [
@@ -194,17 +398,29 @@
   [
     "M",
     [
-      "packages/coding-agent/src/modes/interactive/components/custom-editor.ts"
+      "packages/coding-agent/src/modes/interactive/components/assistant-message.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/modes/interactive/share-gist.ts"
+      "packages/coding-agent/src/modes/interactive/components/tree-selector.ts"
     ]
   ],
   [
-    "A",
+    "M",
+    [
+      "packages/coding-agent/src/modes/interactive/interactive-mode.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/src/modes/rpc/jsonl.ts"
+    ]
+  ],
+  [
+    "M",
     [
       "packages/coding-agent/src/modes/rpc/rpc-agents.ts"
     ]
@@ -218,31 +434,25 @@
   [
     "A",
     [
+      "packages/coding-agent/src/modes/rpc/rpc-detach.ts"
+    ]
+  ],
+  [
+    "M",
+    [
       "packages/coding-agent/src/modes/rpc/rpc-info.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/src/modes/rpc/rpc-messages.ts"
     ]
   ],
   [
     "M",
     [
       "packages/coding-agent/src/modes/rpc/rpc-mode.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/modes/rpc/rpc-selectors.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/modes/rpc/rpc-sessions.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/src/modes/rpc/rpc-tree.ts"
     ]
   ],
   [
@@ -254,7 +464,7 @@
   [
     "M",
     [
-      "packages/coding-agent/src/questions/question-center.ts"
+      "packages/coding-agent/src/package-manager-cli.ts"
     ]
   ],
   [
@@ -270,69 +480,81 @@
     ]
   ],
   [
-    "A",
+    "M",
     [
-      "packages/coding-agent/src/supervisor/interrupt.ts"
+      "packages/coding-agent/test/ask-secret.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/src/supervisor/mail.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/coding-agent/src/supervisor/service.ts"
+      "packages/coding-agent/test/claude-bridge-convert.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/systemd/pi-server.service"
+      "packages/coding-agent/test/config-command-no-terminal.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/ask-questions-tool.test.ts"
+      "packages/coding-agent/test/default-footer-extension.test.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/test/detached-job-foreground-cleanup.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/blocked-turn-mailbox.test.ts"
+      "packages/coding-agent/test/detached-runner-service-scope.test.ts"
     ]
   ],
   [
-    "M",
+    "D",
     [
-      "packages/coding-agent/test/compaction-serialization.test.ts"
+      "packages/coding-agent/test/host-relay-client.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/custom-editor-followup-autocomplete.test.ts"
+      "packages/coding-agent/test/host-relay-pair.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/end-turn-tool.test.ts"
+      "packages/coding-agent/test/host-relay.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/goal-extension.test.ts"
+      "packages/coding-agent/test/list-sessions-broadcast-tools.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/goal-review-user-evidence.test.ts"
+      "packages/coding-agent/test/multi-agent-store.test.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/test/pyrun-extension.test.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/test/questions-command-no-terminal.test.ts"
     ]
   ],
   [
@@ -342,45 +564,51 @@
     ]
   ],
   [
-    "M",
+    "A",
     [
-      "packages/coding-agent/test/questions-tui.test.ts"
+      "packages/coding-agent/test/resume-picker-no-terminal.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/run-plan-extension.test.ts"
+      "packages/coding-agent/test/rpc-jsonl.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/runtime-mailbox-heartbeat-contention.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/server-hub.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/server-worker-launch.test.ts"
+      "packages/coding-agent/test/server-wire-frames.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/suite/change-working-directory-tool.test.ts"
+      "packages/coding-agent/test/session-autoname-extension.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/suite/child-ask-questions.test.ts"
+      "packages/coding-agent/test/session-manager/active-slice-metadata.test.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/test/shared-channel-retention.test.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/test/suite/child-system-prompt-delegation.test.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/test/suite/compaction-wait-agent-steering.test.ts"
     ]
   ],
   [
@@ -390,15 +618,9 @@
     ]
   ],
   [
-    "A",
-    [
-      "packages/coding-agent/test/suite/fixtures/extension-state-cli.ts"
-    ]
-  ],
-  [
     "M",
     [
-      "packages/coding-agent/test/suite/headless-pi.test.ts"
+      "packages/coding-agent/test/suite/fixtures/headless-pi-provider-preload.ts"
     ]
   ],
   [
@@ -408,13 +630,37 @@
     ]
   ],
   [
-    "M",
+    "D",
     [
-      "packages/coding-agent/test/suite/regressions/sigint-kills-foreground-bash.test.ts"
+      "packages/coding-agent/test/suite/host-relay-process.test.ts"
     ]
   ],
   [
-    "M",
+    "A",
+    [
+      "packages/coding-agent/test/suite/regressions/rpc-steer-wakes-wait-agent.test.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/test/suite/regressions/server-attach-line-separator.test.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/test/suite/regressions/server-slow-worker-startup.test.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/test/suite/regressions/server-stdio-connector-orphan.test.ts"
+    ]
+  ],
+  [
+    "D",
     [
       "packages/coding-agent/test/suite/relay-autostart-runtime.test.ts"
     ]
@@ -422,71 +668,59 @@
   [
     "A",
     [
-      "packages/coding-agent/test/suite/rpc-agents.test.ts"
+      "packages/coding-agent/test/suite/relay-command-removed.test.ts"
+    ]
+  ],
+  [
+    "D",
+    [
+      "packages/coding-agent/test/suite/relay-resident.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/rpc-ask-questions.test.ts"
+      "packages/coding-agent/test/suite/remote-spawn-agent.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/rpc-clear-queue.test.ts"
+      "packages/coding-agent/test/suite/rpc-ask-secret.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/rpc-extension-state.test.ts"
+      "packages/coding-agent/test/suite/rpc-detach-running-tool.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/rpc-info.test.ts"
+      "packages/coding-agent/test/suite/rpc-get-messages-tool-starts.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/rpc-selectors.test.ts"
+      "packages/coding-agent/test/suite/rpc-pull-request-status.test.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/rpc-session-controls.test.ts"
+      "packages/coding-agent/test/suite/server-daemon-fixture.ts"
     ]
   ],
   [
     "A",
     [
-      "packages/coding-agent/test/suite/rpc-sessions.test.ts"
+      "packages/coding-agent/test/suite/server-hub-relay.test.ts"
     ]
   ],
   [
-    "A",
-    [
-      "packages/coding-agent/test/suite/rpc-share-session.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/rpc-tree.test.ts"
-    ]
-  ],
-  [
-    "A",
-    [
-      "packages/coding-agent/test/suite/rpc-working-status.test.ts"
-    ]
-  ],
-  [
-    "A",
+    "M",
     [
       "packages/coding-agent/test/suite/server-process.test.ts"
     ]
@@ -494,13 +728,37 @@
   [
     "A",
     [
+      "packages/coding-agent/test/suite/server-remote-tools.test.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/test/suite/server-session-agents.test.ts"
+    ]
+  ],
+  [
+    "A",
+    [
+      "packages/coding-agent/test/suite/server-sigterm-keeps-pyrun.test.ts"
+    ]
+  ],
+  [
+    "M",
+    [
       "packages/coding-agent/test/suite/supervisor-interrupt-runtime.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/coding-agent/test/suite/supervisor-session.test.ts"
+      "packages/coding-agent/test/supervisor-client.test.ts"
+    ]
+  ],
+  [
+    "M",
+    [
+      "packages/coding-agent/test/supervisor-ensure-running.test.ts"
     ]
   ],
   [
@@ -512,37 +770,13 @@
   [
     "M",
     [
-      "packages/tui/CHANGELOG.md"
+      "packages/coding-agent/test/tree-selector.test.ts"
     ]
   ],
   [
     "M",
     [
-      "packages/tui/src/components/editor.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/terminal-image.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/src/tui.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/test/terminal-image.test.ts"
-    ]
-  ],
-  [
-    "M",
-    [
-      "packages/tui/test/tui-render.test.ts"
+      "packages/coding-agent/test/user-questions.test.ts"
     ]
   ]
 ]
