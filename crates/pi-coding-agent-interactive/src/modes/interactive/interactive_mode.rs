@@ -16034,7 +16034,7 @@ mod ui_tests {
                     }),
                 );
                 let (mode, _terminal, _faux, _temp) = build_mode_with_store(Arc::clone(&store)).await;
-                let manager = SessionManager::in_memory(Some(&mode.session().cwd()), None).unwrap();
+                let manager = SessionManager::in_memory(Some(mode.session().cwd()), None).unwrap();
                 *mode.child_view.borrow_mut() = Some(ChildAgentView {
                     transcript_path: None,
                     agent_id: child_id.clone(),

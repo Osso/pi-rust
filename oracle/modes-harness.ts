@@ -10,14 +10,6 @@ import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { installAssistantSnapshots } from "./assistant-snapshots.ts";
 
-import {
-	configurePrintFixture,
-	configurePrintResources,
-	markPrintPending,
-	observePrintReplacement,
-} from "./print-mode-fixture.mts";
-import { configureRpcResources } from "./rpc-mode-fixture.mts";
-
 type Json = Record<string, unknown>;
 
 function requiredEnv(name: string): string {
@@ -73,6 +65,9 @@ function optionalEnv(name: string): string | undefined {
 }
 
 async function main(): Promise<void> {
+	const { configurePrintFixture, configurePrintResources, markPrintPending, observePrintReplacement } =
+		await import("./print-mode-fixture.mts");
+	const { configureRpcResources } = await import("./rpc-mode-fixture.mts");
 	const modeModulePath = process.argv[2];
 	if (modeModulePath === undefined)
 		throw new Error("mode harness requires a source module path");
