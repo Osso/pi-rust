@@ -493,6 +493,24 @@ async fn remote_tool_checks(hub: &mut Client, hub_machine: &Machine, spoke: &Mac
     .expect("parent shutdown stops all cached remote tool workers");
 }
 
+async fn remote_connector_checks(spoke_client: &mut Client, spoke: &Machine, hub: &Machine) {
+    let caller = Session::start(spoke_client, json!(spoke.path("work")), false).await;
+    let result = caller.call_tool(spoke_client, "bash", json!({"host":"hub-id", "cwd":hub.path("work"), "command":"printf '%s\\n%s\\n' \"$PI_SERVER_HOST_ID\" \"$PWD\""})).await;
+    let text = successful_tool_text(&result);
+    assert!(
+        text.contains("hub-id") && text.contains(&path_text(&hub.path("work"))),
+        "{result}"
+    );
+    caller.stop(spoke_client).await;
+    tokio::time::timeout(TIMEOUT, async {
+        while !hub.live_sessions().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("spoke caller stops the remote hub tool worker");
+}
+
 #[tokio::test]
 async fn native_hub_calls_frozen_spoke_tools() {
     mixed_tools(Engine::Native, Engine::Frozen).await;
@@ -513,6 +531,7 @@ async fn mixed_tools(hub_engine: Engine, spoke_engine: Engine) {
     let (spoke, mut spoke_client) = spoke_machine.start_daemon().await;
     wait_online(&mut hub_client, "spoke-id").await;
     remote_tool_checks(&mut hub_client, &hub_machine, &spoke_machine, &mut spoke_client).await;
+    remote_connector_checks(&mut spoke_client, &spoke_machine, &hub_machine).await;
     assert!(
         tokio::time::timeout(Duration::from_millis(50), model.accept())
             .await
@@ -637,10 +656,19 @@ async fn wait_agent(parent: &Session, client: &mut Client, lifecycle: &str) -> V
 
 #[tokio::test]
 async fn native_parent_reuses_pyrun_and_reattaches_a_remote_frozen_child_after_restart() {
+    mixed_child(Engine::Native, Engine::Frozen).await;
+}
+
+#[tokio::test]
+async fn frozen_parent_reuses_pyrun_and_reattaches_a_remote_native_child_after_restart() {
+    mixed_child(Engine::Frozen, Engine::Native).await;
+}
+
+async fn mixed_child(hub_engine: Engine, spoke_engine: Engine) {
     let mut parent_model = Model::new().await;
     let mut child_model = Model::new().await;
-    let hub_machine = Machine::new(Engine::Native, "hub-id", parent_model.endpoint, None);
-    let spoke_machine = Machine::new(Engine::Frozen, "spoke-id", child_model.endpoint, Some(&hub_machine));
+    let hub_machine = Machine::new(hub_engine, "hub-id", parent_model.endpoint, None);
+    let spoke_machine = Machine::new(spoke_engine, "spoke-id", child_model.endpoint, Some(&hub_machine));
     let (hub, mut hub_client) = hub_machine.start_daemon().await;
     let (spoke, mut spoke_client) = spoke_machine.start_daemon().await;
     wait_online(&mut hub_client, "spoke-id").await;
@@ -667,6 +695,7 @@ async fn native_parent_reuses_pyrun_and_reattaches_a_remote_frozen_child_after_r
         )
         .await;
     parent.wait_idle(&mut hub_client).await;
+    abort_remote_pyrun(&parent, &mut hub_client, &spoke_machine, &mut parent_model).await;
 
     let assignment = "Count the three fixture files.";
     parent
@@ -767,9 +796,76 @@ async fn native_parent_reuses_pyrun_and_reattaches_a_remote_frozen_child_after_r
     })
     .await
     .expect("completed worker stopped");
+    parent.wait_idle(&mut hub_client).await;
+    cancel_remote_child(&parent, &mut hub_client, &spoke_machine, &mut child_model).await;
     parent.stop(&mut hub_client).await;
     drop(hub_client);
     drop(spoke_client);
     spoke.stop().await;
     hub.stop().await;
+}
+
+async fn abort_remote_pyrun(parent: &Session, client: &mut Client, spoke: &Machine, model: &mut Model) {
+    let marker = spoke.path("work/started");
+    parent
+        .rpc_data(
+            client,
+            json!({"type":"prompt","message":"Run a cancellable remote fixture"}),
+        )
+        .await;
+    let code = format!(
+        "from pathlib import Path\nimport time\nctx['cancel_marker'] = 1\nPath({}).write_text('running')\ntime.sleep(30)",
+        json!(marker)
+    );
+    model
+        .next()
+        .await
+        .respond(
+            None,
+            "pyrun_eval",
+            json!({"host":"spoke-id","cwd":spoke.path("work"),"session_id":"abort-context","code":code}),
+        )
+        .await;
+    tokio::time::timeout(TIMEOUT, async {
+        while !marker.is_file() {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("remote Python actually started");
+    assert!(!spoke.live_sessions().is_empty());
+    parent.rpc_data(client, json!({"type":"abort"})).await;
+    parent.wait_idle(client).await;
+    tokio::time::timeout(TIMEOUT, async {
+        while !spoke.live_sessions().is_empty() {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("aborted call closes its remote worker");
+    let fresh = parent.call_tool(client, "pyrun_eval", json!({"host":"spoke-id","cwd":spoke.path("work"),"session_id":"abort-context","code":"print('fresh=' + str(ctx.get('cancel_marker', 0)))"})).await;
+    assert!(successful_tool_text(&fresh).contains("fresh=0"), "{fresh}");
+}
+
+async fn cancel_remote_child(parent: &Session, client: &mut Client, spoke: &Machine, child_model: &mut Model) {
+    let spawned = parent.call_tool(client,"spawn_agent",json!({"host":"spoke-id","cwd":spoke.path("work"),"displayName":"cancel-child","prompt":"Wait until the caller cancels this fixture."})).await;
+    assert_eq!(spawned["details"]["dispatched"], true, "{spawned}");
+    let mut request = child_model.next().await;
+    let agent_id = spawned["details"]["agent"]["id"].clone();
+    let cancelled = parent
+        .call_tool(
+            client,
+            "close_agent",
+            json!({"agentId":agent_id,"reason":"cancel fixture"}),
+        )
+        .await;
+    assert_eq!(cancelled["details"]["agent"]["lifecycle"], "aborted", "{cancelled}");
+    let mut bytes = [0_u8; 1];
+    assert_eq!(
+        tokio::time::timeout(TIMEOUT, request.stream.read(&mut bytes))
+            .await
+            .expect("remote abort closes the held provider request")
+            .unwrap(),
+        0
+    );
 }

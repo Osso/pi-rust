@@ -28,7 +28,7 @@ struct RemoteChildSession {
 }
 
 impl RemoteChildSession {
-    fn new(input: RemoteChildInfo) -> Self {
+    fn new(input: RemoteChildAttachment, runtime_instance_id: JsString) -> Self {
         let (settled, received) = watch::channel(0);
         let session_id = input.session_id.clone();
         input.hub.on_frame(Arc::new(move |frame| {
@@ -42,7 +42,7 @@ impl RemoteChildSession {
             agent_id: input.agent_id,
             host: input.host,
             session_id: input.session_id,
-            runtime_instance_id: input.runtime_instance_id,
+            runtime_instance_id,
             parent_address: input.parent_address,
             settled: received,
             messages: Arc::new(Mutex::new(Vec::new())),
@@ -223,40 +223,25 @@ impl ChildAgentSession for RemoteChildSession {
     }
 }
 
-struct RemoteChildInfo {
+struct RemoteChildAttachment {
     agent_id: JsString,
     host: JsString,
     hub: HubConnection,
     parent_address: Option<JsString>,
-    runtime_instance_id: JsString,
     session_id: JsString,
     store: Arc<MultiAgentStore>,
 }
 
-async fn attach_remote_child(
-    store: Arc<MultiAgentStore>,
-    agent_id: JsString,
-    host: JsString,
-    hub: HubConnection,
-    session_id: JsString,
-    parent_address: Option<JsString>,
-) -> Result<Arc<dyn ChildAgentSession>, JsString> {
-    let attached = hub
+async fn attach_remote_child(input: RemoteChildAttachment) -> Result<Arc<dyn ChildAgentSession>, JsString> {
+    let attached = input
+        .hub
         .request(
             "attach_session",
-            pi_js_compat::js_json!({"hostId":host,"sessionId":session_id,"mode":"control"}),
+            pi_js_compat::js_json!({"hostId":input.host,"sessionId":input.session_id,"mode":"control"}),
         )
         .await?;
     let runtime_instance_id = field_string(attached.get("runtimeInstanceId"))?;
-    Ok(Arc::new(RemoteChildSession::new(RemoteChildInfo {
-        agent_id,
-        host,
-        hub,
-        parent_address,
-        runtime_instance_id,
-        session_id,
-        store,
-    })))
+    Ok(Arc::new(RemoteChildSession::new(input, runtime_instance_id)))
 }
 
 fn describe_parent_address(ctx: &ExtensionContext) -> Result<JsString, JsString> {
@@ -288,14 +273,14 @@ pub fn create_remote_child_session_factory(store: Arc<MultiAgentStore>, host: Js
                     .await?;
                 let session_id = field_string(started.get("session").and_then(|session| session.get("sessionId")))?;
                 let parent_address = describe_parent_address(&input.ctx)?;
-                attach_remote_child(
+                attach_remote_child(RemoteChildAttachment {
                     store,
-                    input.agent.id,
+                    agent_id: input.agent.id,
                     host,
-                    hub.clone(),
+                    hub: hub.clone(),
                     session_id,
-                    Some(parent_address),
-                )
+                    parent_address: Some(parent_address),
+                })
                 .await
             }
             .await;
@@ -320,14 +305,14 @@ pub fn create_remote_attached_session_factory(store: Arc<MultiAgentStore>) -> At
                 return Err(js_format!("Agent {} is not a remote child", input.agent.id));
             };
             let hub = HubConnection::open(&input.ctx).await?;
-            let result = attach_remote_child(
+            let result = attach_remote_child(RemoteChildAttachment {
                 store,
-                input.agent.id,
-                host.clone(),
-                hub.clone(),
-                transcript.session_id.clone(),
-                None,
-            )
+                agent_id: input.agent.id,
+                host: host.clone(),
+                hub: hub.clone(),
+                session_id: transcript.session_id.clone(),
+                parent_address: None,
+            })
             .await;
             if result.is_err() {
                 hub.close();

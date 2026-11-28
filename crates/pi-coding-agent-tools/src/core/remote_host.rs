@@ -166,7 +166,7 @@ impl HubConnection {
             .take()
             .ok_or_else(|| JsString::from("Pi server hub connector stdin is not piped"))?;
         let connection = Self::from_streams(input, output);
-        spawn_connector_wait(child, connection.state.closed.subscribe());
+        tokio::spawn(reap_connector(child, connection.state.closed.subscribe()));
         Ok(connection)
     }
 
@@ -265,7 +265,7 @@ async fn wait_for_close(closed: &mut watch::Receiver<Option<JsString>>) -> JsStr
     }
 }
 
-async fn spawn_connector_wait_inner(mut child: Child, mut closed: watch::Receiver<Option<JsString>>) {
+async fn reap_connector(mut child: Child, mut closed: watch::Receiver<Option<JsString>>) {
     tokio::select! {
         _ = child.wait() => {},
         _ = wait_for_close(&mut closed) => {
@@ -274,10 +274,6 @@ async fn spawn_connector_wait_inner(mut child: Child, mut closed: watch::Receive
             let _ = child.wait().await;
         }
     }
-}
-
-fn spawn_connector_wait(child: Child, closed: watch::Receiver<Option<JsString>>) {
-    tokio::spawn(spawn_connector_wait_inner(child, closed));
 }
 
 async fn read_hub_frames<R: AsyncRead + Unpin>(
@@ -461,7 +457,13 @@ struct CachedRemoteToolSession {
     session: RemoteToolSession,
 }
 
-type CacheKey = [JsString; 4];
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct CacheKey {
+    session_id: JsString,
+    agent_id: JsString,
+    host: JsString,
+    cwd: JsString,
+}
 type OpenedSession = Shared<BoxFuture<'static, Result<Arc<CachedRemoteToolSession>, JsString>>>;
 type CacheEntry = Arc<OpenedSession>;
 static REMOTE_TOOL_SESSIONS: LazyLock<Mutex<HashMap<CacheKey, CacheEntry>>> =
@@ -471,7 +473,12 @@ fn remote_tool_session_key(ctx: &ExtensionContext, host: JsString, cwd: JsString
     let session_id = ctx.session_manager()?.get_session_id().to_owned();
     // Tool execution IDs are per-call, not the identity of the requesting agent.
     let agent_id = ctx.multi_agent_agent_id()?.unwrap_or_else(|| "main".into());
-    Ok([session_id, agent_id, host, cwd])
+    Ok(CacheKey {
+        session_id,
+        agent_id,
+        host,
+        cwd,
+    })
 }
 
 async fn open_cached_remote_tool_session(
@@ -495,7 +502,7 @@ fn acquire_remote_tool_session(ctx: &ExtensionContext, key: &CacheKey) -> CacheE
         return Arc::clone(existing);
     }
     let open: BoxFuture<'static, Result<Arc<CachedRemoteToolSession>, JsString>> = Box::pin(
-        open_cached_remote_tool_session(ctx.clone(), key[2].clone(), key[3].clone()),
+        open_cached_remote_tool_session(ctx.clone(), key.host.clone(), key.cwd.clone()),
     );
     let entry = Arc::new(open.shared());
     sessions.insert(key.clone(), Arc::clone(&entry));

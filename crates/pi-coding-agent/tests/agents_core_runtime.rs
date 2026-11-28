@@ -3202,7 +3202,15 @@ async fn registration_exposes_the_source_tools_and_commands() {
     assert_eq!(spawn.label, "Spawn Agent");
     assert_eq!(
         spawn.description,
-        "Create a child agent record and optionally dispatch it through the multi-agent runtime."
+        "Create a child agent record and optionally dispatch it through the multi-agent runtime on a pi server host."
+    );
+    assert!(
+        spawn
+            .prompt_guidelines
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|line| line.ends_with("Set host to run the child on another pi server machine."))
     );
     assert_eq!(
         Value::from(spawn.parameters.clone()),
@@ -3219,7 +3227,9 @@ async fn registration_exposes_the_source_tools_and_commands() {
                 },
                 "displayName": {"type": "string", "description": "Short task slug shown in the agent status list, e.g. fix-footer-count (max ~24 chars)."},
                 "parentId": {"type": "string"},
-                "prompt": {"type": "string"}
+                "prompt": {"type": "string"},
+                "host": {"type":"string","description":"pi server host ID of another machine (e.g. aso); the child runs there as a fresh session, started through the server.hub."},
+                "cwd": {"type":"string","description":"Working directory on host; requires host. Defaults to the current cwd."}
             }
         })
     );

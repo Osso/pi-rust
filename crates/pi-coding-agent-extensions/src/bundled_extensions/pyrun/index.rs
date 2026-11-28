@@ -27,7 +27,7 @@ use crate::core::extensions::types::{
     ToolResultRenderer, UserMessageContent, UserMessageDelivery, infallible_render_result,
 };
 use crate::core::permissions::presets::SandboxProfileName;
-use crate::core::remote_host::{normalize_remote_host, run_remote_tool};
+use crate::core::remote_host::run_remote_tool;
 use crate::core::session_manager::{SessionInfo, SessionManager};
 use crate::modes::interactive::theme::{Theme, ThemeColor, highlight_code};
 
@@ -876,7 +876,7 @@ pub fn create_pyrun_tool_definition(evaluate: PyrunEvaluate, options: PyrunToolD
                         .cloned()
                         .unwrap_or_default(),
                     session_id: params.get("session_id").and_then(Value::as_string).cloned(),
-                    host: normalize_remote_host(params.get("host"), "pyrun_eval").map_err(HandlerError::new)?,
+                    host: params.get("host").and_then(Value::as_string).cloned(),
                     cwd: params.get("cwd").and_then(Value::as_string).cloned(),
                 };
                 evaluate(params, ctx, on_update, signal, Some(_tool_call_id)).await
