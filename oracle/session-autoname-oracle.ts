@@ -60,6 +60,7 @@ async function main(): Promise<void> {
 				registerTool: (tool: NamingTool) => {
 					namingTools.push(tool);
 				},
+				on: () => {},
 				setSessionName: (name: string) => {
 					names.push(name);
 					stored = true;

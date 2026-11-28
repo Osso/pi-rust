@@ -78,7 +78,9 @@ async fn run_case(case: &Value) -> Value {
         "parameters": definition.parameters,
     });
     let mut results = Vec::new();
+    let mut reminders = Vec::new();
     for (index, step) in case["steps"].as_array().expect("steps").iter().enumerate() {
+        reminders.push(prompt_reminder(&harness).await);
         if let Some(name) = step.get("externalName") {
             lock_session_manager(&manager)
                 .set_session_name(name.as_string(), None)
@@ -110,7 +112,22 @@ async fn run_case(case: &Value) -> Value {
     let current_name = lock_session_manager(&manager).get_session_name();
     let has_name_state = lock_session_manager(&manager).has_session_name_state();
     let writes = writes.lock().unwrap().clone();
-    json!({"metadata": metadata, "results": results, "writes": writes, "currentName": current_name, "hasNameState": has_name_state})
+    reminders.push(prompt_reminder(&harness).await);
+    json!({"metadata": metadata, "results": results, "writes": writes, "currentName": current_name, "hasNameState": has_name_state, "reminders": reminders})
+}
+
+async fn prompt_reminder(harness: &Harness) -> Value {
+    let result = harness
+        .runner
+        .emit_before_agent_start(&"fixture prompt".into(), None, &"system".into(), Default::default())
+        .await;
+    match result
+        .and_then(|result| result.messages)
+        .and_then(|messages| messages.into_iter().next())
+    {
+        Some(message) => json!({"message": message}),
+        None => Value::Null,
+    }
 }
 
 async fn load_name_tool_definition(

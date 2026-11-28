@@ -26,11 +26,13 @@ type NamingTool = {
 };
 type Api = {
 	registerTool(tool: NamingTool): void;
+	on(event: "before_agent_start", handler: (event: unknown, ctx: unknown) => unknown): void;
 	setSessionName(name: string, expectedRevision?: number | null): SessionNameWriteResult;
 };
 
 async function runCase(register: (api: Api) => void, input: Case): Promise<unknown> {
 	let tool: NamingTool | undefined;
+	let remind: ((event: unknown, ctx: unknown) => unknown) | undefined;
 	let currentName = input.initialName ?? undefined;
 	let hasNameState = input.initialName !== undefined;
 	let revision = hasNameState ? 1 : 0;
@@ -39,6 +41,7 @@ async function runCase(register: (api: Api) => void, input: Case): Promise<unkno
 	const entries: Array<{ type: "message"; message: Record<string, unknown> }> = [];
 	register({
 		registerTool(value) { tool = value; },
+		on(_event, handler) { remind = handler; },
 		setSessionName(name, expectedRevision) {
 			if (fail) throw new Error("name write failed");
 			writes.push(name);
@@ -66,7 +69,9 @@ async function runCase(register: (api: Api) => void, input: Case): Promise<unkno
 		},
 	};
 	const results: unknown[] = [];
+	const reminders: unknown[] = [];
 	for (const step of input.steps) {
+		reminders.push(remind?.({},ctx) ?? null);
 		if (Object.hasOwn(step, "externalName")) {
 			currentName = step.externalName ?? undefined;
 			hasNameState = true;
@@ -91,7 +96,8 @@ async function runCase(register: (api: Api) => void, input: Case): Promise<unkno
 		}
 	}
 	const { execute, ...metadata } = tool;
-	return { metadata, results, writes, currentName: currentName ?? null, hasNameState };
+	reminders.push(remind?.({},ctx) ?? null);
+	return { metadata, results, writes, currentName: currentName ?? null, hasNameState, reminders };
 }
 
 runOracle(async (api, request) => {

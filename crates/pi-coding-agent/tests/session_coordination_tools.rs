@@ -8,8 +8,9 @@ use crate::shared_tool_context as tool_context;
 use pi_coding_agent::core::extensions::ExtensionContext;
 use pi_coding_agent::core::extensions::types::ContextTool;
 use pi_coding_agent::core::session_control_db::{
-    RuntimeMailboxAddress, WritableSessionMetadata, archive_session, get_control_db_path,
-    list_pending_architect_requests, list_shared_channel_messages_after, read_shared_channel_cursor,
+    PostSharedChannelMessageInput, RuntimeMailboxAddress, WritableSessionMetadata, advance_shared_channel_cursor,
+    archive_session, get_control_db_path, has_pending_runtime_coordination_message, list_pending_architect_requests,
+    list_shared_channel_messages_after, post_shared_channel_message, read_shared_channel_cursor,
     register_runtime_mailbox_listener, write_session_health, write_session_metadata,
 };
 use pi_coding_agent::core::session_health::{SessionCheckStatus, empty_session_health};
@@ -222,7 +223,7 @@ async fn rejects_channel_post_from_subagent_contexts() {
 }
 
 #[tokio::test]
-async fn channel_post_posts_the_message_and_advances_the_sender_cursor() {
+async fn channel_post_posts_the_message_without_creating_a_sender_cursor() {
     let temp_dir = TempDir::new().expect("temp dir");
     let control_db_path = get_control_db_path(pi_js_compat::node_fs::decode_node_path((temp_dir.path()).as_os_str()))
         .to_utf8()
@@ -253,7 +254,47 @@ async fn channel_post_posts_the_message_and_advances_the_sender_cursor() {
         },
     )
     .expect("cursor");
-    assert_eq!(cursor, Some(1));
+    assert_eq!(cursor, None);
+}
+
+#[tokio::test]
+async fn repin5_channel_post_retains_unread_peer_messages() {
+    let dir = TempDir::new().unwrap();
+    let db = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dir.path().as_os_str()))
+        .to_utf8()
+        .unwrap();
+    let poster = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: "main-session".into(),
+    };
+    advance_shared_channel_cursor(&db, &poster, 0).unwrap();
+    let other = post_shared_channel_message(
+        &db,
+        &PostSharedChannelMessageInput {
+            body: "Other work pending".into(),
+            sender: RuntimeMailboxAddress {
+                agent_id: None,
+                session_id: "other-session".into(),
+            },
+        },
+    )
+    .unwrap();
+    execute(
+        &ChannelPostTool::new(),
+        json!({"message":"Pause edits to /shared/project."}),
+        context(&db, "main-session", false).await,
+    )
+    .await
+    .unwrap();
+    assert!(has_pending_runtime_coordination_message(&db, &poster).unwrap());
+    let cursor = read_shared_channel_cursor(&db, &poster).unwrap().unwrap_or(0);
+    assert_eq!(cursor, 0);
+    assert!(
+        list_shared_channel_messages_after(&db, cursor, 10, i64::MAX)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == other)
+    );
 }
 
 #[tokio::test]

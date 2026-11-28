@@ -10,8 +10,8 @@ The `4f9e6f8a4..258073c32` diff removes the urgent-targeted-wakeup broadcast gui
 | execute child guard: nonempty agent ID OR required flag; absent context accepted until control-path requirement | Source truthiness, not Option presence | 7 execution/DB-state histories include ordinary/required/empty-ID controls; real RED empty-ID main rejected before f829a1b3 |
 | requireControlDbPath: absent or empty rejected before message access | Native context getter with nonempty filter | 2 source/native path-before-message controls; real RED empty path reached message validation |
 | message trim/nonempty check | Native JsString JS whitespace trim | ASCII/Unicode blank and raw-D800 message histories; complete source/native persisted body comparison at actual SQLite encoding boundary |
-| sender nullable agent ID; session ID | RuntimeMailboxAddress, preserving empty-string ID distinct from None | Empty-ID success preserves sender and its exact cursor key; full persisted sender/body/ID state compared |
-| postSharedChannelMessage then advanceSharedChannelCursor; failures reject; no enclosing transaction | Existing shared helpers in source order | 7 state histories; actual SQL-trigger post failure leaves no row/cursor, cursor failure leaves posted row but no cursor; same original caught error text |
+| sender nullable agent ID; session ID | RuntimeMailboxAddress, preserving empty-string ID distinct from None | Empty-ID success preserves sender; no cursor mutation. Full persisted sender/body/ID state compared |
+| postSharedChannelMessage; no cursor write | Existing shared post helper | 7 state histories; actual SQL-trigger post failure leaves no row/cursor; cursor-table trigger does not reject a successful post |
 | returned text/details | text_result and messageId | Whole source/native result comparison, including isError/terminate absence |
 | renderCall creates/reuses Text, sets title | Existing fallible set_text_component and native theme | 11-frame source/native renderer history; title unchanged across args; narrow width, reuse/reset |
 | renderResult text-only filter/join; error/output color; empty output | Existing exact render_tool_output plus fallible Text setter | Same11-frame history: mixed text/image, raw UTF16, error/empty output; both incompatible prior components throw original native TypeError |
@@ -22,7 +22,7 @@ Frozen ignores abort/update/tool-call arguments. Typed message inputs exclude mi
 
 `channel-post-db-error-red.log` and `channel-post-db-error-red-2.log` are immediately GREEN falsifiers, not RED proof: non-directory parent, NUL/raw input and a raw-surrogate regular-file parent match frozen messages. No demonstrated propagation bug, so no speculative error adapter or DB change was added. Source filesystem/SQLite boundaries perform their own native encoding; arbitrary message/renderer units remain exact until those boundaries.
 
-`channel-post-db-boundaries.log` is GREEN for both real SQLite-trigger failures. Full rows/sender/body/cursor are compared after rejection. Source's separate post/cursor statements preserve a successful post when cursor advancement fails; native does not silently retry or combine them into an invented transaction.
+293fea626 removes cursor advancement. `repin5_channel_post_retains_unread_peer_messages` and `repin5_channel_post_cursor_and_messages_are_bidirectional_with_frozen` check preexisting cursors and unread messages. `channel_post_database_rejections_do_not_write_the_cursor` retains the post-trigger assertion and checks success with the cursor trigger installed.
 
 ## Explicit runtime gap
 

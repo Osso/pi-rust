@@ -18,7 +18,7 @@ use crate::core::extensions::types::{
     ExtensionContext, HandlerError, ToolDefinition, ToolRenderContext, ToolRenderResultOptions,
 };
 use crate::core::session_control_db::{
-    PostSharedChannelMessageInput, RuntimeMailboxAddress, advance_shared_channel_cursor, post_shared_channel_message,
+    PostSharedChannelMessageInput, RuntimeMailboxAddress, post_shared_channel_message,
 };
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 
@@ -127,13 +127,11 @@ impl ContextTool<Option<ExtensionContext>> for ChannelPostTool {
                 &control_db_path,
                 &PostSharedChannelMessageInput {
                     body: message.to_owned(),
-                    sender: sender.clone(),
+                    sender,
                 },
             )
             .map_err(|error| ToolError::new(error.to_string()))?;
-            // The sender already knows what it wrote; skip self-echo on the next idle drain.
-            advance_shared_channel_cursor(&control_db_path, &sender, message_id)
-                .map_err(|error| ToolError::new(error.to_string()))?;
+            // Drains skip self-echo; do not advance past other sessions' unread messages.
             Ok(text_result(
                 format!("Posted shared channel message {message_id}."),
                 json!({ "messageId": message_id }),

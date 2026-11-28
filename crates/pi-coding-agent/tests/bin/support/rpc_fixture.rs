@@ -50,6 +50,7 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
     let ask_secret = config.get("askSecret").and_then(JsValue::as_bool) == Some(true);
     let detach_probe = config.get("detachProbe").and_then(JsValue::as_bool) == Some(true);
     let default_footer = config.get("defaultFooter").and_then(JsValue::as_bool) == Some(true);
+    let session_autoname = config.get("sessionAutoname").and_then(JsValue::as_bool) == Some(true);
     let factory: ExtensionFactory = Arc::new(move |api| {
         if ask_secret {
             pi_coding_agent::bundled_extensions::ask_secret::ask_secret_extension(api).unwrap();
@@ -57,6 +58,9 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
         if default_footer {
             pi_coding_agent::bundled_extensions::default_footer::default_footer_extension(api, &Default::default())
                 .unwrap();
+        }
+        if session_autoname {
+            pi_coding_agent::bundled_extensions::session_autoname::session_autoname_extension(api).unwrap();
         }
         if detach_probe {
             api.register_command(

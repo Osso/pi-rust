@@ -84,6 +84,7 @@ export async function configureRpcResources(
 		startupDialog?: boolean;
 		askSecret?: boolean;
 		defaultFooter?: boolean;
+		sessionAutoname?: boolean;
 		detachProbe?: boolean;
 		stdoutProbe?: boolean;
 		earlySignal?: "SIGINT" | "SIGTERM" | "SIGHUP";
@@ -117,10 +118,14 @@ export async function configureRpcResources(
 	const defaultFooter = config.defaultFooter
 		? (await import(pathToFileURL(join(source, "../extensions/default-footer/src/index.ts")).href)).default
 		: undefined;
+	const sessionAutoname = config.sessionAutoname
+		? (await import(pathToFileURL(join(source, "../extensions/session-autoname/src/index.ts")).href)).default
+		: undefined;
 	const extension = await loader.loadExtensionFromFactory(
 		(api: FixtureApi) => {
 			askSecret?.(api);
 			defaultFooter?.(api);
+			sessionAutoname?.(api);
 			if (config.detachProbe)
 				api.registerCommand("rpc-detach-fixture", {
 					handler: async (_args, context) => {

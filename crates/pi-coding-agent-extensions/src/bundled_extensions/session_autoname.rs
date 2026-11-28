@@ -8,9 +8,14 @@ use pi_js_compat::js_json::{JsString, JsValue};
 use pi_js_compat::string::is_js_whitespace_unit;
 use serde_json::json;
 
-use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError, ToolDefinition};
+use crate::core::extensions::types::{
+    BeforeAgentStartEventResult, BoxFuture, CustomMessageContent, CustomMessagePayload, ExtensionApi, ExtensionContext,
+    HandlerError, ToolDefinition,
+};
 
 const MAX_NAME_CHARS: usize = 80;
+const NAME_REMINDER_TYPE: &str = "session-name-reminder";
+const NAME_REMINDER: &str = "This session has no name yet. Call set_session_name now with a concise 2-4 word title for the user's request, then continue with the task.";
 
 pub fn session_autoname_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let extension = pi.clone();
@@ -39,7 +44,34 @@ pub fn session_autoname_extension(pi: &ExtensionApi) -> Result<(), HandlerError>
         }),
         render_call: None,
         render_result: None,
-    })
+    })?;
+    pi.on_before_agent_start(
+        |_, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
+            Box::pin(async move {
+                if !needs_name(&ctx)? {
+                    return Ok(None);
+                }
+                Ok(Some(BeforeAgentStartEventResult {
+                    message: Some(CustomMessagePayload {
+                        custom_type: NAME_REMINDER_TYPE.into(),
+                        content: CustomMessageContent::Text(NAME_REMINDER.into()),
+                        display: false,
+                        details: None,
+                    }),
+                    system_prompt: None,
+                }))
+            })
+        },
+    )
+    .map_err(HandlerError::from)
+}
+
+fn needs_name(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
+    if describe_ineligible_session(ctx, &"name".into())?.is_some() {
+        return Ok(false);
+    }
+    let manager = ctx.session_manager()?;
+    Ok(manager.get_session_name().is_none() && !manager.has_session_name_state())
 }
 
 fn execute_name_tool(

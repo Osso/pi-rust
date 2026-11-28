@@ -39,3 +39,5 @@ No outstanding behavior gap in this scope; the approved intermediate-string repr
 ## Out of scope
 
 Exact in-memory representation of JS lone-surrogate helper strings: user approved UTF-8 U+FFFD representation on October 20, 2026 (“Match DB; record gap”), but not a storage discrepancy. General source pin and telemetry behavior remain unchanged.
+
+For an eligible persisted main session without any stored name state, each prompt adds a hidden `session-name-reminder` asking the model to use `set_session_name`. Named, explicitly cleared, child and ephemeral sessions get no reminder. A previous reminder remains in history.

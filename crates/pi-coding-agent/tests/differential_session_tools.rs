@@ -508,6 +508,67 @@ async fn channel_post_tool_differential() {
 }
 
 #[tokio::test]
+async fn repin5_channel_post_cursor_and_messages_are_bidirectional_with_frozen() {
+    use pi_coding_agent::core::extensions::types::ContextTool;
+    use pi_coding_agent::core::session_control_db::{
+        PostSharedChannelMessageInput, advance_shared_channel_cursor, has_pending_runtime_coordination_message,
+        post_shared_channel_message,
+    };
+    use pi_coding_agent::core::tools::channel_post::ChannelPostTool;
+    let root = temp_root("pi-channel-cursor-peer-");
+    let db = pi_js_compat::node_fs::decode_node_path(root.path().join("control.sqlite").as_os_str());
+    let sender = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: "main-session".into(),
+    };
+    advance_shared_channel_cursor(&db, &sender, 0).unwrap();
+    post_shared_channel_message(
+        &db,
+        &PostSharedChannelMessageInput {
+            body: "peer pending".into(),
+            sender: RuntimeMailboxAddress {
+                agent_id: None,
+                session_id: "other-session".into(),
+            },
+        },
+    )
+    .unwrap();
+    let mut oracle = Oracle::new();
+    let frozen = oracle.request(tool_request(
+        "core/tools/channel-post.ts",
+        "createChannelPostToolDefinition",
+        json!({"message":"source post"}),
+        json!({"controlDbPath":db,"sessionId":"main-session"}),
+    ));
+    assert_eq!(frozen["output"]["details"]["messageId"], json!(2));
+    assert!(has_pending_runtime_coordination_message(&db, &sender).unwrap());
+    assert_eq!(read_shared_channel_cursor(&db, &sender).unwrap(), Some(0));
+    let (_, ctx) =
+        tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "main-session"))
+            .control_db_path(db.clone())
+            .build()
+            .await;
+    let result = ChannelPostTool::new()
+        .execute(
+            "tool-call".into(),
+            json!({"message":"native post"}),
+            None,
+            None,
+            Some(ctx),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.details.unwrap()["messageId"], json!(3));
+    let state =
+        oracle.request(json!({"operation":"tool:channel-post-state","controlDbPath":db,"sessionId":"main-session"}));
+    assert_eq!(state["output"]["cursor"], json!(0));
+    assert_eq!(state["output"]["messages"][0]["body"], json!("peer pending"));
+    assert_eq!(state["output"]["messages"][1]["body"], json!("source post"));
+    assert_eq!(state["output"]["messages"][2]["body"], json!("native post"));
+}
+
+#[tokio::test]
 async fn channel_post_requires_a_truthy_control_path_before_message_validation() {
     use pi_coding_agent::core::extensions::types::ContextTool;
     use pi_coding_agent::core::tools::channel_post::ChannelPostTool;
@@ -594,7 +655,7 @@ async fn channel_post_propagates_database_path_errors_without_repairing_utf16() 
 }
 
 #[tokio::test]
-async fn channel_post_database_rejections_preserve_the_post_then_cursor_boundary() {
+async fn channel_post_database_rejections_do_not_write_the_cursor() {
     use pi_coding_agent::core::extensions::types::ContextTool;
     use pi_coding_agent::core::tools::channel_post::ChannelPostTool;
     let mut oracle = Oracle::new();
@@ -621,7 +682,11 @@ async fn channel_post_database_rejections_preserve_the_post_then_cursor_boundary
             json!({"message": "retained work"}),
             json!({"controlDbPath": ts_db, "sessionId": "main-session"}),
         ));
-        assert_eq!(expected["output"]["error"], json!("forced channel failure"));
+        if table == "shared_channel_messages" {
+            assert_eq!(expected["output"]["error"], json!("forced channel failure"));
+        } else {
+            assert_eq!(expected["output"]["ok"], json!(true));
+        }
         let (_runner, context) =
             tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "main-session"))
                 .control_db_path(rust_db.clone())
@@ -691,16 +756,8 @@ async fn channel_post_large_sqlite_rowid_keeps_frozen_number_and_cursor_values()
         )
         .await;
     assert_eq!(rust_tool_result(result), expected["output"]);
-    let cursor = |path: &JsString| {
-        let db = rusqlite::Connection::open(pi_js_compat::js_json::encode_node_utf8(path)).unwrap();
-        db.query_row(
-            "SELECT last_seen_id FROM shared_channel_cursors WHERE session_id='main-session'",
-            [],
-            |row| row.get::<_, i64>(0),
-        )
-        .unwrap()
-    };
-    assert_eq!(cursor(&rust_db), cursor(&ts_db));
+    assert_eq!(read_shared_channel_cursor(&rust_db, &sender).unwrap(), None);
+    assert_eq!(read_shared_channel_cursor(&ts_db, &sender).unwrap(), None);
 }
 
 #[tokio::test]

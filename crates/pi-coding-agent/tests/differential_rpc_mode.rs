@@ -283,6 +283,57 @@ print(json.dumps({'number':41208,'url':'https://github.com/example/demo/pull/412
 }
 
 #[test]
+fn repin5_rpc_name_reminder_persists_once_per_unnamed_prompt() {
+    let responses = r#"[{"text":"42.","endTurn":"Answered.","toolId":"first"},{"text":"48.","endTurn":"Answered.","toolId":"second"},{"text":"54.","endTurn":"Answered.","toolId":"third"}]"#;
+    let (mut session, _root) = Session::start_with_responses(
+        &[
+            ("PI_HARNESS_RPC_FIXTURE", r#"{"sessionAutoname":true}"#),
+            ("PI_HARNESS_TOOLS_JSON", r#"["set_session_name"]"#),
+        ],
+        responses,
+    );
+    for (index, prompt) in [
+        (0, "Explain 6 × 7.\u{2028}Keep it brief."),
+        (1, "And 6 × 8?"),
+        (2, "And 6 × 9?"),
+    ] {
+        if index == 2 {
+            let (source, native) =
+                session.command(json!({"id":"name","type":"set_session_name","name":"Multiply numbers"}));
+            session.assert_same(&source, &native);
+        }
+        // The JSONL input itself must not contain a raw line separator.
+        session.send_both(
+            &json!({"id":format!("p{index}"),"type":"prompt","message":prompt})
+                .to_string()
+                .replace('\u{2028}', "\\u2028"),
+        );
+        let settled = |line: &str| line.contains("\"type\":\"agent_settled\"");
+        let source = session.ts.wait_for(settled);
+        let native = session.rust.wait_for(settled);
+        session.assert_same(&source, &native);
+        let (source, native) = session.command(json!({"id":format!("state{index}"),"type":"get_state"}));
+        for response in [source, native] {
+            let response: Value = serde_json::from_str(&response).unwrap();
+            assert_eq!(response["data"]["messageCount"], [4, 8, 11][index]);
+        }
+    }
+    for path in session.context_logs {
+        let requests = wait_for_context_requests(&path, 3, "naming fixture");
+        let counts: Vec<_> = requests
+            .iter()
+            .map(|request| {
+                request["context"]["messages"]
+                    .to_string()
+                    .matches("This session has no name yet.")
+                    .count()
+            })
+            .collect();
+        assert_eq!(counts, [1, 2, 2]);
+    }
+}
+
+#[test]
 fn rpc_prompt_images_preserve_absent_empty_and_populated_extension_input() {
     let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"imagesProbe":true}"#)]);
     let image = json!({"type":"image","data":"AA==","mimeType":"image/png"});
