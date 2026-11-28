@@ -18,8 +18,29 @@ pub struct RelayMailbox {
     pub data: JsValue,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayRole {
+    Hub,
+    Spoke,
+}
+
+impl RelayRole {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Hub => "hub",
+            Self::Spoke => "spoke",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayChannel {
+    pub cursor: i64,
+    pub frame: RelayChannelFrame,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayChannelFrame {
     pub origin_host: JsString,
     pub origin_id: i64,
     pub sender_session_id: JsString,
@@ -28,12 +49,10 @@ pub struct RelayChannel {
     pub created_at: JsString,
 }
 
-impl RelayChannel {
+impl RelayChannelFrame {
     pub fn to_value(&self) -> JsValue {
-        let mut object = JsValue::from(serde_json::json!({"type":"channel"}))
-            .as_object()
-            .unwrap()
-            .clone();
+        let mut object = JsObject::new();
+        object.insert("type".into(), JsValue::String("channel".into()));
         object.insert("originHost".into(), JsValue::String(self.origin_host.clone()));
         for (key, value) in [
             ("originId", JsValue::Number(self.origin_id as f64)),
@@ -98,16 +117,24 @@ struct StoredRelayRow {
     message_id: JsString,
     raw: JsString,
 }
-fn read_next_relay_row(db: &Connection, peer: &JsString) -> Result<Option<StoredRelayRow>, ControlDbError> {
+fn read_next_relay_row(
+    db: &Connection,
+    peer: &JsString,
+    spoke_host: Option<&JsString>,
+) -> Result<Option<StoredRelayRow>, ControlDbError> {
     Ok(db
         .query_row(
             "SELECT session_path, message_id, data FROM multi_agent_mailbox_messages
-   WHERE json_valid(data) AND json_extract(data, '$.recipientHost') = ? AND json_extract(data, '$.status') = 'pending'
+   WHERE json_valid(data) AND json_extract(data, '$.status') = 'pending'
+   AND (CASE WHEN ? IS NULL THEN json_extract(data, '$.recipientHost') = ?
+        ELSE json_extract(data, '$.recipientHost') IS NOT NULL AND json_extract(data, '$.recipientHost') != ? END)
    AND json_type(data, '$.createdAt') = 'text'
    AND CAST(ROUND((julianday(json_extract(data, '$.createdAt')) - 2440587.5) * 86400000) AS INTEGER) > ?
    ORDER BY json_extract(data, '$.relaySeq') IS NULL, json_extract(data, '$.relaySeq'), rowid LIMIT 1",
             params![
+                spoke_host,
                 peer,
+                spoke_host,
                 pi_js_compat::date::js_now_millis() as i64 - control::MAILBOX_MESSAGE_RETENTION_MS
             ],
             |row| {
@@ -150,10 +177,14 @@ fn assign_relay_sequence(
     positive_integer(data.get("relaySeq"))
         .map_err(|_| ControlDbError::new(js_format!("Invalid stored relay sequence for {}", peer)))
 }
-pub fn next_relay_mailbox(path: &JsString, peer: &JsString) -> Result<Option<RelayMailbox>, ControlDbError> {
+pub fn next_relay_mailbox(
+    path: &JsString,
+    peer: &JsString,
+    spoke_host: Option<&JsString>,
+) -> Result<Option<RelayMailbox>, ControlDbError> {
     control::with_control_db(path, |db| {
         control::with_immediate_transaction(db, |db| {
-            let Some(row) = read_next_relay_row(db, peer)? else {
+            let Some(row) = read_next_relay_row(db, peer, spoke_host)? else {
                 return Ok(None);
             };
             let mut data = js_json::parse_lossless(&row.raw)
@@ -174,16 +205,15 @@ pub fn next_relay_mailbox(path: &JsString, peer: &JsString) -> Result<Option<Rel
         })
     })
 }
-pub fn ack_relay_mailbox(path: &JsString, peer: &JsString, message: &RelayMailbox) -> Result<(), ControlDbError> {
+pub fn ack_relay_mailbox(path: &JsString, message: &RelayMailbox) -> Result<(), ControlDbError> {
     control::with_control_db(path, |db| {
         db.execute(
             "DELETE FROM multi_agent_mailbox_messages WHERE session_path = ? AND message_id = ? AND data = ?
-   AND json_extract(data, '$.recipientHost') = ? AND json_extract(data, '$.relaySeq') = ?",
+   AND json_extract(data, '$.relaySeq') = ?",
             params![
                 message.session_path,
                 message.message_id,
                 js_json::stringify_lossless(&message.data),
-                peer,
                 message.seq
             ],
         )?;
@@ -203,7 +233,23 @@ pub fn import_relay_mailbox(
     message: &RelayMailbox,
     host: &JsString,
 ) -> Result<(), ControlDbError> {
-    let inbound = parse_inbound_relay_mailbox(peer, message)?;
+    let mut data = message
+        .data
+        .as_object()
+        .cloned()
+        .ok_or_else(|| ControlDbError::new("Invalid relay mailbox data"))?;
+    data.shift_remove(&JsString::from("relaySeq"));
+    let sender_host = data
+        .get("senderHost")
+        .and_then(JsValue::as_string)
+        .unwrap_or(peer)
+        .clone();
+    data.insert("senderHost".into(), JsValue::String(sender_host.clone()));
+    if data.get("recipientHost").and_then(JsValue::as_string) != Some(host) {
+        return forward_relay_mailbox(path, peer, message, JsValue::Object(data), &sender_host);
+    }
+    data.shift_remove(&JsString::from("recipientHost"));
+    let inbound = parse_inbound_relay_mailbox(message, JsValue::Object(data))?;
     if message.message_id.starts_with(USER_QUESTION_ANSWER_PREFIX) {
         import_user_question_answer(path, peer, message, &inbound)?;
         return Ok(());
@@ -212,31 +258,16 @@ pub fn import_relay_mailbox(
         return Ok(());
     }
     if inbound.inspection {
-        answer_inspection_mail(path, peer, &inbound)?;
+        answer_inspection_mail(path, &sender_host, &inbound)?;
         return Ok(());
     }
     control::notify_runtime_mailbox_recipient(path, &inbound.recipient)?;
-    queue_not_running_notice_if_needed(path, peer, host, message, &inbound)
+    queue_not_running_notice_if_needed(path, &sender_host, host, message, &inbound)
 }
 
-fn parse_inbound_relay_mailbox(peer: &JsString, message: &RelayMailbox) -> Result<InboundRelayMailbox, ControlDbError> {
-    let mut data = message
-        .data
-        .as_object()
-        .cloned()
-        .ok_or_else(|| ControlDbError::new("Invalid relay mailbox data"))?;
-    data.shift_remove(&JsString::from("recipientHost"));
-    data.shift_remove(&JsString::from("relaySeq"));
-    data.insert("senderHost".into(), JsValue::String(peer.clone()));
-    let data = JsValue::Object(data);
-    let recipient = RuntimeMailboxAddress {
-        session_id: require_text(data.get("recipientSessionId"), "recipientSessionId")?,
-        agent_id: nullable_text(data.get("recipientAgentId"), "recipientAgentId")?,
-    };
-    let sender = RuntimeMailboxAddress {
-        session_id: require_text(data.get("senderSessionId"), "senderSessionId")?,
-        agent_id: nullable_text(data.get("senderAgentId"), "senderAgentId")?,
-    };
+fn parse_inbound_relay_mailbox(message: &RelayMailbox, data: JsValue) -> Result<InboundRelayMailbox, ControlDbError> {
+    let recipient = relay_recipient(&data)?;
+    let sender = relay_sender(&data)?;
     let inspection = is_session_inspection_request(&message.message_id);
     Ok(InboundRelayMailbox {
         data,
@@ -244,6 +275,69 @@ fn parse_inbound_relay_mailbox(peer: &JsString, message: &RelayMailbox) -> Resul
         sender,
         inspection,
     })
+}
+
+fn relay_recipient(data: &JsValue) -> Result<RuntimeMailboxAddress, ControlDbError> {
+    Ok(RuntimeMailboxAddress {
+        session_id: require_text(data.get("recipientSessionId"), "recipientSessionId")?,
+        agent_id: nullable_text(data.get("recipientAgentId"), "recipientAgentId")?,
+    })
+}
+
+fn relay_sender(data: &JsValue) -> Result<RuntimeMailboxAddress, ControlDbError> {
+    Ok(RuntimeMailboxAddress {
+        session_id: require_text(data.get("senderSessionId"), "senderSessionId")?,
+        agent_id: nullable_text(data.get("senderAgentId"), "senderAgentId")?,
+    })
+}
+
+fn forward_relay_mailbox(
+    path: &JsString,
+    peer: &JsString,
+    message: &RelayMailbox,
+    data: JsValue,
+    sender_host: &JsString,
+) -> Result<(), ControlDbError> {
+    let recipient_host = require_text(data.get("recipientHost"), "recipientHost")?;
+    control::with_control_db(path, |db| {
+        control::with_immediate_transaction(db, |db| {
+            let key = js_format!("relay-in:{}", peer);
+            if message.seq <= read_counter(db, &key)? {
+                return Ok(());
+            }
+            if !control::is_mailbox_message_expired(
+                data.get("createdAt").and_then(JsValue::as_string),
+                pi_js_compat::date::js_now_millis(),
+            ) {
+                enqueue_forwarded_mailbox(db, message, &data, sender_host, recipient_host)?;
+            }
+            write_counter(db, &key, message.seq)
+        })
+    })
+}
+
+fn enqueue_forwarded_mailbox(
+    db: &Connection,
+    message: &RelayMailbox,
+    data: &JsValue,
+    sender_host: &JsString,
+    recipient_host: JsString,
+) -> Result<(), ControlDbError> {
+    let kind = require_text(data.get("kind"), "kind")?;
+    let input = control::EnqueueStoredRuntimeMailboxMessageInput {
+        recipient_host: Some(recipient_host),
+        recipient: relay_recipient(data)?,
+        sender: relay_sender(data)?,
+        kind: control::to_runtime_mailbox_message_kind(&kind),
+        store_ref: control::RuntimeMailboxStoreRef {
+            session_path: js_format!("relay:{}:{}", sender_host, message.session_path),
+            message_id: message.message_id.clone(),
+        },
+        message: data.clone(),
+        updated_at: None,
+    };
+    control::enqueue_lossless_stored_runtime_mailbox_message_in_transaction(db, &input, data)?;
+    Ok(())
 }
 
 fn commit_inbound_relay_mailbox(
@@ -507,22 +601,27 @@ pub fn next_relay_channel(
     path: &JsString,
     peer: &JsString,
     host: &JsString,
+    role: RelayRole,
 ) -> Result<Option<RelayChannel>, ControlDbError> {
     control::with_control_db(path, |db| {
         let cursor = relay_channel_cursor(db, peer)?;
         Ok(db
             .query_row(
-                "SELECT id, sender_session_id, sender_agent_id, body, created_at FROM shared_channel_messages
-   WHERE origin_host IS NULL AND id > ? ORDER BY id LIMIT 1",
-                [cursor],
+                "SELECT id, sender_session_id, sender_agent_id, body, created_at, origin_host, origin_id FROM shared_channel_messages
+   WHERE (origin_host IS NULL OR (? = 'hub' AND origin_host != ?)) AND id > ? ORDER BY id LIMIT 1",
+                params![role.as_str(), peer, cursor],
                 |row| {
+                    let cursor = row.get(0)?;
                     Ok(RelayChannel {
-                        origin_host: host.clone(),
-                        origin_id: row.get(0)?,
-                        sender_session_id: row.get(1)?,
-                        sender_agent_id: row.get(2)?,
-                        body: row.get(3)?,
-                        created_at: row.get(4)?,
+                        cursor,
+                        frame: RelayChannelFrame {
+                            origin_host: row.get::<_, Option<JsString>>(5)?.unwrap_or_else(|| host.clone()),
+                            origin_id: row.get::<_, Option<i64>>(6)?.unwrap_or(cursor),
+                            sender_session_id: row.get(1)?,
+                            sender_agent_id: row.get(2)?,
+                            body: row.get(3)?,
+                            created_at: row.get(4)?,
+                        },
                     })
                 },
             )
@@ -532,7 +631,7 @@ pub fn next_relay_channel(
 pub fn ack_relay_channel(path: &JsString, peer: &JsString, id: i64) -> Result<(), ControlDbError> {
     control::with_control_db(path, |db| write_counter(db, &js_format!("relay:{}", peer), id))
 }
-pub fn import_relay_channel(path: &JsString, message: &RelayChannel) -> Result<(), ControlDbError> {
+pub fn import_relay_channel(path: &JsString, message: &RelayChannelFrame) -> Result<(), ControlDbError> {
     if control::is_mailbox_message_expired(Some(&message.created_at), pi_js_compat::date::js_now_millis()) {
         return Ok(());
     }

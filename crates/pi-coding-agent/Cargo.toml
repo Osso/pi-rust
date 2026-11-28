@@ -108,14 +108,6 @@ path = "tests/bin/bash_runner_lifecycle.rs"
 harness = false
 
 [[bin]]
-# Process-boundary fixture for relay startup; tests supply only sandboxed SSH fakes.
-name = "host-relay-harness"
-path = "tests/bin/host_relay_harness.rs"
-test = false
-bench = false
-doc = false
-
-[[bin]]
 # Child-process probe for footer executable-name argument selection.
 name = "footer_executable_name_probe"
 path = "tests/bin/footer_executable_name_probe.rs"

@@ -135,11 +135,7 @@ async fn resolve_supervisor(
     let ensure_running = dependencies.ensure_running.clone().unwrap_or_else(|| {
         Arc::new(|path| {
             Box::pin(async move {
-                ensure_supervisor_available(EnsureSupervisorAvailableInput {
-                    control_db_path: path,
-                    start_relay: None,
-                })
-                .await
+                ensure_supervisor_available(EnsureSupervisorAvailableInput { control_db_path: path }).await
             })
         })
     });

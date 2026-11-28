@@ -28,6 +28,8 @@
   "coding-agent/src/cli/experimental/",
   "coding-agent/src/client/",
   "coding-agent/src/core/cache-stats.ts",
+  "coding-agent/src/core/host-relay-client.ts",
+  "coding-agent/src/core/host-relay-resident.ts",
   "coding-agent/src/core/model-config.ts",
   "coding-agent/src/core/model-runtime.ts",
   "coding-agent/src/core/models-store.ts",

@@ -30,3 +30,5 @@ The old-only cache settings APIs and typed package autoload field have been remo
 - [x] Invalid timeout text uses JS String rather than JSON serialization; native regression is recorded in `settings_manager.rs`.
 
 - [x] Package filter get/set round-trips preserve unknown properties and original key order. Typed edits replace known fields in place. Existing reciprocal TS/Rust persistence proof includes this case.
+
+The removed `relay` property has no runtime consumer. As with any unknown persisted property, settings storage and unrelated writes preserve its value. `server.hub` and `server.hubCommand` configure the server link.

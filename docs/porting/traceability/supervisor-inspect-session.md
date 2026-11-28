@@ -11,3 +11,5 @@ Pinned source: `packages/coding-agent/src/supervisor/inspect-session.ts` at `4d8
 ## Re-pin 4d836f6c5: signed public narration
 
 The source now includes thinking content only when `thinkingSignature` identifies server narration. Rust uses the shared `assistant_narration::is_server_narration_signature`; the local session-description differential compares frozen and native output containing both private and signed thinking, and asserts that only the narration is shown.
+
+- 20f811c34: remote inspection timeout now says `No inspection reply from host <host>; is its pi server linked to the hub?`; bidirectional source/native inspection exchange uses the new role/peer relay objects with no inner hello.

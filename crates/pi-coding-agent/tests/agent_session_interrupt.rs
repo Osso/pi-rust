@@ -432,14 +432,11 @@ fn blocked_turn_interrupt_requires_a_fresh_message_from_the_configured_superviso
 #[tokio::test]
 async fn relayed_supervisor_interrupt_is_authorized_by_the_configured_remote_host() {
     use pi_coding_agent::core::blocked_turn_mailbox::read_blocked_turn_mailbox_action;
-    use pi_coding_agent::core::host_relay::{HostRelayOptions, run_host_relay};
     use pi_coding_agent::core::session_control_db::{
         RuntimeMailboxAddress, list_runtime_mailbox_messages, register_runtime_mailbox_listener,
     };
     use pi_coding_agent::supervisor::interrupt::send_supervisor_interrupt;
-    use pi_js_compat::abort::AbortController;
     use pi_js_compat::js_json::{JsObject, JsValue};
-    use tokio::io::duplex;
 
     let temporary = tempfile::tempdir().unwrap();
     let supervisor_db = JsString::from(temporary.path().join("supervisor.sqlite").to_str().unwrap());
@@ -453,47 +450,7 @@ async fn relayed_supervisor_interrupt_is_authorized_by_the_configured_remote_hos
     };
     register_runtime_mailbox_listener(&target_db, &recipient, std::process::id(), None, Default::default()).unwrap();
 
-    let (supervisor_stream, target_stream) = duplex(65_536);
-    let (supervisor_input, supervisor_output) = tokio::io::split(supervisor_stream);
-    let (target_input, target_output) = tokio::io::split(target_stream);
-    let supervisor_stop = AbortController::new();
-    let target_stop = AbortController::new();
-    let supervisor_task = {
-        let database = supervisor_db.clone();
-        let host = supervisor_host.clone();
-        let signal = supervisor_stop.signal();
-        tokio::spawn(async move {
-            run_host_relay(
-                supervisor_input,
-                supervisor_output,
-                HostRelayOptions {
-                    control_db_path: &database,
-                    host: Some(&host),
-                    poll_ms: Some(10),
-                    signal,
-                },
-            )
-            .await
-        })
-    };
-    let target_task = {
-        let database = target_db.clone();
-        let host = target_host.clone();
-        let signal = target_stop.signal();
-        tokio::spawn(async move {
-            run_host_relay(
-                target_input,
-                target_output,
-                HostRelayOptions {
-                    control_db_path: &database,
-                    host: Some(&host),
-                    poll_ms: Some(10),
-                    signal,
-                },
-            )
-            .await
-        })
-    };
+    let _pair = relay_pair::pair_relays(&target_db, &target_host, &supervisor_db, &supervisor_host, false);
 
     send_supervisor_interrupt(
         &supervisor_db,
@@ -537,23 +494,6 @@ async fn relayed_supervisor_interrupt_is_authorized_by_the_configured_remote_hos
     let action =
         read_blocked_turn_mailbox_action(&target_db, &recipient, &turn_messages, &global_settings, None).unwrap();
     assert!(action);
-
-    supervisor_stop.abort(None);
-    target_stop.abort(None);
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_secs(2), supervisor_task)
-            .await
-            .expect("Supervisor relay stops")
-            .unwrap()
-            .is_ok()
-    );
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_secs(2), target_task)
-            .await
-            .expect("target relay stops")
-            .unwrap()
-            .is_ok()
-    );
 }
 
 #[tokio::test]
@@ -707,3 +647,6 @@ async fn interrupt_combines_queued_text_images_and_explicit_text_in_order() {
     assert_eq!(fixture.session.pending_message_count(), 0);
     fixture.session.dispose();
 }
+
+#[path = "support/relay_pair.rs"]
+mod relay_pair;

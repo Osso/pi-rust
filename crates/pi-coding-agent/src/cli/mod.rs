@@ -22,6 +22,7 @@ pub mod server_hub;
 pub mod server_launch;
 pub mod server_question_handlers;
 pub mod server_question_utils;
+pub mod server_relay;
 pub mod server_session_admin;
 #[cfg(unix)]
 pub mod server_spoke_link;
