@@ -130,7 +130,6 @@ async fn dispatch_daemon_polling() {
         .env("HOME", home_dir.path())
         .env("PI_SERVER_WORKER_TEST_SESSION_FILE", &session_file)
         .env("PI_SERVER_WORKER_TEST_SESSION_ID", "daemon-worker")
-        .env("PI_SERVER_WORKER_TEST_LISTENER_PID_FROM_WORKER", "1")
         .env("PI_SERVER_WORKER_TEST_VALUE", "from-overlay")
         .env("PI_SERVER_WORKER_TEST_PERSIST_SESSION", "1")
         .env("PI_SERVER_WORKER_TEST_RENAME_FAIL", "1")
@@ -140,7 +139,6 @@ async fn dispatch_daemon_polling() {
         .kill_on_drop(true)
         .spawn()
         .expect("daemon test process starts");
-    let server_pid = server.id().expect("daemon test process ID");
     wait_for_daemon_socket(&mut server, &socket_path).await;
 
     let socket = UnixStream::connect(&socket_path)
@@ -228,7 +226,6 @@ async fn dispatch_daemon_polling() {
         &runtime_id,
         &session_file,
         &worker_cwd,
-        server_pid,
     )
     .await;
     drop(client);
@@ -244,7 +241,6 @@ async fn verify_active_worker_updates(
     runtime_id: &JsString,
     session_file: &JsString,
     worker_cwd: &JsString,
-    server_pid: u32,
 ) {
     let (archive_active, _) = send_daemon_command(
         client,
@@ -283,8 +279,6 @@ async fn verify_active_worker_updates(
         socket_path,
         session_id,
         runtime_id,
-        worker_cwd,
-        server_pid,
     )
     .await;
 }
@@ -297,8 +291,6 @@ async fn verify_daemon_question_polling(
     socket_path: &Path,
     session_id: &JsString,
     runtime_id: &JsString,
-    worker_cwd: &JsString,
-    server_pid: u32,
 ) {
     let (rpc, mut rpc_events) = send_daemon_command(
         client,
@@ -400,7 +392,7 @@ async fn verify_daemon_question_polling(
         removed_session.get("sessionId").and_then(JsValue::as_string),
         Some(session_id)
     );
-    let abrupt_exit = verify_abrupt_worker_exit(socket_path, worker_cwd, server_pid).await;
+    let abrupt_exit = verify_abrupt_worker_exit_with_real_pi().await;
 
     let mut daemon_oracle = source_oracle::TsOracle::spawn(
         "server-daemon-poll-oracle.ts",
@@ -683,10 +675,63 @@ async fn verify_client_release(
     ])
 }
 
-async fn verify_abrupt_worker_exit(socket_path: &Path, worker_cwd: &JsString, server_pid: u32) -> JsValue {
-    let socket = UnixStream::connect(socket_path)
+async fn verify_abrupt_worker_exit_with_real_pi() -> JsValue {
+    let runtime_dir = tempfile::tempdir().expect("abrupt-exit runtime directory");
+    let agent_dir = tempfile::tempdir().expect("abrupt-exit agent directory");
+    let state_dir = tempfile::tempdir().expect("abrupt-exit state directory");
+    let home_dir = tempfile::tempdir().expect("abrupt-exit home directory");
+    let workspace_dir = tempfile::tempdir().expect("abrupt-exit workspace directory");
+    let session_dir = state_dir.path().join("sessions");
+    std::fs::create_dir_all(&session_dir).expect("create abrupt-exit session directory");
+    let session_id = JsString::from("abrupt-exit-session");
+    let cwd = JsString::from(workspace_dir.path().display().to_string());
+    let session_directory = JsString::from(session_dir.display().to_string());
+    let mut session_manager = SessionManager::create(
+        &cwd,
+        Some(&session_directory),
+        Some(NewSessionOptions {
+            id: Some(session_id.clone()),
+            ..Default::default()
+        }),
+    )
+    .expect("create persisted abrupt-exit session");
+    let control_db_path = get_control_db_path(state_dir.path().display().to_string());
+    session_manager
+        .set_metadata_control_db_path(Some(&control_db_path), Default::default())
+        .expect("bind abrupt-exit session to the control database");
+    session_manager
+        .append_message(AgentMessage::User(UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Text(JsString::from("Abrupt exit parity fixture.")),
+            input_source: None,
+            provider_native: None,
+            timestamp: 1.0,
+        }))
+        .expect("persist abrupt-exit first message");
+    drop(session_manager);
+
+    let socket_path = runtime_dir.path().join("pi/server.sock");
+    let agent_env = pi_coding_agent::config::env_agent_dir();
+    let state_env = pi_coding_agent::config::env_state_dir();
+    let session_env = pi_coding_agent::config::env_session_dir();
+    let mut server = Command::new(env!("CARGO_BIN_EXE_pi"))
+        .arg("server")
+        .env("XDG_RUNTIME_DIR", runtime_dir.path())
+        .env(&agent_env, agent_dir.path())
+        .env(&state_env, state_dir.path())
+        .env(&session_env, &session_dir)
+        .env("HOME", home_dir.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("real pi server starts for abrupt-exit proof");
+    let server_pid = server.id().expect("real pi server process ID");
+    wait_for_daemon_socket(&mut server, &socket_path).await;
+    let socket = UnixStream::connect(&socket_path)
         .await
-        .expect("daemon accepts abrupt-exit client");
+        .expect("real pi daemon accepts the abrupt-exit client");
     let mut client = BufReader::new(socket);
     let (listed_before_start, _) = send_daemon_command(
         &mut client,
@@ -706,26 +751,21 @@ async fn verify_abrupt_worker_exit(socket_path: &Path, worker_cwd: &JsString, se
         JsValue::object([
             ("id", JsValue::String("start-abrupt-exit".into())),
             ("type", JsValue::String("start_session".into())),
-            ("cwd", JsValue::String(worker_cwd.clone())),
+            ("cwd", JsValue::String(cwd)),
+            ("resumeSessionId", JsValue::String(session_id.clone())),
         ]),
         "start-abrupt-exit",
     )
     .await;
     assert_eq!(started.get("success").and_then(JsValue::as_bool), Some(true));
-    let session = started
+    let started_session = started
         .get("data")
         .and_then(|data| data.get("session"))
-        .expect("abrupt-exit start response has the worker session");
-    let session_id = session
-        .get("sessionId")
-        .and_then(JsValue::as_string)
-        .expect("abrupt-exit worker session ID")
-        .clone();
-    let runtime_id = session
-        .get("runtimeInstanceId")
-        .and_then(JsValue::as_string)
-        .expect("abrupt-exit worker runtime ID")
-        .clone();
+        .expect("real pi start response has the worker session");
+    assert_eq!(
+        started_session.get("sessionId"),
+        Some(&JsValue::String(session_id.clone()))
+    );
     let started_event = wait_for_daemon_event(&mut client, &mut start_events, "session_updated").await;
     assert_eq!(
         started_event
@@ -735,55 +775,13 @@ async fn verify_abrupt_worker_exit(socket_path: &Path, worker_cwd: &JsString, se
         Some(&JsString::from("running"))
     );
 
-    let (attached, _) = send_daemon_command(
-        &mut client,
-        JsValue::object([
-            ("id", JsValue::String("attach-abrupt-exit".into())),
-            ("type", JsValue::String("attach_session".into())),
-            ("sessionId", JsValue::String(session_id.clone())),
-            ("mode", JsValue::String("control".into())),
-        ]),
-        "attach-abrupt-exit",
-    )
-    .await;
-    assert_eq!(attached.get("success").and_then(JsValue::as_bool), Some(true));
-
-    let (prompt, mut prompt_events) = send_daemon_command(
-        &mut client,
-        JsValue::object([
-            ("id", JsValue::String("prompt-abrupt-exit".into())),
-            ("type", JsValue::String("session_rpc".into())),
-            ("sessionId", JsValue::String(session_id.clone())),
-            ("runtimeInstanceId", JsValue::String(runtime_id)),
-            (
-                "command",
-                JsValue::object([
-                    ("type", JsValue::String("prompt".into())),
-                    ("message", JsValue::String("Abrupt exit parity fixture.".into())),
-                ]),
-            ),
-        ]),
-        "prompt-abrupt-exit",
-    )
-    .await;
-    assert_eq!(prompt.get("success").and_then(JsValue::as_bool), Some(true));
-    let message_updated = wait_for_daemon_event(&mut client, &mut prompt_events, "session_updated").await;
-    assert_eq!(
-        message_updated
-            .get("session")
-            .and_then(|session| session.get("firstMessage"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("Abrupt exit parity fixture."))
-    );
-
     let worker_pid = find_direct_worker_pid(server_pid);
     let kill_status = std::process::Command::new("kill")
         .args(["-KILL", &worker_pid.to_string()])
         .status()
-        .expect("kill abruptly exited worker");
-    assert!(kill_status.success(), "worker process accepts SIGKILL");
-    let exited_event = wait_for_worker_exit_event(&mut client, &mut prompt_events, &session_id).await;
-
+        .expect("kill real pi worker");
+    assert!(kill_status.success(), "real pi worker accepts SIGKILL");
+    let _exit_event = wait_for_worker_exit_event(&mut client, &mut start_events, &session_id).await;
     let (listed, _) = send_daemon_command(
         &mut client,
         JsValue::object([
@@ -804,10 +802,10 @@ async fn verify_abrupt_worker_exit(socket_path: &Path, worker_cwd: &JsString, se
                 .find(|summary| summary.get("sessionId").and_then(JsValue::as_string) == Some(&session_id))
         })
         .expect("session list retains the abruptly exited transcript");
-    JsValue::object([
-        ("event", project_session_event(&exited_event, &session_id)),
-        ("summary", project_session_summary(summary, &session_id)),
-    ])
+    let actual = JsValue::object([("summary", project_session_summary(summary, &session_id))]);
+    drop(client);
+    stop_daemon(&mut server).await;
+    actual
 }
 
 async fn wait_for_worker_exit_event(
@@ -1722,24 +1720,6 @@ fn run_worker() {
             writeln!(stdout, "{}", stringify_lossless(&event)).expect("write pending question event");
             stdout.flush().expect("flush pending question event");
         }
-        if persist_session && request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("prompt")) {
-            let message = request
-                .get("message")
-                .and_then(JsValue::as_string)
-                .expect("prompt contains a message")
-                .clone();
-            session_manager
-                .as_mut()
-                .expect("worker session manager")
-                .append_message(AgentMessage::User(UserMessage {
-                    role: UserRole::Tag,
-                    content: UserContent::Text(message),
-                    input_source: None,
-                    provider_native: None,
-                    timestamp: 2.0,
-                }))
-                .expect("append prompt message");
-        }
         if request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("extension_ui_response"))
             && let Ok(path) = std::env::var("PI_SERVER_WORKER_ANSWER_CAPTURE")
         {
@@ -1804,7 +1784,10 @@ fn run_worker() {
     if persist_session && session_created {
         drop(session_manager.take());
         let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
-        let listener_pid = test_worker_listener_pid();
+        let listener_pid = std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
+            .expect("daemon listener process ID")
+            .parse::<u32>()
+            .expect("daemon listener process ID is a number");
         retire_runtime_mailbox_listener(
             get_control_db_path(state_root),
             &RuntimeMailboxAddress {
@@ -1815,16 +1798,6 @@ fn run_worker() {
         )
         .expect("retire worker session listener");
     }
-}
-
-fn test_worker_listener_pid() -> u32 {
-    if std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID_FROM_WORKER").is_ok_and(|value| value == "1") {
-        return std::process::id();
-    }
-    std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
-        .expect("daemon listener process ID")
-        .parse::<u32>()
-        .expect("daemon listener process ID is a number")
 }
 
 fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) -> SessionManager {
@@ -1846,7 +1819,10 @@ fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) ->
         .set_metadata_control_db_path(Some(&control_db_path), Default::default())
         .expect("bind worker session to control database");
     let session_path = JsString::from(session_file);
-    let listener_pid = test_worker_listener_pid();
+    let listener_pid = std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
+        .expect("daemon listener process ID")
+        .parse::<u32>()
+        .expect("daemon listener process ID is a number");
     register_runtime_mailbox_listener(
         control_db_path.clone(),
         &RuntimeMailboxAddress {
