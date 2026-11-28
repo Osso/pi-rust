@@ -184,9 +184,10 @@ async fn read_hub_output(
             let frame = match decoded {
                 DecodedFrame::Object(frame) => frame,
                 DecodedFrame::Invalid(line) => {
-                    let text = encode_node_utf8(&line);
-                    let truncated = text.chars().take(200).collect::<String>();
-                    eprintln!("pi server link: invalid frame from hub: {truncated}");
+                    eprintln!(
+                        "pi server link: invalid frame from hub: {}",
+                        invalid_frame_preview(&line)
+                    );
                     return Ok(HubReadExit::Terminate);
                 }
             };
@@ -226,6 +227,10 @@ async fn read_hub_output(
             }
         }
     }
+}
+
+fn invalid_frame_preview(line: &JsString) -> String {
+    encode_node_utf8(&line.slice(0, 200))
 }
 
 fn client_for(
@@ -313,4 +318,17 @@ fn random_value() -> Result<f64, JsString> {
     let uuid = pi_ai::utils::random_uuid::random_uuid().map_err(|error| JsString::from(error.to_string()))?;
     let sample = u32::from_str_radix(&uuid[..8], 16).map_err(|error| JsString::from(error.to_string()))?;
     Ok(f64::from(sample) / (f64::from(u32::MAX) + 1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::invalid_frame_preview;
+    use pi_js_compat::js_json::JsString;
+
+    #[test]
+    fn invalid_frame_preview_uses_javascript_utf16_slice() {
+        let prefix = "a".repeat(199);
+        let line = JsString::from(format!("{prefix}💥tail"));
+        assert_eq!(invalid_frame_preview(&line), format!("{prefix}�"));
+    }
 }
