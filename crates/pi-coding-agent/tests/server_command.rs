@@ -156,6 +156,7 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
             "id":29,
             "frame":{"id":"attach-ended","type":"attach_session","sessionId":"saved-ended","mode":"observe"}
         }),
+        json!({"id":30,"frame":{"id":"machines-local","type":"list_machines"}}),
     ];
     let mut source = oracle::TsOracle::spawn_with_environment(
         "server-command-oracle.ts",
