@@ -433,7 +433,14 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
         let expected: Value =
             source.request(&json!({"id":5,"operation":"summaries","toolSession":true,"includeToolSessions":include}));
         let actual = session_summaries(&workers, include).expect("session summaries");
-        assert_eq!(json!(actual), expected["result"]);
+        let actual_json = actual
+            .iter()
+            .map(|summary| {
+                serde_json::from_str::<Value>(&stringify_lossless(&JsValue::Object(summary.clone())))
+                    .expect("summary JSON")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual_json, expected["result"].as_array().unwrap().clone());
         assert_eq!(
             actual.iter().any(|summary| summary
                 .get("sessionId")
