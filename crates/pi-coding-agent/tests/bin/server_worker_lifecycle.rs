@@ -233,6 +233,26 @@ async fn dispatch_daemon_polling() {
         Some(&JsString::from("Stop the session before archiving it"))
     );
 
+    let (renamed, _) = send_daemon_command(
+        &mut client,
+        JsValue::object([
+            ("id", JsValue::String("rename-ok".into())),
+            ("type", JsValue::String("rename_session".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("name", JsValue::String("Accepted".into())),
+        ]),
+        "rename-ok",
+    )
+    .await;
+    assert_eq!(renamed.get("success").and_then(JsValue::as_bool), Some(true));
+    assert_eq!(
+        renamed
+            .get("data")
+            .and_then(|data| data.get("name"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("Accepted"))
+    );
+
     let (rename, _) = send_daemon_command(
         &mut client,
         JsValue::object([
@@ -944,7 +964,11 @@ fn run_worker() {
         let request_type = request.get("type").and_then(JsValue::as_string);
         let refuse_rename = persist_session
             && std::env::var("PI_SERVER_WORKER_TEST_RENAME_FAIL").is_ok_and(|value| value == "1")
-            && request_type.is_some_and(|kind| kind == "set_session_name" || kind == "clear_session_name");
+            && request_type.is_some_and(|kind| kind == "set_session_name")
+            && request
+                .get("name")
+                .and_then(JsValue::as_string)
+                .is_some_and(|name| name == "Refused");
         let mut response = JsObject::new();
         response.insert("type".into(), JsValue::String("response".into()));
         response.insert("id".into(), request.get("id").cloned().unwrap_or(JsValue::Null));
