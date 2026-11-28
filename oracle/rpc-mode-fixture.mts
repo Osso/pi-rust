@@ -6,6 +6,7 @@ type FixtureResources = { getExtensions(): unknown };
 type RpcContext = {
 	mode: string;
 	shutdown(): void;
+	switchSession(sessionPath: string): Promise<{ cancelled: boolean }>;
 	ui: {
 		notify(message: string, type?: "info" | "warning" | "error"): void;
 		setWidget(
@@ -91,6 +92,7 @@ export async function configureRpcResources(
 		stateProbe?: boolean;
 		fireProbe?: boolean;
 		shutdownCommand?: boolean;
+		switchProbe?: boolean;
 		uiTimeout?: number;
 		selectorProbe?: "approval" | "sandbox";
 	};
@@ -120,6 +122,12 @@ export async function configureRpcResources(
 				api.registerCommand("rpc-shutdown-fixture", {
 					handler: async (_args, context) => {
 						context.shutdown();
+					},
+				});
+			if (config.switchProbe)
+				api.registerCommand("rpc-switch-fixture", {
+					handler: async (path, context) => {
+						await context.switchSession(path);
 					},
 				});
 			if (config.fireProbe)

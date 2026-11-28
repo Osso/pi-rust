@@ -36,7 +36,8 @@ use crate::core::agent_session_runtime::{
 use crate::core::compaction::CompactionResult;
 use crate::core::extensions::types::{
     ExtensionError, ExtensionMode, ExtensionUiContext, ExtensionUiDialogOptions, ExtensionUiQuestion,
-    ExtensionUiQuestionsResult, ExtensionWidgetOptions, NotifyType, ThemeSetResult, WorkingIndicatorOptions,
+    ExtensionUiQuestionsResult, ExtensionWidgetOptions, NotifyType, SwitchSessionCallback, ThemeSetResult,
+    WorkingIndicatorOptions,
 };
 use crate::core::footer_data_provider::ExtensionStatus;
 use crate::core::multi_agent_store::{AgentSubscription, MultiAgentStore};
@@ -215,7 +216,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
     let local = LocalSet::new();
     local
         .run_until(async {
-            resume_interrupted_session(&state);
+            resume_interrupted_session(state.current_session());
             loop {
                 tokio::select! {
                     line = receiver.recv() => {
@@ -251,13 +252,13 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
 }
 
 /// Continues a restored session that was interrupted or asked for a continuation.
-fn resume_interrupted_session(state: &Arc<RpcState>) {
-    let session = state.current_session();
+fn resume_interrupted_session(session: AgentSession) {
     let extension_requested = session.consume_resume_continuation_request();
     if !extension_requested && !crate::core::agent_session::should_continue_interrupted_session(&session.messages()) {
         return;
     }
-    tokio::task::spawn_local(async move {
+    // An extension command callback can execute outside the RPC LocalSet.
+    tokio::spawn(async move {
         if let Err(error) = session.continue_run().await {
             eprintln!(
                 "Failed to continue restored session: {}",
@@ -557,7 +558,8 @@ fn rpc_command_context_actions(
     runtime: AgentSessionRuntime,
 ) -> crate::core::extensions::types::ExtensionCommandContextActions {
     let shared_session = Arc::new(Mutex::new(session));
-    let mut actions = command_context_actions(Arc::clone(&shared_session), runtime);
+    let mut actions = command_context_actions(Arc::clone(&shared_session), runtime.clone());
+    actions.switch_session = switch_with_continuation(runtime, Arc::clone(&actions.switch_session));
     let approval_session = Arc::clone(&shared_session);
     actions.show_approval_selector = Arc::new(move || {
         let session = lock(&approval_session).clone();
@@ -579,6 +581,23 @@ fn rpc_command_context_actions(
         Ok(())
     });
     actions
+}
+
+fn switch_with_continuation(
+    runtime: AgentSessionRuntime,
+    switch_session: SwitchSessionCallback,
+) -> SwitchSessionCallback {
+    Arc::new(move |path, options| {
+        let pending_switch = switch_session(path, options);
+        let runtime = runtime.clone();
+        Box::pin(async move {
+            let result = pending_switch.await?;
+            if !result.cancelled {
+                resume_interrupted_session(runtime.session());
+            }
+            Ok(result)
+        })
+    })
 }
 
 async fn check_shutdown_requested(state: &Arc<RpcState>) {

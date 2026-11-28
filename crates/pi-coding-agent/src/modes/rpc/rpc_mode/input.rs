@@ -435,7 +435,7 @@ async fn dispatch_switch_session(state: &Arc<RpcState>, command: &JsValue) -> Re
     }
     let result = state.runtime.switch_session(path, Default::default()).await?;
     if !result.cancelled {
-        resume_interrupted_session(state);
+        resume_interrupted_session(state.current_session());
     }
     Ok(pi_js_compat::js_json!({"cancelled":result.cancelled}))
 }

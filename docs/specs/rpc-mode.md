@@ -18,6 +18,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Return active tool descriptions, loaded extension paths/errors, effective keybindings/shortcuts, changelog text, and scoped model records. Set scoped models from string IDs and return the updated records.
 - [x] Read and set project trust for the current cwd, relocate to a valid cwd, import a valid JSONL session, and reload an idle runtime.
 - [x] Continue an empty or restored session and return when the run starts. Return successful private-gist viewer URLs from the session-share flow.
+- [x] Reject missing, non-string or empty `switch_session.sessionPath` values and paths without a plain or archived transcript. After an accepted RPC or extension command-context switch, automatically continue an interrupted session or one with a pending extension continuation request.
 - [x] List session summaries for the current project or all projects, with `path`, `id`, `cwd`, optional `name`, ISO `modified`, `messageCount`, and `firstMessage`.
 - [x] Let extension command contexts open the approval-preset and sandbox-profile selectors through RPC select requests; mark current choices, save selected values, and send notifications.
 - [x] Match the frozen RPC sandbox-selector theme failure: after a profile update, report `Theme not initialized. Call initTheme() first.` as an error notification.

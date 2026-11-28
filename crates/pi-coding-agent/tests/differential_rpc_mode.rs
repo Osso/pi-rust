@@ -1356,19 +1356,23 @@ fn rpc_switch_session_rejects_invalid_and_missing_transcripts_without_creating_t
     assert_eq!(source_error, native_error);
 }
 
-#[test]
-fn rpc_switch_session_automatically_continues_an_interrupted_archived_transcript() {
-    let (mut session, root) = Session::start();
+fn create_interrupted_switch_archives(root: &TempDir) -> [PathBuf; 2] {
     let cwd = root.path().join("cwd");
     let header = json!({"type":"session","version":3,"id":"rpc-interrupted-session","timestamp":"2026-11-27T00:00:00.000Z","cwd":cwd});
     let message = json!({"type":"message","id":"a1b2c3d4","parentId":null,"timestamp":"2026-11-27T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"Please finish this request"}],"timestamp":1795737601000.0}});
     let transcript = format!("{header}\n{message}\n");
     let archived = zstd::stream::encode_all(transcript.as_bytes(), 0).expect("encode archived fixture");
-    let paths = ["ts", "rust"].map(|runtime| {
+    ["ts", "rust"].map(|runtime| {
         let dir = root.path().join(runtime).join("sessions");
         std::fs::write(dir.join("interrupted.jsonl.zst"), &archived).expect("archived session fixture");
         dir.join("interrupted.jsonl")
-    });
+    })
+}
+
+#[test]
+fn rpc_switch_session_automatically_continues_an_interrupted_archived_transcript() {
+    let (mut session, root) = Session::start();
+    let paths = create_interrupted_switch_archives(&root);
     session
         .ts
         .send(&json!({"id":"switch","type":"switch_session","sessionPath":paths[0]}).to_string());
@@ -1381,7 +1385,24 @@ fn rpc_switch_session_automatically_continues_an_interrupted_archived_transcript
         serde_json::from_str::<Value>(&native).unwrap()["data"]["cancelled"],
         false
     );
+    assert_restored_switch_continues(session, paths);
+}
 
+#[test]
+fn rpc_extension_switch_session_automatically_continues_the_restored_turn() {
+    let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"switchProbe":true}"#)]);
+    let paths = create_interrupted_switch_archives(&root);
+    for (harness, path) in [(&mut session.ts, &paths[0]), (&mut session.rust, &paths[1])] {
+        let message = format!("/rpc-switch-fixture {}", path.display());
+        harness.send(&json!({"id":"extension-switch","type":"prompt","message":message}).to_string());
+    }
+    let (source, native) = session.response("extension-switch");
+    session.assert_same(&source, &native);
+    assert_eq!(serde_json::from_str::<Value>(&native).unwrap()["success"], true);
+    assert_restored_switch_continues(session, paths);
+}
+
+fn assert_restored_switch_continues(mut session: Session, paths: [PathBuf; 2]) {
     // No explicit continue command: the accepted switch must begin and settle the restored turn.
     for harness in [&mut session.ts, &mut session.rust] {
         let settled = |line: &str| line.contains("\"type\":\"agent_settled\"");

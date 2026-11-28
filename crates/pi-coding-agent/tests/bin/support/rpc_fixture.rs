@@ -35,6 +35,7 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
     let state_probe = config.get("stateProbe").and_then(JsValue::as_bool) == Some(true);
     let fire_probe = config.get("fireProbe").and_then(JsValue::as_bool) == Some(true);
     let shutdown_command = config.get("shutdownCommand").and_then(JsValue::as_bool) == Some(true);
+    let switch_probe = config.get("switchProbe").and_then(JsValue::as_bool) == Some(true);
     let ui_timeout = config.get("uiTimeout").and_then(JsValue::as_f64);
     let early_signal = config
         .get("earlySignal")
@@ -97,6 +98,20 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
                 Arc::new(|_, context| {
                     Box::pin(async move {
                         context.shutdown()?;
+                        Ok(())
+                    })
+                }),
+            )
+            .unwrap();
+        }
+        if switch_probe {
+            api.register_command(
+                "rpc-switch-fixture",
+                None,
+                None,
+                Arc::new(|path, context| {
+                    Box::pin(async move {
+                        context.switch_session(path, None).await?;
                         Ok(())
                     })
                 }),
