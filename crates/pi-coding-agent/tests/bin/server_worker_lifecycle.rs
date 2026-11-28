@@ -269,7 +269,16 @@ async fn verify_active_worker_updates(
     assert_worker_rename(client, session_id, "Accepted", true).await;
     assert_worker_rename(client, session_id, "Refused", false).await;
     verify_worker_attach_and_rpc(client, socket_path, session_id, runtime_id, session_file, worker_cwd).await;
+    verify_daemon_question_polling(client, started_event, &archive_active, session_id, runtime_id).await;
+}
 
+async fn verify_daemon_question_polling(
+    client: &mut BufReader<UnixStream>,
+    started_event: &JsValue,
+    archive_active: &JsValue,
+    session_id: &JsString,
+    runtime_id: &JsString,
+) {
     let (rpc, mut rpc_events) = send_daemon_command(
         client,
         JsValue::object([
