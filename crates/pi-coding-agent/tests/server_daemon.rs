@@ -296,25 +296,29 @@ async fn daemon_publishes_session_and_cancelled_question_revision_sequences() {
         .write_all(b"{\"id\":\"questions\",\"type\":\"list_questions\"}\n")
         .await
         .expect("question list request writes");
-    let added_question = read_socket_frame(&mut client).await;
-    assert_eq!(
-        added_question.get("type").and_then(JsValue::as_string),
-        Some(&JsString::from("question_updated"))
-    );
-    assert_eq!(added_question.get("revision").and_then(JsValue::as_f64), Some(1.0));
-    assert_eq!(
-        added_question
-            .get("question")
-            .and_then(|question| question.get("state"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("pending"))
-    );
     let question_list = read_socket_frame(&mut client).await;
     assert_eq!(
         question_list.get("id").and_then(JsValue::as_string),
         Some(&JsString::from("questions"))
     );
     assert_eq!(question_list.get("success").and_then(JsValue::as_bool), Some(true));
+    let pending_question = question_list
+        .get("data")
+        .and_then(|data| data.get("questions"))
+        .and_then(JsValue::as_array)
+        .and_then(|questions| questions.first())
+        .expect("pending question appears in the list response");
+    assert_eq!(
+        question_list
+            .get("data")
+            .and_then(|data| data.get("revision"))
+            .and_then(JsValue::as_f64),
+        Some(1.0)
+    );
+    assert_eq!(
+        pending_question.get("state").and_then(JsValue::as_string),
+        Some(&JsString::from("pending"))
+    );
 
     seed_ended_session(state_dir.path(), "daemon-session");
     let added_session = tokio::time::timeout(Duration::from_secs(5), read_socket_frame(&mut client))
@@ -361,12 +365,7 @@ async fn daemon_publishes_session_and_cancelled_question_revision_sequences() {
     );
     assert_eq!(cancelled_question.get("revision").and_then(JsValue::as_f64), Some(2.0));
     let question = cancelled_question.get("question").expect("cancelled question summary");
-    assert_eq!(
-        question.get("questionId"),
-        added_question
-            .get("question")
-            .and_then(|question| question.get("questionId"))
-    );
+    assert_eq!(question.get("questionId"), pending_question.get("questionId"));
     assert_eq!(
         question.get("state").and_then(JsValue::as_string),
         Some(&JsString::from("cancelled"))
