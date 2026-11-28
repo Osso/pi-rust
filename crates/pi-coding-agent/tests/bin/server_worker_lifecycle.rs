@@ -19,7 +19,7 @@ use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, WritableSessionMetadata, get_control_db_path, register_runtime_mailbox_listener,
     retire_runtime_mailbox_listener, write_session_metadata,
 };
-use pi_coding_agent::core::session_manager::SessionManager;
+use pi_coding_agent::core::session_manager::{NewSessionOptions, SessionManager};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -1278,6 +1278,7 @@ fn run_worker() {
         std::env::var("PI_SERVER_WORKER_TEST_SESSION_ID").unwrap_or_else(|_| "dispatch-session".to_owned());
     let persist_session = std::env::var("PI_SERVER_WORKER_TEST_PERSIST_SESSION").is_ok_and(|value| value == "1");
     let mut session_created = false;
+    let mut session_manager = None;
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let line = line.expect("read worker request");
@@ -1286,12 +1287,22 @@ fn run_worker() {
             && !session_created
             && request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("get_state"))
         {
-            seed_test_worker_session(&session_file, &session_id, &cwd);
+            session_manager = Some(seed_test_worker_session(&session_file, &session_id, &cwd));
             session_created = true;
         }
         if persist_session && request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("emit_question"))
         {
-            append_test_worker_message(&session_file, &cwd);
+            session_manager
+                .as_mut()
+                .expect("worker session manager")
+                .append_message(AgentMessage::User(UserMessage {
+                    role: UserRole::Tag,
+                    content: UserContent::Text(JsString::from("Ask, then stop the source worker.")),
+                    input_source: None,
+                    provider_native: None,
+                    timestamp: 1.0,
+                }))
+                .expect("append worker user message");
             let event = JsValue::object([
                 ("type", JsValue::String("extension_ui_request".into())),
                 ("method", JsValue::String("questions".into())),
@@ -1369,6 +1380,7 @@ fn run_worker() {
         std::io::stdout().flush().expect("flush worker response");
     }
     if persist_session && session_created {
+        drop(session_manager.take());
         let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
         let listener_pid = std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
             .expect("daemon listener process ID")
@@ -1386,39 +1398,24 @@ fn run_worker() {
     }
 }
 
-fn append_test_worker_message(session_file: &str, cwd: &Path) {
-    let mut session = SessionManager::open(
-        &JsString::from(session_file),
-        None,
-        Some(&JsString::from(cwd.display().to_string())),
+fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) -> SessionManager {
+    let session_path = Path::new(session_file);
+    let session_dir = JsString::from(session_path.parent().expect("session directory").display().to_string());
+    let cwd = JsString::from(cwd.display().to_string());
+    let mut manager = SessionManager::create(
+        &cwd,
+        Some(&session_dir),
+        Some(NewSessionOptions {
+            id: Some(session_id.into()),
+            ..Default::default()
+        }),
     )
-    .expect("open worker session for message append");
+    .expect("create worker session through session manager");
     let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
     let control_db_path = get_control_db_path(state_root);
-    session
+    manager
         .set_metadata_control_db_path(Some(&control_db_path), Default::default())
         .expect("bind worker session to control database");
-    session
-        .append_message(AgentMessage::User(UserMessage {
-            role: UserRole::Tag,
-            content: UserContent::Text(JsString::from("Ask, then stop the source worker.")),
-            input_source: None,
-            provider_native: None,
-            timestamp: 1.0,
-        }))
-        .expect("append worker user message");
-}
-
-fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) {
-    let session_path = Path::new(session_file);
-    std::fs::create_dir_all(session_path.parent().expect("session directory")).expect("create session directory");
-    std::fs::write(
-        session_path,
-        format!("{{\"type\":\"session\",\"version\":3,\"id\":\"{session_id}\"}}\n"),
-    )
-    .expect("write worker transcript");
-    let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
-    let control_db_path = get_control_db_path(state_root);
     let session_path = JsString::from(session_file);
     let listener_pid = std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
         .expect("daemon listener process ID")
@@ -1435,28 +1432,7 @@ fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) {
         Default::default(),
     )
     .expect("register live worker session listener");
-    write_session_metadata(
-        control_db_path,
-        &WritableSessionMetadata {
-            session_path: session_file.into(),
-            id: session_id.into(),
-            cwd: cwd.display().to_string().into(),
-            name: None,
-            parent_session_path: None,
-            archived_at: None,
-            is_archived: Some(false),
-            is_subagent: Some(false),
-            subagent_name: None,
-            model_provider: None,
-            model_id: None,
-            thinking_level: None,
-            created_at: "2026-11-27T12:00:00.000Z".into(),
-            modified_at: "2026-11-27T12:00:00.000Z".into(),
-            message_count: 0,
-            first_message: JsString::default(),
-        },
-    )
-    .expect("write worker session metadata");
+    manager
 }
 
 fn argument_value(arguments: &[String], flag: &str) -> Option<String> {
