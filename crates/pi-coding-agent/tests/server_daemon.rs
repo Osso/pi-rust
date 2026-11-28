@@ -31,8 +31,7 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         "packages/coding-agent/src/cli/server-command.ts",
         &oracle_env,
     );
-    let hello = parse_lossless(r#"{"id":"hello-1","type":"hello","version":1}"#)
-        .expect("hello frame is valid JSON");
+    let hello = parse_lossless(r#"{"id":"hello-1","type":"hello","version":1}"#).expect("hello frame is valid JSON");
     let expected: JsValue = source.request(&JsValue::object([
         ("id", JsValue::Number(1.0)),
         ("frame", hello.clone()),
@@ -59,7 +58,9 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         .expect("server process starts");
     wait_for_socket(&mut server, &socket_path).await;
 
-    let mut socket = UnixStream::connect(&socket_path).await.expect("daemon socket accepts a client");
+    let mut socket = UnixStream::connect(&socket_path)
+        .await
+        .expect("daemon socket accepts a client");
     socket
         .write_all(format!("{}\n", stringify_lossless(&hello)).as_bytes())
         .await
@@ -91,10 +92,17 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         .await
         .expect("connector closes after daemon response")
         .expect("connector process exits");
-    assert!(output.status.success(), "connector stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "connector stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let connector_response = parse_lossless(std::str::from_utf8(&output.stdout).expect("connector output is UTF-8"))
         .expect("connector writes the daemon response as JSONL");
-    assert_eq!(stringify_lossless(&connector_response), stringify_lossless(&expected_frame));
+    assert_eq!(
+        stringify_lossless(&connector_response),
+        stringify_lossless(&expected_frame)
+    );
 
     let pid = rustix::process::Pid::from_raw(server.id().expect("server process ID") as i32)
         .expect("server process ID fits a native PID");
@@ -134,7 +142,5 @@ async fn read_socket_frame(socket: &mut UnixStream) -> JsValue {
     .await
     .expect("daemon sends a hello response")
     .expect("daemon response is readable");
-    parse_lossless(&line)
-        .expect("daemon response is valid JSON")
+    parse_lossless(&line).expect("daemon response is valid JSON")
 }
-

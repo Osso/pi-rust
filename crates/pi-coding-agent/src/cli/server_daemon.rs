@@ -147,8 +147,8 @@ async fn run_server() -> Result<(), JsString> {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(SOCKET_MODE))
         .map_err(|error| socket_io_error("chmod", &path, error))?;
 
-    let (shutdown_sender, shutdown_receiver) = watch::channel(false);
-    let mut update_task = tokio::spawn(update_timer(Arc::clone(&state)));
+    let (shutdown_sender, _shutdown_receiver) = watch::channel(false);
+    let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
     let spoke_link = match (&settings.hub, state.hub.lock().expect("server hub lock").is_none()) {
         (Some(hub_name), true) => {
             let command = settings
@@ -448,7 +448,7 @@ fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState)
         reject("not_hub", "This server is not the hub");
         return None;
     };
-    let version = frame.get("version").and_then(JsValue::as_number);
+    let version = frame.get("version").and_then(JsValue::as_f64);
     let host_id = frame.get("hostId").and_then(JsValue::as_string);
     let server_instance_id = frame.get("serverInstanceId").and_then(JsValue::as_string);
     if version != Some(PROTOCOL_VERSION as f64)

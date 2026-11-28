@@ -200,7 +200,7 @@ impl FrameWriteQueue {
         let size = bytes.len();
         let reserved = self
             .queued_bytes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 current
                     .checked_add(size)
                     .filter(|queued| *queued <= self.max_queued_bytes)

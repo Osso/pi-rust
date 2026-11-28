@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use indexmap::{IndexMap, IndexSet};
-use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
@@ -101,19 +101,9 @@ async fn run_link_child(
         return;
     }
     let mut clients_for_link = IndexMap::new();
-    let state_for_read = Arc::clone(state);
-    let clients_for_read = Arc::clone(clients);
-    let writer_for_read = writer.clone();
-    let read = read_hub_output(
-        stdout,
-        &mut clients_for_link,
-        &state_for_read,
-        &clients_for_read,
-        &writer_for_read,
-        attempt,
-    );
-    tokio::pin!(read);
     let outcome = {
+        let read = read_hub_output(stdout, &mut clients_for_link, state, clients, &writer, attempt);
+        tokio::pin!(read);
         let wait = child.wait();
         tokio::pin!(wait);
         tokio::select! {
