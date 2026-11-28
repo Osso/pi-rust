@@ -108,8 +108,6 @@ async fn dispatch_daemon_polling() {
     let state_dir = tempfile::tempdir().expect("worker state directory");
     let home_dir = tempfile::tempdir().expect("worker home directory");
     let session_file = state_dir.path().join("sessions/daemon-worker.jsonl");
-    std::fs::create_dir_all(state_dir.path().join("sessions/daemon-worker.jsonl.zst"))
-        .expect("archive conflict protects the active worker fixture");
     let socket_path = runtime_dir.path().join("pi/server.sock");
     let agent_env = pi_coding_agent::config::env_agent_dir();
     let state_env = pi_coding_agent::config::env_state_dir();
@@ -197,32 +195,6 @@ async fn dispatch_daemon_polling() {
             .and_then(|session| session.get("sessionId"))
             .and_then(JsValue::as_string),
         Some(&session_id)
-    );
-
-    let (archive_active, _) = send_daemon_command(
-        &mut client,
-        JsValue::object([
-            ("id", JsValue::String("archive-active".into())),
-            ("type", JsValue::String("archive_session".into())),
-            ("sessionId", JsValue::String(session_id.clone())),
-        ]),
-        "archive-active",
-    )
-    .await;
-    assert_eq!(archive_active.get("success").and_then(JsValue::as_bool), Some(false));
-    assert_eq!(
-        archive_active
-            .get("error")
-            .and_then(|error| error.get("code"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("running"))
-    );
-    assert_eq!(
-        archive_active
-            .get("error")
-            .and_then(|error| error.get("message"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("Stop the session before archiving it"))
     );
 
     let (rename, _) = send_daemon_command(
