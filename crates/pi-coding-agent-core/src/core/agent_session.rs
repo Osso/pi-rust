@@ -2232,6 +2232,7 @@ impl AgentSession {
             selected_tools: Some(valid_tool_names),
             tool_snippets: Some(tool_snippets),
             prompt_guidelines: Some(prompt_guidelines),
+            child_agent: self.inner.multi_agent_agent_id.is_some() || self.inner.multi_agent_requires_agent_id,
         };
         let prompt = build_system_prompt(&options)?;
         *lock(&self.inner.base_system_prompt_options) = Some(options);

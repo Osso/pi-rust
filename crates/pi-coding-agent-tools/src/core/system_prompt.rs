@@ -38,6 +38,8 @@ pub struct BuildSystemPromptOptions {
     pub rules_content: Option<JsString>,
     /// Pre-loaded skills.
     pub skills: Option<Vec<Skill>>,
+    /// Only explore consultations can be delegated by child runtimes.
+    pub child_agent: bool,
 }
 
 fn append_user_rules_section(prompt: &JsString, rules_content: Option<&JsString>) -> JsString {
@@ -168,6 +170,8 @@ pub fn build_system_prompt_with_clock(
 
     if has_spawn_agent {
         add_guideline("For codebase research, exploration, or file-reading investigation, you must use spawn_agent with agentType \"explore\" before direct file search, unless the user explicitly asks you not to delegate.".into());
+    }
+    if has_spawn_agent && !options.child_agent {
         add_guideline("For scoped code changes, use spawn_agent with agentType \"implement\" unless the change is trivial or the user explicitly asks you not to delegate.".into());
         add_guideline("Before claiming work is fixed, tested, passing, or complete, you must use spawn_agent with agentType \"verifier\" to run proof commands, unless the user explicitly asks you not to delegate.".into());
         add_guideline("For code changes that affect user-facing behavior, public APIs, CLI output, configuration, specs, or changelog-worthy behavior, use spawn_agent with agentType \"documentation-update\" to audit and update relevant docs, specs, or changelogs before final completion.".into());

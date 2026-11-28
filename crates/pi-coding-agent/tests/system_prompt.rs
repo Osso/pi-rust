@@ -111,6 +111,24 @@ fn custom_prompt_appends_context_rules_and_skills() {
 }
 
 #[test]
+fn child_system_prompt_delegation_keeps_only_explore() {
+    for child_agent in [false, true] {
+        let options: BuildSystemPromptOptions = serde_json::from_value(serde_json::json!({
+            "cwd": "/repo/project",
+            "selectedTools": ["spawn_agent"],
+            "childAgent": child_agent,
+        }))
+        .unwrap();
+        let prompt = build_system_prompt(&options).unwrap();
+        assert!(prompt.contains("agentType \"explore\""));
+        for agent_type in ["implement", "verifier", "documentation-update", "reviewer"] {
+            assert_eq!(prompt.contains(&format!("agentType \"{agent_type}\"")), !child_agent);
+        }
+        assert_eq!(prompt.contains("still use a verifier"), !child_agent);
+    }
+}
+
+#[test]
 fn includes_tool_snippets_only_for_selected_tools() {
     let prompt = build_system_prompt(&BuildSystemPromptOptions {
         selected_tools: Some(vec!["read".to_owned(), "dynamic_tool".to_owned()]),
