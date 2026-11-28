@@ -1321,13 +1321,29 @@ async fn session_admin_error_responses_match_frozen_handlers() {
     }
 }
 
+#[tokio::test]
+async fn delete_command_worker() {
+    let Ok(result_path) = std::env::var("PI_SERVER_DELETE_COMMAND_RESULT") else {
+        return;
+    };
+    let response = run_command(
+        json!({"id":"delete-failure","type":"delete_session","sessionId":"delete-failure"}),
+        None,
+    )
+    .await;
+    std::fs::write(result_path, response).expect("write child delete response");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn delete_failure_response_matches_the_frozen_command_handler() {
     let source_state = tempfile::tempdir().expect("source state directory");
     let source_agent = tempfile::tempdir().expect("source agent directory");
+    let source_home = tempfile::tempdir().expect("source home directory");
     let native_state = tempfile::tempdir().expect("native state directory");
     let native_agent = tempfile::tempdir().expect("native agent directory");
+    let native_home = tempfile::tempdir().expect("native home directory");
+    let native_result = tempfile::NamedTempFile::new().expect("native response path");
     let tool_dir = tempfile::tempdir().expect("fake trash directory");
     let trash = tool_dir.path().join("trash");
     executable_script::write_executable_script(
@@ -1353,15 +1369,9 @@ async fn delete_failure_response_matches_the_frozen_command_handler() {
             agent_env_name.as_str(),
             OsString::from(source_agent.path().display().to_string()),
         ),
+        ("HOME", OsString::from(source_home.path().as_os_str())),
         ("PATH", OsString::from(path.clone())),
     ];
-    let native_env = [
-        (state_env_name.clone(), native_state.path().display().to_string()),
-        (agent_env_name.clone(), native_agent.path().display().to_string()),
-        ("PATH".to_owned(), path),
-    ];
-    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
-    let _environment = EnvironmentGuard::new(&native_env);
     let mut source = oracle::TsOracle::spawn_with_environment(
         "server-command-oracle.ts",
         "packages/coding-agent/src/cli/server-command.ts",
@@ -1373,14 +1383,23 @@ async fn delete_failure_response_matches_the_frozen_command_handler() {
         &source_state.path().display().to_string(),
         &native_state.path().display().to_string(),
     );
-    let actual = parse_lossless(
-        run_command(
-            json!({"id":"delete-failure","type":"delete_session","sessionId":"delete-failure"}),
-            None,
-        )
-        .await,
-    )
-    .expect("native delete response parses");
+    let output = Command::new(std::env::current_exe().expect("test executable path"))
+        .args(["--exact", "delete_command_worker"])
+        .env("PI_SERVER_DELETE_COMMAND_RESULT", native_result.path())
+        .env(&state_env_name, native_state.path())
+        .env(&agent_env_name, native_agent.path())
+        .env("HOME", native_home.path())
+        .env("PATH", &path)
+        .output()
+        .await
+        .expect("native delete command worker starts");
+    assert!(
+        output.status.success(),
+        "native delete command worker failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let actual = parse_lossless(std::fs::read_to_string(native_result.path()).expect("read native delete response"))
+        .expect("native delete response parses");
     assert_eq!(stringify_lossless(&actual), expected);
     assert_eq!(
         actual
