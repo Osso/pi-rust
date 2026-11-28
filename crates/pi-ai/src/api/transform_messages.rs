@@ -135,23 +135,22 @@ fn append_transformed_thinking(
     is_same_model: bool,
     completed_turn: bool,
 ) {
-    let narration = crate::is_server_narration_signature(thinking.thinking_signature.as_deref());
+    let signature = thinking.thinking_signature.as_deref();
     if !is_same_model {
-        if narration {
+        if crate::is_server_narration_signature(signature) {
             content.push(AssistantContent::Text(TextContent::new(&thinking.thinking)));
         }
         return;
     }
     let blank = is_blank(&thinking.thinking);
-    let signed = thinking
-        .thinking_signature
-        .as_deref()
-        .is_some_and(|signature| !signature.is_empty());
+    if completed_turn && !blank && crate::is_server_narration_signature(signature) {
+        content.push(AssistantContent::Thinking(thinking.clone()));
+        content.push(AssistantContent::Text(TextContent::new(&thinking.thinking)));
+        return;
+    }
+    let signed = signature.is_some_and(|signature| !signature.is_empty());
     if thinking.redacted == Some(true) || signed || !blank {
         content.push(AssistantContent::Thinking(thinking.clone()));
-    }
-    if completed_turn && narration && !blank {
-        content.push(AssistantContent::Text(TextContent::new(&thinking.thinking)));
     }
 }
 
