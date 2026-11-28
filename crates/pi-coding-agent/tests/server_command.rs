@@ -143,6 +143,21 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
             "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"observe"}
         }),
         json!({
+            "id":31,
+            "frame":{"id":"rpc-new-session","type":"session_rpc","sessionId":"s1","runtimeInstanceId":"runtime-1","command":{"type":"new_session"}},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"observe"}
+        }),
+        json!({
+            "id":32,
+            "frame":{"id":"rpc-switch-session","type":"session_rpc","sessionId":"s1","runtimeInstanceId":"runtime-1","command":{"type":"switch_session"}},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"observe"}
+        }),
+        json!({
+            "id":33,
+            "frame":{"id":"rpc-clone","type":"session_rpc","sessionId":"s1","runtimeInstanceId":"runtime-1","command":{"type":"clone"}},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"observe"}
+        }),
+        json!({
             "id":25,
             "frame":{"id":"start-5","type":"start_session","cwd":"/tmp","resumeSessionId":"absent-session"}
         }),
