@@ -126,6 +126,11 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
             "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","controlConflict":true}
         }),
         json!({"id":20,"frame":{"id":"detach-1","type":"detach_session","sessionId":"s1"}}),
+        json!({
+            "id":34,
+            "frame":{"id":"detach-2","type":"detach_session","sessionId":"s1"},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"control"}
+        }),
         json!({"id":21,"frame":{"id":"rpc-2","type":"session_rpc"}}),
         json!({
             "id":22,
