@@ -542,7 +542,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
     ];
     let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let _environment = EnvironmentGuard::new(&native_env);
-    let remote_session = json!({"sessionId":"spoke-session","status":"ended"});
+    let remote_session_value = json!({"sessionId":"spoke-session","status":"ended"});
     let frame = json!({"id":"list-mixed","type":"list_sessions"});
     let mut source = oracle::TsOracle::spawn_with_environment(
         "server-command-oracle.ts",
@@ -554,11 +554,12 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         &json!({
             "id":1,
             "frame":frame.clone(),
-            "hub":{"hostId":"hub-host","spokeHostId":"spoke-host","sessions":[remote_session.clone()]}
+            "hub":{"hostId":"hub-host","spokeHostId":"spoke-host","sessions":[remote_session_value.clone()]}
         }),
     );
 
-    let JsValue::Object(remote_session) = parse_lossless(remote_session.to_string()).expect("remote row parses") else {
+    let JsValue::Object(remote_session) = parse_lossless(remote_session_value.to_string()).expect("remote row parses")
+    else {
         panic!("remote session is an object");
     };
     let mut hub = ServerHub::new("hub-host".into());
@@ -631,7 +632,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         &json!({
             "id":2,
             "frame":local_host_frame.clone(),
-            "hub":{"hostId":"hub-host","spokeHostId":"spoke-host","sessions":[remote_session.clone()]}
+            "hub":{"hostId":"hub-host","spokeHostId":"spoke-host","sessions":[remote_session_value.clone()]}
         }),
     );
     output.lock().expect("output lock").clear();
@@ -660,7 +661,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         &json!({
             "id":3,
             "frame":include_ended_frame.clone(),
-            "hub":{"hostId":"hub-host","spokeHostId":"spoke-host","sessions":[remote_session]}
+            "hub":{"hostId":"hub-host","spokeHostId":"spoke-host","sessions":[remote_session_value]}
         }),
     );
     output.lock().expect("output lock").clear();
