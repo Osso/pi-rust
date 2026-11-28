@@ -14,8 +14,8 @@ use pi_coding_agent::cli::server_command_handlers::handle_command;
 use pi_coding_agent::cli::server_hub::ServerHub;
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, WritableSessionMetadata,
-    cancel_supervisor_request, claim_next_supervisor_request, complete_supervisor_request, get_control_db_path,
-    post_supervisor_request, read_session_metadata, write_session_metadata,
+    cancel_supervisor_request_by_route, claim_next_supervisor_request, complete_supervisor_request,
+    get_control_db_path, post_supervisor_request, read_session_metadata, write_session_metadata,
 };
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
 use rusqlite::{Connection, params};
@@ -28,6 +28,8 @@ enum WorkerSetup {
     DirectQuestionAnswered,
     Observer,
 }
+
+static SERVER_ENVIRONMENT_LOCK: Mutex<()> = Mutex::new(());
 
 #[tokio::test]
 async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
@@ -386,6 +388,7 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         (state_env_name.clone(), native_state.path().display().to_string()),
         (agent_env_name.clone(), native_agent.path().display().to_string()),
     ];
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().expect("server test environment lock");
     let _environment = EnvironmentGuard::new(&native_env);
     let mut source = oracle::TsOracle::spawn_with_environment(
         "server-command-oracle.ts",
@@ -487,21 +490,28 @@ async fn escalated_open_and_cancelled_answers_match_frozen_handler() {
     let native_open = seed_open_agent_question(native_state.path());
     let native_cancelled = seed_open_agent_question(native_state.path());
     assert_eq!((source_open, source_cancelled), (native_open, native_cancelled));
+    let route = SupervisorReplyRoute {
+        session_id: "requester-session".into(),
+        agent_id: None,
+        request_id: "request-1".into(),
+        host: None,
+    };
+    let cancellation_reason = JsString::from("cancelled by test");
     assert!(
-        cancel_supervisor_request(
+        cancel_supervisor_request_by_route(
             get_control_db_path(source_state.path().display().to_string()),
-            source_cancelled,
-            &JsString::from("requester-session"),
-            "cancelled by test"
+            &route,
+            &cancellation_reason,
+            None
         )
         .expect("cancel source question")
     );
     assert!(
-        cancel_supervisor_request(
+        cancel_supervisor_request_by_route(
             get_control_db_path(native_state.path().display().to_string()),
-            native_cancelled,
-            &JsString::from("requester-session"),
-            "cancelled by test"
+            &route,
+            &cancellation_reason,
+            None
         )
         .expect("cancel native question")
     );
@@ -522,6 +532,7 @@ async fn escalated_open_and_cancelled_answers_match_frozen_handler() {
         (state_env_name.clone(), native_state.path().display().to_string()),
         (agent_env_name.clone(), native_agent.path().display().to_string()),
     ];
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().expect("server test environment lock");
     let _environment = EnvironmentGuard::new(&native_env);
     let mut source = oracle::TsOracle::spawn_with_environment(
         "server-command-oracle.ts",
@@ -585,6 +596,18 @@ fn seed_open_agent_question(root: &std::path::Path) -> i64 {
         },
     )
     .expect("post pending agent question");
+    let claim_token = JsString::from("server-command-open-question");
+    let claimed = claim_next_supervisor_request(db.clone(), &claim_token)
+        .expect("claim escalated question")
+        .expect("question is claimable");
+    assert_eq!(claimed.id, request_id);
+    complete_supervisor_request(
+        db.clone(),
+        request_id,
+        &claim_token,
+        &js_json::to_value(&json!({"kind":"escalated"})).expect("serialize escalation response"),
+    )
+    .expect("mark question escalated");
     Connection::open(db.to_utf8_lossy())
         .expect("open question control database")
         .execute(
