@@ -14,7 +14,7 @@
 | Tool-call ID/signal/update/execution arguments do not affect the result | Existing function ignores them | Frozen extra-argument call with pre-aborted signal/update recorder vs native None context/pre-aborted signal/failing callback; successful exact result and zero updates |
 | No renderCall/renderResult | ToolDefinition has no custom renderers | Entire frozen factory inventory and native factory audit; not a gap or a missing port |
 
-The re-pin main-scope gate and child-scope exemption are covered by current-pin behavioral tests. Rust's rejection message now matches the pinned `Private thinking is never shown` wording and full assistant-text instruction. **VERIFIED (Rust, 2026-11-27):** `suite_tools end_turn_tool::` passes 10/10, including the exact rejection-message test and prompt-guideline assertion. The existing raw-unit implementation and reason handling remain unchanged.
+The re-pin main-scope gate and child-scope exemption are covered by current-pin behavioral tests. Rust's rejection message matches pinned end-turn.ts:38 (`Thinking is never shown; write the reply as assistant text, then call end_turn again.`); the later upstream `Private thinking` rejection wording (ba42ed877) is post-pin. **VERIFIED (Rust, 2026-11-27):** `suite_tools end_turn_tool::` passes 10/10, including the exact rejection-message test and prompt-guideline assertion. The existing raw-unit implementation and reason handling remain unchanged.
 
 ## Earlier current-pin corrections retained
 
