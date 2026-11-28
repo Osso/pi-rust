@@ -7,6 +7,9 @@ type RpcContext = {
 	mode: string;
 	shutdown(): void;
 	switchSession(sessionPath: string): Promise<{ cancelled: boolean }>;
+	showApprovalSelector(): void;
+	showSandboxSelector(): void;
+	toolDetachRegistry?: { register(handle: { detach(): boolean }): () => void };
 	ui: {
 		notify(message: string, type?: "info" | "warning" | "error"): void;
 		setWidget(
@@ -130,12 +133,19 @@ export async function configureRpcResources(
 			if (config.detachProbe)
 				api.registerCommand("rpc-detach-fixture", {
 					handler: async (_args, context) => {
-						const registry = (context as RpcContext & { toolDetachRegistry?: { register(handle: { detach(): boolean }): () => void } }).toolDetachRegistry;
+						const registry = context.toolDetachRegistry;
 						if (!registry) throw new Error("missing fixture detach registry");
 						const detached = Promise.withResolvers<void>();
-						const unregister = registry.register({ detach: () => { detached.resolve(); return true; } });
+						const unregister = registry.register({ detach: () => {
+							detached.resolve();
+							return true;
+						} });
 						context.ui.notify("ready to detach");
-						try { await detached.promise; } finally { unregister(); }
+						try {
+							await detached.promise;
+						} finally {
+							unregister();
+						}
 					},
 				});
 			if (config.imagesProbe)
@@ -182,10 +192,10 @@ export async function configureRpcResources(
 				});
 			if (config.selectorProbe)
 				api.registerCommand("rpc-selectors-fixture", {
-					handler: (_args, context) => {
+					handler: async (_args, context) => {
 						if (config.selectorProbe === "approval") context.showApprovalSelector();
-					else context.showSandboxSelector();
-				},
+						else context.showSandboxSelector();
+					},
 				});
 			if (config.uiProbe)
 				api.registerCommand("rpc-ui-fixture", {

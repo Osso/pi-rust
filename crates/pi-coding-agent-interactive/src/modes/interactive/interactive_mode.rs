@@ -16018,6 +16018,54 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn viewed_child_footer_refreshes_after_store_model_update() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = Arc::new(MultiAgentStore::new(Default::default()));
+                let child_id = spawn_agent(
+                    &store,
+                    "child",
+                    None,
+                    None,
+                    Some(crate::core::multi_agent_store::AgentModel {
+                        provider_id: "faux".into(),
+                        model_id: "faux-1".into(),
+                        thinking_level: Some("off".into()),
+                    }),
+                );
+                let (mode, _terminal, _faux, _temp) = build_mode_with_store(Arc::clone(&store)).await;
+                let manager = SessionManager::in_memory(Some(&mode.session().cwd()), None).unwrap();
+                *mode.child_view.borrow_mut() = Some(ChildAgentView {
+                    transcript_path: None,
+                    agent_id: child_id.clone(),
+                    live_session: None,
+                    live_event_subscription: None,
+                    session_manager: Some(Arc::new(Mutex::new(manager))),
+                    watcher: None,
+                    watch_path: None,
+                    reload_deadline: None,
+                    watch_retry_deadline: None,
+                    reload_retries: 0,
+                });
+                store.select_agent_view(&child_id).unwrap();
+                mode.subscribe_to_multi_agent_store();
+                mode.refresh_selected_agent_footer_override().unwrap();
+                let render = || {
+                    pi_tui::utils::strip_terminal_sequences(JsString::join(mode.footer.borrow_mut().render(200), "\n"))
+                };
+                assert!(render().contains("effort off"));
+                let mut changed = store.get_agent(&child_id).unwrap();
+                changed.model.as_mut().unwrap().thinking_level = Some("high".into());
+                changed.revision += 1;
+                store.publish_lifecycle_coordinator_snapshot(&changed).unwrap();
+                mode.poll_multi_agent_updates();
+                assert!(render().contains("effort high"));
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply() {
         tokio::task::LocalSet::new()
             .run_until(async {

@@ -216,7 +216,6 @@ async function runFactoryOptions(request: Request): Promise<unknown> {
 					setThinkingLevel: () => {},
 					cycleModel: async () => {},
 					prompt: async () => {},
-					subscribe: () => () => {},
 				},
 			};
 		},
