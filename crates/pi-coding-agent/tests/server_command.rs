@@ -165,7 +165,7 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
         json!({
             "id":35,
             "frame":{"id":"rpc-ui-response","type":"session_rpc","sessionId":"s1","runtimeInstanceId":"runtime-1","command":{"type":"extension_ui_response","id":"dialog-1","confirmed":true}},
-            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"control","directQuestion":true}
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"control"}
         }),
         json!({
             "id":25,
