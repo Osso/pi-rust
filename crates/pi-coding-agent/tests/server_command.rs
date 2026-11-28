@@ -40,6 +40,10 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
     let source_agent = tempfile::tempdir().expect("source agent directory");
     let native_state = tempfile::tempdir().expect("native state directory");
     let native_agent = tempfile::tempdir().expect("native agent directory");
+    seed_ended_session(source_state.path(), "saved-ended");
+    seed_ended_session(native_state.path(), "saved-ended");
+    let non_directory_cwd = native_state.path().join("not-a-directory");
+    std::fs::write(&non_directory_cwd, "file").expect("create non-directory cwd");
     let state_env_name = pi_coding_agent::config::env_state_dir();
     let agent_env_name = pi_coding_agent::config::env_agent_dir();
     let source_env = [
@@ -143,6 +147,15 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
             "frame":{"id":"start-5","type":"start_session","cwd":"/tmp","resumeSessionId":"absent-session"}
         }),
         json!({"id":26,"frame":{"id":"attach-3","type":"attach_session","sessionId":"absent-session","mode":"observe"}}),
+        json!({"id":27,"frame":{"id":"start-empty-cwd","type":"start_session","cwd":""}}),
+        json!({
+            "id":28,
+            "frame":{"id":"start-file-cwd","type":"start_session","cwd":non_directory_cwd.display().to_string()}
+        }),
+        json!({
+            "id":29,
+            "frame":{"id":"attach-ended","type":"attach_session","sessionId":"saved-ended","mode":"observe"}
+        }),
     ];
     let mut source = oracle::TsOracle::spawn_with_environment(
         "server-command-oracle.ts",
