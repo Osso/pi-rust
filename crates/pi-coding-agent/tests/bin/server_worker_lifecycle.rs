@@ -17,7 +17,7 @@ use pi_coding_agent::cli::server_daemon::handle_server_command;
 use pi_coding_agent::cli::server_worker::{rpc_command, start_worker};
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, WritableSessionMetadata, get_control_db_path, register_runtime_mailbox_listener,
-    write_session_metadata,
+    retire_runtime_mailbox_listener, write_session_metadata,
 };
 use pi_coding_agent::core::session_manager::SessionManager;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
@@ -37,6 +37,8 @@ fn main() {
         .build()
         .expect("test runtime builds");
     if arguments.iter().any(|argument| argument == "--daemon-server") {
+        let listener_pid = std::process::id().to_string();
+        let _listener_pid = ProcessEnvironment::set("PI_SERVER_WORKER_TEST_LISTENER_PID", &listener_pid);
         let status = runtime
             .block_on(handle_server_command(&["server".to_owned()]))
             .expect("daemon command is handled");
@@ -1330,6 +1332,22 @@ fn run_worker() {
         writeln!(std::io::stdout(), "{}", stringify_lossless(&response)).expect("write worker response");
         std::io::stdout().flush().expect("flush worker response");
     }
+    if persist_session && session_created {
+        let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
+        let listener_pid = std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
+            .expect("daemon listener process ID")
+            .parse::<u32>()
+            .expect("daemon listener process ID is a number");
+        retire_runtime_mailbox_listener(
+            get_control_db_path(state_root),
+            &RuntimeMailboxAddress {
+                agent_id: None,
+                session_id: session_id.into(),
+            },
+            listener_pid,
+        )
+        .expect("retire worker session listener");
+    }
 }
 
 fn append_test_worker_message(session_file: &str, cwd: &Path) {
@@ -1361,13 +1379,17 @@ fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) {
     let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
     let control_db_path = get_control_db_path(state_root);
     let session_path = JsString::from(session_file);
+    let listener_pid = std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
+        .expect("daemon listener process ID")
+        .parse::<u32>()
+        .expect("daemon listener process ID is a number");
     register_runtime_mailbox_listener(
         control_db_path.clone(),
         &RuntimeMailboxAddress {
             agent_id: None,
             session_id: session_id.into(),
         },
-        std::process::id(),
+        listener_pid,
         Some(&session_path),
         Default::default(),
     )
