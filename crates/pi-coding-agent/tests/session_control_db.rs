@@ -1783,8 +1783,13 @@ fn concurrent_writers_share_the_database_without_loss() {
 fn detached_artifact_listing_filters_by_label_and_lifecycle() {
     let (_dir, db) = temp_db();
     let session_path = "/sessions/main.jsonl";
+    let now = pi_js_compat::date::js_now_millis() as i64;
+    let created_at = pi_coding_agent::utils::iso_time::format_iso_millis(now - 2_000);
+    let completed_at = pi_coding_agent::utils::iso_time::format_iso_millis(now - 1_000);
+    let cutoff = pi_coding_agent::utils::iso_time::format_iso_millis(now);
     let mut completed = agent_node("bash_1", Some("main"), AgentLifecycle::Completed);
-    completed.updated_at = "2026-06-21T00:00:01.000Z".into();
+    completed.created_at = created_at.clone().into();
+    completed.updated_at = completed_at.into();
     completed.result = Some(AgentResult {
         summary: None,
         file_refs: Some(vec![AgentFileReference {
@@ -1802,6 +1807,8 @@ fn detached_artifact_listing_filters_by_label_and_lifecycle() {
     )
     .expect("bootstrap");
     let mut other = agent_node("other", Some("main"), AgentLifecycle::Completed);
+    other.created_at = created_at.clone().into();
+    other.updated_at = created_at.into();
     other.result = Some(AgentResult {
         summary: None,
         file_refs: Some(vec![AgentFileReference {
@@ -1819,11 +1826,13 @@ fn detached_artifact_listing_filters_by_label_and_lifecycle() {
     )
     .expect("bootstrap");
 
-    let records = pi_coding_agent::core::session_control_db::list_detached_artifact_agents_updated_at_or_before(
-        &db,
-        "2026-06-21T00:00:02.000Z",
-    )
-    .expect("records");
+    assert!(
+        read_multi_agent_agent(&db, session_path, "other").unwrap().is_some(),
+        "label exclusion must not be caused by retention"
+    );
+    let records =
+        pi_coding_agent::core::session_control_db::list_detached_artifact_agents_updated_at_or_before(&db, &cutoff)
+            .expect("records");
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].agent.id, "bash_1");
 }

@@ -503,7 +503,7 @@ fn metadata(session_path: &str, id: &str) -> Value {
     })
 }
 
-fn agent(id: &str, lifecycle: &str) -> Value {
+fn agent(id: &str, lifecycle: &str, created_at: &str) -> Value {
     json!({
         "id": id,
         "parentId": "main",
@@ -511,15 +511,15 @@ fn agent(id: &str, lifecycle: &str) -> Value {
         "agentType": "scout",
         "lifecycle": lifecycle,
         "revision": 1,
-        "createdAt": "2026-06-21T00:00:00.000Z",
-        "updatedAt": "2026-06-21T00:00:00.000Z",
+        "createdAt": created_at,
+        "updatedAt": created_at,
         "cwd": "/repo",
         "permission": { "policy": "on-request", "narrowed": true },
     })
 }
 
-fn artifact_agent(id: &str, lifecycle: &str, updated_at: &str, label: &str) -> Value {
-    let mut agent = agent(id, lifecycle);
+fn artifact_agent(id: &str, lifecycle: &str, created_at: &str, updated_at: &str, label: &str) -> Value {
+    let mut agent = agent(id, lifecycle, created_at);
     let Value::Object(fields) = &mut agent else {
         unreachable!("agent fixture is an object");
     };
@@ -546,7 +546,7 @@ fn health_record(session_id: &str, pid: u32, status: &str, updated_at: &str) -> 
     })
 }
 
-fn script(db: &str) -> Vec<Value> {
+fn script(db: &str, now: &str) -> Vec<Value> {
     let recipient = json!({"sessionId": "reader", "agentId": null});
     let sender = json!({"sessionId": "sender", "agentId": null});
     let stored = json!({
@@ -556,15 +556,15 @@ fn script(db: &str) -> Vec<Value> {
         "storeRef": {"sessionPath": "/sessions/sender.jsonl", "messageId": "message_1"},
         "message": {
             "body": "stored",
-            "createdAt": "2026-06-21T00:00:00.000Z",
+            "createdAt": now,
             "fromAgentId": "main",
             "id": "message_1",
             "kind": "message",
             "status": "pending",
             "toAgentId": "main",
-            "updatedAt": "2026-06-21T00:00:00.000Z",
+            "updatedAt": now,
         },
-        "updatedAt": "2026-06-21T00:00:00.000Z",
+        "updatedAt": now,
     });
     let mut steps = vec![
         json!({"op":"call","args":["writeSessionMetadata",[db, metadata("/sessions/a.jsonl", "id-a")]]}),
@@ -637,8 +637,8 @@ fn script(db: &str) -> Vec<Value> {
         json!({"op":"call","args":["enqueueStoredRuntimeMailboxMessage",[db, stored]]}),
         json!({"op":"call","args":["listRuntimeMailboxMessages",[db]]}),
         json!({"op":"call","args":["readRuntimeMailboxMessage",[db, 1]]}),
-        json!({"op":"call","args":["bootstrapMultiAgentAgent",[db, "/sessions/agents.jsonl", "agent_1", agent("agent_1", "running")]]}),
-        json!({"op":"call","args":["bootstrapMultiAgentAgent",[db, "/sessions/agents.jsonl", "agent_2", agent("agent_2", "completed")]]}),
+        json!({"op":"call","args":["bootstrapMultiAgentAgent",[db, "/sessions/agents.jsonl", "agent_1", agent("agent_1", "running", now)]]}),
+        json!({"op":"call","args":["bootstrapMultiAgentAgent",[db, "/sessions/agents.jsonl", "agent_2", agent("agent_2", "completed", now)]]}),
         json!({"op":"call","args":["readMultiAgentAgent",[db, "/sessions/agents.jsonl", "agent_1"]]}),
         json!({"op":"call","args":["readMultiAgentAgents",[db, "/sessions/agents.jsonl", ["agent_1","agent_2","missing"]]]}),
         json!({"op":"call","args":["readMultiAgentState",[db, "/sessions/agents.jsonl"]]}),
@@ -650,23 +650,53 @@ fn script(db: &str) -> Vec<Value> {
     steps
 }
 
+fn assert_retained_rows(step: &Value, output: &Value) {
+    let function = step["args"][0].as_string().unwrap().to_utf8().unwrap();
+    match function.as_str() {
+        "enqueueStoredRuntimeMailboxMessage" => {
+            assert_eq!(output["ok"], json!(true));
+            assert_eq!(output["value"], json!(1));
+        }
+        "listRuntimeMailboxMessages" => {
+            assert_eq!(output["ok"], json!(true));
+            let messages = output["value"].as_array().unwrap();
+            assert_eq!(messages.len(), 1);
+            assert_eq!(messages[0]["body"], json!("stored"));
+        }
+        "readRuntimeMailboxMessage" => {
+            assert_eq!(output["ok"], json!(true));
+            assert_eq!(output["value"]["body"], json!("stored"));
+        }
+        "readMultiAgentAgents" => {
+            assert_eq!(output["ok"], json!(true));
+            let agents = output["value"].as_array().unwrap();
+            assert_eq!(agents.len(), 2);
+            assert_eq!(agents[0]["id"], json!("agent_1"));
+            assert_eq!(agents[1]["id"], json!("agent_2"));
+        }
+        _ => {}
+    }
+}
+
 #[test]
 fn operation_scripts_match_the_pinned_typescript_module() {
     let (_directory, rust_db) = temp_db();
     let mut oracle = oracle::TsOracle::spawn("control-db-oracle.mts", "session-names:packages/coding-agent/src");
     let (_oracle_directory, oracle_db) = temp_db();
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let request = json!({
         "id": 9001,
-        "steps": script(&oracle_db),
+        "steps": script(&oracle_db, &now),
     });
     let response = oracle.request(&request);
     assert_eq!(response["ok"], Value::Bool(true), "oracle failed: {response:?}");
     let oracle_outputs = response["output"].as_array().expect("oracle output").clone();
-    let rust_steps = script(&rust_db);
+    let rust_steps = script(&rust_db, &now);
     assert_eq!(oracle_outputs.len(), rust_steps.len());
 
     for (index, step) in rust_steps.iter().enumerate() {
         let expected = &oracle_outputs[index];
+        assert_retained_rows(step, expected);
         let actual = execute_step(step);
         match (expected.get("ok"), actual) {
             (Some(Value::Bool(true)), Ok(value)) => {
@@ -746,15 +776,18 @@ fn detached_artifact_listing_reads_source_and_rust_databases() {
     let (_source_directory, source_db) = temp_db();
     let (_rust_directory, rust_db) = temp_db();
     let mut oracle = oracle::TsOracle::spawn("control-db-oracle.mts", "session-names:packages/coding-agent/src");
+    let base = pi_js_compat::date::js_now_millis() as i64 - 10_000;
+    let time = |seconds| pi_coding_agent::utils::iso_time::format_iso_millis(base + seconds * 1_000);
+    let created = time(0);
     let agents = [
-        artifact_agent("eligible-bash", "completed", "2026-06-21T00:00:01.000Z", "Bash output"),
-        artifact_agent("eligible-pyrun", "failed", "2026-06-21T00:00:02.000Z", "Pyrun output"),
-        artifact_agent("excluded-label", "completed", "2026-06-21T00:00:01.000Z", "Other"),
-        artifact_agent("excluded-running", "running", "2026-06-21T00:00:01.000Z", "Bash output"),
-        artifact_agent("excluded-new", "completed", "2026-06-21T00:00:10.000Z", "Bash output"),
+        artifact_agent("eligible-bash", "completed", &created, &time(1), "Bash output"),
+        artifact_agent("eligible-pyrun", "failed", &created, &time(2), "Pyrun output"),
+        artifact_agent("excluded-label", "completed", &created, &time(1), "Other"),
+        artifact_agent("excluded-running", "running", &created, &time(1), "Bash output"),
+        artifact_agent("excluded-new", "completed", &created, &time(10), "Bash output"),
     ];
     let session_path = "/sessions/artifacts.jsonl";
-    let cutoff = "2026-06-21T00:00:05.000Z";
+    let cutoff = time(5);
     let mut source_steps = agents
         .iter()
         .map(|agent| {
@@ -780,14 +813,22 @@ fn detached_artifact_listing_reads_source_and_rust_databases() {
         )
         .expect("native bootstrap");
     }
+    for path in [&source_db, &rust_db] {
+        assert!(
+            read_multi_agent_agent(path, session_path, "excluded-label")
+                .unwrap()
+                .is_some(),
+            "label exclusion must not be caused by retention"
+        );
+    }
     let rust_reads_source = to_value(
-        list_detached_artifact_agents_updated_at_or_before(&source_db, cutoff).expect("native read of source rows"),
+        list_detached_artifact_agents_updated_at_or_before(&source_db, &cutoff).expect("native read of source rows"),
     )
     .expect("serialize native listing");
     assert_eq!(rust_reads_source, source_records, "native read of source rows differs");
 
     let rust_records =
-        to_value(list_detached_artifact_agents_updated_at_or_before(&rust_db, cutoff).expect("native listing"))
+        to_value(list_detached_artifact_agents_updated_at_or_before(&rust_db, &cutoff).expect("native listing"))
             .expect("serialize native records");
     let source_reads_rust = oracle.request(&json!({
         "id": 9204,
@@ -803,6 +844,10 @@ fn detached_artifact_listing_reads_source_and_rust_databases() {
         "source read of native rows differs"
     );
     assert_eq!(rust_records, source_records, "source and native databases differ");
+    let records = rust_records.as_array().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["agent"]["id"], json!("eligible-bash"));
+    assert_eq!(records[1]["agent"]["id"], json!("eligible-pyrun"));
 }
 
 #[test]
