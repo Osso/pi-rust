@@ -313,10 +313,10 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		const session = (started.data as Frame).session as Frame;
 		const sessionId = session.sessionId as string;
 		const runtimeInstanceId = session.runtimeInstanceId as string;
-		const archiveActive = await client.request("archive_session", { sessionId }, "archive-active");
 		await client.waitForEvent(
 			(event) => event.type === "session_updated" && (event.session as Frame).sessionId === sessionId,
 		);
+		const archiveActive = await client.request("archive_session", { sessionId }, "archive-active");
 		const attached = await client.request("attach_session", { sessionId, mode: "control" });
 		if (attached.success !== true) throw new Error(`Source attach failed: ${JSON.stringify(attached)}`);
 		traceSourceStage("send prompt and wait for provider request");
