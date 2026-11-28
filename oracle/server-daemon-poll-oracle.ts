@@ -160,10 +160,19 @@ async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket
 	mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
 	const cliPath = join(packageDir, "src/cli.ts");
 	const preloadPath = join(packageDir, "test/suite/fixtures/headless-pi-provider-preload.ts");
+	const settingsPath = join(paths.agentDir, "settings.json");
+	writeFileSync(
+		settingsPath,
+		JSON.stringify({
+			approvalPolicy: "auto-approve",
+			approvalPreset: "auto-approve",
+			agents: { background: { context: "fresh" } },
+			disabledExtensions: ["claude-memory-enrich"],
+		}),
+	);
 	const settingsModule = await import(pathToFileURL(join(packageDir, "src/core/settings-manager.ts")).href);
 	const settings = settingsModule.SettingsManager.create(paths.workspaceDir, paths.agentDir, { projectTrusted: true });
 	settings.setDefaultModelAndProvider("headless-faux", "headless-faux-1");
-	const settingsPath = join(paths.agentDir, "settings.json");
 	const storedSettings = JSON.parse(readFileSync(settingsPath, "utf8")) as Frame;
 	storedSettings.approvalPolicy = "auto-approve";
 	storedSettings.approvalPreset = "auto-approve";
