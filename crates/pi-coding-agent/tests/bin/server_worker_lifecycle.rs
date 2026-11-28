@@ -214,13 +214,22 @@ async fn dispatch_daemon_polling() {
 
     let session_file = JsString::from(session_file.display().to_string());
     let worker_cwd = JsString::from(project_dir.path().display().to_string());
-    verify_active_worker_updates(&mut client, &session_id, &runtime_id, &session_file, &worker_cwd).await;
+    verify_active_worker_updates(
+        &mut client,
+        &socket_path,
+        &session_id,
+        &runtime_id,
+        &session_file,
+        &worker_cwd,
+    )
+    .await;
     drop(client);
     stop_daemon(&mut server).await;
 }
 
 async fn verify_active_worker_updates(
     client: &mut BufReader<UnixStream>,
+    socket_path: &Path,
     session_id: &JsString,
     runtime_id: &JsString,
     session_file: &JsString,
@@ -354,6 +363,15 @@ async fn verify_active_worker_updates(
         stringify_lossless(expected_rpc),
         "forwarded RPC response matches the frozen worker boundary"
     );
+    verify_observer_rpc(
+        &mut source,
+        socket_path,
+        session_id,
+        runtime_id,
+        session_file,
+        worker_cwd,
+    )
+    .await;
 
     let (rpc, mut rpc_events) = send_daemon_command(
         client,
@@ -422,6 +440,97 @@ async fn verify_active_worker_updates(
     assert_eq!(
         removed_session.get("sessionId").and_then(JsValue::as_string),
         Some(session_id)
+    );
+}
+
+async fn verify_observer_rpc(
+    source: &mut source_oracle::TsOracle,
+    socket_path: &Path,
+    session_id: &JsString,
+    runtime_id: &JsString,
+    session_file: &JsString,
+    worker_cwd: &JsString,
+) {
+    let worker = |request_number, attachment_mode: Option<&str>, rpc_responses: &[&str]| {
+        let mut fields = vec![
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+            ("sessionPath", JsValue::String(session_file.clone())),
+            ("cwd", JsValue::String(worker_cwd.clone())),
+            ("testEnv", JsValue::String("from-overlay".into())),
+            ("requestNumber", JsValue::Number(request_number)),
+            (
+                "rpcResponses",
+                JsValue::Array(
+                    rpc_responses
+                        .iter()
+                        .map(|command| JsValue::String((*command).into()))
+                        .collect(),
+                ),
+            ),
+        ];
+        if let Some(mode) = attachment_mode {
+            fields.push(("attachmentMode", JsValue::String(mode.into())));
+        }
+        JsValue::object(fields)
+    };
+    let attach_frame = JsValue::object([
+        ("id", JsValue::String("observer-attach".into())),
+        ("type", JsValue::String("attach_session".into())),
+        ("sessionId", JsValue::String(session_id.clone())),
+        ("mode", JsValue::String("observe".into())),
+    ]);
+    let source_attach = source.request(&JsValue::object([
+        ("id", JsValue::Number(3.0)),
+        ("frame", attach_frame.clone()),
+        (
+            "worker",
+            worker(7.0, None, &["get_state", "get_messages", "get_agents"]),
+        ),
+    ]));
+    let expected_attach = source_attach
+        .get("result")
+        .and_then(|result| result.get("responses"))
+        .and_then(JsValue::as_array)
+        .and_then(|responses| responses.first())
+        .expect("frozen observer attach response");
+    let socket = UnixStream::connect(socket_path)
+        .await
+        .expect("daemon accepts observer client");
+    let mut observer = BufReader::new(socket);
+    let (attached, _) = send_daemon_command(&mut observer, attach_frame, "observer-attach").await;
+    let actual_data = attached.get("data").expect("observer attach data");
+    let expected_data = expected_attach.get("data").expect("frozen observer attach data");
+    for key in ["runtimeInstanceId", "firstSequence", "mode", "snapshot"] {
+        assert_eq!(actual_data.get(key), expected_data.get(key), "observer attach {key}");
+    }
+
+    let frame = JsValue::object([
+        ("id", JsValue::String("observer-state".into())),
+        ("type", JsValue::String("session_rpc".into())),
+        ("sessionId", JsValue::String(session_id.clone())),
+        ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+        (
+            "command",
+            JsValue::object([("type", JsValue::String("get_state".into()))]),
+        ),
+    ]);
+    let source_rpc = source.request(&JsValue::object([
+        ("id", JsValue::Number(4.0)),
+        ("frame", frame.clone()),
+        ("worker", worker(10.0, Some("observe"), &["get_state"])),
+    ]));
+    let expected_rpc = source_rpc
+        .get("result")
+        .and_then(|result| result.get("responses"))
+        .and_then(JsValue::as_array)
+        .and_then(|responses| responses.first())
+        .expect("frozen observer RPC response");
+    let (response, _) = send_daemon_command(&mut observer, frame, "observer-state").await;
+    assert_eq!(
+        stringify_lossless(&response),
+        stringify_lossless(expected_rpc),
+        "observer read-only RPC matches the frozen handler"
     );
 }
 
