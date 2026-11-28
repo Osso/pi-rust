@@ -697,6 +697,107 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
     );
 }
 
+#[tokio::test]
+async fn list_questions_merges_local_and_cached_spoke_summaries() {
+    let source_state = tempfile::tempdir().expect("source state directory");
+    let source_agent = tempfile::tempdir().expect("source agent directory");
+    let native_state = tempfile::tempdir().expect("native state directory");
+    let native_agent = tempfile::tempdir().expect("native agent directory");
+    let state_env_name = pi_coding_agent::config::env_state_dir();
+    let agent_env_name = pi_coding_agent::config::env_agent_dir();
+    let source_env = [
+        (
+            state_env_name.as_str(),
+            OsString::from(source_state.path().display().to_string()),
+        ),
+        (
+            agent_env_name.as_str(),
+            OsString::from(source_agent.path().display().to_string()),
+        ),
+        ("PI_SERVER_HOST_ID", OsString::from("hub-host")),
+    ];
+    let native_env = [
+        (state_env_name, native_state.path().display().to_string()),
+        (agent_env_name, native_agent.path().display().to_string()),
+        ("PI_SERVER_HOST_ID".to_owned(), "hub-host".to_owned()),
+    ];
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let _environment = EnvironmentGuard::new(&native_env);
+    let remote_question = json!({"questionId":"spoke-q","sessionId":"spoke-session","state":"pending"});
+    let frame = json!({"id":"questions","type":"list_questions"});
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    let expected = source_request(
+        &mut source,
+        &json!({
+            "id":1,
+            "frame":frame.clone(),
+            "hub":{"hostId":"hub-host","spokeHostId":"spoke-host","questions":[remote_question.clone()]},
+            "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","directQuestion":true}
+        }),
+    );
+
+    let mut hub = ServerHub::new("hub-host".into());
+    let link = hub
+        .register("spoke-host".into(), "spoke-instance".into(), Arc::new(|_| {}))
+        .expect("register spoke");
+    hub.accept(
+        &link,
+        &parse_frame(json!({
+            "type":"question_updated",
+            "client":"hub",
+            "question":remote_question
+        })),
+    );
+    let output = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let output_sink = Arc::clone(&output);
+    let client = Arc::new(Mutex::new(Client {
+        send: Arc::new(move |response| output_sink.lock().expect("client output lock").push(response)),
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+    }));
+    let state = ServerState {
+        workers: Arc::new(Mutex::new(IndexMap::from([(
+            JsString::from("s1"),
+            Arc::new(Mutex::new(worker_state(WorkerSetup::DirectQuestion))),
+        )]))),
+        server_instance_id: "server-instance".into(),
+        revisions: Arc::new(Mutex::new(RevisionCounters {
+            sessions: 3,
+            questions: 4,
+        })),
+        publish_updates: Arc::new(|| {}),
+        hub: Mutex::new(Some(hub)),
+    };
+    handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
+    let actual = stringify_lossless(&JsValue::object([
+        (
+            "responses",
+            JsValue::Array(output.lock().expect("client output lock").clone()),
+        ),
+        ("writes", JsValue::Array(Vec::new())),
+    ]));
+    let expected = stringify_lossless(expected.get("result").expect("oracle result"));
+    let expected = expected.replace(
+        &source_state.path().display().to_string(),
+        &native_state.path().display().to_string(),
+    );
+    assert_eq!(actual, expected);
+    assert!(
+        client
+            .lock()
+            .expect("client lock")
+            .subscriptions
+            .lock()
+            .expect("subscriptions lock")
+            .contains(&pi_coding_agent::cli::server_command::Subscription::Questions)
+    );
+}
+
 fn source_request(source: &mut oracle::TsOracle, request: &Value) -> JsValue {
     let request = parse_lossless(request.to_string()).expect("source request parses");
     source.request(&request)
