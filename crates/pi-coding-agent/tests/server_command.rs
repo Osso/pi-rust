@@ -2,7 +2,9 @@
 mod oracle;
 
 use std::ffi::OsString;
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use indexmap::{IndexMap, IndexSet};
 use pi_coding_agent::cli::server_command::{
@@ -18,6 +20,7 @@ use pi_coding_agent::core::session_control_db::{
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
+use tokio::sync::Mutex as AsyncMutex;
 
 #[derive(Clone, Copy)]
 enum WorkerSetup {
@@ -56,6 +59,104 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
         let expected = expected.get("result").expect("oracle result");
         assert_eq!(actual, stringify_lossless(expected), "frozen request: {request}");
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn failed_direct_answer_write_keeps_the_question_pending() {
+    let temp = tempfile::tempdir().expect("create pipe marker directory");
+    let marker = temp.path().join("stdin-closed");
+    let script = "exec 0<&-; printf ready > \"$1\"; sleep 30";
+    let mut child = tokio::process::Command::new("sh")
+        .args(["-c", script, "sh"])
+        .arg(&marker)
+        .stdin(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn worker with closed stdin");
+    let stdin = child.stdin.take().expect("worker stdin pipe");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !marker.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("worker closed stdin");
+
+    let worker = Arc::new(Mutex::new(Worker {
+        child: None,
+        stdin: Some(Arc::new(AsyncMutex::new(stdin))),
+        session_id: "s1".into(),
+        session_path: None,
+        cwd: "/tmp".into(),
+        name: None,
+        runtime_instance_id: "runtime-1".into(),
+        sequence: 0,
+        request_number: 0,
+        pending: IndexMap::new(),
+        clients: Vec::new(),
+        direct_questions: IndexMap::from([(
+            JsString::from("q1"),
+            DirectQuestion {
+                dialog_id: "dialog-1".into(),
+                tool_call_id: "tool-1".into(),
+                blocking: true,
+                created_at: "2026-11-27T12:00:00.000Z".into(),
+                questions: JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+            },
+        )]),
+        answered_direct_questions: IndexMap::new(),
+        stderr: JsString::default(),
+    }));
+    let workers = Arc::new(Mutex::new(IndexMap::from([(
+        JsString::from("s1"),
+        Arc::clone(&worker),
+    )])));
+    let responses = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let response_sink = Arc::clone(&responses);
+    let client = Arc::new(Mutex::new(Client {
+        send: Arc::new(move |frame| response_sink.lock().expect("response lock").push(frame)),
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+    }));
+    let state = ServerState {
+        workers,
+        server_instance_id: "server-instance".into(),
+        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
+        publish_updates: Arc::new(|| {}),
+        hub: Mutex::new(None),
+    };
+
+    handle_command(
+        parse_frame(json!({
+            "id":"answer-failure",
+            "type":"answer_question",
+            "questionId":"q1",
+            "answers":{"Name":"Alice"}
+        })),
+        client,
+        &state,
+    )
+    .await;
+
+    let worker = worker.lock().expect("worker state lock");
+    assert!(worker.direct_questions.contains_key("q1"));
+    assert!(!worker.answered_direct_questions.contains_key("q1"));
+    let response = responses
+        .lock()
+        .expect("response lock")
+        .last()
+        .cloned()
+        .expect("write failure response");
+    assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(false));
+    assert_eq!(
+        response
+            .get("error")
+            .and_then(|error| error.get("code"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("server_error"))
+    );
 }
 
 #[tokio::test]
