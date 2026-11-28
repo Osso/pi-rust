@@ -11,7 +11,7 @@ Native: `crates/pi-coding-agent/src/main.rs`, binary `src/bin/pi.rs`.
 
 **Rust mapping:** `main.rs::create_interactive_orchestration_controls` now accepts `AgentSessionRuntime` and reads its current session ID inside both callbacks. RPC startup passes `RpcAgentControls { store, steer }` when `FirstPartyOrchestration` exists. `example_rpc_demo_harness` and `pi_mode_harness` pass `None` for the widened RPC API.
 
-**Proof status:** this code compiles in the focused `suite_core_4 question_center::` run, but no behavioral test yet checks main's callback after a runtime session change. The new `server` CLI dispatch remains unimplemented in Rust.
+**Proof status:** this code compiles in the focused `suite_core_4 question_center::` run, but no behavioral test yet checks main's callback after a runtime session change. **VERIFIED (Rust process boundary):** `main.rs` dispatches `server` before question and control commands; `tests/server_daemon.rs` starts the actual `pi server` and `pi server --stdio`/`--link` entry paths.
 
 ## Re-pin audit — 258073c32
 

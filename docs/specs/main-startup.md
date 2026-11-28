@@ -15,7 +15,7 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 - [x] Register first-party extensions in pinned order, including `claude-bridge`, `exit-command`, `periodic-checks`, `supervisor-session`, and `t3-code`.
 - [x] Reject a nonempty `--provider` without a nonempty `--model`; resolve file arguments from the startup working directory after worktree selection.
 - [x] Report runtime diagnostics once, including model-registry errors before `--list-models`; the list command must not print a duplicate warning. Show no-model login guidance only when no model was restored.
-- [ ] Dispatch `pi server` before question and control commands.
+- [x] Dispatch `pi server` before question and control commands.
 - [ ] Pass the first-party multi-agent store and steering callback to RPC mode when orchestration is available; use the runtime's current session ID when callbacks run.
 
 ## How it works
@@ -34,10 +34,11 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 - `crates/pi-coding-agent/tests/differential_catalog_startup.rs`: fresh catalog loading before registry/list-model output and offline-refresh cache preservation.
 - `crates/pi-coding-agent/tests/export_terminal.rs`: existing paths take precedence over external session aliases.
 - `crates/pi-coding-agent/tests/differential_migrations.rs`: frozen/native auth-write failure and retry.
+- `crates/pi-coding-agent/tests/server_daemon.rs`: actual `pi` process dispatches daemon, `--stdio`, and `--link` commands.
 
 ## Known gaps (current cycle)
 
-The current-pin `pi server` dispatch and RPC orchestration callback still need focused behavioral proof. See the main trace.
+The RPC orchestration callback after a runtime session change still needs focused behavioral proof. Server dispatch is covered at the process boundary; see the main trace.
 
 ## Out of scope
 

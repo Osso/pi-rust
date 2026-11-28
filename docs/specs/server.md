@@ -10,18 +10,18 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Ignore blank lines, accept CRLF, and report malformed or non-object frames.
 - [x] Reject an incoming frame above 64 MiB with the frozen error text.
 - [x] Resolve `$XDG_RUNTIME_DIR/pi/server.sock` and host identity from the configured environment.
-- [ ] Reject an output frame above 64 MiB with the frozen error text.
+- [x] Reject an output frame above 64 MiB with the frozen error text; include pending output bytes in the aggregate queue limit.
 - [x] Fail with the frozen error when `XDG_RUNTIME_DIR` is missing or empty.
-- [ ] Create the socket directory with mode `0700` and the socket with mode `0600`.
-- [ ] Remove a stale socket on restart, refuse a live socket, and refuse to replace a regular file.
-- [ ] Support the local socket daemon and the `--stdio` / `--link` stream connectors.
+- [x] Create the socket directory with mode `0700` and the socket with mode `0600`.
+- [x] Remove a stale socket on restart, refuse a live socket, and refuse to replace a regular file.
+- [x] Support the local socket daemon and the `--stdio` / `--link` stream connectors.
 
 ### Protocol and sessions
-- [ ] Require protocol version 1 in `hello`; return the frozen host, instance, feature, and question-store fields.
-- [ ] Support session listing, start, stop, delete, rename, archive, attach, detach, and RPC commands.
-- [ ] Keep workers alive when a client disconnects; release them when the worker exits or the daemon shuts down.
-- [ ] Include RPC state, messages, agents, event sequence, and runtime identity in attachment snapshots.
-- [ ] Limit observers to read-only RPC commands and reject identity-changing RPC commands.
+- [x] Require protocol version 1 in `hello`; return the frozen host, instance, feature, and question-store fields.
+- [ ] Complete frozen success/error branch proof for session listing, start, stop, delete, rename, archive, attach, detach, and RPC commands.
+- [ ] Verify worker and attachment cleanup across client disconnect, worker exit, and daemon shutdown.
+- [ ] Verify attachment snapshots include RPC state, messages, agents, event sequence, and runtime identity.
+- [ ] Verify observers can use only read-only RPC commands and identity-changing RPC commands are rejected.
 - [ ] Publish session and question revisions and cancel unanswered questions when their worker ends.
 
 ### Questions and hub
@@ -29,7 +29,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [ ] Accept safe retries of identical direct answers and reject conflicting answers.
 - [x] Route commands and events between hub clients and linked spokes.
 - [x] Keep last-known spoke snapshots while offline, mark their entries stale, and request a refresh after reconnection.
-- [x] Reject duplicate live host links and fail forwarded requests when a spoke disconnects.
+- [x] Reject invalid and duplicate live host links, retry outbound links, and fail forwarded requests when a spoke disconnects.
 
 ## How it works
 - [Server wire trace](../porting/traceability/server-wire.md)
@@ -56,6 +56,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/server_protocol.rs`
+- `crates/pi-coding-agent/tests/server_daemon.rs`
 - `crates/pi-coding-agent/tests/server_command.rs`
 - `crates/pi-coding-agent/tests/server_worker.rs`
 - `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs`
@@ -63,8 +64,10 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/tests/server_question_utils.rs`
 
 ## Known gaps (current cycle)
-- [ ] Finish command and question-handler branch proof; port daemon and spoke-link lifecycle; verify the aggregate queued-output cap.
+- [ ] Finish the remaining command, question-handler, and session-admin branch proof.
+- [ ] Add a process-level comparison for local session/question update polling, revision increments, and cancellation events.
 
 ## Out of scope
 - Recovery of active turns after daemon or host failure; users must resume an ended transcript.
+- SQLite implementation details in `sqlite.ts`; tracked in the misc lane.
 - `pi server --help`; the frozen server contract does not support it.

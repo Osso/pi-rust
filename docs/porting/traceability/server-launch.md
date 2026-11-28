@@ -9,4 +9,4 @@ Source: `packages/coding-agent/src/cli/server-launch.ts` at pin `4d836f6c5`.
 | `removeStaleSocket` regular file / live listener / stale socket | The Rust helper refuses regular files, probes Unix sockets before replacement, and removes a socket that no longer accepts connections. | The same test compares exact refusal messages for regular files and live listeners, then checks stale-socket removal in both runtimes. |
 | Windows socket behavior | No native equivalent is implemented. | **GAP:** the port uses Unix sockets; Windows-specific Node socket/path behavior is not covered by the approved POSIX-only platform boundary. |
 
-The utility is implemented and frozen-tested. Daemon and worker integration remains open. No new dependency was added; Tokio's existing dependency now enables its `net` feature.
+The helper is implemented and frozen-tested. **VERIFIED (Rust process boundary):** the daemon starts a real Unix socket, applies the expected modes, and removes the socket on shutdown; the worker process lifecycle is covered in [server-worker](server-worker.md). No new dependency was added; Tokio's existing dependency now enables its `net` feature.
