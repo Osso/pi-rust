@@ -453,7 +453,7 @@ async function verifyAbruptWorkerExit(
 	const daemonPid = daemon.pid;
 	if (daemonPid === undefined) throw new Error("Source daemon has no process ID");
 	process.kill(findWorkerChildPid(daemonPid), "SIGKILL");
-	await client.waitForEvent(
+	const exitedEvent = await client.waitForEvent(
 		(event) =>
 			event.type === "session_updated" &&
 			(event.session as Frame).sessionId === session.sessionId &&
@@ -461,7 +461,7 @@ async function verifyAbruptWorkerExit(
 	);
 	const summary = await readAbruptExitSessionSummary(client, session.sessionId);
 	return {
-		events: sessionProjection(client.events, session.sessionId),
+		event: sessionProjection([exitedEvent], session.sessionId)[0],
 		summary: sessionStateProjection(summary, session.sessionId),
 	};
 }

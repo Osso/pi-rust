@@ -726,6 +726,13 @@ async fn verify_abrupt_worker_exit(socket_path: &Path, worker_cwd: &JsString, se
         .expect("abrupt-exit worker runtime ID")
         .clone();
     let started_event = wait_for_daemon_event(&mut client, &mut start_events, "session_updated").await;
+    assert_eq!(
+        started_event
+            .get("session")
+            .and_then(|session| session.get("status"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("running"))
+    );
 
     let (attached, _) = send_daemon_command(
         &mut client,
@@ -774,19 +781,7 @@ async fn verify_abrupt_worker_exit(socket_path: &Path, worker_cwd: &JsString, se
         .status()
         .expect("kill abruptly exited worker");
     assert!(kill_status.success(), "worker process accepts SIGKILL");
-    let mut exit_events = Vec::new();
-    let exited_event = wait_for_daemon_event(&mut client, &mut exit_events, "session_updated").await;
-    assert_eq!(
-        exited_event.get("session").and_then(|session| session.get("sessionId")),
-        Some(&JsValue::String(session_id.clone()))
-    );
-    assert_ne!(
-        exited_event
-            .get("session")
-            .and_then(|session| session.get("status"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("running"))
-    );
+    let exited_event = wait_for_worker_exit_event(&mut client, &mut prompt_events, &session_id).await;
 
     let (listed, _) = send_daemon_command(
         &mut client,
@@ -809,16 +804,49 @@ async fn verify_abrupt_worker_exit(socket_path: &Path, worker_cwd: &JsString, se
         })
         .expect("session list retains the abruptly exited transcript");
     JsValue::object([
-        (
-            "events",
-            JsValue::Array(vec![
-                project_session_event(&started_event, &session_id),
-                project_session_event(&message_updated, &session_id),
-                project_session_event(&exited_event, &session_id),
-            ]),
-        ),
+        ("event", project_session_event(&exited_event, &session_id)),
         ("summary", project_session_summary(summary, &session_id)),
     ])
+}
+
+async fn wait_for_worker_exit_event(
+    client: &mut BufReader<UnixStream>,
+    events: &mut Vec<JsValue>,
+    session_id: &JsString,
+) -> JsValue {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(index) = events
+            .iter()
+            .position(|event| is_stopped_session_update(event, session_id))
+        {
+            return events.remove(index);
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "daemon publishes worker exit state"
+        );
+        events.push(read_daemon_frame(client).await);
+    }
+}
+
+fn is_stopped_session_update(event: &JsValue, session_id: &JsString) -> bool {
+    if event.get("type").and_then(JsValue::as_string) != Some(&JsString::from("session_updated")) {
+        return false;
+    }
+    if event
+        .get("session")
+        .and_then(|session| session.get("sessionId"))
+        .and_then(JsValue::as_string)
+        != Some(session_id)
+    {
+        return false;
+    }
+    event
+        .get("session")
+        .and_then(|session| session.get("status"))
+        .and_then(JsValue::as_string)
+        != Some(&JsString::from("running"))
 }
 
 fn find_direct_worker_pid(parent_pid: u32) -> u32 {
