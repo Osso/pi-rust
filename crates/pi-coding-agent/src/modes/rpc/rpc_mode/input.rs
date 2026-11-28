@@ -5,6 +5,7 @@ use pi_js_compat::abort::AbortReason;
 use pi_js_compat::js_json::JsObject;
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 use serde::de::DeserializeOwned;
+use std::path::Path;
 
 fn type_error(message: impl Into<JsString>) -> CallbackError {
     NativeNodeError::from_constructor(NativeErrorClass::TypeError, message.into()).into()
@@ -382,11 +383,7 @@ async fn dispatch_transition(
                 .await?;
             pi_js_compat::js_json!({"cancelled":result.cancelled})
         }
-        "switch_session" => {
-            let path = core_field(command, "sessionPath", "switch_session.sessionPath", "a string")?;
-            let result = state.runtime.switch_session(&path, Default::default()).await?;
-            pi_js_compat::js_json!({"cancelled":result.cancelled})
-        }
+        "switch_session" => dispatch_switch_session(state, command).await?,
         "fork" => {
             let entry = core_field(command, "entryId", "fork.entryId", "a string")?;
             let result = state.runtime.fork(&entry, ForkPosition::Before, None).await?;
@@ -408,6 +405,25 @@ async fn dispatch_transition(
         _ => unreachable!("transition dispatch is selected above"),
     };
     Ok(Some(data))
+}
+
+async fn dispatch_switch_session(state: &Arc<RpcState>, command: &JsValue) -> Result<JsValue, CallbackError> {
+    let Some(path) = command
+        .get("sessionPath")
+        .and_then(JsValue::as_string)
+        .filter(|path| !path.is_empty())
+    else {
+        return Err("sessionPath must be a non-empty string".into());
+    };
+    let transcript = crate::core::session_transcript::read_session_transcript_path(path);
+    if !Path::new(&encode_node_utf8(&transcript)).exists() {
+        return Err((JsString::from("Session not found: ") + path).into());
+    }
+    let result = state.runtime.switch_session(path, Default::default()).await?;
+    if !result.cancelled {
+        resume_interrupted_session(state);
+    }
+    Ok(pi_js_compat::js_json!({"cancelled":result.cancelled}))
 }
 
 async fn dispatch_model(

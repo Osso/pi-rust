@@ -668,10 +668,6 @@ fn rpc_external_core_boundaries_reject_instead_of_coercing_or_dropping() {
             "bash.excludeFromContext",
         ),
         (json!({"type":"export_html","outputPath":17}), "export_html.outputPath"),
-        (
-            json!({"type":"switch_session","sessionPath":17}),
-            "switch_session.sessionPath",
-        ),
         (json!({"type":"fork","entryId":false}), "fork.entryId"),
     ];
     for (index, (mut command, field)) in cases.into_iter().enumerate() {
@@ -1315,6 +1311,108 @@ fn rpc_switch_session_restores_the_original_session_and_rebinds_events() {
     let (_, source_code, source_error) = session.ts.finish();
     let (_, native_code, native_error) = session.rust.finish();
     assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
+}
+
+#[test]
+fn rpc_switch_session_rejects_invalid_and_missing_transcripts_without_creating_them() {
+    let (mut session, root) = Session::start();
+    let (old_source, old_native) = session.command(json!({"id":"before","type":"get_state"}));
+    let cases = [
+        (
+            json!({"id":"absent","type":"switch_session"}),
+            "sessionPath must be a non-empty string",
+        ),
+        (
+            json!({"id":"number","type":"switch_session","sessionPath":17}),
+            "sessionPath must be a non-empty string",
+        ),
+        (
+            json!({"id":"empty","type":"switch_session","sessionPath":""}),
+            "sessionPath must be a non-empty string",
+        ),
+        (
+            json!({"id":"missing","type":"switch_session","sessionPath":"missing.jsonl"}),
+            "Session not found: missing.jsonl",
+        ),
+    ];
+    for (command, error) in cases {
+        let expected =
+            json!({"id":command["id"],"type":"response","command":"switch_session","success":false,"error":error});
+        let (source, native) = session.command(command);
+        assert_eq!(serde_json::from_str::<Value>(&source).unwrap(), expected);
+        session.assert_same(&source, &native);
+    }
+    assert!(!root.path().join("cwd/missing.jsonl").exists());
+    let (source, native) = session.command(json!({"id":"after","type":"get_state"}));
+    for (before, after) in [(old_source, source), (old_native, native)] {
+        let before: Value = serde_json::from_str(&before).unwrap();
+        let after: Value = serde_json::from_str(&after).unwrap();
+        assert_eq!(before["data"]["sessionId"], after["data"]["sessionId"]);
+    }
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!((source_code, native_code), (0, 0));
+    assert_eq!(source_error, native_error);
+}
+
+#[test]
+fn rpc_switch_session_automatically_continues_an_interrupted_archived_transcript() {
+    let (mut session, root) = Session::start();
+    let cwd = root.path().join("cwd");
+    let header = json!({"type":"session","version":3,"id":"rpc-interrupted-session","timestamp":"2026-11-27T00:00:00.000Z","cwd":cwd});
+    let message = json!({"type":"message","id":"a1b2c3d4","parentId":null,"timestamp":"2026-11-27T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"Please finish this request"}],"timestamp":1795737601000.0}});
+    let transcript = format!("{header}\n{message}\n");
+    let archived = zstd::stream::encode_all(transcript.as_bytes(), 0).expect("encode archived fixture");
+    let paths = ["ts", "rust"].map(|runtime| {
+        let dir = root.path().join(runtime).join("sessions");
+        std::fs::write(dir.join("interrupted.jsonl.zst"), &archived).expect("archived session fixture");
+        dir.join("interrupted.jsonl")
+    });
+    session
+        .ts
+        .send(&json!({"id":"switch","type":"switch_session","sessionPath":paths[0]}).to_string());
+    session
+        .rust
+        .send(&json!({"id":"switch","type":"switch_session","sessionPath":paths[1]}).to_string());
+    let (source, native) = session.response("switch");
+    session.assert_same(&source, &native);
+    assert_eq!(
+        serde_json::from_str::<Value>(&native).unwrap()["data"]["cancelled"],
+        false
+    );
+
+    // No explicit continue command: the accepted switch must begin and settle the restored turn.
+    for harness in [&mut session.ts, &mut session.rust] {
+        let settled = |line: &str| line.contains("\"type\":\"agent_settled\"");
+        if !harness.collected.iter().any(|line| settled(line)) {
+            harness.wait_for(settled);
+        }
+    }
+    let (source, native) = session.command(json!({"id":"state","type":"get_state"}));
+    session.assert_same(&source, &native);
+    let state: Value = serde_json::from_str(&native).unwrap();
+    assert_eq!(state["data"]["sessionId"], "rpc-interrupted-session");
+    let (source, native) = session.command(json!({"id":"messages","type":"get_messages"}));
+    session.assert_same(&source, &native);
+    let response: Value = serde_json::from_str(&native).unwrap();
+    let messages = response["data"]["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["content"][0]["text"], "Please finish this request");
+    assert!(messages.iter().any(|message| {
+        message["role"] == "assistant"
+            && message["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["text"] == "Hello there")
+    }));
+    for path in paths {
+        assert!(std::fs::read_to_string(&path).unwrap().contains("Hello there"));
+        assert!(!path.with_extension("jsonl.zst").exists());
+    }
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!((source_code, native_code), (0, 0));
     assert_eq!(source_error, native_error);
 }
 

@@ -81,7 +81,7 @@ dialog broker.
 | `registerSignalHandlers` (historical 4f lines390–407) | `SIGTERM` → shutdown143; POSIX `SIGHUP` → shutdown129 | Historical process proof only; the 258073c32 signal set and repeated-signal behavior are recorded in the re-pin section below. |
 | `prompt` | Emit the success response from the preflight callback, otherwise the error; never block the input loop | `start_prompt` on the local set; differential prompt response + events |
 | `steer`, `follow_up`, `abort`, `interrupt`, `abort_retry`, `abort_bash` | Send-only or queued interrupt. Frozen RPC `interrupt` calls the session method with an empty message, so the session owns queue capture. | `input::dispatch_prompting` passes an empty message to `AgentSession::interrupt` without draining queues first. `differential_rpc_mode::rpc_interrupt_preserves_queued_images_like_frozen` passes 1/1; it checks normalized abort/replacement events, exact user content, images, RPC source, and normalized provider message histories. |
-| `new_session`, `switch_session`, `fork`, `clone` | Runtime transition, one callback-driven rebind when accepted, exact data shapes | `handle_command` and the runtime rebind callback; differential (fork/clone/new_session) plus the RPC demo's full protocol transcript |
+| `new_session`, `switch_session`, `fork`, `clone` | Runtime transition, one callback-driven rebind when accepted, exact data shapes; RPC switch rejects invalid/missing paths, checks the archive-aware transcript path, and continues an interrupted restored session after a non-cancelled switch (`rpc-mode.ts:624–634`) | `dispatch_transition`, `dispatch_switch_session`, runtime rebind, and `resume_interrupted_session`; `rpc_switch_session_rejects_invalid_and_missing_transcripts_without_creating_them`, `rpc_switch_session_automatically_continues_an_interrupted_archived_transcript`, and the settled-session rebind differential |
 | `get_state` | Session snapshot in `RpcSessionState` field order | `session_state`; differential |
 | `set_model`, `cycle_model`, `get_available_models` | Model runtime snapshot and `Model not found: <provider>/<id>` | `handle_command`; differential |
 | `set_thinking_level`, `cycle_thinking_level` | `null` data when cycling is unsupported | `handle_command`; differential |
@@ -166,7 +166,7 @@ The parent approved replacing the server's typed command filter with literal `Js
 | `bash.command` | UTF-16 string | :5807; shell prefix/execution/history |
 | `bash.excludeFromContext` | Boolean, absent | :5841; stored in bash message |
 | `export_html.outputPath` | UTF-16 string or absent/null; reject all other non-null types at the native boundary | `rpc-mode.ts:616` passes raw input; `export-html/index.ts:281–286` uses nullish defaulting then `resolvePath(..., sm.getCwd())` |
-| `switch_session.sessionPath` | UTF-16 string | runtime.switchSession/restore/path handling |
+| `switch_session.sessionPath` | Nonempty UTF-16 string (explicit RPC validation of missing/wrong/empty values) | archive-aware existence check, then runtime.switchSession/restore/path handling |
 | `fork.entryId` | UTF-16 string | runtime.fork/session lookup/lifecycle |
 
 Image representability ruling (parent2026-10-24): reject, do not project or drop. `data` is base64 and `mimeType` is opaque; their unpaired-unit rejection follows the scalar approval. A lossless unknown-property carrier is a separate pi-ai item.
