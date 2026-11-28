@@ -845,6 +845,68 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
 }
 
 #[tokio::test]
+async fn session_admin_error_responses_match_frozen_handlers() {
+    let source_state = tempfile::tempdir().expect("source state directory");
+    let source_agent = tempfile::tempdir().expect("source agent directory");
+    let native_state = tempfile::tempdir().expect("native state directory");
+    let native_agent = tempfile::tempdir().expect("native agent directory");
+    for root in [source_state.path(), native_state.path()] {
+        seed_ended_session(root, "rename-db-failure");
+        seed_ended_session(root, "archive-failure");
+        std::fs::create_dir_all(root.join("sessions/archive-failure.jsonl.zst"))
+            .expect("create conflicting archive target");
+        let database = get_control_db_path(root.display().to_string());
+        Connection::open(database.to_utf8_lossy())
+            .expect("open session database")
+            .execute_batch(
+                "CREATE TRIGGER reject_session_name_update
+                 BEFORE UPDATE OF name ON session_metadata
+                 BEGIN SELECT RAISE(ABORT, 'rename rejected by fixture'); END;",
+            )
+            .expect("install name update failure trigger");
+    }
+
+    let state_env_name = pi_coding_agent::config::env_state_dir();
+    let agent_env_name = pi_coding_agent::config::env_agent_dir();
+    let source_env = [
+        (
+            state_env_name.as_str(),
+            OsString::from(source_state.path().display().to_string()),
+        ),
+        (
+            agent_env_name.as_str(),
+            OsString::from(source_agent.path().display().to_string()),
+        ),
+    ];
+    let native_env = [
+        (state_env_name.clone(), native_state.path().display().to_string()),
+        (agent_env_name.clone(), native_agent.path().display().to_string()),
+    ];
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let _environment = EnvironmentGuard::new(&native_env);
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    for frame in [
+        json!({"id":"invalid-name","type":"rename_session","sessionId":"missing","name":42}),
+        json!({"id":"missing-rename","type":"rename_session","sessionId":"missing","name":"Title"}),
+        json!({"id":"missing-archive","type":"archive_session","sessionId":"missing"}),
+        json!({"id":"db-rename-failure","type":"rename_session","sessionId":"rename-db-failure","name":"Title"}),
+        json!({"id":"archive-failure","type":"archive_session","sessionId":"archive-failure"}),
+    ] {
+        let expected = source_request(&mut source, &json!({"id":1,"frame":frame}));
+        let actual = run_command(frame.clone(), None).await;
+        let expected = stringify_lossless(expected.get("result").expect("oracle result")).replace(
+            &source_state.path().display().to_string(),
+            &native_state.path().display().to_string(),
+        );
+        assert_eq!(actual, expected, "frozen admin error frame: {frame}");
+    }
+}
+
+#[tokio::test]
 async fn escalated_open_and_cancelled_answers_match_frozen_handler() {
     let source_state = tempfile::tempdir().expect("source state directory");
     let source_agent = tempfile::tempdir().expect("source agent directory");
