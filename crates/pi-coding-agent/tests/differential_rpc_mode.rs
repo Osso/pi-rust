@@ -977,21 +977,24 @@ fn rpc_sandbox_selector_saves_session_profile_from_client_dialogs() {
     respond_to_rpc_select(&mut session, "Save sandbox profile to", "session");
     let profile_request = respond_to_rpc_select(&mut session, "Sandbox profile", "Workspace Write");
     assert_eq!(profile_request["options"][0], "Inherit global/project (current)");
-    respond_to_rpc_notification(&mut session, "Theme not initialized. Call initTheme() first.", "error");
-    assert!(
-        !session
-            .ts
-            .collected
-            .iter()
-            .any(|line| line.contains("\"method\":\"setStatus\""))
+    respond_to_rpc_notification(
+        &mut session,
+        "Saved sandbox profile workspace-write to session scope.",
+        "info",
     );
-    assert!(
-        !session
-            .rust
-            .collected
+    let status_lines = |collected: &[String]| {
+        collected
             .iter()
-            .any(|line| line.contains("\"method\":\"setStatus\""))
+            .filter(|line| line.contains("\"method\":\"setStatus\""))
+            .map(|line| session.normalizer.normalize(line))
+            .collect::<Vec<_>>()
+    };
+    let source_status = status_lines(&session.ts.collected);
+    assert!(
+        !source_status.is_empty(),
+        "saved profile must update the sandbox status"
     );
+    assert_eq!(source_status, status_lines(&session.rust.collected));
     assert!(
         session
             .ts

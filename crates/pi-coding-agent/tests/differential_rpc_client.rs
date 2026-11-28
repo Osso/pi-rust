@@ -466,7 +466,10 @@ async fn rpc_client_declared_entry_and_leaf_strings_keep_every_unit() {
     let mut source = oracle::TsOracle::spawn("rpc-client-oracle.mts", SOURCE);
     for (method, data) in [
         ("entries", r#"{"entries":[],"leafId":"\ud800"}"#),
-        ("tree", r#"{"tree":[],"leafId":"\udfff"}"#),
+        (
+            "tree",
+            r#"{"tree":[],"leafId":"\udfff","branchSummarySkipPrompt":false}"#,
+        ),
         (
             "fork_messages",
             r#"{"messages":[{"entryId":"\ud800","text":"\udfff"}]}"#,

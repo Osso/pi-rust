@@ -374,6 +374,12 @@ async function main(): Promise<void> {
 		runtimeDiagnostics,
 	);
 
+	// main.ts:1294 initializes the theme for every app mode before running it.
+	const themeModule = await import(
+		pathToFileURL(resolve(codingAgentRoot, "modes/interactive/theme/theme.ts")).href
+	);
+	themeModule.initTheme(services.settingsManager.getTheme(), false);
+
 	if (mode === "rpc") {
 		const rpcMode = await import(pathToFileURL(modeModulePath).href);
 		await rpcMode.runRpcMode(runtime);
