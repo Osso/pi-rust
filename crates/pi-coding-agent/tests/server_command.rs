@@ -817,12 +817,12 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
         ),
     ];
     let native_env = [
-        (state_env_name, state_dir.path().display().to_string()),
-        (agent_env_name, agent_dir.path().display().to_string()),
+        (state_env_name.clone(), state_dir.path().display().to_string()),
+        (agent_env_name.clone(), agent_dir.path().display().to_string()),
     ];
     let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let _environment = EnvironmentGuard::new(&native_env);
-    let mut hub = ServerHub::new("hub-host".into());
+    let hub = ServerHub::new("hub-host".into());
     let machine_snapshot = hub
         .machines()
         .iter()
