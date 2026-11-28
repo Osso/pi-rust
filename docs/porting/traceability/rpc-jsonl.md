@@ -32,3 +32,7 @@ Direct differential proof invokes the real pinned functions through one persiste
 | Node `StringDecoder("utf8")` | Buffer incomplete sequences; replace malformed/incomplete bytes; preserve BOM | Focused and direct split-scalar, invalid leading/continuation, overlong, surrogate, incomplete-end, BOM, and empty-chunk fixtures |
 
 Approved discrepancy, August 12, 2026: `serialize_json_line` uses exact-pinned `serde_json` for semantic JSON interoperability. It does not reproduce `JSON.stringify` byte spelling for integral `f64`, negative zero, exponent thresholds, or Rust integer values without exact JavaScript Number equivalents. Tests pin the Rust output; differential probes must pin the corresponding TypeScript output instead of asserting equality for those classified cases.
+
+## Re-pin 293fea626 — 42e8ca4cd
+
+`JsonlLineDecoder` in `pi-coding-agent-base/src/jsonl.rs` only scans the new decoded chunk, appends its tail to the accumulated line, and transfers the complete line when it encounters LF. `pending_bytes` reports the UTF-8 length of the decoded tail, excluding incomplete UTF-8 bytes. The existing stream adapter reuses it and preserves detach and EOF delivery. `decoder_reads_long_chunked_lines_with_unicode_separators_in_linear_time`, `decoder_reports_pending_decoded_bytes`, and the pinned `differential_rpc_jsonl` fixtures exercise the change. `readJsonlLines` maps to Rust owning `BufRead::split` iteration over the transcript file; early return drops its file (no separate generator required).

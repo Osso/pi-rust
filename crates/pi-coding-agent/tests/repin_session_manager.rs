@@ -1749,7 +1749,11 @@ fn reciprocal_session_info_listing_progress_and_continue_use_persisted_records()
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_str().unwrap();
     let mut ts = source();
-    let first = created(&mut ts, dir, "listed-first");
+    let frozen = call(
+        &mut ts,
+        json!({"id":1,"mode":"create","cwd":dir,"dir":dir,"sessionId":"listed-first","commands":[{"op":"user","text":"Fix the parser\u{2028}and the lexer\u{2029}"},{"op":"assistant","text":"frozen response"},{"op":"persist"}]}),
+    );
+    let first = frozen["state"]["path"].as_str().unwrap().to_owned();
     let mut native = SessionManager::create(
         &dir.into(),
         Some(&dir.into()),
@@ -1759,7 +1763,9 @@ fn reciprocal_session_info_listing_progress_and_continue_use_persisted_records()
         }),
     )
     .unwrap();
-    native.append_message(user("native prompt 😀")).unwrap();
+    native
+        .append_message(user("Fix the parser\u{2028}and the lexer\u{2029}😀"))
+        .unwrap();
     native.append_message(assistant("native response")).unwrap();
     fs::write(format!("{dir}/invalid.jsonl"), "not JSON\n").unwrap();
     for path in [&first, &native.get_session_file().unwrap().to_utf8().unwrap()] {

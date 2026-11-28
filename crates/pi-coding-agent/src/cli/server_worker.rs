@@ -529,9 +529,9 @@ where
                 Ok(_) => {
                     if bytes.last() == Some(&b'\n') {
                         bytes.pop();
-                        if bytes.last() == Some(&b'\r') {
-                            bytes.pop();
-                        }
+                    }
+                    if bytes.last() == Some(&b'\r') {
+                        bytes.pop();
                     }
                     let line = String::from_utf8_lossy(&bytes);
                     let mut worker = worker.lock().expect("worker state lock");

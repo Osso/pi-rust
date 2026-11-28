@@ -76,3 +76,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 ## Out of scope
 - SQLite implementation details in `sqlite.ts`; tracked in the misc lane.
 - `pi server --help`; the frozen server contract does not support it.
+
+Server frame boundaries are LF only; U+2028 and U+2029 can occur in JSON strings and must remain intact in worker snapshots and events. Long frames are read in time linear in their length.
+
+Hub-link relay frames belong to no client. Each accepted link starts its relay; on `link_hello_ack` the spoke starts its end. Closing the link stops its relay. See [host relay](host-relay.md).

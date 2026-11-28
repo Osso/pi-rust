@@ -14,8 +14,6 @@ pub mod git_worktree;
 pub mod host_relay;
 #[path = "host_relay_protocol.rs"]
 pub mod host_relay_protocol;
-#[path = "host_relay_resident.rs"]
-pub mod host_relay_resident;
 #[path = "host_relay_store.rs"]
 pub mod host_relay_store;
 #[path = "html.rs"]

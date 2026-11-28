@@ -1,14 +1,11 @@
 //! Frozen-source differential and bidirectional inspection relay proof.
-use std::io;
 use std::path::Path;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use crate::shared_oracle as oracle;
-use pi_coding_agent::core::host_relay::{HostRelayOptions, RelayFrame, run_host_relay};
-use pi_coding_agent::core::host_relay_store::{RelayMailbox, next_relay_mailbox};
+use pi_coding_agent::core::host_relay::{HostRelayOptions, RelayFrame, start_host_relay};
+use pi_coding_agent::core::host_relay_store::{RelayMailbox, RelayRole, next_relay_mailbox};
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, WritableSessionMetadata, list_runtime_mailbox_messages, register_runtime_mailbox_listener,
     write_session_goal, write_session_metadata,
@@ -19,7 +16,6 @@ use pi_coding_agent::supervisor::inspect_session::{
 use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json::{self, JsString};
 use serde_json::{Value, json};
-use tokio::io::AsyncWrite;
 
 fn temp() -> (tempfile::TempDir, String) {
     let directory = tempfile::tempdir().unwrap();
@@ -178,48 +174,26 @@ fn local_session_descriptions_match_frozen_metadata_and_transcript_rules() {
     );
 }
 
-#[derive(Clone, Default)]
-struct RecordedOutput(Arc<Mutex<Vec<u8>>>);
-
-impl AsyncWrite for RecordedOutput {
-    fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, bytes: &[u8]) -> Poll<io::Result<usize>> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Poll::Ready(Ok(bytes.len()))
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
-    }
+fn native_protocol(path: &JsString, host: &str, peer: &str, frame: &str) -> Vec<Value> {
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let send = Arc::clone(&frames);
+    let relay = start_host_relay(HostRelayOptions {
+        control_db_path: path.clone(),
+        host: host.into(),
+        peer: peer.into(),
+        role: RelayRole::Spoke,
+        send: Arc::new(move |frame| send.lock().unwrap().push(frame.to_value().to_serde().unwrap())),
+        poll_ms: None,
+        error_pause_ms: None,
+        on_error: Some(Arc::new(|error| panic!("{error:?}"))),
+    });
+    relay.receive(&js_json::parse_lossless(frame).unwrap());
+    relay.stop();
+    frames.lock().unwrap().clone()
 }
 
-async fn native_protocol(path: &JsString, host: &JsString, frames: &[String]) -> Vec<Value> {
-    let input = format!("{}\n", frames.join("\n"));
-    let output = RecordedOutput::default();
-    run_host_relay(
-        input.as_bytes(),
-        output.clone(),
-        HostRelayOptions {
-            control_db_path: path,
-            host: Some(host),
-            poll_ms: Some(20),
-            signal: AbortController::new().signal(),
-        },
-    )
-    .await
-    .unwrap();
-    String::from_utf8(output.0.lock().unwrap().clone())
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
-
-fn source_protocol(ts: &mut oracle::TsOracle, path: &str, frames: &[String]) -> Vec<Value> {
-    let response = ts.request(&json!({"op":"protocol","path":path,"frames":frames}));
+fn source_protocol(ts: &mut oracle::TsOracle, path: &str, peer: &str, frame: &str) -> Vec<Value> {
+    let response = ts.request(&json!({"op":"protocol","path":path,"peer":peer,"frames":[frame]}));
     assert_eq!(response["ok"], true, "{response}");
     let result: Value = serde_json::from_str(response["wire"].as_str().unwrap()).unwrap();
     assert_eq!(result["error"], Value::Null, "{result}");
@@ -228,7 +202,7 @@ fn source_protocol(ts: &mut oracle::TsOracle, path: &str, frames: &[String]) -> 
 
 async fn wait_for_mailbox(path: &JsString, peer: &JsString) -> RelayMailbox {
     for _ in 0..200 {
-        if let Some(message) = next_relay_mailbox(path, peer).unwrap() {
+        if let Some(message) = next_relay_mailbox(path, peer, None).unwrap() {
             return message;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -290,23 +264,16 @@ async fn remote_inspection_crosses_frozen_and_native_relays_in_both_directions()
     let source_target_frames = source_protocol(
         &mut ts,
         &target_db,
-        &[
-            json!({"type":"hello","host":"inspector-host"}).to_string(),
-            RelayFrame::Mailbox(request).to_wire(),
-        ],
+        "inspector-host",
+        &RelayFrame::Mailbox(request).to_wire(),
     );
     assert!(source_target_frames.iter().any(|frame| frame["type"] == "ack"));
-    let response = next_relay_mailbox(&JsString::from(&target_db), &JsString::from("inspector-host"))
+    let response = next_relay_mailbox(&JsString::from(&target_db), &JsString::from("inspector-host"), None)
         .unwrap()
         .unwrap();
     assert!(response.message_id.starts_with("supervisor_response:"));
     let response = RelayFrame::Mailbox(response).to_wire();
-    native_protocol(
-        &native_inspector_path,
-        &JsString::from("inspector-host"),
-        &[json!({"type":"hello","host":"fixture-local"}).to_string(), response],
-    )
-    .await;
+    native_protocol(&native_inspector_path, "inspector-host", "fixture-local", &response);
     let native_result = tokio::time::timeout(Duration::from_secs(4), native_request)
         .await
         .unwrap()
@@ -334,24 +301,21 @@ async fn remote_inspection_crosses_frozen_and_native_relays_in_both_directions()
         wait_for_mailbox(&JsString::from(&source_inspector_db), &JsString::from("native-target")).await;
     let native_target_frames = native_protocol(
         &JsString::from(&native_target_db),
-        &JsString::from("native-target"),
-        &[
-            json!({"type":"hello","host":"fixture-local"}).to_string(),
-            RelayFrame::Mailbox(source_request).to_wire(),
-        ],
-    )
-    .await;
+        "native-target",
+        "fixture-local",
+        &RelayFrame::Mailbox(source_request).to_wire(),
+    );
     assert!(native_target_frames.iter().any(|frame| frame["type"] == "ack"));
-    let response = next_relay_mailbox(&JsString::from(&native_target_db), &JsString::from("fixture-local"))
-        .unwrap()
-        .unwrap();
+    let response = next_relay_mailbox(
+        &JsString::from(&native_target_db),
+        &JsString::from("fixture-local"),
+        None,
+    )
+    .unwrap()
+    .unwrap();
     assert!(response.message_id.starts_with("supervisor_response:"));
     let response = RelayFrame::Mailbox(response).to_wire();
-    source_protocol(
-        &mut ts,
-        &source_inspector_db,
-        &[json!({"type":"hello","host":"native-target"}).to_string(), response],
-    );
+    source_protocol(&mut ts, &source_inspector_db, "native-target", &response);
     let source_result = wait_for_source_inspection(&mut ts, "source-inspection").await;
     assert!(source_result.get("error").is_none());
     let source_text = source_result
@@ -379,7 +343,7 @@ async fn remote_inspection_timeout_and_abort_return_pinned_errors() {
     tokio::time::advance(Duration::from_secs(30)).await;
     assert_eq!(
         timeout.await.unwrap().unwrap_err().to_string(),
-        "No inspection reply from host offline-host; is its relay connected?"
+        "No inspection reply from host offline-host; is its pi server linked to the hub?"
     );
 
     let controller = AbortController::new();

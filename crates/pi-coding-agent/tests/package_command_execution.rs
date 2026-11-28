@@ -182,6 +182,10 @@ impl PackageCommandEffects for FakeEffects {
         Some(60)
     }
 
+    fn command_app_mode(&self) -> AppMode {
+        AppMode::Interactive
+    }
+
     fn entrypoint(&self) -> Option<JsString> {
         self.entrypoint.clone()
     }

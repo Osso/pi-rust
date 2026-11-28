@@ -30,3 +30,5 @@ No open realistic-input item; whole-module audit and existing tests close this s
 ## Out of scope
 
 Windows-only update behavior follows the repository's platform gap.
+
+`pi config` requires a terminal on both stdin and stdout; otherwise it exits 1 with `pi config requires an interactive terminal`.

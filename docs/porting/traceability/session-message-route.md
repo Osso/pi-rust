@@ -17,4 +17,4 @@ Runtime remote messages bypass parent/child local edge lookup, persist recipient
 
 Gap: exotic OS hostname bytes and runtime fault shapes follow the project boundary; host comparison does not normalize user-supplied host text.
 
-Cross-host relay now consumes this canonical queue through the separately ported [protocol](host-relay.md), [SSH client](host-relay-client.md), [resident](host-relay-resident.md), and [store](host-relay-store.md). Their sandboxed/differential proof is recorded there; no live-host delivery is claimed.
+Cross-host relay now consumes this canonical queue through the separately ported [protocol](host-relay.md), [server link](server-relay.md), and [store](host-relay-store.md). Their sandboxed/differential proof is recorded there; no live-host delivery is claimed.

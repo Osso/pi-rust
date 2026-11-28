@@ -918,7 +918,7 @@ async fn interrupt_session_tool_queues_a_remote_interrupt_with_the_reason() {
             host.to_utf8().unwrap()
         ))
     );
-    let relay = next_relay_mailbox(&harness.control_db_path, &host)
+    let relay = next_relay_mailbox(&harness.control_db_path, &host, None)
         .unwrap()
         .expect("remote interrupt is queued for relay");
     assert!(relay.message_id.starts_with("supervisor_interrupt:worker-session:"));
@@ -1037,7 +1037,7 @@ async fn ask_command_stores_prefixed_question_and_queues_remote_delivery() {
     assert_eq!(questions[0].target_host, Some(host.clone()));
     assert_eq!(questions[0].question, "Why did the   build fail?");
 
-    let relay = next_relay_mailbox(&harness.control_db_path, &host)
+    let relay = next_relay_mailbox(&harness.control_db_path, &host, None)
         .unwrap()
         .expect("remote question is queued for relay");
     assert_eq!(relay.message_id, "user_question:1");
@@ -1083,7 +1083,7 @@ async fn ask_command_finds_remote_targets_in_stored_user_questions() {
         *harness.notifications.lock().unwrap(),
         vec![JsString::from("Asked u2. The answer shows in pi questions.")]
     );
-    let relay = next_relay_mailbox(&harness.control_db_path, &host)
+    let relay = next_relay_mailbox(&harness.control_db_path, &host, None)
         .unwrap()
         .expect("new question is queued for the stored remote target");
     assert_eq!(relay.message_id, "user_question:2");
@@ -1392,7 +1392,7 @@ async fn inspect_session_tool_dispatches_remote_host_requests_through_the_relay(
     let request = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             if let Some(message) =
-                next_relay_mailbox(&control_db_path, &JsString::from("remote-fixture.invalid")).unwrap()
+                next_relay_mailbox(&control_db_path, &JsString::from("remote-fixture.invalid"), None).unwrap()
             {
                 break message;
             }

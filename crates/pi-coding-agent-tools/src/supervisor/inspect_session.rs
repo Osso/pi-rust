@@ -218,7 +218,7 @@ async fn wait_for_inspection_reply(
             }
             _ = timeout.as_mut() => {
                 return Err(ControlDbError::new(js_format!(
-                    "No inspection reply from host {}; is its relay connected?",
+                    "No inspection reply from host {}; is its pi server linked to the hub?",
                     target_host
                 )));
             }

@@ -27,8 +27,10 @@ use crate::cli::server_command_handlers::{handle_command, release_client, restor
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_launch::remove_stale_socket;
 use crate::cli::server_question_utils::{WorkerQuestionView, question_updates};
+use crate::cli::server_relay::{LinkRelay, start_link_relay};
 use crate::cli::server_spoke_link::start_spoke_link;
 use crate::cli::server_worker::session_summaries;
+use crate::core::host_relay_store::RelayRole;
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent_base::server_wire::{
     DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, default_hub_command, server_host_id, socket_path,
@@ -403,7 +405,7 @@ async fn serve_connection(
     let (reader, writer) = socket.into_split();
     let (output, mut writer_task) = FrameWriteQueue::spawn(writer);
     let client = create_socket_client(&output, &state, &clients);
-    let mut link = None;
+    let mut link = SocketLink::default();
     let outcome = {
         let read = read_socket_frames(
             reader,
@@ -421,7 +423,12 @@ async fn serve_connection(
         }
     };
     log_connection_exit(&outcome);
+    let is_hub_link = link.token.is_some();
     release_connection(link, &client, &state, &clients);
+    if is_hub_link {
+        // The cached offline link retains a writer; ordinary protocol commands release theirs after responding.
+        output.finish();
+    }
     drop(client);
     drop(output);
     finish_connection_writer(writer_task, outcome).await;
@@ -437,9 +444,16 @@ fn log_connection_exit(outcome: &ConnectionExit) {
     }
 }
 
+#[derive(Default)]
+struct SocketLink {
+    token: Option<HubLinkToken>,
+    relay: Option<LinkRelay>,
+}
+
 #[cfg(unix)]
-fn release_connection(link: Option<HubLinkToken>, client: &SharedClient, state: &ServerState, clients: &ServerClients) {
-    let Some(link) = link else {
+fn release_connection(mut link: SocketLink, client: &SharedClient, state: &ServerState, clients: &ServerClients) {
+    drop(link.relay.take());
+    let Some(link) = link.token else {
         release_protocol_client(client, state, clients);
         return;
     };
@@ -504,7 +518,7 @@ async fn read_socket_frames(
     client: SharedClient,
     state: Arc<ServerState>,
     clients: ServerClients,
-    link: &mut Option<HubLinkToken>,
+    link: &mut SocketLink,
 ) -> Result<(), JsString> {
     let mut decoder = FrameDecoder::default();
     let mut buffer = [0_u8; 8192];
@@ -516,13 +530,13 @@ async fn read_socket_frames(
         if count == 0 {
             return Ok(());
         }
-        for decoded in decoder
-            .push(&buffer[..count])
-            .map_err(|error| JsString::from(error.to_string()))?
-        {
-            if dispatch_socket_frame(decoded, &output, &client, &state, &clients, link).is_break() {
-                return Ok(());
-            }
+        let flow = decoder
+            .push(&buffer[..count], |decoded| {
+                dispatch_socket_frame(decoded, &output, &client, &state, &clients, link)
+            })
+            .map_err(|error| JsString::from(error.to_string()))?;
+        if flow.is_break() {
+            return Ok(());
         }
     }
 }
@@ -534,16 +548,14 @@ fn dispatch_socket_frame(
     client: &SharedClient,
     state: &Arc<ServerState>,
     clients: &ServerClients,
-    link: &mut Option<HubLinkToken>,
+    link: &mut SocketLink,
 ) -> ControlFlow<()> {
     let DecodedFrame::Object(frame) = decoded else {
         let _ = output.enqueue(&invalid_json_response());
         return ControlFlow::Continue(());
     };
-    if let Some(link) = link.as_ref() {
-        if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
-            hub.accept(link, &frame);
-        }
+    if let Some(token) = link.token.as_ref() {
+        dispatch_link_frame(&frame, state, token, link.relay.as_ref());
         return ControlFlow::Continue(());
     }
     let is_hello = frame
@@ -551,12 +563,7 @@ fn dispatch_socket_frame(
         .and_then(JsValue::as_string)
         .is_some_and(|kind| kind == "link_hello");
     if is_hello {
-        let Some(token) = register_link(&frame, output, state) else {
-            return ControlFlow::Break(());
-        };
-        release_protocol_client(client, state, clients);
-        *link = Some(token);
-        return ControlFlow::Continue(());
+        return accept_socket_link(&frame, output, client, state, clients, link);
     }
     let state = Arc::clone(state);
     let client = Arc::clone(client);
@@ -564,6 +571,47 @@ fn dispatch_socket_frame(
         handle_command(frame.as_object().cloned().unwrap_or_default(), client, &state).await;
     });
     ControlFlow::Continue(())
+}
+
+#[cfg(unix)]
+fn dispatch_link_frame(frame: &JsValue, state: &ServerState, token: &HubLinkToken, relay: Option<&LinkRelay>) {
+    let is_relay = frame
+        .get("type")
+        .and_then(JsValue::as_string)
+        .is_some_and(|kind| kind == "relay");
+    if is_relay {
+        if let Some(relay) = relay {
+            relay.receive(frame);
+        }
+    } else if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+        hub.accept(token, frame);
+    }
+}
+
+#[cfg(unix)]
+fn accept_socket_link(
+    frame: &JsValue,
+    output: &FrameWriteQueue,
+    client: &SharedClient,
+    state: &ServerState,
+    clients: &ServerClients,
+    link: &mut SocketLink,
+) -> ControlFlow<()> {
+    let Some((token, peer)) = register_link(frame, output, state) else {
+        return ControlFlow::Break(());
+    };
+    release_protocol_client(client, state, clients);
+    link.token = Some(token);
+    match start_link_relay(RelayRole::Hub, peer, queue_frame_sender(output)) {
+        Ok(relay) => {
+            link.relay = Some(relay);
+            ControlFlow::Continue(())
+        }
+        Err(error) => {
+            eprintln!("pi server connection: {}", encode_node_utf8(&error));
+            ControlFlow::Break(())
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -582,7 +630,7 @@ fn invalid_json_response() -> JsValue {
 }
 
 #[cfg(unix)]
-fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState) -> Option<HubLinkToken> {
+fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState) -> Option<(HubLinkToken, JsString)> {
     let mut guard = state.hub.lock().expect("server hub lock");
     let Some(hub) = guard.as_mut() else {
         return reject_link_hello(output, "not_hub", "This server is not the hub");
@@ -604,7 +652,7 @@ fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState)
         ("hostId", JsValue::String(hub.host_id.clone())),
     ]);
     let _ = output.enqueue(&ack);
-    Some(link)
+    Some((link, host_id.clone()))
 }
 
 #[cfg(unix)]
@@ -628,7 +676,7 @@ fn validate_link_hello<'a>(
 }
 
 #[cfg(unix)]
-fn reject_link_hello(output: &FrameWriteQueue, code: &str, message: &str) -> Option<HubLinkToken> {
+fn reject_link_hello(output: &FrameWriteQueue, code: &str, message: &str) -> Option<(HubLinkToken, JsString)> {
     let response = object([
         ("type", JsValue::String("link_hello_rejected".into())),
         (

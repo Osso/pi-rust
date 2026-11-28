@@ -1,6 +1,7 @@
 //! Hub protocol client and reusable remote tool sessions (`agents-core/src/remote-host.ts`).
 
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::process::Stdio;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
 
@@ -306,14 +307,17 @@ fn accept_hub_read(
     if count == 0 {
         return Err(HUB_CLOSED.into());
     }
-    let frames = decoder
-        .push(&chunk[..count])
+    let decoded = decoder
+        .push(&chunk[..count], |frame| match frame {
+            DecodedFrame::Object(frame) => {
+                hub.accept(frame);
+                ControlFlow::Continue(())
+            }
+            DecodedFrame::Invalid(_) => ControlFlow::Break(()),
+        })
         .map_err(|error| js_format!("Pi server hub connection failed: {}", error.to_string()))?;
-    for frame in frames {
-        match frame {
-            DecodedFrame::Object(frame) => hub.accept(frame),
-            DecodedFrame::Invalid(_) => return Err("Invalid frame from pi server hub".into()),
-        }
+    if decoded.is_break() {
+        return Err("Invalid frame from pi server hub".into());
     }
     Ok(())
 }

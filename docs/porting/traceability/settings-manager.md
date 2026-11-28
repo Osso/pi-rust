@@ -261,3 +261,7 @@ Source reads with `readFileSync(path, "utf-8")` (settings-manager.ts:282); nativ
 ## Re-pin 4d836f6c5 settings type
 
 The frozen `Settings` interface adds optional `server.hub: string` and `server.hubCommand: string[]`. Rust keeps settings as an ordered lossless `JsObject`, so this type-only delta needs no new typed Rust fields. The reciprocal `settings_manager_bidirectional_stale_writers_preserve_unknown_fields` fixture verifies both values survive TypeScript and Rust reloads, unrelated writes, and saves; it passes 1/1 in `suite_core_2`.
+
+## Re-pin 293fea626 — 20f811c34
+
+TS deletes the `Settings.relay` declaration; the native lossless settings object has no typed relay accessor. Removal of the session/availability consumers eliminates its former runtime effect. The bidirectional stale-writer differential retains `relay` as unknown persisted data in both write directions along with `server.hub` and `server.hubCommand`. The Mermaid approved delta is unchanged.

@@ -1,27 +1,16 @@
 //! Supervisor session availability (`supervisor/ensure-running.ts`).
 
 use pi_js_compat::js_format;
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::Arc;
-
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use pi_js_compat::node_error::NativeNodeError;
 
-use crate::core::host_relay_client::RelaySettings;
-use crate::core::host_relay_resident::{ensure_relay_running, is_relay_running, relay_settings_from_global};
 use crate::core::runtime_process::is_verified_pi_runtime_process;
 use crate::core::session_control_db::read_session_health;
 use crate::supervisor::mail::{SupervisorAddress, is_remote_host};
 use crate::utils::paths::process_cwd;
 
-pub type StartRelay = Arc<
-    dyn Fn(JsString, Option<RelaySettings>) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync,
->;
-
 pub struct EnsureSupervisorAvailableInput {
     pub control_db_path: JsString,
-    pub start_relay: Option<StartRelay>,
 }
 
 #[derive(Debug)]
@@ -48,7 +37,6 @@ fn read_configured_supervisor() -> Result<(SupervisorAddress, JsObject), EnsureS
         },
     )
     .map_err(|error| availability_error(error.message().clone()))?;
-    let global_settings = manager.get_global_settings();
     let settings = manager.get_merged_settings();
     let supervisor = settings.get("supervisor").and_then(JsValue::as_object);
     let session_id = supervisor
@@ -61,36 +49,18 @@ fn read_configured_supervisor() -> Result<(SupervisorAddress, JsObject), EnsureS
         .and_then(|settings| settings.get("host"))
         .and_then(JsValue::as_string)
         .cloned();
-    Ok((SupervisorAddress { session_id, host }, global_settings))
+    Ok((SupervisorAddress { session_id, host }, settings))
 }
 
-async fn ensure_remote_relay(
-    input: &EnsureSupervisorAvailableInput,
-    global_settings: &JsObject,
-    address: &SupervisorAddress,
-) -> Result<(), EnsureSupervisorAvailabilityError> {
-    let Some(remote_host) = address.host.as_ref() else {
-        return Err(availability_error("remote Supervisor host is missing"));
-    };
-    let path = input
-        .control_db_path
-        .to_utf8()
-        .map_err(|error| availability_error(error.to_string()))?;
-    if !is_relay_running(&path).map_err(availability_error)? {
-        let settings = relay_settings_from_global(global_settings).map_err(availability_error)?;
-        if let Some(start_relay) = &input.start_relay {
-            start_relay(input.control_db_path.clone(), settings)
-                .await
-                .map_err(availability_error)?;
-        } else {
-            ensure_relay_running(&input.control_db_path, settings.as_ref())
-                .await
-                .map_err(availability_error)?;
-        }
-    }
-    if !is_relay_running(&path).map_err(availability_error)? {
+fn ensure_hub_configured(settings: &JsObject, remote_host: &JsString) -> Result<(), EnsureSupervisorAvailabilityError> {
+    let hub = settings
+        .get("server")
+        .and_then(JsValue::as_object)
+        .and_then(|server| server.get("hub"))
+        .and_then(JsValue::as_string);
+    if hub.is_none_or(JsString::is_empty) {
         return Err(availability_error(js_format!(
-            "the relay to the Supervisor on host {} is not running",
+            "the Supervisor is on host {}, but this host has no pi server hub; set server.hub",
             remote_host
         )));
     }
@@ -110,13 +80,13 @@ fn ensure_local_process(
     Err(EnsureSupervisorAvailabilityError::NotRunning(address.clone()))
 }
 
-/// Resolve the configured Supervisor and verify its local process or remote relay is available.
+/// Resolve the configured Supervisor and verify its local process or remote hub configuration.
 pub async fn ensure_supervisor_available(
     input: EnsureSupervisorAvailableInput,
 ) -> Result<SupervisorAddress, EnsureSupervisorAvailabilityError> {
-    let (configured, global_settings) = read_configured_supervisor()?;
-    if is_remote_host(configured.host.as_ref()) {
-        ensure_remote_relay(&input, &global_settings, &configured).await?;
+    let (configured, settings) = read_configured_supervisor()?;
+    if let Some(host) = configured.host.as_ref().filter(|host| is_remote_host(Some(host))) {
+        ensure_hub_configured(&settings, host)?;
         return Ok(configured);
     }
     let local = SupervisorAddress {
