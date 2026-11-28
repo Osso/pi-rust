@@ -25,6 +25,9 @@ use pi_coding_agent::modes::interactive::theme::{load_theme_from_path, set_theme
 use pi_tui::keybindings::{KeybindingsManager, set_keybindings, tui_keybindings};
 use pi_tui::tui::Component;
 
+/// Serializes tests that replace the process-global keybindings.
+static KEYBINDINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn install_dark_theme() {
     let theme = load_theme_from_path(
         &JsString::from(
@@ -308,6 +311,9 @@ fn formats_key_hint_text() {
 
 #[test]
 fn extension_selector_toggles_tools_on_expand_keybinding() {
+    let _keybindings = KEYBINDINGS_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     install_dark_theme();
     let mut definitions = tui_keybindings();
     definitions.push((
@@ -348,6 +354,9 @@ fn extension_options(selector: &mut ExtensionSelectorComponent) -> Vec<JsString>
 
 #[test]
 fn extension_selector_windows_long_option_lists_around_the_selection() {
+    let _keybindings = KEYBINDINGS_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     install_dark_theme();
     set_keybindings(KeybindingsManager::new(tui_keybindings(), Vec::new()));
     let options = (1..=15)
