@@ -39,6 +39,7 @@ type Request = {
 		hostId: string;
 		spokeHostId?: string;
 		sessions: Frame[];
+		machines?: Frame[];
 		questions?: Frame[];
 		onlineHost?: string;
 		hasClient?: boolean;
@@ -178,6 +179,7 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 							hostId: request.hub?.spokeHostId ?? request.hub?.hostId,
 							stale: false,
 						})),
+					machines: () => request.hub?.machines ?? [],
 				}
 			: undefined,
 	};

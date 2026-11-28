@@ -800,6 +800,83 @@ async fn list_questions_merges_local_and_cached_spoke_summaries() {
     );
 }
 
+#[tokio::test]
+async fn list_machines_returns_hub_snapshot_and_subscribes() {
+    let state_dir = tempfile::tempdir().expect("state directory");
+    let agent_dir = tempfile::tempdir().expect("agent directory");
+    let state_env_name = pi_coding_agent::config::env_state_dir();
+    let agent_env_name = pi_coding_agent::config::env_agent_dir();
+    let source_env = [
+        (
+            state_env_name.as_str(),
+            OsString::from(state_dir.path().display().to_string()),
+        ),
+        (
+            agent_env_name.as_str(),
+            OsString::from(agent_dir.path().display().to_string()),
+        ),
+    ];
+    let native_env = [
+        (state_env_name, state_dir.path().display().to_string()),
+        (agent_env_name, agent_dir.path().display().to_string()),
+    ];
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let _environment = EnvironmentGuard::new(&native_env);
+    let mut hub = ServerHub::new("hub-host".into());
+    let machine_snapshot = hub
+        .machines()
+        .iter()
+        .map(|machine| machine.to_serde().expect("machine is JSON"))
+        .collect::<Vec<_>>();
+    let frame = json!({"id":"machines","type":"list_machines"});
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    let expected = source_request(
+        &mut source,
+        &json!({
+            "id":1,
+            "frame":frame.clone(),
+            "hub":{"hostId":"hub-host","sessions":[],"machines":machine_snapshot,"captureForwarding":true}
+        }),
+    );
+
+    let output = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let output_sink = Arc::clone(&output);
+    let client = Arc::new(Mutex::new(Client {
+        send: Arc::new(move |response| output_sink.lock().expect("client output lock").push(response)),
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+    }));
+    let state = ServerState {
+        workers: Arc::new(Mutex::new(IndexMap::new())),
+        server_instance_id: "server-instance".into(),
+        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
+        publish_updates: Arc::new(|| {}),
+        hub: Mutex::new(Some(hub)),
+    };
+    handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
+    let actual = stringify_lossless(&JsValue::object([
+        (
+            "responses",
+            JsValue::Array(output.lock().expect("client output lock").clone()),
+        ),
+        ("writes", JsValue::Array(Vec::new())),
+        ("forwarded", JsValue::Array(Vec::new())),
+        (
+            "subscriptions",
+            JsValue::Array(vec![JsValue::String("machines".into())]),
+        ),
+    ]));
+    assert_eq!(
+        actual,
+        stringify_lossless(expected.get("result").expect("oracle result"))
+    );
+}
+
 fn source_request(source: &mut oracle::TsOracle, request: &Value) -> JsValue {
     let request = parse_lossless(request.to_string()).expect("source request parses");
     source.request(&request)
