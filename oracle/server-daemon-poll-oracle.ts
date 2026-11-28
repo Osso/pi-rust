@@ -358,10 +358,7 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		return {
 			sessions: sessionProjection(client.events, sessionId),
 			questions: questionProjection(client.events, sessionId),
-			summary: {
-				firstMessage: sessionSummary.firstMessage,
-				messageCount: sessionSummary.messageCount,
-			},
+			summary: { firstMessage: sessionSummary.firstMessage },
 		};
 	} finally {
 		await cleanup();

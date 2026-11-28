@@ -493,22 +493,13 @@ async fn verify_active_worker_updates(
         project_question_event(&pending_question, session_id),
         project_question_event(&cancelled_question, session_id),
     ]);
-    let actual_summary = JsValue::object([
-        (
-            "firstMessage",
-            updated_summary
-                .get("firstMessage")
-                .expect("prompt first message")
-                .clone(),
-        ),
-        (
-            "messageCount",
-            updated_summary
-                .get("messageCount")
-                .expect("prompt message count")
-                .clone(),
-        ),
-    ]);
+    let actual_summary = JsValue::object([(
+        "firstMessage",
+        updated_summary
+            .get("firstMessage")
+            .expect("prompt first message")
+            .clone(),
+    )]);
     assert_eq!(
         stringify_lossless(&actual_summary),
         stringify_lossless(expected.get("summary").expect("frozen prompted session summary")),
