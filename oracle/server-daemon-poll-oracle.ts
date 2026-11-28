@@ -303,7 +303,7 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		daemon = startedDaemon.daemon;
 		client = startedDaemon.client;
 		traceSourceStage("subscribe to session and question updates");
-		await client.request("list_sessions", { includeEnded: true });
+		await client.request("list_sessions");
 		await client.request("list_questions");
 		traceSourceStage("start worker and wait for initial session update");
 		const started = await client.request("start_session", { cwd: paths.workspaceDir });
