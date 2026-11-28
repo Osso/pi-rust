@@ -7134,75 +7134,6 @@ pub async fn run_interactive_mode(
         .await
 }
 
-fn read_pipe_text(pipe: Option<impl std::io::Read>) -> JsString {
-    let Some(mut pipe) = pipe else {
-        return JsString::default();
-    };
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut pipe, &mut bytes).unwrap_or_else(|error| throw_uncaught(ERROR, error.to_string()));
-    String::from_utf8_lossy(&bytes).as_ref().into()
-}
-
-fn remove_share_directory(path: &JsString) -> Result<(), pi_js_compat::node_error::NativeNodeError> {
-    match std::fs::remove_dir_all(encode_node_utf8(path)) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(pi_js_compat::node_error::NativeNodeError::from(
-            pi_js_compat::node_fs::node_rm_recursive_error_record(&error, path),
-        )),
-    }
-}
-
-struct GhGistRun {
-    status: std::process::ExitStatus,
-    stdout: JsString,
-    stderr: JsString,
-}
-
-async fn run_gh_gist(
-    gh_program: &JsString,
-    tmp_path: &JsString,
-    pid: &std::sync::atomic::AtomicU32,
-) -> Result<GhGistRun, JsString> {
-    let mut child = std::process::Command::new(encode_node_utf8(gh_program))
-        .args(["gist", "create", "--public=false"])
-        .arg(encode_node_utf8(tmp_path))
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|error| {
-            crate::utils::child_process::node_spawn_error_message(
-                "spawn",
-                &pi_js_compat::js_json::JsString::from("gh"),
-                &error,
-            )
-        })?;
-    pid.store(child.id(), std::sync::atomic::Ordering::SeqCst);
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let stdout_task = tokio::task::spawn_blocking(move || read_pipe_text(stdout));
-    let stderr_task = tokio::task::spawn_blocking(move || read_pipe_text(stderr));
-    let wait_task = tokio::task::spawn_blocking(move || child.wait());
-    let (stdout, stderr, status) = tokio::join!(stdout_task, stderr_task, wait_task);
-    pid.store(0, std::sync::atomic::Ordering::SeqCst);
-    let status = match status {
-        Ok(Ok(status)) => status,
-        Ok(Err(error)) => {
-            return Err(crate::utils::child_process::node_spawn_error_message(
-                "spawn",
-                &JsString::from("gh"),
-                &error,
-            ));
-        }
-        Err(error) => return Err((error.to_string()).into()),
-    };
-    Ok(GhGistRun {
-        status,
-        stdout: stdout.unwrap_or_default(),
-        stderr: stderr.unwrap_or_default(),
-    })
-}
-
 fn json_string(object: &JsObject, key: &JsString) -> JsString {
     object
         .get(key)
@@ -9947,43 +9878,32 @@ impl InteractiveMode {
         self.handle_share_command_with_program(&JsString::from("gh")).await;
     }
 
-    fn share_export_failure_message(error: &JsString) -> JsString {
+    fn share_failure_message(error: &JsString) -> JsString {
         JsString::from("Failed to create gist: ") + error
     }
 
     /// Share flow with an explicit `gh` program; production passes `"gh"`.
     async fn handle_share_command_with_program(&self, gh_program: &JsString) {
-        let auth = std::process::Command::new(encode_node_utf8(gh_program))
-            .args(["auth", "status"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        match auth {
-            Err(_) => {
-                self.show_error("GitHub CLI (gh) is not installed. Install it from https://cli.github.com/");
-                return;
-            }
-            Ok(status) if !status.success() => {
-                self.show_error("GitHub CLI is not logged in. Run 'gh auth login' first.");
-                return;
-            }
-            Ok(_) => {}
-        }
+        use crate::core::share_gist::{check_gh_status, upload_session_gist};
 
-        let tmp_prefix = node_join(pi_js_compat::node_os::tmpdir(), "pi-share-");
-        let tmp_dir = match pi_js_compat::node_fs::mkdtemp(&tmp_prefix) {
-            Ok(path) => path,
-            Err(error) => crate::utils::uncaught::throw_native_uncaught(*error),
-        };
-        let tmp_path = node_join(tmp_dir.clone(), "session.html");
-        if let Err(error) = self.session().export_to_html(Some(&tmp_path)).await {
-            if let Err(cleanup_error) = remove_share_directory(&tmp_dir) {
-                crate::utils::uncaught::throw_native_uncaught(cleanup_error);
-            }
-            self.show_error(Self::share_export_failure_message(error.message()));
+        if let Err(message) = check_gh_status(gh_program) {
+            self.show_error(message);
             return;
         }
+        let (loader, restore_editor) = self.mount_share_loader();
+        let signal = loader.borrow().signal();
+        let result = upload_session_gist(&self.session(), gh_program, Some(&signal)).await;
+        if signal.aborted() {
+            return;
+        }
+        restore_editor();
+        match result {
+            Ok(gist) => self.show_status(&js_format!("Share URL: {}\nGist: {}", gist.url, gist.gist_url)),
+            Err(error) => self.show_error(&Self::share_failure_message(&error.message)),
+        }
+    }
 
+    fn mount_share_loader(&self) -> (Rc<RefCell<BorderedLoader>>, Rc<dyn Fn()>) {
         let request_render: Rc<dyn Fn()> = Rc::new({
             let ui = Rc::clone(&self.ui);
             move || ui.request_render()
@@ -9994,88 +9914,30 @@ impl InteractiveMode {
             "Creating gist...",
             BorderedLoaderOptions::default(),
         )));
-        let signal = loader.borrow().signal();
-        self.editor_container.borrow_mut().clear();
-        let loader_component: ComponentRef = component(SharedBorderedLoader(Rc::clone(&loader)));
-        self.editor_container
-            .borrow_mut()
-            .add_child(Rc::clone(&loader_component));
-        self.ui.set_focus(Some(loader_component));
-        self.ui.request_render();
-
-        let pid = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let restore_editor = self.share_editor_restore_callback(&loader);
+        let abort_restore = Rc::clone(&restore_editor);
         let mode_id = self.ui_id.get();
-        let abort_pid = Arc::clone(&pid);
-        let abort_loader = Rc::downgrade(&loader);
-        let abort_tmp_dir = tmp_dir.clone();
         loader.borrow_mut().set_on_abort(Some(Rc::new(move || {
-            let child_pid = abort_pid.swap(0, std::sync::atomic::Ordering::SeqCst);
-            if child_pid != 0
-                && let Some(child_pid) = rustix::process::Pid::from_raw(child_pid as i32)
-            {
-                let _ = rustix::process::kill_process(child_pid, rustix::process::Signal::TERM);
-            }
-            if let Some(loader) = abort_loader.upgrade() {
-                loader.borrow_mut().dispose();
-            }
-            with_mode(mode_id, |mode| {
-                mode.restore_editor();
-                if let Err(error) = remove_share_directory(&abort_tmp_dir) {
-                    crate::utils::uncaught::throw_native_uncaught(error);
-                }
-                mode.show_status("Share cancelled");
-            });
+            abort_restore();
+            with_mode(mode_id, |mode| mode.show_status("Share cancelled"));
         })));
-
-        let run = match run_gh_gist(gh_program, &tmp_path, &pid).await {
-            Ok(run) => run,
-            Err(message) => {
-                if !signal.aborted() {
-                    if let Err(error) = self.finish_share_loader(&loader, &tmp_dir) {
-                        crate::utils::uncaught::throw_native_uncaught(error);
-                    }
-                    self.show_error(&js_format!("Failed to create gist: {}", message));
-                }
-                return;
-            }
-        };
-        if signal.aborted() {
-            return;
-        }
-        if let Err(error) = self.finish_share_loader(&loader, &tmp_dir) {
-            crate::utils::uncaught::throw_native_uncaught(error);
-        }
-
-        if !run.status.success() {
-            let stderr = run.stderr.trim();
-            let error_message = if stderr.is_empty() {
-                "Unknown error".into()
-            } else {
-                stderr
-            };
-            self.show_error(&js_format!("Failed to create gist: {}", error_message));
-            return;
-        }
-
-        let stdout = run.stdout;
-        let gist_url = stdout.trim().to_owned();
-        let gist_id = gist_url.split('/').last().filter(|id| !id.is_empty());
-        let Some(gist_id) = gist_id else {
-            self.show_error("Failed to parse gist ID from gh output");
-            return;
-        };
-        let preview_url = crate::config::get_share_viewer_url(encode_node_utf8(&gist_id));
-        self.show_status(&js_format!("Share URL: {}\nGist: {}", preview_url, gist_url));
+        self.show_selector(component(SharedBorderedLoader(Rc::clone(&loader))));
+        (loader, restore_editor)
     }
 
-    fn finish_share_loader(
-        &self,
-        loader: &Rc<RefCell<BorderedLoader>>,
-        tmp_dir: &JsString,
-    ) -> Result<(), pi_js_compat::node_error::NativeNodeError> {
-        loader.borrow_mut().dispose();
-        self.restore_editor();
-        remove_share_directory(tmp_dir)
+    fn share_editor_restore_callback(&self, loader: &Rc<RefCell<BorderedLoader>>) -> Rc<dyn Fn()> {
+        let restored = Cell::new(false);
+        let loader = Rc::downgrade(loader);
+        let mode_id = self.ui_id.get();
+        Rc::new(move || {
+            if restored.replace(true) {
+                return;
+            }
+            if let Some(loader) = loader.upgrade() {
+                loader.borrow_mut().dispose();
+            }
+            with_mode(mode_id, |mode| mode.restore_editor());
+        })
     }
 
     async fn handle_copy_command(&self) {
@@ -19641,9 +19503,130 @@ mod ui_tests {
     #[test]
     fn share_export_failure_message_matches_frozen_gist_error_text() {
         assert_eq!(
-            InteractiveMode::share_export_failure_message(&JsString::from("HTML export failed")),
+            InteractiveMode::share_failure_message(&JsString::from("HTML export failed")),
             JsString::from("Failed to create gist: HTML export failed")
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn share_command_reports_missing_gist_id_with_failure_prefix() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let temp = tempfile::tempdir().unwrap();
+                let gh = temp.path().join("gh");
+                write_transfer_program(
+                    &gh,
+                    "#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\nprintf 'https://gist.github.com/alice/\\n'\n",
+                );
+                let (mode, _, _, _temp) = build_mode_with_persisted_session().await;
+                let _events = start(&mode).await;
+                mode.session().session_manager().persist_for_recovery().unwrap();
+                mode.handle_share_command_with_program(&js_path(&gh)).await;
+                assert!(chat_text(&mode).contains("Failed to create gist: Failed to parse gist ID from gh output"));
+            })
+            .await;
+    }
+
+    async fn share_export_probe_loader(
+        mode_id: Arc<std::sync::atomic::AtomicUsize>,
+        loader_observations: Arc<Mutex<Vec<bool>>>,
+    ) -> Arc<StaticResourceLoader> {
+        use crate::core::extensions::types::ToolDefinition;
+
+        let runtime = crate::core::extensions::create_extension_runtime();
+        let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
+            let mode_id = Arc::clone(&mode_id);
+            let loader_observations = Arc::clone(&loader_observations);
+            api.register_tool(ToolDefinition {
+                name: "share_probe".into(),
+                label: "share probe".into(),
+                description: "Observe the editor during HTML export".into(),
+                parameters: serde_json::json!({"type":"object"}),
+                prompt_snippet: None,
+                prompt_guidelines: None,
+                approval_required: None,
+                approval_kind: None,
+                render_shell: None,
+                prepare_arguments: None,
+                prepare_execution: None,
+                execution_mode: None,
+                execute: Arc::new(|_, _, _, _, _| Box::pin(async { Err(HandlerError::new("render-only fixture")) })),
+                render_call: Some(Arc::new(move |_, _, _| {
+                    with_mode(mode_id.load(Ordering::SeqCst), |mode| {
+                        let frame = pi_tui::utils::strip_terminal_sequences(JsString::join(
+                            mode.editor_container.borrow_mut().render(80),
+                            "\n",
+                        ));
+                        let focus = mode.ui.get_focused_component().unwrap();
+                        let loader_focused = !Rc::ptr_eq(&focus, &mode.editor_handle.borrow());
+                        let visible = frame.contains("Creating gist...") && loader_focused;
+                        loader_observations.lock().unwrap().push(visible);
+                        if visible {
+                            focus.borrow_mut().handle_input(&"\x1b".into());
+                        }
+                    })
+                    .unwrap();
+                    Ok(component(Text::new("export probe", 0, 0)))
+                })),
+                render_result: None,
+            })
+            .unwrap();
+            Box::pin(async { Ok(()) })
+        });
+        let extension = crate::core::extensions::load_extension_from_factory(
+            factory,
+            &"/tmp".into(),
+            Arc::new(crate::core::event_bus::EventBusController::new()),
+            runtime.clone(),
+            &"/tmp/share-probe".into(),
+        )
+        .await
+        .unwrap();
+        Arc::new(StaticResourceLoader {
+            extensions: Some(crate::core::extensions::LoadExtensionsResult {
+                extensions: vec![extension],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        })
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn share_command_displays_and_cancels_loader_during_export() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let temp = tempfile::tempdir().unwrap();
+                let gh = temp.path().join("gh");
+                let uploaded = temp.path().join("uploaded");
+                write_transfer_program(&gh, &format!("#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\nprintf uploaded > {:?}\nprintf 'https://gist.github.com/alice/abc123\\n'\n", uploaded));
+                let mode_id = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let loader_observations = Arc::new(Mutex::new(Vec::new()));
+                let loader = share_export_probe_loader(mode_id.clone(), loader_observations.clone()).await;
+                let (mode, _, _, _temp) = build_mode_with_extra_providers(
+                    loader, None, SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                    Vec::new(), serde_json::Map::new(), true, TestModeSetup::default(),
+                ).await;
+                mode_id.store(mode.ui_id.get(), Ordering::SeqCst);
+                let _events = start(&mode).await;
+                let session = mode.session();
+                let call = pi_ai::providers::faux::faux_tool_call("share_probe", JsObject::new(), Some("call".into()));
+                let assistant = faux_assistant_message(vec![call], Default::default());
+                session.session_manager().append_message(AgentMessage::Assistant(Box::new(assistant))).unwrap();
+                session.session_manager().persist_for_recovery().unwrap();
+                let program = js_path(&gh);
+                let signal = pi_js_compat::abort::AbortSignal::abort(None);
+                let error = crate::core::share_gist::upload_session_gist(&session, &program, Some(&signal)).await.unwrap_err();
+                assert_eq!(error.message, "Share cancelled");
+                assert!(loader_observations.lock().unwrap().is_empty(), "pre-aborted shares must not start HTML export");
+
+                mode.handle_share_command_with_program(&program).await;
+                assert_eq!(*loader_observations.lock().unwrap(), [true], "HTML export must see the focused Creating gist loader");
+                assert!(!uploaded.exists(), "cancelling during export must skip gh gist create");
+                assert!(chat_text(&mode).contains("Share cancelled"));
+                assert!(Rc::ptr_eq(&mode.ui.get_focused_component().unwrap(), &mode.editor_handle.borrow()));
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]

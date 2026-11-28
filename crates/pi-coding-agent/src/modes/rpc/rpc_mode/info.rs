@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -13,14 +12,12 @@ use tokio::sync::oneshot;
 use crate::core::agent_session::{AgentSession, AgentSessionEvent};
 use crate::core::keybindings::KeybindingsManager;
 use crate::core::model_resolver::{ScopedModel, resolve_model_scope};
+use crate::core::share_gist::create_session_gist;
 use crate::core::trust_manager::{ProjectTrustDecision, ProjectTrustStore, ProjectTrustStoreEntry};
 use crate::utils::changelog::{normalize_changelog_links_for_entry, parse_changelog};
 use crate::utils::paths::{PathInputOptions, resolve_path};
 
 use super::{RpcState, input};
-
-const GH_NOT_INSTALLED: &str = "GitHub CLI (gh) is not installed. Install it from https://cli.github.com/";
-const GH_NOT_LOGGED_IN: &str = "GitHub CLI is not logged in. Run 'gh auth login' first.";
 
 pub(super) async fn dispatch_info(
     state: &Arc<RpcState>,
@@ -252,60 +249,8 @@ async fn set_cwd(state: &RpcState, session: &AgentSession, command: &JsValue) ->
 }
 
 async fn share_session_response(command: &JsValue, session: &AgentSession) -> Result<JsValue, CallbackError> {
-    let url = create_session_gist(session).await?;
-    success_response(command, pi_js_compat::js_json!({"url":url}))
-}
-
-async fn create_session_gist(session: &AgentSession) -> Result<JsString, CallbackError> {
-    check_gh_status().map_err(CallbackError::from)?;
-
-    let directory = tempfile::Builder::new()
-        .prefix("pi-share-")
-        .tempdir()
-        .map_err(|error| CallbackError::from(error.to_string()))?;
-    let path = pi_js_compat::node_fs::decode_node_path(&directory.path().join("session.html").into_os_string());
-    session.export_to_html(Some(&path)).await?;
-    let output = upload_session_gist(&path).await?;
-    if !output.status.success() {
-        let message = String::from_utf8_lossy(&output.stderr);
-        let message = message.trim();
-        return Err(if message.is_empty() {
-            "Unknown error".into()
-        } else {
-            message.into()
-        });
-    }
-
-    let gist_url = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let gist_id = gist_url.rsplit('/').next().filter(|id| !id.is_empty());
-    let Some(gist_id) = gist_id else {
-        return Err("Failed to parse gist ID from gh output".into());
-    };
-    Ok(crate::config::get_share_viewer_url(gist_id))
-}
-
-fn check_gh_status() -> Result<(), &'static str> {
-    match Command::new("gh")
-        .args(["auth", "status"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-    {
-        Err(_) => Err(GH_NOT_INSTALLED),
-        Ok(status) if !status.success() => Err(GH_NOT_LOGGED_IN),
-        Ok(_) => Ok(()),
-    }
-}
-
-async fn upload_session_gist(path: &JsString) -> Result<std::process::Output, CallbackError> {
-    tokio::process::Command::new("gh")
-        .args(["gist", "create", "--public=false"])
-        .arg(encode_node_utf8(path))
-        .output()
-        .await
-        .map_err(|error| {
-            crate::utils::child_process::node_spawn_error_message("spawn", &JsString::from("gh"), &error).into()
-        })
+    let gist = create_session_gist(session, None).await?;
+    success_response(command, pi_js_compat::js_json!({"url":gist.url}))
 }
 
 async fn continue_session(session: &AgentSession, command: &JsValue) -> Result<JsValue, CallbackError> {

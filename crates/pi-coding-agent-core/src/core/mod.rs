@@ -6,6 +6,7 @@ pub(crate) mod compaction_retry;
 pub(crate) mod provider_diagnostics;
 pub mod provider_restriction_recovery;
 pub mod sdk;
+pub mod share_gist;
 
 pub use pi_coding_agent_tools::core::*;
 pub use pi_coding_agent_tools::supervisor::question_answers;

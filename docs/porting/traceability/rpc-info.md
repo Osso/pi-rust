@@ -16,7 +16,7 @@ Frozen source: `packages/coding-agent/src/modes/rpc/rpc-info.ts` at `4d836f6c5` 
 | `reload` | Return `Session is busy` while streaming/compacting; otherwise reload extensions and return success without data. | Idle reload is compared in `rpc_info_commands_match_frozen_wire_data`. |
 | `import_session` | Reject blank paths; otherwise import and return the transition result. | Successful import is compared in `rpc_info_commands_match_frozen_wire_data` using a concrete JSONL transcript. |
 | `set_cwd` | Reject blank paths; otherwise resolve from the current cwd, relocate, and return the new cwd. | Relative relocation is compared in `rpc_info_commands_match_frozen_wire_data`. |
-| `share_session` | Export the session, run `gh auth status`, create a private gist, and return the configured viewer URL. | `rpc_share_session_uses_frozen_gh_flow_and_viewer_url` uses a temporary executable `gh` fixture and a real provider turn. |
+| `share_session` | Use the shared `core/share_gist.rs::create_session_gist` to run `gh auth status`, export the session, create a private gist, and return only the configured viewer URL. See [share-gist](share-gist.md). | `rpc_share_session_uses_frozen_gh_flow_and_viewer_url` uses a temporary executable `gh` fixture and a faux provider turn. |
 
 `clear_session_name` remains in the input settings-command dispatch. Its separate clear-and-state proof is in [RPC mode traceability](rpc-mode.md).
 
