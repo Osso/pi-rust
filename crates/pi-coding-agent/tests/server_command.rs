@@ -552,12 +552,12 @@ async fn escalated_open_and_cancelled_answers_match_frozen_handler() {
         assert_eq!(source_status, status);
         assert_eq!(native_status, status);
         assert_eq!(
-            normalized_question_response(source_response),
-            normalized_question_response(native_response)
-        );
-        assert_eq!(
             source_response.get("kind").and_then(JsValue::as_string),
             Some(&JsString::from(response_kind))
+        );
+        assert_eq!(
+            normalized_question_response(source_response),
+            normalized_question_response(native_response)
         );
     }
 }
