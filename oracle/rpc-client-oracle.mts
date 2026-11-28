@@ -28,6 +28,7 @@ type Client = {
 	setAutoRetry(enabled: boolean): Promise<void>;
 	abortRetry(): Promise<void>;
 	abortBash(): Promise<void>;
+	detachRunningTool(): Promise<boolean>;
 	setSessionName(name: string): Promise<void>;
 	respondToExtensionUiRequest(response: RpcExtensionUiResponse): Promise<void>;
 	promptAndWait(
@@ -36,7 +37,7 @@ type Client = {
 		timeout: number,
 	): Promise<unknown[]>;
 	onEvent(
-		listener: (event: { type?: unknown; willRetry?: unknown }) => void,
+		listener: (event: { type?: unknown; willRetry?: unknown; message?: unknown }) => void,
 	): () => void;
 	setModel(provider: string, id: string): Promise<unknown>;
 	cycleModel(): Promise<unknown>;
@@ -114,7 +115,9 @@ type Request = {
 		| "text"
 		| "entries"
 		| "tree"
-		| "fork_messages";
+		| "fork_messages"
+		| "detach"
+		| "detach_active";
 	uiResponse?: RpcExtensionUiResponse;
 };
 
@@ -184,8 +187,36 @@ async function sendTyped(
 			return client.getTree();
 		case "fork_messages":
 			return client.getForkMessages();
+		case "detach":
+			return client.detachRunningTool();
+		case "detach_active":
+			return detachActiveTool(client);
 		default:
 			throw new Error("unknown test method");
+	}
+}
+
+async function detachActiveTool(client: Client): Promise<unknown> {
+	const idle = await client.detachRunningTool();
+	let unsubscribe: (() => void) | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const ready = new Promise<void>((resolve, reject) => {
+		timer = setTimeout(() => reject(new Error("Detach fixture not ready")), 10_000);
+		unsubscribe = client.onEvent((event) => {
+			if (event.type === "extension_ui_request" && event.message === "ready to detach") resolve();
+		});
+	});
+	try {
+		const waiting = client.prompt("/rpc-detach-fixture");
+		const registered = await Promise.race([ready.then(() => true), waiting.then(() => false)]);
+		if (!registered) throw new Error("Detach fixture ended before registering its handle");
+		const detached = await client.detachRunningTool();
+		if (!detached) throw new Error("Active fixture was not detached");
+		await waiting;
+		return { idle, detached, after: await client.detachRunningTool() };
+	} finally {
+		unsubscribe?.();
+		clearTimeout(timer);
 	}
 }
 

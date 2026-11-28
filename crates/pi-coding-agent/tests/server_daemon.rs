@@ -650,17 +650,14 @@ async fn repin5_rpc_detach_reports_a_real_background_job_at_first_appearance() {
     .await;
     daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
     std::fs::write(fixture.path("work/release-detached"), "").unwrap();
-    let agent_id = created["event"]["agent"]["id"].as_str().unwrap().into();
+    let agent_id = created["event"]["agent"]["id"].as_str().unwrap();
     let session_path = session["sessionPath"].as_str().unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            let snapshot = pi_coding_agent::core::session_control_db::read_multi_agent_agent(
-                fixture.db(),
-                session_path,
-                &agent_id,
-            )
-            .unwrap()
-            .unwrap();
+            let snapshot =
+                pi_coding_agent::core::session_control_db::read_multi_agent_agent(fixture.db(), session_path, agent_id)
+                    .unwrap()
+                    .unwrap();
             if snapshot.lifecycle == pi_coding_agent::core::multi_agent_store::AgentLifecycle::Completed {
                 break;
             }

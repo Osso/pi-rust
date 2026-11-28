@@ -206,6 +206,10 @@ async fn native(request: &JsValue) -> JsValue {
                 .get_last_assistant_text()
                 .await
                 .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
+            Some("detach") => client
+                .detach_running_tool()
+                .await
+                .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
             _ => panic!("unknown fixture method"),
         }
     } else if request.get("operation").and_then(JsValue::as_string) == Some(&"send".into()) {
@@ -289,6 +293,55 @@ async fn start_outcome(client: &RpcClient) -> JsValue {
         Ok(()) => pi_js_compat::js_json!({"ok":true}),
         Err(error) => pi_js_compat::js_json!({"ok":false,"error":error.value()}),
     }
+}
+
+#[tokio::test]
+async fn repin5_rpc_client_detachment_boolean_and_failure_match_frozen() {
+    use pi_js_compat::js_json;
+    let mut source = oracle::TsOracle::spawn("rpc-client-oracle.mts", SOURCE);
+    for (reply, expected) in [
+        (
+            js_json!({"type":"response","command":"detach_running_tool","success":true,"data":{"detached":true}}),
+            js_json!({"ok":true,"value":true}),
+        ),
+        (
+            js_json!({"type":"response","command":"detach_running_tool","success":true,"data":{"detached":false}}),
+            js_json!({"ok":true,"value":false}),
+        ),
+        (
+            js_json!({"type":"response","command":"detach_running_tool","success":false,"error":"Fixture refusal"}),
+            js_json!({"ok":false,"error":{"name":"Error","message":"Fixture refusal"}}),
+        ),
+    ] {
+        let request = js_json!({"operation":"typed","method":"detach","reply":reply});
+        assert_eq!(source.request(&request), expected);
+        assert_eq!(native(&request).await, expected);
+    }
+}
+
+#[test]
+fn repin5_frozen_rpc_client_detaches_tool_in_native_mode() {
+    use pi_js_compat::js_json;
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name).display().to_string();
+    for name in ["cwd", "agent", "sessions", "state"] {
+        std::fs::create_dir(path(name)).unwrap();
+    }
+    let request = js_json!({
+        "operation":"typed", "method":"detach_active", "reply":{},
+        "executable":env!("CARGO_BIN_EXE_pi-mode-harness"), "cwd":path("cwd"),
+        "envOverrides":{
+            "PI_HARNESS_MODE":"rpc", "PI_HARNESS_CWD":path("cwd"),
+            "PI_HARNESS_AGENT_DIR":path("agent"), "PI_HARNESS_SESSION_DIR":path("sessions"),
+            "PI_CODING_AGENT_STATE_DIR":path("state"), "PI_HARNESS_RPC_ROOT":path("state"),
+            "PI_HARNESS_RESPONSES":"[]", "PI_HARNESS_RPC_FIXTURE": "{\"detachProbe\":true}"
+        }
+    });
+    let mut source = oracle::TsOracle::spawn("rpc-client-oracle.mts", SOURCE);
+    assert_eq!(
+        source.request(&request),
+        js_json!({"ok":true,"value":{"idle":false,"detached":true,"after":false}})
+    );
 }
 
 #[tokio::test]

@@ -67,7 +67,7 @@ fn create_server_options(root: &Path, source: &Path) -> RpcClientOptions {
         ("PI_CODING_AGENT_STATE_DIR",root.join("state").display().to_string()),
         ("PI_HARNESS_RPC_ROOT",root.join("state").display().to_string()),
         ("PI_HARNESS_RESPONSES",r#"[{"text":"first","endTurn":"done","toolId":"first"},{"text":"second","endTurn":"done","toolId":"second"},{"text":"summary"},{"text":"turn prefix summary"}]"#.into()),
-        ("PI_HARNESS_RPC_FIXTURE",r#"{"uiProbe":true}"#.into()),
+        ("PI_HARNESS_RPC_FIXTURE",r#"{"uiProbe":true,"detachProbe":true}"#.into()),
     ] { options.env.insert(name.into(),value.into()); }
     options
 }
@@ -92,8 +92,33 @@ async fn repin5_rpc_client_decodes_detachment_from_frozen_server() {
         Some("detached"),
         client.detach_running_tool().await,
     );
-    client.stop().await.unwrap();
     result.unwrap();
+    let ready = std::sync::Arc::new(tokio::sync::Notify::new());
+    let registered = ready.clone();
+    let _subscription = client.on_event(move |event| {
+        if event["type"]
+            .as_string()
+            .is_some_and(|kind| kind == "extension_ui_request")
+            && event["message"]
+                .as_string()
+                .is_some_and(|message| message == "ready to detach")
+        {
+            registered.notify_one();
+        }
+        Ok(())
+    });
+    let (prompt, detached) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(client.prompt("/rpc-detach-fixture", None), async {
+            ready.notified().await;
+            client.detach_running_tool().await
+        })
+    })
+    .await
+    .unwrap();
+    prompt.unwrap();
+    assert_eq!(detached.as_ref().ok(), Some(&true));
+    check_wire(&log, "detach_running_tool", Some("detached"), detached).unwrap();
+    client.stop().await.unwrap();
 }
 
 #[tokio::test]
