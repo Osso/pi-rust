@@ -114,7 +114,12 @@ async fn run_link_child(
         }
     };
     match outcome {
-        LinkExit::Child(Err(error)) => eprintln!("pi server link: {error}"),
+        LinkExit::Child(Ok(_)) => {}
+        LinkExit::Child(Err(error)) => {
+            eprintln!("pi server link: {error}");
+            terminate_and_wait(&mut child).await;
+        }
+        LinkExit::Output(Ok(HubReadExit::Ended)) => wait_for_child_close(&mut child, stop).await,
         LinkExit::Output(Err(error)) => {
             eprintln!("pi server link: {}", encode_node_utf8(&error));
             terminate_and_wait(&mut child).await;
@@ -131,7 +136,6 @@ async fn run_link_child(
             terminate_and_wait(&mut child).await;
         }
         LinkExit::Writer(Ok(Ok(()))) => terminate_and_wait(&mut child).await,
-        LinkExit::Output(Ok(HubReadExit::Ended)) | LinkExit::Child(Ok(_)) => {}
     }
     drop(writer);
     if !writer_task.is_finished() {
@@ -268,6 +272,25 @@ fn insert_field(frame: &mut JsValue, key: &'static str, value: JsValue) {
 async fn terminate_and_wait(child: &mut Child) {
     let _ = crate::utils::child_process::send_child_sigterm(child);
     let _ = child.wait().await;
+}
+
+async fn wait_for_child_close(child: &mut Child, stop: &mut watch::Receiver<bool>) {
+    let outcome = {
+        let wait = child.wait();
+        tokio::pin!(wait);
+        tokio::select! {
+            result = &mut wait => Some(result),
+            _ = wait_for_stop(stop) => None,
+        }
+    };
+    match outcome {
+        Some(Ok(_)) => {}
+        Some(Err(error)) => {
+            eprintln!("pi server link: {error}");
+            terminate_and_wait(child).await;
+        }
+        None => terminate_and_wait(child).await,
+    }
 }
 
 async fn wait_or_stop(stop: &mut watch::Receiver<bool>, delay: Duration) -> bool {
