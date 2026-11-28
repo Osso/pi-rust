@@ -37,7 +37,8 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         ("frame", hello.clone()),
     ]));
     let expected_frame = expected
-        .get("responses")
+        .get("result")
+        .and_then(|result| result.get("responses"))
         .and_then(JsValue::as_array)
         .and_then(|responses| responses.first())
         .expect("source hello response")
