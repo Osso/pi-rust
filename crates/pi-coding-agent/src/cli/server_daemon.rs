@@ -28,9 +28,11 @@ use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_launch::remove_stale_socket;
 use crate::cli::server_question_utils::{WorkerQuestionView, question_updates};
 use crate::cli::server_spoke_link::start_spoke_link;
-use crate::cli::server_wire::{DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, socket_path};
 use crate::cli::server_worker::session_summaries;
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
+use pi_coding_agent_base::server_wire::{
+    DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, server_host_id, socket_path,
+};
 
 const SERVER_DIR_MODE: u32 = 0o700;
 const SOCKET_MODE: u32 = 0o600;
@@ -209,7 +211,7 @@ async fn run_stdio_connector(_path: &Path) -> Result<(), JsString> {
 async fn run_server() -> Result<(), JsString> {
     let path = socket_path().map_err(|error| JsString::from(error.to_string()))?;
     let settings = load_server_settings()?;
-    let host_id = crate::cli::server_wire::server_host_id();
+    let host_id = server_host_id();
     let clients: ServerClients = Arc::new(Mutex::new(Vec::new()));
     let state = initialize_server_state(&settings, &host_id, &clients)?;
     let listener = bind_server_listener(&path).await?;
