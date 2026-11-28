@@ -138,6 +138,11 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
             "frame":{"id":"rpc-5","type":"session_rpc","sessionId":"s1","runtimeInstanceId":"runtime-1","command":{"type":"fork"}},
             "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","attachmentMode":"observe"}
         }),
+        json!({
+            "id":25,
+            "frame":{"id":"start-5","type":"start_session","cwd":"/tmp","resumeSessionId":"absent-session"}
+        }),
+        json!({"id":26,"frame":{"id":"attach-3","type":"attach_session","sessionId":"absent-session","mode":"observe"}}),
     ];
     let mut source = oracle::TsOracle::spawn_with_environment(
         "server-command-oracle.ts",
