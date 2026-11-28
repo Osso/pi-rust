@@ -26,7 +26,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 
 ### Questions and hub
 - [ ] List direct questions on their host and escalated questions on the configured Supervisor host.
-- [ ] Accept safe retries of identical direct answers and reject conflicting answers.
+- [x] Accept safe retries of identical direct answers and reject conflicting answers.
 - [x] Route commands and events between hub clients and linked spokes.
 - [x] Keep last-known spoke snapshots while offline, mark their entries stale, and request a refresh after reconnection.
 - [x] Reject invalid and duplicate live host links, retry outbound links, and fail forwarded requests when a spoke disconnects.
@@ -64,7 +64,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/tests/server_question_utils.rs`
 
 ## Known gaps (current cycle)
-- [ ] Finish the remaining command, question-handler, and session-admin branch proof.
+- [ ] Finish the remaining command and session-admin branch proof.
 - [ ] Add a process-level comparison for local session/question update polling, revision increments, and cancellation events.
 
 ## Out of scope
