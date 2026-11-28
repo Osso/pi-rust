@@ -20,6 +20,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Require protocol version 1 in `hello`; return the frozen host, instance, feature, and question-store fields.
 - [ ] Complete frozen success/error branch proof for session listing, start, stop, delete, rename, archive, attach, detach, and RPC commands.
 - [ ] Verify worker and attachment cleanup across client disconnect, worker exit, and daemon shutdown.
+- [x] Record owned sessions and cwd in `server-sessions.json`; reopen those still ended on server startup, continue interrupted turns, and forget sessions explicitly stopped or that exit normally. Invalid owned-session files warn and act as empty until the next change.
 - [ ] Verify attachment snapshots include RPC state, messages, agents, event sequence, and runtime identity.
 - [ ] Verify observers can use only read-only RPC commands and identity-changing RPC commands are rejected.
 - [ ] Publish session and question revisions and cancel unanswered questions when their worker ends.
@@ -39,6 +40,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [Server command trace](../porting/traceability/server-command.md)
 - [Server question-handler trace](../porting/traceability/server-question-handlers.md)
 - [Server session-admin trace](../porting/traceability/server-session-admin.md)
+- [Server restore trace](../porting/traceability/server-restore.md)
 - [Server question utilities trace](../porting/traceability/server-question-utils.md)
 - [Server daemon trace](../porting/traceability/server-daemon.md)
 
@@ -68,6 +70,5 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [ ] Add a process-level comparison for local session/question update polling, revision increments, and cancellation events.
 
 ## Out of scope
-- Recovery of active turns after daemon or host failure; users must resume an ended transcript.
 - SQLite implementation details in `sqlite.ts`; tracked in the misc lane.
 - `pi server --help`; the frozen server contract does not support it.

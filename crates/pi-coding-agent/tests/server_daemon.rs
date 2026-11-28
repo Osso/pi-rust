@@ -14,6 +14,90 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
 #[test]
+fn owned_session_file_round_trips_between_rust_and_frozen_source() {
+    use pi_coding_agent::cli::server_restore::{forget_owned_session, read_owned_sessions, remember_owned_session};
+    use serde_json::json;
+
+    let agent = tempfile::tempdir().expect("agent directory");
+    let file = agent.path().join("server-sessions.json");
+    let path = file.to_str().unwrap().into();
+    let agent_env = pi_coding_agent::config::env_agent_dir();
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-restore-oracle.ts",
+        "packages/coding-agent/src/cli/server-restore.ts",
+        &[(agent_env.as_str(), agent.path().as_os_str().to_owned())],
+    );
+    let empty: JsValue = source.request(&json!({"op":"read"}).into());
+    assert_eq!(empty.get("sessions"), Some(&JsValue::Array(vec![])));
+    assert_eq!(read_owned_sessions(&path).unwrap(), vec![]);
+    assert!(!file.exists());
+
+    // Rust writer -> TS reader. The file's exact bytes and mode are a public contract.
+    remember_owned_session(&path, &"first".into(), &"/tmp/first".into()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[\n  {\n    \"sessionId\": \"first\",\n    \"cwd\": \"/tmp/first\"\n  }\n]\n"
+    );
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    let read: JsValue = source.request(&json!({"op":"read"}).into());
+    assert_eq!(
+        read.get("sessions"),
+        Some(&json!([{"sessionId":"first","cwd":"/tmp/first"}]).into())
+    );
+
+    // TS writer -> Rust reader. Replacing an ID moves it to the end, leaving other entries intact.
+    let _: JsValue =
+        source.request(&json!({"op":"remember","session":{"sessionId":"second","cwd":"/tmp/second"}}).into());
+    let _: JsValue = source.request(&json!({"op":"remember","session":{"sessionId":"first","cwd":"/new"}}).into());
+    let actual = JsValue::Array(
+        read_owned_sessions(&path)
+            .unwrap()
+            .into_iter()
+            .map(JsValue::Object)
+            .collect(),
+    );
+    assert_eq!(
+        actual,
+        json!([{"sessionId":"second","cwd":"/tmp/second"},{"sessionId":"first","cwd":"/new"}]).into()
+    );
+    forget_owned_session(&path, &"second".into()).unwrap();
+    let read: JsValue = source.request(&json!({"op":"read"}).into());
+    assert_eq!(
+        read.get("sessions"),
+        Some(&json!([{"sessionId":"first","cwd":"/new"}]).into())
+    );
+    let _: JsValue = source.request(&json!({"op":"forget","sessionId":"first"}).into());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[]\n");
+    assert_eq!(read_owned_sessions(&path).unwrap(), vec![]);
+    assert!(!file.with_extension("json.tmp").exists());
+
+    // Invalid files are read as empty, but are not rewritten until the next change.
+    for invalid in [
+        r#"[{"sessionId":"trunc"#,
+        r#"{"sessionId":"first","cwd":"/new"}"#,
+        r#"[null]"#,
+        r#"[{"sessionId":"first"}]"#,
+    ] {
+        std::fs::write(&file, invalid).unwrap();
+        let response: JsValue = source.request(&json!({"op":"read"}).into());
+        assert_eq!(response.get("sessions"), Some(&JsValue::Array(vec![])));
+        let error = format!(
+            "pi server: ignoring {}: not a list of {{ sessionId, cwd }}",
+            file.display()
+        );
+        assert_eq!(response.get("errors"), Some(&json!([error]).into()));
+        assert_eq!(read_owned_sessions(&path).unwrap(), vec![]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), invalid);
+    }
+    remember_owned_session(&path, &"recovered".into(), &"/valid".into()).unwrap();
+    let read: JsValue = source.request(&json!({"op":"read"}).into());
+    assert_eq!(
+        read.get("sessions"),
+        Some(&json!([{"sessionId":"recovered","cwd":"/valid"}]).into())
+    );
+}
+
+#[test]
 fn default_hub_command_matches_frozen_server_daemon() {
     let mut source = oracle::TsOracle::spawn(
         "server-daemon-oracle.ts",

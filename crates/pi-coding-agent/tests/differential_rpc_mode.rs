@@ -1615,6 +1615,63 @@ fn rpc_clear_session_name_matches_frozen_and_clears_the_state() {
 }
 
 #[test]
+fn rpc_get_messages_uses_assistant_entry_append_time_for_tool_starts() {
+    let (mut session, _root) = Session::start_with_responses(
+        &[("PI_HARNESS_BASH_TOOL", "1")],
+        r#"[{"tool":{"name":"bash","arguments":{"command":"sleep 1"},"id":"bash-start"}},{"text":"Ran it.","endTurn":"done","toolId":"finish-start"}]"#,
+    );
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let (source, native) = session.command(json!({"id":"prompt","type":"prompt","message":"Run one command"}));
+    session.assert_same(&source, &native);
+    for harness in [&mut session.ts, &mut session.rust] {
+        let approval = harness.wait_for(|line| line.contains("\"method\":\"select\""));
+        let approval: Value = serde_json::from_str(&approval).unwrap();
+        assert!(approval["title"].as_str().unwrap().starts_with("Approve bash?"));
+        harness.send(&json!({"type":"extension_ui_response","id":approval["id"],"value":"Allow once"}).to_string());
+    }
+    for harness in [&mut session.ts, &mut session.rust] {
+        harness.wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    }
+    let (source, native) = session.command(json!({"id":"messages","type":"get_messages"}));
+    let (source_entries, native_entries) = session.command(json!({"id":"entries","type":"get_entries"}));
+    for (response, entries) in [(source.as_str(), source_entries), (native.as_str(), native_entries)] {
+        assert_tool_append_times(response, &entries, before);
+    }
+    session.assert_same(&source, &native);
+}
+
+fn assert_tool_append_times(response: &str, entries: &str, before: i64) {
+    let data: Value = serde_json::from_str::<Value>(response).unwrap()["data"].clone();
+    let entries: Value = serde_json::from_str::<Value>(entries).unwrap()["data"]["entries"].clone();
+    let mut expected = serde_json::Map::new();
+    for entry in entries.as_array().unwrap() {
+        if entry["type"] != "message" || entry["message"]["role"] != "assistant" {
+            continue;
+        }
+        let at = pi_js_compat::date::date_parse_millis(entry["timestamp"].as_str().unwrap()).unwrap();
+        for block in entry["message"]["content"].as_array().unwrap() {
+            if block["type"] == "toolCall" {
+                expected.insert(block["id"].as_str().unwrap().to_owned(), json!(at));
+            }
+        }
+    }
+    assert_eq!(expected.len(), 2);
+    assert_eq!(data["toolCallStarts"], Value::Object(expected));
+    let start = data["toolCallStarts"]["bash-start"].as_i64().unwrap();
+    assert!(start >= before - 50);
+    let result = data["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "toolResult" && message["toolCallId"] == "bash-start")
+        .unwrap();
+    assert!(result["timestamp"].as_i64().unwrap() - start >= 900);
+}
+
+#[test]
 fn rpc_tree_commands_match_frozen_state_and_navigation() {
     let (mut session, _root) = Session::start_with_responses(
         &[],
@@ -1678,6 +1735,9 @@ fn rpc_tree_commands_match_frozen_state_and_navigation() {
     session.assert_same(&source, &native);
     assert!(source.contains("First reply"));
     assert!(!source.contains("second question"));
+    let reply: Value = serde_json::from_str(&source).unwrap();
+    let starts = reply["data"]["toolCallStarts"].as_object().unwrap();
+    assert_eq!(starts.keys().map(String::as_str).collect::<Vec<_>>(), ["first"]);
 
     let (source, native) = session.command(json!({"id":"abort-summary","type":"abort_branch_summary"}));
     session.assert_same(&source, &native);

@@ -23,7 +23,7 @@ use crate::cli::server_command::{
     Client, ClientSend, PROTOCOL_VERSION, RevisionCounters, ServerClients, ServerState, SharedClient, SharedWorker,
     Subscription,
 };
-use crate::cli::server_command_handlers::{handle_command, release_client};
+use crate::cli::server_command_handlers::{handle_command, release_client, restore_owned_sessions};
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_launch::remove_stale_socket;
 use crate::cli::server_question_utils::{WorkerQuestionView, question_updates};
@@ -215,6 +215,7 @@ async fn run_server() -> Result<(), JsString> {
     let listener = bind_server_listener(&path).await?;
     let (shutdown_sender, _shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
+    let restore_task = tokio::spawn(reopen_server_sessions(Arc::clone(&state)));
     let spoke_link = launch_configured_spoke(&settings, &host_id, &state, &clients)?;
 
     let result = serve_until_shutdown(listener, Arc::clone(&state), clients, shutdown_sender).await;
@@ -223,9 +224,21 @@ async fn run_server() -> Result<(), JsString> {
         let _ = task.await;
     }
     update_task.abort();
+    restore_task.abort();
+    let _ = restore_task.await;
     terminate_workers(&state.workers).await;
     let _ = std::fs::remove_file(&path);
     result
+}
+
+#[cfg(unix)]
+async fn reopen_server_sessions(state: Arc<ServerState>) {
+    if let Err(error) = restore_owned_sessions(&state).await {
+        eprintln!(
+            "pi server: reopening owned sessions failed: {}",
+            encode_node_utf8(&error)
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -806,8 +819,11 @@ async fn terminate_workers(workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>
         .values()
         .filter_map(|worker| worker.lock().expect("worker state lock").child.clone())
         .collect::<Vec<_>>();
-    for process in processes {
+    for process in &processes {
         process.kill().await;
+    }
+    for process in processes {
+        let _ = process.wait_exit().await;
     }
 }
 

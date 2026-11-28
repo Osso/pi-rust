@@ -15,6 +15,10 @@ Source: `packages/coding-agent/src/cli/server-command.ts` at pin `4d836f6c5`.
 
 **Source audit:** every export and branch in the pinned module maps to Rust behavior or a test above. No Rust algorithm discrepancy remains. The approved Windows socket gap is recorded in [server-daemon](server-daemon.md); `sqlite.ts` belongs to another lane.
 
+## Re-pin 293fea626 — server restoration
+
+`194742613` remembers registered workers, removes normal-exit/stopped workers, and restores the previously owned ended sessions; `30241e444` skips client-reopened or reserved IDs, retaining the record when a concurrent client already has ownership. `47edaf1ed` reports a restore-loop failure rather than letting it escape. See [server restoration](server-restore.md) for the persistence proof.
+
 ## Test files
 
 - `crates/pi-coding-agent/tests/server_command.rs` — frozen command, response and persistence comparisons.

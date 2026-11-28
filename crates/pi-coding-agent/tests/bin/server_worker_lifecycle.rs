@@ -1601,7 +1601,7 @@ async fn stop_worker(worker: &SharedWorker) {
         .clone()
         .expect("worker process handle");
     assert!(child.kill().await, "worker termination request is accepted");
-    child.wait_exit().await;
+    let _ = child.wait_exit().await;
 }
 
 async fn dispatch_process_lifecycle(cwd: &std::path::Path) {

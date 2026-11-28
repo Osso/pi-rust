@@ -661,7 +661,7 @@ fn dispatch_query(
             text: session.get_last_assistant_text(),
         })
         .expect("text must serialize"),
-        "get_messages" => pi_js_compat::js_json!({"messages":session.messages()}),
+        "get_messages" => crate::modes::rpc::rpc_messages::rpc_messages(session)?,
         "get_commands" => pi_js_compat::js_json!({"commands":collect_commands(session)}),
         _ => unreachable!("query dispatch is selected above"),
     };

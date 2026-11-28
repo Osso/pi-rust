@@ -387,7 +387,7 @@ async fn spawn_worker_command(
         .map(JsString::from)
         .map_err(|error| JsString::from(error.to_string()))?;
     let (terminate, termination) = oneshot::channel();
-    let (exited, exit_receiver) = watch::channel(false);
+    let (exited, exit_receiver) = watch::channel(None);
     let child_control = Arc::new(WorkerProcess::new(terminate, exit_receiver));
     let worker = build_worker_state(
         cwd,
@@ -407,7 +407,7 @@ fn supervise_worker_process(
     stdout: ChildStdout,
     stderr: Option<ChildStderr>,
     termination: oneshot::Receiver<oneshot::Sender<bool>>,
-    exited: watch::Sender<bool>,
+    exited: watch::Sender<Option<std::process::ExitStatus>>,
     worker: &SharedWorker,
 ) {
     spawn_stdout_reader(stdout, Arc::clone(worker));
@@ -431,7 +431,7 @@ fn failed_worker(cwd: JsString, name: Option<JsString>, error: JsString) -> Resu
     let runtime_instance_id = pi_ai::utils::random_uuid::random_uuid()
         .map(JsString::from)
         .map_err(|failure| JsString::from(failure.to_string()))?;
-    let (exited, exit_receiver) = watch::channel(false);
+    let (exited, exit_receiver) = watch::channel(None);
     let (terminate, _termination) = oneshot::channel();
     let child_control = Arc::new(WorkerProcess::new(terminate, exit_receiver));
     let worker = build_worker_state(cwd, name, runtime_instance_id, Some(child_control), None, error);
@@ -516,21 +516,24 @@ where
 fn spawn_exit_watcher(
     process: Option<(Child, oneshot::Receiver<oneshot::Sender<bool>>)>,
     worker: SharedWorker,
-    exited: watch::Sender<bool>,
+    exited: watch::Sender<Option<std::process::ExitStatus>>,
 ) {
     tokio::spawn(async move {
-        if let Some((mut child, terminate)) = process {
-            tokio::select! {
-                _ = child.wait() => {}
-                request = terminate => {
-                    if let Ok(acknowledge) = request {
-                        let signalled = crate::utils::child_process::send_child_sigterm(&child).is_ok();
-                        let _ = acknowledge.send(signalled);
+        let status = match process {
+            Some((mut child, terminate)) => {
+                tokio::select! {
+                    status = child.wait() => status.ok(),
+                    request = terminate => {
+                        if let Ok(acknowledge) = request {
+                            let signalled = crate::utils::child_process::send_child_sigterm(&child).is_ok();
+                            let _ = acknowledge.send(signalled);
+                        }
+                        child.wait().await.ok()
                     }
-                    let _ = child.wait().await;
                 }
             }
-        }
+            None => None,
+        };
         let mut worker = worker.lock().expect("worker state lock");
         worker.stdin = None;
         let response = JsValue::object([
@@ -542,7 +545,7 @@ fn spawn_exit_watcher(
         for (_, pending) in std::mem::take(&mut worker.pending) {
             let _ = pending.send(response.clone());
         }
-        let _ = exited.send(true);
+        let _ = exited.send(status);
     });
 }
 

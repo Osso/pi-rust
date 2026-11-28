@@ -14,6 +14,9 @@ use crate::cli::server_command::{
 use crate::cli::server_hub::ServerHub;
 use crate::cli::server_question_handlers::handle_answer_question;
 use crate::cli::server_question_utils::{WorkerQuestionView, question_store_host, question_summaries};
+use crate::cli::server_restore::{
+    forget_owned_session, owned_sessions_path, read_owned_sessions, remember_owned_session,
+};
 use crate::cli::server_session_admin::{handle_archive_session, handle_rename_session};
 use crate::cli::server_wire::server_host_id;
 use crate::cli::server_worker::{
@@ -315,19 +318,28 @@ async fn register_started_worker(
     worker: SharedWorker,
     resume_session_id: Option<&JsString>,
 ) -> Result<JsString, JsString> {
-    let reservation = reserve_starting_worker(state, &worker, resume_session_id);
-    let session_id = match verify_worker_start(&worker, resume_session_id).await {
-        Ok(session_id) => session_id,
+    let reservation = match reserve_starting_worker(state, &worker, resume_session_id) {
+        Ok(reservation) => reservation,
         Err(error) => {
-            remove_starting_worker(state, &reservation, &worker).await;
+            terminate_starting_worker(&worker).await;
             return Err(error);
         }
     };
-    if !session_id_is_available(state, &session_id, &worker) {
+    let result = register_ready_worker(state, &reservation, &worker, resume_session_id).await;
+    if result.is_err() {
         remove_starting_worker(state, &reservation, &worker).await;
-        return Err(JsString::from("Session is already managed by this server"));
     }
-    install_started_worker(state, &reservation, &session_id, worker);
+    result
+}
+
+async fn register_ready_worker(
+    state: &ServerState,
+    reservation: &JsString,
+    worker: &SharedWorker,
+    resume_session_id: Option<&JsString>,
+) -> Result<JsString, JsString> {
+    let session_id = verify_worker_start(worker, resume_session_id).await?;
+    install_started_worker(state, reservation, &session_id, Arc::clone(worker))?;
     Ok(session_id)
 }
 
@@ -335,53 +347,54 @@ fn reserve_starting_worker(
     state: &ServerState,
     worker: &SharedWorker,
     resume_session_id: Option<&JsString>,
-) -> JsString {
+) -> Result<JsString, JsString> {
     let runtime_id = worker.lock().expect("worker state lock").runtime_instance_id.clone();
     let reservation = resume_session_id
         .cloned()
         .unwrap_or_else(|| pi_js_compat::js_format!("starting:{}", runtime_id));
-    state
-        .workers
-        .lock()
-        .expect("server worker map lock")
-        .insert(reservation.clone(), Arc::clone(worker));
-    reservation
+    let mut workers = state.workers.lock().expect("server worker map lock");
+    if workers.contains_key(&reservation) {
+        return Err("Session is already managed by this server".into());
+    }
+    workers.insert(reservation.clone(), Arc::clone(worker));
+    Ok(reservation)
 }
 
 async fn remove_starting_worker(state: &ServerState, reservation: &JsString, worker: &SharedWorker) {
-    state
-        .workers
-        .lock()
-        .expect("server worker map lock")
-        .shift_remove(reservation);
+    remove_owned_worker(&state.workers, reservation, worker);
+    terminate_starting_worker(worker).await;
+}
+
+async fn terminate_starting_worker(worker: &SharedWorker) {
     let process = worker.lock().expect("worker state lock").child.clone();
     if let Some(process) = process {
         process.kill().await;
     }
 }
 
-fn session_id_is_available(state: &ServerState, session_id: &JsString, worker: &SharedWorker) -> bool {
-    state
-        .workers
-        .lock()
-        .expect("server worker map lock")
+fn install_started_worker(
+    state: &ServerState,
+    reservation: &JsString,
+    session_id: &JsString,
+    worker: SharedWorker,
+) -> Result<(), JsString> {
+    let mut workers = state.workers.lock().expect("server worker map lock");
+    if workers
         .get(session_id)
-        .is_none_or(|existing| Arc::ptr_eq(existing, worker))
-}
-
-fn install_started_worker(state: &ServerState, reservation: &JsString, session_id: &JsString, worker: SharedWorker) {
-    state
-        .workers
-        .lock()
-        .expect("server worker map lock")
-        .shift_remove(reservation);
-    worker.lock().expect("worker state lock").session_id = session_id.clone();
-    state
-        .workers
-        .lock()
-        .expect("server worker map lock")
-        .insert(session_id.clone(), Arc::clone(&worker));
+        .is_some_and(|existing| !Arc::ptr_eq(existing, &worker))
+    {
+        return Err("Session is already managed by this server".into());
+    }
+    workers.shift_remove(reservation);
+    let cwd = {
+        let mut worker = worker.lock().expect("worker state lock");
+        worker.session_id = session_id.clone();
+        worker.cwd.clone()
+    };
+    workers.insert(session_id.clone(), Arc::clone(&worker));
+    remember_owned_session(&owned_sessions_path()?, session_id, &cwd)?;
     spawn_worker_ownership_cleanup(Arc::clone(&state.workers), session_id.clone(), worker);
+    Ok(())
 }
 
 async fn verify_worker_start(
@@ -438,17 +451,65 @@ fn spawn_worker_ownership_cleanup(
 ) {
     let process = worker.lock().expect("worker state lock").child.clone();
     tokio::spawn(async move {
-        if let Some(process) = process {
-            process.wait_exit().await;
-        }
-        let mut workers = workers.lock().expect("server worker map lock");
-        if workers
-            .get(&session_id)
-            .is_some_and(|owned| Arc::ptr_eq(owned, &worker))
-        {
-            workers.shift_remove(&session_id);
+        let status = match process {
+            Some(process) => process.wait_exit().await,
+            None => None,
+        };
+        remove_owned_worker(&workers, &session_id, &worker);
+        if status.is_some_and(|status| status.code() == Some(0)) {
+            owned_sessions_path()
+                .and_then(|path| forget_owned_session(&path, &session_id))
+                .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught("Error", error));
         }
     });
+}
+
+fn remove_owned_worker(
+    workers: &std::sync::Mutex<IndexMap<JsString, SharedWorker>>,
+    session_id: &JsString,
+    worker: &SharedWorker,
+) {
+    let mut workers = workers.lock().expect("server worker map lock");
+    if workers.get(session_id).is_some_and(|owned| Arc::ptr_eq(owned, worker)) {
+        workers.shift_remove(session_id);
+    }
+}
+
+/// Reopen the recorded sessions in order; the RPC worker resumes interrupted turns.
+pub async fn restore_owned_sessions(state: &ServerState) -> Result<(), JsString> {
+    let path = owned_sessions_path()?;
+    for record in read_owned_sessions(&path)? {
+        let Some(session_id) = record.get("sessionId").and_then(JsValue::as_string) else {
+            continue;
+        };
+        let Some(cwd) = record.get("cwd").and_then(JsValue::as_string) else {
+            continue;
+        };
+        if find_worker(state, session_id).is_some() {
+            continue;
+        }
+        if let Err(error) = reopen_owned_session(state, session_id, cwd).await {
+            if find_worker(state, session_id).is_none() {
+                forget_owned_session(&path, session_id)?;
+            }
+            let warning = js_format!("pi server: not reopening session {}: {}", session_id, error);
+            eprintln!("{}", encode_node_utf8(&warning));
+        }
+    }
+    Ok(())
+}
+
+async fn reopen_owned_session(state: &ServerState, session_id: &JsString, cwd: &JsString) -> Result<(), JsString> {
+    let resume_path = session_path_for_id(session_id)
+        .map_err(|error| error.message().clone())?
+        .ok_or_else(|| JsString::from("it is not in the session directory"))?;
+    let listed = find_session_summary(state, session_id)?;
+    if listed.is_some_and(|entry| entry.get("status").and_then(JsValue::as_string) != Some(&"ended".into())) {
+        return Err("it has a live writer".into());
+    }
+    let worker = start_worker(cwd.clone(), Some(resume_path), None).await?;
+    register_started_worker(state, worker, Some(session_id)).await?;
+    Ok(())
 }
 
 async fn handle_stop_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
@@ -470,6 +531,7 @@ async fn handle_stop_session(context: &mut CommandContext<'_>) -> Result<(), JsS
         .lock()
         .expect("server worker map lock")
         .shift_remove(&session_id);
+    forget_owned_session(&owned_sessions_path()?, &session_id)?;
     close_worker_input_and_wait(&worker, process).await;
     let ended = find_session_summary(context.state, &session_id)?;
     respond_stopped_session(context, running, ended);
@@ -488,7 +550,7 @@ fn worker_details(worker: &SharedWorker) -> (JsString, JsString, Option<Arc<Work
 async fn close_worker_input_and_wait(worker: &SharedWorker, process: Option<Arc<WorkerProcess>>) {
     worker.lock().expect("worker state lock").stdin.take();
     if let Some(process) = process {
-        process.wait_exit().await;
+        let _ = process.wait_exit().await;
     }
 }
 

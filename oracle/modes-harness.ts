@@ -27,7 +27,7 @@ function requiredEnv(name: string): string {
 }
 
 function harnessTools(): string[] {
-	return [];
+	return process.env.PI_HARNESS_BASH_TOOL === "1" ? ["bash"] : [];
 }
 
 function endTurnTool(): unknown {
