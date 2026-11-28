@@ -402,6 +402,30 @@ async fn verify_active_worker_updates(
         Some(&JsString::from("pending"))
     );
     let question_id = pending.get("questionId").expect("question ID").clone();
+    let (listed, mut list_events) = send_daemon_command(
+        client,
+        JsValue::object([
+            ("id", JsValue::String("sessions-after-prompt".into())),
+            ("type", JsValue::String("list_sessions".into())),
+        ]),
+        "sessions-after-prompt",
+    )
+    .await;
+    assert_eq!(listed.get("success").and_then(JsValue::as_bool), Some(true));
+    let sessions = listed
+        .get("data")
+        .and_then(|data| data.get("sessions"))
+        .and_then(JsValue::as_array)
+        .expect("session list after prompt");
+    let updated_summary = sessions
+        .iter()
+        .find(|session| session.get("sessionId").and_then(JsValue::as_string) == Some(session_id))
+        .expect("prompted session remains listed");
+    assert_eq!(
+        updated_summary.get("firstMessage").and_then(JsValue::as_string),
+        Some(&JsString::from("Ask, then stop the source worker."))
+    );
+    rpc_events.extend(list_events);
     let message_updated = wait_for_daemon_event(client, &mut rpc_events, "session_updated").await;
     assert_eq!(message_updated.get("revision").and_then(JsValue::as_f64), Some(2.0));
 
