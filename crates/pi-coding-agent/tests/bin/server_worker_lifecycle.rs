@@ -219,6 +219,7 @@ async fn dispatch_daemon_polling() {
     let worker_cwd = JsString::from(project_dir.path().display().to_string());
     verify_active_worker_updates(
         &mut client,
+        &started,
         &started_event,
         &socket_path,
         &session_id,
@@ -233,6 +234,7 @@ async fn dispatch_daemon_polling() {
 
 async fn verify_active_worker_updates(
     client: &mut BufReader<UnixStream>,
+    started_response: &JsValue,
     started_event: &JsValue,
     socket_path: &Path,
     session_id: &JsString,
@@ -269,13 +271,24 @@ async fn verify_active_worker_updates(
     assert_worker_rename(client, session_id, "Accepted", true).await;
     assert_worker_rename(client, session_id, "Refused", false).await;
     verify_worker_attach_and_rpc(client, socket_path, session_id, runtime_id, session_file, worker_cwd).await;
-    verify_daemon_question_polling(client, started_event, &archive_active, session_id, runtime_id).await;
+    verify_daemon_question_polling(
+        client,
+        started_response,
+        started_event,
+        &archive_active,
+        socket_path,
+        session_id,
+        runtime_id,
+    )
+    .await;
 }
 
 async fn verify_daemon_question_polling(
     client: &mut BufReader<UnixStream>,
+    started_response: &JsValue,
     started_event: &JsValue,
     archive_active: &JsValue,
+    socket_path: &Path,
     session_id: &JsString,
     runtime_id: &JsString,
 ) {
@@ -330,6 +343,7 @@ async fn verify_daemon_question_polling(
     let message_updated = wait_for_daemon_event(client, &mut rpc_events, "session_updated").await;
     assert_eq!(message_updated.get("revision").and_then(JsValue::as_f64), Some(2.0));
 
+    let release_projection = verify_client_release(client, socket_path, session_id, runtime_id).await;
     let (stopped, mut stop_events) = send_daemon_command(
         client,
         JsValue::object([
@@ -388,6 +402,21 @@ async fn verify_daemon_question_polling(
         stringify_lossless(&archive_active),
         stringify_lossless(expected.get("archiveActive").expect("frozen active archive response")),
         "live-worker archive rejection matches the frozen daemon"
+    );
+    assert_eq!(
+        stringify_lossless(&project_command_session_response(started_response, session_id)),
+        stringify_lossless(expected.get("start").expect("frozen successful start response")),
+        "successful start response session summary matches the frozen daemon"
+    );
+    assert_eq!(
+        stringify_lossless(&project_command_session_response(&stopped, session_id)),
+        stringify_lossless(expected.get("stop").expect("frozen successful stop response")),
+        "successful stop response session summary matches the frozen daemon"
+    );
+    assert_eq!(
+        stringify_lossless(&release_projection),
+        stringify_lossless(expected.get("release").expect("frozen client release behavior")),
+        "closing a control client releases it for a later client"
     );
     let actual_sessions = JsValue::Array(vec![
         project_session_event(started_event, session_id),
@@ -540,6 +569,150 @@ async fn verify_worker_attach_and_rpc(
         worker_cwd,
     )
     .await;
+}
+
+async fn verify_client_release(
+    client: &mut BufReader<UnixStream>,
+    socket_path: &Path,
+    session_id: &JsString,
+    runtime_id: &JsString,
+) -> JsValue {
+    let (detached, _) = send_daemon_command(
+        client,
+        JsValue::object([
+            ("id", JsValue::String("detach-before-release".into())),
+            ("type", JsValue::String("detach_session".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+        ]),
+        "detach-before-release",
+    )
+    .await;
+    assert_eq!(detached.get("success").and_then(JsValue::as_bool), Some(true));
+
+    let release_socket = UnixStream::connect(socket_path)
+        .await
+        .expect("daemon accepts the temporary control client");
+    let mut release_client = BufReader::new(release_socket);
+    let (temporary_attach, _) = send_daemon_command(
+        &mut release_client,
+        JsValue::object([
+            ("id", JsValue::String("temporary-control-attach".into())),
+            ("type", JsValue::String("attach_session".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("mode", JsValue::String("control".into())),
+        ]),
+        "temporary-control-attach",
+    )
+    .await;
+    assert_eq!(temporary_attach.get("success").and_then(JsValue::as_bool), Some(true));
+    drop(release_client);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let reattached = loop {
+        let (response, _) = send_daemon_command(
+            client,
+            JsValue::object([
+                ("id", JsValue::String("reattach-after-release".into())),
+                ("type", JsValue::String("attach_session".into())),
+                ("sessionId", JsValue::String(session_id.clone())),
+                ("mode", JsValue::String("control".into())),
+            ]),
+            "reattach-after-release",
+        )
+        .await;
+        if response.get("success").and_then(JsValue::as_bool) == Some(true) {
+            break response;
+        }
+        assert_eq!(
+            response
+                .get("error")
+                .and_then(|error| error.get("code"))
+                .and_then(JsValue::as_string),
+            Some(&JsString::from("controller_busy")),
+            "only the unclosed control client may block reacquisition"
+        );
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "server releases the closed client"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    let (rpc, _) = send_daemon_command(
+        client,
+        JsValue::object([
+            ("id", JsValue::String("rpc-after-release".into())),
+            ("type", JsValue::String("session_rpc".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+            ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+            (
+                "command",
+                JsValue::object([("type", JsValue::String("get_state".into()))]),
+            ),
+        ]),
+        "rpc-after-release",
+    )
+    .await;
+    assert_eq!(rpc.get("success").and_then(JsValue::as_bool), Some(true));
+
+    JsValue::object([
+        (
+            "detachSucceeded",
+            detached.get("success").cloned().unwrap_or(JsValue::Null),
+        ),
+        (
+            "temporaryAttachSucceeded",
+            temporary_attach.get("success").cloned().unwrap_or(JsValue::Null),
+        ),
+        ("reattached", project_command_session_response(&reattached, session_id)),
+        ("rpc", project_rpc_response(&rpc)),
+    ])
+}
+
+fn project_command_session_response(response: &JsValue, session_id: &JsString) -> JsValue {
+    let session = response
+        .get("data")
+        .and_then(|data| data.get("session"))
+        .expect("session command response includes a summary");
+    assert_eq!(session.get("sessionId"), Some(&JsValue::String(session_id.clone())));
+    let runtime_instance_id = session
+        .get("runtimeInstanceId")
+        .map(|_| JsValue::String("$runtime".into()))
+        .unwrap_or(JsValue::Null);
+    JsValue::object([
+        ("success", response.get("success").cloned().unwrap_or(JsValue::Null)),
+        (
+            "session",
+            JsValue::object([
+                ("sessionId", JsValue::String("$session".into())),
+                ("status", session.get("status").cloned().unwrap_or(JsValue::Null)),
+                ("owner", session.get("owner").cloned().unwrap_or(JsValue::Null)),
+                (
+                    "attachment",
+                    session.get("attachment").cloned().unwrap_or(JsValue::Null),
+                ),
+                ("runtimeInstanceId", runtime_instance_id),
+            ]),
+        ),
+    ])
+}
+
+fn project_rpc_response(response: &JsValue) -> JsValue {
+    let rpc_response = response
+        .get("data")
+        .and_then(|data| data.get("response"))
+        .expect("RPC response includes the worker response");
+    JsValue::object([
+        ("success", response.get("success").cloned().unwrap_or(JsValue::Null)),
+        (
+            "responseCommand",
+            rpc_response.get("command").cloned().unwrap_or(JsValue::Null),
+        ),
+        (
+            "responseSuccess",
+            rpc_response.get("success").cloned().unwrap_or(JsValue::Null),
+        ),
+    ])
 }
 
 fn project_session_event(event: &JsValue, session_id: &JsString) -> JsValue {

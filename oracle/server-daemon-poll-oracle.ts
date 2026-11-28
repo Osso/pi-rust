@@ -1,17 +1,28 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/compat";
+import {
+	fauxAssistantMessage,
+	fauxToolCall,
+} from "@earendil-works/pi-ai/compat";
 
 type Frame = Record<string, unknown>;
 type ProviderRequest = { id: string; userMessages?: string[] };
 
 function traceSourceStage(stage: string): void {
-	if (process.env.PI_SERVER_POLL_ORACLE_TRACE === "1") console.error(`[source daemon oracle] ${stage}`);
+	if (process.env.PI_SERVER_POLL_ORACLE_TRACE === "1")
+		console.error(`[source daemon oracle] ${stage}`);
 }
 
 class ServerClient {
@@ -40,7 +51,11 @@ class ServerClient {
 		return new ServerClient(socket);
 	}
 
-	request(type: string, fields: Frame = {}, requestId?: string): Promise<Frame> {
+	request(
+		type: string,
+		fields: Frame = {},
+		requestId?: string,
+	): Promise<Frame> {
 		const id = requestId ?? `oracle-${++this.requestId}`;
 		return new Promise((resolve, reject) => {
 			const timeout = setTimeout(() => {
@@ -69,6 +84,14 @@ class ServerClient {
 		this.lines.close();
 		this.socket.destroy();
 	}
+
+	async closeAndWait(): Promise<void> {
+		const closed = new Promise<void>((resolve) =>
+			this.socket.once("close", () => resolve()),
+		);
+		this.close();
+		await closed;
+	}
 }
 
 function createPaths(): {
@@ -86,7 +109,8 @@ function createPaths(): {
 		workspaceDir: join(tempDir, "workspace"),
 		providerSocket: join(tempDir, "provider.sock"),
 	};
-	for (const path of [paths.agentDir, paths.sessionDir, paths.workspaceDir]) mkdirSync(path, { recursive: true });
+	for (const path of [paths.agentDir, paths.sessionDir, paths.workspaceDir])
+		mkdirSync(path, { recursive: true });
 	writeFileSync(
 		join(paths.agentDir, "models.json"),
 		JSON.stringify({
@@ -154,7 +178,10 @@ async function createProvider(socketPath: string): Promise<{
 			const request = requests.shift();
 			if (request) return Promise.resolve(request);
 			return new Promise((resolve, reject) => {
-				const timeout = setTimeout(() => reject(new Error("Timed out waiting for provider request")), 30_000);
+				const timeout = setTimeout(
+					() => reject(new Error("Timed out waiting for provider request")),
+					30_000,
+				);
 				waiters.push((request) => {
 					clearTimeout(timeout);
 					resolve(request);
@@ -164,14 +191,26 @@ async function createProvider(socketPath: string): Promise<{
 	};
 }
 
-async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket: string, packageDir: string) {
+async function startDaemon(
+	paths: ReturnType<typeof createPaths>,
+	providerSocket: string,
+	packageDir: string,
+) {
 	const runtimeDir = join(paths.tempDir, "runtime");
 	mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
 	const sourceRoot = dirname(dirname(packageDir));
 	const cliPath = join(packageDir, "src/cli.ts");
-	const preloadPath = join(packageDir, "test/suite/fixtures/headless-pi-provider-preload.ts");
-	const tsxPreflightPath = join(sourceRoot, "node_modules/tsx/dist/preflight.cjs");
-	const tsxLoader = pathToFileURL(join(sourceRoot, "node_modules/tsx/dist/loader.mjs")).href;
+	const preloadPath = join(
+		packageDir,
+		"test/suite/fixtures/headless-pi-provider-preload.ts",
+	);
+	const tsxPreflightPath = join(
+		sourceRoot,
+		"node_modules/tsx/dist/preflight.cjs",
+	);
+	const tsxLoader = pathToFileURL(
+		join(sourceRoot, "node_modules/tsx/dist/loader.mjs"),
+	).href;
 	const settingsPath = join(paths.agentDir, "settings.json");
 	writeFileSync(
 		settingsPath,
@@ -182,22 +221,40 @@ async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket
 			disabledExtensions: ["claude-memory-enrich"],
 		}),
 	);
-	const settingsModule = await import(pathToFileURL(join(packageDir, "src/core/settings-manager.ts")).href);
-	const settings = settingsModule.SettingsManager.create(paths.workspaceDir, paths.agentDir, { projectTrusted: true });
+	const settingsModule = await import(
+		pathToFileURL(join(packageDir, "src/core/settings-manager.ts")).href
+	);
+	const settings = settingsModule.SettingsManager.create(
+		paths.workspaceDir,
+		paths.agentDir,
+		{ projectTrusted: true },
+	);
 	settings.setDefaultModelAndProvider("headless-faux", "headless-faux-1");
-	const storedSettings = JSON.parse(readFileSync(settingsPath, "utf8")) as Frame;
+	const storedSettings = JSON.parse(
+		readFileSync(settingsPath, "utf8"),
+	) as Frame;
 	storedSettings.approvalPolicy = "auto-approve";
 	storedSettings.approvalPreset = "auto-approve";
 	storedSettings.agents = { background: { context: "fresh" } };
 	storedSettings.disabledExtensions = ["claude-memory-enrich"];
 	delete storedSettings.supervisor;
 	writeFileSync(settingsPath, JSON.stringify(storedSettings));
-	const nodeOptions = [process.env.NODE_OPTIONS, `--require ${tsxPreflightPath}`, `--import ${tsxLoader}`]
+	const nodeOptions = [
+		process.env.NODE_OPTIONS,
+		`--require ${tsxPreflightPath}`,
+		`--import ${tsxLoader}`,
+	]
 		.filter(Boolean)
 		.join(" ");
 	const daemon = spawn(
 		process.execPath,
-		["--experimental-strip-types", "--import", pathToFileURL(preloadPath).href, cliPath, "server"],
+		[
+			"--experimental-strip-types",
+			"--import",
+			pathToFileURL(preloadPath).href,
+			cliPath,
+			"server",
+		],
 		{
 			cwd: paths.workspaceDir,
 			env: {
@@ -220,10 +277,16 @@ async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket
 	const socketPath = join(runtimeDir, "pi", "server.sock");
 	const deadline = Date.now() + 30_000;
 	while (Date.now() < deadline) {
-		if (daemon.exitCode !== null) throw new Error(`Source daemon exited: ${stderr}`);
+		if (daemon.exitCode !== null)
+			throw new Error(`Source daemon exited: ${stderr}`);
 		if (existsSync(socketPath)) {
 			try {
-				return { daemon, client: await ServerClient.connect(socketPath), runtimeDir, stderr: () => stderr };
+				return {
+					daemon,
+					client: await ServerClient.connect(socketPath),
+					runtimeDir,
+					stderr: () => stderr,
+				};
 			} catch {
 				// The socket path can exist before the server accepts connections.
 			}
@@ -233,13 +296,23 @@ async function startDaemon(paths: ReturnType<typeof createPaths>, providerSocket
 	throw new Error(`Source daemon did not accept connections: ${stderr}`);
 }
 
-async function stopDaemon(daemon: ChildProcess, runtimeDir: string): Promise<void> {
+async function stopDaemon(
+	daemon: ChildProcess,
+	runtimeDir: string,
+): Promise<void> {
 	if (daemon.exitCode === null) {
-		const exited = new Promise<void>((resolve) => daemon.once("exit", () => resolve()));
+		const exited = new Promise<void>((resolve) =>
+			daemon.once("exit", () => resolve()),
+		);
 		daemon.kill("SIGTERM");
-		await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
+		await Promise.race([
+			exited,
+			new Promise((resolve) => setTimeout(resolve, 10_000)),
+		]);
 		if (daemon.exitCode === null) {
-			const killed = new Promise<void>((resolve) => daemon.once("exit", () => resolve()));
+			const killed = new Promise<void>((resolve) =>
+				daemon.once("exit", () => resolve()),
+			);
 			daemon.kill("SIGKILL");
 			await killed;
 		}
@@ -247,13 +320,58 @@ async function stopDaemon(daemon: ChildProcess, runtimeDir: string): Promise<voi
 	rmSync(runtimeDir, { recursive: true, force: true });
 }
 
+function sessionStateProjection(
+	session: Frame,
+	expectedSessionId: string,
+): Frame {
+	if (session.sessionId !== expectedSessionId)
+		throw new Error("Session summary has an unexpected session ID");
+	return {
+		sessionId: "$session",
+		status: session.status,
+		owner: session.owner,
+		attachment: session.attachment,
+		runtimeInstanceId:
+			session.runtimeInstanceId === undefined ? null : "$runtime",
+	};
+}
+
+function commandSessionProjection(response: Frame, sessionId: string): Frame {
+	const session = ((response.data as Frame).session as Frame | undefined) ?? {};
+	return {
+		success: response.success,
+		session: sessionStateProjection(session, sessionId),
+	};
+}
+
+function rpcResponseProjection(response: Frame): Frame {
+	const rpcResponse =
+		((response.data as Frame).response as Frame | undefined) ?? {};
+	return {
+		success: response.success,
+		responseCommand: rpcResponse.command,
+		responseSuccess: rpcResponse.success,
+	};
+}
+
 function sessionProjection(events: Frame[], sessionId: string): Frame[] {
 	return events
-		.filter((event) => event.sessionId === sessionId || (event.session as Frame | undefined)?.sessionId === sessionId)
-		.filter((event) => event.type === "session_updated" || event.type === "session_removed")
+		.filter(
+			(event) =>
+				event.sessionId === sessionId ||
+				(event.session as Frame | undefined)?.sessionId === sessionId,
+		)
+		.filter(
+			(event) =>
+				event.type === "session_updated" || event.type === "session_removed",
+		)
 		.map((event) => {
 			if (event.type === "session_removed")
-				return { type: event.type, revision: event.revision, sessionId: "$session" };
+				return {
+					type: event.type,
+					revision: event.revision,
+					sessionId: "$session",
+				};
 			const session = event.session as Frame;
 			return {
 				type: event.type,
@@ -271,7 +389,9 @@ function sessionProjection(events: Frame[], sessionId: string): Frame[] {
 function questionProjection(events: Frame[], sessionId: string): Frame[] {
 	return events
 		.filter((event) => event.type === "question_updated")
-		.filter((event) => (event.question as Frame | undefined)?.sessionId === sessionId)
+		.filter(
+			(event) => (event.question as Frame | undefined)?.sessionId === sessionId,
+		)
 		.map((event) => {
 			const question = event.question as Frame;
 			return {
@@ -287,6 +407,60 @@ function questionProjection(events: Frame[], sessionId: string): Frame[] {
 		});
 }
 
+async function verifyClientRelease(
+	client: ServerClient,
+	socketPath: string,
+	sessionId: string,
+	runtimeInstanceId: string,
+): Promise<Frame> {
+	const detached = await client.request("detach_session", {
+		sessionId,
+		runtimeInstanceId,
+	});
+	if (detached.success !== true)
+		throw new Error(`Source detach failed: ${JSON.stringify(detached)}`);
+
+	const releasedClient = await ServerClient.connect(socketPath);
+	let temporaryAttach: Frame | undefined;
+	try {
+		temporaryAttach = await releasedClient.request("attach_session", {
+			sessionId,
+			mode: "control",
+		});
+		if (temporaryAttach.success !== true)
+			throw new Error(
+				`Source release client attach failed: ${JSON.stringify(temporaryAttach)}`,
+			);
+	} finally {
+		await releasedClient.closeAndWait();
+	}
+	if (!temporaryAttach) throw new Error("Source release client did not attach");
+
+	const reattached = await client.request("attach_session", {
+		sessionId,
+		mode: "control",
+	});
+	if (reattached.success !== true)
+		throw new Error(
+			`Source reattach after client release failed: ${JSON.stringify(reattached)}`,
+		);
+	const rpc = await client.request("session_rpc", {
+		sessionId,
+		runtimeInstanceId,
+		command: { type: "get_state" },
+	});
+	if (rpc.success !== true)
+		throw new Error(
+			`Source RPC after client release failed: ${JSON.stringify(rpc)}`,
+		);
+	return {
+		detachSucceeded: detached.success,
+		temporaryAttachSucceeded: temporaryAttach.success,
+		reattached: commandSessionProjection(reattached, sessionId),
+		rpc: rpcResponseProjection(rpc),
+	};
+}
+
 async function runSourceScenario(packageDir: string): Promise<Frame> {
 	traceSourceStage("create temporary paths and provider");
 	const paths = createPaths();
@@ -296,29 +470,48 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 	const cleanup = async () => {
 		client?.close();
 		if (daemon) await stopDaemon(daemon, join(paths.tempDir, "runtime"));
-		await new Promise<void>((resolve) => provider.server.close(() => resolve()));
+		await new Promise<void>((resolve) =>
+			provider.server.close(() => resolve()),
+		);
 		rmSync(paths.tempDir, { recursive: true, force: true });
 	};
 	try {
 		traceSourceStage("start source daemon");
-		const startedDaemon = await startDaemon(paths, paths.providerSocket, packageDir);
+		const startedDaemon = await startDaemon(
+			paths,
+			paths.providerSocket,
+			packageDir,
+		);
 		daemon = startedDaemon.daemon;
 		client = startedDaemon.client;
 		traceSourceStage("subscribe to session and question updates");
 		await client.request("list_sessions");
 		await client.request("list_questions");
 		traceSourceStage("start worker and wait for initial session update");
-		const started = await client.request("start_session", { cwd: paths.workspaceDir });
-		if (started.success !== true) throw new Error(`Source start failed: ${JSON.stringify(started)}`);
+		const started = await client.request("start_session", {
+			cwd: paths.workspaceDir,
+		});
+		if (started.success !== true)
+			throw new Error(`Source start failed: ${JSON.stringify(started)}`);
 		const session = (started.data as Frame).session as Frame;
 		const sessionId = session.sessionId as string;
 		const runtimeInstanceId = session.runtimeInstanceId as string;
 		await client.waitForEvent(
-			(event) => event.type === "session_updated" && (event.session as Frame).sessionId === sessionId,
+			(event) =>
+				event.type === "session_updated" &&
+				(event.session as Frame).sessionId === sessionId,
 		);
-		const archiveActive = await client.request("archive_session", { sessionId }, "archive-active");
-		const attached = await client.request("attach_session", { sessionId, mode: "control" });
-		if (attached.success !== true) throw new Error(`Source attach failed: ${JSON.stringify(attached)}`);
+		const archiveActive = await client.request(
+			"archive_session",
+			{ sessionId },
+			"archive-active",
+		);
+		const attached = await client.request("attach_session", {
+			sessionId,
+			mode: "control",
+		});
+		if (attached.success !== true)
+			throw new Error(`Source attach failed: ${JSON.stringify(attached)}`);
 		traceSourceStage("send prompt and wait for provider request");
 		await client.request("session_rpc", {
 			sessionId,
@@ -327,12 +520,20 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		});
 		const request = await provider.nextRequest();
 		const message = fauxAssistantMessage(
-			[fauxToolCall("ask_questions", { blocking: true, questions: [{ question: "Never answered?" }] })],
+			[
+				fauxToolCall("ask_questions", {
+					blocking: true,
+					questions: [{ question: "Never answered?" }],
+				}),
+			],
 			{ stopReason: "toolUse" },
 		);
 		const providerSocket = provider.socket();
-		if (!providerSocket) throw new Error("Headless provider worker did not connect");
-		providerSocket.write(`${JSON.stringify({ type: "response", requestId: request.id, message })}\n`);
+		if (!providerSocket)
+			throw new Error("Headless provider worker did not connect");
+		providerSocket.write(
+			`${JSON.stringify({ type: "response", requestId: request.id, message })}\n`,
+		);
 		traceSourceStage("wait for pending question update");
 		const asked = await client.waitForEvent(
 			(event) =>
@@ -342,12 +543,26 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 		);
 		const questionId = (asked.question as Frame).questionId;
 		const listed = await client.request("list_sessions");
-		if (listed.success !== true) throw new Error(`Source list failed: ${JSON.stringify(listed)}`);
-		const sessionSummary = ((listed.data as Frame).sessions as Frame[]).find((item) => item.sessionId === sessionId);
-		if (!sessionSummary) throw new Error("Source list omitted the prompted session");
+		if (listed.success !== true)
+			throw new Error(`Source list failed: ${JSON.stringify(listed)}`);
+		const sessionSummary = ((listed.data as Frame).sessions as Frame[]).find(
+			(item) => item.sessionId === sessionId,
+		);
+		if (!sessionSummary)
+			throw new Error("Source list omitted the prompted session");
+		const release = await verifyClientRelease(
+			client,
+			join(startedDaemon.runtimeDir, "pi", "server.sock"),
+			sessionId,
+			runtimeInstanceId,
+		);
 		traceSourceStage("stop worker and wait for removal and cancellation");
-		const stopped = await client.request("stop_session", { sessionId, runtimeInstanceId });
-		if (stopped.success !== true) throw new Error(`Source stop failed: ${JSON.stringify(stopped)}`);
+		const stopped = await client.request("stop_session", {
+			sessionId,
+			runtimeInstanceId,
+		});
+		if (stopped.success !== true)
+			throw new Error(`Source stop failed: ${JSON.stringify(stopped)}`);
 		await client.waitForEvent(
 			(event) =>
 				event.type === "question_updated" &&
@@ -355,11 +570,18 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 				(event.question as Frame | undefined)?.state === "cancelled",
 		);
 		const deleted = await client.request("delete_session", { sessionId });
-		if (deleted.success !== true) throw new Error(`Source delete failed: ${JSON.stringify(deleted)}`);
-		await client.waitForEvent((event) => event.type === "session_removed" && event.sessionId === sessionId);
+		if (deleted.success !== true)
+			throw new Error(`Source delete failed: ${JSON.stringify(deleted)}`);
+		await client.waitForEvent(
+			(event) =>
+				event.type === "session_removed" && event.sessionId === sessionId,
+		);
 		traceSourceStage("project source events");
 		return {
 			archiveActive,
+			start: commandSessionProjection(started, sessionId),
+			stop: commandSessionProjection(stopped, sessionId),
+			release,
 			sessions: sessionProjection(client.events, sessionId),
 			questions: questionProjection(client.events, sessionId),
 			summary: { firstMessage: sessionSummary.firstMessage },
@@ -371,7 +593,10 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 
 async function main(): Promise<void> {
 	const sourceModule = process.argv[2];
-	if (!sourceModule) throw new Error("server daemon poll oracle requires the pinned source module path");
+	if (!sourceModule)
+		throw new Error(
+			"server daemon poll oracle requires the pinned source module path",
+		);
 	const packageDir = dirname(dirname(dirname(sourceModule)));
 	const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 	for await (const _line of lines) {
