@@ -91,10 +91,15 @@ fn has_path_segment(path: &JsString, name: &str) -> bool {
 }
 
 pub fn is_resident_session(session: &SessionInfo) -> bool {
-    session.id == *"supervisor"
-        || session.id == *"architect"
-        || has_path_segment(&session.path, "supervisor-sessions")
-        || has_path_segment(&session.path, "architect-sessions")
+    is_resident_session_identity(&session.id, &session.path)
+}
+
+/// Tests the same resident-session identity when no full session record is available.
+pub fn is_resident_session_identity(session_id: &JsString, session_path: &JsString) -> bool {
+    session_id == "supervisor"
+        || session_id == "architect"
+        || has_path_segment(session_path, "supervisor-sessions")
+        || has_path_segment(session_path, "architect-sessions")
 }
 
 /// Select a resident file without creating its contents, preserving any live listener.

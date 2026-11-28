@@ -1,0 +1,176 @@
+//! Server command state types mapped from `coding-agent/src/cli/server-command.ts`.
+
+use std::sync::{Arc, Mutex};
+
+use indexmap::{IndexMap, IndexSet};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use tokio::process::ChildStdin;
+use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
+
+use crate::cli::server_hub::{HubClient, ServerHub};
+
+pub type ClientSend = Arc<dyn Fn(JsValue) + Send + Sync>;
+pub type SharedClient = Arc<Mutex<Client>>;
+pub type ServerClients = Arc<Mutex<Vec<SharedClient>>>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DirectQuestion {
+    pub dialog_id: JsString,
+    pub tool_call_id: JsString,
+    pub blocking: bool,
+    pub created_at: JsString,
+    pub questions: JsValue,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnsweredDirectQuestion {
+    pub answers: JsObject,
+    pub question: JsObject,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentMode {
+    Observe,
+    Control,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BufferedEvent {
+    pub sequence: u64,
+    pub event: JsValue,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attachment {
+    pub mode: AttachmentMode,
+    pub buffering: bool,
+    pub events: Vec<BufferedEvent>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Subscription {
+    Sessions,
+    Questions,
+    Machines,
+}
+
+pub struct Client {
+    pub send: ClientSend,
+    pub attachments: Mutex<IndexMap<JsString, Attachment>>,
+    pub subscriptions: Mutex<IndexSet<Subscription>>,
+    pub hub_client: Option<HubClient>,
+}
+
+/// One worker process and the server-owned question and attachment state associated with it.
+pub type SharedWorker = Arc<Mutex<Worker>>;
+pub type ServerSessionSummary = JsObject;
+pub type PublishUpdates = Arc<dyn Fn() + Send + Sync>;
+
+pub const PROTOCOL_VERSION: u64 = 1;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RevisionCounters {
+    pub sessions: u64,
+    pub questions: u64,
+}
+
+pub struct ServerState {
+    pub workers: Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
+    pub server_instance_id: JsString,
+    pub revisions: Arc<Mutex<RevisionCounters>>,
+    pub publish_updates: PublishUpdates,
+    pub hub: Mutex<Option<ServerHub>>,
+}
+
+pub struct CommandContext<'a> {
+    pub frame: &'a JsObject,
+    pub client: &'a Arc<Mutex<Client>>,
+    pub state: &'a ServerState,
+}
+
+impl CommandContext<'_> {
+    pub fn respond(&self, data: JsValue) {
+        let mut response = response_frame(self.frame, true);
+        response.insert("data".into(), data);
+        self.send(JsValue::Object(response));
+    }
+
+    pub fn fail(&self, code: impl Into<JsString>, message: impl Into<JsString>) {
+        let mut error = JsObject::new();
+        error.insert("code".into(), JsValue::String(code.into()));
+        error.insert("message".into(), JsValue::String(message.into()));
+        let mut response = response_frame(self.frame, false);
+        response.insert("error".into(), JsValue::Object(error));
+        self.send(JsValue::Object(response));
+    }
+
+    pub fn publish_updates(&self) {
+        (self.state.publish_updates)();
+    }
+
+    fn send(&self, frame: JsValue) {
+        let send = Arc::clone(&self.client.lock().expect("client lock").send);
+        send(frame);
+    }
+}
+
+fn response_frame(frame: &JsObject, success: bool) -> JsObject {
+    let mut response = JsObject::new();
+    response.insert("type".into(), JsValue::String("response".into()));
+    if let Some(id) = frame.get("id") {
+        response.insert("id".into(), id.clone());
+    }
+    if let Some(command) = frame.get("type") {
+        response.insert("command".into(), command.clone());
+    }
+    response.insert("success".into(), JsValue::Bool(success));
+    response
+}
+
+pub struct WorkerProcess {
+    terminate: Mutex<Option<oneshot::Sender<()>>>,
+    exited: watch::Receiver<bool>,
+}
+
+impl WorkerProcess {
+    pub fn new(terminate: oneshot::Sender<()>, exited: watch::Receiver<bool>) -> Self {
+        Self {
+            terminate: Mutex::new(Some(terminate)),
+            exited,
+        }
+    }
+
+    pub fn kill(&self) -> bool {
+        self.terminate
+            .lock()
+            .expect("worker termination lock")
+            .take()
+            .is_some_and(|terminate| terminate.send(()).is_ok())
+    }
+
+    pub async fn wait_exit(&self) {
+        let mut exited = self.exited.clone();
+        while !*exited.borrow() {
+            if exited.changed().await.is_err() {
+                break;
+            }
+        }
+    }
+}
+
+pub struct Worker {
+    pub child: Option<Arc<WorkerProcess>>,
+    pub stdin: Option<Arc<AsyncMutex<ChildStdin>>>,
+    pub session_id: JsString,
+    pub session_path: Option<JsString>,
+    pub cwd: JsString,
+    pub name: Option<JsString>,
+    pub runtime_instance_id: JsString,
+    pub sequence: u64,
+    pub request_number: u64,
+    pub pending: IndexMap<JsString, oneshot::Sender<JsValue>>,
+    pub clients: Vec<Arc<Mutex<Client>>>,
+    pub direct_questions: IndexMap<JsString, DirectQuestion>,
+    pub answered_direct_questions: IndexMap<JsString, AnsweredDirectQuestion>,
+    pub stderr: JsString,
+}

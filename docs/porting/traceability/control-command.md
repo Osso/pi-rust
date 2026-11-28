@@ -19,3 +19,7 @@ The default Rust signal effect maps errno through the shared Node code authority
 Post-commit GREEN, warning-mode clippy and changed-line readability results are recorded in `/tmp/settings-models-proof-ledger.md`.
 
 GREEN: 8617ea9dd: /tmp/settings-models-control-green.log (10 tests;17 source vectors). Targeted warning-mode clippy at69513786b: `/tmp/settings-models-checkpoint-clippy.log`, exit0; existing warnings at control_command.rs:55 and sessions_command.rs:136 are unchanged conversions, none on changed lines. Changed Rust/TS manually audited for readability; no in-scope violations.
+
+## Re-pin 4d836f6c5 re-exports
+
+**VERIFIED (pinned source and Rust):** `control-command.ts` re-exports `handleQuestionsCommand` from `questions-tui.ts` and `handleServerCommand` from `server-daemon.ts`. Rust exposes the matching `handle_questions_command` and `handle_server_command` through `cli/mod.rs`; `main.rs` invokes the server dispatcher before questions and generic control handling. **VERIFIED (Rust process boundary):** `tests/server_daemon.rs` starts the actual CLI in `server`, `server --stdio`, and `server --link` modes and compares hello and connector errors with the frozen handler.

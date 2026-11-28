@@ -1,0 +1,335 @@
+//! Outbound hub links mapped from `coding-agent/src/cli/server-spoke-link.ts`.
+
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use indexmap::{IndexMap, IndexSet};
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
+use tokio::io::AsyncReadExt;
+use tokio::process::{Child, Command};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+use crate::cli::server_command::{Client, ClientSend, ServerClients, ServerState, SharedClient, SharedWorker};
+use crate::cli::server_command_handlers::{handle_command, release_client};
+use crate::cli::server_wire::{DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue};
+
+const INITIAL_DELAY_MS: u64 = 1_000;
+const MAX_DELAY_MS: u64 = 30_000;
+
+/// Computes the jittered retry delay for a zero-based reconnect attempt.
+pub fn reconnect_delay(attempt: usize, random_value: f64) -> u64 {
+    let exponent = attempt.min(5) as u32;
+    let ceiling = (INITIAL_DELAY_MS << exponent).min(MAX_DELAY_MS);
+    (ceiling as f64 / 2.0 + random_value * ceiling as f64 / 2.0).round() as u64
+}
+
+/// Starts reconnecting to the configured hub command and returns its stop signal and task.
+pub fn start_spoke_link(
+    command: Vec<JsString>,
+    hello: JsValue,
+    state: Arc<ServerState>,
+    clients: ServerClients,
+) -> Result<(watch::Sender<bool>, JoinHandle<()>), JsString> {
+    if command.first().is_none_or(JsString::is_empty) {
+        return Err(JsString::from("server.hubCommand must start with an executable"));
+    }
+    let (stop, receiver) = watch::channel(false);
+    let task = tokio::spawn(reconnect_loop(command, hello, state, clients, receiver));
+    Ok((stop, task))
+}
+
+async fn reconnect_loop(
+    command: Vec<JsString>,
+    hello: JsValue,
+    state: Arc<ServerState>,
+    clients: ServerClients,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut attempt = 0;
+    loop {
+        if *stop.borrow() {
+            return;
+        }
+        run_link_child(&command, &hello, &state, &clients, &mut stop, &mut attempt).await;
+        if *stop.borrow() {
+            return;
+        }
+        let random_value = match random_value() {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("pi server link: {}", encode_node_utf8(&error));
+                return;
+            }
+        };
+        let delay = reconnect_delay(attempt, random_value);
+        attempt = attempt.saturating_add(1);
+        if wait_or_stop(&mut stop, Duration::from_millis(delay)).await {
+            return;
+        }
+    }
+}
+
+async fn run_link_child(
+    command: &[JsString],
+    hello: &JsValue,
+    state: &Arc<ServerState>,
+    clients: &ServerClients,
+    stop: &mut watch::Receiver<bool>,
+    attempt: &mut usize,
+) {
+    let executable = encode_node_utf8(&command[0]);
+    let mut child = match Command::new(executable)
+        .args(command.iter().skip(1).map(encode_node_utf8))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            let message = pi_js_compat::node_fs::node_spawn_error_record(&error, &command[0]).message;
+            eprintln!("pi server link: {}", encode_node_utf8(&message));
+            return;
+        }
+    };
+    let Some(stdin) = child.stdin.take() else {
+        eprintln!("pi server link: Hub link stdio is not piped");
+        terminate_and_wait(&mut child).await;
+        return;
+    };
+    let Some(stdout) = child.stdout.take() else {
+        eprintln!("pi server link: Hub link stdio is not piped");
+        terminate_and_wait(&mut child).await;
+        return;
+    };
+    let (writer, mut writer_task) = FrameWriteQueue::spawn(stdin);
+    if let Err(error) = writer.enqueue(hello) {
+        eprintln!("pi server link: {error}");
+        terminate_and_wait(&mut child).await;
+        return;
+    }
+    let mut clients_for_link = IndexMap::new();
+    let outcome = {
+        let read = read_hub_output(stdout, &mut clients_for_link, state, clients, &writer, attempt);
+        tokio::pin!(read);
+        tokio::select! {
+            result = &mut read => LinkExit::Output(result),
+            result = &mut writer_task => LinkExit::Writer(result),
+            _ = wait_for_stop(stop) => LinkExit::Stopped,
+        }
+    };
+    match outcome {
+        LinkExit::Output(Ok(HubReadExit::Ended)) => wait_for_child_close(&mut child, stop).await,
+        LinkExit::Output(Err(error)) => {
+            eprintln!("pi server link: {}", encode_node_utf8(&error));
+            terminate_and_wait(&mut child).await;
+        }
+        LinkExit::Output(Ok(HubReadExit::Terminate)) | LinkExit::Stopped => {
+            terminate_and_wait(&mut child).await;
+        }
+        LinkExit::Writer(Ok(Err(error))) => {
+            eprintln!("pi server link: {error}");
+            terminate_and_wait(&mut child).await;
+        }
+        LinkExit::Writer(Err(error)) => {
+            eprintln!("pi server link: {error}");
+            terminate_and_wait(&mut child).await;
+        }
+        LinkExit::Writer(Ok(Ok(()))) => terminate_and_wait(&mut child).await,
+    }
+    drop(writer);
+    if !writer_task.is_finished() {
+        writer_task.abort();
+    }
+    for client in clients_for_link.into_values() {
+        drop_client(&client, clients, &state.workers);
+    }
+}
+
+enum LinkExit {
+    Output(Result<HubReadExit, JsString>),
+    Writer(Result<Result<(), FrameWriteFailure>, tokio::task::JoinError>),
+    Stopped,
+}
+
+#[derive(Clone, Copy)]
+enum HubReadExit {
+    Ended,
+    Terminate,
+}
+
+async fn read_hub_output(
+    mut stdout: impl tokio::io::AsyncRead + Unpin,
+    local_clients: &mut IndexMap<String, SharedClient>,
+    state: &Arc<ServerState>,
+    clients: &ServerClients,
+    writer: &FrameWriteQueue,
+    attempt: &mut usize,
+) -> Result<HubReadExit, JsString> {
+    let mut decoder = FrameDecoder::default();
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let count = stdout
+            .read(&mut buffer)
+            .await
+            .map_err(|error| JsString::from(error.to_string()))?;
+        if count == 0 {
+            return Ok(HubReadExit::Ended);
+        }
+        for decoded in decoder
+            .push(&buffer[..count])
+            .map_err(|error| JsString::from(error.to_string()))?
+        {
+            let frame = match decoded {
+                DecodedFrame::Object(frame) => frame,
+                DecodedFrame::Invalid(line) => {
+                    eprintln!(
+                        "pi server link: invalid frame from hub: {}",
+                        invalid_frame_preview(&line)
+                    );
+                    return Ok(HubReadExit::Terminate);
+                }
+            };
+            let Some(object) = frame.as_object() else {
+                continue;
+            };
+            let client_id = object.get("client").and_then(JsValue::as_string).map(encode_node_utf8);
+            let mut body = object.clone();
+            body.shift_remove(&JsString::from("client"));
+            let kind = body.get("type").and_then(JsValue::as_string);
+            match kind.map(encode_node_utf8).as_deref() {
+                Some("link_hello_ack") => *attempt = 0,
+                Some("link_hello_rejected") => {
+                    let error = body
+                        .get("error")
+                        .map(pi_js_compat::js_json::stringify_lossless)
+                        .unwrap_or_default();
+                    eprintln!("pi server link: hub refused this host: {error}");
+                    return Ok(HubReadExit::Terminate);
+                }
+                Some("client_closed") if client_id.is_some() => {
+                    if let Some(id) = client_id.as_ref()
+                        && let Some(client) = local_clients.shift_remove(id)
+                    {
+                        drop_client(&client, clients, &state.workers);
+                    }
+                }
+                _ => {
+                    if let Some(id) = client_id {
+                        let client = client_for(id, local_clients, clients, writer);
+                        let state = Arc::clone(state);
+                        tokio::spawn(async move {
+                            handle_command(body, client, &state).await;
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn invalid_frame_preview(line: &JsString) -> String {
+    encode_node_utf8(&line.slice(0, 200))
+}
+
+fn client_for(
+    id: String,
+    local_clients: &mut IndexMap<String, SharedClient>,
+    clients: &ServerClients,
+    writer: &FrameWriteQueue,
+) -> SharedClient {
+    if let Some(client) = local_clients.get(&id) {
+        return Arc::clone(client);
+    }
+    let client_id = id.clone();
+    let writer = writer.clone();
+    let send: ClientSend = Arc::new(move |frame| {
+        let mut frame = frame;
+        insert_field(&mut frame, "client", JsValue::String(client_id.clone().into()));
+        let _ = writer.enqueue(&frame);
+    });
+    let client = Arc::new(Mutex::new(Client {
+        send,
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+    }));
+    local_clients.insert(id, Arc::clone(&client));
+    clients.lock().expect("server clients lock").push(Arc::clone(&client));
+    client
+}
+
+fn drop_client(client: &SharedClient, clients: &ServerClients, workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>) {
+    clients
+        .lock()
+        .expect("server clients lock")
+        .retain(|existing| !Arc::ptr_eq(existing, client));
+    release_client(client, workers);
+}
+
+fn insert_field(frame: &mut JsValue, key: &'static str, value: JsValue) {
+    if let Some(object) = frame.as_object_mut() {
+        object.insert(JsString::from(key), value);
+    }
+}
+
+async fn terminate_and_wait(child: &mut Child) {
+    let _ = crate::utils::child_process::send_child_sigterm(child);
+    let _ = child.wait().await;
+}
+
+async fn wait_for_child_close(child: &mut Child, stop: &mut watch::Receiver<bool>) {
+    let outcome = {
+        let wait = child.wait();
+        tokio::pin!(wait);
+        tokio::select! {
+            result = &mut wait => Some(result),
+            _ = wait_for_stop(stop) => None,
+        }
+    };
+    match outcome {
+        Some(Ok(_)) => {}
+        Some(Err(error)) => {
+            eprintln!("pi server link: {error}");
+            terminate_and_wait(child).await;
+        }
+        None => terminate_and_wait(child).await,
+    }
+}
+
+async fn wait_or_stop(stop: &mut watch::Receiver<bool>, delay: Duration) -> bool {
+    if *stop.borrow() {
+        return true;
+    }
+    tokio::select! {
+        _ = tokio::time::sleep(delay) => false,
+        changed = stop.changed() => changed.is_err() || *stop.borrow(),
+    }
+}
+
+async fn wait_for_stop(stop: &mut watch::Receiver<bool>) {
+    if !*stop.borrow() {
+        let _ = stop.changed().await;
+    }
+}
+
+fn random_value() -> Result<f64, JsString> {
+    let uuid = pi_ai::utils::random_uuid::random_uuid().map_err(|error| JsString::from(error.to_string()))?;
+    let sample = u32::from_str_radix(&uuid[..8], 16).map_err(|error| JsString::from(error.to_string()))?;
+    Ok(f64::from(sample) / (f64::from(u32::MAX) + 1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::invalid_frame_preview;
+    use pi_js_compat::js_json::JsString;
+
+    #[test]
+    fn invalid_frame_preview_uses_javascript_utf16_slice() {
+        let prefix = "a".repeat(199);
+        let line = JsString::from(format!("{prefix}💥tail"));
+        assert_eq!(invalid_frame_preview(&line), format!("{prefix}�"));
+    }
+}

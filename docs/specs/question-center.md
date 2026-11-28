@@ -7,6 +7,7 @@ The question center reads and updates agent questions and user questions through
 ### Stored questions
 
 - [x] List agent and user questions newest first, preserve optional fields, and address entries as `a<id>` or `u<id>`.
+- [x] Include each agent question's `toolCallId` from its reply route or `a<id>` fallback, and set `blocking` only when stored as literal `true`.
 - [x] Read an entry by reference and reject invalid, missing, or wrong-kind references.
 - [x] Answer an open agent question, revise an answered question, or answer a cancelled question late; require a nonblank answer for every exact question key.
 - [x] Route user answers and revisions to the asking session through stored mailbox messages.
@@ -43,7 +44,7 @@ The question center reads and updates agent questions and user questions through
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/question_center.rs` — frozen-source listing, reference reads, answers, revisions, follow-ups, and stored-mail effects.
+- `crates/pi-coding-agent/tests/question_center.rs` — frozen-source listing, reference reads, agent `toolCallId`/`blocking`, answers, revisions, follow-ups, and stored-mail effects.
 - `crates/pi-coding-agent/src/cli/questions_control.rs` — help, list, answer, ask, and follow-up command behavior.
 - `crates/pi-coding-agent/src/cli/questions_list.rs` — age formatting, row contents, bounded rendering, selection, and selection retention.
 - `crates/pi-coding-agent/src/cli/questions_tui.rs` — unanswered filtering (`unanswered_filter_selects_waiting_rows_and_all_mode_keeps_history`), manual-target parsing, and command routing.

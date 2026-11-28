@@ -16,6 +16,8 @@ type Request = {
     routeRequestId?: string;
     host?: string;
     response?: Record<string, unknown>;
+    blocking?: boolean;
+    noReplyTo?: boolean;
     wire?: boolean;
 };
 
@@ -43,13 +45,20 @@ async function execute(api: Api, request: Request): Promise<unknown> {
                 senderSessionId: request.senderSessionId ?? "source-asker",
                 projectId: "question-center-fixture",
                 kind: "question",
-                payload: { questions: [{ question: "Which test runner should this project use?" }] },
-                replyTo: {
-                    sessionId: request.senderSessionId ?? "source-asker",
-                    agentId: null,
-                    requestId: routeRequestId,
-                    ...(request.host ? { host: request.host } : {}),
+                payload: {
+                    questions: [{ question: "Which test runner should this project use?" }],
+                    ...(request.blocking === undefined ? {} : { blocking: request.blocking }),
                 },
+                ...(request.noReplyTo
+                    ? {}
+                    : {
+                          replyTo: {
+                              sessionId: request.senderSessionId ?? "source-asker",
+                              agentId: null,
+                              requestId: routeRequestId,
+                              ...(request.host ? { host: request.host } : {}),
+                          },
+                      }),
                 deadlineAt: "9999-12-31T23:59:59.999Z",
             });
             const token = `source-claim-${id}`;

@@ -45,6 +45,8 @@ pub struct AgentQuestionEntry {
     pub id: i64,
     pub created_at: String,
     pub session: SessionAddress,
+    pub tool_call_id: JsString,
+    pub blocking: bool,
     /// Stored question payload kept losslessly for display and JSON output.
     pub questions: Option<JsValue>,
     pub state: AgentQuestionState,
@@ -68,7 +70,7 @@ pub struct UserQuestionEntry {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum QuestionEntry {
-    Agent(AgentQuestionEntry),
+    Agent(Box<AgentQuestionEntry>),
     User(UserQuestionEntry),
 }
 
@@ -423,6 +425,8 @@ fn agent_entry_to_value(agent: &AgentQuestionEntry) -> JsValue {
     entry.insert("id".into(), JsValue::Number(agent.id as f64));
     entry.insert("createdAt".into(), JsValue::String(agent.created_at.clone().into()));
     entry.insert("session".into(), session_to_value(&agent.session));
+    entry.insert("toolCallId".into(), JsValue::String(agent.tool_call_id.clone()));
+    entry.insert("blocking".into(), JsValue::Bool(agent.blocking));
     if let Some(questions) = &agent.questions {
         entry.insert("questions".into(), questions.clone());
     }
@@ -497,17 +501,29 @@ fn to_agent_entry(request: &SupervisorRequest) -> Result<QuestionEntry, ControlD
     let response = request.response.as_ref().and_then(JsValue::as_object);
     let answered = response_is_answer(response);
     let answers = read_response_answers(response, answered)?;
-    Ok(QuestionEntry::Agent(AgentQuestionEntry {
+    Ok(QuestionEntry::Agent(Box::new(AgentQuestionEntry {
         ref_id: js_format!("a{}", request.id),
         id: request.id,
         created_at: request.created_at.clone(),
         session: request_session(request),
+        tool_call_id: request
+            .reply_to
+            .as_ref()
+            .and_then(|reply| reply.get("requestId"))
+            .and_then(JsValue::as_string)
+            .cloned()
+            .unwrap_or_else(|| js_format!("a{}", request.id)),
+        blocking: request
+            .payload
+            .get("blocking")
+            .and_then(JsValue::as_bool)
+            .unwrap_or(false),
         questions: request.payload.get("questions").cloned(),
         state: agent_question_state(request.status, answered),
         answers,
         answered_by: response_field(response, answered, "answeredBy"),
         revised_at: response_field(response, answered, "revisedAt"),
-    }))
+    })))
 }
 
 fn response_is_answer(response: Option<&JsObject>) -> bool {

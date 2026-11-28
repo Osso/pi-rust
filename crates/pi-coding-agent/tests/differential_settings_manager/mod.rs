@@ -813,7 +813,7 @@ pub(crate) fn bidirectional() {
     let project = temp.path().join("project");
     fs::create_dir_all(&agent).unwrap();
     fs::create_dir_all(project.join(".pi")).unwrap();
-    let global = json!({"packages":[{"skills":["skill"],"unknown":{"keep":true},"source":"npm:original"}],"unknownRoot":{"producer":"TS"},"agents":{"implement":{"model":"global","tools":["read"]}},"retry":{"provider":{"timeoutMs":100,"maxRetries":2},"sentinel":{"ts":true}},"compaction":{"thresholdTokens":70000,"backgroundStartTokens":50000,"keepRecentMessages":12,"idle":false,"unknownChild":{"ts":1}},"terminal":{"unknownChild":{"ts":2}},"permissionRules":{"allow":{"read":["global"]}},"relay":{"peer":"isolated"},"futureField":{"globalExtra":true}});
+    let global = json!({"packages":[{"skills":["skill"],"unknown":{"keep":true},"source":"npm:original"}],"unknownRoot":{"producer":"TS"},"agents":{"implement":{"model":"global","tools":["read"]}},"retry":{"provider":{"timeoutMs":100,"maxRetries":2},"sentinel":{"ts":true}},"compaction":{"thresholdTokens":70000,"backgroundStartTokens":50000,"keepRecentMessages":12,"idle":false,"unknownChild":{"ts":1}},"terminal":{"unknownChild":{"ts":2}},"permissionRules":{"allow":{"read":["global"]}},"relay":{"peer":"isolated"},"server":{"hub":"wss://hub.example.test","hubCommand":["pi","server","--link"]},"futureField":{"globalExtra":true}});
     let local = json!({"agents":{"implement":{"thinkingLevel":"low"}},"retry":{"provider":{"maxRetries":3}},"permissionRules":{"allow":{"write":["project"]}},"unknownProject":{"producer":"TS"},"futureField":{"projectExtra":true}});
     let ask = |oracle: &mut oracle::TsOracle, steps: Vec<Value>| {
         let response = oracle.request(&json!({"id":"bidirectional","managerKey":"shared-fixture","agentDir":agent,"projectDir":project,"steps":steps}));
@@ -848,6 +848,10 @@ pub(crate) fn bidirectional() {
     assert_eq!(
         rust.get_merged_settings()["futureField"]["globalExtra"],
         JsValue::from(json!(true))
+    );
+    assert_eq!(
+        rust.get_global_settings()["server"],
+        JsValue::from(global["server"].clone())
     );
     rust.set_packages(rust.get_packages().unwrap());
     rust.flush();
@@ -892,6 +896,7 @@ pub(crate) fn bidirectional() {
     let saved: Value = serde_json::from_str(ts["globalFile"].as_str().unwrap()).unwrap();
     assert_eq!(saved["unknownRoot"], global["unknownRoot"]);
     assert_eq!(saved["relay"], global["relay"]);
+    assert_eq!(saved["server"], global["server"]);
     assert_eq!(saved["outOfBand"], json!({"producer":"fixture-only"}));
     assert_eq!(
         saved["compaction"],
@@ -935,6 +940,7 @@ pub(crate) fn bidirectional() {
     assert!(rust.get_block_images());
     assert!(!rust.get_retry_enabled());
     let final_global: Value = serde_json::from_str(ts["globalFile"].as_str().unwrap()).unwrap();
+    assert_eq!(final_global["server"], global["server"]);
     assert_eq!(final_global["retry"]["sentinel"], global["retry"]["sentinel"]);
     assert_eq!(final_global["compaction"], saved["compaction"]);
     assert_eq!(final_global["terminal"]["outOfBand"], saved["terminal"]["outOfBand"]);

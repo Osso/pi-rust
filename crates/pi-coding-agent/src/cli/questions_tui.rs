@@ -607,7 +607,7 @@ impl QuestionsApp {
     fn handle_event(&mut self, event: QuestionsEvent) {
         match event {
             QuestionsEvent::Entry(entry) => match *entry {
-                QuestionEntry::Agent(entry) => self.show_agent_question(entry),
+                QuestionEntry::Agent(entry) => self.show_agent_question(*entry),
                 QuestionEntry::User(entry) => self.show_user_question(entry),
             },
             QuestionsEvent::Cancel => {
@@ -849,7 +849,7 @@ fn describe_agent_question(entry: &AgentQuestionEntry) -> JsString {
         lines.push(field("Source", &source));
     }
     lines.push(field("Session", &describe_address(&entry.session)));
-    lines.push(asked_field(&QuestionEntry::Agent(entry.clone())));
+    lines.push(asked_field(&QuestionEntry::Agent(Box::new(entry.clone()))));
     JsString::join(lines, "\n")
 }
 
@@ -943,8 +943,8 @@ fn parse_manual_target(value: &JsString) -> SessionAddress {
 mod tests {
     use super::*;
 
-    fn agent_entry(state: AgentQuestionState) -> AgentQuestionEntry {
-        AgentQuestionEntry {
+    fn agent_entry(state: AgentQuestionState) -> Box<AgentQuestionEntry> {
+        Box::new(AgentQuestionEntry {
             ref_id: "a1".into(),
             id: 1,
             created_at: "2026-11-26T10:00:00.000Z".to_owned(),
@@ -952,12 +952,14 @@ mod tests {
                 session_id: "agent-session".into(),
                 host: None,
             },
+            tool_call_id: "call-1".into(),
+            blocking: false,
             questions: Some(JsValue::Array(Vec::new())),
             state,
             answers: None,
             answered_by: None,
             revised_at: None,
-        }
+        })
     }
 
     #[test]

@@ -5,6 +5,14 @@ Native: `crates/pi-coding-agent/src/main.rs`, binary `src/bin/pi.rs`.
 
 **Baseline audit:** parity with `4f9e6f8a4` was established on 2026-10-25. [Contracts](../../specs/main-startup.md), [session cwd](../../specs/session-cwd.md), [HTTP authority](http-dispatcher.md).
 
+## Re-pin 4d836f6c5: RPC orchestration controls and server dispatch
+
+**VERIFIED (pinned source diff):** `main.ts` passes the first-party orchestration store and steering callback to RPC mode when orchestration exists. The shared controls read `runtime.session.sessionId` when steering or cancellation runs, not only at startup.
+
+**Rust mapping:** `main.rs::create_interactive_orchestration_controls` now accepts `AgentSessionRuntime` and reads its current session ID inside both callbacks. RPC startup passes `RpcAgentControls { store, steer }` when `FirstPartyOrchestration` exists. `example_rpc_demo_harness` and `pi_mode_harness` pass `None` for the widened RPC API.
+
+**VERIFIED (Rust behavior):** `tests/support/main_orchestration_controls.rs::runtime_callbacks_read_the_replaced_session_at_invocation` replaces the runtime session, then calls steering with the old startup ID and cancels a child owned by the replacement session. Both callbacks act on the current runtime session. **VERIFIED (Rust process boundary):** `main.rs` dispatches `server` before question and control commands; `tests/server_daemon.rs` compares real `pi server`, connector and invalid-usage behavior with the pinned daemon.
+
 ## Re-pin audit — 258073c32
 
 The pinned implementation is present and focused proof passes. Whole-workspace integration gates and Clippy remain deferred to the integration gate.

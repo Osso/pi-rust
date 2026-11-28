@@ -1,0 +1,331 @@
+//! JSONL framing for `coding-agent/src/cli/server-wire.ts`.
+
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+/// Maximum encoded server frame size, matching the frozen 64 MiB boundary.
+pub const MAX_FRAME_BYTES: usize = 64 * 1_048_576;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerWireError {
+    RuntimeDirectoryRequired,
+    OutputBufferTooLarge,
+    FrameTooLarge,
+}
+
+impl fmt::Display for ServerWireError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = match self {
+            Self::RuntimeDirectoryRequired => "XDG_RUNTIME_DIR is required for pi server",
+            Self::OutputBufferTooLarge => "Output buffer exceeds 64 MiB",
+            Self::FrameTooLarge => "Frame exceeds 64 MiB",
+        };
+        formatter.write_str(message)
+    }
+}
+
+impl std::error::Error for ServerWireError {}
+
+/// Resolves the server host ID from the override or the local hostname.
+pub fn server_host_id() -> JsString {
+    pi_js_compat::process_env::get_native("PI_SERVER_HOST_ID")
+        .filter(|host_id| !host_id.is_empty())
+        .unwrap_or_else(|| pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str()))
+}
+
+/// Resolves `$XDG_RUNTIME_DIR/pi/server.sock`.
+pub fn socket_path() -> Result<PathBuf, ServerWireError> {
+    let runtime_directory = pi_js_compat::process_env::get_native("XDG_RUNTIME_DIR")
+        .filter(|directory| !directory.is_empty())
+        .ok_or(ServerWireError::RuntimeDirectoryRequired)?;
+    Ok(PathBuf::from(encode_node_utf8(&runtime_directory))
+        .join("pi")
+        .join("server.sock"))
+}
+
+/// Returns the message carried by a native error.
+pub fn error_message(error: &dyn std::error::Error) -> String {
+    error.to_string()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DecodedFrame {
+    Object(JsValue),
+    Invalid(JsString),
+}
+
+#[derive(Debug, Default)]
+pub struct FrameDecoder {
+    buffered: Vec<u8>,
+}
+
+impl FrameDecoder {
+    /// Decodes every complete JSONL record in this byte chunk and retains an incomplete tail.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<DecodedFrame>, ServerWireError> {
+        let mut decoded = Vec::new();
+        let mut remaining = chunk;
+
+        while let Some(newline) = remaining.iter().position(|byte| *byte == b'\n') {
+            self.buffered.extend_from_slice(&remaining[..newline]);
+            self.check_frame_size()?;
+            decoded.extend(self.decode_buffered_line());
+            remaining = &remaining[newline + 1..];
+        }
+
+        self.buffered.extend_from_slice(remaining);
+        self.check_frame_size()?;
+        Ok(decoded)
+    }
+
+    fn check_frame_size(&self) -> Result<(), ServerWireError> {
+        if self.buffered.len() > MAX_FRAME_BYTES {
+            return Err(ServerWireError::FrameTooLarge);
+        }
+        Ok(())
+    }
+
+    fn decode_buffered_line(&mut self) -> Option<DecodedFrame> {
+        if self.buffered.last() == Some(&b'\r') {
+            self.buffered.pop();
+        }
+        let line = String::from_utf8_lossy(&self.buffered);
+        if JsString::from(line.as_ref()).trim().is_empty() {
+            self.buffered.clear();
+            return None;
+        }
+        let decoded = match parse_lossless(line.as_ref()) {
+            Ok(value @ JsValue::Object(_)) => DecodedFrame::Object(value),
+            _ => DecodedFrame::Invalid(JsString::from(line.as_ref())),
+        };
+        self.buffered.clear();
+        Some(decoded)
+    }
+}
+
+/// Encodes one JSON object and its newline, retaining JSON string contents as UTF-16 escapes.
+pub fn encode_frame(frame: &JsValue) -> Result<String, ServerWireError> {
+    let line = stringify_lossless(frame);
+    if line.len() + 1 > MAX_FRAME_BYTES {
+        return Err(ServerWireError::OutputBufferTooLarge);
+    }
+    Ok(format!("{line}\n"))
+}
+
+/// Failure while writing queued JSONL frames to a socket or process pipe.
+#[derive(Debug)]
+pub enum FrameWriteFailure {
+    Buffer(ServerWireError),
+    Io(std::io::Error),
+}
+
+impl fmt::Display for FrameWriteFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Buffer(error) => error.fmt(formatter),
+            Self::Io(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for FrameWriteFailure {}
+
+enum QueuedFrame {
+    Bytes(Vec<u8>),
+}
+
+/// Queues frames while enforcing the frozen aggregate output-buffer cap.
+#[derive(Clone)]
+pub struct FrameWriteQueue {
+    sender: UnboundedSender<QueuedFrame>,
+    queued_bytes: Arc<AtomicUsize>,
+    max_queued_bytes: usize,
+    closed: Arc<AtomicBool>,
+    failure: watch::Sender<Option<ServerWireError>>,
+}
+
+impl FrameWriteQueue {
+    /// Starts a writer task with the production 64 MiB queue limit.
+    pub fn spawn<W>(writer: W) -> (Self, JoinHandle<Result<(), FrameWriteFailure>>)
+    where
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        Self::spawn_with_limit(writer, MAX_FRAME_BYTES)
+    }
+
+    fn spawn_with_limit<W>(mut writer: W, max_queued_bytes: usize) -> (Self, JoinHandle<Result<(), FrameWriteFailure>>)
+    where
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let (failure, failure_receiver) = watch::channel(None);
+        let queued_bytes = Arc::new(AtomicUsize::new(0));
+        let closed = Arc::new(AtomicBool::new(false));
+        let queue = Self {
+            sender,
+            queued_bytes: Arc::clone(&queued_bytes),
+            max_queued_bytes,
+            closed: Arc::clone(&closed),
+            failure,
+        };
+        let task = tokio::spawn(async move {
+            let result =
+                write_queued_frames(&mut writer, &mut receiver, &queued_bytes, &closed, failure_receiver).await;
+            closed.store(true, Ordering::Release);
+            result
+        });
+        (queue, task)
+    }
+
+    /// Encodes and queues a frame, closing the stream when either output limit is reached.
+    pub fn enqueue(&self, frame: &JsValue) -> Result<(), ServerWireError> {
+        if self.closed.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let line = match encode_frame(frame) {
+            Ok(line) => line,
+            Err(error) => {
+                self.fail(error.clone());
+                return Err(error);
+            }
+        };
+        let bytes = line.into_bytes();
+        let size = bytes.len();
+        let reserved = self
+            .queued_bytes
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                current
+                    .checked_add(size)
+                    .filter(|queued| *queued <= self.max_queued_bytes)
+            });
+        if reserved.is_err() {
+            let error = ServerWireError::OutputBufferTooLarge;
+            self.fail(error.clone());
+            return Err(error);
+        }
+        if self.sender.send(QueuedFrame::Bytes(bytes)).is_err() {
+            self.queued_bytes.fetch_sub(size, Ordering::AcqRel);
+            self.closed.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    fn fail(&self, error: ServerWireError) {
+        if !self.closed.swap(true, Ordering::AcqRel) {
+            self.failure.send_replace(Some(error));
+        }
+    }
+}
+
+async fn write_queued_frames<W>(
+    writer: &mut W,
+    receiver: &mut UnboundedReceiver<QueuedFrame>,
+    queued_bytes: &AtomicUsize,
+    closed: &AtomicBool,
+    mut failure: watch::Receiver<Option<ServerWireError>>,
+) -> Result<(), FrameWriteFailure>
+where
+    W: AsyncWrite + Unpin,
+{
+    loop {
+        if let Some(error) = failure.borrow().clone() {
+            return Err(FrameWriteFailure::Buffer(error));
+        }
+        let frame = tokio::select! {
+            changed = failure.changed() => {
+                if changed.is_ok() && let Some(error) = failure.borrow().clone() {
+                    return Err(FrameWriteFailure::Buffer(error));
+                }
+                continue;
+            }
+            frame = receiver.recv() => frame,
+        };
+        let Some(QueuedFrame::Bytes(bytes)) = frame else {
+            return Ok(());
+        };
+        let mut remaining = bytes.as_slice();
+        while !remaining.is_empty() {
+            let mut write = Box::pin(writer.write(remaining));
+            loop {
+                tokio::select! {
+                    result = &mut write => match result {
+                        Ok(0) => {
+                            closed.store(true, Ordering::Release);
+                            return Err(FrameWriteFailure::Io(std::io::Error::from(std::io::ErrorKind::WriteZero)));
+                        }
+                        Ok(count) => {
+                            queued_bytes.fetch_sub(count, Ordering::AcqRel);
+                            remaining = &remaining[count..];
+                            break;
+                        }
+                        Err(error) => {
+                            closed.store(true, Ordering::Release);
+                            return Err(FrameWriteFailure::Io(error));
+                        }
+                    },
+                    changed = failure.changed() => {
+                        if changed.is_ok() && let Some(error) = failure.borrow().clone() {
+                            return Err(FrameWriteFailure::Buffer(error));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod frame_write_queue_tests {
+    use std::io;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+    use std::time::Duration;
+
+    use super::{FrameWriteFailure, FrameWriteQueue, ServerWireError, encode_frame};
+    use pi_js_compat::js_json::JsValue;
+    use tokio::io::AsyncWrite;
+
+    struct BlockingWriter;
+
+    impl AsyncWrite for BlockingWriter {
+        fn poll_write(self: Pin<&mut Self>, _context: &mut Context<'_>, _buffer: &[u8]) -> Poll<io::Result<usize>> {
+            Poll::Pending
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn aggregate_queue_limit_rejects_two_valid_frames_before_the_writer_drains() {
+        let first = JsValue::object([("a", JsValue::Number(1.0))]);
+        let second = JsValue::object([("b", JsValue::Number(1.0))]);
+        assert_eq!(encode_frame(&first).expect("first frame is valid").len(), 8);
+        assert_eq!(encode_frame(&second).expect("second frame is valid").len(), 8);
+
+        let (queue, task) = FrameWriteQueue::spawn_with_limit(BlockingWriter, 8);
+        queue.enqueue(&first).expect("first frame fits the queue");
+        assert_eq!(queue.enqueue(&second), Err(ServerWireError::OutputBufferTooLarge));
+        drop(queue);
+        let result = tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("overflow closes a blocked writer promptly")
+            .expect("writer task joins");
+        assert!(matches!(
+            result,
+            Err(FrameWriteFailure::Buffer(ServerWireError::OutputBufferTooLarge))
+        ));
+    }
+}

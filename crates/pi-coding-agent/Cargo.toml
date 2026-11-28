@@ -42,7 +42,7 @@ getrandom = "=0.4.3"
 serde_yaml_ng = "=0.10.0"
 url = "=2.5.8"
 percent-encoding = "=2.3.2"
-tokio = { version = "=1.53.3", features = ["rt", "macros", "time", "sync", "process", "io-util", "io-std", "fs", "signal"] }
+tokio = { version = "=1.53.3", features = ["rt", "macros", "time", "sync", "process", "io-util", "io-std", "fs", "net", "signal"] }
 notify = "=8.2.0"
 # Same photon-rs release and transitive `image` stack as the WASM build behind @silvia-odwyer/photon-node 0.3.4.
 photon-rs = { version = "=0.3.3", default-features = false }
@@ -192,6 +192,14 @@ test = false
 bench = false
 doc = false
 
+[[bin]]
+# Process fixture for testing spoke-link reconnect and frame routing.
+name = "server_spoke_link_harness"
+path = "tests/bin/server_spoke_link_harness.rs"
+test = false
+bench = false
+doc = false
+
 [[test]]
 name = "suite_core_1"
 path = "tests/suite_core_1.rs"
@@ -284,6 +292,35 @@ path = "tests/change_working_directory_tool.rs"
 [[test]]
 name = "cli_entry"
 path = "tests/cli_entry.rs"
+
+[[test]]
+name = "server_command"
+path = "tests/server_command.rs"
+
+[[test]]
+name = "server_hub"
+path = "tests/server_hub.rs"
+
+[[test]]
+name = "server_question_utils"
+path = "tests/server_question_utils.rs"
+
+[[test]]
+name = "server_worker"
+path = "tests/server_worker.rs"
+
+[[test]]
+name = "server_worker_lifecycle"
+path = "tests/bin/server_worker_lifecycle.rs"
+harness = false
+
+[[test]]
+name = "server_protocol"
+path = "tests/server_protocol.rs"
+
+[[test]]
+name = "server_daemon"
+path = "tests/server_daemon.rs"
 
 [[test]]
 name = "clipboard"

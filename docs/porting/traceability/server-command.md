@@ -1,0 +1,22 @@
+# `server-command.ts`
+
+Source: `packages/coding-agent/src/cli/server-command.ts` at pin `4d836f6c5`.
+
+## Coverage matrix
+
+| Frozen behavior | Rust mapping | Proof | Remaining |
+| --- | --- | --- | --- |
+| Worker, client, attachment, subscription and revision state | `cli::server_command` | Whole-module source audit; real worker lifecycle tests | None on Unix. Worker protocol details are also traced in [server-worker](server-worker.md). |
+| Command dispatch, response envelope and local validation | `cli::server_command_handlers::{handle_command, dispatch_local}` | `server_command.rs` compares unknown commands, unsupported versions, invalid start/attach/RPC requests, and session-admin responses with the pinned command oracle. The daemon process oracle compares hello and command responses. | None on Unix. |
+| Session list, start, stop and delete | `handle_list_sessions`, `handle_start_session`, `handle_stop_session`, `handle_delete_session` | Frozen local/spoke list cases cover host tags, cached rows and `includeEnded`; command tests cover validation and failure responses; the real-worker daemon oracle compares start/stop summaries, deletion, revisions, removals and abrupt worker exit. Delete success and failure responses are compared with the pin. | None on Unix. |
+| Hub forwarding and subscriptions | `forward_to_spoke` | `remote_dispatch_forwards_only_when_the_spoke_is_online` compares forwarded frames, subscription changes and offline errors with the pinned command and hub oracles. | None. Hub lifecycle is traced in [server-hub](server-hub.md). |
+| Attach, detach and session RPC | `handle_attach_session`, `handle_detach_session`, `handle_session_rpc`, `release_client` | Real worker process comparisons cover attach snapshots, exact RPC frames and response IDs, extension UI forwarding, detach/release, and every observer read-only command. Existing command cases cover stale runtime, controller conflict, invalid mode and observer rejection. | None on Unix. |
+| Direct and escalated questions; rename and archive | `server_question_handlers`, `server_session_admin` | See [server-question-handlers](server-question-handlers.md) and [server-session-admin](server-session-admin.md). | None. |
+
+**Source audit:** every export and branch in the pinned module maps to Rust behavior or a test above. No Rust algorithm discrepancy remains. The approved Windows socket gap is recorded in [server-daemon](server-daemon.md); `sqlite.ts` belongs to another lane.
+
+## Test files
+
+- `crates/pi-coding-agent/tests/server_command.rs` — frozen command, response and persistence comparisons.
+- `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs` — real `pi` server and worker process comparisons, including the full observer RPC allowlist and lifecycle events.
+- `crates/pi-coding-agent/tests/server_hub.rs` — frozen hub routing and snapshot behavior.

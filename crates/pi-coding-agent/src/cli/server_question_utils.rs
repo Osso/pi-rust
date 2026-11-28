@@ -1,0 +1,214 @@
+//! Question-store selection and summary helpers mapped from `server-question-utils.ts`.
+
+use indexmap::IndexMap;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+
+use crate::config::{get_agent_dir, get_user_state_root};
+use crate::core::session_control_db::{ControlDbError, get_control_db_path};
+use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
+use crate::questions::question_center::{
+    AgentQuestionEntry, AgentQuestionState, QuestionCenter, QuestionEntry, list_question_entries, open_question_center,
+};
+
+use crate::cli::server_command::{AnsweredDirectQuestion, DirectQuestion, Worker};
+
+/// The worker fields read by `questionUpdates`, borrowed in source Map order.
+pub struct WorkerQuestionView<'a> {
+    pub session_id: &'a JsString,
+    pub direct_questions: &'a IndexMap<JsString, DirectQuestion>,
+    pub answered_direct_questions: &'a IndexMap<JsString, AnsweredDirectQuestion>,
+}
+
+impl<'a> From<&'a Worker> for WorkerQuestionView<'a> {
+    fn from(worker: &'a Worker) -> Self {
+        Self {
+            session_id: &worker.session_id,
+            direct_questions: &worker.direct_questions,
+            answered_direct_questions: &worker.answered_direct_questions,
+        }
+    }
+}
+
+/// Returns the configured Supervisor host or the local hostname.
+pub fn question_store_host() -> Result<JsString, ControlDbError> {
+    let settings = create_settings_manager()?;
+    Ok(supervisor_host(&settings).unwrap_or_else(local_hostname))
+}
+
+/// Opens the local question store only when this host owns the configured Supervisor session.
+pub fn control_center() -> Result<Option<QuestionCenter>, ControlDbError> {
+    let settings = create_settings_manager()?;
+    let hostname = local_hostname();
+    let host = supervisor_host(&settings).unwrap_or_else(|| hostname.clone());
+    if host != hostname {
+        return Ok(None);
+    }
+    let state_root = get_user_state_root().map_err(|error| ControlDbError::new(error.message().clone()))?;
+    let center = open_question_center(&settings, get_control_db_path(state_root))?;
+    Ok(Some(center))
+}
+
+/// Converts a stored agent question to the server's wire summary.
+pub fn make_question_summary(entry: &AgentQuestionEntry) -> JsObject {
+    let mut summary = JsObject::new();
+    insert_question_identity(&mut summary, entry);
+    insert_question_state(&mut summary, entry);
+    insert_optional_answers(&mut summary, entry);
+    summary
+}
+
+fn insert_question_identity(summary: &mut JsObject, entry: &AgentQuestionEntry) {
+    insert_string(summary, "questionId", entry.ref_id.clone());
+    insert_string(summary, "sessionId", entry.session.session_id.clone());
+    insert_string(summary, "originSessionId", entry.session.session_id.clone());
+    summary.insert(JsString::from("agentId"), JsValue::Null);
+    insert_string(summary, "toolCallId", entry.tool_call_id.clone());
+    summary.insert(JsString::from("blocking"), JsValue::Bool(entry.blocking));
+    if let Some(questions) = &entry.questions {
+        summary.insert(JsString::from("questions"), questions.clone());
+    }
+}
+
+fn insert_question_state(summary: &mut JsObject, entry: &AgentQuestionEntry) {
+    insert_string(summary, "createdAt", entry.created_at.clone().into());
+    let state = match entry.state {
+        AgentQuestionState::Supervisor => "supervisor",
+        AgentQuestionState::Open => "pending",
+        AgentQuestionState::Answered => "answered",
+        AgentQuestionState::Cancelled => "cancelled",
+    };
+    insert_string(summary, "state", state.into());
+    insert_string(summary, "review", "escalated".into());
+    summary.insert(
+        JsString::from("answerable"),
+        JsValue::Bool(entry.state == AgentQuestionState::Open),
+    );
+}
+
+fn insert_optional_answers(summary: &mut JsObject, entry: &AgentQuestionEntry) {
+    if let Some(answers) = &entry.answers {
+        summary.insert(JsString::from("answers"), JsValue::Object(answers.clone()));
+    }
+    if let Some(answered_by) = &entry.answered_by {
+        summary.insert(JsString::from("answeredBy"), answered_by.clone());
+    }
+}
+
+/// Lists stored and direct question summaries in source order.
+pub fn question_updates(workers: &[WorkerQuestionView<'_>]) -> Result<Vec<JsObject>, ControlDbError> {
+    let center = control_center()?;
+    let stored = stored_question_summaries(center.as_ref())?;
+    let pending = pending_question_summaries(workers);
+    let answered = answered_question_summaries(workers);
+    Ok(stored.into_iter().chain(pending).chain(answered).collect())
+}
+
+fn stored_question_summaries(center: Option<&QuestionCenter>) -> Result<Vec<JsObject>, ControlDbError> {
+    let Some(center) = center else {
+        return Ok(Vec::new());
+    };
+    Ok(list_question_entries(center)?
+        .into_iter()
+        .filter_map(|entry| match entry {
+            QuestionEntry::Agent(entry) if entry.state != AgentQuestionState::Supervisor => {
+                Some(make_question_summary(&entry))
+            }
+            _ => None,
+        })
+        .collect())
+}
+
+fn pending_question_summaries(workers: &[WorkerQuestionView<'_>]) -> Vec<JsObject> {
+    workers
+        .iter()
+        .flat_map(|worker| {
+            worker
+                .direct_questions
+                .iter()
+                .map(|(question_id, question)| direct_question_summary(question_id, worker.session_id, question))
+        })
+        .collect()
+}
+
+fn answered_question_summaries(workers: &[WorkerQuestionView<'_>]) -> Vec<JsObject> {
+    workers
+        .iter()
+        .flat_map(|worker| {
+            worker
+                .answered_direct_questions
+                .values()
+                .map(|answer| answer.question.clone())
+        })
+        .collect()
+}
+
+/// Returns only pending questions from the full update list.
+pub fn question_summaries(workers: &[WorkerQuestionView<'_>]) -> Result<Vec<JsObject>, ControlDbError> {
+    Ok(question_updates(workers)?
+        .into_iter()
+        .filter(|question| {
+            question
+                .get(&JsString::from("state"))
+                .and_then(JsValue::as_string)
+                .is_some_and(|state| state == "pending")
+        })
+        .collect())
+}
+
+/// Compares answer records without depending on key insertion order.
+pub fn same_answers(left: Option<&JsObject>, right: &JsObject) -> bool {
+    let Some(left) = left else {
+        return false;
+    };
+    left.len() == right.len()
+        && right
+            .iter()
+            .all(|(question, answer)| left.get(question) == Some(answer))
+}
+
+pub(crate) fn create_settings_manager() -> Result<SettingsManager, ControlDbError> {
+    let cwd = crate::utils::paths::process_cwd().map_err(|error| ControlDbError::new(error.to_string()))?;
+    let agent_dir = get_agent_dir().map_err(|error| ControlDbError::new(error.message().clone()))?;
+    SettingsManager::create(
+        &cwd,
+        Some(&agent_dir),
+        SettingsManagerCreateOptions {
+            project_trusted: Some(false),
+        },
+    )
+    .map_err(|error| ControlDbError::new(error.message().clone()))
+}
+
+fn supervisor_host(settings: &SettingsManager) -> Option<JsString> {
+    settings
+        .get_merged_settings()
+        .get("supervisor")
+        .and_then(JsValue::as_object)
+        .and_then(|supervisor| supervisor.get("host"))
+        .and_then(JsValue::as_string)
+        .cloned()
+}
+
+fn local_hostname() -> JsString {
+    pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str())
+}
+
+fn direct_question_summary(question_id: &JsString, session_id: &JsString, question: &DirectQuestion) -> JsObject {
+    let mut summary = JsObject::new();
+    insert_string(&mut summary, "questionId", question_id.clone());
+    insert_string(&mut summary, "sessionId", session_id.clone());
+    insert_string(&mut summary, "originSessionId", session_id.clone());
+    summary.insert(JsString::from("agentId"), JsValue::Null);
+    insert_string(&mut summary, "toolCallId", question.tool_call_id.clone());
+    summary.insert(JsString::from("blocking"), JsValue::Bool(question.blocking));
+    summary.insert(JsString::from("questions"), question.questions.clone());
+    insert_string(&mut summary, "createdAt", question.created_at.clone());
+    insert_string(&mut summary, "state", "pending".into());
+    insert_string(&mut summary, "review", "none".into());
+    summary.insert(JsString::from("answerable"), JsValue::Bool(true));
+    summary
+}
+
+fn insert_string(object: &mut JsObject, key: &'static str, value: JsString) {
+    object.insert(JsString::from(key), JsValue::String(value));
+}
