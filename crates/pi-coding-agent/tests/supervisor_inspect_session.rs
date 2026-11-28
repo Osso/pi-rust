@@ -189,8 +189,7 @@ fn native_protocol(path: &JsString, host: &str, peer: &str, frame: &str) -> Vec<
     });
     relay.receive(&js_json::parse_lossless(frame).unwrap());
     relay.stop();
-    let frames = frames.lock().unwrap().clone();
-    frames
+    frames.lock().unwrap().clone()
 }
 
 fn source_protocol(ts: &mut oracle::TsOracle, path: &str, peer: &str, frame: &str) -> Vec<Value> {

@@ -68,9 +68,11 @@ impl JsonlLineDecoder {
                 }
                 Err(error) => {
                     let valid_length = error.valid_up_to();
-                    // `valid_up_to` is the boundary returned by the UTF-8 decoder.
-                    let valid = String::from_utf8_lossy(&remaining[..valid_length]);
-                    decoded.push_str(&valid);
+                    // `valid_up_to` guarantees the prefix is well-formed UTF-8.
+                    let valid = str::from_utf8(&remaining[..valid_length]).unwrap_or_else(|error| {
+                        crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.to_string())
+                    });
+                    decoded.push_str(valid);
 
                     let Some(invalid_length) = error.error_len() else {
                         self.pending_utf8.extend_from_slice(&remaining[valid_length..]);

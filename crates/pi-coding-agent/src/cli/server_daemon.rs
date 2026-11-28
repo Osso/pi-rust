@@ -549,17 +549,7 @@ fn dispatch_socket_frame(
         return ControlFlow::Continue(());
     };
     if let Some(token) = link.token.as_ref() {
-        if frame
-            .get("type")
-            .and_then(JsValue::as_string)
-            .is_some_and(|kind| kind == "relay")
-        {
-            if let Some(relay) = &link.relay {
-                relay.receive(&frame);
-            }
-        } else if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
-            hub.accept(token, &frame);
-        }
+        dispatch_link_frame(&frame, state, token, link.relay.as_ref());
         return ControlFlow::Continue(());
     }
     let is_hello = frame
@@ -567,19 +557,7 @@ fn dispatch_socket_frame(
         .and_then(JsValue::as_string)
         .is_some_and(|kind| kind == "link_hello");
     if is_hello {
-        let Some((token, peer)) = register_link(&frame, output, state) else {
-            return ControlFlow::Break(());
-        };
-        release_protocol_client(client, state, clients);
-        link.token = Some(token);
-        match start_link_relay(RelayRole::Hub, peer, queue_frame_sender(output)) {
-            Ok(relay) => link.relay = Some(relay),
-            Err(error) => {
-                eprintln!("pi server connection: {}", encode_node_utf8(&error));
-                return ControlFlow::Break(());
-            }
-        }
-        return ControlFlow::Continue(());
+        return accept_socket_link(&frame, output, client, state, clients, link);
     }
     let state = Arc::clone(state);
     let client = Arc::clone(client);
@@ -587,6 +565,47 @@ fn dispatch_socket_frame(
         handle_command(frame.as_object().cloned().unwrap_or_default(), client, &state).await;
     });
     ControlFlow::Continue(())
+}
+
+#[cfg(unix)]
+fn dispatch_link_frame(frame: &JsValue, state: &ServerState, token: &HubLinkToken, relay: Option<&LinkRelay>) {
+    let is_relay = frame
+        .get("type")
+        .and_then(JsValue::as_string)
+        .is_some_and(|kind| kind == "relay");
+    if is_relay {
+        if let Some(relay) = relay {
+            relay.receive(frame);
+        }
+    } else if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+        hub.accept(token, frame);
+    }
+}
+
+#[cfg(unix)]
+fn accept_socket_link(
+    frame: &JsValue,
+    output: &FrameWriteQueue,
+    client: &SharedClient,
+    state: &ServerState,
+    clients: &ServerClients,
+    link: &mut SocketLink,
+) -> ControlFlow<()> {
+    let Some((token, peer)) = register_link(frame, output, state) else {
+        return ControlFlow::Break(());
+    };
+    release_protocol_client(client, state, clients);
+    link.token = Some(token);
+    match start_link_relay(RelayRole::Hub, peer, queue_frame_sender(output)) {
+        Ok(relay) => {
+            link.relay = Some(relay);
+            ControlFlow::Continue(())
+        }
+        Err(error) => {
+            eprintln!("pi server connection: {}", encode_node_utf8(&error));
+            ControlFlow::Break(())
+        }
+    }
 }
 
 #[cfg(unix)]
