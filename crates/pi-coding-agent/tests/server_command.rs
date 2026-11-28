@@ -605,7 +605,7 @@ fn seed_open_agent_question(root: &std::path::Path) -> i64 {
         db.clone(),
         request_id,
         &claim_token,
-        &js_json::to_value(&json!({"kind":"escalated"})).expect("serialize escalation response"),
+        &js_json::to_value(&json!({"kind":"escalate"})).expect("serialize escalation response"),
     )
     .expect("mark question escalated");
     Connection::open(db.to_utf8_lossy())
