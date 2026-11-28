@@ -345,6 +345,9 @@ async function runSourceScenario(packageDir: string): Promise<Frame> {
 				(event.question as Frame | undefined)?.questionId === questionId &&
 				(event.question as Frame | undefined)?.state === "cancelled",
 		);
+		const deleted = await client.request("delete_session", { sessionId });
+		if (deleted.success !== true) throw new Error(`Source delete failed: ${JSON.stringify(deleted)}`);
+		await client.waitForEvent((event) => event.type === "session_removed" && event.sessionId === sessionId);
 		traceSourceStage("project source events");
 		return {
 			sessions: sessionProjection(client.events, sessionId),

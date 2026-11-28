@@ -9,14 +9,17 @@ use std::time::Duration;
 mod source_oracle;
 
 use indexmap::{IndexMap, IndexSet};
+use pi_agent_core::agent::AgentMessage;
+use pi_ai::types::{UserContent, UserMessage, UserRole};
 use pi_coding_agent::cli::server_command::{Client, DirectQuestion, RevisionCounters, ServerState, SharedWorker};
 use pi_coding_agent::cli::server_command_handlers::{handle_command, release_client};
 use pi_coding_agent::cli::server_daemon::handle_server_command;
 use pi_coding_agent::cli::server_worker::{rpc_command, start_worker};
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, WritableSessionMetadata, get_control_db_path, register_runtime_mailbox_listener,
-    remove_session_metadata, write_session_metadata,
+    write_session_metadata,
 };
+use pi_coding_agent::core::session_manager::SessionManager;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -34,8 +37,6 @@ fn main() {
         .build()
         .expect("test runtime builds");
     if arguments.iter().any(|argument| argument == "--daemon-server") {
-        let listener_pid = std::process::id().to_string();
-        let _listener_pid = ProcessEnvironment::set("PI_SERVER_WORKER_TEST_LISTENER_PID", &listener_pid);
         let status = runtime
             .block_on(handle_server_command(&["server".to_owned()]))
             .expect("daemon command is handled");
@@ -399,35 +400,8 @@ async fn verify_active_worker_updates(
         Some(&JsString::from("pending"))
     );
     let question_id = pending.get("questionId").expect("question ID").clone();
-
-    let (detached, mut detach_events) = send_daemon_command(
-        client,
-        JsValue::object([
-            ("id", JsValue::String("detach".into())),
-            ("type", JsValue::String("detach_session".into())),
-            ("sessionId", JsValue::String(session_id.clone())),
-            ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
-        ]),
-        "detach",
-    )
-    .await;
-    assert_eq!(detached.get("success").and_then(JsValue::as_bool), Some(true));
-    let released_session = wait_for_daemon_event(client, &mut detach_events, "session_updated").await;
-    assert_eq!(released_session.get("revision").and_then(JsValue::as_f64), Some(2.0));
-    assert_eq!(
-        released_session
-            .get("session")
-            .and_then(|session| session.get("owner"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("external"))
-    );
-    assert_eq!(
-        released_session
-            .get("session")
-            .and_then(|session| session.get("attachment"))
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("terminal"))
-    );
+    let message_updated = wait_for_daemon_event(client, &mut rpc_events, "session_updated").await;
+    assert_eq!(message_updated.get("revision").and_then(JsValue::as_f64), Some(2.0));
 
     let (stopped, mut stop_events) = send_daemon_command(
         client,
@@ -441,8 +415,15 @@ async fn verify_active_worker_updates(
     )
     .await;
     assert_eq!(stopped.get("success").and_then(JsValue::as_bool), Some(true));
-    let removed_session = wait_for_daemon_event(client, &mut stop_events, "session_removed").await;
-    assert_eq!(removed_session.get("revision").and_then(JsValue::as_f64), Some(3.0));
+    let ended_session = wait_for_daemon_event(client, &mut stop_events, "session_updated").await;
+    assert_eq!(ended_session.get("revision").and_then(JsValue::as_f64), Some(3.0));
+    assert_eq!(
+        ended_session
+            .get("session")
+            .and_then(|session| session.get("status"))
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("ended"))
+    );
     let cancelled_question = wait_for_daemon_event(client, &mut stop_events, "question_updated").await;
     assert_eq!(cancelled_question.get("revision").and_then(JsValue::as_f64), Some(2.0));
     let cancelled = cancelled_question.get("question").expect("cancelled question summary");
@@ -452,10 +433,25 @@ async fn verify_active_worker_updates(
         Some(&JsString::from("cancelled"))
     );
     assert_eq!(cancelled.get("answerable").and_then(JsValue::as_bool), Some(false));
+
+    let (deleted, mut delete_events) = send_daemon_command(
+        client,
+        JsValue::object([
+            ("id", JsValue::String("delete-ended".into())),
+            ("type", JsValue::String("delete_session".into())),
+            ("sessionId", JsValue::String(session_id.clone())),
+        ]),
+        "delete-ended",
+    )
+    .await;
+    assert_eq!(deleted.get("success").and_then(JsValue::as_bool), Some(true));
+    let removed_session = wait_for_daemon_event(client, &mut delete_events, "session_removed").await;
+    assert_eq!(removed_session.get("revision").and_then(JsValue::as_f64), Some(4.0));
     assert_eq!(
         removed_session.get("sessionId").and_then(JsValue::as_string),
         Some(session_id)
     );
+
     let mut daemon_oracle = source_oracle::TsOracle::spawn(
         "server-daemon-poll-oracle.ts",
         "packages/coding-agent/src/cli/server-daemon.ts",
@@ -463,7 +459,8 @@ async fn verify_active_worker_updates(
     let expected = daemon_oracle.request(&JsValue::object(Vec::<(&str, JsValue)>::new()));
     let actual_sessions = JsValue::Array(vec![
         project_session_event(started_event, session_id),
-        project_session_event(&released_session, session_id),
+        project_session_event(&message_updated, session_id),
+        project_session_event(&ended_session, session_id),
         project_session_event(&removed_session, session_id),
     ]);
     let actual_questions = JsValue::Array(vec![
@@ -1256,6 +1253,7 @@ fn run_worker() {
         }
         if persist_session && request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("emit_question"))
         {
+            append_test_worker_message(&session_file, &cwd);
             let event = JsValue::object([
                 ("type", JsValue::String("extension_ui_request".into())),
                 ("method", JsValue::String("questions".into())),
@@ -1332,13 +1330,24 @@ fn run_worker() {
         writeln!(std::io::stdout(), "{}", stringify_lossless(&response)).expect("write worker response");
         std::io::stdout().flush().expect("flush worker response");
     }
-    if persist_session && session_created {
-        std::thread::sleep(Duration::from_millis(700));
-        let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
-        remove_session_metadata(get_control_db_path(state_root), JsString::from(session_file.clone()))
-            .expect("remove worker session metadata");
-        std::fs::remove_file(session_file).expect("remove empty worker transcript");
-    }
+}
+
+fn append_test_worker_message(session_file: &str, cwd: &Path) {
+    let mut session = SessionManager::open(
+        &JsString::from(session_file),
+        None,
+        Some(&JsString::from(cwd.display().to_string())),
+    )
+    .expect("open worker session for message append");
+    session
+        .append_message(AgentMessage::User(UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Text(JsString::from("Ask, then stop the source worker.")),
+            input_source: None,
+            provider_native: None,
+            timestamp: 1.0,
+        }))
+        .expect("append worker user message");
 }
 
 fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) {
@@ -1352,17 +1361,13 @@ fn seed_test_worker_session(session_file: &str, session_id: &str, cwd: &Path) {
     let state_root = std::env::var(pi_coding_agent::config::env_state_dir()).expect("state directory environment");
     let control_db_path = get_control_db_path(state_root);
     let session_path = JsString::from(session_file);
-    let listener_pid = std::env::var("PI_SERVER_WORKER_TEST_LISTENER_PID")
-        .expect("daemon listener process ID")
-        .parse::<u32>()
-        .expect("daemon listener process ID is a number");
     register_runtime_mailbox_listener(
         control_db_path.clone(),
         &RuntimeMailboxAddress {
             agent_id: None,
             session_id: session_id.into(),
         },
-        listener_pid,
+        std::process::id(),
         Some(&session_path),
         Default::default(),
     )
