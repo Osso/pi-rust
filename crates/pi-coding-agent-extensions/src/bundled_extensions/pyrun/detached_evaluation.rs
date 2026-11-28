@@ -183,7 +183,7 @@ fn launch_foreground_pyrun_runner(
     let manifest_path = node_join(&directory, "launch.json");
     let script_path = node_join(&directory, "script.py");
     write_durable_pyrun_script(&script_path, &input.params.code)?;
-    let runner_pid = launch_detached_pyrun_runner(&manifest_path)?;
+    let runner_pid = launch_detached_pyrun_runner(&manifest_path, None)?;
     let process_identity = read_process_identity(runner_pid).map_err(|error| error.message)?;
     let session = input.ctx.session_manager().map_err(|error| error.message)?;
     let eval_context = eval_context(&input.ctx).map_err(|error| error.message)?;

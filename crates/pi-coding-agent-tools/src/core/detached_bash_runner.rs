@@ -104,11 +104,7 @@ pub struct DetachedBashRunnerResult {
 }
 
 /// Runner invocation (`getDetachedBashRunnerInvocation`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DetachedBashRunnerInvocation {
-    pub args: Vec<JsString>,
-    pub executable: JsString,
-}
+pub type DetachedBashRunnerInvocation = crate::core::detached_runner_scope::RunnerInvocation;
 
 /// Invocation options; the Rust binary is always compiled, so `entry_path`
 /// selects a wrapper script instead of the internal runner mode.
@@ -317,7 +313,14 @@ pub fn get_detached_bash_runner_invocation(
 }
 
 /// `launchDetachedBashRunner`. `setsid(1)` replaces Node's `detached: true`.
-pub fn launch_detached_bash_runner(manifest_path: &JsString) -> Result<u32, DetachedBashRunnerError> {
+pub fn launch_detached_bash_runner(
+    manifest_path: &JsString,
+    cgroup: Option<&str>,
+) -> Result<u32, DetachedBashRunnerError> {
+    use crate::core::detached_runner_scope::{
+        read_own_cgroup, runner_env_outside_service, runner_invocation_outside_service,
+    };
+    let cgroup = cgroup.map(str::to_owned).unwrap_or_else(read_own_cgroup);
     let invocation = get_detached_bash_runner_invocation(
         manifest_path,
         &DetachedBashRunnerInvocationOptions {
@@ -326,6 +329,13 @@ pub fn launch_detached_bash_runner(manifest_path: &JsString) -> Result<u32, Deta
             executable_path: None,
         },
     )?;
+    let invocation = runner_invocation_outside_service(invocation, &cgroup);
+    let source_env: std::collections::BTreeMap<_, _> = pi_js_compat::process_env::vars().into_iter().collect();
+    let minimal_env = ["HOME", "PATH"]
+        .into_iter()
+        .filter_map(|key| source_env.get(key).map(|value| (key.to_owned(), value.clone())))
+        .collect();
+    let env = runner_env_outside_service(minimal_env, &cgroup, &source_env);
     let directory = node_dirname(manifest_path);
     let mut command = Command::new("setsid");
     command
@@ -333,15 +343,10 @@ pub fn launch_detached_bash_runner(manifest_path: &JsString) -> Result<u32, Deta
         .args(invocation.args.iter().map(encode_node_utf8))
         .current_dir(encode_node_utf8(&directory))
         .env_clear()
+        .envs(env)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if let Some(home) = pi_js_compat::process_env::get("HOME") {
-        command.env("HOME", home);
-    }
-    if let Some(path) = pi_js_compat::process_env::get("PATH") {
-        command.env("PATH", path);
-    }
     let child = command.spawn()?;
     Ok(child.id())
 }

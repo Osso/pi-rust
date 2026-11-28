@@ -848,6 +848,19 @@ fn detached_artifact_listing_reads_source_and_rust_databases() {
     assert_eq!(records.len(), 2);
     assert_eq!(records[0]["agent"]["id"], json!("eligible-bash"));
     assert_eq!(records[1]["agent"]["id"], json!("eligible-pyrun"));
+    // Source/native readers see every ID, even nonterminal rows with no matching artifact label.
+    let ids: std::collections::HashSet<JsString> = agents
+        .iter()
+        .map(|agent| agent["id"].as_string().unwrap().clone())
+        .collect();
+    for db in [&source_db, &rust_db] {
+        let source =
+            oracle.request(&json!({"id":9205,"steps":[{"op":"callSet","args":["listMultiAgentAgentIds",[db]]}]}));
+        let raw = source["output"][0]["value"].as_array().unwrap();
+        let source_ids: std::collections::HashSet<_> = raw.iter().map(|id| id.as_string().unwrap().clone()).collect();
+        assert_eq!(source_ids, ids);
+        assert_eq!(list_multi_agent_agent_ids(db).unwrap(), ids);
+    }
 }
 
 #[test]

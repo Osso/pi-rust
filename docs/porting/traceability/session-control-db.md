@@ -815,3 +815,6 @@ The new `detached-job-finalization.ts`, `detached-job-recovery.ts`, and `termina
 VERIFIED: the separate `repin_storage_terminal_matrix::cleanup_finally_runs_after_later_failure_and_preserves_original_clock_throw` fails on this host because the native cleanup leaves the expired artifact directory after a later clock error (`/tmp/pi-rust-repin2/storage6/terminal-outbox-cleanup-repro.log`). INFERRED: this exercises `terminal-outbox-delivery.ts` cleanup, not the extracted terminal-outbox DB operations; this lane did not change that delivery algorithm.
 
 The parent barrel and these three child rows are audited at the pinned source. Remaining storage-wide acceptance stays separate.
+
+## Re-pin 293fea626 (RPC/misc lane)
+7b9d004cf: `list_multi_agent_agent_ids` reads DISTINCT agent_id without lifecycle, payload or session filtering. `detached_artifact_listing_reads_source_and_rust_databases` compares ID sets from both readers on both written databases.

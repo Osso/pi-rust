@@ -18,7 +18,8 @@ use crate::core::detached_job_retention::{
 use crate::core::multi_agent_store::AgentSnapshot;
 use crate::core::session_archive_storage::{ARCHIVED_SESSION_SUFFIX, is_archived_session_file};
 use crate::core::session_control_db::{
-    MultiAgentAgentKey, delete_released_terminal_multi_agent_agents, list_detached_artifact_agents_updated_at_or_before,
+    MultiAgentAgentKey, delete_released_terminal_multi_agent_agents,
+    list_detached_artifact_agents_updated_at_or_before, list_multi_agent_agent_ids,
 };
 use crate::utils::paths::{node_basename, node_dirname, node_extname, node_join, node_resolve};
 
@@ -102,8 +103,12 @@ fn collect_artifact_inventory(
         .iter()
         .map(|candidate| candidate.directory_path.clone())
         .collect();
+    let orphan_policy = OrphanJobPolicy {
+        owned_job_ids: list_multi_agent_agent_ids(control_db_path).map_err(|error| error.message().clone())?,
+        expired_at: now - DETACHED_ARTIFACT_MAX_AGE_MS,
+    };
     inventory.candidates.extend(
-        collect_foreground_artifact_candidates(artifact_root, references, errors)?
+        collect_foreground_artifact_candidates(artifact_root, references, errors, &orphan_policy)?
             .into_iter()
             .filter(|candidate| !terminal_paths.contains(&candidate.directory_path)),
     );
@@ -437,10 +442,16 @@ fn is_expired_row_without_output_directory(agent: &AgentSnapshot, expired_at: f6
     !Path::new(&encode_node_utf8(&node_dirname(&output_path))).exists()
 }
 
+struct OrphanJobPolicy {
+    owned_job_ids: HashSet<JsString>,
+    expired_at: f64,
+}
+
 fn collect_foreground_artifact_candidates(
     artifact_root: &JsString,
     references: &HashSet<JsString>,
     errors: &mut Vec<JsString>,
+    orphans: &OrphanJobPolicy,
 ) -> Result<Vec<DetachedArtifactRetentionCandidate>, JsString> {
     let sessions_root = node_join(artifact_root, "sessions");
     let mut roots = vec![artifact_root.clone()];
@@ -455,8 +466,9 @@ fn collect_foreground_artifact_candidates(
         for session_name in list_child_directories(&jobs_root)? {
             let session_jobs = node_join(&jobs_root, &session_name);
             for job_id in list_child_directories(&session_jobs)? {
+                let orphan_cutoff = (!orphans.owned_job_ids.contains(&job_id)).then_some(orphans.expired_at);
                 let directory = node_join(&session_jobs, job_id);
-                if let Some(candidate) = foreground_artifact_candidate(&directory, references, errors) {
+                if let Some(candidate) = foreground_artifact_candidate(&directory, references, errors, orphan_cutoff) {
                     candidates.push(candidate);
                 }
             }
@@ -488,8 +500,20 @@ fn foreground_artifact_candidate(
     directory: &JsString,
     references: &HashSet<JsString>,
     errors: &mut Vec<JsString>,
+    orphan_cutoff: Option<f64>,
 ) -> Option<DetachedArtifactRetentionCandidate> {
-    let terminal_at = read_foreground_completion_time(directory, errors)?;
+    let terminal_at = match foreground_terminal_at(directory, orphan_cutoff) {
+        Ok(timestamp) => timestamp?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            errors.push(js_format!(
+                "Could not inspect foreground job directory {}: {}",
+                directory,
+                error.to_string()
+            ));
+            return None;
+        }
+    };
     let byte_size = read_directory_byte_size(directory, errors)?;
     let canonical = match fs::canonicalize(encode_node_utf8(directory)) {
         Ok(canonical) => filesystem_path_text(&canonical),
@@ -511,31 +535,27 @@ fn foreground_artifact_candidate(
     })
 }
 
-fn read_foreground_completion_time(directory: &JsString, errors: &mut Vec<JsString>) -> Option<f64> {
-    let marker = node_join(directory, FOREGROUND_COMPLETION_MARKER);
-    let metadata = match fs::symlink_metadata(encode_node_utf8(&marker)) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-        Err(error) => {
-            errors.push(js_format!(
-                "Could not inspect foreground job directory {}: {}",
-                directory,
-                error.to_string()
-            ));
-            return None;
-        }
-    };
-    match metadata.modified() {
-        Ok(timestamp) => Some(system_time_millis(timestamp)),
-        Err(error) => {
-            errors.push(js_format!(
-                "Could not inspect foreground job directory {}: {}",
-                directory,
-                error.to_string()
-            ));
-            None
-        }
+fn foreground_terminal_at(directory: &JsString, orphan_cutoff: Option<f64>) -> io::Result<Option<f64>> {
+    let path = PathBuf::from(encode_node_utf8(directory));
+    match fs::symlink_metadata(path.join(FOREGROUND_COMPLETION_MARKER)) {
+        Ok(metadata) => return Ok(Some(system_time_millis(metadata.modified()?))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && orphan_cutoff.is_some() => {}
+        Err(error) => return Err(error),
     }
+    let Some(cutoff) = orphan_cutoff else {
+        return Ok(None);
+    };
+    let last_write = last_job_write(&path)?;
+    Ok((last_write <= cutoff).then_some(last_write))
+}
+
+fn last_job_write(directory: &Path) -> io::Result<f64> {
+    let mut latest = fs::symlink_metadata(directory)?.modified()?;
+    for entry in fs::read_dir(directory)? {
+        let timestamp = fs::symlink_metadata(entry?.path())?.modified()?;
+        latest = latest.max(timestamp);
+    }
+    Ok(system_time_millis(latest))
 }
 
 fn system_time_millis(timestamp: SystemTime) -> f64 {

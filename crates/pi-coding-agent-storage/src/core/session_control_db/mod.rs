@@ -57,7 +57,7 @@ pub use agents::{
     create_failed_multi_agent_child, create_multi_agent_attachment, create_multi_agent_child_with_runtime_ownership,
     delete_released_terminal_multi_agent_agents, deliver_multi_agent_terminal_outbox, fail_multi_agent_terminal_outbox,
     get_multi_agent_mailbox_message_status, list_detached_artifact_agents_updated_at_or_before,
-    list_live_multi_agent_mailbox_message_ids, mark_multi_agent_mailbox_message_delivered,
+    list_live_multi_agent_mailbox_message_ids, list_multi_agent_agent_ids, mark_multi_agent_mailbox_message_delivered,
     mark_multi_agent_mailbox_message_failed, read_active_multi_agent_agents, read_multi_agent_agent,
     read_multi_agent_agents, read_multi_agent_runtime_ownership, read_multi_agent_state,
     reconcile_dead_detached_agent_runtimes, recover_dead_multi_agent_runtime, update_multi_agent_agent_activity,

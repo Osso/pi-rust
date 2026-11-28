@@ -5,6 +5,7 @@ pub mod detached_bash_runner;
 pub mod detached_job_bootstrap;
 pub mod detached_job_control;
 pub mod detached_job_runner;
+pub mod detached_runner_scope;
 pub mod end_turn_public_text;
 pub mod export_html;
 pub mod extensions;

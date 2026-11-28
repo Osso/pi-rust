@@ -3500,6 +3500,15 @@ pub fn list_detached_artifact_agents_updated_at_or_before(
     })
 }
 
+/// Every agent ID that owns a control-database row, independent of its lifecycle or session.
+pub fn list_multi_agent_agent_ids(control_db_path: impl Into<JsString>) -> Result<HashSet<JsString>, ControlDbError> {
+    with_control_db(&control_db_path.into(), |db| {
+        let mut statement = db.prepare("SELECT DISTINCT agent_id FROM multi_agent_agents")?;
+        let rows = statement.query_map([], |row| row.get::<_, JsString>(0))?;
+        rows.collect::<Result<HashSet<_>, _>>().map_err(ControlDbError::from)
+    })
+}
+
 /// `readActiveMultiAgentAgents`.
 pub fn read_active_multi_agent_agents(
     control_db_path: impl Into<JsString>,

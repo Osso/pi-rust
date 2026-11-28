@@ -33,6 +33,160 @@ use tempfile::TempDir;
 
 const TEST_RUNNER_ENV: &str = "PI_TEST_DETACHED_RUNNER_MANIFEST";
 
+#[path = "support/oracle.rs"]
+mod scope_oracle;
+#[path = "support/env_probe.rs"]
+mod scope_probe;
+
+const SERVICE_CGROUP: &str = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/pi-server.service\n";
+const TERMINAL_CGROUP: &str = "0::/user.slice/user-1000.slice/session-4.scope\n";
+
+#[test]
+fn repin5_scope_invocation_and_bus_environment_match_frozen() {
+    use pi_coding_agent::core::detached_runner_scope::{
+        RunnerInvocation, runner_env_outside_service, runner_invocation_outside_service,
+    };
+    use std::collections::BTreeMap;
+    let mut oracle = scope_oracle::TsOracle::spawn(
+        "detached-runner-scope-oracle.ts",
+        "packages/coding-agent/src/core/detached-runner-scope.ts",
+    );
+    let invocation = RunnerInvocation {
+        executable: "/private/pi".into(),
+        args: vec!["--runner".into(), "/tmp/launch.json".into()],
+    };
+    let env = BTreeMap::from([
+        ("HOME".to_owned(), "/private/home".to_owned()),
+        ("XDG_RUNTIME_DIR".to_owned(), "/explicit".to_owned()),
+    ]);
+    let source = BTreeMap::from([
+        ("XDG_RUNTIME_DIR".to_owned(), "/run/user/42".to_owned()),
+        (
+            "DBUS_SESSION_BUS_ADDRESS".to_owned(),
+            "unix:path=/run/user/42/bus".to_owned(),
+        ),
+        ("OTHER".to_owned(), "not-inherited".to_owned()),
+    ]);
+    for cgroup in [
+        SERVICE_CGROUP,
+        TERMINAL_CGROUP,
+        "",
+        "0::/system.slice/pi-server.service\n",
+        "0::/user.slice/user@1000.service/app.slice/app.scope\n",
+    ] {
+        let request = serde_json::json!({"id":42,"op":"invocation","invocation":{"executable":invocation.executable,"args":invocation.args},"env":env,"cgroup":cgroup,"source":source});
+        let frozen = oracle.request(&request);
+        let actual = runner_invocation_outside_service(invocation.clone(), cgroup);
+        let env = runner_env_outside_service(env.clone(), cgroup, &source);
+        assert_eq!(frozen["ok"], true);
+        assert_eq!(
+            frozen["output"],
+            serde_json::json!({"invocation":{"executable":actual.executable,"args":actual.args},"env":env})
+        );
+    }
+}
+
+#[test]
+fn repin5_scoped_launches_keep_returned_pid_and_private_environment() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let stub = dir.path().join("systemd-run");
+    fs::write(&stub,r#"#!/usr/bin/python3
+import json, os, pathlib, sys
+pathlib.Path('scope.json').write_text(json.dumps({'pid':os.getpid(),'argv':sys.argv[1:],'runtime':os.getenv('XDG_RUNTIME_DIR'),'bus':os.getenv('DBUS_SESSION_BUS_ADDRESS'),'extra':os.getenv('PI_SCOPE_EXTRA')})+'\n')
+"#).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(dir.path().to_owned()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let log = dir.path().join("scope.json");
+    let manifest = dir.path().join("launch.json");
+    let env = [
+        ("PATH", path),
+        ("XDG_RUNTIME_DIR", "/run/user/4242".into()),
+        ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/4242/bus".into()),
+        ("PI_SCOPE_EXTRA", "pyrun-inherits".into()),
+        ("PI_SCOPE_MANIFEST", manifest.as_os_str().to_owned()),
+        ("PI_SCOPE_LOG", log.as_os_str().to_owned()),
+    ];
+    let mut oracle = scope_oracle::TsOracle::spawn_with_environment(
+        "detached-runner-scope-oracle.ts",
+        "packages/coding-agent/src/core/detached-runner-scope.ts",
+        &env,
+    );
+    for kind in ["bash", "pyrun"] {
+        let source = oracle
+            .request(&serde_json::json!({"id":43,"op":kind,"manifest":manifest,"log":log,"cgroup":SERVICE_CGROUP}));
+        assert_eq!(source["ok"], true, "{source}");
+        let record = &source["output"]["record"];
+        assert_eq!(record["pid"], source["output"]["pid"]);
+        assert_scope_capture(record, kind, &manifest);
+        fs::remove_file(&log).unwrap();
+        let mut child_env = env.to_vec();
+        child_env.push(("PI_SCOPE_KIND", kind.into()));
+        scope_probe::run_probe("scope_launch_child", &child_env);
+        fs::remove_file(&log).unwrap();
+    }
+}
+
+fn assert_scope_capture(record: &serde_json::Value, kind: &str, manifest: &Path) {
+    let argv = record["argv"].as_array().unwrap();
+    assert_eq!(
+        &argv[..5],
+        &serde_json::json!(["--user", "--scope", "--quiet", "--collect", "--"])
+            .as_array()
+            .unwrap()[..]
+    );
+    assert_eq!(argv.last().unwrap(), &serde_json::json!(manifest));
+    assert_eq!(record["runtime"], "/run/user/4242");
+    assert_eq!(record["bus"], "unix:path=/run/user/4242/bus");
+    assert_eq!(
+        record["extra"],
+        if kind == "pyrun" {
+            serde_json::json!("pyrun-inherits")
+        } else {
+            serde_json::Value::Null
+        }
+    );
+}
+
+#[tokio::test]
+#[ignore = "private process probe for the scope launch fixture"]
+async fn scope_launch_child() {
+    if !scope_probe::in_probe() {
+        return;
+    }
+    let manifest = std::env::var("PI_SCOPE_MANIFEST").unwrap();
+    let kind = std::env::var("PI_SCOPE_KIND").unwrap();
+    let log = std::env::var("PI_SCOPE_LOG").unwrap();
+    let pid = if kind == "bash" {
+        pi_coding_agent::core::detached_bash_runner::launch_detached_bash_runner(
+            &manifest.clone().into(),
+            Some(SERVICE_CGROUP),
+        )
+        .unwrap()
+    } else {
+        pi_coding_agent::bundled_extensions::pyrun::detached_runner::launch_detached_pyrun_runner(
+            &manifest.clone().into(),
+            Some(SERVICE_CGROUP),
+        )
+        .unwrap()
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let record = loop {
+        if let Ok(bytes) = fs::read_to_string(&log)
+            && bytes.ends_with('\n')
+        {
+            break serde_json::from_str::<serde_json::Value>(&bytes).unwrap();
+        }
+        assert!(Instant::now() < deadline, "scope recording stub failed");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(record["pid"], pid);
+    assert_scope_capture(&record, &kind, Path::new(&manifest));
+}
+
 fn test_process_identity(name: &str) -> ProcessIdentity {
     let mut value: u32 = 0;
     for character in name.chars() {

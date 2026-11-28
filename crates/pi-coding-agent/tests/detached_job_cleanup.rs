@@ -721,6 +721,79 @@ fn repin_prunes_expired_foreground_jobs_in_agent_and_session_roots() {
     assert!(running_bash.exists());
 }
 
+fn backdate_job(path: &std::path::Path, at: SystemTime) {
+    for name in ["launch.json", "output.log"] {
+        fs::File::open(path.join(name))
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(at))
+            .unwrap();
+    }
+    fs::File::open(path)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(at))
+        .unwrap();
+}
+
+#[test]
+fn repin5_prunes_only_expired_unowned_orphan_job_directories() {
+    let fixture = fixture();
+    let root = std::path::Path::new(&fixture.root);
+    let sessions = root.join("sessions/--project--");
+    let now = SystemTime::now();
+    let old = now - Duration::from_secs(25 * 3600);
+    let recent = now - Duration::from_secs(2 * 3600);
+    let expired = create_foreground_artifact(&sessions, "pyrun_orphan_old", None, None);
+    backdate_job(&expired, old);
+    let recent_orphan = create_foreground_artifact(&sessions, "pyrun_orphan_new", None, None);
+    backdate_job(&recent_orphan, recent);
+    let recently_written = create_foreground_artifact(&sessions, "pyrun_orphan_written", None, None);
+    backdate_job(&recently_written, old);
+    fs::File::open(recently_written.join("output.log"))
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(recent))
+        .unwrap();
+    let owned = create_foreground_artifact(root, "bash_owned", None, None);
+    backdate_job(&owned, old);
+    let timestamp = pi_coding_agent::utils::iso_time::now_iso_string();
+    let agent = json!({"id":"bash_owned","agentType":"background","displayName":"Bash command","lifecycle":"running","revision":1,"createdAt":timestamp,"updatedAt":timestamp,"cwd":fixture.root,"permission":{"narrowed":true,"policy":"on-request"},"detached":true});
+    bootstrap_multi_agent_agent(
+        &fixture.control_db_path,
+        root.join("session.jsonl").to_str().unwrap(),
+        &"bash_owned".into(),
+        &agent,
+    )
+    .unwrap();
+    let mut source = oracle::TsOracle::spawn(
+        "detached-job-cleanup-oracle.ts",
+        "packages/coding-agent/src/core/detached-job-cleanup.ts",
+    );
+    let now = now.duration_since(UNIX_EPOCH).unwrap().as_secs_f64() * 1000.0;
+    let expected = source.request(&json!({"id":75,"mode":"direct","database":fixture.control_db_path,"artifactRoot":fixture.root,"now":now,"paths":[]}));
+    assert_eq!(expected["ok"], json!(true));
+    assert_eq!(
+        expected["output"]["deletedDirectories"],
+        json!([expired.to_str().unwrap()])
+    );
+    assert!(!expired.exists());
+    let recreated = create_foreground_artifact(&sessions, "pyrun_orphan_old", None, None);
+    backdate_job(&recreated, old);
+    let actual = cleanup_detached_job_artifacts(
+        &fixture.control_db_path.into(),
+        &DetachedJobCleanupOptions {
+            artifact_root: fixture.root.into(),
+            now: Some(now),
+            on_directory_quarantined: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        json!({"deletedAgentRows":actual.deleted_agent_rows,"deletedBytes":actual.deleted_bytes,"deletedDirectories":actual.deleted_directories,"errors":actual.errors,"retainedBytes":actual.retained_bytes}),
+        expected["output"]
+    );
+    assert!(!recreated.exists());
+    assert!(recent_orphan.exists() && recently_written.exists() && owned.exists());
+}
+
 #[test]
 fn repin_keeps_expired_foreground_job_with_a_live_file_reference() {
     let fixture = fixture();

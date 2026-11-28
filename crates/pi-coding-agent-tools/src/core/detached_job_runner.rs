@@ -438,7 +438,7 @@ fn launch_detached_bash_job(
     let activation_path = node_join(&artifacts.directory, "activation.json");
     let foreground_completion_path = node_join(&artifacts.directory, "foreground-completed");
     let manifest_path = node_join(&artifacts.directory, "launch.json");
-    let runner_pid = crate::core::detached_bash_runner::launch_detached_bash_runner(&manifest_path)
+    let runner_pid = crate::core::detached_bash_runner::launch_detached_bash_runner(&manifest_path, None)
         .map_err(|error| DetachedJobError::Launch(error.message().clone()))?;
     let process_identity =
         read_process_identity(runner_pid).map_err(|error| DetachedJobError::Launch(error.message.clone()))?;

@@ -82,3 +82,6 @@ Atomic manifest writes also use JS stringify: `launch_manifest_enumerates_numeri
 ## Retained UTF-8 boundary (2026-10-26)
 
 `read_detached_bash_activation` and `read_detached_bash_launch_manifest` retain strict reads: machine-written activation/checksummed launch metadata; invalid bytes require corruption (parent-approved OS/data-fault gap, 2026-10-26). Frozen `detached-bash-runner.ts:75,252` reads UTF-8 with replacement; this is an exclusion, not equivalent invalid-byte behavior. See the [complete file-read audit](../utf8-decoding-sweep.md).
+
+## Re-pin 293fea626 (RPC/misc lane)
+45e70ef48: `launch_detached_bash_runner` reads own cgroup and uses the scoped invocation/environment normalizer when under a systemd user service. HOME/PATH remains the minimal direct env; scoped launch gets bus variables. See [scope proof](detached-runner-scope.md).

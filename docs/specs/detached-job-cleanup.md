@@ -29,3 +29,5 @@ None. Focused cleanup tests pass; see traceability logs.
 ## Out of scope
 
 - Other retention rules and process-reference behavior are tracked in the cleanup traceability and existing tests.
+
+Unowned foreground directories with no completion marker become candidates 24 hours after the latest write to the directory or any immediate entry. Never prune recent unowned directories or a markerless directory whose job ID has any agent row. Existing live-process reference protection applies.

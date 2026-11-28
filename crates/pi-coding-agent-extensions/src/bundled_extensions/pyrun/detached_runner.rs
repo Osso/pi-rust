@@ -242,11 +242,7 @@ pub fn read_detached_pyrun_launch_manifest(path: &JsString) -> Result<DetachedPy
 
 /// Rust replacement for the TypeScript entry-script invocation. The compiled
 /// binary dispatches [`DETACHED_PYRUN_RUNNER_MODE`] itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DetachedPyrunRunnerInvocation {
-    pub args: Vec<JsString>,
-    pub executable: JsString,
-}
+pub type DetachedPyrunRunnerInvocation = crate::core::detached_runner_scope::RunnerInvocation;
 
 /// `getDetachedPyrunRunnerInvocation` options.
 #[derive(Debug, Clone, Default)]
@@ -292,7 +288,9 @@ pub fn get_detached_pyrun_runner_invocation(
 }
 
 /// `launchDetachedPyrunRunner`.
-pub fn launch_detached_pyrun_runner(manifest_path: &JsString) -> Result<u32, JsString> {
+pub fn launch_detached_pyrun_runner(manifest_path: &JsString, cgroup: Option<&str>) -> Result<u32, JsString> {
+    use crate::core::detached_runner_scope::{read_own_cgroup, runner_invocation_outside_service};
+    let cgroup = cgroup.map(str::to_owned).unwrap_or_else(read_own_cgroup);
     let invocation = get_detached_pyrun_runner_invocation(
         manifest_path,
         &DetachedPyrunRunnerInvocationOptions {
@@ -300,10 +298,13 @@ pub fn launch_detached_pyrun_runner(manifest_path: &JsString) -> Result<u32, JsS
             ..Default::default()
         },
     )?;
+    let invocation = runner_invocation_outside_service(invocation, &cgroup);
     let mut command = Command::new(encode_node_utf8(&invocation.executable));
     command
         .args(invocation.args.iter().map(encode_node_utf8))
         .current_dir(encode_node_utf8(&node_dirname(manifest_path)))
+        .env_clear()
+        .envs(pi_js_compat::process_env::vars())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

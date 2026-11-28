@@ -269,3 +269,6 @@ No full workspace test suite, live provider, push or deployment was run.
 ## Retained UTF-8 boundary (2026-10-26)
 
 `detached_runner.rs:155,164` activation/checksummed-manifest reads remain strict (parent-approved machine-written corruption exclusion); `runner.rs:647` reads kernel `/proc/.../stat`, not user text. Frozen counterparts: `detached-runner.ts:366,370` and `runner.ts:113`. See the [complete file-read audit](../utf8-decoding-sweep.md).
+
+## Re-pin 293fea626 (RPC/misc lane)
+45e70ef48: `launch_detached_pyrun_runner` reads own cgroup and uses shared user-scope invocation, inheriting process.env. Real fake-systemd-run process receipt verifies PID, argv, bus and inherited extra variable. See [scope proof](detached-runner-scope.md).
