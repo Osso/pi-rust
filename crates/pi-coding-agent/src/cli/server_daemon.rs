@@ -88,7 +88,7 @@ pub fn default_hub_command(hub: &JsString) -> Vec<JsString> {
 async fn run_stdio_connector(path: &Path) -> Result<(), JsString> {
     let socket = UnixStream::connect(path)
         .await
-        .map_err(|error| JsString::from(error.to_string()))?;
+        .map_err(|error| socket_io_error("connect", path, error))?;
     let (mut reader, mut writer) = socket.into_split();
     let mut stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();

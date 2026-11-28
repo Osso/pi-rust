@@ -28,6 +28,52 @@ fn default_hub_command_matches_frozen_server_daemon() {
 }
 
 #[test]
+#[tokio::test]
+async fn stdio_connector_missing_socket_error_matches_frozen_command() {
+    let runtime = tempfile::tempdir().expect("runtime directory");
+    let agent_dir = tempfile::tempdir().expect("agent directory");
+    let state_dir = tempfile::tempdir().expect("state directory");
+    let home = tempfile::tempdir().expect("home directory");
+    let agent_env = pi_coding_agent::config::env_agent_dir();
+    let state_env = pi_coding_agent::config::env_state_dir();
+    let oracle_env = [
+        ("XDG_RUNTIME_DIR", runtime.path().as_os_str().to_owned()),
+        (agent_env.as_str(), agent_dir.path().as_os_str().to_owned()),
+        (state_env.as_str(), state_dir.path().as_os_str().to_owned()),
+        ("HOME", home.path().as_os_str().to_owned()),
+    ];
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-daemon-oracle.ts",
+        "packages/coding-agent/src/cli/server-daemon.ts",
+        &oracle_env,
+    );
+    let expected: serde_json::Value = source.request(&serde_json::json!({
+        "id": 4,
+        "operation": "server-command",
+        "args": ["server", "--stdio"],
+    }));
+
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(["server", "--stdio"])
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env(&agent_env, agent_dir.path())
+        .env(&state_env, state_dir.path())
+        .env("HOME", home.path())
+        .output()
+        .await
+        .expect("stdio connector process starts");
+    assert_eq!(expected["handled"], true);
+    assert_eq!(expected["exitCode"], 1);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let error_line = expected["errors"][0].as_str().expect("frozen error line");
+    assert_eq!(
+        String::from_utf8(output.stderr).expect("stderr is UTF-8"),
+        format!("{error_line}\n")
+    );
+}
+
+#[test]
 fn spoke_reconnect_delay_matches_frozen_full_jitter_and_cap() {
     let mut source = oracle::TsOracle::spawn(
         "server-spoke-link-oracle.ts",

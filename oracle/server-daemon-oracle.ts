@@ -3,9 +3,33 @@ import { pathToFileURL } from "node:url";
 
 type ServerDaemonApi = {
 	defaultHubCommand: (hub: string) => string[];
+	handleServerCommand: (args: string[]) => Promise<boolean>;
 };
 
-type Request = { id: number; hub: string };
+type Request = {
+	id: number;
+	hub?: string;
+	operation?: "server-command";
+	args?: string[];
+};
+
+async function runRequest(api: ServerDaemonApi, request: Request): Promise<Record<string, unknown>> {
+	if (request.operation !== "server-command") {
+		return { id: request.id, command: api.defaultHubCommand(request.hub ?? "") };
+	}
+	const errors: string[] = [];
+	const originalError = console.error;
+	const previousExitCode = process.exitCode;
+	try {
+		console.error = (...values: unknown[]) => errors.push(values.map(String).join(" "));
+		process.exitCode = undefined;
+		const handled = await api.handleServerCommand(request.args ?? []);
+		return { id: request.id, handled, exitCode: process.exitCode ?? null, errors };
+	} finally {
+		console.error = originalError;
+		process.exitCode = previousExitCode;
+	}
+}
 
 async function main(): Promise<void> {
 	const sourcePath = process.argv[2];
@@ -14,7 +38,9 @@ async function main(): Promise<void> {
 	const input = createInterface({ input: process.stdin });
 	input.on("line", (line) => {
 		const request = JSON.parse(line) as Request;
-		process.stdout.write(`${JSON.stringify({ id: request.id, command: api.defaultHubCommand(request.hub) })}\n`);
+		void runRequest(api, request).then((result) => {
+			process.stdout.write(`${JSON.stringify(result)}\n`);
+		});
 	});
 }
 
