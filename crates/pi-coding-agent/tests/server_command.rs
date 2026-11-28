@@ -259,8 +259,7 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
         .and_then(|writes| writes.first())
         .and_then(JsValue::as_string)
         .expect("frozen worker line")
-        .to_utf8_lossy()
-        .into_owned();
+        .to_utf8_lossy();
 
     let mut child = Command::new("cat")
         .stdin(Stdio::piped())
