@@ -12,3 +12,7 @@ Source: `packages/coding-agent/src/cli/server-question-utils.ts` at pin `4d836f6
 | `sameAnswers` | `same_answers` | The projection test checks key-order independence, changed answers, and a missing left record. |
 
 The three tests pass with the pinned TypeScript module through `TsOracle`. The Rust `WorkerQuestionView` borrows the question maps from the `Worker` shape in [server-command](server-command.md); it does not copy or own a second worker state.
+
+## Re-pin 293fea626 — server lane
+
+Pending direct summaries use `review:"supervisor"` when the RPC dialog was also sent to the Supervisor; otherwise `none`. Stored escalated entries still use `review:"escalated"`. The stored/direct local and remote-host comparison exercises the marker.

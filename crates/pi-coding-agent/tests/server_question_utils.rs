@@ -158,7 +158,7 @@ fn worker_fixture() -> Value {
         "directQuestions":[["direct-session:dialog-1",{
             "dialogId":"dialog-1","toolCallId":"direct-tool","blocking":false,
             "createdAt":"2026-11-27T12:01:00.000Z",
-            "questions":[{"question":"Answer directly?","header":"Direct"}]
+            "questions":[{"question":"Answer directly?","header":"Direct"}],"review":"supervisor"
         }]],
         "answeredDirectQuestions":[["direct-session:dialog-0",{
             "answers":{"Already answered?":"yes"},"question":{
@@ -187,6 +187,7 @@ fn direct_worker_views_owned() -> (
             blocking: false,
             created_at: "2026-11-27T12:01:00.000Z".into(),
             questions: frame(json!([{"question":"Answer directly?","header":"Direct"}])),
+            supervisor_review: true,
         },
     );
     let answered_question = js_object(json!({
@@ -295,6 +296,12 @@ fn stored_and_direct_question_updates_match_frozen_source() {
     })));
     let actual_updates = array_wire(question_updates(&workers).expect("stored and direct updates"));
     let actual_pending = array_wire(question_summaries(&workers).expect("pending question summaries"));
+    let entries = actual_pending.as_array().unwrap();
+    let reviewed = entries
+        .iter()
+        .find(|entry| entry["questionId"] == JsValue::String("direct-session:dialog-1".into()))
+        .unwrap();
+    assert_eq!(reviewed["review"], JsValue::String("supervisor".into()));
     assert_eq!(
         stringify_lossless(&actual_updates),
         stringify_lossless(expected.get("updates").expect("frozen updates"))

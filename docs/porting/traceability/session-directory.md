@@ -32,6 +32,10 @@ Notes:
 
 **VERIFIED:** Post-commit tests pass: `session_directory` 12/12, `session_directory_list_differential` 1/1, and `session_health` 10/10. Storage Clippy, session test-target Clippy, differential-target Clippy (`-D warnings`), format, diff check, and source inventory pass. Logs are under `/tmp/pi-rust-repin2/storage5/broadcast-{session-directory-tests,session-health-tests,session-directory-differential-postfix}.log` and `broadcast-removal-{clippy-storage,clippy-agent-suite,clippy-agent-differential-postfix,fmt-postfix,diff-check-postfix,inventory-postfix}.log`. This closes the current `session-directory.ts` row; the `readArchitectSnapshot` observer side effect remains outside this slice.
 
+## Re-pin 293fea626: main-session index
+
+`465144318` moves the sub-agent exclusion into `listActiveMainSessionMetadata`. Rust `list_sessions` calls the new shared query instead of loading every metadata row and filtering in memory; the DB uses the partial `session_metadata_main_idx` on `archived_at` where `is_subagent = 0`. `active_main_session_query_and_partial_index_match_both_initializers` verifies the persisted index and shared-query interoperability; existing session-directory tests cover liveness and ordering.
+
 ## Gaps
 
 - `readArchitectSnapshot` side effects in the source test are not ported: the architect

@@ -14,18 +14,21 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Fail with the frozen error when `XDG_RUNTIME_DIR` is missing or empty.
 - [x] Create the socket directory with mode `0700` and the socket with mode `0600`.
 - [x] Remove a stale socket on restart, refuse a live socket, and refuse to replace a regular file.
-- [x] Support the local socket daemon and the `--stdio` / `--link` stream connectors.
+- [x] Support the local socket daemon and the `--stdio` / `--link` stream connectors; close the connector when either the socket closes or the client closes stdin or stdout.
 
 ### Protocol and sessions
 - [x] Require protocol version 1 in `hello`; return the frozen host, instance, feature, and question-store fields.
 - [ ] Complete frozen success/error branch proof for session listing, start, stop, delete, rename, archive, attach, detach, and RPC commands.
 - [ ] Verify worker and attachment cleanup across client disconnect, worker exit, and daemon shutdown.
+- [x] Record owned sessions and cwd in `server-sessions.json`; reopen those still ended on server startup, continue interrupted turns, and forget sessions explicitly stopped or that exit normally. Invalid owned-session files warn and act as empty until the next change.
 - [ ] Verify attachment snapshots include RPC state, messages, agents, event sequence, and runtime identity.
 - [ ] Verify observers can use only read-only RPC commands and identity-changing RPC commands are rejected.
 - [ ] Publish session and question revisions and cancel unanswered questions when their worker ends.
+- [x] Include nonterminal agents with activity and optional model in summaries of live sessions, and mark the configured Supervisor with `supervisor:true`. Limit `session_updated` emissions to one per session every two seconds without delaying removals or explicit lists.
 
 ### Questions and hub
 - [ ] List direct questions on their host and escalated questions on the configured Supervisor host.
+- [x] A question posted to the Supervisor has `review:"supervisor"` in the originating session's direct entry. Only `none` and `escalated` are user inbox entries; answering through `session_rpc` removes the direct entry and publishes the change.
 - [x] Accept safe retries of identical direct answers and reject conflicting answers.
 - [x] Route commands and events between hub clients and linked spokes.
 - [x] Remote child workers start, attach, accept one prompt, report `agent_settled`, and stop when complete. Parent restart reattaches a live worker without sending a second prompt.
@@ -41,6 +44,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [Server command trace](../porting/traceability/server-command.md)
 - [Server question-handler trace](../porting/traceability/server-question-handlers.md)
 - [Server session-admin trace](../porting/traceability/server-session-admin.md)
+- [Server restore trace](../porting/traceability/server-restore.md)
 - [Server question utilities trace](../porting/traceability/server-question-utils.md)
 - [Server daemon trace](../porting/traceability/server-daemon.md)
 
@@ -70,6 +74,5 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [ ] Add a process-level comparison for local session/question update polling, revision increments, and cancellation events.
 
 ## Out of scope
-- Recovery of active turns after daemon or host failure; users must resume an ended transcript.
 - SQLite implementation details in `sqlite.ts`; tracked in the misc lane.
 - `pi server --help`; the frozen server contract does not support it.

@@ -23,7 +23,7 @@ use crate::cli::server_command::{
     Client, ClientSend, PROTOCOL_VERSION, RevisionCounters, ServerClients, ServerState, SharedClient, SharedWorker,
     Subscription,
 };
-use crate::cli::server_command_handlers::{handle_command, release_client};
+use crate::cli::server_command_handlers::{handle_command, release_client, restore_owned_sessions};
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_launch::remove_stale_socket;
 use crate::cli::server_question_utils::{WorkerQuestionView, question_updates};
@@ -37,13 +37,20 @@ use pi_coding_agent_base::server_wire::{
 const SERVER_DIR_MODE: u32 = 0o700;
 const SOCKET_MODE: u32 = 0o600;
 const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
+const SESSION_UPDATE_INTERVAL_MS: i64 = 2_000;
 
 type SnapshotEntry = (String, JsValue);
 type UpdateSnapshot = IndexMap<JsString, SnapshotEntry>;
 
 #[derive(Default)]
+struct PublishedSessions {
+    summaries: UpdateSnapshot,
+    updated_at: IndexMap<JsString, i64>,
+}
+
+#[derive(Default)]
 struct UpdateSnapshots {
-    sessions: UpdateSnapshot,
+    sessions: PublishedSessions,
     questions: UpdateSnapshot,
 }
 
@@ -113,11 +120,12 @@ async fn copy_connector_streams(socket: UnixStream, stdin: mpsc::Receiver<io::Re
     };
     tokio::pin!(input_to_socket, socket_to_output);
     tokio::select! {
-        result = &mut input_to_socket => {
-            result?;
-            socket_to_output.await
-        }
-        result = &mut socket_to_output => result,
+        result = &mut input_to_socket => result,
+        result = &mut socket_to_output => match result {
+            // A client that closed its stdout is a normal disconnect after socket connection.
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+            other => other,
+        },
     }
 }
 
@@ -198,6 +206,7 @@ async fn run_server() -> Result<(), JsString> {
     let listener = bind_server_listener(&path).await?;
     let (shutdown_sender, _shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
+    let restore_task = tokio::spawn(reopen_server_sessions(Arc::clone(&state)));
     let spoke_link = launch_configured_spoke(&settings, &host_id, &state, &clients)?;
 
     let result = serve_until_shutdown(listener, Arc::clone(&state), clients, shutdown_sender).await;
@@ -206,9 +215,21 @@ async fn run_server() -> Result<(), JsString> {
         let _ = task.await;
     }
     update_task.abort();
+    restore_task.abort();
+    let _ = restore_task.await;
     terminate_workers(&state.workers).await;
     let _ = std::fs::remove_file(&path);
     result
+}
+
+#[cfg(unix)]
+async fn reopen_server_sessions(state: Arc<ServerState>) {
+    if let Err(error) = restore_owned_sessions(&state).await {
+        eprintln!(
+            "pi server: reopening owned sessions failed: {}",
+            encode_node_utf8(&error)
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -663,31 +684,108 @@ fn publish_updates(
     let (session_events, question_events) = {
         let mut revisions = revisions.lock().expect("server revisions lock");
         (
-            session_update_events(&previous.sessions, &current_sessions, &mut revisions.sessions),
+            session_update_events(
+                &mut previous.sessions,
+                current_sessions,
+                &mut revisions.sessions,
+                pi_js_compat::date::js_now_millis() as i64,
+            ),
             question_update_events(&previous.questions, &current_questions, &mut revisions.questions),
         )
     };
     broadcast(clients, Subscription::Sessions, &session_events);
     broadcast(clients, Subscription::Questions, &question_events);
-    previous.sessions = current_sessions;
     previous.questions = current_questions;
     Ok(())
 }
 
 #[cfg(unix)]
-fn session_update_events(previous: &UpdateSnapshot, current: &UpdateSnapshot, revision: &mut u64) -> Vec<JsValue> {
-    let mut events = changed_update_events(previous, current, revision, "session_updated", "session");
-    for session_id in previous.keys() {
-        if !current.contains_key(session_id) {
-            events.push(next_revision_event(
-                revision,
-                "session_removed",
-                "sessionId",
-                JsValue::String(session_id.clone()),
-            ));
+fn session_update_events(
+    published: &mut PublishedSessions,
+    current: UpdateSnapshot,
+    revision: &mut u64,
+    now: i64,
+) -> Vec<JsValue> {
+    let mut events = Vec::new();
+    let mut next = UpdateSnapshot::new();
+    for (session_id, snapshot) in current {
+        let previous = published.summaries.get(&session_id);
+        let last_update = published.updated_at.get(&session_id).copied().unwrap_or(0);
+        let throttled = now - last_update < SESSION_UPDATE_INTERVAL_MS;
+        if let Some(previous) = previous.filter(|previous| previous.0 == snapshot.0 || throttled) {
+            next.insert(session_id, previous.clone());
+            continue;
         }
+        events.push(next_revision_event(
+            revision,
+            "session_updated",
+            "session",
+            snapshot.1.clone(),
+        ));
+        published.updated_at.insert(session_id.clone(), now);
+        next.insert(session_id, snapshot);
     }
+    for session_id in published
+        .summaries
+        .keys()
+        .filter(|session_id| !next.contains_key(*session_id))
+    {
+        events.push(next_revision_event(
+            revision,
+            "session_removed",
+            "sessionId",
+            JsValue::String(session_id.clone()),
+        ));
+        published.updated_at.shift_remove(session_id);
+    }
+    published.summaries = next;
     events
+}
+
+#[cfg(all(test, unix))]
+mod session_update_tests {
+    use super::*;
+
+    fn session_snapshot(activity: &str) -> UpdateSnapshot {
+        let session = pi_js_compat::js_json!({"sessionId":"live","agents":[{"id":"helper","activity":activity}]});
+        snapshot_entries(vec![session.as_object().unwrap().clone()], "sessionId")
+    }
+
+    #[test]
+    fn publishes_latest_agent_activity_after_interval_and_removes_immediately() {
+        let mut published = PublishedSessions::default();
+        let mut revision = 0;
+        let thinking = session_update_events(&mut published, session_snapshot("thinking"), &mut revision, 10_000);
+        assert_eq!(
+            thinking,
+            vec![
+                pi_js_compat::js_json!({"type":"session_updated","revision":1,"session":{"sessionId":"live","agents":[{"id":"helper","activity":"thinking"}]}})
+            ]
+        );
+        let waiting = session_update_events(&mut published, session_snapshot("read"), &mut revision, 10_500);
+        assert!(waiting.is_empty());
+        assert_eq!(revision, 1);
+        assert!(
+            session_update_events(&mut published, session_snapshot("bash: sleep 4"), &mut revision, 11_999).is_empty()
+        );
+        let latest = session_update_events(&mut published, session_snapshot("bash: sleep 4"), &mut revision, 12_000);
+        assert_eq!(
+            latest,
+            vec![
+                pi_js_compat::js_json!({"type":"session_updated","revision":2,"session":{"sessionId":"live","agents":[{"id":"helper","activity":"bash: sleep 4"}]}})
+            ]
+        );
+        assert!(
+            session_update_events(&mut published, session_snapshot("bash: sleep 4"), &mut revision, 14_001).is_empty()
+        );
+        let removed = session_update_events(&mut published, UpdateSnapshot::new(), &mut revision, 14_002);
+        assert_eq!(
+            removed,
+            vec![pi_js_compat::js_json!({"type":"session_removed","revision":3,"sessionId":"live"})]
+        );
+        let reappears = session_update_events(&mut published, session_snapshot("thinking"), &mut revision, 14_003);
+        assert_eq!(reappears[0]["revision"], JsValue::Number(4.0));
+    }
 }
 
 #[cfg(unix)]
@@ -789,8 +887,11 @@ async fn terminate_workers(workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>
         .values()
         .filter_map(|worker| worker.lock().expect("worker state lock").child.clone())
         .collect::<Vec<_>>();
-    for process in processes {
+    for process in &processes {
         process.kill().await;
+    }
+    for process in processes {
+        let _ = process.wait_exit().await;
     }
 }
 

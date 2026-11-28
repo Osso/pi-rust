@@ -1,5 +1,6 @@
 mod jsonl;
 pub mod rpc_client;
+mod rpc_messages;
 pub mod rpc_mode;
 pub mod rpc_types;
 

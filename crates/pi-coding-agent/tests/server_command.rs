@@ -40,6 +40,43 @@ enum WorkerSetup {
 static SERVER_ENVIRONMENT_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
 
 #[tokio::test]
+async fn restore_keeps_a_session_already_reserved_by_a_client() {
+    use pi_coding_agent::cli::server_command_handlers::restore_owned_sessions;
+    use pi_coding_agent::cli::server_restore::{owned_sessions_path, read_owned_sessions, remember_owned_session};
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let directory = tempfile::tempdir().unwrap();
+    let agent = directory.path().join("agent");
+    let state_root = directory.path().join("state");
+    std::fs::create_dir(&agent).unwrap();
+    std::fs::create_dir(&state_root).unwrap();
+    let _environment = EnvironmentGuard::new(&[
+        (pi_coding_agent::config::env_agent_dir(), agent.display().to_string()),
+        (
+            pi_coding_agent::config::env_state_dir(),
+            state_root.display().to_string(),
+        ),
+    ]);
+    let path = owned_sessions_path().unwrap();
+    remember_owned_session(&path, &"s1".into(), &"/tmp".into()).unwrap();
+    remember_owned_session(&path, &"missing".into(), &"/tmp".into()).unwrap();
+    let worker = Arc::new(Mutex::new(worker_state(WorkerSetup::Control)));
+    let state = ServerState {
+        workers: Arc::new(Mutex::new(IndexMap::from([("s1".into(), worker.clone())]))),
+        server_instance_id: "server-instance".into(),
+        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
+        publish_updates: Arc::new(|| {}),
+        hub: Mutex::new(None),
+    };
+    restore_owned_sessions(&state).await.unwrap();
+    assert!(Arc::ptr_eq(state.workers.lock().unwrap().get("s1").unwrap(), &worker));
+    let saved = read_owned_sessions(&path).unwrap();
+    assert_eq!(
+        JsValue::Array(saved.into_iter().map(JsValue::Object).collect()),
+        json!([{"sessionId":"s1","cwd":"/tmp"}]).into()
+    );
+}
+
+#[tokio::test]
 async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
     let source_state = tempfile::tempdir().expect("source state directory");
     let source_agent = tempfile::tempdir().expect("source agent directory");
@@ -287,7 +324,7 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
             JsValue::object([
                 ("type", JsValue::String("extension_ui_response".into())),
                 ("id", JsValue::String("dialog-1".into())),
-                ("confirmed", JsValue::Bool(true)),
+                ("answers", JsValue::object([("Name", JsValue::String("yes".into()))])),
             ]),
         ),
     ]);
@@ -304,6 +341,9 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
                 ("sessionId", JsValue::String(session_id.clone())),
                 ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
                 ("attachmentMode", JsValue::String("control".into())),
+                ("directQuestion", JsValue::Bool(true)),
+                ("directQuestionKey", JsValue::String("s1:dialog-1".into())),
+                ("captureQuestions", JsValue::Bool(true)),
             ]),
         ),
     ]));
@@ -361,13 +401,25 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
     }));
-    worker.lock().expect("worker lock").clients.push(Arc::clone(&client));
+    {
+        let mut worker = worker.lock().unwrap();
+        worker.clients.push(Arc::clone(&client));
+        pi_coding_agent::cli::server_worker::parse_worker_line(
+            &mut worker,
+            r#"{"type":"extension_ui_request","method":"questions","id":"dialog-1","toolCallId":"tool-1","blocking":true,"questions":[{"question":"Name"}]}"#,
+        );
+    }
+    responses.lock().unwrap().clear();
     let workers = Arc::new(Mutex::new(IndexMap::from([(session_id.clone(), Arc::clone(&worker))])));
+    let published = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&published);
     let state = ServerState {
         workers: Arc::clone(&workers),
         server_instance_id: "server-instance".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
-        publish_updates: Arc::new(|| {}),
+        publish_updates: Arc::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }),
         hub: Mutex::new(None),
     };
     let JsValue::Object(frame) = frame else {
@@ -381,6 +433,10 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
         .cloned()
         .expect("native response");
     assert_eq!(stringify_lossless(&response), stringify_lossless(expected_response));
+    assert!(worker.lock().unwrap().direct_questions.is_empty());
+    assert_eq!(expected_result["pendingQuestions"], JsValue::Array(vec![]));
+    assert_eq!(published.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(expected_result["publishCount"], JsValue::Number(1.0));
 
     let mut stdout = BufReader::new(stdout);
     let mut written_line = String::new();
@@ -512,6 +568,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
                 blocking: true,
                 created_at: now_iso_string().into(),
                 questions: JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+                supervisor_review: false,
             },
         )]),
         answered_direct_questions: IndexMap::new(),
@@ -1809,6 +1866,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
                 blocking: true,
                 created_at: "2026-11-27T12:00:00.000Z".into(),
                 questions: JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+                supervisor_review: false,
             },
         );
     }

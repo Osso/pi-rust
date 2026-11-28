@@ -17,4 +17,6 @@ Source: `packages/coding-agent/src/cli/server-worker.ts` at pin `4d836f6c5`.
 | `sessionPathForId` | `session_path_for_id` searches the ended-inclusive session inventory. | `session_summaries_and_path_lookup_match_frozen_source` compares a stored session path with the pinned source. |
 | Platform and OS fault shapes | The native process uses Tokio and the host executable. | **GAP:** Windows-specific process behavior and Node/libuv OS error wording are not compared. These follow the approved platform/runtime gap; POSIX process, environment, stdio, and ordinary exit behavior are tested. |
 
+Re-pin `293fea626`: `66cd23341`/`f5f2cd34d` add live agent summaries and the Supervisor marker ([trace](server-session-agents.md)); `164a0b228` makes startup `get_state` unbounded while preserving ordinary query timeouts (`startup_get_state_waits_past_the_normal_deadline_for_a_real_worker`); `293fea626` reads `review:"supervisor"`, defaulting all other dialog markers to `none` (updated parse differential). Worker exit retains the status for owned-session persistence.
+
 The worker module is ported. Server command dispatch, daemon integration, and spoke lifecycle remain in their own traceability rows. No dependency was added.

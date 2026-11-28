@@ -1,0 +1,95 @@
+//! Persist the sessions owned by this server so it can reopen them on restart.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::sync::Mutex;
+
+use pi_js_compat::js_format;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless_pretty};
+use pi_js_compat::node_fs::{node_file_write_error_record, node_fs_dest_error, node_fs_error, node_read_error};
+
+// The frozen synchronous read/modify/write cannot interleave with another daemon command.
+static OWNED_SESSIONS_WRITE: Mutex<()> = Mutex::new(());
+
+pub fn owned_sessions_path() -> Result<JsString, JsString> {
+    let agent_dir = crate::config::get_agent_dir().map_err(|error| error.message().clone())?;
+    Ok(crate::utils::paths::node_join(agent_dir, "server-sessions.json"))
+}
+
+pub fn read_owned_sessions(path: &JsString) -> Result<Vec<JsObject>, JsString> {
+    let bytes = match fs::read(encode_node_utf8(path)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(node_read_error(&error, path)),
+    };
+    if let Some(sessions) = parse_owned_sessions(&String::from_utf8_lossy(&bytes)) {
+        return Ok(sessions);
+    }
+    let warning = js_format!("pi server: ignoring {}: not a list of {}", path, "{ sessionId, cwd }");
+    eprintln!("{}", encode_node_utf8(&warning));
+    Ok(Vec::new())
+}
+
+fn parse_owned_sessions(text: &str) -> Option<Vec<JsObject>> {
+    let JsValue::Array(sessions) = parse_lossless(text).ok()? else {
+        return None;
+    };
+    sessions.into_iter().map(validate_owned_session).collect()
+}
+
+fn validate_owned_session(value: JsValue) -> Option<JsObject> {
+    let JsValue::Object(session) = value else {
+        return None;
+    };
+    session.get("sessionId")?.as_string()?;
+    session.get("cwd")?.as_string()?;
+    Some(session)
+}
+
+pub fn remember_owned_session(path: &JsString, session_id: &JsString, cwd: &JsString) -> Result<(), JsString> {
+    let _write = OWNED_SESSIONS_WRITE
+        .lock()
+        .map_err(|error| JsString::from(error.to_string()))?;
+    let mut sessions = read_owned_sessions(path)?;
+    sessions.retain(|record| !is_session_id(record, session_id));
+    let mut record = JsObject::new();
+    record.insert("sessionId".into(), JsValue::String(session_id.clone()));
+    record.insert("cwd".into(), JsValue::String(cwd.clone()));
+    sessions.push(record);
+    write_owned_sessions(path, sessions)
+}
+
+pub fn forget_owned_session(path: &JsString, session_id: &JsString) -> Result<(), JsString> {
+    let _write = OWNED_SESSIONS_WRITE
+        .lock()
+        .map_err(|error| JsString::from(error.to_string()))?;
+    let mut sessions = read_owned_sessions(path)?;
+    let count = sessions.len();
+    sessions.retain(|record| !is_session_id(record, session_id));
+    if sessions.len() == count {
+        return Ok(());
+    }
+    write_owned_sessions(path, sessions)
+}
+
+fn is_session_id(record: &JsObject, session_id: &JsString) -> bool {
+    record.get("sessionId").and_then(JsValue::as_string) == Some(session_id)
+}
+
+fn write_owned_sessions(path: &JsString, sessions: Vec<JsObject>) -> Result<(), JsString> {
+    let temp = js_format!("{}.tmp", path);
+    let mut file_options = OpenOptions::new();
+    file_options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut file_options, 0o600);
+    let mut file = file_options
+        .open(encode_node_utf8(&temp))
+        .map_err(|error| node_fs_error(&error, "open", &temp))?;
+    let content = JsValue::Array(sessions.into_iter().map(JsValue::Object).collect());
+    let text = format!("{}\n", stringify_lossless_pretty(&content));
+    file.write_all(text.as_bytes())
+        .map_err(|error| node_file_write_error_record(&error).message)?;
+    drop(file);
+    fs::rename(encode_node_utf8(&temp), encode_node_utf8(path))
+        .map_err(|error| node_fs_dest_error(&error, "rename", &temp, path))
+}

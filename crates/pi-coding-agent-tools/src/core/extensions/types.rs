@@ -203,6 +203,14 @@ pub struct ExtensionUiDialogOptions {
     pub secret: Option<bool>,
     pub blocking: Option<bool>,
     pub tool_call_id: Option<JsString>,
+    pub review: Option<ExtensionUiQuestionReview>,
+}
+
+/// Indicates that the same question was also submitted to the Supervisor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExtensionUiQuestionReview {
+    Supervisor,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

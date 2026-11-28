@@ -75,7 +75,7 @@ function runParse(api: ServerWorkerApi): Record<string, unknown> {
 	);
 	api.parseWorkerLine(
 		worker,
-		'{"type":"extension_ui_request","method":"questions","id":"dialog-2","questions":[{"id":"q2","type":"text","message":"Next?"}]}',
+		'{"type":"extension_ui_request","method":"questions","id":"dialog-2","questions":[{"id":"q2","type":"text","message":"Next?"}],"review":"supervisor"}',
 	);
 	const directQuestionsAfterRequest = [...worker.directQuestions];
 	api.parseWorkerLine(worker, '{"type":"extension_ui_dismiss","id":"dialog-1"}');
