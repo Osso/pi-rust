@@ -254,14 +254,19 @@ async fn reply_with_tool(
 #[tokio::test]
 async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the_entry() {
     use serde_json::json;
-    for supervisor_host in [None, Some("local"), Some("fixture-remote-supervisor")] {
+    for supervisor_host in [
+        None,
+        Some("local"),
+        Some("local-review"),
+        Some("fixture-remote-supervisor"),
+    ] {
         let fixture = RealDaemonFixture::new();
         let provider = MockProvider::start(&fixture).await;
         if let Some(host) = supervisor_host {
             let path = fixture.path("agent/settings.json");
             let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             let mut supervisor = json!({"sessionId":"fixture-supervisor"});
-            if host != "local" {
+            if !matches!(host, "local" | "local-review") {
                 supervisor["host"] = json!(host);
             }
             settings["supervisor"] = supervisor;
@@ -312,14 +317,17 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
         assert_eq!(questions.len(), 1, "{questions:?}");
         assert_eq!(questions[0]["review"], expected_review);
         if supervisor_host == Some("local") {
-            assert_one_escalated_inbox_entry(&fixture, &mut inbox, &session, &question_id).await;
+            let escalated_id = assert_one_escalated_inbox_entry(&fixture, &mut inbox, &session, &question_id).await;
+            let answered = daemon_data(daemon_request(&mut client, json!({"id":"answer-stored","type":"answer_question","questionId":escalated_id,"answers":{"Answered here?":"Yes"}})).await);
+            assert_eq!(answered["delivery"], "delivered");
+        } else {
+            daemon_rpc(
+                &mut client,
+                &session,
+                json!({"type":"extension_ui_response","id":dialog["id"],"answers":{"Answered here?":"Yes"}}),
+            )
+            .await;
         }
-        daemon_rpc(
-            &mut client,
-            &session,
-            json!({"type":"extension_ui_response","id":dialog["id"],"answers":{"Answered here?":"Yes"}}),
-        )
-        .await;
         let changed = daemon_event(&mut inbox, |event| {
             event["question"]["questionId"] == question_id && event["question"]["state"] != "pending"
         })
@@ -338,6 +346,11 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
         daemon_event(&mut client, |event| event["event"]["type"] == "agent_end").await;
         let list = daemon_data(daemon_request(&mut inbox, json!({"id":"list","type":"list_questions"})).await);
         assert_eq!(list["questions"], json!([]));
+        if supervisor_host == Some("local-review") {
+            use pi_coding_agent::core::session_control_db::{SupervisorRequestStatus, read_supervisor_request};
+            let store = read_supervisor_request(fixture.db(), 1).unwrap().unwrap();
+            assert_eq!(store.status, SupervisorRequestStatus::Cancelled);
+        }
         drop(client);
         drop(inbox);
         fixture.stop(&mut server).await;
@@ -349,7 +362,7 @@ async fn assert_one_escalated_inbox_entry(
     inbox: &mut tokio::io::BufReader<UnixStream>,
     session: &serde_json::Value,
     direct_id: &serde_json::Value,
-) {
+) -> serde_json::Value {
     use pi_coding_agent::core::session_control_db::{claim_next_supervisor_request, complete_supervisor_request};
     use serde_json::json;
     let db = fixture.db();
@@ -377,6 +390,7 @@ async fn assert_one_escalated_inbox_entry(
             .iter()
             .any(|q| &q["questionId"] == direct_id && q["review"] == "supervisor")
     );
+    visible[0]["questionId"].clone()
 }
 
 #[tokio::test]
