@@ -951,7 +951,11 @@ async fn default_footer_factory_numbers_unpinned_agents_by_active_order() {
     let mut options = HarnessOptions::new("/tmp/project");
     options.model = Some(test_model(true));
     options.thinking_level = ThinkingLevel::High;
-    let harness = Harness::new(vec![extension], runtime, options).await;
+    let mut harness = Harness::new(vec![extension], runtime, options).await;
+    harness.runner.set_ui_context(
+        Some(harness.ui.clone()),
+        pi_coding_agent::core::extensions::types::ExtensionMode::Tui,
+    );
     let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
         reason: SessionStartReason::Startup,
         previous_session_file: None,
