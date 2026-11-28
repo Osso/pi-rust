@@ -53,8 +53,8 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
         ),
     ];
     let native_env = [
-        (state_env_name, native_state.path().display().to_string()),
-        (agent_env_name, native_agent.path().display().to_string()),
+        (state_env_name.clone(), native_state.path().display().to_string()),
+        (agent_env_name.clone(), native_agent.path().display().to_string()),
     ];
     let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().expect("server test environment lock");
     let _environment = EnvironmentGuard::new(&native_env);
