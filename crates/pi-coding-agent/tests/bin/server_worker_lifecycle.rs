@@ -1,8 +1,12 @@
+use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+#[path = "../support/oracle.rs"]
+mod source_oracle;
 
 use indexmap::{IndexMap, IndexSet};
 use pi_coding_agent::cli::server_command::{Client, DirectQuestion, RevisionCounters, ServerState, SharedWorker};
@@ -123,6 +127,7 @@ async fn dispatch_daemon_polling() {
         .env("HOME", home_dir.path())
         .env("PI_SERVER_WORKER_TEST_SESSION_FILE", &session_file)
         .env("PI_SERVER_WORKER_TEST_SESSION_ID", "daemon-worker")
+        .env("PI_SERVER_WORKER_TEST_VALUE", "from-overlay")
         .env("PI_SERVER_WORKER_TEST_PERSIST_SESSION", "1")
         .env("PI_SERVER_WORKER_TEST_RENAME_FAIL", "1")
         .stdin(Stdio::null())
@@ -207,7 +212,9 @@ async fn dispatch_daemon_polling() {
         Some(&JsString::from("running"))
     );
 
-    verify_active_worker_updates(&mut client, &session_id, &runtime_id).await;
+    let session_file = JsString::from(session_file.display().to_string());
+    let worker_cwd = JsString::from(project_dir.path().display().to_string());
+    verify_active_worker_updates(&mut client, &session_id, &runtime_id, &session_file, &worker_cwd).await;
     drop(client);
     stop_daemon(&mut server).await;
 }
@@ -216,6 +223,8 @@ async fn verify_active_worker_updates(
     client: &mut BufReader<UnixStream>,
     session_id: &JsString,
     runtime_id: &JsString,
+    session_file: &JsString,
+    worker_cwd: &JsString,
 ) {
     let (archive_active, _) = send_daemon_command(
         client,
@@ -245,18 +254,102 @@ async fn verify_active_worker_updates(
 
     assert_worker_rename(client, session_id, "Accepted", true).await;
     assert_worker_rename(client, session_id, "Refused", false).await;
-    let (attached, _) = send_daemon_command(
-        client,
-        JsValue::object([
-            ("id", JsValue::String("attach".into())),
-            ("type", JsValue::String("attach_session".into())),
-            ("sessionId", JsValue::String(session_id.clone())),
-            ("mode", JsValue::String("control".into())),
-        ]),
-        "attach",
-    )
-    .await;
-    assert_eq!(attached.get("success").and_then(JsValue::as_bool), Some(true));
+    let source_state = tempfile::tempdir().expect("source oracle state directory");
+    let source_agent = tempfile::tempdir().expect("source oracle agent directory");
+    let source_home = tempfile::tempdir().expect("source oracle home directory");
+    let state_env = pi_coding_agent::config::env_state_dir();
+    let agent_env = pi_coding_agent::config::env_agent_dir();
+    let source_env = [
+        (state_env.as_str(), OsString::from(source_state.path().as_os_str())),
+        (agent_env.as_str(), OsString::from(source_agent.path().as_os_str())),
+        ("HOME", OsString::from(source_home.path().as_os_str())),
+    ];
+    let mut source = source_oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    let worker_setup = JsValue::object([
+        ("sessionId", JsValue::String(session_id.clone())),
+        ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+        ("sessionPath", JsValue::String(session_file.clone())),
+        ("cwd", JsValue::String(worker_cwd.clone())),
+        ("testEnv", JsValue::String("from-overlay".into())),
+        ("requestNumber", JsValue::Number(1.0)),
+        (
+            "rpcResponses",
+            JsValue::Array(
+                ["get_state", "get_messages", "get_agents"]
+                    .into_iter()
+                    .map(JsValue::String)
+                    .collect(),
+            ),
+        ),
+    ]);
+    let attach_frame = JsValue::object([
+        ("id", JsValue::String("attach".into())),
+        ("type", JsValue::String("attach_session".into())),
+        ("sessionId", JsValue::String(session_id.clone())),
+        ("mode", JsValue::String("control".into())),
+    ]);
+    let source_attach = source.request(&JsValue::object([
+        ("id", JsValue::Number(1.0)),
+        ("frame", attach_frame.clone()),
+        ("worker", worker_setup.clone()),
+    ]));
+    let expected_attach = source_attach
+        .get("result")
+        .and_then(|result| result.get("responses"))
+        .and_then(JsValue::as_array)
+        .and_then(|responses| responses.first())
+        .expect("frozen attach response");
+    let (attached, _) = send_daemon_command(client, attach_frame, "attach").await;
+    assert_eq!(
+        stringify_lossless(&attached),
+        stringify_lossless(expected_attach),
+        "attach snapshot matches the frozen worker boundary"
+    );
+
+    let rpc_frame = JsValue::object([
+        ("id", JsValue::String("rpc-state".into())),
+        ("type", JsValue::String("session_rpc".into())),
+        ("sessionId", JsValue::String(session_id.clone())),
+        ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+        (
+            "command",
+            JsValue::object([("type", JsValue::String("get_state".into()))]),
+        ),
+    ]);
+    let rpc_worker_setup = JsValue::object([
+        ("sessionId", JsValue::String(session_id.clone())),
+        ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+        ("sessionPath", JsValue::String(session_file.clone())),
+        ("cwd", JsValue::String(worker_cwd.clone())),
+        ("testEnv", JsValue::String("from-overlay".into())),
+        ("attachmentMode", JsValue::String("control".into())),
+        ("requestNumber", JsValue::Number(4.0)),
+        (
+            "rpcResponses",
+            JsValue::Array(vec![JsValue::String("get_state".into())]),
+        ),
+    ]);
+    let source_rpc = source.request(&JsValue::object([
+        ("id", JsValue::Number(2.0)),
+        ("frame", rpc_frame.clone()),
+        ("worker", rpc_worker_setup),
+    ]));
+    let expected_rpc = source_rpc
+        .get("result")
+        .and_then(|result| result.get("responses"))
+        .and_then(JsValue::as_array)
+        .and_then(|responses| responses.first())
+        .expect("frozen session RPC response");
+    let (rpc_state, _) = send_daemon_command(client, rpc_frame, "rpc-state").await;
+    assert_eq!(
+        stringify_lossless(&rpc_state),
+        stringify_lossless(expected_rpc),
+        "forwarded RPC response matches the frozen worker boundary"
+    );
 
     let (rpc, mut rpc_events) = send_daemon_command(
         client,
