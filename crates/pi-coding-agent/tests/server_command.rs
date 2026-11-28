@@ -79,7 +79,7 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: Some(hub_client),
     }));
-    let mut state = ServerState {
+    let state = ServerState {
         workers: Arc::new(Mutex::new(IndexMap::new())),
         server_instance_id: "hub-instance".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
@@ -90,7 +90,7 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
     handle_command(
         parse_frame(json!({"id":"sessions","type":"list_sessions","hostId":"spoke-host"})),
         Arc::clone(&client),
-        &mut state,
+        &state,
     )
     .await;
     assert_eq!(
@@ -131,7 +131,7 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
     let JsValue::Object(frame) = frame else {
         panic!("frame is an object")
     };
-    handle_command(frame, Arc::clone(&client), &mut state).await;
+    handle_command(frame, Arc::clone(&client), &state).await;
     let response = output
         .lock()
         .expect("client output lock")
@@ -210,7 +210,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
             }
         }
     }
-    let mut state = ServerState {
+    let state = ServerState {
         workers,
         server_instance_id: "server-instance".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters {
@@ -220,7 +220,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
     };
-    handle_command(frame, client, &mut state).await;
+    handle_command(frame, client, &state).await;
     let responses = output.lock().expect("output lock").clone();
     stringify_lossless(&JsValue::object([
         ("responses", JsValue::Array(responses)),

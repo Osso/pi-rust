@@ -159,7 +159,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
     }));
-    let mut state = ServerState {
+    let state = ServerState {
         workers: Arc::clone(&workers),
         server_instance_id: "lifecycle-server".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
@@ -174,7 +174,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             ("name", JsValue::String("dispatch-worker".into())),
         ]),
         Arc::clone(&client),
-        &mut state,
+        &state,
     )
     .await;
     let started = sent
@@ -200,7 +200,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             ("mode", JsValue::String("control".into())),
         ]),
         Arc::clone(&client),
-        &mut state,
+        &state,
     )
     .await;
     let attached = sent
@@ -243,7 +243,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             ("answers", JsValue::object([("Name", JsValue::String("Alice".into()))])),
         ]),
         Arc::clone(&client),
-        &mut state,
+        &state,
     )
     .await;
     let answer = sent
@@ -308,7 +308,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             ),
         ]),
         Arc::clone(&client),
-        &mut state,
+        &state,
     )
     .await;
     let rpc = sent
@@ -358,7 +358,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             ),
         ]),
         Arc::clone(&client),
-        &mut state,
+        &state,
     )
     .await;
     let released = sent
@@ -384,7 +384,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             ("runtimeInstanceId", JsValue::String(runtime_id)),
         ]),
         Arc::clone(&client),
-        &mut state,
+        &state,
     )
     .await;
     let stopped = sent
