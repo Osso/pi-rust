@@ -1411,6 +1411,67 @@ async fn create_agent_session_forwards_multi_agent_identity_to_extensions() {
 }
 
 #[tokio::test]
+async fn session_role_controls_spawn_agent_delegation_prompt() {
+    use pi_coding_agent::core::agent_session::MultiAgentRuntimeRole;
+    use pi_coding_agent::core::extensions::types::ToolDefinition;
+    use pi_coding_agent::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
+
+    for (agent_id, requires_id) in [(None, false), (Some("child"), false), (None, true)] {
+        let root = tempfile::tempdir().unwrap();
+        let cwd = root.path().to_str().unwrap();
+        let faux = faux();
+        let agent_dir = root.path().join("agent");
+        std::fs::create_dir(&agent_dir).unwrap();
+        let manager = SessionManager::in_memory(Some(&cwd.into()), None).unwrap();
+        let spawn_tool = ToolDefinition {
+            name: "spawn_agent".into(),
+            label: "Spawn Agent".into(),
+            description: "Spawn a fixture agent".into(),
+            parameters: json!({"type":"object","properties":{}}),
+            prompt_snippet: None,
+            prompt_guidelines: None,
+            approval_required: None,
+            approval_kind: None,
+            render_shell: None,
+            prepare_arguments: None,
+            prepare_execution: None,
+            execution_mode: None,
+            execute: Arc::new(|_, _, _, _, _| {
+                Box::pin(async { Ok(pi_coding_agent::core::tools::result::text_result("ok", JsValue::Null)) })
+            }),
+            render_call: None,
+            render_result: None,
+        };
+        let child = agent_id.is_some() || requires_id;
+        let result = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
+            cwd: Some(cwd.into()),
+            agent_dir: Some(agent_dir.to_str().unwrap().into()),
+            model_registry: Some(faux_runtime(&faux).await),
+            model: faux.get_model(None),
+            resource_loader: Some(StaticResourceLoader::new()),
+            session_manager: Some(manager),
+            custom_tool_definitions: vec![spawn_tool],
+            tools: Some(vec!["spawn_agent".into()]),
+            multi_agent_agent_id: agent_id.map(JsString::from),
+            multi_agent_requires_agent_id: requires_id,
+            multi_agent_runtime_role: child.then_some(MultiAgentRuntimeRole::Child),
+            multi_agent_store: child.then(|| Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()))),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.session.get_active_tool_names(), ["spawn_agent"]);
+        let prompt = result.session.system_prompt();
+        assert!(prompt.contains("agentType \"explore\""));
+        for agent in ["implement", "verifier", "documentation-update", "reviewer"] {
+            assert_eq!(prompt.contains(format!("agentType \"{agent}\"")), !child);
+        }
+        assert_eq!(prompt.contains("still use a verifier"), !child);
+        result.session.dispose();
+    }
+}
+
+#[tokio::test]
 async fn create_agent_session_wires_extension_provider_hooks() {
     use pi_coding_agent::core::extensions::{
         AfterProviderResponseEvent, BoxFuture, ContextEvent, ContextEventResult, ExtensionContext, HandlerError,

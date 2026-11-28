@@ -122,7 +122,7 @@ fn child_system_prompt_delegation_keeps_only_explore() {
         let prompt = build_system_prompt(&options).unwrap();
         assert!(prompt.contains("agentType \"explore\""));
         for agent_type in ["implement", "verifier", "documentation-update", "reviewer"] {
-            assert_eq!(prompt.contains(&format!("agentType \"{agent_type}\"")), !child_agent);
+            assert_eq!(prompt.contains(format!("agentType \"{agent_type}\"")), !child_agent);
         }
         assert_eq!(prompt.contains("still use a verifier"), !child_agent);
     }
