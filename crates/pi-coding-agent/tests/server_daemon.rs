@@ -819,7 +819,7 @@ async fn hub_relay_wire_interoperates_with_the_pinned_link_adapter_in_both_direc
     );
     assert_eq!(source_frames.len(), 2);
     assert_eq!(
-        list_runtime_mailbox_messages(&spoke.database())
+        list_runtime_mailbox_messages(spoke.database())
             .unwrap()
             .iter()
             .find(|mail| mail.body == "native\u{2028}to frozen")
@@ -834,12 +834,12 @@ async fn hub_relay_wire_interoperates_with_the_pinned_link_adapter_in_both_direc
     let expected = run_source_link(&mut hub_source, "spoke", "hub", &source_frames[..1]);
     assert_eq!(expected.len(), 1);
     assert_eq!(stringify_lossless(&native_ack), stringify_lossless(&expected[0]));
-    let received = list_runtime_mailbox_messages(&hub.database()).unwrap();
+    let received = list_runtime_mailbox_messages(hub.database()).unwrap();
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].body, "frozen\u{2029}to native");
     assert_eq!(received[0].sender_host, Some("spoke".into()));
     let _ = run_source_link(&mut spoke_source, "hub", "spoke", std::slice::from_ref(&native_ack));
-    assert_eq!(list_runtime_mailbox_messages(&spoke.database()).unwrap().len(), 1);
+    assert_eq!(list_runtime_mailbox_messages(spoke.database()).unwrap().len(), 1);
     compare_channel_relay_frames(&mut link, &hub, &spoke, &mut hub_source, &mut spoke_source).await;
     drop(link);
     stop_server(&mut server, &hub.socket()).await;
@@ -920,26 +920,26 @@ async fn real_hub_and_spoke_daemons_transfer_mail_and_channel_messages_over_one_
     // The initial scan establishes the channel cursors; observe that the hub received the first mail.
     enqueue_relay_mail(&spoke.database(), relay_mail("spoke-mail", "hub", "hello from spoke"));
     wait_for_relay(|| {
-        list_runtime_mailbox_messages(&hub.database()).unwrap().len() == 1
-            && list_runtime_mailbox_messages(&spoke.database()).unwrap().is_empty()
+        list_runtime_mailbox_messages(hub.database()).unwrap().len() == 1
+            && list_runtime_mailbox_messages(spoke.database()).unwrap().is_empty()
     })
     .await;
     assert_eq!(
-        list_runtime_mailbox_messages(&hub.database()).unwrap()[0].sender_host,
+        list_runtime_mailbox_messages(hub.database()).unwrap()[0].sender_host,
         Some("spoke".into())
     );
     enqueue_relay_mail(&hub.database(), relay_mail("hub-mail", "spoke", "reply from hub"));
     wait_for_relay(|| {
-        list_runtime_mailbox_messages(&spoke.database()).unwrap().len() == 1
-            && list_runtime_mailbox_messages(&hub.database()).unwrap().len() == 1
+        list_runtime_mailbox_messages(spoke.database()).unwrap().len() == 1
+            && list_runtime_mailbox_messages(hub.database()).unwrap().len() == 1
     })
     .await;
     assert_eq!(
-        list_runtime_mailbox_messages(&spoke.database()).unwrap()[0].sender_host,
+        list_runtime_mailbox_messages(spoke.database()).unwrap()[0].sender_host,
         Some("hub".into())
     );
     post_shared_channel_message(
-        &spoke.database(),
+        spoke.database(),
         &PostSharedChannelMessageInput {
             sender: RuntimeMailboxAddress {
                 session_id: "sender".into(),
@@ -950,13 +950,13 @@ async fn real_hub_and_spoke_daemons_transfer_mail_and_channel_messages_over_one_
     )
     .unwrap();
     wait_for_relay(|| {
-        list_shared_channel_messages_after(&hub.database(), 0, 10, i64::MAX)
+        list_shared_channel_messages_after(hub.database(), 0, 10, i64::MAX)
             .unwrap()
             .len()
             == 1
     })
     .await;
-    let entries = list_shared_channel_messages_after(&hub.database(), 0, 10, i64::MAX).unwrap();
+    let entries = list_shared_channel_messages_after(hub.database(), 0, 10, i64::MAX).unwrap();
     assert_eq!(entries[0].origin_host.as_deref(), Some("spoke"));
     assert_eq!(entries[0].body, "restart after build");
     stop_server(&mut spoke_server, &spoke.socket()).await;
