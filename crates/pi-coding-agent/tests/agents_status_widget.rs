@@ -153,25 +153,27 @@ async fn status_component_refreshes_only_while_visible_and_releases_timer_and_su
     assert!(backend.targets.lock().unwrap().is_empty());
     let mut current = agent("visible", None, AgentLifecycle::Running, "2026-10-25T00:00:00.000Z");
     store.publish_lifecycle_coordinator_snapshot(&current).unwrap();
+    // First appearance notifies agent-update subscribers too (TS 24ea0bc42).
+    assert_eq!(backend.targets.lock().unwrap().len(), 1);
     current.revision += 1;
     store.publish_lifecycle_coordinator_snapshot(&current).unwrap();
-    assert_eq!(backend.targets.lock().unwrap().len(), 1);
+    assert_eq!(backend.targets.lock().unwrap().len(), 2);
     assert!(JsString::join(component.render(80), "\n").contains("visible"));
     tokio::time::advance(std::time::Duration::from_secs(1)).await;
     tokio::task::yield_now().await;
-    assert_eq!(backend.targets.lock().unwrap().len(), 2);
+    assert_eq!(backend.targets.lock().unwrap().len(), 3);
     current.lifecycle = AgentLifecycle::Completed;
     current.updated_at = "2000-01-01T00:00:00.000Z".into();
     store.publish_lifecycle_coordinator_snapshot(&current).unwrap();
     assert_eq!(
         backend.targets.lock().unwrap().len(),
-        3,
+        4,
         "last visible rows must be cleared"
     );
     assert!(component.render(80).is_empty());
     tokio::time::advance(std::time::Duration::from_secs(1)).await;
     tokio::task::yield_now().await;
-    assert_eq!(backend.targets.lock().unwrap().len(), 3);
+    assert_eq!(backend.targets.lock().unwrap().len(), 4);
     component.dispose();
     component.dispose();
     current.lifecycle = AgentLifecycle::Running;
@@ -180,7 +182,7 @@ async fn status_component_refreshes_only_while_visible_and_releases_timer_and_su
     tokio::task::yield_now().await;
     assert_eq!(
         backend.targets.lock().unwrap().len(),
-        3,
+        4,
         "disposed component must stop all refreshes"
     );
     assert_eq!(*backend.full.lock().unwrap(), 0, "requests must target this component");
