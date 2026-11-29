@@ -42,32 +42,7 @@ print(json.dumps({{'hookSpecificOutput': {{'additionalContext': prompt}}}}))
         root = temp.path().to_str().unwrap()
     );
     executable_script::write_executable_script(&script, &body);
-    process_env::set("PI_CLAUDE_MEMORY", script.to_str().unwrap());
-    let runtime = create_extension_runtime();
-    let factory: ExtensionFactory = Arc::new(|api| {
-        let result = pi_coding_agent::bundled_extensions::claude_memory_enrich::claude_memory_enrich_extension(api);
-        Box::pin(async move { result })
-    });
-    let bus: Arc<dyn EventBus> = Arc::new(EventBusController::new());
-    let extension = load_extension_from_factory(
-        factory,
-        &JsString::from("/tmp"),
-        bus,
-        runtime.clone(),
-        &JsString::from("<test>"),
-    )
-    .await
-    .unwrap();
-    let sessions = Arc::new(Mutex::new(
-        SessionManager::in_memory(Some(&JsString::from("/tmp")), None).unwrap(),
-    ));
-    let models = Arc::new(
-        ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory(
-            serde_json::Map::new(),
-        ))
-        .unwrap(),
-    );
-    let runner = ExtensionRunner::new(vec![extension.clone()], runtime, "/tmp", sessions, models, None);
+    let (extension, runner) = create_enrich_extension_runner().await;
     let before = extension.read().handlers.before_agent_start[0].clone();
     let first = before.call(event("first"), runner.create_context());
     let second = before.call(event("second"), runner.create_context());
@@ -125,6 +100,36 @@ print(json.dumps({{'hookSpecificOutput': {{'additionalContext': prompt}}}}))
     );
     assert_eq!(fs::read_to_string(&started).unwrap(), "active\n");
     process_env::clear();
+}
+
+async fn create_enrich_extension_runner() -> (pi_coding_agent::core::extensions::Extension, ExtensionRunner) {
+    process_env::set("PI_CLAUDE_MEMORY", script.to_str().unwrap());
+    let runtime = create_extension_runtime();
+    let factory: ExtensionFactory = Arc::new(|api| {
+        let result = pi_coding_agent::bundled_extensions::claude_memory_enrich::claude_memory_enrich_extension(api);
+        Box::pin(async move { result })
+    });
+    let bus: Arc<dyn EventBus> = Arc::new(EventBusController::new());
+    let extension = load_extension_from_factory(
+        factory,
+        &JsString::from("/tmp"),
+        bus,
+        runtime.clone(),
+        &JsString::from("<test>"),
+    )
+    .await
+    .unwrap();
+    let sessions = Arc::new(Mutex::new(
+        SessionManager::in_memory(Some(&JsString::from("/tmp")), None).unwrap(),
+    ));
+    let models = Arc::new(
+        ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory(
+            serde_json::Map::new(),
+        ))
+        .unwrap(),
+    );
+    let runner = ExtensionRunner::new(vec![extension.clone()], runtime, "/tmp", sessions, models, None);
+    (extension, runner)
 }
 
 fn event(prompt: &str) -> BeforeAgentStartEvent {

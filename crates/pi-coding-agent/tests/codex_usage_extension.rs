@@ -1310,6 +1310,15 @@ async fn differential_new_usage_provider_requests_and_tables_match_frozen() {
     }
     assert_eq!(normalized_fetch_requests(&deepseek_fetch), expected[0]["requests"]);
 
+    assert_openai_platform_usage_matches_frozen(agent_dir, models_path, platform_routes, expected).await;
+}
+
+async fn assert_openai_platform_usage_matches_frozen(
+    agent_dir: &std::path::Path,
+    models_path: String,
+    platform_routes: Vec<(String, u16, String, String)>,
+    expected: &[Value],
+) {
     let platform_runtime = create_extension_runtime();
     let platform_fetch = Arc::new(RoutedFetch::new(platform_routes));
     let platform_fetch_trait: Arc<dyn Fetch> = platform_fetch.clone();

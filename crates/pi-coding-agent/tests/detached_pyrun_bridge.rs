@@ -192,6 +192,16 @@ fn pyrun_bridge_persisted_request_matches_frozen_bytes() {
         js_json::from_value(&parsed["output"]).unwrap();
     assert_eq!(js_json::to_value(&native).unwrap(), body);
 
+    assert_pyrun_bridge_response_bytes(&mut ts, &native, &native_db, &frozen_db, &db);
+}
+
+fn assert_pyrun_bridge_response_bytes(
+    ts: &mut oracle::TsOracle,
+    native: &pi_coding_agent::bundled_extensions::pyrun::detached_bridge::DetachedPyrunBridgeRequest,
+    native_db: &std::path::Path,
+    frozen_db: &std::path::Path,
+    db: &rusqlite::Connection,
+) {
     for (index, (result, error)) in [
         (Some(js_json::parse_lossless(r#"{"text":"\ud800"}"#).unwrap()), None),
         (Some(json!(null)), None),
