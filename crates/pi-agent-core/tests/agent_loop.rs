@@ -1184,6 +1184,59 @@ async fn uses_prepare_next_turn_snapshot_before_continuing() {
     assert_eq!(prompts[1].as_ref(), Some(&JsString::from("second prompt")));
 }
 
+fn register_stop_test_queue_polls(
+    cfg: &mut AgentLoopConfig,
+    steering_polls: &Arc<AtomicUsize>,
+    follow_up_polls: &Arc<AtomicUsize>,
+) {
+    cfg.get_steering_messages = {
+        let steering_polls = Arc::clone(steering_polls);
+        Some(Arc::new(move || {
+            let steering_polls = Arc::clone(&steering_polls);
+            Box::pin(async move {
+                steering_polls.fetch_add(1, Ordering::SeqCst);
+                Ok(Vec::new())
+            })
+        }))
+    };
+    cfg.get_follow_up_messages = {
+        let follow_up_polls = Arc::clone(follow_up_polls);
+        Some(Arc::new(move || {
+            let follow_up_polls = Arc::clone(&follow_up_polls);
+            Box::pin(async move {
+                follow_up_polls.fetch_add(1, Ordering::SeqCst);
+                Ok(vec![agent_message(user("follow up should stay queued"))])
+            })
+        }))
+    };
+}
+
+fn stop_test_stream(llm_calls: &Arc<AtomicUsize>) -> pi_agent_core::agent::StreamFn {
+    let llm_calls = Arc::clone(llm_calls);
+    Arc::new(move |_model, _context, _options| {
+        let call = llm_calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            let (sender, stream) = create_assistant_message_event_stream();
+            let message = if call == 0 {
+                tool_use(vec![AssistantContent::ToolCall(tool_call(
+                    "tool-1",
+                    "echo",
+                    json!({"value": "hello"}),
+                ))])
+            } else {
+                text_assistant("should not run")
+            };
+            let reason = if call == 0 {
+                pi_ai::types::DoneReason::ToolUse
+            } else {
+                pi_ai::types::DoneReason::Stop
+            };
+            sender.push(AssistantMessageEvent::Done { reason, message });
+            Ok(stream)
+        })
+    })
+}
+
 #[tokio::test]
 async fn stops_after_current_turn_when_should_stop_after_turn_returns_true() {
     let executed = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1205,26 +1258,7 @@ async fn stops_after_current_turn_when_should_stop_after_turn_returns_true() {
     let callback_tool_result_ids = Arc::new(Mutex::new(Vec::<String>::new()));
     let callback_context_roles = Arc::new(Mutex::new(Vec::<JsString>::new()));
     let mut cfg = config();
-    cfg.get_steering_messages = {
-        let steering_polls = Arc::clone(&steering_polls);
-        Some(Arc::new(move || {
-            let steering_polls = Arc::clone(&steering_polls);
-            Box::pin(async move {
-                steering_polls.fetch_add(1, Ordering::SeqCst);
-                Ok(Vec::new())
-            })
-        }))
-    };
-    cfg.get_follow_up_messages = {
-        let follow_up_polls = Arc::clone(&follow_up_polls);
-        Some(Arc::new(move || {
-            let follow_up_polls = Arc::clone(&follow_up_polls);
-            Box::pin(async move {
-                follow_up_polls.fetch_add(1, Ordering::SeqCst);
-                Ok(vec![agent_message(user("follow up should stay queued"))])
-            })
-        }))
-    };
+    register_stop_test_queue_polls(&mut cfg, &steering_polls, &follow_up_polls);
     cfg.should_stop_after_turn = {
         let callback_tool_result_ids = Arc::clone(&callback_tool_result_ids);
         let callback_context_roles = Arc::clone(&callback_context_roles);
@@ -1249,31 +1283,7 @@ async fn stops_after_current_turn_when_should_stop_after_turn_returns_true() {
         }))
     };
     let llm_calls = Arc::new(AtomicUsize::new(0));
-    let stream_fn: pi_agent_core::agent::StreamFn = {
-        let llm_calls = Arc::clone(&llm_calls);
-        Arc::new(move |_model, _context, _options| {
-            let call = llm_calls.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async move {
-                let (sender, stream) = create_assistant_message_event_stream();
-                let message = if call == 0 {
-                    tool_use(vec![AssistantContent::ToolCall(tool_call(
-                        "tool-1",
-                        "echo",
-                        json!({"value": "hello"}),
-                    ))])
-                } else {
-                    text_assistant("should not run")
-                };
-                let reason = if call == 0 {
-                    pi_ai::types::DoneReason::ToolUse
-                } else {
-                    pi_ai::types::DoneReason::Stop
-                };
-                sender.push(AssistantMessageEvent::Done { reason, message });
-                Ok(stream)
-            })
-        })
-    };
+    let stream_fn = stop_test_stream(&llm_calls);
     let stream = agent_loop(
         vec![agent_message(user("echo something"))],
         context(Vec::new(), vec![Arc::new(tool)]),

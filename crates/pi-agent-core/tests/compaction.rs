@@ -548,6 +548,62 @@ fn covers_cut_point_and_turn_start_edge_cases() {
     );
 }
 
+fn assert_assistant_and_context_usage(assistant: AgentMessage, mock_usage: Usage) {
+    let mut factory = EntryFactory::new();
+    assert_eq!(
+        get_last_assistant_usage(&[
+            factory.message(user_message("user"), None),
+            factory.message(assistant.clone(), None),
+        ]),
+        Some(&mock_usage)
+    );
+
+    let aborted = assistant_message_with(
+        vec![AssistantContent::Text(TextContent::new("assistant"))],
+        mock_usage.clone(),
+    );
+    let mut aborted_message = aborted.as_assistant().unwrap().clone();
+    aborted_message.stop_reason = StopReason::Aborted;
+    let mut error_message = aborted.as_assistant().unwrap().clone();
+    error_message.stop_reason = StopReason::Error;
+    assert_eq!(
+        get_last_assistant_usage(&[
+            factory.message(AgentMessage::Assistant(Box::new(aborted_message)), None),
+            factory.message(AgentMessage::Assistant(Box::new(error_message)), None),
+        ]),
+        None
+    );
+
+    assert_eq!(
+        get_last_assistant_usage(&[
+            factory.message(user_message("user"), None),
+            factory.message(assistant.clone(), None),
+            factory.message(assistant_message("partial", usage(0.0, 0.0, 0.0, 0.0)), None),
+        ]),
+        Some(&mock_usage)
+    );
+
+    assert_eq!(
+        estimate_context_tokens(&[user_message("no usage")]).last_usage_index,
+        None
+    );
+    let estimate = estimate_context_tokens(&[assistant.clone(), user_message("tail")]);
+    assert_eq!(estimate.usage_tokens, 20.0);
+    assert_eq!(estimate.last_usage_index, Some(0.0));
+    assert_eq!(estimate.tokens, 21.0);
+
+    let estimate = estimate_context_tokens(&[
+        user_message("Hello"),
+        assistant,
+        user_message("continue"),
+        assistant_message("Partial thinking", usage(0.0, 0.0, 0.0, 0.0)),
+    ]);
+    assert_eq!(estimate.usage_tokens, 20.0);
+    assert_eq!(estimate.last_usage_index, Some(1.0));
+    assert_eq!(estimate.trailing_tokens, 6.0);
+    assert_eq!(estimate.tokens, 26.0);
+}
+
 #[test]
 fn estimates_tokens_and_context_usage_across_supported_message_roles() {
     let mock_usage = usage(10.0, 5.0, 3.0, 2.0);
@@ -647,59 +703,7 @@ fn estimates_tokens_and_context_usage_across_supported_message_roles() {
         0.0
     );
 
-    let mut factory = EntryFactory::new();
-    assert_eq!(
-        get_last_assistant_usage(&[
-            factory.message(user_message("user"), None),
-            factory.message(assistant.clone(), None),
-        ]),
-        Some(&mock_usage)
-    );
-
-    let aborted = assistant_message_with(
-        vec![AssistantContent::Text(TextContent::new("assistant"))],
-        mock_usage.clone(),
-    );
-    let mut aborted_message = aborted.as_assistant().unwrap().clone();
-    aborted_message.stop_reason = StopReason::Aborted;
-    let mut error_message = aborted.as_assistant().unwrap().clone();
-    error_message.stop_reason = StopReason::Error;
-    assert_eq!(
-        get_last_assistant_usage(&[
-            factory.message(AgentMessage::Assistant(Box::new(aborted_message)), None),
-            factory.message(AgentMessage::Assistant(Box::new(error_message)), None),
-        ]),
-        None
-    );
-
-    assert_eq!(
-        get_last_assistant_usage(&[
-            factory.message(user_message("user"), None),
-            factory.message(assistant.clone(), None),
-            factory.message(assistant_message("partial", usage(0.0, 0.0, 0.0, 0.0)), None),
-        ]),
-        Some(&mock_usage)
-    );
-
-    assert_eq!(
-        estimate_context_tokens(&[user_message("no usage")]).last_usage_index,
-        None
-    );
-    let estimate = estimate_context_tokens(&[assistant.clone(), user_message("tail")]);
-    assert_eq!(estimate.usage_tokens, 20.0);
-    assert_eq!(estimate.last_usage_index, Some(0.0));
-    assert_eq!(estimate.tokens, 21.0);
-
-    let estimate = estimate_context_tokens(&[
-        user_message("Hello"),
-        assistant,
-        user_message("continue"),
-        assistant_message("Partial thinking", usage(0.0, 0.0, 0.0, 0.0)),
-    ]);
-    assert_eq!(estimate.usage_tokens, 20.0);
-    assert_eq!(estimate.last_usage_index, Some(1.0));
-    assert_eq!(estimate.trailing_tokens, 6.0);
-    assert_eq!(estimate.tokens, 26.0);
+    assert_assistant_and_context_usage(assistant, mock_usage);
 }
 
 #[test]

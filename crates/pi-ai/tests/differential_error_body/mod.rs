@@ -186,7 +186,14 @@ fn base(message: &str) -> ProviderError {
 }
 
 fn error_cases() -> Vec<ErrorCase> {
-    let mut cases = vec![
+    let mut cases = response_body_cases();
+    cases.extend(status_and_body_length_cases());
+    append_error_cause_cases(&mut cases);
+    cases
+}
+
+fn response_body_cases() -> Vec<ErrorCase> {
+    vec![
         case(base("plain failure"), None),
         case(base("plain failure"), Some("Provider")),
         case(
@@ -267,6 +274,11 @@ fn error_cases() -> Vec<ErrorCase> {
             },
             None,
         ),
+    ]
+}
+
+fn status_and_body_length_cases() -> Vec<ErrorCase> {
+    vec![
         case(
             ProviderError {
                 status_code: Some(500.0),
@@ -316,8 +328,10 @@ fn error_cases() -> Vec<ErrorCase> {
             },
             None,
         ),
-    ];
+    ]
+}
 
+fn append_error_cause_cases(cases: &mut Vec<ErrorCase>) {
     cases.push(case(
         ProviderError {
             status_code: Some(403.0),
@@ -370,7 +384,6 @@ fn error_cases() -> Vec<ErrorCase> {
             cause: None,
         },
     ));
-    cases
 }
 
 pub(crate) fn run_trim() {

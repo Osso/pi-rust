@@ -58,6 +58,66 @@ async fn native_truncated_body_matches_pinned_generator_error_header() {
     assert_transport_failure(true).await;
 }
 
+fn assert_transport_error_events(
+    native_stderr: &str,
+    expected: &serde_json::Value,
+    truncated: bool,
+    message: &str,
+    events: &std::cell::RefCell<Vec<(&'static str, String)>>,
+    output: &std::path::Path,
+) {
+    let native_headers: Vec<_> = native_stderr
+        .lines()
+        .filter(|line| !line.starts_with(' ') && *line != "}")
+        .collect();
+    let source_headers: Vec<_> = expected["stderr"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with(' ') && *line != "}")
+        .map(normalize_node_header)
+        .collect();
+    assert_eq!(native_headers, source_headers);
+    assert_eq!(native_stderr.matches("[cause]:").count(), 1);
+    if !truncated {
+        assert!(native_stderr.contains("Connection refused (os error 111)"));
+    }
+    assert!(native_stderr.contains(&format!("TypeError: {message}")));
+    assert_eq!(expected["events"].as_array().unwrap().len(), 3);
+    assert_eq!(expected["events"][0]["stream"], "stdout");
+    assert_eq!(expected["events"][1]["stream"], "stderr");
+    assert_eq!(expected["events"][2]["stream"], "stdout");
+    let native_event_headers: Vec<_> = events
+        .borrow()
+        .iter()
+        .filter(|(_, line)| !line.starts_with(' ') && line.trim() != "}")
+        .map(|(stream, line)| (*stream, line.clone()))
+        .collect();
+    let source_event_headers: Vec<_> = expected["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| {
+            (
+                event["stream"].as_str().unwrap(),
+                format!(
+                    "{}\n",
+                    normalize_node_header(event["text"].as_str().unwrap().lines().next().unwrap())
+                ),
+            )
+        })
+        .collect();
+    let native_event_headers: Vec<_> = native_event_headers
+        .into_iter()
+        .map(|(stream, line)| (stream, line.replace(output.to_str().unwrap(), "<artifact>")))
+        .collect();
+    let source_event_headers: Vec<_> = source_event_headers
+        .into_iter()
+        .map(|(stream, line)| (stream, line.replace(expected["path"].as_str().unwrap(), "<artifact>")))
+        .collect();
+    assert_eq!(native_event_headers, source_event_headers);
+}
+
 async fn assert_transport_failure(truncated: bool) {
     let transport = if truncated { "truncated-body" } else { "closed-loopback" };
     let message = if truncated { "terminated" } else { "fetch failed" };
@@ -138,56 +198,7 @@ async fn assert_transport_failure(truncated: bool) {
                 .unwrap()
                 .replace(expected["path"].as_str().unwrap(), "<artifact>")
         );
-        let native_headers: Vec<_> = native_stderr
-            .lines()
-            .filter(|line| !line.starts_with(' ') && *line != "}")
-            .collect();
-        let source_headers: Vec<_> = expected["stderr"]
-            .as_str()
-            .unwrap()
-            .lines()
-            .filter(|line| !line.starts_with(' ') && *line != "}")
-            .map(normalize_node_header)
-            .collect();
-        assert_eq!(native_headers, source_headers);
-        assert_eq!(native_stderr.matches("[cause]:").count(), 1);
-        if !truncated {
-            assert!(native_stderr.contains("Connection refused (os error 111)"));
-        }
-        assert!(native_stderr.contains(&format!("TypeError: {message}")));
-        assert_eq!(expected["events"].as_array().unwrap().len(), 3);
-        assert_eq!(expected["events"][0]["stream"], "stdout");
-        assert_eq!(expected["events"][1]["stream"], "stderr");
-        assert_eq!(expected["events"][2]["stream"], "stdout");
-        let native_event_headers: Vec<_> = events
-            .borrow()
-            .iter()
-            .filter(|(_, line)| !line.starts_with(' ') && line.trim() != "}")
-            .map(|(stream, line)| (*stream, line.clone()))
-            .collect();
-        let source_event_headers: Vec<_> = expected["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|event| {
-                (
-                    event["stream"].as_str().unwrap(),
-                    format!(
-                        "{}\n",
-                        normalize_node_header(event["text"].as_str().unwrap().lines().next().unwrap())
-                    ),
-                )
-            })
-            .collect();
-        let native_event_headers: Vec<_> = native_event_headers
-            .into_iter()
-            .map(|(stream, line)| (stream, line.replace(output.to_str().unwrap(), "<artifact>")))
-            .collect();
-        let source_event_headers: Vec<_> = source_event_headers
-            .into_iter()
-            .map(|(stream, line)| (stream, line.replace(expected["path"].as_str().unwrap(), "<artifact>")))
-            .collect();
-        assert_eq!(native_event_headers, source_event_headers);
+        assert_transport_error_events(&native_stderr, &expected, truncated, message, &events, &output);
     }
 }
 

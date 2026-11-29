@@ -350,17 +350,7 @@ impl FauxCore {
                 )
                 .await
             {
-                let message = create_error_message(
-                    callback_error_text(error),
-                    &resolver.api,
-                    &resolver.provider,
-                    &request_model.id,
-                );
-                sender.push(AssistantMessageEvent::Error {
-                    reason: ErrorReason::Error,
-                    error: message.clone(),
-                });
-                sender.end(Some(message));
+                end_faux_callback_error(&sender, &resolver, &request_model, error);
                 return;
             }
 
@@ -377,11 +367,7 @@ impl FauxCore {
                     options.as_ref().map(|options| &options.stream),
                     &resolver.prompt_cache,
                 );
-                sender.push(AssistantMessageEvent::Error {
-                    reason: ErrorReason::Error,
-                    error: message.clone(),
-                });
-                sender.end(Some(message));
+                end_faux_error(&sender, ErrorReason::Error, message);
                 return;
             };
 
@@ -402,31 +388,11 @@ impl FauxCore {
                     )
                     .await
                     {
-                        let message = create_error_message(
-                            callback_error_text(error),
-                            &resolver.api,
-                            &resolver.provider,
-                            &request_model.id,
-                        );
-                        sender.push(AssistantMessageEvent::Error {
-                            reason: ErrorReason::Error,
-                            error: message.clone(),
-                        });
-                        sender.end(Some(message));
+                        end_faux_callback_error(&sender, &resolver, &request_model, error);
                     }
                 }
                 Err(error) => {
-                    let message = create_error_message(
-                        callback_error_text(error),
-                        &resolver.api,
-                        &resolver.provider,
-                        &request_model.id,
-                    );
-                    sender.push(AssistantMessageEvent::Error {
-                        reason: ErrorReason::Error,
-                        error: message.clone(),
-                    });
-                    sender.end(Some(message));
+                    end_faux_callback_error(&sender, &resolver, &request_model, error);
                 }
             }
         });
@@ -583,6 +549,29 @@ fn callback_error_text(error: CallbackError) -> JsString {
         .unwrap_or_else(|error| pi_js_compat::callback_error::throw_callback_uncaught(error))
 }
 
+fn end_faux_error(sender: &AssistantMessageEventSender, reason: ErrorReason, message: AssistantMessage) {
+    sender.push(AssistantMessageEvent::Error {
+        reason,
+        error: message.clone(),
+    });
+    sender.end(Some(message));
+}
+
+fn end_faux_callback_error(
+    sender: &AssistantMessageEventSender,
+    resolver: &FauxResolver,
+    request_model: &Model,
+    error: CallbackError,
+) {
+    let message = create_error_message(
+        callback_error_text(error),
+        &resolver.api,
+        &resolver.provider,
+        &request_model.id,
+    );
+    end_faux_error(sender, ErrorReason::Error, message);
+}
+
 fn create_error_message(
     error: impl Into<pi_js_compat::js_json::JsString>,
     api: &str,
@@ -616,12 +605,7 @@ async fn stream_with_deltas(
     partial.content = Vec::new();
 
     if signal.is_some_and(AbortSignal::aborted) {
-        let aborted = create_aborted_message(&partial);
-        sender.push(AssistantMessageEvent::Error {
-            reason: ErrorReason::Aborted,
-            error: aborted.clone(),
-        });
-        sender.end(Some(aborted));
+        end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(&partial));
         return Ok(());
     }
 
@@ -631,12 +615,7 @@ async fn stream_with_deltas(
 
     for index in 0..message.content.len() {
         if signal.is_some_and(AbortSignal::aborted) {
-            let aborted = create_aborted_message(&partial);
-            sender.push(AssistantMessageEvent::Error {
-                reason: ErrorReason::Aborted,
-                error: aborted.clone(),
-            });
-            sender.end(Some(aborted));
+            end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(&partial));
             return Ok(());
         }
         let Some(block) = message.content.get(index) else {
@@ -654,12 +633,7 @@ async fn stream_with_deltas(
                 for chunk in split_text_by_token_size(&block.thinking, min_token_size, max_token_size) {
                     schedule_chunk(&chunk, tokens_per_second).await;
                     if signal.is_some_and(AbortSignal::aborted) {
-                        let aborted = create_aborted_message(&partial);
-                        sender.push(AssistantMessageEvent::Error {
-                            reason: ErrorReason::Aborted,
-                            error: aborted.clone(),
-                        });
-                        sender.end(Some(aborted));
+                        end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(&partial));
                         return Ok(());
                     }
                     append_thinking(&mut partial, index, &chunk);
@@ -684,12 +658,7 @@ async fn stream_with_deltas(
                 for chunk in split_text_by_token_size(&block.text, min_token_size, max_token_size) {
                     schedule_chunk(&chunk, tokens_per_second).await;
                     if signal.is_some_and(AbortSignal::aborted) {
-                        let aborted = create_aborted_message(&partial);
-                        sender.push(AssistantMessageEvent::Error {
-                            reason: ErrorReason::Aborted,
-                            error: aborted.clone(),
-                        });
-                        sender.end(Some(aborted));
+                        end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(&partial));
                         return Ok(());
                     }
                     append_text(&mut partial, index, &chunk);
@@ -706,48 +675,28 @@ async fn stream_with_deltas(
                 });
             }
             AssistantContent::ToolCall(block) => {
-                partial.content.push(AssistantContent::ToolCall(ToolCall::new(
-                    block.id.clone(),
-                    block.name.clone(),
-                    pi_js_compat::js_json::JsObject::new(),
-                )));
-                sender.push(AssistantMessageEvent::ToolCallStart {
-                    content_index: index,
-                    partial: partial.clone(),
-                });
-                let arguments = pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json::JsValue::Object(
-                    block.arguments.clone(),
-                ));
-                let chunks = split_text_by_token_size(&JsString::from(arguments), min_token_size, max_token_size);
-                for chunk in &chunks {
-                    schedule_chunk(chunk, tokens_per_second).await;
-                    if signal.is_some_and(AbortSignal::aborted) {
-                        let aborted = create_aborted_message(&partial);
-                        sender.push(AssistantMessageEvent::Error {
-                            reason: ErrorReason::Aborted,
-                            error: aborted.clone(),
-                        });
-                        sender.end(Some(aborted));
-                        return Ok(());
-                    }
-                    sender.push(AssistantMessageEvent::ToolCallDelta {
-                        content_index: index,
-                        delta: chunk.clone(),
-                        partial: partial.clone(),
-                    });
+                if !stream_tool_call_deltas(
+                    sender,
+                    &mut partial,
+                    index,
+                    block,
+                    (min_token_size, max_token_size),
+                    tokens_per_second,
+                    signal,
+                )
+                .await
+                {
+                    return Ok(());
                 }
-                if let Some(AssistantContent::ToolCall(partial_call)) = partial.content.get_mut(index) {
-                    partial_call.arguments = block.arguments.clone();
-                }
-                sender.push(AssistantMessageEvent::ToolCallEnd {
-                    content_index: index,
-                    tool_call: Box::new(block.clone()),
-                    partial: partial.clone(),
-                });
             }
         }
     }
 
+    finish_faux_stream(sender, message);
+    Ok(())
+}
+
+fn finish_faux_stream(sender: &AssistantMessageEventSender, message: AssistantMessage) {
     let event = match message.stop_reason {
         StopReason::Error => AssistantMessageEvent::Error {
             reason: ErrorReason::Error,
@@ -763,7 +712,51 @@ async fn stream_with_deltas(
     };
     sender.push(event);
     sender.end(Some(message));
-    Ok(())
+}
+
+async fn stream_tool_call_deltas(
+    sender: &AssistantMessageEventSender,
+    partial: &mut AssistantMessage,
+    index: usize,
+    block: &ToolCall,
+    token_size: (f64, f64),
+    tokens_per_second: Option<f64>,
+    signal: Option<&AbortSignal>,
+) -> bool {
+    let (min_token_size, max_token_size) = token_size;
+    partial.content.push(AssistantContent::ToolCall(ToolCall::new(
+        block.id.clone(),
+        block.name.clone(),
+        pi_js_compat::js_json::JsObject::new(),
+    )));
+    sender.push(AssistantMessageEvent::ToolCallStart {
+        content_index: index,
+        partial: partial.clone(),
+    });
+    let arguments =
+        pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json::JsValue::Object(block.arguments.clone()));
+    let chunks = split_text_by_token_size(&JsString::from(arguments), min_token_size, max_token_size);
+    for chunk in &chunks {
+        schedule_chunk(chunk, tokens_per_second).await;
+        if signal.is_some_and(AbortSignal::aborted) {
+            end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(partial));
+            return false;
+        }
+        sender.push(AssistantMessageEvent::ToolCallDelta {
+            content_index: index,
+            delta: chunk.clone(),
+            partial: partial.clone(),
+        });
+    }
+    if let Some(AssistantContent::ToolCall(partial_call)) = partial.content.get_mut(index) {
+        partial_call.arguments = block.arguments.clone();
+    }
+    sender.push(AssistantMessageEvent::ToolCallEnd {
+        content_index: index,
+        tool_call: Box::new(block.clone()),
+        partial: partial.clone(),
+    });
+    true
 }
 
 fn completed_event(reason: DoneReason, message: &AssistantMessage) -> AssistantMessageEvent {

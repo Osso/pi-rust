@@ -224,13 +224,13 @@ fn success_body() -> String {
     .to_string()
 }
 
-fn fixtures() -> Vec<Value> {
+fn base_image_fixtures() -> Vec<Value> {
     let text_context = json!({"input": [{"type": "text", "text": "Generate a dog"}]});
     let image_context = json!({"input": [
         {"type": "text", "text": "Make it blue"},
         {"type": "image", "data": "aGk=", "mimeType": "image/png"}
     ]});
-    let mut cases = vec![
+    vec![
         json!({
             "id": 0,
             "model": base_model(),
@@ -301,7 +301,11 @@ fn fixtures() -> Vec<Value> {
             "context": text_context,
             "options": {"apiKey": "test", "response": {"status": 503, "headers": json!({"content-type": "application/json"}), "body": json!({"error": {"message": "nested", "type": "x"}}).to_string()}}
         }),
-    ];
+    ]
+}
+
+fn fixtures() -> Vec<Value> {
+    let mut cases = base_image_fixtures();
     for (id, headers, body) in [
         (10, json!({"content-type":"text/plain"}), "gateway returned text"),
         (11, json!({"content-type":"application/json"}), "not json"),

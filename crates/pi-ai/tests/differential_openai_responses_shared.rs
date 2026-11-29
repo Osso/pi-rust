@@ -218,16 +218,7 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-#[test]
-fn differential_openai_responses_shared_conversion() {
-    let mut oracle = TsOracle::spawn(
-        "openai-responses-shared-oracle.ts",
-        "packages/ai/src/api/openai-responses-shared.ts",
-    );
-    let openai_model = model("openai", "openai-responses", "gpt-5.5", true);
-    let codex_model = model("openai-codex", "openai-codex-responses", "gpt-5.5", true);
-    let anthropic_model = model("anthropic", "anthropic-messages", "claude-opus-4-8", false);
-
+fn compare_responses_text_and_tool_history(oracle: &mut TsOracle, openai_model: &Value, codex_model: &Value) {
     let text_context = json!({
         "systemPrompt": "You are concise.",
         "messages": [
@@ -236,11 +227,11 @@ fn differential_openai_responses_shared_conversion() {
                 {"type": "text", "text": "visible answer"}]), "openai-responses", "openai", "gpt-5.5")
         ]
     });
-    compare_conversion(&mut oracle, 0, &openai_model, &text_context, &["openai"], None);
+    compare_conversion(oracle, 0, openai_model, &text_context, &["openai"], None);
     compare_conversion(
-        &mut oracle,
+        oracle,
         1,
-        &openai_model,
+        openai_model,
         &text_context,
         &["openai"],
         Some(&json!({"includeSystemPrompt": false})),
@@ -254,9 +245,9 @@ fn differential_openai_responses_shared_conversion() {
         ]
     });
     compare_conversion(
-        &mut oracle,
+        oracle,
         2,
-        &codex_model,
+        codex_model,
         &two_text_context,
         &["openai", "openai-codex", "opencode"],
         None,
@@ -273,9 +264,9 @@ fn differential_openai_responses_shared_conversion() {
         ]
     });
     compare_conversion(
-        &mut oracle,
+        oracle,
         3,
-        &openai_model,
+        openai_model,
         &tool_context,
         &["openai", "openai-codex", "opencode"],
         None,
@@ -293,14 +284,16 @@ fn differential_openai_responses_shared_conversion() {
         ]
     });
     compare_conversion(
-        &mut oracle,
+        oracle,
         4,
-        &codex_model,
+        codex_model,
         &foreign_context,
         &["openai", "openai-codex", "opencode"],
         None,
     );
+}
 
+fn compare_responses_native_and_image_history(oracle: &mut TsOracle, openai_model: &Value, codex_model: &Value) {
     let orphan_context = json!({
         "systemPrompt": "You are concise.",
         "messages": [
@@ -310,9 +303,9 @@ fn differential_openai_responses_shared_conversion() {
         ]
     });
     compare_conversion(
-        &mut oracle,
+        oracle,
         5,
-        &codex_model,
+        codex_model,
         &orphan_context,
         &["openai", "openai-codex", "opencode"],
         None,
@@ -330,9 +323,9 @@ fn differential_openai_responses_shared_conversion() {
         ]
     });
     compare_conversion(
-        &mut oracle,
+        oracle,
         6,
-        &openai_model,
+        openai_model,
         &native_context,
         &["openai", "openai-codex", "opencode"],
         Some(&json!({"includeSystemPrompt": false})),
@@ -348,7 +341,7 @@ fn differential_openai_responses_shared_conversion() {
              "isError": false, "timestamp": 2}
         ]
     });
-    compare_conversion(&mut oracle, 7, &openai_model, &image_context, &["openai"], None);
+    compare_conversion(oracle, 7, openai_model, &image_context, &["openai"], None);
 
     let text_only_model = json!({
         "id": "text-only", "name": "text-only", "api": "openai-responses", "provider": "openai",
@@ -356,8 +349,21 @@ fn differential_openai_responses_shared_conversion() {
         "cost": {"input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0},
         "contextWindow": 128000, "maxTokens": 4096
     });
-    compare_conversion(&mut oracle, 8, &text_only_model, &image_context, &["openai"], None);
+    compare_conversion(oracle, 8, &text_only_model, &image_context, &["openai"], None);
+}
 
+#[test]
+fn differential_openai_responses_shared_conversion() {
+    let mut oracle = TsOracle::spawn(
+        "openai-responses-shared-oracle.ts",
+        "packages/ai/src/api/openai-responses-shared.ts",
+    );
+    let openai_model = model("openai", "openai-responses", "gpt-5.5", true);
+    let codex_model = model("openai-codex", "openai-codex-responses", "gpt-5.5", true);
+    let anthropic_model = model("anthropic", "anthropic-messages", "claude-opus-4-8", false);
+
+    compare_responses_text_and_tool_history(&mut oracle, &openai_model, &codex_model);
+    compare_responses_native_and_image_history(&mut oracle, &openai_model, &codex_model);
     let _grammar_tool = json!({
         "name": "query", "description": "Query",
         "parameters": {"type": "object", "properties": {"input": {"type": "string"}}, "required": ["input"]},
@@ -456,6 +462,57 @@ fn differential_openai_responses_shared_tools() {
     }
 }
 
+fn compare_responses_terminal_streams(oracle: &mut TsOracle, model_value: &Value, initial_output: impl Fn() -> Value) {
+    let incomplete_events = json!([
+        {"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "id": "msg_3"}},
+        {"type": "response.output_text.delta", "output_index": 0, "delta": "partial"},
+        {"type": "response.output_item.done", "output_index": 0,
+         "item": {"type": "message", "id": "msg_3", "content": [{"type": "output_text", "text": "partial"}]}},
+        {"type": "response.incomplete", "response": {"id": "resp_7", "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"}}}
+    ]);
+    compare_stream(oracle, 6, model_value, &incomplete_events, &initial_output(), None);
+
+    let failed_events = json!([
+        {"type": "response.failed", "response": {"status": "failed", "error": {"code": "server_error", "message": "boom"}}}
+    ]);
+    compare_stream(oracle, 7, model_value, &failed_events, &initial_output(), None);
+
+    let no_terminal_events = json!([
+        {"type": "response.created", "response": {"id": "resp_8"}}
+    ]);
+    compare_stream(oracle, 8, model_value, &no_terminal_events, &initial_output(), None);
+
+    let unknown_status_events = json!([
+        {"type": "response.completed", "response": {"id": "resp_9", "status": "weird"}}
+    ]);
+    compare_stream(oracle, 9, model_value, &unknown_status_events, &initial_output(), None);
+
+    let empty_incomplete_events = json!([
+        {"type": "response.incomplete", "response": {"status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"}}}
+    ]);
+    compare_stream(
+        oracle,
+        10,
+        model_value,
+        &empty_incomplete_events,
+        &initial_output(),
+        None,
+    );
+
+    let mut output_with_thinking = initial_output();
+    output_with_thinking["content"] =
+        json!([{"type": "thinking", "thinking": "old", "thinkingSignature": "{\"id\":\"rs_1\"}"}]);
+    let backfill_events = json!([
+        {"type": "response.output_item.done", "output_index": 0,
+         "item": {"type": "reasoning", "id": "rs_1", "summary": [{"text": "new"}]}},
+        {"type": "response.completed", "response": {"id": "resp_10", "status": "completed",
+            "output": [{"type": "reasoning", "id": "rs_1", "encrypted_content": "backfilled"}]}}
+    ]);
+    compare_stream(oracle, 11, model_value, &backfill_events, &output_with_thinking, None);
+}
+
 #[test]
 fn differential_openai_responses_shared_stream() {
     let mut oracle = TsOracle::spawn(
@@ -549,82 +606,7 @@ fn differential_openai_responses_shared_stream() {
     ]);
     compare_stream(&mut oracle, 5, &model_value, &image_events, &initial_output(), None);
 
-    let incomplete_events = json!([
-        {"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "id": "msg_3"}},
-        {"type": "response.output_text.delta", "output_index": 0, "delta": "partial"},
-        {"type": "response.output_item.done", "output_index": 0,
-         "item": {"type": "message", "id": "msg_3", "content": [{"type": "output_text", "text": "partial"}]}},
-        {"type": "response.incomplete", "response": {"id": "resp_7", "status": "incomplete",
-            "incomplete_details": {"reason": "max_output_tokens"}}}
-    ]);
-    compare_stream(
-        &mut oracle,
-        6,
-        &model_value,
-        &incomplete_events,
-        &initial_output(),
-        None,
-    );
-
-    let failed_events = json!([
-        {"type": "response.failed", "response": {"status": "failed", "error": {"code": "server_error", "message": "boom"}}}
-    ]);
-    compare_stream(&mut oracle, 7, &model_value, &failed_events, &initial_output(), None);
-
-    let no_terminal_events = json!([
-        {"type": "response.created", "response": {"id": "resp_8"}}
-    ]);
-    compare_stream(
-        &mut oracle,
-        8,
-        &model_value,
-        &no_terminal_events,
-        &initial_output(),
-        None,
-    );
-
-    let unknown_status_events = json!([
-        {"type": "response.completed", "response": {"id": "resp_9", "status": "weird"}}
-    ]);
-    compare_stream(
-        &mut oracle,
-        9,
-        &model_value,
-        &unknown_status_events,
-        &initial_output(),
-        None,
-    );
-
-    let empty_incomplete_events = json!([
-        {"type": "response.incomplete", "response": {"status": "incomplete",
-            "incomplete_details": {"reason": "max_output_tokens"}}}
-    ]);
-    compare_stream(
-        &mut oracle,
-        10,
-        &model_value,
-        &empty_incomplete_events,
-        &initial_output(),
-        None,
-    );
-
-    let mut output_with_thinking = initial_output();
-    output_with_thinking["content"] =
-        json!([{"type": "thinking", "thinking": "old", "thinkingSignature": "{\"id\":\"rs_1\"}"}]);
-    let backfill_events = json!([
-        {"type": "response.output_item.done", "output_index": 0,
-         "item": {"type": "reasoning", "id": "rs_1", "summary": [{"text": "new"}]}},
-        {"type": "response.completed", "response": {"id": "resp_10", "status": "completed",
-            "output": [{"type": "reasoning", "id": "rs_1", "encrypted_content": "backfilled"}]}}
-    ]);
-    compare_stream(
-        &mut oracle,
-        11,
-        &model_value,
-        &backfill_events,
-        &output_with_thinking,
-        None,
-    );
+    compare_responses_terminal_streams(&mut oracle, &model_value, initial_output);
 }
 
 #[test]

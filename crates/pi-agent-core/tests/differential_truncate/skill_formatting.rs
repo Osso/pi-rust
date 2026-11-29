@@ -187,6 +187,14 @@ fn build_skill(fixture: &SkillFixture) -> Skill {
 }
 
 fn fixtures() -> Vec<Fixture> {
+    let mut fixtures = visibility_and_order_fixtures();
+    fixtures.extend(escaping_and_instruction_fixtures());
+    fixtures.extend(posix_path_fixtures());
+    fixtures.extend(windows_path_fixtures());
+    fixtures
+}
+
+fn visibility_and_order_fixtures() -> Vec<Fixture> {
     vec![
         Fixture {
             request_id: 13_061,
@@ -263,6 +271,11 @@ fn fixtures() -> Vec<Fixture> {
                 additional_instructions: AdditionalInstructions::Absent,
             }],
         },
+    ]
+}
+
+fn escaping_and_instruction_fixtures() -> Vec<Fixture> {
+    vec![
         Fixture {
             request_id: 13_063,
             name: "xml escaping and double escaping",
@@ -339,159 +352,165 @@ fn fixtures() -> Vec<Fixture> {
                 additional_instructions: AdditionalInstructions::Value("<&\"'\n😀\0"),
             }],
         },
-        Fixture {
-            request_id: 13_067,
-            name: "posix relative trailing duplicate and unc paths",
-            system_prompt_cases: vec![],
-            invocation_cases: vec![
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "///",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "SKILL.md",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "/a/b///",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "foo//bar///baz",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "//server/share/SKILL.md",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-            ],
-        },
-        Fixture {
-            request_id: 13_068,
-            name: "windows mixed and utf16 drive paths",
-            system_prompt_cases: vec![],
-            invocation_cases: vec![
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "C:/",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "C:\\",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "C:/a",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "C:\\a",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "C:a/b",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "C:/a\\b/SKILL.md",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "é:/x",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-                InvocationFixture {
-                    skill: SkillFixture {
-                        name: "path",
-                        description: "",
-                        content: "",
-                        file_path: "😀:/x",
-                        disable_model_invocation: OptionalBool::Absent,
-                    },
-                    additional_instructions: AdditionalInstructions::Absent,
-                },
-            ],
-        },
     ]
+}
+
+fn posix_path_fixtures() -> Vec<Fixture> {
+    vec![Fixture {
+        request_id: 13_067,
+        name: "posix relative trailing duplicate and unc paths",
+        system_prompt_cases: vec![],
+        invocation_cases: vec![
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "///",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "SKILL.md",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "/a/b///",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "foo//bar///baz",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "//server/share/SKILL.md",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+        ],
+    }]
+}
+
+fn windows_path_fixtures() -> Vec<Fixture> {
+    vec![Fixture {
+        request_id: 13_068,
+        name: "windows mixed and utf16 drive paths",
+        system_prompt_cases: vec![],
+        invocation_cases: vec![
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "C:/",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "C:\\",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "C:/a",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "C:\\a",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "C:a/b",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "C:/a\\b/SKILL.md",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "é:/x",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+            InvocationFixture {
+                skill: SkillFixture {
+                    name: "path",
+                    description: "",
+                    content: "",
+                    file_path: "😀:/x",
+                    disable_model_invocation: OptionalBool::Absent,
+                },
+                additional_instructions: AdditionalInstructions::Absent,
+            },
+        ],
+    }]
 }

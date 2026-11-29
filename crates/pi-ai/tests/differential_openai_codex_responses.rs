@@ -1097,6 +1097,64 @@ async fn current_pin_clamps_long_codex_session_ids_in_sse_and_websocket_headers(
     reset_openai_codex_websocket_debug_stats(Some(&original_session));
 }
 
+fn assert_cached_continuation_recovery_messages(
+    expected: &Value,
+    first_events: &[Value],
+    first_result: &Value,
+    second_events: &[Value],
+    second_result: &Value,
+) {
+    // Source queue capture can observe response.created mutating the queued start partial.
+    let normalize_events = |events: &[Value]| {
+        Value::Array(
+            events
+                .iter()
+                .map(|event| {
+                    let mut event = normalize_event(event);
+                    if event["type"] == "start"
+                        && let Some(partial) = event.get_mut("partial").and_then(Value::as_object_mut)
+                    {
+                        partial.remove("responseId");
+                    }
+                    event
+                })
+                .collect(),
+        )
+    };
+    assert_eq!(
+        normalize_events(first_events),
+        normalize_events(expected["output"]["first"]["events"].as_array().unwrap())
+    );
+    assert_eq!(
+        normalize(first_result),
+        normalize(&expected["output"]["first"]["result"])
+    );
+    let expected_second_events = expected["output"]["second"]["events"].as_array().unwrap();
+    let event_types = |events: &[Value]| events.iter().map(|event| event["type"].clone()).collect::<Vec<_>>();
+    assert_eq!(
+        event_types(second_events),
+        event_types(expected_second_events),
+        "recovery event sequence"
+    );
+    assert_eq!(
+        second_events.iter().filter(|event| event["type"] == "start").count(),
+        1,
+        "the retried request emits one start event"
+    );
+
+    let mut actual_second_result = normalize(second_result);
+    let mut expected_second_result = normalize(&expected["output"]["second"]["result"]);
+    let actual_diagnostics = normalize_assistant_diagnostics(&actual_second_result);
+    let expected_diagnostics = normalize_assistant_diagnostics(&expected_second_result);
+    actual_second_result.as_object_mut().unwrap().remove("diagnostics");
+    expected_second_result.as_object_mut().unwrap().remove("diagnostics");
+    assert_eq!(actual_second_result, expected_second_result);
+    assert_eq!(actual_diagnostics, expected_diagnostics);
+    assert_eq!(second_result["responseId"], json!("resp_2"));
+    assert_eq!(second_result["stopReason"], json!("stop"));
+    assert_eq!(expected["output"]["connections"], json!(2));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn current_pin_missing_cached_continuation_retries_with_full_context() {
     let session_id = "current-pin-missing-continuation";
@@ -1155,55 +1213,13 @@ async fn current_pin_missing_cached_continuation_retries_with_full_context() {
     );
     let (second_events, second_result) = collect(stream(model(&server.url), second_context, second_options)).await;
 
-    // Source queue capture can observe response.created mutating the queued start partial.
-    let normalize_events = |events: &[Value]| {
-        Value::Array(
-            events
-                .iter()
-                .map(|event| {
-                    let mut event = normalize_event(event);
-                    if event["type"] == "start"
-                        && let Some(partial) = event.get_mut("partial").and_then(Value::as_object_mut)
-                    {
-                        partial.remove("responseId");
-                    }
-                    event
-                })
-                .collect(),
-        )
-    };
-    assert_eq!(
-        normalize_events(&first_events),
-        normalize_events(expected["output"]["first"]["events"].as_array().unwrap())
+    assert_cached_continuation_recovery_messages(
+        &expected,
+        &first_events,
+        &first_result,
+        &second_events,
+        &second_result,
     );
-    assert_eq!(
-        normalize(&first_result),
-        normalize(&expected["output"]["first"]["result"])
-    );
-    let expected_second_events = expected["output"]["second"]["events"].as_array().unwrap();
-    let event_types = |events: &[Value]| events.iter().map(|event| event["type"].clone()).collect::<Vec<_>>();
-    assert_eq!(
-        event_types(&second_events),
-        event_types(expected_second_events),
-        "recovery event sequence"
-    );
-    assert_eq!(
-        second_events.iter().filter(|event| event["type"] == "start").count(),
-        1,
-        "the retried request emits one start event"
-    );
-
-    let mut actual_second_result = normalize(&second_result);
-    let mut expected_second_result = normalize(&expected["output"]["second"]["result"]);
-    let actual_diagnostics = normalize_assistant_diagnostics(&actual_second_result);
-    let expected_diagnostics = normalize_assistant_diagnostics(&expected_second_result);
-    actual_second_result.as_object_mut().unwrap().remove("diagnostics");
-    expected_second_result.as_object_mut().unwrap().remove("diagnostics");
-    assert_eq!(actual_second_result, expected_second_result);
-    assert_eq!(actual_diagnostics, expected_diagnostics);
-    assert_eq!(second_result["responseId"], json!("resp_2"));
-    assert_eq!(second_result["stopReason"], json!("stop"));
-    assert_eq!(expected["output"]["connections"], json!(2));
 
     let connections = server.records.connections.lock().unwrap();
     let actual_frames = Value::Array(
@@ -1279,6 +1295,47 @@ async fn current_pin_websocket_failure_stats_use_original_session_without_cache(
             .as_u64()
             .expect("source failure count"),
     );
+}
+
+async fn compare_auto_websocket_diagnostic(oracle: &mut TsOracle) {
+    let auto_errors = vec![json!({"code":"server_error","request_id":"req_auto","message":"auto failure"})];
+    let expected_auto = oracle.request(&json!({
+        "id":"diagnostic-ws-auto",
+        "operation":"websocket",
+        "transport":"auto",
+        "sessionId":"diagnostic-ws-auto",
+        "errors":auto_errors
+    }));
+    assert_eq!(expected_auto["ok"], true, "{expected_auto}");
+
+    let auto_server = start_ws_server(Arc::new(|_, _| {
+        vec![json!({"type":"error","error":{"code":"server_error","request_id":"req_auto","message":"auto failure"}})]
+    }))
+    .await;
+    let mut auto_options = options(
+        RecordingFetch::new(Vec::new()),
+        Transport::Auto,
+        Some("diagnostic-ws-auto"),
+        None,
+    );
+    let (auto_tx, mut auto_rx) = tokio::sync::mpsc::unbounded_channel();
+    auto_options.stream.on_diagnostic = Some(capture_diagnostic_callback(auto_tx));
+    let auto_stream = stream(model(&auto_server.url), context(), auto_options);
+    let (_, auto_result) = collect(auto_stream).await;
+    let auto_diagnostic = tokio::time::timeout(std::time::Duration::from_secs(2), auto_rx.recv())
+        .await
+        .expect("auto transport diagnostic arrives")
+        .expect("auto transport diagnostic exists");
+    assert_eq!(
+        normalize_diagnostic_clock(auto_diagnostic),
+        expected_auto["output"]["diagnostics"][0]
+    );
+    assert_eq!(auto_result["stopReason"], json!("error"));
+    assert_eq!(
+        normalize_assistant_diagnostics(&auto_result),
+        normalize_assistant_diagnostics(&expected_auto["output"]["result"])
+    );
+    close_openai_codex_websocket_sessions(Some(&pi_js_compat::js_json::JsString::from("diagnostic-ws-auto")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1358,44 +1415,7 @@ async fn current_pin_websocket_diagnostics_match_failed_attempts_and_actual_tran
         normalize_assistant_diagnostics(&expected_retry["output"]["result"])
     );
 
-    let auto_errors = vec![json!({"code":"server_error","request_id":"req_auto","message":"auto failure"})];
-    let expected_auto = oracle.request(&json!({
-        "id":"diagnostic-ws-auto",
-        "operation":"websocket",
-        "transport":"auto",
-        "sessionId":"diagnostic-ws-auto",
-        "errors":auto_errors
-    }));
-    assert_eq!(expected_auto["ok"], true, "{expected_auto}");
-
-    let auto_server = start_ws_server(Arc::new(|_, _| {
-        vec![json!({"type":"error","error":{"code":"server_error","request_id":"req_auto","message":"auto failure"}})]
-    }))
-    .await;
-    let mut auto_options = options(
-        RecordingFetch::new(Vec::new()),
-        Transport::Auto,
-        Some("diagnostic-ws-auto"),
-        None,
-    );
-    let (auto_tx, mut auto_rx) = tokio::sync::mpsc::unbounded_channel();
-    auto_options.stream.on_diagnostic = Some(capture_diagnostic_callback(auto_tx));
-    let auto_stream = stream(model(&auto_server.url), context(), auto_options);
-    let (_, auto_result) = collect(auto_stream).await;
-    let auto_diagnostic = tokio::time::timeout(std::time::Duration::from_secs(2), auto_rx.recv())
-        .await
-        .expect("auto transport diagnostic arrives")
-        .expect("auto transport diagnostic exists");
-    assert_eq!(
-        normalize_diagnostic_clock(auto_diagnostic),
-        expected_auto["output"]["diagnostics"][0]
-    );
-    assert_eq!(auto_result["stopReason"], json!("error"));
-    assert_eq!(
-        normalize_assistant_diagnostics(&auto_result),
-        normalize_assistant_diagnostics(&expected_auto["output"]["result"])
-    );
-    close_openai_codex_websocket_sessions(Some(&pi_js_compat::js_json::JsString::from("diagnostic-ws-auto")));
+    compare_auto_websocket_diagnostic(&mut oracle).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

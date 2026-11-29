@@ -66,6 +66,14 @@ fn long_name() -> String {
 }
 
 fn skills_fixtures() -> Vec<Fixture> {
+    let mut fixtures = skill_discovery_fixtures();
+    fixtures.extend(skill_metadata_fixtures());
+    fixtures.extend(nested_and_sourced_skill_fixtures());
+    fixtures.extend(template_loader_fixtures());
+    fixtures
+}
+
+fn skill_discovery_fixtures() -> Vec<Fixture> {
     vec![
         fixture(14_400, "skills_load").paths(&[".agents/skills"]).file(
             ".agents/skills/example/SKILL.md",
@@ -113,6 +121,11 @@ fn skills_fixtures() -> Vec<Fixture> {
                 "skills/nested/visible/SKILL.md",
                 "---\nname: visible\ndescription: Visible\n---\nbody",
             ),
+    ]
+}
+
+fn skill_metadata_fixtures() -> Vec<Fixture> {
+    vec![
         fixture(14_404, "skills_load")
             .paths(&["skills"])
             .file(
@@ -163,6 +176,11 @@ fn skills_fixtures() -> Vec<Fixture> {
             )
             .file("second/.hidden/SKILL.md", "---\ndescription: Hidden\n---\nbody")
             .file("second/node_modules/SKILL.md", "---\ndescription: Modules\n---\nbody"),
+    ]
+}
+
+fn nested_and_sourced_skill_fixtures() -> Vec<Fixture> {
+    vec![
         fixture(14_407, "skills_load")
             .paths(&["skills"])
             .file(
@@ -194,6 +212,11 @@ fn skills_fixtures() -> Vec<Fixture> {
                 "project/tool/SKILL.md",
                 "---\nname: tool\ndescription: Tool skill\ndisable-model-invocation: true\n---\nbody",
             ),
+    ]
+}
+
+fn template_loader_fixtures() -> Vec<Fixture> {
+    vec![
         fixture(14_410, "prompt_templates_load")
             .paths(&["a", "b"])
             .file("a/one.md", "---\ndescription: One template\n---\nHello $1")

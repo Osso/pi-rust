@@ -331,6 +331,31 @@ fn scenarios() -> Vec<Scenario> {
         text_script(),
     ));
 
+    append_multicontent_scenario(&mut scenarios, &tool);
+    append_reasoning_level_scenarios(&mut scenarios);
+    append_tool_conversion_scenarios(&mut scenarios, &tool);
+    append_usage_and_cache_scenarios(&mut scenarios);
+    append_failure_and_abort_scenarios(&mut scenarios);
+    append_malformed_input_and_oauth_scenarios(&mut scenarios, &tool);
+    append_copilot_and_provider_scenarios(&mut scenarios, &tool);
+    append_assistant_signature_replay_scenarios(&mut scenarios);
+    append_thinking_delta_scenarios(&mut scenarios);
+    append_signature_and_schema_scenarios(&mut scenarios);
+    append_tool_arguments_and_sse_boundary_scenarios(&mut scenarios);
+    scenarios.extend([
+        error_tool_result_image_scenario(),
+        error_tool_result_without_images_scenario(),
+        root_schema_scenario(),
+        missing_usage_scenario(),
+        retry_after_header_scenario(),
+        retry_after_text_scenario(),
+        retry_after_absent_scenario(),
+    ]);
+
+    scenarios
+}
+
+fn append_multicontent_scenario(scenarios: &mut Vec<Scenario>, tool: &Value) {
     let multi_events = vec![
         event(
             "message_start",
@@ -413,7 +438,9 @@ fn scenarios() -> Vec<Scenario> {
                "thinkingBudgetTokens": 2048, "thinkingDisplay": "omitted"}),
         vec![scripted(sse(&multi_events))],
     ));
+}
 
+fn append_reasoning_level_scenarios(scenarios: &mut Vec<Scenario>) {
     let adaptive = model(
         "anthropic",
         "claude-opus-4-8",
@@ -467,7 +494,9 @@ fn scenarios() -> Vec<Scenario> {
         json!({"apiKey": "test-key"}),
         text_script(),
     ));
+}
 
+fn append_tool_conversion_scenarios(scenarios: &mut Vec<Scenario>, tool: &Value) {
     scenarios.push(scenario(
         "stream",
         model(
@@ -547,7 +576,9 @@ fn scenarios() -> Vec<Scenario> {
         json!({"apiKey": "test-key", "cacheRetention": "none"}),
         text_script(),
     ));
+}
 
+fn append_usage_and_cache_scenarios(scenarios: &mut Vec<Scenario>) {
     let usage_events = vec![
         event(
             "message_start",
@@ -622,7 +653,9 @@ fn scenarios() -> Vec<Scenario> {
         json!({"apiKey": "test-key", "cacheRetention": "none"}),
         text_script(),
     ));
+}
 
+fn append_failure_and_abort_scenarios(scenarios: &mut Vec<Scenario>) {
     scenarios.push(scenario(
         "stream",
         model("anthropic", "claude-haiku-4-5", None),
@@ -685,7 +718,9 @@ fn scenarios() -> Vec<Scenario> {
         json!({"apiKey": "test-key"}),
         vec![scripted(sse(&truncated))],
     ));
+}
 
+fn append_malformed_input_and_oauth_scenarios(scenarios: &mut Vec<Scenario>, tool: &Value) {
     let malformed = r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"A\H\",\"text\":\"col1	col2\"}"}}"#.to_owned();
     let repaired = vec![
         event(
@@ -744,7 +779,9 @@ fn scenarios() -> Vec<Scenario> {
         json!({"apiKey": "sk-ant-oat-test", "cacheRetention": "none"}),
         vec![scripted(sse(&oauth_events))],
     ));
+}
 
+fn append_copilot_and_provider_scenarios(scenarios: &mut Vec<Scenario>, tool: &Value) {
     let mut copilot = model(
         "github-copilot",
         "claude-sonnet-4.6",
@@ -812,7 +849,9 @@ fn scenarios() -> Vec<Scenario> {
         json!({"apiKey": "test-key", "sessionId": "session-1", "cacheRetention": "short"}),
         text_script(),
     ));
+}
 
+fn append_assistant_signature_replay_scenarios(scenarios: &mut Vec<Scenario>) {
     let empty_signature_assistant = json!({"role": "assistant", "content": [
         {"type": "thinking", "thinking": "internal", "thinkingSignature": ""}
     ], "api": "anthropic-messages", "provider": "vendor", "model": "vendor--claude",
@@ -855,7 +894,9 @@ fn scenarios() -> Vec<Scenario> {
         json!({"apiKey": "test-key", "cacheRetention": "none"}),
         text_script(),
     ));
+}
 
+fn append_thinking_delta_scenarios(scenarios: &mut Vec<Scenario>) {
     for (block, delta) in [
         (
             json!({"type": "text", "text": ""}),
@@ -912,7 +953,9 @@ fn scenarios() -> Vec<Scenario> {
             text_script(),
         ));
     }
+}
 
+fn append_signature_and_schema_scenarios(scenarios: &mut Vec<Scenario>) {
     for signature in [None, Some(""), Some(" "), Some("opaque-encrypted")] {
         let mut redacted = json!({
             "type": "thinking",
@@ -959,7 +1002,9 @@ fn scenarios() -> Vec<Scenario> {
         json!({"apiKey":"test-key","cacheRetention":"none"}),
         text_script(),
     ));
+}
 
+fn append_tool_arguments_and_sse_boundary_scenarios(scenarios: &mut Vec<Scenario>) {
     let mut tool_start_events = text_events()[..1].to_vec();
     tool_start_events.push(event(
         "content_block_start",
@@ -1023,18 +1068,6 @@ fn scenarios() -> Vec<Scenario> {
         json!({"apiKey":"test-key","cacheRetention":"none"}),
         vec![json!({"status":200,"headers":[["content-type","text/event-stream"]],"chunks":crlf_chunks})],
     ));
-
-    scenarios.extend([
-        error_tool_result_image_scenario(),
-        error_tool_result_without_images_scenario(),
-        root_schema_scenario(),
-        missing_usage_scenario(),
-        retry_after_header_scenario(),
-        retry_after_text_scenario(),
-        retry_after_absent_scenario(),
-    ]);
-
-    scenarios
 }
 
 fn scripted_response_from_json(value: &Value) -> ScriptedResponse {

@@ -553,7 +553,7 @@ pub(crate) async fn login_browser(
         }
     });
     let LocalServer {
-        server: callback_server,
+        server: mut callback_server,
         receiver,
         settle,
     } = server;
@@ -584,13 +584,39 @@ pub(crate) async fn login_browser(
         return Err(AuthError::from(error.clone()));
     }
 
+    let code = resolve_browser_callback_code(
+        result,
+        manual,
+        &state,
+        interaction.as_ref(),
+        &mut callback_server,
+        &manual_abort,
+    )
+    .await?;
+
+    // Frozen returns the exchange promise without awaiting it inside the server-close finally.
+    close_server(callback_server);
+    let credential =
+        exchange_authorization_code(runtime, &code, &pkce.verifier.clone().into(), REDIRECT_URI, None).await;
+    manual_abort.abort(None);
+    credential.map_err(AuthError::from)
+}
+
+async fn resolve_browser_callback_code(
+    result: Option<String>,
+    manual: Option<Result<JsString, CallbackError>>,
+    state: &str,
+    interaction: &dyn AuthInteraction,
+    callback_server: &mut Option<CallbackServer>,
+    manual_abort: &AbortController,
+) -> Result<JsString, AuthError> {
     let mut code = match result {
         Some(code) => Some(JsString::from(code)),
         None => match manual.and_then(Result::ok).filter(|input| !input.is_empty()) {
-            Some(input) => match resolve_manual_code(&input, &state) {
+            Some(input) => match resolve_manual_code(&input, state) {
                 Ok(code) => code,
                 Err(message) => {
-                    close_server(callback_server);
+                    close_server(callback_server.take());
                     manual_abort.abort(None);
                     return Err(AuthError::failed(message));
                 }
@@ -609,33 +635,27 @@ pub(crate) async fn login_browser(
             })
             .await;
         code = match input {
-            Ok(input) => match resolve_manual_code(&input, &state) {
+            Ok(input) => match resolve_manual_code(&input, state) {
                 Ok(code) => code,
                 Err(message) => {
-                    close_server(callback_server);
+                    close_server(callback_server.take());
                     manual_abort.abort(None);
                     return Err(AuthError::failed(message));
                 }
             },
             Err(error) => {
-                close_server(callback_server);
+                close_server(callback_server.take());
                 manual_abort.abort(None);
                 return Err(error.into());
             }
         };
     }
     let Some(code) = code.filter(|code| !code.is_empty()) else {
-        close_server(callback_server);
+        close_server(callback_server.take());
         manual_abort.abort(None);
         return Err(AuthError::failed("Missing authorization code"));
     };
-
-    // Frozen returns the exchange promise without awaiting it inside the server-close finally.
-    close_server(callback_server);
-    let credential =
-        exchange_authorization_code(runtime, &code, &pkce.verifier.clone().into(), REDIRECT_URI, None).await;
-    manual_abort.abort(None);
-    credential.map_err(AuthError::from)
+    Ok(code)
 }
 
 fn close_server(server: Option<CallbackServer>) {

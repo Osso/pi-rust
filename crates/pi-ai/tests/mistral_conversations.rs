@@ -252,40 +252,11 @@ fn terminal_event(finish_reason: &str) -> Value {
     })
 }
 
-#[tokio::test]
-async fn serializes_sdk_style_payloads_to_the_mistral_wire_format() {
-    let (fetch, requests) = fetch_with({
-        let mut response = sse(&[terminal_event("stop")]);
-        response
-            .headers
-            .push(("x-request-id".to_owned(), "request-1".to_owned()));
-        response
-    });
-    let mut context = context();
-    context.system_prompt = Some(("Be precise".to_owned()).into());
-    context.messages = vec![pi_ai::types::Message::User(UserMessage {
-        role: UserRole::Tag,
-        content: UserContent::Blocks(vec![
-            TextOrImageContent::Text(TextContent::new("describe")),
-            TextOrImageContent::Image(pi_ai::types::ImageContent::new("aGVsbG8=", "image/png")),
-        ]),
-        input_source: None,
-        provider_native: None,
-        timestamp: 1.0,
-    })];
-    context.tools = Some(vec![Tool::new(
-        "lookup",
-        "Look something up",
-        json!({
-            "type": "object",
-            "properties": {"query": {"type": "string"}},
-            "required": ["query"],
-            "additionalProperties": false,
-        }),
-    )]);
-
-    let captured = Arc::new(Mutex::new(None));
-    let captured_clone = Arc::clone(&captured);
+fn sdk_style_mistral_options(
+    fetch: Arc<ScriptedFetch>,
+    captured: &Arc<Mutex<Option<pi_js_compat::js_json::JsValue>>>,
+) -> MistralOptions {
+    let captured_clone = Arc::clone(captured);
     let mut options = options(fetch, "secret");
     options.stream.max_tokens = Some(123.0);
     options.prompt_mode = Some(MistralPromptMode::Reasoning);
@@ -350,37 +321,10 @@ async fn serializes_sdk_style_payloads_to_the_mistral_wire_format() {
             })
         },
     ));
+    options
+}
 
-    let observed = Arc::new(Mutex::new(None));
-    let observed_clone = Arc::clone(&observed);
-    options.stream.request.on_response = Some(Arc::new(move |response, _model| {
-        let observed = Arc::clone(&observed_clone);
-        Box::pin(async move {
-            *observed.lock().unwrap() = Some(response);
-            Ok(())
-        })
-    }));
-
-    let (_, message) = collect(stream(model("mistral-large-latest", false), context, options)).await;
-    assert_eq!(message.stop_reason, StopReason::Stop);
-
-    let payload = captured.lock().unwrap().clone().expect("payload captured");
-    assert_eq!(payload["maxTokens"], pi_js_compat::js_json::JsValue::from(json!(123)));
-    assert_eq!(
-        payload["promptMode"],
-        pi_js_compat::js_json::JsValue::from(json!("reasoning"))
-    );
-    assert_eq!(
-        payload["promptCacheKey"],
-        pi_js_compat::js_json::JsValue::from(json!("session-1"))
-    );
-
-    assert!(
-        observed.lock().unwrap().is_none(),
-        "frozen Mistral does not call onResponse"
-    );
-
-    let request = requests.lock().unwrap().first().cloned().expect("request");
+fn assert_mistral_wire_request(request: HttpRequest) {
     assert_eq!(request.url, "https://api.mistral.ai/v1/chat/completions");
     let headers = request
         .headers
@@ -436,6 +380,74 @@ async fn serializes_sdk_style_payloads_to_the_mistral_wire_format() {
             },
         ])
     );
+}
+
+#[tokio::test]
+async fn serializes_sdk_style_payloads_to_the_mistral_wire_format() {
+    let (fetch, requests) = fetch_with({
+        let mut response = sse(&[terminal_event("stop")]);
+        response
+            .headers
+            .push(("x-request-id".to_owned(), "request-1".to_owned()));
+        response
+    });
+    let mut context = context();
+    context.system_prompt = Some(("Be precise".to_owned()).into());
+    context.messages = vec![pi_ai::types::Message::User(UserMessage {
+        role: UserRole::Tag,
+        content: UserContent::Blocks(vec![
+            TextOrImageContent::Text(TextContent::new("describe")),
+            TextOrImageContent::Image(pi_ai::types::ImageContent::new("aGVsbG8=", "image/png")),
+        ]),
+        input_source: None,
+        provider_native: None,
+        timestamp: 1.0,
+    })];
+    context.tools = Some(vec![Tool::new(
+        "lookup",
+        "Look something up",
+        json!({
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+            "additionalProperties": false,
+        }),
+    )]);
+
+    let captured = Arc::new(Mutex::new(None));
+    let mut options = sdk_style_mistral_options(fetch, &captured);
+
+    let observed = Arc::new(Mutex::new(None));
+    let observed_clone = Arc::clone(&observed);
+    options.stream.request.on_response = Some(Arc::new(move |response, _model| {
+        let observed = Arc::clone(&observed_clone);
+        Box::pin(async move {
+            *observed.lock().unwrap() = Some(response);
+            Ok(())
+        })
+    }));
+
+    let (_, message) = collect(stream(model("mistral-large-latest", false), context, options)).await;
+    assert_eq!(message.stop_reason, StopReason::Stop);
+
+    let payload = captured.lock().unwrap().clone().expect("payload captured");
+    assert_eq!(payload["maxTokens"], pi_js_compat::js_json::JsValue::from(json!(123)));
+    assert_eq!(
+        payload["promptMode"],
+        pi_js_compat::js_json::JsValue::from(json!("reasoning"))
+    );
+    assert_eq!(
+        payload["promptCacheKey"],
+        pi_js_compat::js_json::JsValue::from(json!("session-1"))
+    );
+
+    assert!(
+        observed.lock().unwrap().is_none(),
+        "frozen Mistral does not call onResponse"
+    );
+
+    let request = requests.lock().unwrap().first().cloned().expect("request");
+    assert_mistral_wire_request(request);
 }
 
 #[tokio::test]

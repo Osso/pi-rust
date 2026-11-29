@@ -152,9 +152,8 @@ fn expected(
     }
 }
 
-#[test]
-fn classifies_provider_errors_by_quota_rate_throughput_and_transience() {
-    let cases = [
+fn provider_error_cases() -> [(&'static str, ProviderErrorKind, bool, bool, bool); 13] {
+    [
         (
             "GoUsageLimitError: exhausted",
             ProviderErrorKind::QuotaExhausted,
@@ -246,7 +245,12 @@ fn classifies_provider_errors_by_quota_rate_throughput_and_transience() {
             false,
             false,
         ),
-    ];
+    ]
+}
+
+#[test]
+fn classifies_provider_errors_by_quota_rate_throughput_and_transience() {
+    let cases = provider_error_cases();
     for (text, kind, retryable, rate_limited, quota_exhausted) in cases {
         let value = JsString::from(text);
         let observed = classify_provider_error_text(&value, None);

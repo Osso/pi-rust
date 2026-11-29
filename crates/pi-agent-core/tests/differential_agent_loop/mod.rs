@@ -249,767 +249,36 @@ fn tool_message(id: &str, name: &str, value: &str) -> AssistantMessage {
 async fn run_scenario(name: &str) -> Value {
     let requests = Arc::new(Mutex::new(Vec::new()));
     match name {
-        "text" => {
-            run_loop(
-                vec![AgentMessage::User(user("Hello"))],
-                context(Vec::new(), Vec::new(), ""),
-                config(),
-                requests,
-                vec![Script::Events(vec![pi_ai::types::AssistantMessageEvent::Done {
-                    reason: pi_ai::types::DoneReason::Stop,
-                    message: text_assistant("Hi there!"),
-                }])],
-            )
-            .await
-        }
-        "tools" => {
-            run_loop(
-                vec![AgentMessage::User(user("echo something"))],
-                context(Vec::new(), vec![Arc::new(echo_tool())], ""),
-                config(),
-                requests,
-                vec![
-                    Script::message(tool_message("tool-1", "echo", "hello")),
-                    Script::message(text_assistant("done")),
-                ],
-            )
-            .await
-        }
-        "tool_error" => {
-            let mut tool = echo_tool();
-            tool.execute = Arc::new(|_id, _params, _signal, _on_update| {
-                Box::pin(async { Err(pi_agent_core::agent::ToolError::new("tool exploded")) })
-            });
-            run_loop(
-                vec![AgentMessage::User(user("echo"))],
-                context(Vec::new(), vec![Arc::new(tool)], ""),
-                config(),
-                requests,
-                vec![
-                    Script::message(tool_message("tool-1", "echo", "hello")),
-                    Script::message(text_assistant("done")),
-                ],
-            )
-            .await
-        }
-        "parallel_order" => {
-            let release_first = Arc::new(tokio::sync::Notify::new());
-            let mut tool = echo_tool();
-            tool.execute = {
-                let release_first = Arc::clone(&release_first);
-                Arc::new(move |_id, params, _signal, _on_update| {
-                    let value = params["value"].as_string().expect("string tool argument").to_owned();
-                    let release_first = Arc::clone(&release_first);
-                    Box::pin(async move {
-                        if value == "first" {
-                            release_first.notified().await;
-                        }
-                        if value == "second" {
-                            release_first.notify_waiters();
-                        }
-                        Ok(text_result(&pi_js_compat::js_format!("echoed: {}", value)))
-                    })
-                })
-            };
-            let mut cfg = config();
-            cfg.tool_execution = ToolExecutionMode::Parallel;
-            run_loop(
-                vec![AgentMessage::User(user("echo both"))],
-                context(Vec::new(), vec![Arc::new(tool)], ""),
-                cfg,
-                requests,
-                vec![
-                    Script::message(tool_use(vec![
-                        AssistantContent::ToolCall(tool_call("tool-1", "echo", json!({"value": "first"}))),
-                        AssistantContent::ToolCall(tool_call("tool-2", "echo", json!({"value": "second"}))),
-                    ])),
-                    Script::message(text_assistant("done")),
-                ],
-            )
-            .await
-        }
-        "sequential_config" | "sequential_tool_mode" => {
-            let mut tool = echo_tool();
-            if name == "sequential_tool_mode" {
-                tool.execution_mode = Some(ToolExecutionMode::Sequential);
-            }
-            let mut cfg = config();
-            if name == "sequential_config" {
-                cfg.tool_execution = ToolExecutionMode::Sequential;
-            }
-            run_loop(
-                vec![AgentMessage::User(user("echo both"))],
-                context(Vec::new(), vec![Arc::new(tool)], ""),
-                cfg,
-                requests,
-                vec![
-                    Script::message(tool_use(vec![
-                        AssistantContent::ToolCall(tool_call("tool-1", "echo", json!({"value": "first"}))),
-                        AssistantContent::ToolCall(tool_call("tool-2", "echo", json!({"value": "second"}))),
-                    ])),
-                    Script::message(text_assistant("done")),
-                ],
-            )
-            .await
-        }
-        "blocked_terminate" => {
-            let mut cfg = config();
-            cfg.before_tool_call = Some(Arc::new(|_ctx, _signal| {
-                Box::pin(async {
-                    Ok(Some(BeforeToolCallResult {
-                        block: Some(true),
-                        reason: Some(JsString::from("Blocked by policy")),
-                    }))
-                })
-            }));
-            run_loop(
-                vec![AgentMessage::User(user("echo"))],
-                context(Vec::new(), vec![Arc::new(echo_tool())], ""),
-                cfg,
-                requests,
-                vec![
-                    Script::message(tool_message("tool-1", "echo", "hello")),
-                    Script::message(text_assistant("should not run")),
-                ],
-            )
-            .await
-        }
-        "before_mutation" => {
-            let seen = Arc::new(Mutex::new(Vec::<JsValue>::new()));
-            let mut tool = echo_tool();
-            tool.execute = {
-                let seen = Arc::clone(&seen);
-                Arc::new(move |_id, params, _signal, _on_update| {
-                    let seen = Arc::clone(&seen);
-                    Box::pin(async move {
-                        seen.lock().unwrap().push(params.clone());
-                        Ok(text_result(&pi_js_compat::js_format!(
-                            "echoed: {}",
-                            pi_js_compat::js_json::stringify_lossless(&params["value"])
-                        )))
-                    })
-                })
-            };
-            let mut cfg = config();
-            cfg.before_tool_call = Some(Arc::new(|ctx, _signal| {
-                Box::pin(async move {
-                    ctx.set_args(JsValue::from(json!({"value": 123})));
-                    Ok(None)
-                })
-            }));
-            let mut output = run_loop(
-                vec![AgentMessage::User(user("echo"))],
-                context(Vec::new(), vec![Arc::new(tool)], ""),
-                cfg,
-                requests,
-                vec![
-                    Script::message(tool_message("tool-1", "echo", "hello")),
-                    Script::message(text_assistant("done")),
-                ],
-            )
-            .await;
-            output["toolArgs"] = json!(seen.lock().unwrap().clone());
-            output
-        }
-        "terminate_all" => {
-            let mut tool = echo_tool();
-            tool.execute = Arc::new(|_id, params, _signal, _on_update| {
-                let value = params["value"].as_string().expect("string tool argument").to_owned();
-                Box::pin(async move {
-                    Ok(AgentToolResult {
-                        terminate: Some(true),
-                        ..text_result(&pi_js_compat::js_format!("echoed: {}", value))
-                    })
-                })
-            });
-            run_loop(
-                vec![AgentMessage::User(user("echo"))],
-                context(Vec::new(), vec![Arc::new(tool)], ""),
-                config(),
-                requests,
-                vec![Script::message(tool_message("tool-1", "echo", "hello"))],
-            )
-            .await
-        }
-        "terminate_mixed" => {
-            let mut tool = echo_tool();
-            tool.execute = Arc::new(|_id, params, _signal, _on_update| {
-                let value = params["value"].as_string().expect("string tool argument").to_owned();
-                Box::pin(async move {
-                    Ok(AgentToolResult {
-                        terminate: Some(value == "first"),
-                        ..text_result(&pi_js_compat::js_format!("echoed: {}", value))
-                    })
-                })
-            });
-            let mut cfg = config();
-            cfg.tool_execution = ToolExecutionMode::Parallel;
-            run_loop(
-                vec![AgentMessage::User(user("echo both"))],
-                context(Vec::new(), vec![Arc::new(tool)], ""),
-                cfg,
-                requests,
-                vec![
-                    Script::message(tool_use(vec![
-                        AssistantContent::ToolCall(tool_call("tool-1", "echo", json!({"value": "first"}))),
-                        AssistantContent::ToolCall(tool_call("tool-2", "echo", json!({"value": "second"}))),
-                    ])),
-                    Script::message(text_assistant("done")),
-                ],
-            )
-            .await
-        }
-        "after_tool_call" => {
-            let mut cfg = config();
-            cfg.after_tool_call = Some(Arc::new(|_ctx, _signal| {
-                Box::pin(async {
-                    Ok(Some(AfterToolCallResult {
-                        content: Some(vec![TextOrImageContent::Text(TextContent::new("overridden"))]),
-                        details: Some(JsValue::from(json!({"overridden": true}))),
-                        is_error: Some(true),
-                        terminate: Some(true),
-                    }))
-                })
-            }));
-            run_loop(
-                vec![AgentMessage::User(user("echo"))],
-                context(Vec::new(), vec![Arc::new(echo_tool())], ""),
-                cfg,
-                requests,
-                vec![Script::message(tool_message("tool-1", "echo", "hello"))],
-            )
-            .await
-        }
-        "prepare_arguments_error" => {
-            let mut tool = echo_tool();
-            tool.prepare_arguments = Some(Arc::new(|_args: JsValue| {
-                Err(pi_agent_core::agent::ToolError::new("prepareArguments exploded"))
-            }));
-            tool.execute =
-                Arc::new(|_id, _params, _signal, _on_update| Box::pin(async { Ok(text_result("should not run")) }));
-            run_loop(
-                vec![AgentMessage::User(user("echo"))],
-                context(Vec::new(), vec![Arc::new(tool)], ""),
-                config(),
-                requests,
-                vec![
-                    Script::message(tool_message("tool-1", "echo", "hello")),
-                    Script::message(text_assistant("done")),
-                ],
-            )
-            .await
-        }
-        "prepare_execution" => {
-            let mut tool = echo_tool();
-            tool.prepare_execution = Some(Arc::new(|_id, _signal| {
-                Box::pin(async {
-                    Ok(Some(ToolCallExecution {
-                        agent_id: "known-agent".to_owned(),
-                    }))
-                })
-            }));
-            tool.execute = Arc::new(|_id, params, _signal, _on_update| {
-                let value = params["value"].as_string().expect("string tool argument").to_owned();
-                Box::pin(async move { Ok(text_result(&pi_js_compat::js_format!("{}:known-agent", value))) })
-            });
-            run_loop(
-                vec![AgentMessage::User(user("echo"))],
-                context(Vec::new(), vec![Arc::new(tool)], ""),
-                config(),
-                requests,
-                vec![
-                    Script::message(tool_use(vec![AssistantContent::ToolCall(tool_call(
-                        "provider-call",
-                        "echo",
-                        json!({"value": "hello"}),
-                    ))])),
-                    Script::message(text_assistant("done")),
-                ],
-            )
-            .await
-        }
+        "text" => run_text_scenario(requests).await,
+        "tools" => run_tools_scenario(requests).await,
+        "tool_error" => run_tool_error_scenario(requests).await,
+        "parallel_order" => run_parallel_order_scenario(requests).await,
+        "sequential_config" | "sequential_tool_mode" => run_sequential_scenario(name, requests).await,
+        "blocked_terminate" => run_blocked_terminate_scenario(requests).await,
+        "before_mutation" => run_before_mutation_scenario(requests).await,
+        "terminate_all" => run_terminate_all_scenario(requests).await,
+        "terminate_mixed" => run_terminate_mixed_scenario(requests).await,
+        "after_tool_call" => run_after_tool_call_scenario(requests).await,
+        "prepare_arguments_error" => run_prepare_arguments_error_scenario(requests).await,
+        "prepare_execution" => run_prepare_execution_scenario(requests).await,
         "steering_error" | "follow_up_error" | "stream_acquisition_error" => {
-            let mut cfg = config();
-            let hook: pi_agent_core::agent::MessageQueueHook =
-                Arc::new(|| Box::pin(async { Err(pi_agent_core::agent::AgentError::new("queue hook failed")) }));
-            if name == "steering_error" {
-                cfg.get_steering_messages = Some(hook);
-            } else if name == "follow_up_error" {
-                cfg.get_follow_up_messages = Some(hook);
-            }
-            let stream: StreamFn = if name == "stream_acquisition_error" {
-                Arc::new(|_, _, _| Box::pin(async { Err(pi_agent_core::AgentError::new("stream acquisition failed")) }))
-            } else {
-                recording_stream_fn(requests.clone(), vec![Script::message(text_assistant("answer"))])
-            };
-            let events = Arc::new(Mutex::new(Vec::new()));
-            let captured = events.clone();
-            let emit: pi_agent_core::agent::AgentEventSink = Arc::new(move |event| {
-                captured
-                    .lock()
-                    .unwrap()
-                    .push(normalized(serde_json::to_value(event).unwrap()));
-                Box::pin(async { Ok(()) })
-            });
-            let result = pi_agent_core::agent::run_agent_loop(
-                vec![AgentMessage::User(user("work"))],
-                context(Vec::new(), Vec::new(), ""),
-                cfg,
-                emit,
-                None,
-                Some(stream),
-            )
-            .await;
-            json!({"events":events.lock().unwrap().clone(),"error":result.unwrap_err().message(),"requests":requests.lock().unwrap().clone()})
+            run_queue_or_stream_error_scenario(name, requests).await
         }
-        "steering" => {
-            let polls = Arc::new(AtomicUsize::new(0));
-            let mut cfg = config();
-            cfg.get_steering_messages = Some(Arc::new(move || {
-                let polls = Arc::clone(&polls);
-                Box::pin(async move {
-                    if polls.fetch_add(1, Ordering::SeqCst) == 1 {
-                        Ok(vec![AgentMessage::User(user("interrupt"))])
-                    } else {
-                        Ok(Vec::new())
-                    }
-                })
-            }));
-            run_loop(
-                vec![AgentMessage::User(user("work"))],
-                context(Vec::new(), Vec::new(), ""),
-                cfg,
-                requests,
-                vec![
-                    Script::message(text_assistant("first")),
-                    Script::message(text_assistant("second")),
-                ],
-            )
-            .await
-        }
-        "follow_up" => {
-            let polls = Arc::new(AtomicUsize::new(0));
-            let mut cfg = config();
-            cfg.get_follow_up_messages = Some(Arc::new(move || {
-                let polls = Arc::clone(&polls);
-                Box::pin(async move {
-                    if polls.fetch_add(1, Ordering::SeqCst) == 0 {
-                        Ok(vec![AgentMessage::User(user("follow up"))])
-                    } else {
-                        Ok(Vec::new())
-                    }
-                })
-            }));
-            run_loop(
-                vec![AgentMessage::User(user("work"))],
-                context(Vec::new(), Vec::new(), ""),
-                cfg,
-                requests,
-                vec![
-                    Script::message(text_assistant("first")),
-                    Script::message(text_assistant("second")),
-                ],
-            )
-            .await
-        }
-        "error_stop" | "done_error" => {
-            let mut message = text_assistant("");
-            message.stop_reason = StopReason::Error;
-            let script = if name == "done_error" {
-                Script::Events(vec![
-                    serde_json::from_value(json!({"type":"done","reason":"error","message":message})).unwrap(),
-                ])
-            } else {
-                Script::message(message)
-            };
-            run_loop(
-                vec![AgentMessage::User(user("work"))],
-                context(Vec::new(), Vec::new(), ""),
-                config(),
-                requests,
-                vec![script],
-            )
-            .await
-        }
-        "length_stop" => {
-            let mut message = text_assistant("partial");
-            message.stop_reason = StopReason::Length;
-            run_loop(
-                vec![AgentMessage::User(user("work"))],
-                context(Vec::new(), Vec::new(), ""),
-                config(),
-                requests,
-                vec![Script::message(message)],
-            )
-            .await
-        }
-        "prepare_next_turn" => {
-            let prepared = Arc::new(AtomicUsize::new(0));
-            let mut cfg = config();
-            cfg.prepare_next_turn = Some(Arc::new(move |turn_context| {
-                let prepared = Arc::clone(&prepared);
-                Box::pin(async move {
-                    if prepared.fetch_add(1, Ordering::SeqCst) > 0 {
-                        return Ok(None);
-                    }
-                    Ok(Some(pi_agent_core::agent::AgentLoopTurnUpdate {
-                        context: Some(AgentContext {
-                            system_prompt: JsString::from("second prompt"),
-                            messages: turn_context.context.messages.clone(),
-                            tools: turn_context.context.tools.clone(),
-                        }),
-                        model: None,
-                        thinking_level: None,
-                    }))
-                })
-            }));
-            run_loop(
-                vec![AgentMessage::User(user("work"))],
-                context(Vec::new(), Vec::new(), "first prompt"),
-                cfg,
-                requests,
-                vec![
-                    Script::message(text_assistant("first")),
-                    Script::message(text_assistant("second")),
-                ],
-            )
-            .await
-        }
-        "should_stop" => {
-            let steering_polls = Arc::new(AtomicUsize::new(0));
-            let follow_up_polls = Arc::new(AtomicUsize::new(0));
-            let mut cfg = config();
-            cfg.get_steering_messages = {
-                let steering_polls = Arc::clone(&steering_polls);
-                Some(Arc::new(move || {
-                    let steering_polls = Arc::clone(&steering_polls);
-                    Box::pin(async move {
-                        steering_polls.fetch_add(1, Ordering::SeqCst);
-                        Ok(Vec::new())
-                    })
-                }))
-            };
-            cfg.get_follow_up_messages = {
-                let follow_up_polls = Arc::clone(&follow_up_polls);
-                Some(Arc::new(move || {
-                    let follow_up_polls = Arc::clone(&follow_up_polls);
-                    Box::pin(async move {
-                        follow_up_polls.fetch_add(1, Ordering::SeqCst);
-                        Ok(vec![AgentMessage::User(user("stays queued"))])
-                    })
-                }))
-            };
-            cfg.should_stop_after_turn = Some(Arc::new(|_context| Box::pin(async { Ok(true) })));
-            let mut output = run_loop(
-                vec![AgentMessage::User(user("work"))],
-                context(Vec::new(), Vec::new(), ""),
-                cfg,
-                requests,
-                vec![Script::message(text_assistant("first"))],
-            )
-            .await;
-            output["polls"] = json!({
-                "steeringPolls": steering_polls.load(Ordering::SeqCst),
-                "followUpPolls": follow_up_polls.load(Ordering::SeqCst),
-            });
-            output
-        }
-        "end_turn" => {
-            let mut tool = TestTool::no_args("end_turn", || AgentToolResult {
-                terminate: Some(true),
-                ..text_result("Ended: Finished requested work")
-            });
-            tool.parameters = json!({
-                "type": "object",
-                "properties": {"reason": {"type": "string"}},
-                "required": ["reason"]
-            });
-            run_loop(
-                vec![AgentMessage::User(user("work"))],
-                context(Vec::new(), vec![Arc::new(tool)], ""),
-                config(),
-                requests,
-                vec![
-                    Script::message(text_assistant("intermediate update")),
-                    Script::message(tool_use(vec![AssistantContent::ToolCall(tool_call(
-                        "end-1",
-                        "end_turn",
-                        json!({"reason": "Finished requested work"}),
-                    ))])),
-                ],
-            )
-            .await
-        }
-        "continue_restored" => {
-            let unfinished = tool_message("tool-restored", "echo", "restored");
-            run_continue(
-                context(
-                    vec![
-                        AgentMessage::User(user("Echo this")),
-                        AgentMessage::Assistant(Box::new(unfinished)),
-                    ],
-                    vec![Arc::new(echo_tool())],
-                    "",
-                ),
-                config(),
-                requests,
-                vec![Script::message(text_assistant("Done"))],
-            )
-            .await
-        }
-        "continue_partial_results" => {
-            let interrupted = tool_use(vec![
-                AssistantContent::ToolCall(tool_call("tool-complete", "echo", json!({"value": "complete"}))),
-                AssistantContent::ToolCall(tool_call("tool-pending", "echo", json!({"value": "pending"}))),
-            ]);
-            let earlier = pi_ai::types::ToolResultMessage {
-                role: pi_ai::types::ToolResultRole::Tag,
-                tool_call_id: "tool-complete".to_owned(),
-                tool_name: "echo".to_owned(),
-                content: vec![TextOrImageContent::Text(TextContent::new("complete"))],
-                details: None,
-                is_error: false,
-                timestamp: 1000.0,
-            };
-            let mut tool = echo_tool();
-            tool.execute = Arc::new(|_id, params, _signal, _on_update| {
-                let value = params["value"].as_string().expect("string tool argument").to_owned();
-                Box::pin(async move { Ok(text_result(&value)) })
-            });
-            run_continue(
-                context(
-                    vec![
-                        AgentMessage::User(user("Echo twice")),
-                        AgentMessage::Assistant(Box::new(interrupted)),
-                        AgentMessage::ToolResult(earlier),
-                    ],
-                    vec![Arc::new(tool)],
-                    "",
-                ),
-                config(),
-                requests,
-                vec![Script::message(text_assistant("Done"))],
-            )
-            .await
-        }
-        "convert_custom" => {
-            let custom = AgentMessage::Custom(
-                (json!({"role": "notification", "text": "This is a notification", "timestamp": 1000})
-                    .as_object()
-                    .cloned()
-                    .unwrap())
-                .into_iter()
-                .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
-                .collect::<pi_js_compat::js_json::JsObject>(),
-            );
-            let mut cfg = config();
-            cfg.convert_to_llm = Arc::new(|messages| {
-                Box::pin(async move {
-                    Ok(messages
-                        .into_iter()
-                        .filter_map(|message| match message {
-                            AgentMessage::User(message) => Some(pi_ai::types::Message::User(message)),
-                            AgentMessage::Assistant(message) => Some(pi_ai::types::Message::Assistant(message)),
-                            AgentMessage::ToolResult(message) => Some(pi_ai::types::Message::ToolResult(message)),
-                            AgentMessage::Custom(_) => None,
-                        })
-                        .collect())
-                })
-            });
-            run_loop(
-                vec![AgentMessage::User(user("Hello"))],
-                context(vec![custom], Vec::new(), ""),
-                cfg,
-                requests,
-                vec![Script::message(text_assistant("Response"))],
-            )
-            .await
-        }
-        "parallel_update" => {
-            let mut tool = echo_tool();
-            tool.execute = Arc::new(|_id, params, _signal, on_update| {
-                let value = params["value"].as_string().expect("string tool argument").to_owned();
-                if let Err(error) = on_update(AgentToolResult {
-                    content: vec![TextOrImageContent::Text(TextContent::new("partial"))],
-                    details: Some(JsValue::from(json!({"status": "partial"}))),
-                    is_error: None,
-                    terminate: None,
-                }) {
-                    return Box::pin(async move { Err(error) });
-                }
-                Box::pin(async move { Ok(text_result(&pi_js_compat::js_format!("echoed: {}", value))) })
-            });
-            run_loop(
-                vec![AgentMessage::User(user("echo"))],
-                context(Vec::new(), vec![Arc::new(tool)], ""),
-                config(),
-                requests,
-                vec![
-                    Script::message(tool_message("tool-1", "echo", "hello")),
-                    Script::message(text_assistant("done")),
-                ],
-            )
-            .await
-        }
-        "abort_stream" => {
-            let controller_signal = pi_js_compat::abort::AbortController::new();
-            let signal = controller_signal.signal();
-            let stream_fn: StreamFn = {
-                let requests = Arc::clone(&requests);
-                Arc::new(move |_model, request_context, _options| {
-                    requests.lock().unwrap().push(normalized(json!({
-                        "systemPrompt": request_context.system_prompt,
-                        "messages": request_context.messages,
-                    })));
-                    Box::pin(async {
-                        let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
-                        sender.push(pi_ai::types::AssistantMessageEvent::Start {
-                            partial: AssistantMessage::empty("openai-responses", "openai", "mock", 1000.0),
-                        });
-                        std::mem::forget(sender);
-                        Ok(stream)
-                    })
-                })
-            };
-            let mut stream = pi_agent_core::agent::agent_loop(
-                vec![AgentMessage::User(user("work"))],
-                context(Vec::new(), Vec::new(), ""),
-                config(),
-                Some(signal.clone()),
-                Some(stream_fn),
-            );
-            tokio::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                controller_signal.abort(None);
-            });
-            let mut events = Vec::new();
-            let mut error = None;
-            loop {
-                match stream.next().await {
-                    Some(Ok(event)) => events.push(normalized(serde_json::to_value(event).unwrap())),
-                    Some(Err(failure)) => {
-                        error = Some(failure.message().to_owned());
-                        break;
-                    }
-                    None => break,
-                }
-            }
-            if error.is_none()
-                && let Err(failure) = stream.result().await
-            {
-                error = Some(failure.message().to_owned());
-            }
-            json!({"events": events, "error": error, "requests": requests.lock().unwrap().clone()})
-        }
-        "abort_tool" => {
-            let started = Arc::new(tokio::sync::Notify::new());
-            let started_hook = Arc::clone(&started);
-            let mut tool = TestTool::no_args("stuck_tool", || text_result("unused"));
-            tool.execute = Arc::new(move |_id, _params, _signal, _on_update| {
-                let started_hook = Arc::clone(&started_hook);
-                Box::pin(async move {
-                    started_hook.notify_waiters();
-                    std::future::pending::<()>().await;
-                    Ok(text_result("unreachable"))
-                })
-            });
-            let events = Arc::new(Mutex::new(Vec::<Value>::new()));
-            let agent = Agent::new(AgentOptions {
-                initial_state: Some(pi_agent_core::agent::AgentInitialState {
-                    tools: Some(vec![Arc::new(tool)]),
-                    ..Default::default()
-                }),
-                stream_fn: Some(recording_stream_fn(
-                    Arc::clone(&requests),
-                    vec![Script::message(tool_use(vec![AssistantContent::ToolCall(tool_call(
-                        "call-1",
-                        "stuck_tool",
-                        json!({}),
-                    ))]))],
-                )),
-                ..Default::default()
-            })
-            .unwrap();
-            let events_hook = Arc::clone(&events);
-            agent.subscribe(Arc::new(move |event, _signal| {
-                let events_hook = Arc::clone(&events_hook);
-                Box::pin(async move {
-                    events_hook
-                        .lock()
-                        .unwrap()
-                        .push(normalized(serde_json::to_value(event).unwrap()));
-                    Ok(())
-                })
-            }));
-            let agent_clone = agent.clone();
-            let prompt = tokio::spawn(async move { agent_clone.prompt("run stuck tool").await });
-            started.notified().await;
-            agent.abort();
-            prompt.await.unwrap().unwrap();
-            agent_output(&agent, events.lock().unwrap().clone(), &requests)
-        }
-        "agent_text" => {
-            let events = Arc::new(Mutex::new(Vec::<Value>::new()));
-            let agent = Agent::new(AgentOptions {
-                stream_fn: Some(recording_stream_fn(
-                    Arc::clone(&requests),
-                    vec![Script::Behavior(Arc::new(|_model, _context, _options| {
-                        Box::pin(async {
-                            let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
-                            sender.push(pi_ai::types::AssistantMessageEvent::Done {
-                                reason: pi_ai::types::DoneReason::Stop,
-                                message: text_assistant("Hi"),
-                            });
-                            stream
-                        })
-                    }))],
-                )),
-                ..Default::default()
-            })
-            .unwrap();
-            let events_hook = Arc::clone(&events);
-            agent.subscribe(Arc::new(move |event, _signal| {
-                let events_hook = Arc::clone(&events_hook);
-                Box::pin(async move {
-                    events_hook
-                        .lock()
-                        .unwrap()
-                        .push(normalized(serde_json::to_value(event).unwrap()));
-                    Ok(())
-                })
-            }));
-            agent.prompt("Hello").await.unwrap();
-            agent_output(&agent, events.lock().unwrap().clone(), &requests)
-        }
-        "agent_continue_queue" => {
-            let events = Arc::new(Mutex::new(Vec::<Value>::new()));
-            let agent = Agent::new(AgentOptions {
-                stream_fn: Some(recording_stream_fn(
-                    Arc::clone(&requests),
-                    vec![Script::message(text_assistant("Processed"))],
-                )),
-                ..Default::default()
-            })
-            .unwrap();
-            agent.set_messages(vec![
-                AgentMessage::User(user_block("Initial")),
-                AgentMessage::Assistant(Box::new(text_assistant("Initial response"))),
-            ]);
-            agent.follow_up(AgentMessage::User(user_block("Queued follow-up")));
-            let events_hook = Arc::clone(&events);
-            agent.subscribe(Arc::new(move |event, _signal| {
-                let events_hook = Arc::clone(&events_hook);
-                Box::pin(async move {
-                    events_hook
-                        .lock()
-                        .unwrap()
-                        .push(normalized(serde_json::to_value(event).unwrap()));
-                    Ok(())
-                })
-            }));
-            agent.continue_run(ContinueOptions::default()).await.unwrap();
-            agent_output(&agent, events.lock().unwrap().clone(), &requests)
-        }
+        "steering" => run_steering_scenario(requests).await,
+        "follow_up" => run_follow_up_scenario(requests).await,
+        "error_stop" | "done_error" => run_error_stop_scenario(name, requests).await,
+        "length_stop" => run_length_stop_scenario(requests).await,
+        "prepare_next_turn" => run_prepare_next_turn_scenario(requests).await,
+        "should_stop" => run_should_stop_scenario(requests).await,
+        "end_turn" => run_end_turn_scenario(requests).await,
+        "continue_restored" => run_continue_restored_scenario(requests).await,
+        "continue_partial_results" => run_continue_partial_results_scenario(requests).await,
+        "convert_custom" => run_convert_custom_scenario(requests).await,
+        "parallel_update" => run_parallel_update_scenario(requests).await,
+        "abort_stream" => run_abort_stream_scenario(requests).await,
+        "abort_tool" => run_abort_tool_scenario(requests).await,
+        "agent_text" => run_agent_text_scenario(requests).await,
+        "agent_continue_queue" => run_agent_continue_queue_scenario(requests).await,
         "listener_message_end_loop" => {
             run_loop_with_throwing_emit(
                 "message_end",
@@ -1064,53 +333,843 @@ async fn run_scenario(name: &str) -> Value {
             )
             .await
         }
-        "tool_result_cap" => {
-            let mut tool = TestTool::new("big", |_id, _params| text_result(""));
-            tool.parameters = json!({
-                "type": "object",
-                "properties": {"mode": {"type": "string"}},
-                "required": ["mode"]
-            });
-            tool.execute = Arc::new(|_id, params, _signal, on_update| {
-                let mode = params["mode"].as_string().expect("string tool argument").to_owned();
-                Box::pin(async move {
-                    let text = big_text(&mode);
-                    if mode == "lines" {
-                        on_update(AgentToolResult {
-                            content: vec![TextOrImageContent::Text(TextContent::new(text.clone()))],
-                            details: Some(JsValue::from(json!({"value": "z".repeat(20000)}))),
-                            is_error: None,
-                            terminate: None,
-                        })?;
-                    }
-                    Ok(AgentToolResult {
-                        content: vec![TextOrImageContent::Text(TextContent::new(text))],
-                        details: Some(JsValue::from(big_details(&mode))),
-                        is_error: None,
-                        terminate: None,
-                    })
-                })
-            });
-            let mut cfg = config();
-            cfg.tool_execution = ToolExecutionMode::Sequential;
-            run_loop(
-                vec![AgentMessage::User(user("cap results"))],
-                context(Vec::new(), vec![Arc::new(tool)], ""),
-                cfg,
-                requests,
-                vec![
-                    Script::message(tool_use(vec![
-                        AssistantContent::ToolCall(tool_call("cap-lines", "big", json!({"mode": "lines"}))),
-                        AssistantContent::ToolCall(tool_call("cap-single", "big", json!({"mode": "single"}))),
-                        AssistantContent::ToolCall(tool_call("cap-emoji", "big", json!({"mode": "emoji"}))),
-                    ])),
-                    Script::message(text_assistant("done")),
-                ],
-            )
-            .await
-        }
+        "tool_result_cap" => run_tool_result_cap_scenario(requests).await,
         other => panic!("unknown scenario {other}"),
     }
+}
+
+async fn run_text_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    run_loop(
+        vec![AgentMessage::User(user("Hello"))],
+        context(Vec::new(), Vec::new(), ""),
+        config(),
+        requests,
+        vec![Script::Events(vec![pi_ai::types::AssistantMessageEvent::Done {
+            reason: pi_ai::types::DoneReason::Stop,
+            message: text_assistant("Hi there!"),
+        }])],
+    )
+    .await
+}
+
+async fn run_tools_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    run_loop(
+        vec![AgentMessage::User(user("echo something"))],
+        context(Vec::new(), vec![Arc::new(echo_tool())], ""),
+        config(),
+        requests,
+        vec![
+            Script::message(tool_message("tool-1", "echo", "hello")),
+            Script::message(text_assistant("done")),
+        ],
+    )
+    .await
+}
+
+async fn run_tool_error_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut tool = echo_tool();
+    tool.execute = Arc::new(|_id, _params, _signal, _on_update| {
+        Box::pin(async { Err(pi_agent_core::agent::ToolError::new("tool exploded")) })
+    });
+    run_loop(
+        vec![AgentMessage::User(user("echo"))],
+        context(Vec::new(), vec![Arc::new(tool)], ""),
+        config(),
+        requests,
+        vec![
+            Script::message(tool_message("tool-1", "echo", "hello")),
+            Script::message(text_assistant("done")),
+        ],
+    )
+    .await
+}
+
+async fn run_parallel_order_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let release_first = Arc::new(tokio::sync::Notify::new());
+    let mut tool = echo_tool();
+    tool.execute = {
+        let release_first = Arc::clone(&release_first);
+        Arc::new(move |_id, params, _signal, _on_update| {
+            let value = params["value"].as_string().expect("string tool argument").to_owned();
+            let release_first = Arc::clone(&release_first);
+            Box::pin(async move {
+                if value == "first" {
+                    release_first.notified().await;
+                }
+                if value == "second" {
+                    release_first.notify_waiters();
+                }
+                Ok(text_result(&pi_js_compat::js_format!("echoed: {}", value)))
+            })
+        })
+    };
+    let mut cfg = config();
+    cfg.tool_execution = ToolExecutionMode::Parallel;
+    run_loop(
+        vec![AgentMessage::User(user("echo both"))],
+        context(Vec::new(), vec![Arc::new(tool)], ""),
+        cfg,
+        requests,
+        vec![
+            Script::message(tool_use(vec![
+                AssistantContent::ToolCall(tool_call("tool-1", "echo", json!({"value": "first"}))),
+                AssistantContent::ToolCall(tool_call("tool-2", "echo", json!({"value": "second"}))),
+            ])),
+            Script::message(text_assistant("done")),
+        ],
+    )
+    .await
+}
+
+async fn run_sequential_scenario(name: &str, requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut tool = echo_tool();
+    if name == "sequential_tool_mode" {
+        tool.execution_mode = Some(ToolExecutionMode::Sequential);
+    }
+    let mut cfg = config();
+    if name == "sequential_config" {
+        cfg.tool_execution = ToolExecutionMode::Sequential;
+    }
+    run_loop(
+        vec![AgentMessage::User(user("echo both"))],
+        context(Vec::new(), vec![Arc::new(tool)], ""),
+        cfg,
+        requests,
+        vec![
+            Script::message(tool_use(vec![
+                AssistantContent::ToolCall(tool_call("tool-1", "echo", json!({"value": "first"}))),
+                AssistantContent::ToolCall(tool_call("tool-2", "echo", json!({"value": "second"}))),
+            ])),
+            Script::message(text_assistant("done")),
+        ],
+    )
+    .await
+}
+
+async fn run_blocked_terminate_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut cfg = config();
+    cfg.before_tool_call = Some(Arc::new(|_ctx, _signal| {
+        Box::pin(async {
+            Ok(Some(BeforeToolCallResult {
+                block: Some(true),
+                reason: Some(JsString::from("Blocked by policy")),
+            }))
+        })
+    }));
+    run_loop(
+        vec![AgentMessage::User(user("echo"))],
+        context(Vec::new(), vec![Arc::new(echo_tool())], ""),
+        cfg,
+        requests,
+        vec![
+            Script::message(tool_message("tool-1", "echo", "hello")),
+            Script::message(text_assistant("should not run")),
+        ],
+    )
+    .await
+}
+
+async fn run_before_mutation_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let seen = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+    let mut tool = echo_tool();
+    tool.execute = {
+        let seen = Arc::clone(&seen);
+        Arc::new(move |_id, params, _signal, _on_update| {
+            let seen = Arc::clone(&seen);
+            Box::pin(async move {
+                seen.lock().unwrap().push(params.clone());
+                Ok(text_result(&pi_js_compat::js_format!(
+                    "echoed: {}",
+                    pi_js_compat::js_json::stringify_lossless(&params["value"])
+                )))
+            })
+        })
+    };
+    let mut cfg = config();
+    cfg.before_tool_call = Some(Arc::new(|ctx, _signal| {
+        Box::pin(async move {
+            ctx.set_args(JsValue::from(json!({"value": 123})));
+            Ok(None)
+        })
+    }));
+    let mut output = run_loop(
+        vec![AgentMessage::User(user("echo"))],
+        context(Vec::new(), vec![Arc::new(tool)], ""),
+        cfg,
+        requests,
+        vec![
+            Script::message(tool_message("tool-1", "echo", "hello")),
+            Script::message(text_assistant("done")),
+        ],
+    )
+    .await;
+    output["toolArgs"] = json!(seen.lock().unwrap().clone());
+    output
+}
+
+async fn run_terminate_all_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut tool = echo_tool();
+    tool.execute = Arc::new(|_id, params, _signal, _on_update| {
+        let value = params["value"].as_string().expect("string tool argument").to_owned();
+        Box::pin(async move {
+            Ok(AgentToolResult {
+                terminate: Some(true),
+                ..text_result(&pi_js_compat::js_format!("echoed: {}", value))
+            })
+        })
+    });
+    run_loop(
+        vec![AgentMessage::User(user("echo"))],
+        context(Vec::new(), vec![Arc::new(tool)], ""),
+        config(),
+        requests,
+        vec![Script::message(tool_message("tool-1", "echo", "hello"))],
+    )
+    .await
+}
+
+async fn run_terminate_mixed_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut tool = echo_tool();
+    tool.execute = Arc::new(|_id, params, _signal, _on_update| {
+        let value = params["value"].as_string().expect("string tool argument").to_owned();
+        Box::pin(async move {
+            Ok(AgentToolResult {
+                terminate: Some(value == "first"),
+                ..text_result(&pi_js_compat::js_format!("echoed: {}", value))
+            })
+        })
+    });
+    let mut cfg = config();
+    cfg.tool_execution = ToolExecutionMode::Parallel;
+    run_loop(
+        vec![AgentMessage::User(user("echo both"))],
+        context(Vec::new(), vec![Arc::new(tool)], ""),
+        cfg,
+        requests,
+        vec![
+            Script::message(tool_use(vec![
+                AssistantContent::ToolCall(tool_call("tool-1", "echo", json!({"value": "first"}))),
+                AssistantContent::ToolCall(tool_call("tool-2", "echo", json!({"value": "second"}))),
+            ])),
+            Script::message(text_assistant("done")),
+        ],
+    )
+    .await
+}
+
+async fn run_after_tool_call_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut cfg = config();
+    cfg.after_tool_call = Some(Arc::new(|_ctx, _signal| {
+        Box::pin(async {
+            Ok(Some(AfterToolCallResult {
+                content: Some(vec![TextOrImageContent::Text(TextContent::new("overridden"))]),
+                details: Some(JsValue::from(json!({"overridden": true}))),
+                is_error: Some(true),
+                terminate: Some(true),
+            }))
+        })
+    }));
+    run_loop(
+        vec![AgentMessage::User(user("echo"))],
+        context(Vec::new(), vec![Arc::new(echo_tool())], ""),
+        cfg,
+        requests,
+        vec![Script::message(tool_message("tool-1", "echo", "hello"))],
+    )
+    .await
+}
+
+async fn run_prepare_arguments_error_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut tool = echo_tool();
+    tool.prepare_arguments = Some(Arc::new(|_args: JsValue| {
+        Err(pi_agent_core::agent::ToolError::new("prepareArguments exploded"))
+    }));
+    tool.execute = Arc::new(|_id, _params, _signal, _on_update| Box::pin(async { Ok(text_result("should not run")) }));
+    run_loop(
+        vec![AgentMessage::User(user("echo"))],
+        context(Vec::new(), vec![Arc::new(tool)], ""),
+        config(),
+        requests,
+        vec![
+            Script::message(tool_message("tool-1", "echo", "hello")),
+            Script::message(text_assistant("done")),
+        ],
+    )
+    .await
+}
+
+async fn run_prepare_execution_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut tool = echo_tool();
+    tool.prepare_execution = Some(Arc::new(|_id, _signal| {
+        Box::pin(async {
+            Ok(Some(ToolCallExecution {
+                agent_id: "known-agent".to_owned(),
+            }))
+        })
+    }));
+    tool.execute = Arc::new(|_id, params, _signal, _on_update| {
+        let value = params["value"].as_string().expect("string tool argument").to_owned();
+        Box::pin(async move { Ok(text_result(&pi_js_compat::js_format!("{}:known-agent", value))) })
+    });
+    run_loop(
+        vec![AgentMessage::User(user("echo"))],
+        context(Vec::new(), vec![Arc::new(tool)], ""),
+        config(),
+        requests,
+        vec![
+            Script::message(tool_use(vec![AssistantContent::ToolCall(tool_call(
+                "provider-call",
+                "echo",
+                json!({"value": "hello"}),
+            ))])),
+            Script::message(text_assistant("done")),
+        ],
+    )
+    .await
+}
+
+async fn run_queue_or_stream_error_scenario(name: &str, requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut cfg = config();
+    let hook: pi_agent_core::agent::MessageQueueHook =
+        Arc::new(|| Box::pin(async { Err(pi_agent_core::agent::AgentError::new("queue hook failed")) }));
+    if name == "steering_error" {
+        cfg.get_steering_messages = Some(hook);
+    } else if name == "follow_up_error" {
+        cfg.get_follow_up_messages = Some(hook);
+    }
+    let stream: StreamFn = if name == "stream_acquisition_error" {
+        Arc::new(|_, _, _| Box::pin(async { Err(pi_agent_core::AgentError::new("stream acquisition failed")) }))
+    } else {
+        recording_stream_fn(requests.clone(), vec![Script::message(text_assistant("answer"))])
+    };
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let emit: pi_agent_core::agent::AgentEventSink = Arc::new(move |event| {
+        captured
+            .lock()
+            .unwrap()
+            .push(normalized(serde_json::to_value(event).unwrap()));
+        Box::pin(async { Ok(()) })
+    });
+    let result = pi_agent_core::agent::run_agent_loop(
+        vec![AgentMessage::User(user("work"))],
+        context(Vec::new(), Vec::new(), ""),
+        cfg,
+        emit,
+        None,
+        Some(stream),
+    )
+    .await;
+    json!({"events":events.lock().unwrap().clone(),"error":result.unwrap_err().message(),"requests":requests.lock().unwrap().clone()})
+}
+
+async fn run_steering_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let polls = Arc::new(AtomicUsize::new(0));
+    let mut cfg = config();
+    cfg.get_steering_messages = Some(Arc::new(move || {
+        let polls = Arc::clone(&polls);
+        Box::pin(async move {
+            if polls.fetch_add(1, Ordering::SeqCst) == 1 {
+                Ok(vec![AgentMessage::User(user("interrupt"))])
+            } else {
+                Ok(Vec::new())
+            }
+        })
+    }));
+    run_loop(
+        vec![AgentMessage::User(user("work"))],
+        context(Vec::new(), Vec::new(), ""),
+        cfg,
+        requests,
+        vec![
+            Script::message(text_assistant("first")),
+            Script::message(text_assistant("second")),
+        ],
+    )
+    .await
+}
+
+async fn run_follow_up_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let polls = Arc::new(AtomicUsize::new(0));
+    let mut cfg = config();
+    cfg.get_follow_up_messages = Some(Arc::new(move || {
+        let polls = Arc::clone(&polls);
+        Box::pin(async move {
+            if polls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(vec![AgentMessage::User(user("follow up"))])
+            } else {
+                Ok(Vec::new())
+            }
+        })
+    }));
+    run_loop(
+        vec![AgentMessage::User(user("work"))],
+        context(Vec::new(), Vec::new(), ""),
+        cfg,
+        requests,
+        vec![
+            Script::message(text_assistant("first")),
+            Script::message(text_assistant("second")),
+        ],
+    )
+    .await
+}
+
+async fn run_error_stop_scenario(name: &str, requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut message = text_assistant("");
+    message.stop_reason = StopReason::Error;
+    let script = if name == "done_error" {
+        Script::Events(vec![
+            serde_json::from_value(json!({"type":"done","reason":"error","message":message})).unwrap(),
+        ])
+    } else {
+        Script::message(message)
+    };
+    run_loop(
+        vec![AgentMessage::User(user("work"))],
+        context(Vec::new(), Vec::new(), ""),
+        config(),
+        requests,
+        vec![script],
+    )
+    .await
+}
+
+async fn run_length_stop_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut message = text_assistant("partial");
+    message.stop_reason = StopReason::Length;
+    run_loop(
+        vec![AgentMessage::User(user("work"))],
+        context(Vec::new(), Vec::new(), ""),
+        config(),
+        requests,
+        vec![Script::message(message)],
+    )
+    .await
+}
+
+async fn run_prepare_next_turn_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let prepared = Arc::new(AtomicUsize::new(0));
+    let mut cfg = config();
+    cfg.prepare_next_turn = Some(Arc::new(move |turn_context| {
+        let prepared = Arc::clone(&prepared);
+        Box::pin(async move {
+            if prepared.fetch_add(1, Ordering::SeqCst) > 0 {
+                return Ok(None);
+            }
+            Ok(Some(pi_agent_core::agent::AgentLoopTurnUpdate {
+                context: Some(AgentContext {
+                    system_prompt: JsString::from("second prompt"),
+                    messages: turn_context.context.messages.clone(),
+                    tools: turn_context.context.tools.clone(),
+                }),
+                model: None,
+                thinking_level: None,
+            }))
+        })
+    }));
+    run_loop(
+        vec![AgentMessage::User(user("work"))],
+        context(Vec::new(), Vec::new(), "first prompt"),
+        cfg,
+        requests,
+        vec![
+            Script::message(text_assistant("first")),
+            Script::message(text_assistant("second")),
+        ],
+    )
+    .await
+}
+
+async fn run_should_stop_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let steering_polls = Arc::new(AtomicUsize::new(0));
+    let follow_up_polls = Arc::new(AtomicUsize::new(0));
+    let mut cfg = config();
+    cfg.get_steering_messages = {
+        let steering_polls = Arc::clone(&steering_polls);
+        Some(Arc::new(move || {
+            let steering_polls = Arc::clone(&steering_polls);
+            Box::pin(async move {
+                steering_polls.fetch_add(1, Ordering::SeqCst);
+                Ok(Vec::new())
+            })
+        }))
+    };
+    cfg.get_follow_up_messages = {
+        let follow_up_polls = Arc::clone(&follow_up_polls);
+        Some(Arc::new(move || {
+            let follow_up_polls = Arc::clone(&follow_up_polls);
+            Box::pin(async move {
+                follow_up_polls.fetch_add(1, Ordering::SeqCst);
+                Ok(vec![AgentMessage::User(user("stays queued"))])
+            })
+        }))
+    };
+    cfg.should_stop_after_turn = Some(Arc::new(|_context| Box::pin(async { Ok(true) })));
+    let mut output = run_loop(
+        vec![AgentMessage::User(user("work"))],
+        context(Vec::new(), Vec::new(), ""),
+        cfg,
+        requests,
+        vec![Script::message(text_assistant("first"))],
+    )
+    .await;
+    output["polls"] = json!({
+        "steeringPolls": steering_polls.load(Ordering::SeqCst),
+        "followUpPolls": follow_up_polls.load(Ordering::SeqCst),
+    });
+    output
+}
+
+async fn run_end_turn_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut tool = TestTool::no_args("end_turn", || AgentToolResult {
+        terminate: Some(true),
+        ..text_result("Ended: Finished requested work")
+    });
+    tool.parameters = json!({
+        "type": "object",
+        "properties": {"reason": {"type": "string"}},
+        "required": ["reason"]
+    });
+    run_loop(
+        vec![AgentMessage::User(user("work"))],
+        context(Vec::new(), vec![Arc::new(tool)], ""),
+        config(),
+        requests,
+        vec![
+            Script::message(text_assistant("intermediate update")),
+            Script::message(tool_use(vec![AssistantContent::ToolCall(tool_call(
+                "end-1",
+                "end_turn",
+                json!({"reason": "Finished requested work"}),
+            ))])),
+        ],
+    )
+    .await
+}
+
+async fn run_continue_restored_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let unfinished = tool_message("tool-restored", "echo", "restored");
+    run_continue(
+        context(
+            vec![
+                AgentMessage::User(user("Echo this")),
+                AgentMessage::Assistant(Box::new(unfinished)),
+            ],
+            vec![Arc::new(echo_tool())],
+            "",
+        ),
+        config(),
+        requests,
+        vec![Script::message(text_assistant("Done"))],
+    )
+    .await
+}
+
+async fn run_continue_partial_results_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let interrupted = tool_use(vec![
+        AssistantContent::ToolCall(tool_call("tool-complete", "echo", json!({"value": "complete"}))),
+        AssistantContent::ToolCall(tool_call("tool-pending", "echo", json!({"value": "pending"}))),
+    ]);
+    let earlier = pi_ai::types::ToolResultMessage {
+        role: pi_ai::types::ToolResultRole::Tag,
+        tool_call_id: "tool-complete".to_owned(),
+        tool_name: "echo".to_owned(),
+        content: vec![TextOrImageContent::Text(TextContent::new("complete"))],
+        details: None,
+        is_error: false,
+        timestamp: 1000.0,
+    };
+    let mut tool = echo_tool();
+    tool.execute = Arc::new(|_id, params, _signal, _on_update| {
+        let value = params["value"].as_string().expect("string tool argument").to_owned();
+        Box::pin(async move { Ok(text_result(&value)) })
+    });
+    run_continue(
+        context(
+            vec![
+                AgentMessage::User(user("Echo twice")),
+                AgentMessage::Assistant(Box::new(interrupted)),
+                AgentMessage::ToolResult(earlier),
+            ],
+            vec![Arc::new(tool)],
+            "",
+        ),
+        config(),
+        requests,
+        vec![Script::message(text_assistant("Done"))],
+    )
+    .await
+}
+
+async fn run_convert_custom_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let custom = AgentMessage::Custom(
+        (json!({"role": "notification", "text": "This is a notification", "timestamp": 1000})
+            .as_object()
+            .cloned()
+            .unwrap())
+        .into_iter()
+        .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
+        .collect::<pi_js_compat::js_json::JsObject>(),
+    );
+    let mut cfg = config();
+    cfg.convert_to_llm = Arc::new(|messages| {
+        Box::pin(async move {
+            Ok(messages
+                .into_iter()
+                .filter_map(|message| match message {
+                    AgentMessage::User(message) => Some(pi_ai::types::Message::User(message)),
+                    AgentMessage::Assistant(message) => Some(pi_ai::types::Message::Assistant(message)),
+                    AgentMessage::ToolResult(message) => Some(pi_ai::types::Message::ToolResult(message)),
+                    AgentMessage::Custom(_) => None,
+                })
+                .collect())
+        })
+    });
+    run_loop(
+        vec![AgentMessage::User(user("Hello"))],
+        context(vec![custom], Vec::new(), ""),
+        cfg,
+        requests,
+        vec![Script::message(text_assistant("Response"))],
+    )
+    .await
+}
+
+async fn run_parallel_update_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut tool = echo_tool();
+    tool.execute = Arc::new(|_id, params, _signal, on_update| {
+        let value = params["value"].as_string().expect("string tool argument").to_owned();
+        if let Err(error) = on_update(AgentToolResult {
+            content: vec![TextOrImageContent::Text(TextContent::new("partial"))],
+            details: Some(JsValue::from(json!({"status": "partial"}))),
+            is_error: None,
+            terminate: None,
+        }) {
+            return Box::pin(async move { Err(error) });
+        }
+        Box::pin(async move { Ok(text_result(&pi_js_compat::js_format!("echoed: {}", value))) })
+    });
+    run_loop(
+        vec![AgentMessage::User(user("echo"))],
+        context(Vec::new(), vec![Arc::new(tool)], ""),
+        config(),
+        requests,
+        vec![
+            Script::message(tool_message("tool-1", "echo", "hello")),
+            Script::message(text_assistant("done")),
+        ],
+    )
+    .await
+}
+
+async fn run_abort_stream_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let controller_signal = pi_js_compat::abort::AbortController::new();
+    let signal = controller_signal.signal();
+    let stream_fn: StreamFn = {
+        let requests = Arc::clone(&requests);
+        Arc::new(move |_model, request_context, _options| {
+            requests.lock().unwrap().push(normalized(json!({
+                "systemPrompt": request_context.system_prompt,
+                "messages": request_context.messages,
+            })));
+            Box::pin(async {
+                let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
+                sender.push(pi_ai::types::AssistantMessageEvent::Start {
+                    partial: AssistantMessage::empty("openai-responses", "openai", "mock", 1000.0),
+                });
+                std::mem::forget(sender);
+                Ok(stream)
+            })
+        })
+    };
+    let mut stream = pi_agent_core::agent::agent_loop(
+        vec![AgentMessage::User(user("work"))],
+        context(Vec::new(), Vec::new(), ""),
+        config(),
+        Some(signal.clone()),
+        Some(stream_fn),
+    );
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        controller_signal.abort(None);
+    });
+    let mut events = Vec::new();
+    let mut error = None;
+    loop {
+        match stream.next().await {
+            Some(Ok(event)) => events.push(normalized(serde_json::to_value(event).unwrap())),
+            Some(Err(failure)) => {
+                error = Some(failure.message().to_owned());
+                break;
+            }
+            None => break,
+        }
+    }
+    if error.is_none()
+        && let Err(failure) = stream.result().await
+    {
+        error = Some(failure.message().to_owned());
+    }
+    json!({"events": events, "error": error, "requests": requests.lock().unwrap().clone()})
+}
+
+async fn run_abort_tool_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let started = Arc::new(tokio::sync::Notify::new());
+    let started_hook = Arc::clone(&started);
+    let mut tool = TestTool::no_args("stuck_tool", || text_result("unused"));
+    tool.execute = Arc::new(move |_id, _params, _signal, _on_update| {
+        let started_hook = Arc::clone(&started_hook);
+        Box::pin(async move {
+            started_hook.notify_waiters();
+            std::future::pending::<()>().await;
+            Ok(text_result("unreachable"))
+        })
+    });
+    let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let agent = Agent::new(AgentOptions {
+        initial_state: Some(pi_agent_core::agent::AgentInitialState {
+            tools: Some(vec![Arc::new(tool)]),
+            ..Default::default()
+        }),
+        stream_fn: Some(recording_stream_fn(
+            Arc::clone(&requests),
+            vec![Script::message(tool_use(vec![AssistantContent::ToolCall(tool_call(
+                "call-1",
+                "stuck_tool",
+                json!({}),
+            ))]))],
+        )),
+        ..Default::default()
+    })
+    .unwrap();
+    let events_hook = Arc::clone(&events);
+    agent.subscribe(Arc::new(move |event, _signal| {
+        let events_hook = Arc::clone(&events_hook);
+        Box::pin(async move {
+            events_hook
+                .lock()
+                .unwrap()
+                .push(normalized(serde_json::to_value(event).unwrap()));
+            Ok(())
+        })
+    }));
+    let agent_clone = agent.clone();
+    let prompt = tokio::spawn(async move { agent_clone.prompt("run stuck tool").await });
+    started.notified().await;
+    agent.abort();
+    prompt.await.unwrap().unwrap();
+    agent_output(&agent, events.lock().unwrap().clone(), &requests)
+}
+
+async fn run_agent_text_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let agent = Agent::new(AgentOptions {
+        stream_fn: Some(recording_stream_fn(
+            Arc::clone(&requests),
+            vec![Script::Behavior(Arc::new(|_model, _context, _options| {
+                Box::pin(async {
+                    let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
+                    sender.push(pi_ai::types::AssistantMessageEvent::Done {
+                        reason: pi_ai::types::DoneReason::Stop,
+                        message: text_assistant("Hi"),
+                    });
+                    stream
+                })
+            }))],
+        )),
+        ..Default::default()
+    })
+    .unwrap();
+    let events_hook = Arc::clone(&events);
+    agent.subscribe(Arc::new(move |event, _signal| {
+        let events_hook = Arc::clone(&events_hook);
+        Box::pin(async move {
+            events_hook
+                .lock()
+                .unwrap()
+                .push(normalized(serde_json::to_value(event).unwrap()));
+            Ok(())
+        })
+    }));
+    agent.prompt("Hello").await.unwrap();
+    agent_output(&agent, events.lock().unwrap().clone(), &requests)
+}
+
+async fn run_agent_continue_queue_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let agent = Agent::new(AgentOptions {
+        stream_fn: Some(recording_stream_fn(
+            Arc::clone(&requests),
+            vec![Script::message(text_assistant("Processed"))],
+        )),
+        ..Default::default()
+    })
+    .unwrap();
+    agent.set_messages(vec![
+        AgentMessage::User(user_block("Initial")),
+        AgentMessage::Assistant(Box::new(text_assistant("Initial response"))),
+    ]);
+    agent.follow_up(AgentMessage::User(user_block("Queued follow-up")));
+    let events_hook = Arc::clone(&events);
+    agent.subscribe(Arc::new(move |event, _signal| {
+        let events_hook = Arc::clone(&events_hook);
+        Box::pin(async move {
+            events_hook
+                .lock()
+                .unwrap()
+                .push(normalized(serde_json::to_value(event).unwrap()));
+            Ok(())
+        })
+    }));
+    agent.continue_run(ContinueOptions::default()).await.unwrap();
+    agent_output(&agent, events.lock().unwrap().clone(), &requests)
+}
+
+async fn run_tool_result_cap_scenario(requests: Arc<Mutex<Vec<Value>>>) -> Value {
+    let mut tool = TestTool::new("big", |_id, _params| text_result(""));
+    tool.parameters = json!({
+        "type": "object",
+        "properties": {"mode": {"type": "string"}},
+        "required": ["mode"]
+    });
+    tool.execute = Arc::new(|_id, params, _signal, on_update| {
+        let mode = params["mode"].as_string().expect("string tool argument").to_owned();
+        Box::pin(async move {
+            let text = big_text(&mode);
+            if mode == "lines" {
+                on_update(AgentToolResult {
+                    content: vec![TextOrImageContent::Text(TextContent::new(text.clone()))],
+                    details: Some(JsValue::from(json!({"value": "z".repeat(20000)}))),
+                    is_error: None,
+                    terminate: None,
+                })?;
+            }
+            Ok(AgentToolResult {
+                content: vec![TextOrImageContent::Text(TextContent::new(text))],
+                details: Some(JsValue::from(big_details(&mode))),
+                is_error: None,
+                terminate: None,
+            })
+        })
+    });
+    let mut cfg = config();
+    cfg.tool_execution = ToolExecutionMode::Sequential;
+    run_loop(
+        vec![AgentMessage::User(user("cap results"))],
+        context(Vec::new(), vec![Arc::new(tool)], ""),
+        cfg,
+        requests,
+        vec![
+            Script::message(tool_use(vec![
+                AssistantContent::ToolCall(tool_call("cap-lines", "big", json!({"mode": "lines"}))),
+                AssistantContent::ToolCall(tool_call("cap-single", "big", json!({"mode": "single"}))),
+                AssistantContent::ToolCall(tool_call("cap-emoji", "big", json!({"mode": "emoji"}))),
+            ])),
+            Script::message(text_assistant("done")),
+        ],
+    )
+    .await
 }
 
 fn agent_output(agent: &Agent, events: Vec<Value>, requests: &Arc<Mutex<Vec<Value>>>) -> Value {

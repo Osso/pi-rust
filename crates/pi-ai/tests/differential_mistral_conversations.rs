@@ -136,6 +136,42 @@ impl Fetch for AbortBeforeResponse {
     }
 }
 
+fn capture_mistral_response(options: &mut StreamOptions) -> Arc<Mutex<Option<Value>>> {
+    let observed = Arc::new(Mutex::new(None));
+    let observed_clone = Arc::clone(&observed);
+    options.request.on_response = Some(Arc::new(move |response, _model| {
+        let observed = Arc::clone(&observed_clone);
+        Box::pin(async move {
+            *observed.lock().unwrap() = Some(json!({
+                "status": response.status,
+                "headers": response.headers,
+            }));
+            Ok(())
+        })
+    }));
+    observed
+}
+
+fn capture_mistral_payload(options: &mut StreamOptions, scenario: &Value) -> Arc<Mutex<Option<String>>> {
+    let payload_observation = Arc::new(Mutex::new(None));
+    if scenario["options"]["observePayload"] == true {
+        let previous = options.request.on_payload.take();
+        let capture = payload_observation.clone();
+        options.request.on_payload = Some(Arc::new(move |payload, model| {
+            let previous = previous.clone();
+            let capture = capture.clone();
+            Box::pin(async move {
+                *capture.lock().unwrap() = Some(pi_js_compat::js_json::stringify_lossless(&payload));
+                match previous {
+                    Some(callback) => callback(payload, model).await,
+                    None => Ok(None),
+                }
+            })
+        }));
+    }
+    payload_observation
+}
+
 async fn observe(scenario: &Value) -> Value {
     let id = scenario["id"].clone();
     let model: Model = serde_json::from_value(scenario["model"].clone()).expect("model");
@@ -169,35 +205,9 @@ async fn observe(scenario: &Value) -> Value {
         }));
     }
 
-    let observed = Arc::new(Mutex::new(None));
-    let observed_clone = Arc::clone(&observed);
-    options.request.on_response = Some(Arc::new(move |response, _model| {
-        let observed = Arc::clone(&observed_clone);
-        Box::pin(async move {
-            *observed.lock().unwrap() = Some(json!({
-                "status": response.status,
-                "headers": response.headers,
-            }));
-            Ok(())
-        })
-    }));
+    let observed = capture_mistral_response(&mut options);
 
-    let payload_observation = Arc::new(Mutex::new(None));
-    if scenario["options"]["observePayload"] == true {
-        let previous = options.request.on_payload.take();
-        let capture = payload_observation.clone();
-        options.request.on_payload = Some(Arc::new(move |payload, model| {
-            let previous = previous.clone();
-            let capture = capture.clone();
-            Box::pin(async move {
-                *capture.lock().unwrap() = Some(pi_js_compat::js_json::stringify_lossless(&payload));
-                match previous {
-                    Some(callback) => callback(payload, model).await,
-                    None => Ok(None),
-                }
-            })
-        }));
-    }
+    let payload_observation = capture_mistral_payload(&mut options, scenario);
     let api = scenario["api"].as_str().unwrap_or("stream");
     let mut event_stream = if api == "streamSimple" {
         let simple = SimpleStreamOptions {
@@ -338,6 +348,14 @@ fn scenario(id: usize, model: Value, context: Value, options: Value, response: V
 fn scenarios() -> Vec<Value> {
     let mut scenarios = Vec::new();
 
+    append_content_stream_scenarios(&mut scenarios);
+    append_stop_reason_and_error_scenarios(&mut scenarios);
+    append_request_payload_scenarios(&mut scenarios);
+    append_reasoning_model_scenarios(&mut scenarios);
+    scenarios
+}
+
+fn append_content_stream_scenarios(scenarios: &mut Vec<Value>) {
     let text = json!({
         "id": "r1",
         "choices": [{"index": 0, "finish_reason": null, "delta": {"content": "héllo 🌍"}}],
@@ -407,7 +425,9 @@ fn scenarios() -> Vec<Value> {
         json!({"apiKey": "test"}),
         json!({"chunks": sse(&[tool_id, terminal(json!("stop"))])}),
     ));
+}
 
+fn append_stop_reason_and_error_scenarios(scenarios: &mut Vec<Value>) {
     for (index, finish_reason) in [
         "stop",
         "length",
@@ -489,7 +509,9 @@ fn scenarios() -> Vec<Value> {
     let mut abort = scenarios.pop().unwrap();
     abort["abort"] = json!("before-read");
     scenarios.push(abort);
+}
 
+fn append_request_payload_scenarios(scenarios: &mut Vec<Value>) {
     scenarios.push(scenario(
         50,
         model("mistral-large-latest", false),
@@ -551,7 +573,9 @@ fn scenarios() -> Vec<Value> {
     );
     suppressed["id"] = json!(51);
     scenarios.push(suppressed);
+}
 
+fn append_reasoning_model_scenarios(scenarios: &mut Vec<Value>) {
     for (index, level) in ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
         .into_iter()
         .enumerate()
@@ -588,8 +612,6 @@ fn scenarios() -> Vec<Value> {
         scenario["api"] = json!("streamSimple");
         scenarios.push(scenario);
     }
-
-    scenarios
 }
 
 #[tokio::test]

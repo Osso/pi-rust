@@ -187,6 +187,49 @@ async fn repository_case(case: Case, root: &std::path::Path, ids: IdGenerator) -
     };
     json!({"attempt":attempt(result)})
 }
+fn append_success_and_missing_newline_cases(cases: &mut Vec<Case>) {
+    for (kind, action) in [
+        ("storage", "create"),
+        ("storage", "open"),
+        ("storage", "header"),
+        ("storage", "append"),
+        ("storage", "leaf"),
+        ("repo", "create"),
+        ("repo", "open"),
+        ("repo", "delete"),
+        ("repo", "list"),
+        ("repo", "listCwd"),
+        ("repo", "fork"),
+    ] {
+        cases.push(Case {
+            kind,
+            action,
+            fault: None,
+            missing_final_newline: false,
+        });
+    }
+    for action in ["append", "leaf"] {
+        cases.push(Case {
+            kind: "storage",
+            action,
+            fault: None,
+            missing_final_newline: true,
+        });
+        cases.push(Case {
+            kind: "storage",
+            action,
+            fault: Some(FaultRule {
+                method: "appendFile",
+                nth: 1,
+                after: false,
+                rejected: false,
+                code: FileErrorCode::PermissionDenied,
+            }),
+            missing_final_newline: true,
+        });
+    }
+}
+
 fn cases() -> Vec<Case> {
     let mut cases = Vec::new();
     for (kind, action, method, nth) in [
@@ -260,46 +303,7 @@ fn cases() -> Vec<Case> {
             });
         }
     }
-    for (kind, action) in [
-        ("storage", "create"),
-        ("storage", "open"),
-        ("storage", "header"),
-        ("storage", "append"),
-        ("storage", "leaf"),
-        ("repo", "create"),
-        ("repo", "open"),
-        ("repo", "delete"),
-        ("repo", "list"),
-        ("repo", "listCwd"),
-        ("repo", "fork"),
-    ] {
-        cases.push(Case {
-            kind,
-            action,
-            fault: None,
-            missing_final_newline: false,
-        });
-    }
-    for action in ["append", "leaf"] {
-        cases.push(Case {
-            kind: "storage",
-            action,
-            fault: None,
-            missing_final_newline: true,
-        });
-        cases.push(Case {
-            kind: "storage",
-            action,
-            fault: Some(FaultRule {
-                method: "appendFile",
-                nth: 1,
-                after: false,
-                rejected: false,
-                code: FileErrorCode::PermissionDenied,
-            }),
-            missing_final_newline: true,
-        });
-    }
+    append_success_and_missing_newline_cases(&mut cases);
     cases
 }
 

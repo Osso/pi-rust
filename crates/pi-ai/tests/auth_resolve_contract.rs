@@ -612,32 +612,20 @@ fn overrides_snapshot(overrides: &pi_ai::auth::AuthResolutionOverrides) -> JsVal
     }
     JsValue::Object(value)
 }
-fn routing_cases(
-    future: f64,
-) -> Vec<(
+type RoutingCase = (
     &'static str,
     Option<Credential>,
     pi_ai::auth::AuthResolutionOverrides,
     ProviderAuth,
-)> {
+);
+
+fn api_key_overlay_routing_cases(
+    raw: &JsString,
+    stored_oauth: &Credential,
+    stored: Credential,
+    both: &ProviderAuth,
+) -> Vec<RoutingCase> {
     use pi_ai::auth::{ApiKeyCredential, AuthResolutionOverrides};
-    let raw = JsString::from_utf16(vec![86, 0xd800]);
-    let api: Arc<dyn pi_ai::auth::ApiKeyAuth> = Arc::new(InspectApiKey);
-    let oauth: Arc<dyn OAuthAuth> = Arc::new(RefreshFixture::default());
-    let both = ProviderAuth {
-        api_key: Some(api.clone()),
-        oauth: Some(oauth.clone()),
-    };
-    let stored_oauth = Credential::OAuth(OAuthCredential::new("refresh", raw.clone(), future));
-    let stored = Credential::ApiKey(ApiKeyCredential {
-        key: Some("stored".into()),
-        env: Some(pi_ai::types::ProviderEnv::from([
-            ("MAIN".into(), "stored-env".into()),
-            ("EXTRA".into(), "old".into()),
-            ("KEEP".into(), raw.clone()),
-            ("2".into(), raw.clone()),
-        ])),
-    });
     vec![
         ("ambient", None, Default::default(), both.clone()),
         (
@@ -689,6 +677,30 @@ fn routing_cases(
             },
             both.clone(),
         ),
+    ]
+}
+
+fn routing_cases(future: f64) -> Vec<RoutingCase> {
+    use pi_ai::auth::{ApiKeyCredential, AuthResolutionOverrides};
+    let raw = JsString::from_utf16(vec![86, 0xd800]);
+    let api: Arc<dyn pi_ai::auth::ApiKeyAuth> = Arc::new(InspectApiKey);
+    let oauth: Arc<dyn OAuthAuth> = Arc::new(RefreshFixture::default());
+    let both = ProviderAuth {
+        api_key: Some(api.clone()),
+        oauth: Some(oauth.clone()),
+    };
+    let stored_oauth = Credential::OAuth(OAuthCredential::new("refresh", raw.clone(), future));
+    let stored = Credential::ApiKey(ApiKeyCredential {
+        key: Some("stored".into()),
+        env: Some(pi_ai::types::ProviderEnv::from([
+            ("MAIN".into(), "stored-env".into()),
+            ("EXTRA".into(), "old".into()),
+            ("KEEP".into(), raw.clone()),
+            ("2".into(), raw.clone()),
+        ])),
+    });
+    let mut cases = api_key_overlay_routing_cases(&raw, &stored_oauth, stored, &both);
+    cases.extend([
         (
             "stored-oauth-no-handler",
             Some(stored_oauth.clone()),
@@ -752,7 +764,8 @@ fn routing_cases(
             },
             both,
         ),
-    ]
+    ]);
+    cases
 }
 
 #[tokio::test]

@@ -361,6 +361,14 @@ fn v8_scanner_boundaries_and_bounded_combinations_match_node() {
     .into_iter()
     .map(str::to_owned)
     .collect();
+    append_date_combinations(&mut values);
+    let refs: Vec<_> = values.iter().map(String::as_str).collect();
+    compare_values("inherited", &TimeZone::system(), &refs);
+    compare_values("UTC", &TimeZone::UTC, &refs);
+    compare_values("America/Chicago", &TimeZone::get("America/Chicago").unwrap(), &refs);
+}
+
+fn append_date_combinations(values: &mut Vec<String>) {
     for date in [
         "2020/1/1",
         "2020.1.1",
@@ -388,10 +396,6 @@ fn v8_scanner_boundaries_and_bounded_combinations_match_node() {
             }
         }
     }
-    let refs: Vec<_> = values.iter().map(String::as_str).collect();
-    compare_values("inherited", &TimeZone::system(), &refs);
-    compare_values("UTC", &TimeZone::UTC, &refs);
-    compare_values("America/Chicago", &TimeZone::get("America/Chicago").unwrap(), &refs);
 }
 
 #[test]

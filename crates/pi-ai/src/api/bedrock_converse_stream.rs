@@ -409,6 +409,16 @@ async fn drive(
     if options.signal().as_ref().is_some_and(|signal| signal.aborted()) {
         return Err(BedrockError::abort("Request was aborted"));
     }
+    finish_bedrock_stream(sender, output, redacted_chunks, request_id.as_deref(), message_stopped)
+}
+
+fn finish_bedrock_stream(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    redacted_chunks: &mut HashMap<usize, Vec<u8>>,
+    request_id: Option<&str>,
+    message_stopped: bool,
+) -> Result<(), BedrockError> {
     match output.stop_reason {
         StopReason::Error | StopReason::Aborted => Err(BedrockError::stream(
             output
@@ -416,7 +426,7 @@ async fn drive(
                 .clone()
                 .unwrap_or_else(|| "An unknown error occurred".to_owned().into()),
         )
-        .with_request_id(request_id.as_deref())),
+        .with_request_id(request_id)),
         reason => {
             if !message_stopped {
                 return Err(BedrockError::stream("Bedrock stream ended before messageStop"));
