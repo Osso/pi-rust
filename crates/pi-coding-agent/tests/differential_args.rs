@@ -289,7 +289,27 @@ struct ParseCase {
 }
 
 fn parse_cases() -> Vec<ParseCase> {
-    let raw: Vec<(u64, &'static str, &[&str])> = vec![
+    [
+        basic_and_session_parse_cases(),
+        approval_and_output_parse_cases(),
+        resource_and_command_parse_cases(),
+        unknown_and_positional_parse_cases(),
+    ]
+    .into_iter()
+    .flatten()
+    .copied()
+    .map(|(id, name, argv)| ParseCase {
+        id,
+        name,
+        argv: argv.iter().map(|value| (*value).to_owned()).collect(),
+    })
+    .collect()
+}
+
+type RawParseCase = (u64, &'static str, &'static [&'static str]);
+
+fn basic_and_session_parse_cases() -> &'static [RawParseCase] {
+    &[
         (28_000, "empty", &[]),
         (28_001, "help and version aliases", &["--help", "-v", "-h", "--version"]),
         (
@@ -358,6 +378,11 @@ fn parse_cases() -> Vec<ParseCase> {
             &["--permission-prompt-tool", "mcp__srv__tool"],
         ),
         (28_013, "missing permission prompt tool", &["--permission-prompt-tool"]),
+    ]
+}
+
+fn approval_and_output_parse_cases() -> &'static [RawParseCase] {
+    &[
         (
             28_014,
             "approval presets",
@@ -410,6 +435,11 @@ fn parse_cases() -> Vec<ParseCase> {
         (28_025, "print without value", &["--print"]),
         (28_026, "export", &["--export", "session.jsonl"]),
         (28_027, "export missing value", &["--export"]),
+    ]
+}
+
+fn resource_and_command_parse_cases() -> &'static [RawParseCase] {
+    &[
         (
             28_028,
             "extensions",
@@ -471,6 +501,11 @@ fn parse_cases() -> Vec<ParseCase> {
         ),
         (28_039, "offline", &["--offline"]),
         (28_040, "file arguments", &["@one", "@/two", "@", "message"]),
+    ]
+}
+
+fn unknown_and_positional_parse_cases() -> &'static [RawParseCase] {
+    &[
         (
             28_041,
             "unknown long flags",
@@ -524,15 +559,7 @@ fn parse_cases() -> Vec<ParseCase> {
         (28_049, "command after message", &["hello", "tools"]),
         (28_050, "command after file", &["@file", "extensions"]),
         (28_051, "command after print", &["--print", "tools"]),
-    ];
-
-    raw.into_iter()
-        .map(|(id, name, argv)| ParseCase {
-            id,
-            name,
-            argv: argv.iter().map(|value| (*value).to_owned()).collect(),
-        })
-        .collect()
+    ]
 }
 
 fn help_cases() -> Vec<(u64, &'static str, Vec<ExtensionFlag>)> {

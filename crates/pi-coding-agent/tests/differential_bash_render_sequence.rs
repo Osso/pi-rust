@@ -19,26 +19,7 @@ fn bash_renderers_reuse_components_and_keep_cross_kind_errors() {
     let theme =
         Arc::new(load_theme_from_path(&JsString::from(path.to_str().unwrap()), Some(ColorMode::Truecolor)).unwrap());
     set_theme_instance(theme.clone());
-    let raw = JsString::from_utf16(vec![0xd800]);
-    let steps = vec![
-        json!({"kind":"call","args":{}}),
-        json!({"kind":"call","args":{"command":raw,"timeout":1.25}}),
-        json!({"kind":"call","wrongComponent":true,"args":{"command":"wrong"}}),
-        json!({"kind":"call","args":{"command":"recovered"}}),
-        json!({"kind":"result","result":{"content":[]}}),
-        json!({"kind":"result","result":{"content":[{"type":"text","text":"line\n".repeat(9)}]}}),
-        json!({"kind":"result","width":20,"result":{"content":[{"type":"text","text":"wide line ".repeat(30)}]}}),
-        json!({"kind":"result","expanded":true,"result":{"content":[{"type":"text","text":raw}]}}),
-        json!({"kind":"result","wrongComponent":true,"result":{"content":[]}}),
-        json!({"kind":"result","result":{"content":[{"type":"text","text":"recovered"}]}}),
-        json!({"kind":"result","result":{"content":[{"type":"text","text":"changed"}]}}),
-        json!({"kind":"result","result":{"content":[]}}),
-        json!({"kind":"result","result":{"content":[{"type":"text","text":"after-empty"}]}}),
-        json!({"kind":"result","width":20,"result":{"content":[{"type":"text","text":"width-change"}]}}),
-        json!({"kind":"result","invalidate":true,"width":20,"result":{"content":[{"type":"text","text":"invalidated"}]}}),
-        json!({"kind":"result","expanded":true,"width":20,"result":{"content":[{"type":"text","text":"expanded-new"}]}}),
-        json!({"kind":"result","width":20,"result":{"content":[{"type":"text","text":"collapsed-after-expanded"}]}}),
-    ];
+    let steps = bash_render_steps();
     let mut source = oracle::TsOracle::spawn(
         "bash-render-sequence-oracle.ts",
         "packages/coding-agent/src/core/tools/bash.ts",
@@ -126,4 +107,27 @@ fn bash_renderers_reuse_components_and_keep_cross_kind_errors() {
         }
     }
     assert!(failures.is_empty(), "{}", js_json::stringify_lossless(&json!(failures)));
+}
+
+fn bash_render_steps() -> Vec<JsValue> {
+    let raw = JsString::from_utf16(vec![0xd800]);
+    vec![
+        json!({"kind":"call","args":{}}),
+        json!({"kind":"call","args":{"command":raw,"timeout":1.25}}),
+        json!({"kind":"call","wrongComponent":true,"args":{"command":"wrong"}}),
+        json!({"kind":"call","args":{"command":"recovered"}}),
+        json!({"kind":"result","result":{"content":[]}}),
+        json!({"kind":"result","result":{"content":[{"type":"text","text":"line\n".repeat(9)}]}}),
+        json!({"kind":"result","width":20,"result":{"content":[{"type":"text","text":"wide line ".repeat(30)}]}}),
+        json!({"kind":"result","expanded":true,"result":{"content":[{"type":"text","text":raw}]}}),
+        json!({"kind":"result","wrongComponent":true,"result":{"content":[]}}),
+        json!({"kind":"result","result":{"content":[{"type":"text","text":"recovered"}]}}),
+        json!({"kind":"result","result":{"content":[{"type":"text","text":"changed"}]}}),
+        json!({"kind":"result","result":{"content":[]}}),
+        json!({"kind":"result","result":{"content":[{"type":"text","text":"after-empty"}]}}),
+        json!({"kind":"result","width":20,"result":{"content":[{"type":"text","text":"width-change"}]}}),
+        json!({"kind":"result","invalidate":true,"width":20,"result":{"content":[{"type":"text","text":"invalidated"}]}}),
+        json!({"kind":"result","expanded":true,"width":20,"result":{"content":[{"type":"text","text":"expanded-new"}]}}),
+        json!({"kind":"result","width":20,"result":{"content":[{"type":"text","text":"collapsed-after-expanded"}]}}),
+    ]
 }

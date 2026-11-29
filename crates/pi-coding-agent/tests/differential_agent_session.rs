@@ -104,6 +104,97 @@ fn faux() -> pi_ai::providers::faux::FauxProviderHandle {
 }
 
 async fn run_rust(dir: &str) -> Value {
+    let (_faux, session) = create_differential_session(dir).await;
+    let events = capture_differential_session_events(&session);
+    session
+        .prompt("hello", PromptOptions::default())
+        .await
+        .expect("prompt 1");
+    session
+        .set_thinking_level(pi_agent_core::harness::types::ThinkingLevel::High)
+        .expect("set thinking level");
+    session
+        .prompt("second", PromptOptions::default())
+        .await
+        .expect("prompt 2");
+    let cycle = session
+        .cycle_model(pi_coding_agent::core::agent_session::CycleDirection::Forward)
+        .await
+        .expect("cycle");
+    let context_usage = session.get_context_usage();
+    let forking = session.get_user_messages_for_forking();
+    session.record_bash_result(
+        &JsString::from("echo hi"),
+        &pi_coding_agent::core::bash_executor::BashResult {
+            output: JsString::from("hi"),
+            exit_code: Some(0.0),
+            cancelled: false,
+            truncated: false,
+            full_output_path: None,
+        },
+        None,
+    );
+    let stats_after_bash = session.get_session_stats();
+    let export_path = session
+        .export_to_jsonl(Some(&JsString::from(
+            &std::path::Path::new(dir).join("export.jsonl").display().to_string(),
+        )))
+        .expect("export jsonl");
+    let export_lines: Vec<Value> = std::fs::read_to_string(encode_node_utf8(&export_path))
+        .expect("export file")
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("export jsonl line"))
+        .collect();
+    let navigation = navigate_to_first_user(&session).await;
+    let stats = session.get_session_stats();
+    let session_file = session.session_file().expect("session file");
+    let lines: Vec<Value> = std::fs::read_to_string(encode_node_utf8(&session_file))
+        .expect("session file")
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("jsonl line"))
+        .collect();
+    let messages: Vec<Value> = session.messages().iter().map(message_summary).collect();
+    session
+        .set_session_name(Some(&JsString::from("Named session")), None)
+        .expect("name");
+    session.abort().await.expect("abort");
+    session.dispose();
+    let events = events.lock().unwrap().clone();
+    json!({
+        "events": events,
+        "cycle": cycle,
+        "contextUsage": context_usage,
+        "forking": forking,
+        "navigation": navigation,
+        "exportLines": export_lines,
+        "statsAfterBash": {
+            "userMessages": stats_after_bash.user_messages,
+            "assistantMessages": stats_after_bash.assistant_messages,
+            "toolCalls": stats_after_bash.tool_calls,
+            "toolResults": stats_after_bash.tool_results,
+            "totalMessages": stats_after_bash.total_messages,
+        },
+        "stats": {
+            "userMessages": stats.user_messages,
+            "assistantMessages": stats.assistant_messages,
+            "toolCalls": stats.tool_calls,
+            "toolResults": stats.tool_results,
+            "totalMessages": stats.total_messages,
+        },
+        "messages": messages,
+        "lines": lines,
+        "dir": dir,
+    })
+}
+
+async fn create_differential_session(
+    dir: &str,
+) -> (
+    pi_ai::providers::faux::FauxProviderHandle,
+    pi_coding_agent::core::agent_session::AgentSession,
+) {
     let faux = faux();
     let model = faux.get_model(None).expect("faux model");
     let tool_call = |id: &str| {
@@ -180,6 +271,12 @@ async fn run_rust(dir: &str) -> Value {
     .await
     .expect("session");
     let session = result.session;
+    (faux, session)
+}
+
+fn capture_differential_session_events(
+    session: &pi_coding_agent::core::agent_session::AgentSession,
+) -> Arc<std::sync::Mutex<Vec<Value>>> {
     let events = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
     let sink = Arc::clone(&events);
     session.subscribe(Arc::new(move |event| {
@@ -196,46 +293,12 @@ async fn run_rust(dir: &str) -> Value {
         }
         sink.lock().unwrap().push(Value::Object(entry));
     }));
-    session
-        .prompt("hello", PromptOptions::default())
-        .await
-        .expect("prompt 1");
-    session
-        .set_thinking_level(pi_agent_core::harness::types::ThinkingLevel::High)
-        .expect("set thinking level");
-    session
-        .prompt("second", PromptOptions::default())
-        .await
-        .expect("prompt 2");
-    let cycle = session
-        .cycle_model(pi_coding_agent::core::agent_session::CycleDirection::Forward)
-        .await
-        .expect("cycle");
-    let context_usage = session.get_context_usage();
-    let forking = session.get_user_messages_for_forking();
-    session.record_bash_result(
-        &JsString::from("echo hi"),
-        &pi_coding_agent::core::bash_executor::BashResult {
-            output: JsString::from("hi"),
-            exit_code: Some(0.0),
-            cancelled: false,
-            truncated: false,
-            full_output_path: None,
-        },
-        None,
-    );
-    let stats_after_bash = session.get_session_stats();
-    let export_path = session
-        .export_to_jsonl(Some(&JsString::from(
-            &std::path::Path::new(dir).join("export.jsonl").display().to_string(),
-        )))
-        .expect("export jsonl");
-    let export_lines: Vec<Value> = std::fs::read_to_string(encode_node_utf8(&export_path))
-        .expect("export file")
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).expect("export jsonl line"))
-        .collect();
+    events
+}
+
+async fn navigate_to_first_user(
+    session: &pi_coding_agent::core::agent_session::AgentSession,
+) -> pi_coding_agent::core::agent_session::NavigateTreeResult {
     let first_user_entry = session
         .session_manager()
         .get_entries()
@@ -250,7 +313,7 @@ async fn run_rust(dir: &str) -> Value {
         })
         .and_then(|entry| entry.id().cloned())
         .expect("first user entry");
-    let navigation = session
+    session
         .navigate_tree(
             &first_user_entry,
             pi_coding_agent::core::agent_session::NavigateTreeOptions {
@@ -261,47 +324,7 @@ async fn run_rust(dir: &str) -> Value {
             },
         )
         .await
-        .expect("navigate");
-    let stats = session.get_session_stats();
-    let session_file = session.session_file().expect("session file");
-    let lines: Vec<Value> = std::fs::read_to_string(encode_node_utf8(&session_file))
-        .expect("session file")
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).expect("jsonl line"))
-        .collect();
-    let messages: Vec<Value> = session.messages().iter().map(message_summary).collect();
-    session
-        .set_session_name(Some(&JsString::from("Named session")), None)
-        .expect("name");
-    session.abort().await.expect("abort");
-    session.dispose();
-    let events = events.lock().unwrap().clone();
-    json!({
-        "events": events,
-        "cycle": cycle,
-        "contextUsage": context_usage,
-        "forking": forking,
-        "navigation": navigation,
-        "exportLines": export_lines,
-        "statsAfterBash": {
-            "userMessages": stats_after_bash.user_messages,
-            "assistantMessages": stats_after_bash.assistant_messages,
-            "toolCalls": stats_after_bash.tool_calls,
-            "toolResults": stats_after_bash.tool_results,
-            "totalMessages": stats_after_bash.total_messages,
-        },
-        "stats": {
-            "userMessages": stats.user_messages,
-            "assistantMessages": stats.assistant_messages,
-            "toolCalls": stats.tool_calls,
-            "toolResults": stats.tool_results,
-            "totalMessages": stats.total_messages,
-        },
-        "messages": messages,
-        "lines": lines,
-        "dir": dir,
-    })
+        .expect("navigate")
 }
 
 fn event_name_and_value(event: &pi_coding_agent::core::agent_session::AgentSessionEvent) -> (String, Option<Value>) {
