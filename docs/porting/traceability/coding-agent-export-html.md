@@ -103,3 +103,5 @@ compilation remains blocked. replacement-export-1 has zero export_html primaries
 (before the new write-error fixture/boundary correction). Canonical replacement
 leaf proof is separate:9 tests/180 Node differential cases PASS; do not infer
 HTML runtime PASS from that leaf result.
+
+Bug hunt 2026-11-29: default output name uses Node `basename(path, ".jsonl")`, which keeps a name equal to the suffix. Proof: `default_output_path_keeps_a_name_equal_to_the_suffix`.

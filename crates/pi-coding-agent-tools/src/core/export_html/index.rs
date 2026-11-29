@@ -435,9 +435,21 @@ fn pre_render_custom_tools(
 }
 
 /// `basename(path, suffix)` from `node:path`.
+/// Node keeps a name that equals the suffix (`basename("/tmp/.jsonl", ".jsonl")` is `.jsonl`).
 fn basename(path: &JsString, suffix: &str) -> JsString {
     let name = node_basename(path);
+    if name == suffix {
+        return name;
+    }
     name.strip_suffix(suffix).unwrap_or(name)
+}
+
+#[cfg(test)]
+#[test]
+fn default_output_path_keeps_a_name_equal_to_the_suffix() {
+    assert_eq!(basename(&JsString::from("/tmp/.jsonl"), ".jsonl"), ".jsonl");
+    assert_eq!(basename(&JsString::from("/tmp/a.jsonl"), ".jsonl"), "a");
+    assert_eq!(basename(&JsString::from("/tmp/a"), ".jsonl"), "a");
 }
 
 fn default_output_path(input_path: &JsString) -> JsString {
