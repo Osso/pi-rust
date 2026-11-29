@@ -14454,22 +14454,25 @@ mod ui_tests {
                 mode.clipboard_temp_files.borrow_mut().track(js_path(&referenced));
                 mode.clipboard_temp_files.borrow_mut().track(js_path(&unreferenced));
 
+                // The steer aborts the blocked first stream before any block starts (frozen steering
+                // interruption), so every scripted response waits until after disposal; otherwise the
+                // run can settle before `stop()`.
                 let entered = Arc::new(tokio::sync::Notify::new());
-                let release = Arc::new(tokio::sync::Notify::new());
-                let response_entered = Arc::clone(&entered);
-                let response_release = Arc::clone(&release);
-                faux.set_responses(vec![
+                let release = Arc::new(tokio::sync::Semaphore::new(0));
+                let gated = |text: &'static str| {
+                    let entered = Arc::clone(&entered);
+                    let release = Arc::clone(&release);
                     pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
-                        let entered = Arc::clone(&response_entered);
-                        let release = Arc::clone(&response_release);
+                        let entered = Arc::clone(&entered);
+                        let release = Arc::clone(&release);
                         Box::pin(async move {
                             entered.notify_one();
-                            release.notified().await;
-                            Ok(faux_assistant_message("Working", Default::default()))
+                            release.acquire().await.expect("release gate").forget();
+                            Ok(faux_assistant_message(text, Default::default()))
                         })
-                    })),
-                    faux_assistant_message("Described", Default::default()).into(),
-                ]);
+                    }))
+                };
+                faux.set_responses(vec![gated("Working"), gated("Described")]);
 
                 let session = mode.session();
                 let initial =
@@ -14494,7 +14497,7 @@ mod ui_tests {
                 assert!(!referenced.exists());
                 assert!(!unreferenced.exists(), "disposal should clean every tracked file");
 
-                release.notify_one();
+                release.add_permits(2);
                 tokio::time::timeout(Duration::from_secs(5), initial)
                     .await
                     .expect("agent run should settle")
