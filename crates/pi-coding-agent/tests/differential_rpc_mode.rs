@@ -879,22 +879,7 @@ fn rpc_external_core_boundaries_reject_instead_of_coercing_or_dropping() {
             "{error}"
         );
     }
-    for (index, command) in [
-        json!({"type":"set_thinking_level","level":"medium-high"}),
-        json!({"type":"set_thinking_level"}),
-        json!({"type":"set_steering_mode","mode":"one_at_a_time"}),
-        json!({"type":"set_follow_up_mode","mode":"one_at_a_time"}),
-        json!({"type":"prompt","message":"x","streamingBehavior":"follow_up"}),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut command = command;
-        command["id"] = json!(format!("invalid-choice-{index}"));
-        let (source, native) = session.command(command);
-        session.assert_same(&source, &native);
-        assert_eq!(serde_json::from_str::<Value>(&native).unwrap()["success"], false);
-    }
+    assert_rpc_invalid_choices_match_frozen(&mut session);
     let (source, native) = session.command(json!({"id":"image-extra","type":"prompt","message":"x","images":[{"type":"image","data":"YQ==","mimeType":"image/png","extra":1}]}));
     session.assert_same(&source, &native);
     assert_eq!(serde_json::from_str::<Value>(&native).unwrap()["success"], true);
@@ -920,6 +905,26 @@ fn rpc_external_core_boundaries_reject_instead_of_coercing_or_dropping() {
     let (_, native_code, native_error) = session.rust.finish();
     assert_eq!(source_code, native_code);
     assert_eq!(source_error, native_error);
+}
+
+/// Unknown string choices report the frozen `Invalid …` errors.
+fn assert_rpc_invalid_choices_match_frozen(session: &mut Session) {
+    for (index, command) in [
+        json!({"type":"set_thinking_level","level":"medium-high"}),
+        json!({"type":"set_thinking_level"}),
+        json!({"type":"set_steering_mode","mode":"one_at_a_time"}),
+        json!({"type":"set_follow_up_mode","mode":"one_at_a_time"}),
+        json!({"type":"prompt","message":"x","streamingBehavior":"follow_up"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut command = command;
+        command["id"] = json!(format!("invalid-choice-{index}"));
+        let (source, native) = session.command(command);
+        session.assert_same(&source, &native);
+        assert_eq!(serde_json::from_str::<Value>(&native).unwrap()["success"], false);
+    }
 }
 
 fn assert_rpc_image_scalar_errors(session: &mut Session) {
