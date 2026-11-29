@@ -656,20 +656,107 @@ pub fn resolve_cli_model(
         });
     }
 
+    let cli_provider = options.cli_provider.as_deref().filter(|provider| !provider.is_empty());
+    let (mut provider, mut pattern, inferred_provider) =
+        match resolve_cli_provider_pattern(cli_model, cli_provider, &available_models) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                return Ok(ResolveCliModelResult {
+                    error: Some(error),
+                    ..Default::default()
+                });
+            }
+        };
+
+    if provider.is_none()
+        && let Some(result) = resolve_unscoped_exact_cli_model(
+            cli_model,
+            &available_models,
+            registry,
+            options.inline_api_key,
+            &mut provider,
+        )?
+    {
+        return Ok(result);
+    }
+
+    if cli_provider.is_some()
+        && let Some(provider) = &provider
+    {
+        let prefix = js_format!("{}/", provider);
+        if starts_with_case_insensitive(cli_model, &prefix) {
+            pattern = cli_model.slice(prefix.len(), cli_model.len());
+        }
+    }
+
+    let parsed = parse_cli_model_candidates(
+        &pattern,
+        provider.as_deref(),
+        &available_models,
+        registry,
+        options.inline_api_key,
+    )?;
+    let warning = parsed.warning.clone();
+    if let Some(model) = parsed.model {
+        if inferred_provider
+            && let Some(raw_match) = select_authenticated_raw_cli_model(
+                cli_model,
+                parsed.thinking_level,
+                &model,
+                &available_models,
+                registry,
+                options.inline_api_key,
+            )?
+        {
+            return Ok(ResolveCliModelResult {
+                model: Some(raw_match),
+                thinking_level: parsed.thinking_level,
+                warning: None,
+                error: None,
+            });
+        }
+        return Ok(ResolveCliModelResult {
+            model: Some(model),
+            thinking_level: parsed.thinking_level,
+            warning,
+            error: None,
+        });
+    }
+
+    if inferred_provider
+        && let Some(result) =
+            resolve_inferred_provider_fallback(cli_model, &available_models, registry, options.inline_api_key)?
+    {
+        return Ok(result);
+    }
+
+    if let Some(provider) = &provider
+        && let Some(result) = resolve_custom_cli_model(provider, &pattern, &available_models, options, warning.as_ref())
+    {
+        return Ok(result);
+    }
+
+    let display = match &provider {
+        Some(provider) => js_format!("{}/{}", provider, pattern),
+        None => cli_model.clone(),
+    };
+    Ok(not_found_cli_model(display, warning))
+}
+
+fn resolve_cli_provider_pattern(
+    cli_model: &JsString,
+    cli_provider: Option<&str>,
+    available_models: &[Model],
+) -> Result<(Option<String>, JsString, bool), JsString> {
     let mut provider_map = IndexMap::new();
-    for model in &available_models {
+    for model in available_models {
         provider_map.insert(JsString::from(&model.provider).to_lowercase(), model.provider.clone());
     }
-    let cli_provider = options.cli_provider.as_deref().filter(|provider| !provider.is_empty());
     let mut provider = cli_provider.and_then(|requested| find_provider(&provider_map, requested));
     if let Some(requested) = cli_provider.filter(|_| provider.is_none()) {
-        return Ok(ResolveCliModelResult {
-            error: Some(
-                format!("Unknown provider \"{requested}\". Use --list-models to see available providers/models.")
-                    .into(),
-            ),
-            ..Default::default()
-        });
+        return Err(
+            format!("Unknown provider \"{requested}\". Use --list-models to see available providers/models.").into(),
+        );
     }
 
     let mut pattern = cli_model.clone();
@@ -685,70 +772,79 @@ pub fn resolve_cli_model(
         }
     }
 
-    if provider.is_none() {
-        let lower = cli_model.to_lowercase();
-        let find_exact = |id: &JsString| -> Vec<Model> {
-            available_models
-                .iter()
-                .filter(|model| {
-                    JsString::from(&model.id).to_lowercase() == *id
-                        || js_format!("{}/{}", model.provider, model.id).to_lowercase() == *id
-                })
-                .cloned()
-                .collect()
-        };
-        let mut exact_matches = find_exact(&lower);
-        let colon = lower.units().iter().rposition(|unit| *unit == b':' as u16);
-        let by_base_id = exact_matches.is_empty()
-            && colon.is_some_and(|colon| parse_thinking_level(&lower.slice(colon + 1, lower.len())).is_some());
-        if by_base_id && let Some(colon) = colon {
-            exact_matches = find_exact(&lower.slice(0, colon));
-        }
-        let (choice, choice_error) = choose_exact_model(cli_model, &exact_matches, registry, options.inline_api_key)?;
-        if let Some(model) = choice {
-            if !by_base_id {
-                return Ok(ResolveCliModelResult {
-                    model: Some(model),
-                    ..Default::default()
-                });
-            }
-            provider = Some(model.provider);
-        } else if let Some(error) = choice_error {
-            return Ok(ResolveCliModelResult {
-                error: Some(error),
+    Ok((provider, pattern, inferred_provider))
+}
+
+fn find_exact_cli_models(available_models: &[Model], id: &JsString) -> Vec<Model> {
+    available_models
+        .iter()
+        .filter(|model| {
+            JsString::from(&model.id).to_lowercase() == *id
+                || js_format!("{}/{}", model.provider, model.id).to_lowercase() == *id
+        })
+        .cloned()
+        .collect()
+}
+
+fn resolve_unscoped_exact_cli_model(
+    cli_model: &JsString,
+    available_models: &[Model],
+    registry: &dyn ModelResolverRegistry,
+    inline_api_key: bool,
+    provider: &mut Option<String>,
+) -> Result<Option<ResolveCliModelResult>, NativeNodeError> {
+    let lower = cli_model.to_lowercase();
+    let mut exact_matches = find_exact_cli_models(available_models, &lower);
+    let colon = lower.units().iter().rposition(|unit| *unit == b':' as u16);
+    let by_base_id = exact_matches.is_empty()
+        && colon.is_some_and(|colon| parse_thinking_level(&lower.slice(colon + 1, lower.len())).is_some());
+    if by_base_id && let Some(colon) = colon {
+        exact_matches = find_exact_cli_models(available_models, &lower.slice(0, colon));
+    }
+    let (choice, choice_error) = choose_exact_model(cli_model, &exact_matches, registry, inline_api_key)?;
+    if let Some(model) = choice {
+        if !by_base_id {
+            return Ok(Some(ResolveCliModelResult {
+                model: Some(model),
                 ..Default::default()
-            });
-        } else {
-            for id in disabled_model_ids(cli_model) {
-                if let Ok(id) = id.to_utf8()
-                    && registry.has_disabled_model_id(&id)
-                {
-                    return Ok(not_found_cli_model(cli_model.clone(), None));
-                }
+            }));
+        }
+        *provider = Some(model.provider);
+    } else if let Some(error) = choice_error {
+        return Ok(Some(ResolveCliModelResult {
+            error: Some(error),
+            ..Default::default()
+        }));
+    } else {
+        for id in disabled_model_ids(cli_model) {
+            if let Ok(id) = id.to_utf8()
+                && registry.has_disabled_model_id(&id)
+            {
+                return Ok(Some(not_found_cli_model(cli_model.clone(), None)));
             }
         }
     }
+    Ok(None)
+}
 
-    if cli_provider.is_some()
-        && let Some(provider) = &provider
-    {
-        let prefix = js_format!("{}/", provider);
-        if starts_with_case_insensitive(cli_model, &prefix) {
-            pattern = cli_model.slice(prefix.len(), cli_model.len());
-        }
-    }
-
-    let candidates: Vec<Model> = match &provider {
+fn parse_cli_model_candidates(
+    pattern: &JsString,
+    provider: Option<&str>,
+    available_models: &[Model],
+    registry: &dyn ModelResolverRegistry,
+    inline_api_key: bool,
+) -> Result<ParsedModelResult, NativeNodeError> {
+    let candidates: Vec<Model> = match provider {
         Some(provider) => available_models
             .iter()
-            .filter(|model| &model.provider == provider)
+            .filter(|model| model.provider == provider)
             .cloned()
             .collect(),
-        None => available_models.clone(),
+        None => available_models.to_vec(),
     };
     let parse = |models: &[Model]| {
         parse_model_pattern(
-            &pattern,
+            pattern,
             models,
             ParseModelPatternOptions {
                 allow_invalid_thinking_level_fallback: Some(false),
@@ -758,7 +854,7 @@ pub fn resolve_cli_model(
     let parsed = if provider.is_none() {
         let mut authenticated = Vec::new();
         for model in &candidates {
-            if has_cli_selection_auth(model, registry, options.inline_api_key)? {
+            if has_cli_selection_auth(model, registry, inline_api_key)? {
                 authenticated.push(model.clone());
             }
         }
@@ -771,135 +867,130 @@ pub fn resolve_cli_model(
     } else {
         parse(&candidates)
     };
-    let warning = parsed.warning.clone();
-    if let Some(model) = parsed.model {
-        if inferred_provider {
-            let raw_id = if parsed.thinking_level.is_some() {
-                cli_model
-                    .units()
-                    .iter()
-                    .rposition(|unit| *unit == b':' as u16)
-                    .map(|colon| cli_model.slice(0, colon))
-                    .unwrap_or_else(|| cli_model.clone())
-            } else {
-                cli_model.clone()
-            };
-            let raw_id = raw_id.to_lowercase();
-            let raw_exact_matches: Vec<&Model> = available_models
-                .iter()
-                .filter(|candidate| {
-                    JsString::from(&candidate.id).to_lowercase() == raw_id
-                        && !models_are_equal(Some(candidate), Some(&model))
-                })
-                .collect();
-            if !raw_exact_matches.is_empty() && !has_cli_selection_auth(&model, registry, options.inline_api_key)? {
-                let mut authenticated = Vec::new();
-                for candidate in &raw_exact_matches {
-                    if has_cli_selection_auth(candidate, registry, options.inline_api_key)? {
-                        authenticated.push(candidate);
-                    }
-                }
-                if authenticated.len() == 1 {
-                    return Ok(ResolveCliModelResult {
-                        model: Some((*authenticated[0]).clone()),
-                        thinking_level: parsed.thinking_level,
-                        warning: None,
-                        error: None,
-                    });
-                }
+    Ok(parsed)
+}
+
+fn select_authenticated_raw_cli_model(
+    cli_model: &JsString,
+    thinking_level: Option<ThinkingLevel>,
+    model: &Model,
+    available_models: &[Model],
+    registry: &dyn ModelResolverRegistry,
+    inline_api_key: bool,
+) -> Result<Option<Model>, NativeNodeError> {
+    let raw_id = if thinking_level.is_some() {
+        cli_model
+            .units()
+            .iter()
+            .rposition(|unit| *unit == b':' as u16)
+            .map(|colon| cli_model.slice(0, colon))
+            .unwrap_or_else(|| cli_model.clone())
+    } else {
+        cli_model.clone()
+    };
+    let raw_id = raw_id.to_lowercase();
+    let raw_exact_matches: Vec<&Model> = available_models
+        .iter()
+        .filter(|candidate| {
+            JsString::from(&candidate.id).to_lowercase() == raw_id && !models_are_equal(Some(candidate), Some(model))
+        })
+        .collect();
+    if !raw_exact_matches.is_empty() && !has_cli_selection_auth(model, registry, inline_api_key)? {
+        let mut authenticated = Vec::new();
+        for candidate in &raw_exact_matches {
+            if has_cli_selection_auth(candidate, registry, inline_api_key)? {
+                authenticated.push(candidate);
             }
         }
-        return Ok(ResolveCliModelResult {
+        if authenticated.len() == 1 {
+            return Ok(Some((*authenticated[0]).clone()));
+        }
+    }
+    Ok(None)
+}
+
+fn resolve_inferred_provider_fallback(
+    cli_model: &JsString,
+    available_models: &[Model],
+    registry: &dyn ModelResolverRegistry,
+    inline_api_key: bool,
+) -> Result<Option<ResolveCliModelResult>, NativeNodeError> {
+    let lower = cli_model.to_lowercase();
+    let exact_matches = find_exact_cli_models(available_models, &lower);
+    let (choice, choice_error) = choose_exact_model(cli_model, &exact_matches, registry, inline_api_key)?;
+    if choice.is_some() || choice_error.is_some() {
+        return Ok(Some(ResolveCliModelResult {
+            model: choice,
+            warning: None,
+            thinking_level: None,
+            error: choice_error,
+        }));
+    }
+    let fallback = parse_model_pattern(
+        cli_model,
+        available_models,
+        ParseModelPatternOptions {
+            allow_invalid_thinking_level_fallback: Some(false),
+        },
+    );
+    if let Some(model) = fallback.model {
+        return Ok(Some(ResolveCliModelResult {
             model: Some(model),
-            thinking_level: parsed.thinking_level,
-            warning,
+            thinking_level: fallback.thinking_level,
+            warning: fallback.warning,
+            error: None,
+        }));
+    }
+    Ok(None)
+}
+
+fn resolve_custom_cli_model(
+    provider: &str,
+    pattern: &JsString,
+    available_models: &[Model],
+    options: &ResolveCliModelOptions,
+    warning: Option<&JsString>,
+) -> Option<ResolveCliModelResult> {
+    let (fallback_pattern, fallback_thinking) = split_fallback_thinking(pattern, options.cli_thinking.is_none());
+    if let Some(fallback_model) = build_fallback_model(
+        provider,
+        &match fallback_pattern.to_utf8() {
+            Ok(id) => id,
+            Err(_) => {
+                return Some(ResolveCliModelResult {
+                    error: Some("Model ID contains unpaired UTF-16 units".into()),
+                    ..Default::default()
+                });
+            }
+        },
+        available_models,
+    ) {
+        let requested_thinking = options.cli_thinking.or(fallback_thinking);
+        let mut model = fallback_model;
+        if requested_thinking.is_some_and(|level| level != ThinkingLevel::Off) {
+            model.reasoning = true;
+        }
+        let fallback_warning = match warning {
+            Some(warning) => js_format!(
+                "{} Model \"{}\" not found for provider \"{}\". Using custom model id.",
+                warning,
+                fallback_pattern,
+                provider
+            ),
+            None => js_format!(
+                "Model \"{}\" not found for provider \"{}\". Using custom model id.",
+                fallback_pattern,
+                provider
+            ),
+        };
+        return Some(ResolveCliModelResult {
+            model: Some(model),
+            thinking_level: fallback_thinking,
+            warning: Some(fallback_warning),
             error: None,
         });
     }
-
-    if inferred_provider {
-        let lower = cli_model.to_lowercase();
-        let exact_matches: Vec<Model> = available_models
-            .iter()
-            .filter(|candidate| {
-                JsString::from(&candidate.id).to_lowercase() == lower
-                    || js_format!("{}/{}", candidate.provider, candidate.id).to_lowercase() == lower
-            })
-            .cloned()
-            .collect();
-        let (choice, choice_error) = choose_exact_model(cli_model, &exact_matches, registry, options.inline_api_key)?;
-        if choice.is_some() || choice_error.is_some() {
-            return Ok(ResolveCliModelResult {
-                model: choice,
-                warning: None,
-                thinking_level: None,
-                error: choice_error,
-            });
-        }
-        let fallback = parse_model_pattern(
-            cli_model,
-            &available_models,
-            ParseModelPatternOptions {
-                allow_invalid_thinking_level_fallback: Some(false),
-            },
-        );
-        if let Some(model) = fallback.model {
-            return Ok(ResolveCliModelResult {
-                model: Some(model),
-                thinking_level: fallback.thinking_level,
-                warning: fallback.warning,
-                error: None,
-            });
-        }
-    }
-
-    if let Some(provider) = &provider {
-        let (fallback_pattern, fallback_thinking) = split_fallback_thinking(&pattern, options.cli_thinking.is_none());
-        if let Some(fallback_model) = build_fallback_model(
-            provider,
-            &match fallback_pattern.to_utf8() {
-                Ok(id) => id,
-                Err(_) => {
-                    return Ok(ResolveCliModelResult {
-                        error: Some("Model ID contains unpaired UTF-16 units".into()),
-                        ..Default::default()
-                    });
-                }
-            },
-            &available_models,
-        ) {
-            let requested_thinking = options.cli_thinking.or(fallback_thinking);
-            let mut model = fallback_model;
-            if requested_thinking.is_some_and(|level| level != ThinkingLevel::Off) {
-                model.reasoning = true;
-            }
-            let fallback_warning = match &warning {
-                Some(warning) => js_format!(
-                    "{} Model \"{}\" not found for provider \"{}\". Using custom model id.",
-                    warning,
-                    fallback_pattern,
-                    provider
-                ),
-                None => js_format!(
-                    "Model \"{}\" not found for provider \"{}\". Using custom model id.",
-                    fallback_pattern,
-                    provider
-                ),
-            };
-            return Ok(ResolveCliModelResult {
-                model: Some(model),
-                thinking_level: fallback_thinking,
-                warning: Some(fallback_warning),
-                error: None,
-            });
-        }
-    }
-
-    let display = match &provider {
-        Some(provider) => js_format!("{}/{}", provider, pattern),
-        None => cli_model.clone(),
-    };
-    Ok(not_found_cli_model(display, warning))
+    None
 }
 
 fn find_provider(provider_map: &IndexMap<JsString, String>, requested: impl Into<JsString>) -> Option<String> {
