@@ -90,47 +90,7 @@ fn non_git_dir() -> std::path::PathBuf {
 async fn rust_results(cases: &[Value]) -> Vec<Value> {
     let mut results = Vec::new();
     for case in cases {
-        let usage = case.get("usage").cloned().unwrap_or_else(|| json!({}));
-        let mut session = SessionManager::in_memory(Some(&JsString::from("/tmp/project")), None).expect("session");
-        session
-            .append_message(assistant_message(
-                usage.get("input").and_then(Value::as_f64).unwrap_or(0.0),
-                usage.get("output").and_then(Value::as_f64).unwrap_or(0.0),
-                usage.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
-            ))
-            .expect("assistant");
-        if let Some(name) = case.get("sessionName").and_then(Value::as_str) {
-            session
-                .set_session_name(Some(&JsString::from(name)), None)
-                .expect("session name");
-        }
-
-        let context_usage = case.get("contextUsage").and_then(|usage| {
-            Some(ContextUsage {
-                tokens: usage.get("tokens").and_then(Value::as_f64),
-                context_window: usage.get("contextWindow").and_then(Value::as_f64)?,
-                percent: usage.get("percent").and_then(Value::as_f64),
-            })
-        });
-        let model_value = case.get("model").and_then(|value| value.as_object()).map(|value| {
-            model(
-                value.get("id").and_then(Value::as_str).unwrap_or("test-model"),
-                value.get("provider").and_then(Value::as_str).unwrap_or("test"),
-                value.get("contextWindow").and_then(Value::as_f64).unwrap_or(272_000.0),
-                value.get("reasoning").and_then(Value::as_bool).unwrap_or(false),
-            )
-        });
-        let thinking_level = match case.get("thinkingLevel").and_then(Value::as_str) {
-            Some("high") => ThinkingLevel::High,
-            _ => ThinkingLevel::Off,
-        };
-        let runtime = create_extension_runtime();
-        let mut options = HarnessOptions::new("/tmp/project");
-        options.session_manager = Arc::new(Mutex::new(session));
-        options.model = model_value;
-        options.thinking_level = thinking_level;
-        options.context_usage = context_usage;
-        let harness = Harness::new(Vec::new(), runtime, options).await;
+        let harness = create_footer_case_harness(case).await;
 
         let footer_data = Arc::new(FooterDataProvider::new(JsString::from(
             (if case.get("gitBranch").and_then(Value::as_str).is_some() {
@@ -155,61 +115,7 @@ async fn rust_results(cases: &[Value]) -> Vec<Value> {
                 );
             }
         }
-        if let Some(override_value) = case.get("override") {
-            let mut override_session =
-                SessionManager::in_memory(Some(&JsString::from("/tmp/child")), None).expect("child session");
-            let override_usage = override_value.get("usage").cloned().unwrap_or_else(|| json!({}));
-            override_session
-                .append_message(assistant_message(
-                    override_usage.get("input").and_then(Value::as_f64).unwrap_or(0.0),
-                    override_usage.get("output").and_then(Value::as_f64).unwrap_or(0.0),
-                    override_usage.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
-                ))
-                .expect("child assistant");
-            if let Some(name) = override_value.get("sessionName").and_then(Value::as_str) {
-                override_session
-                    .set_session_name(Some(&JsString::from(name)), None)
-                    .expect("child session name");
-            }
-            let override_model = override_value.get("model").and_then(|value| {
-                Some(model(
-                    value.get("id").and_then(Value::as_str)?,
-                    value.get("provider").and_then(Value::as_str)?,
-                    value.get("contextWindow").and_then(Value::as_f64)?,
-                    value.get("reasoning").and_then(Value::as_bool).unwrap_or(false),
-                ))
-            });
-            let override_context = override_value.get("contextUsage").and_then(|usage| {
-                Some(FooterContextUsage {
-                    tokens: usage.get("tokens").and_then(Value::as_f64),
-                    context_window: usage.get("contextWindow").and_then(Value::as_f64)?,
-                    percent: usage.get("percent").and_then(Value::as_f64),
-                })
-            });
-            footer_data.set_session_override(FooterSessionOverride {
-                cwd: JsString::from(
-                    override_value
-                        .get("cwd")
-                        .and_then(Value::as_str)
-                        .unwrap_or("/tmp/child")
-                        .to_owned(),
-                ),
-                session_manager: Some(
-                    pi_coding_agent::core::readonly_session_manager::create_readonly_session_manager(Arc::new(
-                        Mutex::new(override_session),
-                    )),
-                ),
-                model: override_model,
-                thinking_level: JsString::from(
-                    override_value
-                        .get("thinkingLevel")
-                        .and_then(Value::as_str)
-                        .unwrap_or("off")
-                        .to_owned(),
-                ),
-                context_usage: override_context,
-            });
-        }
+        apply_footer_case_override(&footer_data, case);
         let counts = case.get("agentCounts").and_then(|counts| {
             Some(DefaultFooterAgentLifecycleCounts {
                 running: counts.get("running").and_then(Value::as_i64)?,
@@ -253,6 +159,108 @@ async fn rust_results(cases: &[Value]) -> Vec<Value> {
         }));
     }
     results
+}
+
+async fn create_footer_case_harness(case: &Value) -> Harness {
+    let usage = case.get("usage").cloned().unwrap_or_else(|| json!({}));
+    let mut session = SessionManager::in_memory(Some(&JsString::from("/tmp/project")), None).expect("session");
+    session
+        .append_message(assistant_message(
+            usage.get("input").and_then(Value::as_f64).unwrap_or(0.0),
+            usage.get("output").and_then(Value::as_f64).unwrap_or(0.0),
+            usage.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
+        ))
+        .expect("assistant");
+    if let Some(name) = case.get("sessionName").and_then(Value::as_str) {
+        session
+            .set_session_name(Some(&JsString::from(name)), None)
+            .expect("session name");
+    }
+
+    let context_usage = case.get("contextUsage").and_then(|usage| {
+        Some(ContextUsage {
+            tokens: usage.get("tokens").and_then(Value::as_f64),
+            context_window: usage.get("contextWindow").and_then(Value::as_f64)?,
+            percent: usage.get("percent").and_then(Value::as_f64),
+        })
+    });
+    let model_value = case.get("model").and_then(|value| value.as_object()).map(|value| {
+        model(
+            value.get("id").and_then(Value::as_str).unwrap_or("test-model"),
+            value.get("provider").and_then(Value::as_str).unwrap_or("test"),
+            value.get("contextWindow").and_then(Value::as_f64).unwrap_or(272_000.0),
+            value.get("reasoning").and_then(Value::as_bool).unwrap_or(false),
+        )
+    });
+    let thinking_level = match case.get("thinkingLevel").and_then(Value::as_str) {
+        Some("high") => ThinkingLevel::High,
+        _ => ThinkingLevel::Off,
+    };
+    let runtime = create_extension_runtime();
+    let mut options = HarnessOptions::new("/tmp/project");
+    options.session_manager = Arc::new(Mutex::new(session));
+    options.model = model_value;
+    options.thinking_level = thinking_level;
+    options.context_usage = context_usage;
+    Harness::new(Vec::new(), runtime, options).await
+}
+
+fn apply_footer_case_override(footer_data: &FooterDataProvider, case: &Value) {
+    if let Some(override_value) = case.get("override") {
+        let mut override_session =
+            SessionManager::in_memory(Some(&JsString::from("/tmp/child")), None).expect("child session");
+        let override_usage = override_value.get("usage").cloned().unwrap_or_else(|| json!({}));
+        override_session
+            .append_message(assistant_message(
+                override_usage.get("input").and_then(Value::as_f64).unwrap_or(0.0),
+                override_usage.get("output").and_then(Value::as_f64).unwrap_or(0.0),
+                override_usage.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
+            ))
+            .expect("child assistant");
+        if let Some(name) = override_value.get("sessionName").and_then(Value::as_str) {
+            override_session
+                .set_session_name(Some(&JsString::from(name)), None)
+                .expect("child session name");
+        }
+        let override_model = override_value.get("model").and_then(|value| {
+            Some(model(
+                value.get("id").and_then(Value::as_str)?,
+                value.get("provider").and_then(Value::as_str)?,
+                value.get("contextWindow").and_then(Value::as_f64)?,
+                value.get("reasoning").and_then(Value::as_bool).unwrap_or(false),
+            ))
+        });
+        let override_context = override_value.get("contextUsage").and_then(|usage| {
+            Some(FooterContextUsage {
+                tokens: usage.get("tokens").and_then(Value::as_f64),
+                context_window: usage.get("contextWindow").and_then(Value::as_f64)?,
+                percent: usage.get("percent").and_then(Value::as_f64),
+            })
+        });
+        footer_data.set_session_override(FooterSessionOverride {
+            cwd: JsString::from(
+                override_value
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .unwrap_or("/tmp/child")
+                    .to_owned(),
+            ),
+            session_manager: Some(
+                pi_coding_agent::core::readonly_session_manager::create_readonly_session_manager(Arc::new(Mutex::new(
+                    override_session,
+                ))),
+            ),
+            model: override_model,
+            thinking_level: JsString::from(
+                override_value
+                    .get("thinkingLevel")
+                    .and_then(Value::as_str)
+                    .unwrap_or("off")
+                    .to_owned(),
+            ),
+            context_usage: override_context,
+        });
+    }
 }
 
 #[tokio::test]

@@ -71,6 +71,14 @@ fn assistant(text: &str, stop_reason: &str, with_tool_call: bool) -> Value {
 fn matches_typescript_goal_parsing_args_presentation_and_turn_classification() {
     let mut oracle = oracle();
 
+    assert_goal_args_and_parsing(&mut oracle);
+
+    assert_goal_scope_and_presentation(&mut oracle);
+
+    assert_goal_turn_classification(&mut oracle);
+}
+
+fn assert_goal_args_and_parsing(oracle: &mut oracle::TsOracle) {
     let args_cases = [
         "",
         "   ",
@@ -151,7 +159,9 @@ fn matches_typescript_goal_parsing_args_presentation_and_turn_classification() {
         .map(|value| pi_js_compat::js_json::to_value(&parse_goal_json(&JsString::from(*value))).unwrap())
         .collect();
     assert_eq!(Value::Array(actual), output["output"]);
+}
 
+fn assert_goal_scope_and_presentation(oracle: &mut oracle::TsOracle) {
     let dedupe_cases = [
         ("Ship A; Ship B", "Ship A"),
         ("Ship A; Ship A; Ship B", "Ship A"),
@@ -221,7 +231,9 @@ fn matches_typescript_goal_parsing_args_presentation_and_turn_classification() {
         })
         .collect();
     assert_eq!(Value::Array(actual), output["output"]);
+}
 
+fn assert_goal_turn_classification(oracle: &mut oracle::TsOracle) {
     let events = [
         json!({"messages": [assistant("still working", "stop", false)], "sessionContinuation": null}),
         json!({"messages": [assistant("", "aborted", false)]}),

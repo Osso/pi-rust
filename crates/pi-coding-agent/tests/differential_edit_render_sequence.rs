@@ -83,94 +83,104 @@ fn compare_edit_histories(selection: &[usize]) {
         if !selection.contains(&case_index) {
             continue;
         }
-        let source_root = tempfile::tempdir().unwrap();
-        let native_root = tempfile::tempdir().unwrap();
-        for root in [&source_root, &native_root] {
-            std::fs::write(root.path().join("file.txt"), "alpha\nbeta\n").unwrap();
-        }
-        let mut request = input.clone();
-        request
-            .as_object_mut()
-            .unwrap()
-            .insert("root".into(), json!(source_root.path()));
-        let expected: JsValue = source.request(&json!({"id":case_index,"cases":[request]}));
-        assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
-        let definition = create_edit_tool_definition(native_root.path().to_str().unwrap(), Default::default());
-        let render_call = definition.render_call.unwrap();
-        let render_result = definition.render_result.unwrap();
-        let state = ToolRenderState::new();
-        let owner = render_owner::RenderOwner::new();
-        owner.bind(&state);
-        let invalidations = Arc::new(AtomicUsize::new(0));
-        let counter = invalidations.clone();
-        let invalidate: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            counter.fetch_add(1, Ordering::SeqCst);
-        });
-        let mut call: Option<ComponentRef> = None;
-        let mut result: Option<ComponentRef> = None;
-        let mut args = JsValue::Null;
-        let mut complete = true;
-        let mut consumed = 0;
-        for (step_index, step) in input["steps"].as_array().unwrap().iter().enumerate() {
-            let kind = step["kind"].as_string().unwrap().to_utf8().unwrap();
-            if kind == "quiet" {
-                owner.yield_for(Duration::from_millis(250));
-            }
-            if kind == "settle" {
-                owner.wait_for(|| invalidations.load(Ordering::SeqCst) > consumed);
-                consumed = invalidations.load(Ordering::SeqCst);
-            }
-            if kind == "call" {
-                args = step["args"].clone();
-                complete = step["complete"].as_bool().unwrap_or(true);
-            }
-            let context = ToolRenderContext {
-                args: args.clone(),
-                tool_call_id: "edit-sequence".into(),
-                invalidate: invalidate.clone(),
-                last_component: if kind == "result" { result.clone() } else { call.clone() },
-                call_component: call.clone(),
-                state: state.clone(),
-                cwd: native_root.path().to_str().unwrap().into(),
-                execution_started: true,
-                args_complete: complete,
-                is_partial: false,
-                expanded: false,
-                show_images: false,
-                is_error: step["isError"] == JsValue::Bool(true),
-            };
-            let reused = if kind == "result" {
-                let value: AgentToolResult = js_json::from_value(&step["result"]).unwrap();
-                let next = render_result(
-                    &value,
-                    &ToolRenderResultOptions {
-                        expanded: false,
-                        is_partial: false,
-                    },
-                    &theme,
-                    &context,
-                )
-                .unwrap();
-                let reused = result.as_ref().is_some_and(|old| std::rc::Rc::ptr_eq(old, &next));
-                result = Some(next);
-                json!(reused)
-            } else {
-                call = Some(render_call(&args, &theme, &context).unwrap());
-                JsValue::Null
-            };
-            let call_lines = call.as_ref().map(|c| c.borrow_mut().render(80));
-            let result_lines = result.as_ref().map(|c| c.borrow_mut().render(80));
-            let actual = json!({"call":call_lines,"result":result_lines,"reused":reused,"invalidations":invalidations.load(Ordering::SeqCst)});
-            if actual != expected["output"][0][step_index] {
-                failures.push(format!(
-                    "case {case_index} step {step_index}: {} != {}",
-                    js_json::stringify_lossless(&actual),
-                    js_json::stringify_lossless(&expected["output"][0][step_index])
-                ));
-            }
-        }
+        compare_edit_history(case_index, input, &mut source, &theme, &mut failures);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn compare_edit_history(
+    case_index: usize,
+    input: &JsValue,
+    source: &mut oracle::TsOracle,
+    theme: &pi_coding_agent::modes::interactive::theme::Theme,
+    failures: &mut Vec<String>,
+) {
+    let source_root = tempfile::tempdir().unwrap();
+    let native_root = tempfile::tempdir().unwrap();
+    for root in [&source_root, &native_root] {
+        std::fs::write(root.path().join("file.txt"), "alpha\nbeta\n").unwrap();
+    }
+    let mut request = input.clone();
+    request
+        .as_object_mut()
+        .unwrap()
+        .insert("root".into(), json!(source_root.path()));
+    let expected: JsValue = source.request(&json!({"id":case_index,"cases":[request]}));
+    assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
+    let definition = create_edit_tool_definition(native_root.path().to_str().unwrap(), Default::default());
+    let render_call = definition.render_call.unwrap();
+    let render_result = definition.render_result.unwrap();
+    let state = ToolRenderState::new();
+    let owner = render_owner::RenderOwner::new();
+    owner.bind(&state);
+    let invalidations = Arc::new(AtomicUsize::new(0));
+    let counter = invalidations.clone();
+    let invalidate: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    let mut call: Option<ComponentRef> = None;
+    let mut result: Option<ComponentRef> = None;
+    let mut args = JsValue::Null;
+    let mut complete = true;
+    let mut consumed = 0;
+    for (step_index, step) in input["steps"].as_array().unwrap().iter().enumerate() {
+        let kind = step["kind"].as_string().unwrap().to_utf8().unwrap();
+        if kind == "quiet" {
+            owner.yield_for(Duration::from_millis(250));
+        }
+        if kind == "settle" {
+            owner.wait_for(|| invalidations.load(Ordering::SeqCst) > consumed);
+            consumed = invalidations.load(Ordering::SeqCst);
+        }
+        if kind == "call" {
+            args = step["args"].clone();
+            complete = step["complete"].as_bool().unwrap_or(true);
+        }
+        let context = ToolRenderContext {
+            args: args.clone(),
+            tool_call_id: "edit-sequence".into(),
+            invalidate: invalidate.clone(),
+            last_component: if kind == "result" { result.clone() } else { call.clone() },
+            call_component: call.clone(),
+            state: state.clone(),
+            cwd: native_root.path().to_str().unwrap().into(),
+            execution_started: true,
+            args_complete: complete,
+            is_partial: false,
+            expanded: false,
+            show_images: false,
+            is_error: step["isError"] == JsValue::Bool(true),
+        };
+        let reused = if kind == "result" {
+            let value: AgentToolResult = js_json::from_value(&step["result"]).unwrap();
+            let next = render_result(
+                &value,
+                &ToolRenderResultOptions {
+                    expanded: false,
+                    is_partial: false,
+                },
+                theme,
+                &context,
+            )
+            .unwrap();
+            let reused = result.as_ref().is_some_and(|old| std::rc::Rc::ptr_eq(old, &next));
+            result = Some(next);
+            json!(reused)
+        } else {
+            call = Some(render_call(&args, theme, &context).unwrap());
+            JsValue::Null
+        };
+        let call_lines = call.as_ref().map(|c| c.borrow_mut().render(80));
+        let result_lines = result.as_ref().map(|c| c.borrow_mut().render(80));
+        let actual = json!({"call":call_lines,"result":result_lines,"reused":reused,"invalidations":invalidations.load(Ordering::SeqCst)});
+        if actual != expected["output"][0][step_index] {
+            failures.push(format!(
+                "case {case_index} step {step_index}: {} != {}",
+                js_json::stringify_lossless(&actual),
+                js_json::stringify_lossless(&expected["output"][0][step_index])
+            ));
+        }
+    }
 }
 
 #[test]

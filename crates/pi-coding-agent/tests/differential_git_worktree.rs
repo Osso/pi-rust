@@ -29,6 +29,18 @@ struct Case {
 }
 
 fn cases() -> Vec<Case> {
+    [
+        successful_worktree_cases(),
+        missing_worktree_base_cases(),
+        worktree_creation_failure_cases(),
+        worktree_path_format_cases(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn successful_worktree_cases() -> Vec<Case> {
     vec![
         Case {
             name: "reuse existing",
@@ -93,6 +105,11 @@ fn cases() -> Vec<Case> {
                 Step::Output { stdout: "" },
             ],
         },
+    ]
+}
+
+fn missing_worktree_base_cases() -> Vec<Case> {
+    vec![
         Case {
             name: "no base",
             cwd: "/repo/project",
@@ -126,6 +143,11 @@ fn cases() -> Vec<Case> {
                 stdout: None,
             }],
         },
+    ]
+}
+
+fn worktree_creation_failure_cases() -> Vec<Case> {
+    vec![
         Case {
             name: "creation failure with stderr",
             cwd: "/repo/project",
@@ -189,6 +211,11 @@ fn cases() -> Vec<Case> {
                 },
             ],
         },
+    ]
+}
+
+fn worktree_path_format_cases() -> Vec<Case> {
+    vec![
         Case {
             name: "crlf worktree list",
             cwd: "/repo/project",
