@@ -82,37 +82,45 @@ pub(super) fn warning_message(warning: &JsString, cwd: &JsString) -> Result<JsSt
         .map_err(|error| error.message)
         .unwrap_or_else(|error| pi_js_compat::js_format!("<failed: {}>", error));
     let config = std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_else(|_| "(unset)".into());
-    let debug = std::env::var("CLAUDE_BRIDGE_DEBUG").as_deref() == Ok("1");
-    let suffix = if debug {
-        let agent = crate::config::get_agent_dir().map_err(|e| CallbackError::new(e.to_string()))?;
-        let agent =
-            Path::new(&agent.to_utf8().map_err(|e| CallbackError::new(e.to_string()))?).join("claude-bridge.log");
-        let path = std::env::var("CLAUDE_BRIDGE_DEBUG_PATH")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(
-                agent
-                    .to_str()
-                    .ok_or_else(|| CallbackError::new("Invalid bridge log path"))?
-                    .into(),
-            );
-        format!(" and attach {path}")
+    let guidance = if std::env::var("CLAUDE_BRIDGE_DEBUG").as_deref() == Ok("1") {
+        let path = super::logging::debug_path()?;
+        let path = path
+            .to_str()
+            .ok_or_else(|| CallbackError::new("Invalid bridge log path"))?;
+        format!("Debug log: {path}")
     } else {
-        " (rerun with CLAUDE_BRIDGE_DEBUG=1 to capture a debug log)".into()
+        "Rerun with CLAUDE_BRIDGE_DEBUG=1 to capture a debug log.".into()
     };
     Ok(pi_js_compat::js_format!(
-        "Session file issue: {}\ncwd={} realpath={} CLAUDE_CONFIG_DIR={}\nPlease copy and paste this message into a new issue at https://github.com/elidickinson/pi-claude-bridge/issues/new{}",
+        "Session file issue: {}\ncwd={} realpath={} CLAUDE_CONFIG_DIR={}\n{}",
         warning,
         cwd,
         realpath,
         config,
-        suffix
+        guidance
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn warning_message_gives_debug_log_guidance_without_an_issue_tracker_link() {
+        let message = warning_message(&"bad record".into(), &"/".into()).unwrap();
+        let message = pi_js_compat::js_json::encode_node_utf8(&message);
+        assert!(
+            message.starts_with("Session file issue: bad record\ncwd=/ realpath=/ "),
+            "{message}"
+        );
+        if std::env::var("CLAUDE_BRIDGE_DEBUG").as_deref() != Ok("1") {
+            assert!(
+                message.ends_with("\nRerun with CLAUDE_BRIDGE_DEBUG=1 to capture a debug log."),
+                "{message}"
+            );
+        }
+        assert!(!message.contains("github.com"), "{message}");
+    }
+
     #[test]
     fn claude_bridge_post_write_verification_matches_frozen_ts_warning_cases() {
         use super::super::oracle_test_support::Oracle;

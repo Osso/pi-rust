@@ -40,3 +40,5 @@ Approved source discrepancy (user decision 2026-10-25): forward `rulesContent` a
 | `session-verify.ts:18` | Post-write verification reads with replacement, retains matching session/count | `session_verify::utf8_tests::verification_replaces_invalid_utf8` |
 
 RED logs: `/tmp/utf8-bridge-red.log` (eight failures at the exact read boundaries); `/tmp/utf8-bridge-copy-red.log` (decoded credential copy bytes). GREEN: `/tmp/utf8-bridge-green.log`. Existing malformed-JSON, permissions and I/O paths are unchanged.
+
+Delta audit 2026-11-29: session-verify warnings give debug-log guidance only, no upstream issue-tracker link (d22454ad5). Proof: `warning_message_gives_debug_log_guidance_without_an_issue_tracker_link`.
