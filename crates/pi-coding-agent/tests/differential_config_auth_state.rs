@@ -214,6 +214,16 @@ fn permission_rule_store_matches_the_pinned_typescript_module() {
         "packages/coding-agent/src/core/permissions/rule-store.ts",
     );
 
+    assert_permission_rule_inputs(&mut oracle);
+
+    assert_permission_rule_writes(&mut oracle, &cwd, &agent_dir);
+
+    assert_in_memory_permission_rule_store(&mut oracle, &cwd, &agent_dir);
+
+    assert_loaded_session_permission_rules(&mut oracle, &cwd, &agent_dir);
+}
+
+fn assert_permission_rule_inputs(oracle: &mut TsOracle) {
     let inputs = [
         json!({"command": "git status", "timeout": 5}),
         json!({"timeout": 5}),
@@ -238,41 +248,10 @@ fn permission_rule_store_matches_the_pinned_typescript_module() {
         );
         assert_eq!(json!({"content": actual}), response["output"], "content case {index}");
     }
+}
 
-    let fixtures = [
-        ("no-file", None),
-        ("compact", Some("{\"theme\":\"dark\",\"extensions\":[\"./ext.ts\"]}\n")),
-        (
-            "existing-rules",
-            Some(
-                "{\n  \"theme\": \"dark\",\n  \"permissionRules\": {\"allow\": {\"bash\": [\"old\"]}},\n  \"after\": true\n}\n",
-            ),
-        ),
-        ("empty-object", Some("{}\n")),
-        ("spaced-object", Some("{ }\n")),
-        ("null-rules", Some("{\"permissionRules\": null, \"theme\": \"dark\"}\n")),
-        (
-            "nested-string",
-            Some("{\"note\": \"permissionRules\", \"theme\": \"dark\"}\n"),
-        ),
-        (
-            "string-value",
-            Some(r#"{"theme":"permissionRules","approvalPolicy":"on-request"}"#),
-        ),
-        (
-            "indented-trailing-space",
-            Some(
-                "{\n\t\"theme\": \"dark\",\n\t\"permissionRules\": {\"allow\": {\"bash\": [\"old\"]}}   ,\n\t\"after\": true\n}\n",
-            ),
-        ),
-        ("corrupt-json", Some("{not-valid-json")),
-        (
-            "nbsp-before-value",
-            Some("{\n  \"a\": 1,\n  \"permissionRules\":\u{a0}{\"allow\": {}},\n  \"b\": 2\n}\n"),
-        ),
-        ("no-closing-brace", Some("{\"theme\":\"dark\"")),
-        ("unicode-keys", Some("{\"thème\":\"sombre\"}\n")),
-    ];
+fn assert_permission_rule_writes(oracle: &mut TsOracle, cwd: &std::path::Path, agent_dir: &std::path::Path) {
+    let fixtures = permission_rule_file_fixtures();
     let destinations = ["userSettings", "projectSettings", "localSettings"];
     for (fixture_name, content) in fixtures {
         for destination in destinations {
@@ -342,23 +321,48 @@ fn permission_rule_store_matches_the_pinned_typescript_module() {
             }
         }
     }
+}
 
+fn permission_rule_file_fixtures() -> Vec<(&'static str, Option<&'static str>)> {
+    vec![
+        ("no-file", None),
+        ("compact", Some("{\"theme\":\"dark\",\"extensions\":[\"./ext.ts\"]}\n")),
+        (
+            "existing-rules",
+            Some(
+                "{\n  \"theme\": \"dark\",\n  \"permissionRules\": {\"allow\": {\"bash\": [\"old\"]}},\n  \"after\": true\n}\n",
+            ),
+        ),
+        ("empty-object", Some("{}\n")),
+        ("spaced-object", Some("{ }\n")),
+        ("null-rules", Some("{\"permissionRules\": null, \"theme\": \"dark\"}\n")),
+        (
+            "nested-string",
+            Some("{\"note\": \"permissionRules\", \"theme\": \"dark\"}\n"),
+        ),
+        (
+            "string-value",
+            Some(r#"{"theme":"permissionRules","approvalPolicy":"on-request"}"#),
+        ),
+        (
+            "indented-trailing-space",
+            Some(
+                "{\n\t\"theme\": \"dark\",\n\t\"permissionRules\": {\"allow\": {\"bash\": [\"old\"]}}   ,\n\t\"after\": true\n}\n",
+            ),
+        ),
+        ("corrupt-json", Some("{not-valid-json")),
+        (
+            "nbsp-before-value",
+            Some("{\n  \"a\": 1,\n  \"permissionRules\":\u{a0}{\"allow\": {}},\n  \"b\": 2\n}\n"),
+        ),
+        ("no-closing-brace", Some("{\"theme\":\"dark\"")),
+        ("unicode-keys", Some("{\"thème\":\"sombre\"}\n")),
+    ]
+}
+
+fn assert_in_memory_permission_rule_store(oracle: &mut TsOracle, cwd: &std::path::Path, agent_dir: &std::path::Path) {
     // In-memory store behavior: session rules stay local, other destinations call the writer.
-    let steps = json!([
-        {"kind": "add", "toolName": "bash", "rules": ["git status"]},
-        {"kind": "has", "toolName": "bash", "rule": "git status"},
-        {"kind": "has", "toolName": "bash", "rule": "git diff"},
-        {"kind": "has", "toolName": "read", "rule": "git status"},
-        {"kind": "settings", "settings": {"permissionRules": {"allow": {"read": ["/tmp/a", 3], "grep": "nope"}}}},
-        {"kind": "has", "toolName": "read", "rule": "/tmp/a"},
-        {"kind": "apply", "toolName": "bash", "updates": [
-            {"destination": "session", "behavior": "allow", "rules": ["session-rule"]},
-            {"destination": "projectSettings", "behavior": "allow", "rules": ["project-rule"]}
-        ]},
-        {"kind": "apply", "toolName": "bash", "cwd": cwd, "agentDir": agent_dir, "updates": [
-            {"destination": "userSettings", "behavior": "allow", "rules": ["user-rule"]}
-        ]}
-    ]);
+    let steps = permission_rule_store_steps();
     let expected = oracle.request(&json!({"id": 99, "op": "store", "steps": steps}));
     assert_eq!(expected["ok"], true, "store oracle failed: {expected}");
 
@@ -444,7 +448,27 @@ fn permission_rule_store_matches_the_pinned_typescript_module() {
 
     assert_eq!(Value::Array(results), expected["output"]["results"]);
     assert_eq!(Value::Array(writes), expected["output"]["writes"]);
+}
 
+fn permission_rule_store_steps() -> Value {
+    json!([
+        {"kind": "add", "toolName": "bash", "rules": ["git status"]},
+        {"kind": "has", "toolName": "bash", "rule": "git status"},
+        {"kind": "has", "toolName": "bash", "rule": "git diff"},
+        {"kind": "has", "toolName": "read", "rule": "git status"},
+        {"kind": "settings", "settings": {"permissionRules": {"allow": {"read": ["/tmp/a", 3], "grep": "nope"}}}},
+        {"kind": "has", "toolName": "read", "rule": "/tmp/a"},
+        {"kind": "apply", "toolName": "bash", "updates": [
+            {"destination": "session", "behavior": "allow", "rules": ["session-rule"]},
+            {"destination": "projectSettings", "behavior": "allow", "rules": ["project-rule"]}
+        ]},
+        {"kind": "apply", "toolName": "bash", "cwd": cwd, "agentDir": agent_dir, "updates": [
+            {"destination": "userSettings", "behavior": "allow", "rules": ["user-rule"]}
+        ]}
+    ])
+}
+
+fn assert_loaded_session_permission_rules(oracle: &mut TsOracle, cwd: &std::path::Path, agent_dir: &std::path::Path) {
     let local_path = cwd.join(".pi/settings.local.json");
     fs::write(
         &local_path,

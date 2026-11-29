@@ -150,6 +150,14 @@ pub(crate) fn run(oracle: &mut TsOracle) {
         );
     }
 
+    compare_process_resolve_cases(oracle, &mut next);
+
+    compare_throw_cases(oracle, &mut next, &explicit);
+
+    compare_header_cases(oracle, &mut next, &explicit);
+}
+
+fn compare_process_resolve_cases(oracle: &mut TsOracle, next: &mut impl FnMut() -> usize) {
     // Cases that read the process environment run in a child process, like the status probes.
     let process_cases = [
         (
@@ -200,28 +208,30 @@ pub(crate) fn run(oracle: &mut TsOracle) {
         let actual = resolve_probe::spawn(mode, &[(PROCESS, process_value.into())]);
         assert_eq!(actual, expected["output"], "process case {mode}");
     }
+}
 
+fn compare_throw_cases(oracle: &mut TsOracle, next: &mut impl FnMut() -> usize, explicit: EnvPairs<'_>) {
     let throw_cases = vec![
         ThrowCase {
             request: throw_request(next(), "!exit 1", "API key", None),
             env: None,
         },
         ThrowCase {
-            request: throw_request(next(), "$PI_DIFF_RESOLVE_ABSENT", "API key", Some(&explicit)),
-            env: Some(&explicit),
+            request: throw_request(next(), "$PI_DIFF_RESOLVE_ABSENT", "API key", Some(explicit)),
+            env: Some(explicit),
         },
         ThrowCase {
             request: throw_request(
                 next(),
                 "$PI_DIFF_RESOLVE_ABSENT-$PI_DIFF_RESOLVE_MISSING",
                 "API key",
-                Some(&explicit),
+                Some(explicit),
             ),
-            env: Some(&explicit),
+            env: Some(explicit),
         },
         ThrowCase {
-            request: throw_request(next(), "$PI_DIFF_RESOLVE_A", "API key", Some(&explicit)),
-            env: Some(&explicit),
+            request: throw_request(next(), "$PI_DIFF_RESOLVE_A", "API key", Some(explicit)),
+            env: Some(explicit),
         },
     ];
     for case in &throw_cases {
@@ -239,7 +249,9 @@ pub(crate) fn run(oracle: &mut TsOracle) {
             }
         }
     }
+}
 
+fn compare_header_cases(oracle: &mut TsOracle, next: &mut impl FnMut() -> usize, explicit: EnvPairs<'_>) {
     let mixed = [
         ("Authorization", "Bearer $PI_DIFF_RESOLVE_A"),
         ("X-Literal", "plain"),
@@ -249,27 +261,27 @@ pub(crate) fn run(oracle: &mut TsOracle) {
     let override_headers = [("X-Missing", "model-value")];
     let header_cases = vec![
         HeaderCase {
-            request: headers_request(next(), Some(&mixed), Some(&explicit), None),
+            request: headers_request(next(), Some(&mixed), Some(explicit), None),
             values: Some(&mixed),
-            env: Some(&explicit),
+            env: Some(explicit),
             skip: None,
         },
         HeaderCase {
-            request: headers_request(next(), None, Some(&explicit), None),
+            request: headers_request(next(), None, Some(explicit), None),
             values: None,
-            env: Some(&explicit),
+            env: Some(explicit),
             skip: None,
         },
         HeaderCase {
-            request: headers_request(next(), Some(&mixed), Some(&explicit), Some(&override_headers)),
+            request: headers_request(next(), Some(&mixed), Some(explicit), Some(&override_headers)),
             values: Some(&mixed),
-            env: Some(&explicit),
+            env: Some(explicit),
             skip: Some(&override_headers),
         },
         HeaderCase {
-            request: headers_request(next(), Some(&all_missing), Some(&explicit), None),
+            request: headers_request(next(), Some(&all_missing), Some(explicit), None),
             values: Some(&all_missing),
-            env: Some(&explicit),
+            env: Some(explicit),
             skip: None,
         },
     ];

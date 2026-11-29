@@ -13,9 +13,11 @@ use crate::shared_oracle as oracle;
 
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
+use std::cell::RefCell;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use oracle::TsOracle;
 use serde_json::{Value, json};
@@ -350,51 +352,7 @@ fn crate_auth_status(status: Option<&Value>) -> pi_coding_agent::core::auth_stor
 }
 
 fn oauth_selector_cases() -> Vec<Value> {
-    let mixed = vec![
-        oauth_provider(
-            "anthropic",
-            "Anthropic",
-            "oauth",
-            Some("Claude Pro"),
-            Some(json!({"type": "oauth", "source": "OAuth"})),
-        ),
-        oauth_provider(
-            "github",
-            "GitHub",
-            "api_key",
-            Some("GitHub token"),
-            Some(json!({"type": "api_key", "source": "GITHUB_TOKEN"})),
-        ),
-        oauth_provider(
-            "openai",
-            "OpenAI",
-            "api_key",
-            None,
-            Some(json!({"type": "api_key", "source": "stored credential"})),
-        ),
-        oauth_provider(
-            "google",
-            "Google",
-            "oauth",
-            Some("Google"),
-            Some(json!({"type": "api_key", "source": "GOOGLE_KEY"})),
-        ),
-        oauth_provider(
-            "custom",
-            "Custom Provider",
-            "api_key",
-            Some("Custom"),
-            Some(json!({"type": "api_key", "source": "FOO, BAR_2"})),
-        ),
-        oauth_provider(
-            "plain",
-            "Plain Provider",
-            "api_key",
-            None,
-            Some(json!({"type": "api_key", "source": "weird source"})),
-        ),
-        oauth_provider("noconfig", "Unconfigured", "api_key", None, None),
-    ];
+    let mixed = mixed_oauth_providers();
     let many: Vec<Value> = (1..=12)
         .map(|index| {
             oauth_provider(
@@ -483,6 +441,54 @@ fn oauth_selector_cases() -> Vec<Value> {
                 {"key": "\u{1b}[B"},
             ],
         }),
+    ]
+}
+
+fn mixed_oauth_providers() -> Vec<Value> {
+    vec![
+        oauth_provider(
+            "anthropic",
+            "Anthropic",
+            "oauth",
+            Some("Claude Pro"),
+            Some(json!({"type": "oauth", "source": "OAuth"})),
+        ),
+        oauth_provider(
+            "github",
+            "GitHub",
+            "api_key",
+            Some("GitHub token"),
+            Some(json!({"type": "api_key", "source": "GITHUB_TOKEN"})),
+        ),
+        oauth_provider(
+            "openai",
+            "OpenAI",
+            "api_key",
+            None,
+            Some(json!({"type": "api_key", "source": "stored credential"})),
+        ),
+        oauth_provider(
+            "google",
+            "Google",
+            "oauth",
+            Some("Google"),
+            Some(json!({"type": "api_key", "source": "GOOGLE_KEY"})),
+        ),
+        oauth_provider(
+            "custom",
+            "Custom Provider",
+            "api_key",
+            Some("Custom"),
+            Some(json!({"type": "api_key", "source": "FOO, BAR_2"})),
+        ),
+        oauth_provider(
+            "plain",
+            "Plain Provider",
+            "api_key",
+            None,
+            Some(json!({"type": "api_key", "source": "weird source"})),
+        ),
+        oauth_provider("noconfig", "Unconfigured", "api_key", None, None),
     ]
 }
 
@@ -768,9 +774,6 @@ fn components_probe_child() {
 }
 
 fn run_component_case(case: &Value) -> Value {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
     let events = Rc::new(RefCell::new(Vec::<JsString>::new()));
     let width = case["width"].as_u64().unwrap() as usize;
     let steps = case["steps"].as_array().unwrap().clone();
@@ -779,496 +782,583 @@ fn run_component_case(case: &Value) -> Value {
 
     let mut renders: Vec<Vec<JsString>> = Vec::new();
     match component {
-        "thinking" => {
-            use pi_agent_core::ThinkingLevel;
-            use pi_tui::tui::Component;
-
-            use pi_coding_agent::modes::interactive::components::thinking_selector::ThinkingSelectorComponent;
-
-            let levels: Vec<ThinkingLevel> = props["availableLevels"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|level| match level.as_str().unwrap() {
-                    "off" => ThinkingLevel::Off,
-                    "minimal" => ThinkingLevel::Minimal,
-                    "low" => ThinkingLevel::Low,
-                    "medium" => ThinkingLevel::Medium,
-                    "high" => ThinkingLevel::High,
-                    "xhigh" => ThinkingLevel::XHigh,
-                    "max" => ThinkingLevel::Max,
-                    _ => ThinkingLevel::Ultra,
-                })
-                .collect();
-            let current = levels
-                .iter()
-                .copied()
-                .find(|level| level.as_str() == props["currentLevel"].as_str().unwrap())
-                .unwrap();
-            let event_sink = Rc::clone(&events);
-            let cancel_sink = Rc::clone(&events);
-            let mut selector = ThinkingSelectorComponent::new(
-                current,
-                &levels,
-                Rc::new(move |level| {
-                    event_sink
-                        .borrow_mut()
-                        .push(format!("select:{}", level.as_str()).into())
-                }),
-                Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
-            );
-            let list = selector.get_select_list();
-            renders.push(selector.render(width));
-            let mut current_width = width;
-            for step in &steps {
-                apply_step(&mut renders, &mut selector, Some(&list), step, &mut current_width);
-            }
-        }
-        "theme" => {
-            use pi_tui::tui::Component;
-
-            use pi_coding_agent::modes::interactive::components::theme_selector::ThemeSelectorComponent;
-
-            let event_sink = Rc::clone(&events);
-            let preview_sink = Rc::clone(&events);
-            let cancel_sink = Rc::clone(&events);
-            let mut selector = ThemeSelectorComponent::new(
-                &JsString::from(props["currentTheme"].as_str().unwrap()),
-                Rc::new(move |name| event_sink.borrow_mut().push(js_format!("select:{}", name))),
-                Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
-                Rc::new(move |name| preview_sink.borrow_mut().push(js_format!("preview:{}", name))),
-            );
-            let list = selector.get_select_list();
-            renders.push(selector.render(width));
-            let mut current_width = width;
-            for step in &steps {
-                apply_step(&mut renders, &mut selector, Some(&list), step, &mut current_width);
-            }
-        }
-        "show_images" => {
-            use pi_tui::tui::Component;
-
-            use pi_coding_agent::modes::interactive::components::show_images_selector::ShowImagesSelectorComponent;
-
-            let event_sink = Rc::clone(&events);
-            let cancel_sink = Rc::clone(&events);
-            let mut selector = ShowImagesSelectorComponent::new(
-                props["currentValue"].as_bool().unwrap(),
-                Rc::new(move |value| event_sink.borrow_mut().push(format!("select:{value}").into())),
-                Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
-            );
-            let list = selector.get_select_list();
-            renders.push(selector.render(width));
-            let mut current_width = width;
-            for step in &steps {
-                apply_step(&mut renders, &mut selector, Some(&list), step, &mut current_width);
-            }
-        }
-        "extension" => {
-            use pi_tui::tui::Component;
-
-            use pi_coding_agent::modes::interactive::components::extension_selector::{
-                ExtensionSelectorComponent, ExtensionSelectorOptions,
-            };
-
-            let options: Vec<JsString> = props["options"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|option| option.as_str().unwrap().to_owned())
-                .map(JsString::from)
-                .collect();
-            let event_sink = Rc::clone(&events);
-            let cancel_sink = Rc::clone(&events);
-            let toggle_sink = Rc::clone(&events);
-            let mut selector = ExtensionSelectorComponent::new(
-                &JsString::from(props["title"].as_str().unwrap()),
-                options.into_iter().collect::<Vec<_>>(),
-                Rc::new(move |option| event_sink.borrow_mut().push(js_format!("select:{}", option))),
-                Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
-                ExtensionSelectorOptions {
-                    on_toggle_tools_expanded: Some(Rc::new(move || {
-                        toggle_sink.borrow_mut().push("toggle".to_owned().into());
-                    })),
-                    ..ExtensionSelectorOptions::default()
-                },
-            );
-            renders.push(selector.render(width));
-            let mut current_width = width;
-            for step in &steps {
-                apply_step(&mut renders, &mut selector, None, step, &mut current_width);
-            }
-        }
-        "approval" => {
-            use pi_tui::tui::Component;
-
-            use pi_coding_agent::core::permissions::presets::ApprovalPresetName;
-            use pi_coding_agent::modes::interactive::components::approval_selector::{
-                ApprovalSelectorComponent, ApprovalSelectorOptions,
-            };
-
-            let current = ApprovalPresetName::parse(props["currentPreset"].as_str().unwrap()).unwrap();
-            let event_sink = Rc::clone(&events);
-            let cancel_sink = Rc::clone(&events);
-            let mut selector = ApprovalSelectorComponent::new(ApprovalSelectorOptions {
-                current_preset: current,
-                on_select: Rc::new(move |selection| {
-                    event_sink
-                        .borrow_mut()
-                        .push(format!("select:{}:{}", selection.preset.as_str(), selection.scope.as_str()).into());
-                }),
-                on_cancel: Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
-            });
-            renders.push(selector.render(width));
-            let mut current_width = width;
-            for step in &steps {
-                apply_step(&mut renders, &mut selector, None, step, &mut current_width);
-            }
-        }
-        "trust" => {
-            use pi_tui::tui::Component;
-
-            use pi_coding_agent::core::trust_manager::{
-                ProjectTrustDecision, ProjectTrustStoreEntry, ProjectTrustUpdate,
-            };
-            use pi_coding_agent::modes::interactive::components::trust_selector::{
-                TrustSelectorComponent, TrustSelectorOptions,
-            };
-
-            let saved_decision = if props["savedDecision"].is_null() {
-                None
-            } else {
-                Some(ProjectTrustStoreEntry {
-                    path: JsString::from(props["savedDecision"]["path"].as_str().unwrap().to_owned()),
-                    decision: if props["savedDecision"]["decision"].as_bool().unwrap() {
-                        ProjectTrustDecision::Trusted
-                    } else {
-                        ProjectTrustDecision::Untrusted
-                    },
-                })
-            };
-            let event_sink = Rc::clone(&events);
-            let cancel_sink = Rc::clone(&events);
-            let mut selector = TrustSelectorComponent::new(TrustSelectorOptions {
-                cwd: JsString::from(props["cwd"].as_str().unwrap().to_owned()),
-                saved_decision,
-                project_trusted: props["projectTrusted"].as_bool().unwrap(),
-                on_select: Rc::new(move |selection| {
-                    let updates: Vec<Value> = selection
-                        .updates
-                        .iter()
-                        .map(|update: &ProjectTrustUpdate| {
-                            json!({
-                                "path": update.path,
-                                "decision": match update.decision {
-                                    ProjectTrustDecision::Unknown => Value::Null,
-                                    ProjectTrustDecision::Trusted => json!(true),
-                                    ProjectTrustDecision::Untrusted => json!(false),
-                                },
-                            })
-                        })
-                        .collect();
-                    event_sink
-                        .borrow_mut()
-                        .push(format!("select:{}:{}", selection.trusted, Value::Array(updates)).into());
-                }),
-                on_cancel: Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
-            })
-            .expect("fixture trust selector");
-            renders.push(selector.render(width));
-            let mut current_width = width;
-            for step in &steps {
-                apply_step(&mut renders, &mut selector, None, step, &mut current_width);
-            }
-        }
-        "sandbox" => {
-            use pi_tui::tui::Component;
-
-            use pi_coding_agent::core::permissions::presets::SandboxProfileName;
-            use pi_coding_agent::modes::interactive::components::sandbox_selector::{
-                SandboxSelectorComponent, SandboxSelectorOptions, SandboxSelectorSelection,
-            };
-
-            let parse_profile =
-                |value: &Value| SandboxProfileName::parse(value.as_str().unwrap()).expect("known sandbox profile");
-            let event_sink = Rc::clone(&events);
-            let cancel_sink = Rc::clone(&events);
-            let mut selector = SandboxSelectorComponent::new(SandboxSelectorOptions {
-                current_profile: parse_profile(&props["currentProfile"]),
-                session_profile: props["sessionProfile"]
-                    .as_str()
-                    .map(|value| SandboxProfileName::parse(value).expect("known sandbox profile")),
-                on_select: Rc::new(move |selection| {
-                    let event = match selection {
-                        SandboxSelectorSelection::Saved { profile, scope } => {
-                            format!("select:{}:{}", profile.as_str(), scope.as_str())
-                        }
-                        SandboxSelectorSelection::Session { profile } => format!(
-                            "select:{}:session",
-                            profile.map(SandboxProfileName::as_str).unwrap_or("none")
-                        ),
-                    };
-                    event_sink.borrow_mut().push(event.into());
-                }),
-                on_cancel: Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
-            });
-            renders.push(selector.render(width));
-            let mut current_width = width;
-            for step in &steps {
-                apply_step(&mut renders, &mut selector, None, step, &mut current_width);
-            }
-        }
-        "scoped_models" => {
-            use pi_ai::types::{Modality, Model, ModelCost};
-            use pi_tui::tui::Component;
-
-            use pi_coding_agent::modes::interactive::components::scoped_models_selector::{
-                ModelsCallbacks, ModelsConfig, ScopedModelsSelectorComponent,
-            };
-
-            let models: Vec<Model> = props["models"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|model| Model {
-                    properties: Default::default(),
-                    id: model["id"].as_str().unwrap().to_owned(),
-                    name: model["name"].as_str().unwrap().into(),
-                    api: "openai-completions".to_owned(),
-                    provider: model["provider"].as_str().unwrap().to_owned(),
-                    base_url: JsString::default(),
-                    reasoning: false,
-                    thinking_level_map: None,
-                    input: vec![Modality::Text],
-                    cost: ModelCost::default(),
-                    context_window: 128000.0,
-                    auto_compaction_threshold: None,
-                    max_tokens: 4096.0,
-                    headers: None,
-                    compat: None,
-                })
-                .collect();
-            let enabled_model_ids = match props.get("enabledModelIds") {
-                Some(Value::Array(ids)) => {
-                    Some(ids.iter().map(|id| id.as_str().unwrap().to_owned()).collect::<Vec<_>>())
-                }
-                _ => None,
-            };
-            let change_sink = Rc::clone(&events);
-            let persist_sink = Rc::clone(&events);
-            let cancel_sink = Rc::clone(&events);
-            let mut selector = ScopedModelsSelectorComponent::new(
-                ModelsConfig {
-                    all_models: models,
-                    enabled_model_ids: enabled_model_ids.map(|ids| ids.into_iter().map(JsString::from).collect()),
-                },
-                ModelsCallbacks {
-                    on_change: Rc::new(move |enabled| {
-                        change_sink
-                            .borrow_mut()
-                            .push(format!("change:{}", serde_json::to_string(&enabled).unwrap()).into());
-                    }),
-                    on_persist: Rc::new(move |enabled| {
-                        persist_sink
-                            .borrow_mut()
-                            .push(format!("persist:{}", serde_json::to_string(&enabled).unwrap()).into());
-                    }),
-                    on_cancel: Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
-                },
-            );
-            renders.push(selector.render(width));
-            let mut current_width = width;
-            for step in &steps {
-                apply_step(&mut renders, &mut selector, None, step, &mut current_width);
-            }
-        }
-        "oauth_selector" => {
-            use pi_coding_agent::modes::interactive::login_options::LoginAuthType;
-            use pi_tui::tui::Component;
-
-            use pi_coding_agent::modes::interactive::components::oauth_selector::{
-                AuthSelectorMode, AuthSelectorProvider, OAuthSelectorComponent,
-            };
-
-            let providers: Vec<AuthSelectorProvider> = props["providers"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|provider| {
-                    let auth_type = match provider["authType"].as_str().unwrap() {
-                        "oauth" => LoginAuthType::Oauth,
-                        _ => LoginAuthType::ApiKey,
-                    };
-                    AuthSelectorProvider {
-                        id: provider["id"].as_str().unwrap().to_owned(),
-                        name: provider["name"].as_str().unwrap().into(),
-                        auth_type,
-                    }
-                })
-                .collect();
-            let mode = match props["mode"].as_str().unwrap() {
-                "logout" => AuthSelectorMode::Logout,
-                _ => AuthSelectorMode::Login,
-            };
-            let event_sink = Rc::clone(&events);
-            let cancel_sink = Rc::clone(&events);
-            let stored_providers = props["providers"].as_array().unwrap().clone();
-            let status_providers = stored_providers.clone();
-            let mut selector = OAuthSelectorComponent::new(
-                mode,
-                pi_coding_agent::core::auth_storage::AuthStorage::in_memory(stored_providers.iter().filter_map(
-                    |provider| {
-                        provider["storedType"]
-                            .as_str()
-                            .map(|kind| (provider["id"].as_str().unwrap(), json!({"type":kind})))
-                    },
-                )),
-                providers,
-                Rc::new(move |id| event_sink.borrow_mut().push(js_format!("select:{}", id))),
-                Rc::new(move || cancel_sink.borrow_mut().push("cancel".into())),
-                Some(Rc::new(move |id| {
-                    let status = status_providers
-                        .iter()
-                        .find(|provider| provider["id"] == id)
-                        .map(|provider| &provider["status"]);
-                    crate_auth_status(status)
-                })),
-            );
-            renders.push(selector.render(width));
-            let mut current_width = width;
-            for step in &steps {
-                apply_step(&mut renders, &mut selector, None, step, &mut current_width);
-            }
-        }
-        "login_dialog" => {
-            use pi_tui::tui::Component;
-
-            use pi_coding_agent::modes::interactive::components::login_dialog::LoginDialogComponent;
-
-            let event_sink = Rc::clone(&events);
-            let render_sink = Rc::clone(&events);
-            let mut dialog = LoginDialogComponent::new(
-                Rc::new(move || render_sink.borrow_mut().push("render".to_owned().into())),
-                props["providerId"].as_str().unwrap(),
-                Rc::new(move |success, message| {
-                    event_sink.borrow_mut().push(js_format!(
-                        "complete:{}:{}",
-                        success.to_string(),
-                        message.unwrap_or_default()
-                    ));
-                }),
-                props["providerNameOverride"].as_str().map(JsString::from).as_ref(),
-                props["titleOverride"].as_str().map(JsString::from).as_ref(),
-            );
-            for action in case["actions"].as_array().cloned().unwrap_or_default() {
-                match action["kind"].as_str().unwrap() {
-                    "show_device_code" => {
-                        let info = pi_ai::OAuthDeviceCodeInfo {
-                            user_code: JsString::from(action["info"]["userCode"].as_str().unwrap().to_owned()),
-                            verification_uri: JsString::from(
-                                action["info"]["verificationUri"].as_str().unwrap().to_owned(),
-                            ),
-                            interval_seconds: action["info"]["intervalSeconds"].as_f64(),
-                            expires_in_seconds: action["info"]["expiresInSeconds"].as_f64(),
-                        };
-                        dialog.show_device_code(&info);
-                    }
-                    "show_info" => {
-                        let lines = action["lines"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(|line| JsString::from(line.as_str().unwrap()))
-                            .collect::<Vec<_>>();
-                        dialog.show_info(&lines);
-                    }
-                    "show_waiting" => {
-                        dialog.show_waiting(&JsString::from(action["message"].as_str().unwrap_or_default()))
-                    }
-                    "show_progress" => {
-                        dialog.show_progress(&JsString::from(action["message"].as_str().unwrap_or_default()))
-                    }
-                    "show_prompt" => {
-                        let _receiver = dialog.show_prompt(
-                            &JsString::from(action["message"].as_str().unwrap_or_default()),
-                            action["placeholder"].as_str().map(JsString::from).as_ref(),
-                        );
-                    }
-                    other => panic!("unknown action {other}"),
-                }
-            }
-            renders.push(dialog.render(width));
-            let mut current_width = width;
-            for step in &steps {
-                apply_step(&mut renders, &mut dialog, None, step, &mut current_width);
-            }
-        }
-        "agent_switcher" => {
-            use pi_tui::tui::Component;
-
-            use pi_coding_agent::core::multi_agent_store::AgentSnapshot;
-            use pi_coding_agent::modes::interactive::components::agent_switcher::AgentSwitcherComponent;
-
-            let agents: Vec<AgentSnapshot> = props["agents"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|agent| serde_json::from_value(agent.clone()).expect("valid agent snapshot"))
-                .collect();
-            let event_sink = Rc::clone(&events);
-            let inactive_sink = Rc::clone(&events);
-            let cancel_sink = Rc::clone(&events);
-            let mut selector = AgentSwitcherComponent::new(
-                agents,
-                props["selectedAgentId"].as_str().map(str::to_owned).map(JsString::from),
-                Rc::new(move |agent_id| event_sink.borrow_mut().push(js_format!("select:{}", agent_id))),
-                Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
-                Rc::new(move |agent: AgentSnapshot| {
-                    inactive_sink.borrow_mut().push(js_format!("inactive:{}", agent.id));
-                }),
-            );
-            renders.push(selector.render(width));
-            let mut current_width = width;
-            for step in &steps {
-                apply_step(&mut renders, &mut selector, None, step, &mut current_width);
-            }
-        }
-        "user_message" => {
-            use pi_tui::tui::Component;
-
-            use pi_coding_agent::modes::interactive::components::user_message_selector::{
-                UserMessageItem, UserMessageSelectorComponent,
-            };
-
-            let messages: Vec<UserMessageItem> = props["messages"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|message| UserMessageItem {
-                    id: JsString::from(message["id"].as_str().unwrap().to_owned()),
-                    text: JsString::from(message["text"].as_str().unwrap().to_owned()),
-                })
-                .collect();
-            let event_sink = Rc::clone(&events);
-            let cancel_sink = Rc::clone(&events);
-            let mut selector = UserMessageSelectorComponent::new(
-                messages,
-                Rc::new(move |id| event_sink.borrow_mut().push(js_format!("select:{}", id))),
-                Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
-                props["initialSelectedId"].as_str().map(JsString::from).as_ref(),
-            );
-            let list = selector.get_message_list();
-            renders.push(selector.render(width));
-            let mut current_width = width;
-            for step in &steps {
-                apply_step(&mut renders, &mut selector, Some(&list), step, &mut current_width);
-            }
-        }
+        "thinking" => render_thinking_case(props, width, &steps, &events, &mut renders),
+        "theme" => render_theme_case(props, width, &steps, &events, &mut renders),
+        "show_images" => render_show_images_case(props, width, &steps, &events, &mut renders),
+        "extension" => render_extension_case(props, width, &steps, &events, &mut renders),
+        "approval" => render_approval_case(props, width, &steps, &events, &mut renders),
+        "trust" => render_trust_case(props, width, &steps, &events, &mut renders),
+        "sandbox" => render_sandbox_case(props, width, &steps, &events, &mut renders),
+        "scoped_models" => render_scoped_models_case(props, width, &steps, &events, &mut renders),
+        "oauth_selector" => render_oauth_selector_case(props, width, &steps, &events, &mut renders),
+        "login_dialog" => render_login_dialog_case(case, props, width, &steps, &events, &mut renders),
+        "agent_switcher" => render_agent_switcher_case(props, width, &steps, &events, &mut renders),
+        "user_message" => render_user_message_case(props, width, &steps, &events, &mut renders),
         other => panic!("unknown component {other}"),
     }
 
     let events = events.borrow().clone();
     json!({"name": case["name"], "renders": renders, "events": events})
+}
+
+type ComponentCaseEvents = Rc<RefCell<Vec<JsString>>>;
+
+fn render_thinking_case(
+    props: &Value,
+    width: usize,
+    steps: &[Value],
+    events: &ComponentCaseEvents,
+    renders: &mut Vec<Vec<JsString>>,
+) {
+    use pi_agent_core::ThinkingLevel;
+    use pi_tui::tui::Component;
+
+    use pi_coding_agent::modes::interactive::components::thinking_selector::ThinkingSelectorComponent;
+
+    let levels: Vec<ThinkingLevel> = props["availableLevels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|level| match level.as_str().unwrap() {
+            "off" => ThinkingLevel::Off,
+            "minimal" => ThinkingLevel::Minimal,
+            "low" => ThinkingLevel::Low,
+            "medium" => ThinkingLevel::Medium,
+            "high" => ThinkingLevel::High,
+            "xhigh" => ThinkingLevel::XHigh,
+            "max" => ThinkingLevel::Max,
+            _ => ThinkingLevel::Ultra,
+        })
+        .collect();
+    let current = levels
+        .iter()
+        .copied()
+        .find(|level| level.as_str() == props["currentLevel"].as_str().unwrap())
+        .unwrap();
+    let event_sink = Rc::clone(events);
+    let cancel_sink = Rc::clone(events);
+    let mut selector = ThinkingSelectorComponent::new(
+        current,
+        &levels,
+        Rc::new(move |level| {
+            event_sink
+                .borrow_mut()
+                .push(format!("select:{}", level.as_str()).into())
+        }),
+        Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
+    );
+    let list = selector.get_select_list();
+    renders.push(selector.render(width));
+    let mut current_width = width;
+    for step in steps {
+        apply_step(renders, &mut selector, Some(&list), step, &mut current_width);
+    }
+}
+
+fn render_theme_case(
+    props: &Value,
+    width: usize,
+    steps: &[Value],
+    events: &ComponentCaseEvents,
+    renders: &mut Vec<Vec<JsString>>,
+) {
+    use pi_tui::tui::Component;
+
+    use pi_coding_agent::modes::interactive::components::theme_selector::ThemeSelectorComponent;
+
+    let event_sink = Rc::clone(events);
+    let preview_sink = Rc::clone(events);
+    let cancel_sink = Rc::clone(events);
+    let mut selector = ThemeSelectorComponent::new(
+        &JsString::from(props["currentTheme"].as_str().unwrap()),
+        Rc::new(move |name| event_sink.borrow_mut().push(js_format!("select:{}", name))),
+        Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
+        Rc::new(move |name| preview_sink.borrow_mut().push(js_format!("preview:{}", name))),
+    );
+    let list = selector.get_select_list();
+    renders.push(selector.render(width));
+    let mut current_width = width;
+    for step in steps {
+        apply_step(renders, &mut selector, Some(&list), step, &mut current_width);
+    }
+}
+
+fn render_show_images_case(
+    props: &Value,
+    width: usize,
+    steps: &[Value],
+    events: &ComponentCaseEvents,
+    renders: &mut Vec<Vec<JsString>>,
+) {
+    use pi_tui::tui::Component;
+
+    use pi_coding_agent::modes::interactive::components::show_images_selector::ShowImagesSelectorComponent;
+
+    let event_sink = Rc::clone(events);
+    let cancel_sink = Rc::clone(events);
+    let mut selector = ShowImagesSelectorComponent::new(
+        props["currentValue"].as_bool().unwrap(),
+        Rc::new(move |value| event_sink.borrow_mut().push(format!("select:{value}").into())),
+        Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
+    );
+    let list = selector.get_select_list();
+    renders.push(selector.render(width));
+    let mut current_width = width;
+    for step in steps {
+        apply_step(renders, &mut selector, Some(&list), step, &mut current_width);
+    }
+}
+
+fn render_extension_case(
+    props: &Value,
+    width: usize,
+    steps: &[Value],
+    events: &ComponentCaseEvents,
+    renders: &mut Vec<Vec<JsString>>,
+) {
+    use pi_tui::tui::Component;
+
+    use pi_coding_agent::modes::interactive::components::extension_selector::{
+        ExtensionSelectorComponent, ExtensionSelectorOptions,
+    };
+
+    let options: Vec<JsString> = props["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|option| option.as_str().unwrap().to_owned())
+        .map(JsString::from)
+        .collect();
+    let event_sink = Rc::clone(events);
+    let cancel_sink = Rc::clone(events);
+    let toggle_sink = Rc::clone(events);
+    let mut selector = ExtensionSelectorComponent::new(
+        &JsString::from(props["title"].as_str().unwrap()),
+        options.into_iter().collect::<Vec<_>>(),
+        Rc::new(move |option| event_sink.borrow_mut().push(js_format!("select:{}", option))),
+        Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
+        ExtensionSelectorOptions {
+            on_toggle_tools_expanded: Some(Rc::new(move || {
+                toggle_sink.borrow_mut().push("toggle".to_owned().into());
+            })),
+            ..ExtensionSelectorOptions::default()
+        },
+    );
+    renders.push(selector.render(width));
+    let mut current_width = width;
+    for step in steps {
+        apply_step(renders, &mut selector, None, step, &mut current_width);
+    }
+}
+
+fn render_approval_case(
+    props: &Value,
+    width: usize,
+    steps: &[Value],
+    events: &ComponentCaseEvents,
+    renders: &mut Vec<Vec<JsString>>,
+) {
+    use pi_tui::tui::Component;
+
+    use pi_coding_agent::core::permissions::presets::ApprovalPresetName;
+    use pi_coding_agent::modes::interactive::components::approval_selector::{
+        ApprovalSelectorComponent, ApprovalSelectorOptions,
+    };
+
+    let current = ApprovalPresetName::parse(props["currentPreset"].as_str().unwrap()).unwrap();
+    let event_sink = Rc::clone(events);
+    let cancel_sink = Rc::clone(events);
+    let mut selector = ApprovalSelectorComponent::new(ApprovalSelectorOptions {
+        current_preset: current,
+        on_select: Rc::new(move |selection| {
+            event_sink
+                .borrow_mut()
+                .push(format!("select:{}:{}", selection.preset.as_str(), selection.scope.as_str()).into());
+        }),
+        on_cancel: Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
+    });
+    renders.push(selector.render(width));
+    let mut current_width = width;
+    for step in steps {
+        apply_step(renders, &mut selector, None, step, &mut current_width);
+    }
+}
+
+fn render_trust_case(
+    props: &Value,
+    width: usize,
+    steps: &[Value],
+    events: &ComponentCaseEvents,
+    renders: &mut Vec<Vec<JsString>>,
+) {
+    use pi_tui::tui::Component;
+
+    use pi_coding_agent::core::trust_manager::{ProjectTrustDecision, ProjectTrustStoreEntry, ProjectTrustUpdate};
+    use pi_coding_agent::modes::interactive::components::trust_selector::{
+        TrustSelectorComponent, TrustSelectorOptions,
+    };
+
+    let saved_decision = if props["savedDecision"].is_null() {
+        None
+    } else {
+        Some(ProjectTrustStoreEntry {
+            path: JsString::from(props["savedDecision"]["path"].as_str().unwrap().to_owned()),
+            decision: if props["savedDecision"]["decision"].as_bool().unwrap() {
+                ProjectTrustDecision::Trusted
+            } else {
+                ProjectTrustDecision::Untrusted
+            },
+        })
+    };
+    let event_sink = Rc::clone(events);
+    let cancel_sink = Rc::clone(events);
+    let mut selector = TrustSelectorComponent::new(TrustSelectorOptions {
+        cwd: JsString::from(props["cwd"].as_str().unwrap().to_owned()),
+        saved_decision,
+        project_trusted: props["projectTrusted"].as_bool().unwrap(),
+        on_select: Rc::new(move |selection| {
+            let updates: Vec<Value> = selection
+                .updates
+                .iter()
+                .map(|update: &ProjectTrustUpdate| {
+                    json!({
+                        "path": update.path,
+                        "decision": match update.decision {
+                            ProjectTrustDecision::Unknown => Value::Null,
+                            ProjectTrustDecision::Trusted => json!(true),
+                            ProjectTrustDecision::Untrusted => json!(false),
+                        },
+                    })
+                })
+                .collect();
+            event_sink
+                .borrow_mut()
+                .push(format!("select:{}:{}", selection.trusted, Value::Array(updates)).into());
+        }),
+        on_cancel: Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
+    })
+    .expect("fixture trust selector");
+    renders.push(selector.render(width));
+    let mut current_width = width;
+    for step in steps {
+        apply_step(renders, &mut selector, None, step, &mut current_width);
+    }
+}
+
+fn render_sandbox_case(
+    props: &Value,
+    width: usize,
+    steps: &[Value],
+    events: &ComponentCaseEvents,
+    renders: &mut Vec<Vec<JsString>>,
+) {
+    use pi_tui::tui::Component;
+
+    use pi_coding_agent::core::permissions::presets::SandboxProfileName;
+    use pi_coding_agent::modes::interactive::components::sandbox_selector::{
+        SandboxSelectorComponent, SandboxSelectorOptions, SandboxSelectorSelection,
+    };
+
+    let parse_profile =
+        |value: &Value| SandboxProfileName::parse(value.as_str().unwrap()).expect("known sandbox profile");
+    let event_sink = Rc::clone(events);
+    let cancel_sink = Rc::clone(events);
+    let mut selector = SandboxSelectorComponent::new(SandboxSelectorOptions {
+        current_profile: parse_profile(&props["currentProfile"]),
+        session_profile: props["sessionProfile"]
+            .as_str()
+            .map(|value| SandboxProfileName::parse(value).expect("known sandbox profile")),
+        on_select: Rc::new(move |selection| {
+            let event = match selection {
+                SandboxSelectorSelection::Saved { profile, scope } => {
+                    format!("select:{}:{}", profile.as_str(), scope.as_str())
+                }
+                SandboxSelectorSelection::Session { profile } => format!(
+                    "select:{}:session",
+                    profile.map(SandboxProfileName::as_str).unwrap_or("none")
+                ),
+            };
+            event_sink.borrow_mut().push(event.into());
+        }),
+        on_cancel: Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
+    });
+    renders.push(selector.render(width));
+    let mut current_width = width;
+    for step in steps {
+        apply_step(renders, &mut selector, None, step, &mut current_width);
+    }
+}
+
+fn render_scoped_models_case(
+    props: &Value,
+    width: usize,
+    steps: &[Value],
+    events: &ComponentCaseEvents,
+    renders: &mut Vec<Vec<JsString>>,
+) {
+    use pi_ai::types::{Modality, Model, ModelCost};
+    use pi_tui::tui::Component;
+
+    use pi_coding_agent::modes::interactive::components::scoped_models_selector::{
+        ModelsCallbacks, ModelsConfig, ScopedModelsSelectorComponent,
+    };
+
+    let models: Vec<Model> = props["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| Model {
+            properties: Default::default(),
+            id: model["id"].as_str().unwrap().to_owned(),
+            name: model["name"].as_str().unwrap().into(),
+            api: "openai-completions".to_owned(),
+            provider: model["provider"].as_str().unwrap().to_owned(),
+            base_url: JsString::default(),
+            reasoning: false,
+            thinking_level_map: None,
+            input: vec![Modality::Text],
+            cost: ModelCost::default(),
+            context_window: 128000.0,
+            auto_compaction_threshold: None,
+            max_tokens: 4096.0,
+            headers: None,
+            compat: None,
+        })
+        .collect();
+    let enabled_model_ids = match props.get("enabledModelIds") {
+        Some(Value::Array(ids)) => Some(ids.iter().map(|id| id.as_str().unwrap().to_owned()).collect::<Vec<_>>()),
+        _ => None,
+    };
+    let change_sink = Rc::clone(events);
+    let persist_sink = Rc::clone(events);
+    let cancel_sink = Rc::clone(events);
+    let mut selector = ScopedModelsSelectorComponent::new(
+        ModelsConfig {
+            all_models: models,
+            enabled_model_ids: enabled_model_ids.map(|ids| ids.into_iter().map(JsString::from).collect()),
+        },
+        ModelsCallbacks {
+            on_change: Rc::new(move |enabled| {
+                change_sink
+                    .borrow_mut()
+                    .push(format!("change:{}", serde_json::to_string(&enabled).unwrap()).into());
+            }),
+            on_persist: Rc::new(move |enabled| {
+                persist_sink
+                    .borrow_mut()
+                    .push(format!("persist:{}", serde_json::to_string(&enabled).unwrap()).into());
+            }),
+            on_cancel: Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
+        },
+    );
+    renders.push(selector.render(width));
+    let mut current_width = width;
+    for step in steps {
+        apply_step(renders, &mut selector, None, step, &mut current_width);
+    }
+}
+
+fn render_oauth_selector_case(
+    props: &Value,
+    width: usize,
+    steps: &[Value],
+    events: &ComponentCaseEvents,
+    renders: &mut Vec<Vec<JsString>>,
+) {
+    use pi_coding_agent::modes::interactive::login_options::LoginAuthType;
+    use pi_tui::tui::Component;
+
+    use pi_coding_agent::modes::interactive::components::oauth_selector::{
+        AuthSelectorMode, AuthSelectorProvider, OAuthSelectorComponent,
+    };
+
+    let providers: Vec<AuthSelectorProvider> = props["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|provider| {
+            let auth_type = match provider["authType"].as_str().unwrap() {
+                "oauth" => LoginAuthType::Oauth,
+                _ => LoginAuthType::ApiKey,
+            };
+            AuthSelectorProvider {
+                id: provider["id"].as_str().unwrap().to_owned(),
+                name: provider["name"].as_str().unwrap().into(),
+                auth_type,
+            }
+        })
+        .collect();
+    let mode = match props["mode"].as_str().unwrap() {
+        "logout" => AuthSelectorMode::Logout,
+        _ => AuthSelectorMode::Login,
+    };
+    let event_sink = Rc::clone(events);
+    let cancel_sink = Rc::clone(events);
+    let stored_providers = props["providers"].as_array().unwrap().clone();
+    let status_providers = stored_providers.clone();
+    let mut selector = OAuthSelectorComponent::new(
+        mode,
+        pi_coding_agent::core::auth_storage::AuthStorage::in_memory(stored_providers.iter().filter_map(|provider| {
+            provider["storedType"]
+                .as_str()
+                .map(|kind| (provider["id"].as_str().unwrap(), json!({"type":kind})))
+        })),
+        providers,
+        Rc::new(move |id| event_sink.borrow_mut().push(js_format!("select:{}", id))),
+        Rc::new(move || cancel_sink.borrow_mut().push("cancel".into())),
+        Some(Rc::new(move |id| {
+            let status = status_providers
+                .iter()
+                .find(|provider| provider["id"] == id)
+                .map(|provider| &provider["status"]);
+            crate_auth_status(status)
+        })),
+    );
+    renders.push(selector.render(width));
+    let mut current_width = width;
+    for step in steps {
+        apply_step(renders, &mut selector, None, step, &mut current_width);
+    }
+}
+
+fn render_login_dialog_case(
+    case: &Value,
+    props: &Value,
+    width: usize,
+    steps: &[Value],
+    events: &ComponentCaseEvents,
+    renders: &mut Vec<Vec<JsString>>,
+) {
+    use pi_tui::tui::Component;
+
+    use pi_coding_agent::modes::interactive::components::login_dialog::LoginDialogComponent;
+
+    let event_sink = Rc::clone(events);
+    let render_sink = Rc::clone(events);
+    let mut dialog = LoginDialogComponent::new(
+        Rc::new(move || render_sink.borrow_mut().push("render".to_owned().into())),
+        props["providerId"].as_str().unwrap(),
+        Rc::new(move |success, message| {
+            event_sink.borrow_mut().push(js_format!(
+                "complete:{}:{}",
+                success.to_string(),
+                message.unwrap_or_default()
+            ));
+        }),
+        props["providerNameOverride"].as_str().map(JsString::from).as_ref(),
+        props["titleOverride"].as_str().map(JsString::from).as_ref(),
+    );
+    for action in case["actions"].as_array().cloned().unwrap_or_default() {
+        match action["kind"].as_str().unwrap() {
+            "show_device_code" => {
+                let info = pi_ai::OAuthDeviceCodeInfo {
+                    user_code: JsString::from(action["info"]["userCode"].as_str().unwrap().to_owned()),
+                    verification_uri: JsString::from(action["info"]["verificationUri"].as_str().unwrap().to_owned()),
+                    interval_seconds: action["info"]["intervalSeconds"].as_f64(),
+                    expires_in_seconds: action["info"]["expiresInSeconds"].as_f64(),
+                };
+                dialog.show_device_code(&info);
+            }
+            "show_info" => {
+                let lines = action["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|line| JsString::from(line.as_str().unwrap()))
+                    .collect::<Vec<_>>();
+                dialog.show_info(&lines);
+            }
+            "show_waiting" => dialog.show_waiting(&JsString::from(action["message"].as_str().unwrap_or_default())),
+            "show_progress" => dialog.show_progress(&JsString::from(action["message"].as_str().unwrap_or_default())),
+            "show_prompt" => {
+                let _receiver = dialog.show_prompt(
+                    &JsString::from(action["message"].as_str().unwrap_or_default()),
+                    action["placeholder"].as_str().map(JsString::from).as_ref(),
+                );
+            }
+            other => panic!("unknown action {other}"),
+        }
+    }
+    renders.push(dialog.render(width));
+    let mut current_width = width;
+    for step in steps {
+        apply_step(renders, &mut dialog, None, step, &mut current_width);
+    }
+}
+
+fn render_agent_switcher_case(
+    props: &Value,
+    width: usize,
+    steps: &[Value],
+    events: &ComponentCaseEvents,
+    renders: &mut Vec<Vec<JsString>>,
+) {
+    use pi_tui::tui::Component;
+
+    use pi_coding_agent::core::multi_agent_store::AgentSnapshot;
+    use pi_coding_agent::modes::interactive::components::agent_switcher::AgentSwitcherComponent;
+
+    let agents: Vec<AgentSnapshot> = props["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|agent| serde_json::from_value(agent.clone()).expect("valid agent snapshot"))
+        .collect();
+    let event_sink = Rc::clone(events);
+    let inactive_sink = Rc::clone(events);
+    let cancel_sink = Rc::clone(events);
+    let mut selector = AgentSwitcherComponent::new(
+        agents,
+        props["selectedAgentId"].as_str().map(str::to_owned).map(JsString::from),
+        Rc::new(move |agent_id| event_sink.borrow_mut().push(js_format!("select:{}", agent_id))),
+        Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
+        Rc::new(move |agent: AgentSnapshot| {
+            inactive_sink.borrow_mut().push(js_format!("inactive:{}", agent.id));
+        }),
+    );
+    renders.push(selector.render(width));
+    let mut current_width = width;
+    for step in steps {
+        apply_step(renders, &mut selector, None, step, &mut current_width);
+    }
+}
+
+fn render_user_message_case(
+    props: &Value,
+    width: usize,
+    steps: &[Value],
+    events: &ComponentCaseEvents,
+    renders: &mut Vec<Vec<JsString>>,
+) {
+    use pi_tui::tui::Component;
+
+    use pi_coding_agent::modes::interactive::components::user_message_selector::{
+        UserMessageItem, UserMessageSelectorComponent,
+    };
+
+    let messages: Vec<UserMessageItem> = props["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| UserMessageItem {
+            id: JsString::from(message["id"].as_str().unwrap().to_owned()),
+            text: JsString::from(message["text"].as_str().unwrap().to_owned()),
+        })
+        .collect();
+    let event_sink = Rc::clone(events);
+    let cancel_sink = Rc::clone(events);
+    let mut selector = UserMessageSelectorComponent::new(
+        messages,
+        Rc::new(move |id| event_sink.borrow_mut().push(js_format!("select:{}", id))),
+        Rc::new(move || cancel_sink.borrow_mut().push("cancel".to_owned().into())),
+        props["initialSelectedId"].as_str().map(JsString::from).as_ref(),
+    );
+    let list = selector.get_message_list();
+    renders.push(selector.render(width));
+    let mut current_width = width;
+    for step in steps {
+        apply_step(renders, &mut selector, Some(&list), step, &mut current_width);
+    }
 }
 
 fn apply_step(
