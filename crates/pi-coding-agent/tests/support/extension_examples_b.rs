@@ -1,3 +1,7 @@
+#[path = "extension_fixture_files.rs"]
+mod fixture_files;
+use fixture_files::{install_case_keybindings, read_reset_files, record_model_calls, restore_reset_files};
+
 use crate::shared_ui_thread as ui_thread;
 use crate::{extension_support as fixture, oracle};
 use futures_util::FutureExt;
@@ -69,54 +73,16 @@ impl ExtensionUiContext for Ui {
                     component.handle_input(&JsString::from(key.as_str().unwrap()));
                     calls.lock().unwrap().push(json!(["render", component.render(width)]));
                 }
-                for step in item["gameScript"].as_array().into_iter().flatten() {
-                    if let Some(prompt) = step["before"].as_str() {
-                        let handlers = custom_before.lock().unwrap().clone();
-                        let context = custom_context.lock().unwrap().clone().unwrap();
-                        for handler in handlers {
-                            let result = handler
-                                .call(
-                                    BeforeAgentStartEvent {
-                                        prompt: "fixture".into(),
-                                        images: None,
-                                        system_prompt: prompt.into(),
-                                        system_prompt_options: Default::default(),
-                                    },
-                                    context.clone(),
-                                )
-                                .await
-                                .unwrap();
-                            calls.lock().unwrap().push(json!(["before", result]));
-                        }
-                    }
-                    if let Some(key) = step["key"].as_str() {
-                        component.handle_input(&JsString::from(key));
-                    }
-                    if let Some(name) = step["execute"].as_str() {
-                        let tool = custom_tools.lock().unwrap()[name].clone();
-                        let context = custom_context.lock().unwrap().clone().unwrap();
-                        let started = tokio::time::Instant::now();
-                        let result = (tool.execute)(
-                            "fixture-call".into(),
-                            JsValue::from(step["params"].clone()),
-                            None,
-                            None,
-                            Some(context),
-                        )
-                        .await;
-                        calls
-                            .lock()
-                            .unwrap()
-                            .push(json!(["elapsed", started.elapsed().as_millis()]));
-                        let result = match result {
-                            Ok(value) => json!({"value":value}),
-                            Err(error) => json!({"error":error.message}),
-                        };
-                        calls.lock().unwrap().push(json!(["execute", result]));
-                    }
-                    let width = step["width"].as_u64().unwrap_or(width as u64) as usize;
-                    calls.lock().unwrap().push(json!(["render", component.render(width)]));
-                }
+                drive_game_script(
+                    component.as_ref(),
+                    &item,
+                    width,
+                    &calls,
+                    &custom_before,
+                    &custom_context,
+                    &custom_tools,
+                )
+                .await;
                 component.invalidate();
                 calls.lock().unwrap().push(json!(["render", component.render(width)]));
                 for _ in 0..1000 {
@@ -177,34 +143,70 @@ impl ExtensionUiContext for Ui {
     }
 }
 
-pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) -> Value {
-    let reset_files: Vec<_> = request["resetFiles"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|path| {
-            let path = std::path::PathBuf::from(path.as_str().unwrap());
-            let bytes = match std::fs::read(&path) {
-                Ok(bytes) => Some(bytes),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => panic!("fixture read: {error}"),
+type CustomBeforeHandlers = Arc<Mutex<Vec<HandlerHandle<BeforeAgentStartEvent, BeforeAgentStartEventResult>>>>;
+
+async fn drive_game_script(
+    component: &dyn ExtensionUiComponent,
+    item: &Value,
+    width: usize,
+    calls: &Arc<Mutex<Vec<Value>>>,
+    custom_before: &CustomBeforeHandlers,
+    custom_context: &Arc<Mutex<Option<ExtensionContext>>>,
+    custom_tools: &Arc<Mutex<std::collections::BTreeMap<String, ToolDefinition>>>,
+) {
+    for step in item["gameScript"].as_array().into_iter().flatten() {
+        if let Some(prompt) = step["before"].as_str() {
+            let handlers = custom_before.lock().unwrap().clone();
+            let context = custom_context.lock().unwrap().clone().unwrap();
+            for handler in handlers {
+                let result = handler
+                    .call(
+                        BeforeAgentStartEvent {
+                            prompt: "fixture".into(),
+                            images: None,
+                            system_prompt: prompt.into(),
+                            system_prompt_options: Default::default(),
+                        },
+                        context.clone(),
+                    )
+                    .await
+                    .unwrap();
+                calls.lock().unwrap().push(json!(["before", result]));
+            }
+        }
+        if let Some(key) = step["key"].as_str() {
+            component.handle_input(&JsString::from(key));
+        }
+        if let Some(name) = step["execute"].as_str() {
+            let tool = custom_tools.lock().unwrap()[name].clone();
+            let context = custom_context.lock().unwrap().clone().unwrap();
+            let started = tokio::time::Instant::now();
+            let result = (tool.execute)(
+                "fixture-call".into(),
+                JsValue::from(step["params"].clone()),
+                None,
+                None,
+                Some(context),
+            )
+            .await;
+            calls
+                .lock()
+                .unwrap()
+                .push(json!(["elapsed", started.elapsed().as_millis()]));
+            let result = match result {
+                Ok(value) => json!({"value":value}),
+                Err(error) => json!({"error":error.message}),
             };
-            (path, bytes)
-        })
-        .collect();
-    let keys = request["keybindings"]
-        .as_object()
-        .map(|bindings| {
-            bindings
-                .iter()
-                .map(|(id, keys)| (JsString::from(id), serde_json::from_value(keys.clone()).unwrap()))
-                .collect()
-        })
-        .unwrap_or_default();
-    pi_tui::keybindings::set_keybindings(pi_tui::keybindings::KeybindingsManager::new(
-        pi_tui::keybindings::tui_keybindings(),
-        keys,
-    ));
+            calls.lock().unwrap().push(json!(["execute", result]));
+        }
+        let width = step["width"].as_u64().unwrap_or(width as u64) as usize;
+        calls.lock().unwrap().push(json!(["render", component.render(width)]));
+    }
+}
+
+pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) -> Value {
+    let reset_files = read_reset_files(&request);
+    install_case_keybindings(&request);
     let cwd = request["cwd"].as_str().unwrap_or("/fixture");
     let runtime = create_extension_runtime();
     let mut registry = ExtensionRegistry::new();
@@ -250,6 +252,309 @@ pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) 
         None,
     );
     let effects = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let actions = fixture_effect_actions(&request, &core_session, &effects);
+    let mut context = fixture::context_actions();
+    if request["hasModel"].as_bool().unwrap_or(true) {
+        context.get_model = Arc::new(move || model.clone().flatten());
+    }
+    runner.bind_core(actions, context, None).unwrap();
+    let errors = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured_errors = errors.clone();
+    let _subscription = runner.on_error(Arc::new(move |error| {
+        captured_errors.lock().unwrap().push(json!([error.event, error.error]));
+    }));
+    let ui = Arc::new(Ui::default());
+    let github = name == "github-issue-autocomplete";
+    let receipt = std::path::Path::new(cwd).join("requests");
+    if github && receipt.exists() {
+        std::fs::remove_file(&receipt).unwrap();
+    }
+    let provider: std::rc::Rc<dyn pi_tui::autocomplete::AutocompleteProvider> = std::rc::Rc::new(FixtureProvider);
+    *ui.custom_tools.lock().unwrap() = custom_tools;
+    *ui.custom_context.lock().unwrap() = Some(runner.create_context());
+    *ui.custom_before.lock().unwrap() = custom_before;
+    let (cases, _provider) = drive_fixture_cases(&mut runner, &ui, &core_session, &request, github, provider).await;
+    let mut actual = json!({"metadata":metadata,"cases":cases,"errors":errors.lock().unwrap().clone()});
+    if request.get("allTools").is_some() || request["captureEffects"] == true {
+        actual["effects"] = json!(effects.lock().unwrap().clone());
+    }
+    record_model_calls(&mut actual, &mut request, &model_calls);
+    restore_reset_files(reset_files);
+    if github {
+        actual["ui"] = json!(ui.calls.lock().unwrap().clone());
+        actual["requests"] = json!(read_requests(&receipt));
+        if receipt.exists() {
+            std::fs::remove_file(&receipt).unwrap();
+        }
+    }
+    let mut oracle = oracle::TsOracle::spawn_with_environment(
+        "extension-examples-b-oracle.ts",
+        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
+        &oracle_environment(&request),
+    );
+    let expected = oracle.request(&request);
+    assert_eq!(actual, expected, "example {name}");
+    actual
+}
+
+async fn drive_fixture_cases(
+    runner: &mut ExtensionRunner,
+    ui: &Arc<Ui>,
+    core_session: &pi_coding_agent::core::session_manager::SharedSessionManager,
+    request: &Value,
+    github: bool,
+    mut provider: Rc<dyn pi_tui::autocomplete::AutocompleteProvider>,
+) -> (Vec<Value>, Rc<dyn pi_tui::autocomplete::AutocompleteProvider>) {
+    let mut cases = Vec::new();
+    for case in request["cases"].as_array().unwrap() {
+        if !github {
+            ui.calls.lock().unwrap().clear();
+        }
+        *ui.item.lock().unwrap() = case.clone();
+        *ui.selected.lock().unwrap() = case["selected"].as_str().map(str::to_owned);
+        runner.set_ui_context(
+            if case["hasUI"].as_bool().unwrap_or(true) {
+                Some(ui.clone())
+            } else {
+                None
+            },
+            serde_json::from_value(case.get("mode").cloned().unwrap_or(json!("tui"))).unwrap(),
+        );
+        let mut result = match case["event"].as_str().unwrap() {
+            "autocomplete" => {
+                if let Some(factory) = ui.autocomplete.lock().unwrap().take() {
+                    provider = factory(provider);
+                }
+                autocomplete_case(&provider, case).await
+            }
+            "append_custom" | "append" | "branch" | "entries" => session_fixture_case(core_session, case),
+            "render_call" | "render_result" => render_fixture_case(runner, case),
+            "session_start" | "event" | "command" | "tool_call" | "input" | "tool_metadata" | "execute" => {
+                runner_fixture_case(runner, case).await
+            }
+            other => panic!("unknown fixture event: {other}"),
+        };
+        if request["captureOutputFiles"] == true {
+            capture_artifact(&mut result);
+        }
+        cases.push(
+            json!({"result":result,"ui":if github {Vec::<Value>::new()} else {ui.calls.lock().unwrap().clone()}}),
+        );
+    }
+    (cases, provider)
+}
+
+async fn autocomplete_case(provider: &Rc<dyn pi_tui::autocomplete::AutocompleteProvider>, case: &Value) -> Value {
+    let text = case["text"].as_str().unwrap();
+    let lines: Vec<String> = case
+        .get("lines")
+        .map(|lines| serde_json::from_value(lines.clone()).unwrap())
+        .unwrap_or_else(|| vec![text.to_owned()]);
+    let line = case["line"].as_u64().unwrap_or(0) as usize;
+    let col = case["col"]
+        .as_u64()
+        .map_or(text.encode_utf16().count(), |col| col as usize);
+    let prefix = case["prefix"].as_str().unwrap_or(text);
+    let controller_signal = pi_js_compat::abort::AbortController::new();
+    let signal = controller_signal.signal();
+    if case["aborted"] == true {
+        controller_signal.abort(None);
+    }
+    let suggestions = provider
+        .clone()
+        .get_suggestions(
+            lines.clone().into_iter().map(JsString::from).collect::<Vec<_>>(),
+            line,
+            col,
+            pi_tui::autocomplete::AutocompleteOptions {
+                signal,
+                force: case["force"] == true,
+            },
+        )
+        .await;
+    let suggestions = suggestions.map(|s| json!({"items":s.items.iter().map(|i| json!({"value":i.value,"label":i.label,"description":i.description})).collect::<Vec<_>>(),"prefix":s.prefix}));
+    let applied = provider.apply_completion(
+        &lines.iter().map(JsString::from).collect::<Vec<_>>(),
+        line,
+        col,
+        &pi_tui::autocomplete::AutocompleteItem::new("#101", "#101"),
+        &JsString::from(prefix),
+    );
+    json!({"suggestions":suggestions,"applied":{"lines":applied.lines,"cursorLine":applied.cursor_line,"cursorCol":applied.cursor_col},"trigger":provider.should_trigger_file_completion(&lines.iter().map(JsString::from).collect::<Vec<_>>(),line,col).unwrap_or(true)})
+}
+
+fn session_fixture_case(
+    core_session: &pi_coding_agent::core::session_manager::SharedSessionManager,
+    case: &Value,
+) -> Value {
+    match case["event"].as_str().unwrap() {
+        "append_custom" => {
+            core_session
+                .clone()
+                .lock()
+                .unwrap()
+                .append_custom_entry(
+                    &JsString::from(case["kind"].as_str().unwrap()),
+                    case.get("data").cloned().map(JsValue::from),
+                )
+                .unwrap();
+            Value::Null
+        }
+        "append" => {
+            core_session
+                .clone()
+                .lock()
+                .unwrap()
+                .append_message(serde_json::from_value(case["message"].clone()).unwrap())
+                .unwrap();
+            Value::Null
+        }
+        "branch" => {
+            let manager = core_session.clone();
+            let mut manager = manager.lock().unwrap();
+            let id = manager.get_entries()[case["index"].as_u64().unwrap() as usize]
+                .id()
+                .unwrap()
+                .to_owned();
+            manager.branch(&id).unwrap();
+            Value::Null
+        }
+        "entries" => {
+            let manager = core_session.clone();
+            let entries = manager
+                .lock()
+                .unwrap()
+                .get_entries()
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    pi_coding_agent::core::session_manager::SessionEntry::Known(
+                        pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(entry),
+                    ) => Some(json!([entry.custom_type, entry.data])),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            json!(entries)
+        }
+        other => unreachable!("unexpected fixture event: {other}"),
+    }
+}
+
+fn render_fixture_case(runner: &ExtensionRunner, case: &Value) -> Value {
+    match case["event"].as_str().unwrap() {
+        "render_call" => {
+            let tool = runner.get_tool_definition(case["toolName"].as_str().unwrap()).unwrap();
+            let component = (tool.render_call.as_ref().unwrap())(
+                &JsValue::from(case["params"].clone()),
+                &fixture_theme(),
+                &render_context(case),
+            )
+            .unwrap();
+            let lines = component
+                .borrow_mut()
+                .render(case["width"].as_u64().unwrap_or(40) as usize);
+            json!(lines)
+        }
+        "render_result" => {
+            let tool = runner.get_tool_definition(case["toolName"].as_str().unwrap()).unwrap();
+            let result = serde_json::from_value(case["result"].clone()).unwrap();
+            let opts = ToolRenderResultOptions {
+                expanded: case["expanded"].as_bool().unwrap_or(false),
+                is_partial: case["isPartial"].as_bool().unwrap_or(false),
+            };
+            let component =
+                (tool.render_result.as_ref().unwrap())(&result, &opts, &fixture_theme(), &render_context(case))
+                    .unwrap();
+            let lines = component
+                .borrow_mut()
+                .render(case["width"].as_u64().unwrap_or(40) as usize);
+            json!(lines)
+        }
+        other => unreachable!("unexpected fixture event: {other}"),
+    }
+}
+
+async fn runner_fixture_case(runner: &ExtensionRunner, case: &Value) -> Value {
+    match case["event"].as_str().unwrap() {
+        "session_start" => {
+            runner
+                .emit(&mut ExtensionEvent::SessionStart(SessionStartEvent {
+                    reason: SessionStartReason::Startup,
+                    previous_session_file: None,
+                }))
+                .await;
+            Value::Null
+        }
+        "event" => {
+            let mut event = serde_json::from_value(case["value"].clone()).unwrap();
+            if let ExtensionEvent::Compaction(compaction) = &mut event {
+                let controller_signal = pi_js_compat::abort::AbortController::new();
+                let signal = controller_signal.signal();
+                if case["aborted"] == true {
+                    controller_signal.abort(None);
+                }
+                compaction.signal = Some(signal);
+            }
+            let result = runner.emit(&mut event).await;
+            json!(result.compaction())
+        }
+        "command" => {
+            let command = runner.get_command(case["name"].as_str().unwrap()).unwrap();
+            match (command.handler)(
+                case["args"].as_str().unwrap_or("").into(),
+                runner.create_command_context(),
+            )
+            .await
+            {
+                Ok(()) => Value::Null,
+                Err(error) => json!({"error":error.message}),
+            }
+        }
+        "tool_call" => {
+            let mut event=serde_json::from_value::<ToolCallEvent>(json!({"toolName":case["toolName"],"toolCallId":"fixture-call","input":case["input"],"bypassPermissions":false})).unwrap();
+            json!(runner.emit_tool_call(&mut event).await.unwrap())
+        }
+        "input" => json!(
+            runner
+                .emit_input(
+                    &JsString::from(case["text"].as_str().unwrap()),
+                    serde_json::from_value(case["images"].clone()).unwrap(),
+                    serde_json::from_value(case["source"].clone()).unwrap(),
+                    serde_json::from_value(case["streamingBehavior"].clone()).unwrap()
+                )
+                .await
+        ),
+        "tool_metadata" => {
+            let tool = runner
+                .get_tool_definition(case["toolName"].as_str().unwrap_or("bash"))
+                .unwrap();
+            json!({"name":tool.name,"label":tool.label,"description":tool.description,"parameters":tool.parameters,"promptSnippet":tool.prompt_snippet,"promptGuidelines":tool.prompt_guidelines})
+        }
+        "execute" => {
+            let tool = runner
+                .get_tool_definition(case["toolName"].as_str().unwrap_or("bash"))
+                .unwrap();
+            match (tool.execute)(
+                "fixture-call".into(),
+                JsValue::from(case["params"].clone()),
+                None,
+                None,
+                Some(runner.create_context()),
+            )
+            .await
+            {
+                Ok(result) => json!({"value":result}),
+                Err(error) => json!({"error":error.message}),
+            }
+        }
+        other => unreachable!("unexpected fixture event: {other}"),
+    }
+}
+
+fn fixture_effect_actions(
+    request: &Value,
+    core_session: &pi_coding_agent::core::session_manager::SharedSessionManager,
+    effects: &Arc<Mutex<Vec<Value>>>,
+) -> ExtensionActions {
     let mut actions = fixture::actions();
     if let Some(tools) = request["allTools"].as_array() {
         let infos:Vec<ToolInfo>=tools.iter().map(|name|serde_json::from_value(json!({"name":name,"description":"fixture tool","parameters":{},"sourceInfo":{"path":"/fixture","source":"fixture","scope":"temporary","origin":"top-level"}})).unwrap()).collect();
@@ -292,277 +597,7 @@ pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) 
             })
         });
     }
-    let mut context = fixture::context_actions();
-    if request["hasModel"].as_bool().unwrap_or(true) {
-        context.get_model = Arc::new(move || model.clone().flatten());
-    }
-    runner.bind_core(actions, context, None).unwrap();
-    let errors = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let captured_errors = errors.clone();
-    let _subscription = runner.on_error(Arc::new(move |error| {
-        captured_errors.lock().unwrap().push(json!([error.event, error.error]));
-    }));
-    let ui = Arc::new(Ui::default());
-    let github = name == "github-issue-autocomplete";
-    let receipt = std::path::Path::new(cwd).join("requests");
-    if github && receipt.exists() {
-        std::fs::remove_file(&receipt).unwrap();
-    }
-    let mut provider: std::rc::Rc<dyn pi_tui::autocomplete::AutocompleteProvider> = std::rc::Rc::new(FixtureProvider);
-    *ui.custom_tools.lock().unwrap() = custom_tools;
-    *ui.custom_context.lock().unwrap() = Some(runner.create_context());
-    *ui.custom_before.lock().unwrap() = custom_before;
-    let mut cases = Vec::new();
-    for case in request["cases"].as_array().unwrap() {
-        if !github {
-            ui.calls.lock().unwrap().clear();
-        }
-        *ui.item.lock().unwrap() = case.clone();
-        *ui.selected.lock().unwrap() = case["selected"].as_str().map(str::to_owned);
-        runner.set_ui_context(
-            if case["hasUI"].as_bool().unwrap_or(true) {
-                Some(ui.clone())
-            } else {
-                None
-            },
-            serde_json::from_value(case.get("mode").cloned().unwrap_or(json!("tui"))).unwrap(),
-        );
-        let mut result = match case["event"].as_str().unwrap() {
-            "session_start" => {
-                runner
-                    .emit(&mut ExtensionEvent::SessionStart(SessionStartEvent {
-                        reason: SessionStartReason::Startup,
-                        previous_session_file: None,
-                    }))
-                    .await;
-                Value::Null
-            }
-            "autocomplete" => {
-                if let Some(factory) = ui.autocomplete.lock().unwrap().take() {
-                    provider = factory(provider);
-                }
-                let text = case["text"].as_str().unwrap();
-                let lines: Vec<String> = case
-                    .get("lines")
-                    .map(|lines| serde_json::from_value(lines.clone()).unwrap())
-                    .unwrap_or_else(|| vec![text.to_owned()]);
-                let line = case["line"].as_u64().unwrap_or(0) as usize;
-                let col = case["col"]
-                    .as_u64()
-                    .map_or(text.encode_utf16().count(), |col| col as usize);
-                let prefix = case["prefix"].as_str().unwrap_or(text);
-                let controller_signal = pi_js_compat::abort::AbortController::new();
-                let signal = controller_signal.signal();
-                if case["aborted"] == true {
-                    controller_signal.abort(None);
-                }
-                let suggestions = provider
-                    .clone()
-                    .get_suggestions(
-                        lines.clone().into_iter().map(JsString::from).collect::<Vec<_>>(),
-                        line,
-                        col,
-                        pi_tui::autocomplete::AutocompleteOptions {
-                            signal,
-                            force: case["force"] == true,
-                        },
-                    )
-                    .await;
-                let suggestions = suggestions.map(|s| json!({"items":s.items.iter().map(|i| json!({"value":i.value,"label":i.label,"description":i.description})).collect::<Vec<_>>(),"prefix":s.prefix}));
-                let applied = provider.apply_completion(
-                    &lines.iter().map(JsString::from).collect::<Vec<_>>(),
-                    line,
-                    col,
-                    &pi_tui::autocomplete::AutocompleteItem::new("#101", "#101"),
-                    &JsString::from(prefix),
-                );
-                json!({"suggestions":suggestions,"applied":{"lines":applied.lines,"cursorLine":applied.cursor_line,"cursorCol":applied.cursor_col},"trigger":provider.should_trigger_file_completion(&lines.iter().map(JsString::from).collect::<Vec<_>>(),line,col).unwrap_or(true)})
-            }
-            "append_custom" => {
-                core_session
-                    .clone()
-                    .lock()
-                    .unwrap()
-                    .append_custom_entry(
-                        &JsString::from(case["kind"].as_str().unwrap()),
-                        case.get("data").cloned().map(JsValue::from),
-                    )
-                    .unwrap();
-                Value::Null
-            }
-            "append" => {
-                core_session
-                    .clone()
-                    .lock()
-                    .unwrap()
-                    .append_message(serde_json::from_value(case["message"].clone()).unwrap())
-                    .unwrap();
-                Value::Null
-            }
-            "branch" => {
-                let manager = core_session.clone();
-                let mut manager = manager.lock().unwrap();
-                let id = manager.get_entries()[case["index"].as_u64().unwrap() as usize]
-                    .id()
-                    .unwrap()
-                    .to_owned();
-                manager.branch(&id).unwrap();
-                Value::Null
-            }
-            "event" => {
-                let mut event = serde_json::from_value(case["value"].clone()).unwrap();
-                if let ExtensionEvent::Compaction(compaction) = &mut event {
-                    let controller_signal = pi_js_compat::abort::AbortController::new();
-                    let signal = controller_signal.signal();
-                    if case["aborted"] == true {
-                        controller_signal.abort(None);
-                    }
-                    compaction.signal = Some(signal);
-                }
-                let result = runner.emit(&mut event).await;
-                json!(result.compaction())
-            }
-            "render_call" => {
-                let tool = runner.get_tool_definition(case["toolName"].as_str().unwrap()).unwrap();
-                let component = (tool.render_call.as_ref().unwrap())(
-                    &JsValue::from(case["params"].clone()),
-                    &fixture_theme(),
-                    &render_context(case),
-                )
-                .unwrap();
-                let lines = component
-                    .borrow_mut()
-                    .render(case["width"].as_u64().unwrap_or(40) as usize);
-                json!(lines)
-            }
-            "render_result" => {
-                let tool = runner.get_tool_definition(case["toolName"].as_str().unwrap()).unwrap();
-                let result = serde_json::from_value(case["result"].clone()).unwrap();
-                let opts = ToolRenderResultOptions {
-                    expanded: case["expanded"].as_bool().unwrap_or(false),
-                    is_partial: case["isPartial"].as_bool().unwrap_or(false),
-                };
-                let component =
-                    (tool.render_result.as_ref().unwrap())(&result, &opts, &fixture_theme(), &render_context(case))
-                        .unwrap();
-                let lines = component
-                    .borrow_mut()
-                    .render(case["width"].as_u64().unwrap_or(40) as usize);
-                json!(lines)
-            }
-            "command" => {
-                let command = runner.get_command(case["name"].as_str().unwrap()).unwrap();
-                match (command.handler)(
-                    case["args"].as_str().unwrap_or("").into(),
-                    runner.create_command_context(),
-                )
-                .await
-                {
-                    Ok(()) => Value::Null,
-                    Err(error) => json!({"error":error.message}),
-                }
-            }
-            "entries" => {
-                let manager = core_session.clone();
-                let entries = manager
-                    .lock()
-                    .unwrap()
-                    .get_entries()
-                    .into_iter()
-                    .filter_map(|entry| match entry {
-                        pi_coding_agent::core::session_manager::SessionEntry::Known(
-                            pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(entry),
-                        ) => Some(json!([entry.custom_type, entry.data])),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                json!(entries)
-            }
-            "tool_call" => {
-                let mut event=serde_json::from_value::<ToolCallEvent>(json!({"toolName":case["toolName"],"toolCallId":"fixture-call","input":case["input"],"bypassPermissions":false})).unwrap();
-                json!(runner.emit_tool_call(&mut event).await.unwrap())
-            }
-            "input" => json!(
-                runner
-                    .emit_input(
-                        &JsString::from(case["text"].as_str().unwrap()),
-                        serde_json::from_value(case["images"].clone()).unwrap(),
-                        serde_json::from_value(case["source"].clone()).unwrap(),
-                        serde_json::from_value(case["streamingBehavior"].clone()).unwrap()
-                    )
-                    .await
-            ),
-            "tool_metadata" => {
-                let tool = runner
-                    .get_tool_definition(case["toolName"].as_str().unwrap_or("bash"))
-                    .unwrap();
-                json!({"name":tool.name,"label":tool.label,"description":tool.description,"parameters":tool.parameters,"promptSnippet":tool.prompt_snippet,"promptGuidelines":tool.prompt_guidelines})
-            }
-            "execute" => {
-                let tool = runner
-                    .get_tool_definition(case["toolName"].as_str().unwrap_or("bash"))
-                    .unwrap();
-                match (tool.execute)(
-                    "fixture-call".into(),
-                    JsValue::from(case["params"].clone()),
-                    None,
-                    None,
-                    Some(runner.create_context()),
-                )
-                .await
-                {
-                    Ok(result) => json!({"value":result}),
-                    Err(error) => json!({"error":error.message}),
-                }
-            }
-            other => panic!("unknown fixture event: {other}"),
-        };
-        if request["captureOutputFiles"] == true {
-            capture_artifact(&mut result);
-        }
-        cases.push(
-            json!({"result":result,"ui":if github {Vec::<Value>::new()} else {ui.calls.lock().unwrap().clone()}}),
-        );
-    }
-    let mut actual = json!({"metadata":metadata,"cases":cases,"errors":errors.lock().unwrap().clone()});
-    if request.get("allTools").is_some() || request["captureEffects"] == true {
-        actual["effects"] = json!(effects.lock().unwrap().clone());
-    }
-    if request["modelFixture"].is_object() {
-        let calls = model_calls.lock().unwrap().clone();
-        if let Some(timestamp) = calls
-            .first()
-            .and_then(|call| call["context"]["messages"][0]["timestamp"].as_i64())
-        {
-            request["nowMillis"] = json!(timestamp);
-        }
-        actual["modelCalls"] = json!(calls);
-    }
-    for (path, bytes) in reset_files {
-        match bytes {
-            Some(bytes) => std::fs::write(path, bytes).unwrap(),
-            None => {
-                if path.exists() {
-                    std::fs::remove_file(path).unwrap();
-                }
-            }
-        }
-    }
-    if github {
-        actual["ui"] = json!(ui.calls.lock().unwrap().clone());
-        actual["requests"] = json!(read_requests(&receipt));
-        if receipt.exists() {
-            std::fs::remove_file(&receipt).unwrap();
-        }
-    }
-    let mut oracle = oracle::TsOracle::spawn_with_environment(
-        "extension-examples-b-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
-        &oracle_environment(&request),
-    );
-    let expected = oracle.request(&request);
-    assert_eq!(actual, expected, "example {name}");
-    actual
+    actions
 }
 
 fn read_requests(path: &std::path::Path) -> Vec<Value> {

@@ -178,49 +178,8 @@ pub async fn compare(name: &str, register: fn(&ExtensionApi) -> Result<(), Handl
         let registration = extension.read();
         json!({"commands":registration.commands.values().map(|c|json!([c.name,c.description,c.get_argument_completions.is_some()])).collect::<Vec<_>>(),"tools":registration.tools.keys().collect::<Vec<_>>()})
     };
-    let mut credentials = Map::new();
-    if request["noAuth"] != true {
-        credentials.insert("openai".into(), json!({"type":"api_key","key":"fixture-key"}));
-    }
-    let models = ModelRegistry::in_memory(AuthStorage::in_memory(credentials)).unwrap();
-    if request["noAuth"] != true {
-        models.refresh().unwrap();
-    }
-    let faux = pi_ai::compat::register_faux_provider(RegisterFauxProviderOptions {
-        api: Some(
-            pi_ai::compat::get_model("openai", "gpt-5.2")
-                .expect("frozen fixture model")
-                .api,
-        ),
-        provider: Some("openai".into()),
-        models: Some(vec![FauxModelDefinition {
-            id: if request["missingModel"] == true {
-                "other".into()
-            } else {
-                "gpt-5.2".into()
-            },
-            name: Some("Fixture".into()),
-            reasoning: Some(true),
-            context_window: Some(128000.0),
-            max_tokens: Some(4096.0),
-            ..Default::default()
-        }]),
-        ..Default::default()
-    });
-    let calls: Trace = Arc::default();
-    let log = calls.clone();
-    let generation_started = Arc::new(tokio::sync::Notify::new());
-    let started = generation_started.clone();
-    let response=request.get("response").cloned().unwrap_or(json!([{"type":"text","text":"## Summary\n\nDone **one**."},{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Next: `two`."}]));
-    let error = request["error"].as_str().map(str::to_owned);
-    let aborted = request["aborted"] == true;
-    faux.set_responses(vec![FauxResponseStep::Factory(Arc::new(move|context,options,_,model|{
-  let options=options.unwrap_or_default();let session_id=options.stream.session_id.as_ref().map(|id| {assert_eq!(id.len(),36);assert_eq!(id.slice(14, 15),"7");"<uuidv7>"});
-  let mut context=serde_json::to_value(context).unwrap();context["messages"][0]["timestamp"]=json!("<clock>");
-  log.lock().unwrap().push(json!({"model":[model.provider,model.id],"context":context,"options":{"cacheRetention":options.stream.cache_retention,"sessionId":session_id,"reasoningEffort":options.stream.extra.get("reasoningEffort")}}));
-  started.notify_one();
-  let response=response.clone();let error=error.clone();Box::pin(async move{if let Some(error)=error{return Err(pi_ai::request::CallbackError::new(error));}let mut message=faux_assistant_message("",FauxAssistantMessageOptions{timestamp:Some(0.0),..Default::default()});message.content=serde_json::from_value(response).unwrap();if aborted {message.stop_reason=pi_ai::types::StopReason::Aborted;}Ok(message)})
- }))]);
+    let models = summary_model_registry(&request);
+    let (faux, calls, generation_started) = configure_summary_faux(&request);
     let manager = Arc::new(Mutex::new(
         SessionManager::in_memory(Some(&JsString::from("/fixture")), None).unwrap(),
     ));
@@ -234,30 +193,7 @@ pub async fn compare(name: &str, register: fn(&ExtensionApi) -> Result<(), Handl
             .unwrap();
         request["sessionFile"] = json!(path);
     }
-    for message in request["messages"].as_array().into_iter().flatten() {
-        manager
-            .lock()
-            .unwrap()
-            .append_message(serde_json::from_value(message.clone()).unwrap())
-            .unwrap();
-    }
-    if let Some(index) = request["compaction"].as_u64() {
-        let mut manager = manager.lock().unwrap();
-        let kept = manager
-            .get_entries()
-            .get(index as usize)
-            .and_then(|entry| entry.id())
-            .unwrap_or(&JsString::from("missing"))
-            .to_owned();
-        manager
-            .append_compaction(&JsString::from("Earlier summary"), &kept, 12000.0, Default::default())
-            .unwrap();
-        manager
-            .append_message(
-                serde_json::from_value(json!({"role":"user","content":"after compaction","timestamp":0})).unwrap(),
-            )
-            .unwrap();
-    }
+    seed_summary_session(&manager, &request);
     let registry = Arc::new(models);
     let mut runner = ExtensionRunner::new(
         vec![extension],
@@ -276,18 +212,7 @@ pub async fn compare(name: &str, register: fn(&ExtensionApi) -> Result<(), Handl
     let errors: Trace = Arc::default();
     let log = errors.clone();
     runner.on_error(Arc::new(move |e| log.lock().unwrap().push(json!([e.event, e.error]))));
-    let theme = Arc::new(
-        load_theme_from_path(
-            &JsString::from(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("theme/dark.json")
-                    .to_str()
-                    .expect("fixture path must be UTF-8"),
-            ),
-            Some(ColorMode::Truecolor),
-        )
-        .unwrap(),
-    );
+    let theme = load_summary_theme();
     set_theme_instance(theme.clone());
     let trace: Trace = Arc::default();
     let ui = Arc::new(Ui {
@@ -306,6 +231,31 @@ pub async fn compare(name: &str, register: fn(&ExtensionApi) -> Result<(), Handl
     );
     let replacements: Trace = Arc::default();
     let transitions: Trace = Arc::default();
+    let replacement = bind_replacement_ui(&registry, &replacements, generation_started, theme, &request);
+    bind_replacement_transition(&mut runner, &replacement, &runtime, &request, &transitions);
+    let result = (runner.get_command(name).unwrap().handler)(
+        request["args"].as_str().unwrap_or("").into(),
+        runner.create_command_context(),
+    )
+    .await;
+    faux.unregister();
+    let actual = json!({"metadata":metadata,"trace":trace.lock().unwrap().clone(),"calls":calls.lock().unwrap().clone(),"errors":errors.lock().unwrap().clone(),"result":result.err().map(|e|e.message),"transitions":transitions.lock().unwrap().clone(),"replacementUi":replacements.lock().unwrap().clone()});
+    let mut oracle = oracle::TsOracle::spawn_with_environment(
+        "extension-examples-i-session-oracle.ts",
+        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
+        &[("COLORTERM", "truecolor".into())],
+    );
+    let expected = oracle.request(&request);
+    assert_eq!(actual, expected, "{name}: {request}");
+}
+
+fn bind_replacement_ui(
+    registry: &Arc<ModelRegistry>,
+    replacements: &Trace,
+    generation_started: Arc<tokio::sync::Notify>,
+    theme: Arc<Theme>,
+    request: &Value,
+) -> ExtensionRunner {
     let mut replacement = support::runner_for(vec![], "/fixture", create_extension_runtime(), registry.clone());
     support::bind(&mut replacement);
     replacement.set_ui_context(
@@ -317,6 +267,43 @@ pub async fn compare(name: &str, register: fn(&ExtensionApi) -> Result<(), Handl
         })),
         ExtensionMode::Tui,
     );
+    replacement
+}
+
+fn load_summary_theme() -> Arc<Theme> {
+    Arc::new(
+        load_theme_from_path(
+            &JsString::from(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("theme/dark.json")
+                    .to_str()
+                    .expect("fixture path must be UTF-8"),
+            ),
+            Some(ColorMode::Truecolor),
+        )
+        .unwrap(),
+    )
+}
+
+fn summary_model_registry(request: &Value) -> ModelRegistry {
+    let mut credentials = Map::new();
+    if request["noAuth"] != true {
+        credentials.insert("openai".into(), json!({"type":"api_key","key":"fixture-key"}));
+    }
+    let models = ModelRegistry::in_memory(AuthStorage::in_memory(credentials)).unwrap();
+    if request["noAuth"] != true {
+        models.refresh().unwrap();
+    }
+    models
+}
+
+fn bind_replacement_transition(
+    runner: &mut ExtensionRunner,
+    replacement: &ExtensionRunner,
+    runtime: &ExtensionRuntime,
+    request: &Value,
+    transitions: &Trace,
+) {
     let replacement_context = replacement.create_command_context();
     let cancelled = request["cancelSession"] == true;
     let log = transitions.clone();
@@ -357,18 +344,72 @@ pub async fn compare(name: &str, register: fn(&ExtensionApi) -> Result<(), Handl
         reload: Arc::new(|| Box::pin(async { Ok(()) })),
         restart: Arc::new(|_| Box::pin(async { Ok(()) })),
     }));
-    let result = (runner.get_command(name).unwrap().handler)(
-        request["args"].as_str().unwrap_or("").into(),
-        runner.create_command_context(),
-    )
-    .await;
-    faux.unregister();
-    let actual = json!({"metadata":metadata,"trace":trace.lock().unwrap().clone(),"calls":calls.lock().unwrap().clone(),"errors":errors.lock().unwrap().clone(),"result":result.err().map(|e|e.message),"transitions":transitions.lock().unwrap().clone(),"replacementUi":replacements.lock().unwrap().clone()});
-    let mut oracle = oracle::TsOracle::spawn_with_environment(
-        "extension-examples-i-session-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
-        &[("COLORTERM", "truecolor".into())],
-    );
-    let expected = oracle.request(&request);
-    assert_eq!(actual, expected, "{name}: {request}");
+}
+
+fn seed_summary_session(manager: &pi_coding_agent::core::session_manager::SharedSessionManager, request: &Value) {
+    for message in request["messages"].as_array().into_iter().flatten() {
+        manager
+            .lock()
+            .unwrap()
+            .append_message(serde_json::from_value(message.clone()).unwrap())
+            .unwrap();
+    }
+    if let Some(index) = request["compaction"].as_u64() {
+        let mut manager = manager.lock().unwrap();
+        let kept = manager
+            .get_entries()
+            .get(index as usize)
+            .and_then(|entry| entry.id())
+            .unwrap_or(&JsString::from("missing"))
+            .to_owned();
+        manager
+            .append_compaction(&JsString::from("Earlier summary"), &kept, 12000.0, Default::default())
+            .unwrap();
+        manager
+            .append_message(
+                serde_json::from_value(json!({"role":"user","content":"after compaction","timestamp":0})).unwrap(),
+            )
+            .unwrap();
+    }
+}
+
+fn configure_summary_faux(
+    request: &Value,
+) -> (pi_ai::compat::FauxProviderRegistration, Trace, Arc<tokio::sync::Notify>) {
+    let faux = pi_ai::compat::register_faux_provider(RegisterFauxProviderOptions {
+        api: Some(
+            pi_ai::compat::get_model("openai", "gpt-5.2")
+                .expect("frozen fixture model")
+                .api,
+        ),
+        provider: Some("openai".into()),
+        models: Some(vec![FauxModelDefinition {
+            id: if request["missingModel"] == true {
+                "other".into()
+            } else {
+                "gpt-5.2".into()
+            },
+            name: Some("Fixture".into()),
+            reasoning: Some(true),
+            context_window: Some(128000.0),
+            max_tokens: Some(4096.0),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    });
+    let calls: Trace = Arc::default();
+    let log = calls.clone();
+    let generation_started = Arc::new(tokio::sync::Notify::new());
+    let started = generation_started.clone();
+    let response=request.get("response").cloned().unwrap_or(json!([{"type":"text","text":"## Summary\n\nDone **one**."},{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Next: `two`."}]));
+    let error = request["error"].as_str().map(str::to_owned);
+    let aborted = request["aborted"] == true;
+    faux.set_responses(vec![FauxResponseStep::Factory(Arc::new(move|context,options,_,model|{
+  let options=options.unwrap_or_default();let session_id=options.stream.session_id.as_ref().map(|id| {assert_eq!(id.len(),36);assert_eq!(id.slice(14, 15),"7");"<uuidv7>"});
+  let mut context=serde_json::to_value(context).unwrap();context["messages"][0]["timestamp"]=json!("<clock>");
+  log.lock().unwrap().push(json!({"model":[model.provider,model.id],"context":context,"options":{"cacheRetention":options.stream.cache_retention,"sessionId":session_id,"reasoningEffort":options.stream.extra.get("reasoningEffort")}}));
+  started.notify_one();
+  let response=response.clone();let error=error.clone();Box::pin(async move{if let Some(error)=error{return Err(pi_ai::request::CallbackError::new(error));}let mut message=faux_assistant_message("",FauxAssistantMessageOptions{timestamp:Some(0.0),..Default::default()});message.content=serde_json::from_value(response).unwrap();if aborted {message.stop_reason=pi_ai::types::StopReason::Aborted;}Ok(message)})
+ }))]);
+    (faux, calls, generation_started)
 }

@@ -1,13 +1,19 @@
 //! Modes extend A/B's registry + real-runner pattern; shared base actions live in extensions.rs.
+#[path = "extension_mode_fixtures.rs"]
+mod mode_fixtures;
+use mode_fixtures::{
+    ModeControls, fixture_model_registry, fixture_tool_infos, initial_mode_controls, seed_mode_entries,
+};
+
 use crate::shared_extensions as fixture;
 use crate::shared_oracle as oracle;
 use futures_util::FutureExt;
-use pi_coding_agent::core::{extensions::*, model_registry::ModelRegistry, session_manager::SessionManager};
+use pi_coding_agent::core::{extensions::*, session_manager::SessionManager};
 use pi_coding_agent::modes::interactive::theme::{ColorMode, Theme, load_theme_from_path};
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 pub type Trace = Arc<Mutex<Vec<JsValue>>>;
@@ -183,127 +189,14 @@ pub async fn compare(
         let registration = extension.read();
         json!({"commands":registration.commands.values().map(|c|json!([c.name,c.description,c.get_argument_completions.is_some()])).collect::<Vec<_>>(),"flags":registration.flags.values().map(|f|json!([f.name,f.description,f.flag_type,f.default])).collect::<Vec<_>>(),"shortcuts":registration.shortcuts.values().map(|s|json!([s.shortcut,s.description])).collect::<Vec<_>>()})
     };
-    let registry = Arc::new(
-        ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory(Map::new())).unwrap(),
-    );
-    if let Some(models) = request["models"].as_array() {
-        registry
-            .register_provider(
-                "fixture",
-                pi_coding_agent::core::model_registry::ProviderConfigInput {
-                    name: Some("fixture".into()),
-                    api: Some("openai-completions".into()),
-                    base_url: Some("https://fixture.invalid/v1".into()),
-                    api_key: Some("fixture-key".into()),
-                    models: Some(serde_json::from_value(json!(models)).unwrap()),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-    }
+    let registry = fixture_model_registry(&request);
     let manager = Arc::new(Mutex::new(if let Some(dir) = request["sessionDir"].as_str() {
         SessionManager::create(&JsString::from(cwd), Some(&JsString::from(dir)), None).unwrap()
     } else {
         SessionManager::in_memory(Some(&JsString::from(cwd)), None).unwrap()
     }));
     let mut runner = ExtensionRunner::new(vec![extension.clone()], runtime, cwd, manager.clone(), registry, None);
-    let tools = Arc::new(Mutex::new(
-        serde_json::from_value::<Vec<String>>(
-            request
-                .get("tools")
-                .cloned()
-                .unwrap_or(json!(["read", "bash", "edit", "write", "custom"])),
-        )
-        .unwrap(),
-    ));
-    let thinking = Arc::new(Mutex::new(
-        serde_json::from_value(request.get("thinking").cloned().unwrap_or(json!("off"))).unwrap(),
-    ));
-    let model = Arc::new(Mutex::new(
-        serde_json::from_value(request.get("initialModel").cloned().unwrap_or(Value::Null)).unwrap(),
-    ));
-    let mut actions = fixture::actions();
-    let mut context = fixture::context_actions();
-    let state = tools.clone();
-    actions.get_active_tools = Arc::new(move || Ok(state.lock().unwrap().clone()));
-    let state = tools.clone();
-    let log = trace.clone();
-    actions.set_active_tools = Arc::new(move |value| {
-        *state.lock().unwrap() = value.to_vec();
-        log.lock().unwrap().push(pi_js_compat::js_json!(["tools", value]));
-        Ok(())
-    });
-    actions.get_all_tools = Arc::new(|| {
-        Ok([
-            "read",
-            "bash",
-            "edit",
-            "write",
-            "grep",
-            "find",
-            "ls",
-            "ask_questions",
-            "custom",
-        ]
-        .map(|name| ToolInfo {
-            name: name.into(),
-            description: name.into(),
-            parameters: json!({}),
-            prompt_guidelines: None,
-            source_info: serde_json::from_value(
-                json!({"path":"<fixture>","source":"fixture","scope":"temporary","origin":"top-level"}),
-            )
-            .unwrap(),
-        })
-        .into())
-    });
-    let state = thinking.clone();
-    actions.get_thinking_level = Arc::new(move || Ok(*state.lock().unwrap()));
-    let state = thinking.clone();
-    let log = trace.clone();
-    actions.set_thinking_level = Arc::new(move |value| {
-        *state.lock().unwrap() = value;
-        log.lock().unwrap().push(pi_js_compat::js_json!(["thinking", value]));
-        Ok(())
-    });
-    let state = model.clone();
-    let log = trace.clone();
-    let success = request["modelSuccess"] != false;
-    actions.set_model = Arc::new(move |value| {
-        log.lock().unwrap().push(pi_js_compat::js_json!(["model", value]));
-        if success {
-            *state.lock().unwrap() = Some(value);
-        }
-        Box::pin(async move { Ok(success) })
-    });
-    let state = model.clone();
-    context.get_model = Arc::new(move || state.lock().unwrap().clone());
-    let entries = manager.clone();
-    let log = trace.clone();
-    actions.append_entry = Arc::new(move |kind, data| {
-        entries
-            .lock()
-            .unwrap()
-            .append_custom_entry(kind, data.clone())
-            .map_err(|e| HandlerError::new(e.to_string()))?;
-        log.lock().unwrap().push(pi_js_compat::js_json!(["append", kind, data]));
-        Ok(())
-    });
-    let log = trace.clone();
-    actions.send_message = Arc::new(move |message, options| {
-        log.lock()
-            .unwrap()
-            .push(pi_js_compat::js_json!(["message", message, options]));
-        Ok(())
-    });
-    let log = trace.clone();
-    actions.send_user_message = Arc::new(move |message, options| {
-        log.lock()
-            .unwrap()
-            .push(pi_js_compat::js_json!(["user", message, options]));
-        Ok(())
-    });
-    runner.bind_core(actions, context, None).unwrap();
+    let (tools, thinking, model) = bind_plan_controls(&mut runner, &request, &trace, &manager);
     let log = trace.clone();
     let _errors = runner.on_error(Arc::new(move |error| {
         log.lock()
@@ -313,31 +206,7 @@ pub async fn compare(
     for (key, value) in request["flags"].as_object().into_iter().flatten() {
         runner.set_flag_value(key, serde_json::from_value(value.clone()).unwrap());
     }
-    for item in request["entries"].as_array().into_iter().flatten() {
-        let mut m = manager.lock().unwrap();
-        match item["type"].as_str().unwrap() {
-            "custom" => {
-                m.append_custom_entry(
-                    &JsString::from(item["customType"].as_str().unwrap()),
-                    item.get("data").cloned().map(JsValue::from),
-                )
-                .unwrap();
-            }
-            "custom_message" => {
-                m.append_custom_message_entry(
-                    &JsString::from(item["customType"].as_str().unwrap()),
-                    serde_json::from_value(item["content"].clone()).unwrap(),
-                    item["display"].as_bool().unwrap(),
-                    item.get("details").cloned().map(JsValue::from),
-                )
-                .unwrap();
-            }
-            _ => {
-                m.append_message(serde_json::from_value(item["message"].clone()).unwrap())
-                    .unwrap();
-            }
-        }
-    }
+    seed_mode_entries(&manager, &request);
     let theme = Arc::new(
         load_theme_from_path(
             &JsString::from(
@@ -350,6 +219,66 @@ pub async fn compare(
         )
         .unwrap(),
     );
+    drive_plan_steps(&mut runner, &extension, &request, &trace, &theme, &tools).await;
+    let entries = read_plan_entries(&manager, &request);
+    let actual = pi_js_compat::js_json!({"metadata":metadata,"trace":trace.lock().unwrap().clone(),"tools":tools.lock().unwrap().clone(),"thinking":*thinking.lock().unwrap(),"model":model.lock().unwrap().clone(),"entries":entries});
+    let module = if name == "plan-mode" { "plan-mode/index" } else { name };
+    let mut oracle = oracle::TsOracle::spawn(
+        "extension-examples-l-plan-oracle.ts",
+        &format!("packages/coding-agent/examples/extensions/{module}.ts"),
+    );
+    let expected = oracle.request(&JsValue::from(request.clone()));
+    assert_eq!(actual["metadata"], expected["metadata"], "{name} metadata");
+    for (index, entry) in actual["trace"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(
+            *entry, expected["trace"][index],
+            "{name} trace {index}; request {request}"
+        );
+    }
+    assert_eq!(actual, expected, "{name}");
+    actual
+}
+
+fn read_plan_entries(
+    manager: &pi_coding_agent::core::session_manager::SharedSessionManager,
+    request: &Value,
+) -> Vec<JsValue> {
+    let entries: Vec<_> = manager
+        .lock()
+        .unwrap()
+        .get_entries()
+        .iter()
+        .map(|entry| {
+            let mut entry = pi_js_compat::js_json::to_value(entry).unwrap();
+            for key in ["id", "parentId", "timestamp"] {
+                entry.as_object_mut().unwrap().shift_remove(key);
+            }
+            entry
+        })
+        .collect();
+    if request["checkRawPersistence"] == true {
+        let file = manager.lock().unwrap().get_session_file().unwrap().to_owned();
+        let persisted = std::fs::read_to_string(encode_node_utf8(&file)).unwrap();
+        assert!(
+            persisted.contains("\\ud83d..."),
+            "persisted JSONL retains generated surrogate"
+        );
+        assert!(
+            !persisted.contains("�..."),
+            "native JSONL must not replace generated surrogate"
+        );
+    }
+    entries
+}
+
+async fn drive_plan_steps(
+    runner: &mut ExtensionRunner,
+    extension: &Extension,
+    request: &Value,
+    trace: &Trace,
+    theme: &Arc<Theme>,
+    tools: &Mutex<Vec<String>>,
+) {
     for step in request["steps"].as_array().unwrap() {
         runner.set_ui_context(
             if step["hasUI"] == false {
@@ -423,45 +352,73 @@ pub async fn compare(
             other => panic!("unknown op {other}"),
         }
     }
-    let entries: Vec<_> = manager
-        .lock()
-        .unwrap()
-        .get_entries()
-        .iter()
-        .map(|entry| {
-            let mut entry = pi_js_compat::js_json::to_value(entry).unwrap();
-            for key in ["id", "parentId", "timestamp"] {
-                entry.as_object_mut().unwrap().shift_remove(key);
-            }
-            entry
-        })
-        .collect();
-    if request["checkRawPersistence"] == true {
-        let file = manager.lock().unwrap().get_session_file().unwrap().to_owned();
-        let persisted = std::fs::read_to_string(encode_node_utf8(&file)).unwrap();
-        assert!(
-            persisted.contains("\\ud83d..."),
-            "persisted JSONL retains generated surrogate"
-        );
-        assert!(
-            !persisted.contains("�..."),
-            "native JSONL must not replace generated surrogate"
-        );
-    }
-    let actual = pi_js_compat::js_json!({"metadata":metadata,"trace":trace.lock().unwrap().clone(),"tools":tools.lock().unwrap().clone(),"thinking":*thinking.lock().unwrap(),"model":model.lock().unwrap().clone(),"entries":entries});
-    let module = if name == "plan-mode" { "plan-mode/index" } else { name };
-    let mut oracle = oracle::TsOracle::spawn(
-        "extension-examples-l-plan-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{module}.ts"),
-    );
-    let expected = oracle.request(&JsValue::from(request.clone()));
-    assert_eq!(actual["metadata"], expected["metadata"], "{name} metadata");
-    for (index, entry) in actual["trace"].as_array().unwrap().iter().enumerate() {
-        assert_eq!(
-            *entry, expected["trace"][index],
-            "{name} trace {index}; request {request}"
-        );
-    }
-    assert_eq!(actual, expected, "{name}");
-    actual
+}
+
+fn bind_plan_controls(
+    runner: &mut ExtensionRunner,
+    request: &Value,
+    trace: &Trace,
+    manager: &pi_coding_agent::core::session_manager::SharedSessionManager,
+) -> ModeControls {
+    let (tools, thinking, model) = initial_mode_controls(request);
+    let mut actions = fixture::actions();
+    let mut context = fixture::context_actions();
+    let state = tools.clone();
+    actions.get_active_tools = Arc::new(move || Ok(state.lock().unwrap().clone()));
+    let state = tools.clone();
+    let log = trace.clone();
+    actions.set_active_tools = Arc::new(move |value| {
+        *state.lock().unwrap() = value.to_vec();
+        log.lock().unwrap().push(pi_js_compat::js_json!(["tools", value]));
+        Ok(())
+    });
+    actions.get_all_tools = Arc::new(fixture_tool_infos);
+    let state = thinking.clone();
+    actions.get_thinking_level = Arc::new(move || Ok(*state.lock().unwrap()));
+    let state = thinking.clone();
+    let log = trace.clone();
+    actions.set_thinking_level = Arc::new(move |value| {
+        *state.lock().unwrap() = value;
+        log.lock().unwrap().push(pi_js_compat::js_json!(["thinking", value]));
+        Ok(())
+    });
+    let state = model.clone();
+    let log = trace.clone();
+    let success = request["modelSuccess"] != false;
+    actions.set_model = Arc::new(move |value| {
+        log.lock().unwrap().push(pi_js_compat::js_json!(["model", value]));
+        if success {
+            *state.lock().unwrap() = Some(value);
+        }
+        Box::pin(async move { Ok(success) })
+    });
+    let state = model.clone();
+    context.get_model = Arc::new(move || state.lock().unwrap().clone());
+    let entries = manager.clone();
+    let log = trace.clone();
+    actions.append_entry = Arc::new(move |kind, data| {
+        entries
+            .lock()
+            .unwrap()
+            .append_custom_entry(kind, data.clone())
+            .map_err(|e| HandlerError::new(e.to_string()))?;
+        log.lock().unwrap().push(pi_js_compat::js_json!(["append", kind, data]));
+        Ok(())
+    });
+    let log = trace.clone();
+    actions.send_message = Arc::new(move |message, options| {
+        log.lock()
+            .unwrap()
+            .push(pi_js_compat::js_json!(["message", message, options]));
+        Ok(())
+    });
+    let log = trace.clone();
+    actions.send_user_message = Arc::new(move |message, options| {
+        log.lock()
+            .unwrap()
+            .push(pi_js_compat::js_json!(["user", message, options]));
+        Ok(())
+    });
+    runner.bind_core(actions, context, None).unwrap();
+    (tools, thinking, model)
 }

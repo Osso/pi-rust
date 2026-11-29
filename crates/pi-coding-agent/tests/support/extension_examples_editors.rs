@@ -9,7 +9,11 @@ use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::extensions::*;
 use pi_coding_agent::core::keybindings::KeybindingsManager;
 use pi_coding_agent::core::model_registry::ModelRegistry;
-use pi_coding_agent::modes::interactive::theme::{ColorMode, ColorValue, REQUIRED_COLORS, Theme};
+#[path = "extension_fixture_colors.rs"]
+mod fixture_colors;
+use fixture_colors::fixture_color_values;
+
+use pi_coding_agent::modes::interactive::theme::{ColorMode, Theme};
 use pi_tui::components::editor::{EditorFixedCell, EditorTheme};
 use pi_tui::tui::TuiRenderer;
 use serde_json::{Map, Value, json};
@@ -192,31 +196,7 @@ async fn run(name: &str, factory: ExtensionFactory, mut request: Value, compare_
     }
     request["cwd"] = json!(cwd);
     request["branch"] = json!(if repository { &branch_name } else { "" });
-    let colors: Vec<_> = REQUIRED_COLORS
-        .iter()
-        .enumerate()
-        .map(|(i, key)| {
-            (
-                JsString::from(*key),
-                ColorValue::Text(JsString::from(format!(
-                    "#{:02x}{:02x}{:02x}",
-                    (16 + 7 * i) % 256,
-                    (32 + 11 * i) % 256,
-                    (48 + 13 * i) % 256
-                ))),
-            )
-        })
-        .collect();
-    request["colors"] = json!(
-        REQUIRED_COLORS
-            .iter()
-            .enumerate()
-            .map(|(i, key)| (
-                key.to_string(),
-                json!([(16 + 7 * i) % 256, (32 + 11 * i) % 256, (48 + 13 * i) % 256])
-            ))
-            .collect::<Map<_, _>>()
-    );
+    let colors = fixture_color_values(&mut request);
     let theme = Arc::new(Theme::new(&colors, &colors, ColorMode::Truecolor, None, None).unwrap());
     let runtime = create_extension_runtime();
     let mut registry = ExtensionRegistry::new();
@@ -233,6 +213,169 @@ async fn run(name: &str, factory: ExtensionFactory, mut request: Value, compare_
     let model_registry = ModelRegistry::in_memory(AuthStorage::in_memory(Map::new())).unwrap();
     let mut runner = extensions::runner_for(vec![extension], cwd, runtime, Arc::new(model_registry));
     let live = Arc::new(Mutex::new(request.clone()));
+    bind_editor_state(&mut runner, &live);
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    let captured = errors.clone();
+    let _errors = runner.on_error(Arc::new(move |error| {
+        captured.lock().unwrap().push(error.error.clone())
+    }));
+    let ui = Arc::new(Ui {
+        theme,
+        effects: Mutex::new(Vec::new()),
+        renders: Mutex::new(Vec::new()),
+        editor: Mutex::new(None),
+        request: request.clone(),
+        result: Mutex::new(Value::Null),
+    });
+    runner.set_ui_context(Some(ui.clone()), ExtensionMode::Tui);
+    if name == "overlay-test" {
+        let command = runner.get_command("overlay-test").unwrap();
+        (command.handler)(JsString::default(), runner.create_command_context())
+            .await
+            .unwrap();
+    } else {
+        drive_editor_session(name, &request, &runner, &ui, &live).await;
+    }
+    assert!(errors.lock().unwrap().is_empty(), "{:?}", errors.lock().unwrap());
+    let actual = json!({"effects":*ui.effects.lock().unwrap(),"renders":*ui.renders.lock().unwrap(),"result":*ui.result.lock().unwrap()});
+    if !compare_oracle {
+        return actual;
+    }
+    let mut oracle = oracle::TsOracle::spawn(
+        "extension-examples-editors-oracle.ts",
+        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
+    );
+    let response = oracle.request(&request);
+    assert_eq!(response["ok"], true, "oracle failed: {response}");
+    assert_json_equal(&actual, &response["output"], name);
+    actual
+}
+
+async fn drive_editor_session(name: &str, request: &Value, runner: &ExtensionRunner, ui: &Ui, live: &Mutex<Value>) {
+    runner
+        .emit(&mut ExtensionEvent::SessionStart(SessionStartEvent {
+            reason: SessionStartReason::Startup,
+            previous_session_file: None,
+        }))
+        .await;
+    let requests_before_factory = RENDER_REQUESTS.with(|count| count.get());
+    let factory = ui.editor.lock().unwrap().clone().expect("registered editor");
+    let editor = factory(tui(), EditorTheme::plain(), KeybindingsManager::new(Vec::new(), None));
+    if request["wireClear"] == true {
+        let weak = Rc::downgrade(&editor);
+        let mut component = editor.borrow_mut();
+        let base = component
+            .as_any_mut()
+            .unwrap()
+            .downcast_mut::<pi_coding_agent::modes::interactive::components::custom_editor::CustomEditor>()
+            .expect("composed editor exposes its base for host callbacks");
+        base.on_action(
+            "app.clear",
+            Rc::new(move || {
+                weak.upgrade()
+                    .unwrap()
+                    .borrow_mut()
+                    .set_text(&JsString::from(""))
+                    .unwrap();
+                true
+            }),
+        );
+    }
+    editor.borrow_mut().as_focusable_mut().unwrap().set_focused(true);
+    if name == "border-status-editor" {
+        // The real git subprocess completes on wall time, not the paused Tokio clock.
+        for _ in 0..2000 {
+            tokio::task::yield_now().await;
+            if RENDER_REQUESTS.with(|count| count.get()) > requests_before_factory {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(
+            RENDER_REQUESTS.with(|count| count.get()) > requests_before_factory,
+            "branch refresh must request rendering"
+        );
+    }
+    let widths = request["widths"].as_array().unwrap();
+    ui.renders
+        .lock()
+        .unwrap()
+        .push(snapshot(&mut *editor.borrow_mut(), widths));
+    drive_editor_steps(name, request, runner, ui, live, &editor, widths).await;
+}
+
+async fn drive_editor_steps(
+    name: &str,
+    request: &Value,
+    runner: &ExtensionRunner,
+    ui: &Ui,
+    live: &Mutex<Value>,
+    editor: &Rc<std::cell::RefCell<dyn pi_tui::EditorComponent>>,
+    widths: &[Value],
+) {
+    for step in request["steps"].as_array().unwrap() {
+        for key in ["model", "usage", "thinking"] {
+            if let Some(value) = step.get(key) {
+                live.lock().unwrap()[key] = value.clone();
+            }
+        }
+        if let Some(input) = step["input"].as_str() {
+            let input = editor.borrow_mut().handle_input_deferred(&JsString::from(input));
+            input.run(|resume| resume(&mut *editor.borrow_mut()));
+        }
+        if let Some(focused) = step["focus"].as_bool() {
+            editor.borrow_mut().as_focusable_mut().unwrap().set_focused(focused);
+        }
+        if let Some(event) = step["event"].as_str() {
+            match event {
+                "agent_start" => {
+                    runner.emit(&mut ExtensionEvent::AgentStart(AgentStartEvent {})).await;
+                }
+                "agent_end" => {
+                    runner
+                        .emit(&mut ExtensionEvent::AgentEnd(AgentEndEvent {
+                            messages: Vec::new(),
+                            session_continuation: None,
+                        }))
+                        .await;
+                }
+                "session_shutdown" => {
+                    runner
+                        .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
+                            reason: SessionShutdownReason::Quit,
+                            target_session_file: None,
+                            close_transcript: None,
+                        }))
+                        .await;
+                }
+                other => panic!("unknown event {other}"),
+            }
+        }
+        tokio::task::yield_now().await;
+        if let Some(ms) = step["tick"].as_u64() {
+            let before = RENDER_REQUESTS.with(|count| count.get());
+            // Tokio's timer wheel services millisecond deadlines on the next tick.
+            for _ in 0..=ms {
+                tokio::time::advance(std::time::Duration::from_millis(1)).await;
+                tokio::task::yield_now().await;
+            }
+            if let Some(expected) = step["repaint"].as_bool() {
+                let after = RENDER_REQUESTS.with(|count| count.get());
+                assert_eq!(
+                    after > before,
+                    expected,
+                    "{name} timer repaint: {step}; before={before}, after={after}"
+                );
+            }
+        }
+        ui.renders
+            .lock()
+            .unwrap()
+            .push(snapshot(&mut *editor.borrow_mut(), widths));
+    }
+}
+
+fn bind_editor_state(runner: &mut ExtensionRunner, live: &Arc<Mutex<Value>>) {
     let mut actions = extensions::actions();
     let thinking = live.clone();
     actions.get_thinking_level = Arc::new(move || {
@@ -261,147 +404,4 @@ async fn run(name: &str, factory: ExtensionFactory, mut request: Value, compare_
             .map(|u| serde_json::from_value(u.clone()).unwrap())
     });
     runner.bind_core(actions, context, None).unwrap();
-    let errors = Arc::new(Mutex::new(Vec::new()));
-    let captured = errors.clone();
-    let _errors = runner.on_error(Arc::new(move |error| {
-        captured.lock().unwrap().push(error.error.clone())
-    }));
-    let ui = Arc::new(Ui {
-        theme,
-        effects: Mutex::new(Vec::new()),
-        renders: Mutex::new(Vec::new()),
-        editor: Mutex::new(None),
-        request: request.clone(),
-        result: Mutex::new(Value::Null),
-    });
-    runner.set_ui_context(Some(ui.clone()), ExtensionMode::Tui);
-    if name == "overlay-test" {
-        let command = runner.get_command("overlay-test").unwrap();
-        (command.handler)(JsString::default(), runner.create_command_context())
-            .await
-            .unwrap();
-    } else {
-        runner
-            .emit(&mut ExtensionEvent::SessionStart(SessionStartEvent {
-                reason: SessionStartReason::Startup,
-                previous_session_file: None,
-            }))
-            .await;
-        let requests_before_factory = RENDER_REQUESTS.with(|count| count.get());
-        let factory = ui.editor.lock().unwrap().clone().expect("registered editor");
-        let editor = factory(tui(), EditorTheme::plain(), KeybindingsManager::new(Vec::new(), None));
-        if request["wireClear"] == true {
-            let weak = Rc::downgrade(&editor);
-            let mut component = editor.borrow_mut();
-            let base = component
-                .as_any_mut()
-                .unwrap()
-                .downcast_mut::<pi_coding_agent::modes::interactive::components::custom_editor::CustomEditor>()
-                .expect("composed editor exposes its base for host callbacks");
-            base.on_action(
-                "app.clear",
-                Rc::new(move || {
-                    weak.upgrade()
-                        .unwrap()
-                        .borrow_mut()
-                        .set_text(&JsString::from(""))
-                        .unwrap();
-                    true
-                }),
-            );
-        }
-        editor.borrow_mut().as_focusable_mut().unwrap().set_focused(true);
-        if name == "border-status-editor" {
-            // The real git subprocess completes on wall time, not the paused Tokio clock.
-            for _ in 0..2000 {
-                tokio::task::yield_now().await;
-                if RENDER_REQUESTS.with(|count| count.get()) > requests_before_factory {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            assert!(
-                RENDER_REQUESTS.with(|count| count.get()) > requests_before_factory,
-                "branch refresh must request rendering"
-            );
-        }
-        let widths = request["widths"].as_array().unwrap();
-        ui.renders
-            .lock()
-            .unwrap()
-            .push(snapshot(&mut *editor.borrow_mut(), widths));
-        for step in request["steps"].as_array().unwrap() {
-            for key in ["model", "usage", "thinking"] {
-                if let Some(value) = step.get(key) {
-                    live.lock().unwrap()[key] = value.clone();
-                }
-            }
-            if let Some(input) = step["input"].as_str() {
-                let input = editor.borrow_mut().handle_input_deferred(&JsString::from(input));
-                input.run(|resume| resume(&mut *editor.borrow_mut()));
-            }
-            if let Some(focused) = step["focus"].as_bool() {
-                editor.borrow_mut().as_focusable_mut().unwrap().set_focused(focused);
-            }
-            if let Some(event) = step["event"].as_str() {
-                match event {
-                    "agent_start" => {
-                        runner.emit(&mut ExtensionEvent::AgentStart(AgentStartEvent {})).await;
-                    }
-                    "agent_end" => {
-                        runner
-                            .emit(&mut ExtensionEvent::AgentEnd(AgentEndEvent {
-                                messages: Vec::new(),
-                                session_continuation: None,
-                            }))
-                            .await;
-                    }
-                    "session_shutdown" => {
-                        runner
-                            .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
-                                reason: SessionShutdownReason::Quit,
-                                target_session_file: None,
-                                close_transcript: None,
-                            }))
-                            .await;
-                    }
-                    other => panic!("unknown event {other}"),
-                }
-            }
-            tokio::task::yield_now().await;
-            if let Some(ms) = step["tick"].as_u64() {
-                let before = RENDER_REQUESTS.with(|count| count.get());
-                // Tokio's timer wheel services millisecond deadlines on the next tick.
-                for _ in 0..=ms {
-                    tokio::time::advance(std::time::Duration::from_millis(1)).await;
-                    tokio::task::yield_now().await;
-                }
-                if let Some(expected) = step["repaint"].as_bool() {
-                    let after = RENDER_REQUESTS.with(|count| count.get());
-                    assert_eq!(
-                        after > before,
-                        expected,
-                        "{name} timer repaint: {step}; before={before}, after={after}"
-                    );
-                }
-            }
-            ui.renders
-                .lock()
-                .unwrap()
-                .push(snapshot(&mut *editor.borrow_mut(), widths));
-        }
-    }
-    assert!(errors.lock().unwrap().is_empty(), "{:?}", errors.lock().unwrap());
-    let actual = json!({"effects":*ui.effects.lock().unwrap(),"renders":*ui.renders.lock().unwrap(),"result":*ui.result.lock().unwrap()});
-    if !compare_oracle {
-        return actual;
-    }
-    let mut oracle = oracle::TsOracle::spawn(
-        "extension-examples-editors-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
-    );
-    let response = oracle.request(&request);
-    assert_eq!(response["ok"], true, "oracle failed: {response}");
-    assert_json_equal(&actual, &response["output"], name);
-    actual
 }

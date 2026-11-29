@@ -81,6 +81,209 @@ pub async fn compare(name: &str, factory: ExtensionFactory, request: Value) -> V
         None,
     );
     let ui = Arc::new(Ui::default());
+    let (usage, calls) = bind_compaction_fixture(&mut runner, &request);
+    let errors = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let error_log = errors.clone();
+    runner.on_error(Arc::new(move |error| {
+        error_log.lock().unwrap().push(json!([error.event, error.error]))
+    }));
+    let mut cases = Vec::new();
+    for step in request["steps"].as_array().unwrap() {
+        ui.calls.lock().unwrap().clear();
+        calls.lock().unwrap().clear();
+        *ui.selected.lock().unwrap() = step["selected"].as_str().map(str::to_owned);
+        *ui.note.lock().unwrap() = step["note"].as_str().map(str::to_owned);
+        let has_ui = step["hasUI"].as_bool().unwrap_or(true);
+        let mode = serde_json::from_value(step.get("mode").cloned().unwrap_or(json!("tui"))).unwrap();
+        runner.set_ui_context(if has_ui { Some(ui.clone()) } else { None }, mode);
+        let result = match step["op"].as_str().unwrap() {
+            "trust" => trust_fixture_step(&runner, &extension, &runtime, cwd, &ui, step, &errors).await,
+            "before" | "resources" | "command" | "append" | "tool_result" | "event" => {
+                run_fixture_step(&runner, step, cwd, &manager).await
+            }
+            "write" | "git" | "snapshot" => run_filesystem_step(cwd, step),
+            "usage" => {
+                *usage.lock().unwrap() = step["tokens"].as_f64().map(|tokens| ContextUsage {
+                    tokens: Some(tokens),
+                    context_window: 200000.0,
+                    percent: Some(tokens / 2000.0),
+                });
+                Value::Null
+            }
+            other => panic!("unknown fixture op {other}"),
+        };
+        cases.push(
+            json!({"result":result,"ui":ui.calls.lock().unwrap().clone(),"actions":calls.lock().unwrap().clone()}),
+        );
+    }
+    let commands = runner
+        .get_registered_commands()
+        .iter()
+        .map(|command| json!([command.name, command.description]))
+        .collect::<Vec<_>>();
+    let actual = json!({"commands":commands,"cases":cases,"errors":errors.lock().unwrap().clone()});
+    compare_fixture_output(name, cwd, &request, actual)
+}
+
+fn compare_fixture_output(name: &str, cwd: &str, request: &Value, actual: Value) -> Value {
+    let actual = support::normalize_with_token(
+        &actual,
+        &format!("{}/examples/extensions/dynamic-resources", env!("CARGO_MANIFEST_DIR")),
+        "<module>",
+    );
+    let actual = support::normalize_with_token(
+        &actual,
+        cwd,
+        if name == "dynamic-resources/index.ts" {
+            "<cwd>"
+        } else {
+            "<tmp>"
+        },
+    );
+    let mut oracle = oracle::TsOracle::spawn_with_environment(
+        "extension-examples-e-oracle.ts",
+        &format!("packages/coding-agent/examples/extensions/{name}"),
+        &[
+            ("GIT_CONFIG_NOSYSTEM", "1".into()),
+            ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
+            ("GIT_CONFIG_SYSTEM", "/dev/null".into()),
+        ],
+    );
+    let expected = oracle.request(request);
+    assert_eq!(actual, expected, "example {name}: {request}");
+    actual
+}
+
+async fn trust_fixture_step(
+    runner: &ExtensionRunner,
+    extension: &Extension,
+    runtime: &ExtensionRuntime,
+    cwd: &str,
+    ui: &Arc<Ui>,
+    step: &Value,
+    errors: &Mutex<Vec<Value>>,
+) -> Value {
+    let has_ui = step["hasUI"].as_bool().unwrap_or(true);
+    let mode = serde_json::from_value(step.get("mode").cloned().unwrap_or(json!("tui"))).unwrap();
+    let (result, trust_errors) = emit_project_trust_event(
+        &LoadExtensionsResult {
+            extensions: vec![extension.clone()],
+            errors: vec![],
+            runtime: runtime.clone(),
+        },
+        ProjectTrustEvent { cwd: cwd.into() },
+        &ProjectTrustContext {
+            cwd: cwd.into(),
+            mode,
+            has_ui,
+            ui: if has_ui {
+                ui.clone()
+            } else {
+                runner.create_context().ui().unwrap()
+            },
+        },
+    )
+    .await;
+    for error in trust_errors {
+        errors.lock().unwrap().push(json!([error.event, error.error]));
+    }
+    json!(result)
+}
+
+async fn run_fixture_step(
+    runner: &ExtensionRunner,
+    step: &Value,
+    cwd: &str,
+    manager: &pi_coding_agent::core::session_manager::SharedSessionManager,
+) -> Value {
+    match step["op"].as_str().unwrap() {
+        "before" => json!(
+            runner
+                .emit_before_agent_start(
+                    &JsString::from("task"),
+                    None,
+                    &JsString::from(step["prompt"].as_str().unwrap_or("base")),
+                    serde_json::from_value(step.get("options").cloned().unwrap_or(json!({}))).unwrap()
+                )
+                .await
+        ),
+        "resources" => json!(
+            runner
+                .emit_resources_discover(
+                    &JsString::from(cwd),
+                    serde_json::from_value(step["reason"].clone()).unwrap()
+                )
+                .await
+        ),
+        "command" => {
+            match (runner.get_command(step["name"].as_str().unwrap()).unwrap().handler)(
+                step["args"].as_str().unwrap_or("").into(),
+                runner.create_command_context(),
+            )
+            .await
+            {
+                Ok(()) => Value::Null,
+                Err(error) => json!({"error":error.message}),
+            }
+        }
+        "append" => {
+            manager
+                .lock()
+                .unwrap()
+                .append_message(serde_json::from_value(step["message"].clone()).unwrap())
+                .unwrap();
+            Value::Null
+        }
+        "tool_result" => json!(
+            runner
+                .emit_tool_result(serde_json::from_value(step["event"].clone()).unwrap())
+                .await
+        ),
+        "event" => {
+            let mut value = step["event"].clone();
+            if value["entryId"] == "$leaf" {
+                value["entryId"] = json!(manager.lock().unwrap().get_leaf_id());
+            }
+            if let Some(index) = value["entryId"]
+                .as_str()
+                .and_then(|s| s.strip_prefix('$'))
+                .and_then(|s| s.parse::<usize>().ok())
+            {
+                value["entryId"] = json!(manager.lock().unwrap().get_entries()[index].id());
+            }
+            let mut event: ExtensionEvent = serde_json::from_value(value).unwrap();
+            let result = runner.emit(&mut event).await;
+            json!(result.session_before_fork())
+        }
+        other => unreachable!("unexpected fixture op {other}"),
+    }
+}
+
+fn run_filesystem_step(cwd: &str, step: &Value) -> Value {
+    match step["op"].as_str().unwrap() {
+        "write" => {
+            write_files(cwd, &step["files"]);
+            Value::Null
+        }
+        "git" => json!(git(
+            cwd,
+            step["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect::<Vec<_>>()
+                .as_slice()
+        )),
+        "snapshot" => snapshot(cwd, &step["files"]),
+        other => unreachable!("unexpected fixture op {other}"),
+    }
+}
+
+fn bind_compaction_fixture(
+    runner: &mut ExtensionRunner,
+    request: &Value,
+) -> (Arc<Mutex<Option<ContextUsage>>>, Arc<Mutex<Vec<Value>>>) {
     let usage = Arc::new(Mutex::new(None));
     let mut context = support::context_actions();
     let tokens = usage.clone();
@@ -112,165 +315,7 @@ pub async fn compare(name: &str, factory: ExtensionFactory, request: Value) -> V
         }
     });
     runner.bind_core(support::actions(), context, None).unwrap();
-    let errors = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let error_log = errors.clone();
-    runner.on_error(Arc::new(move |error| {
-        error_log.lock().unwrap().push(json!([error.event, error.error]))
-    }));
-    let mut cases = Vec::new();
-    for step in request["steps"].as_array().unwrap() {
-        ui.calls.lock().unwrap().clear();
-        calls.lock().unwrap().clear();
-        *ui.selected.lock().unwrap() = step["selected"].as_str().map(str::to_owned);
-        *ui.note.lock().unwrap() = step["note"].as_str().map(str::to_owned);
-        let has_ui = step["hasUI"].as_bool().unwrap_or(true);
-        let mode = serde_json::from_value(step.get("mode").cloned().unwrap_or(json!("tui"))).unwrap();
-        runner.set_ui_context(if has_ui { Some(ui.clone()) } else { None }, mode);
-        let result = match step["op"].as_str().unwrap() {
-            "before" => json!(
-                runner
-                    .emit_before_agent_start(
-                        &JsString::from("task"),
-                        None,
-                        &JsString::from(step["prompt"].as_str().unwrap_or("base")),
-                        serde_json::from_value(step.get("options").cloned().unwrap_or(json!({}))).unwrap()
-                    )
-                    .await
-            ),
-            "trust" => {
-                let (result, trust_errors) = emit_project_trust_event(
-                    &LoadExtensionsResult {
-                        extensions: vec![extension.clone()],
-                        errors: vec![],
-                        runtime: runtime.clone(),
-                    },
-                    ProjectTrustEvent { cwd: cwd.into() },
-                    &ProjectTrustContext {
-                        cwd: cwd.into(),
-                        mode,
-                        has_ui,
-                        ui: if has_ui {
-                            ui.clone()
-                        } else {
-                            runner.create_context().ui().unwrap()
-                        },
-                    },
-                )
-                .await;
-                for error in trust_errors {
-                    errors.lock().unwrap().push(json!([error.event, error.error]));
-                }
-                json!(result)
-            }
-            "resources" => json!(
-                runner
-                    .emit_resources_discover(
-                        &JsString::from(cwd),
-                        serde_json::from_value(step["reason"].clone()).unwrap()
-                    )
-                    .await
-            ),
-            "command" => {
-                match (runner.get_command(step["name"].as_str().unwrap()).unwrap().handler)(
-                    step["args"].as_str().unwrap_or("").into(),
-                    runner.create_command_context(),
-                )
-                .await
-                {
-                    Ok(()) => Value::Null,
-                    Err(error) => json!({"error":error.message}),
-                }
-            }
-            "usage" => {
-                *usage.lock().unwrap() = step["tokens"].as_f64().map(|tokens| ContextUsage {
-                    tokens: Some(tokens),
-                    context_window: 200000.0,
-                    percent: Some(tokens / 2000.0),
-                });
-                Value::Null
-            }
-            "append" => {
-                manager
-                    .lock()
-                    .unwrap()
-                    .append_message(serde_json::from_value(step["message"].clone()).unwrap())
-                    .unwrap();
-                Value::Null
-            }
-            "write" => {
-                write_files(cwd, &step["files"]);
-                Value::Null
-            }
-            "git" => json!(git(
-                cwd,
-                step["args"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|v| v.as_str().unwrap())
-                    .collect::<Vec<_>>()
-                    .as_slice()
-            )),
-            "snapshot" => snapshot(cwd, &step["files"]),
-            "tool_result" => json!(
-                runner
-                    .emit_tool_result(serde_json::from_value(step["event"].clone()).unwrap())
-                    .await
-            ),
-            "event" => {
-                let mut value = step["event"].clone();
-                if value["entryId"] == "$leaf" {
-                    value["entryId"] = json!(manager.lock().unwrap().get_leaf_id());
-                }
-                if let Some(index) = value["entryId"]
-                    .as_str()
-                    .and_then(|s| s.strip_prefix('$'))
-                    .and_then(|s| s.parse::<usize>().ok())
-                {
-                    value["entryId"] = json!(manager.lock().unwrap().get_entries()[index].id());
-                }
-                let mut event: ExtensionEvent = serde_json::from_value(value).unwrap();
-                let result = runner.emit(&mut event).await;
-                json!(result.session_before_fork())
-            }
-            other => panic!("unknown fixture op {other}"),
-        };
-        cases.push(
-            json!({"result":result,"ui":ui.calls.lock().unwrap().clone(),"actions":calls.lock().unwrap().clone()}),
-        );
-    }
-    let commands = runner
-        .get_registered_commands()
-        .iter()
-        .map(|command| json!([command.name, command.description]))
-        .collect::<Vec<_>>();
-    let actual = json!({"commands":commands,"cases":cases,"errors":errors.lock().unwrap().clone()});
-    let actual = support::normalize_with_token(
-        &actual,
-        &format!("{}/examples/extensions/dynamic-resources", env!("CARGO_MANIFEST_DIR")),
-        "<module>",
-    );
-    let actual = support::normalize_with_token(
-        &actual,
-        cwd,
-        if name == "dynamic-resources/index.ts" {
-            "<cwd>"
-        } else {
-            "<tmp>"
-        },
-    );
-    let mut oracle = oracle::TsOracle::spawn_with_environment(
-        "extension-examples-e-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{name}"),
-        &[
-            ("GIT_CONFIG_NOSYSTEM", "1".into()),
-            ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
-            ("GIT_CONFIG_SYSTEM", "/dev/null".into()),
-        ],
-    );
-    let expected = oracle.request(&request);
-    assert_eq!(actual, expected, "example {name}: {request}");
-    actual
+    (usage, calls)
 }
 
 fn write_files(cwd: &str, files: &Value) {

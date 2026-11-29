@@ -252,47 +252,7 @@ impl ExtensionUiContext for Ui {
                 host.add_child(input.clone());
                 host.set_focus(Some(input));
                 tokio::task::yield_now().await;
-                let steps = current["steps"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_else(|| vec![json!({"input":"q"})]);
-                for step in steps {
-                    if let Some(width) = step["render"].as_u64() {
-                        record_render_frame(component.as_ref(), width, &trace);
-                    }
-                    if let Some(data) = step["input"].as_str() {
-                        let data = step["units"]
-                            .as_array()
-                            .map(|u| {
-                                String::from_utf16_lossy(
-                                    &u.iter().map(|u| u.as_u64().unwrap() as u16).collect::<Vec<_>>(),
-                                )
-                            })
-                            .unwrap_or_else(|| data.to_owned());
-                        terminal
-                            .borrow_mut()
-                            .events
-                            .push(pi_tui::terminal::TerminalEvent::Input(JsString::from(data)));
-                        if let Err(error) =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| host.process_events()))
-                        {
-                            trace.lock().unwrap().push(json!([
-                                "uncaught",
-                                pi_coding_agent::utils::uncaught::format_uncaught(error.as_ref())
-                            ]));
-                        }
-                    }
-                    if let Some(ms) = step["ms"].as_u64() {
-                        tokio::time::advance(Duration::from_millis(ms)).await;
-                        tokio::task::yield_now().await;
-                    }
-                    if step["invalidate"] == true {
-                        component.invalidate();
-                    }
-                    if step["dispose"] == true {
-                        component.dispose();
-                    }
-                }
+                drive_doom_overlay_steps(&current, component.as_ref(), &terminal, &host, &trace).await;
                 component.dispose();
                 tokio::time::advance(Duration::from_secs(2)).await;
                 tokio::task::yield_now().await;
@@ -304,6 +264,50 @@ impl ExtensionUiContext for Ui {
         .boxed()
     }
 }
+async fn drive_doom_overlay_steps(
+    current: &Value,
+    component: &dyn ExtensionUiComponent,
+    terminal: &RefCell<Terminal>,
+    host: &pi_tui::tui::TuiRenderer,
+    trace: &Trace,
+) {
+    let steps = current["steps"]
+        .as_array()
+        .cloned()
+        .unwrap_or_else(|| vec![json!({"input":"q"})]);
+    for step in steps {
+        if let Some(width) = step["render"].as_u64() {
+            record_render_frame(component, width, trace);
+        }
+        if let Some(data) = step["input"].as_str() {
+            let data = step["units"]
+                .as_array()
+                .map(|u| String::from_utf16_lossy(&u.iter().map(|u| u.as_u64().unwrap() as u16).collect::<Vec<_>>()))
+                .unwrap_or_else(|| data.to_owned());
+            terminal
+                .borrow_mut()
+                .events
+                .push(pi_tui::terminal::TerminalEvent::Input(JsString::from(data)));
+            if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| host.process_events())) {
+                trace.lock().unwrap().push(json!([
+                    "uncaught",
+                    pi_coding_agent::utils::uncaught::format_uncaught(error.as_ref())
+                ]));
+            }
+        }
+        if let Some(ms) = step["ms"].as_u64() {
+            tokio::time::advance(Duration::from_millis(ms)).await;
+            tokio::task::yield_now().await;
+        }
+        if step["invalidate"] == true {
+            component.invalidate();
+        }
+        if step["dispose"] == true {
+            component.dispose();
+        }
+    }
+}
+
 fn record_render_frame(component: &dyn ExtensionUiComponent, width: u64, trace: &Trace) {
     let frame = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| component.render(width as usize))) {
         Ok(frame) => json!(frame),

@@ -233,38 +233,7 @@ pub async fn run(factory: impl FnOnce(Trace) -> ExtensionFactory, request: &Valu
     )
     .await
     .unwrap();
-    let commands: Vec<_> = extension
-        .read()
-        .commands
-        .values()
-        .map(|command| {
-            json!([
-                command.name,
-                command.description,
-                command.get_argument_completions.is_some()
-            ])
-        })
-        .collect();
-    let tools: Vec<_> = extension
-        .read()
-        .tools
-        .values()
-        .map(|tool| {
-            let tool = &tool.definition;
-            if request["metadata"].as_bool() == Some(true) {
-                json!([
-                    tool.name,
-                    tool.label,
-                    tool.description,
-                    tool.parameters,
-                    tool.prompt_snippet,
-                    tool.prompt_guidelines
-                ])
-            } else {
-                json!([tool.name, tool.label, tool.description, tool.parameters])
-            }
-        })
-        .collect();
+    let (commands, tools) = example_registration_metadata(&extension, request);
     let manager = Arc::new(Mutex::new(
         SessionManager::in_memory(Some(&JsString::from("/fixture")), None).unwrap(),
     ));
@@ -272,29 +241,7 @@ pub async fn run(factory: impl FnOnce(Trace) -> ExtensionFactory, request: &Valu
     let observed: Trace = Arc::default();
     let mut extensions = vec![extension.clone()];
     if request["observeBus"] == true {
-        let log = observed.clone();
-        let observer: ExtensionFactory = Arc::new(move |api| {
-            let log = log.clone();
-            let result = api.events.on(
-                &JsString::from("my:notification"),
-                Arc::new(move |data| {
-                    log.lock().unwrap().push(json!(["my:notification", data]));
-                    Ok(())
-                }),
-            );
-            Box::pin(async move { result.map(|_| ()).map_err(HandlerError::new) })
-        });
-        extensions.push(
-            load_extension_from_factory(
-                observer,
-                &JsString::from("/fixture"),
-                bus.clone(),
-                runtime.clone(),
-                &JsString::from("<observer:batch-a>"),
-            )
-            .await
-            .unwrap(),
-        );
+        extensions.push(load_bus_observer(&bus, &runtime, &observed).await);
     }
     let mut runner = ExtensionRunner::new(
         extensions,
@@ -304,6 +251,438 @@ pub async fn run(factory: impl FnOnce(Trace) -> ExtensionFactory, request: &Valu
         Arc::new(model_registry),
         None,
     );
+    let (prompt, fixture_name, message_sent, idle) = bind_fixture_core(&mut runner, request, &trace, &manager);
+    bind_fixture_command_context(&mut runner, &trace);
+    let theme = fixture_theme();
+    let footer_root = tempfile::tempdir().unwrap();
+    let footer_data = fixture_footer_data(request, &footer_root);
+    let ui = bind_capture_ui(&mut runner, request, &trace, &theme, &footer_data);
+    let mut trigger_events = watch_trigger(request);
+    if let Some(path) = request["execReceipt"].as_str() {
+        let _ = std::fs::remove_file(path);
+    }
+    for step in request["steps"].as_array().unwrap() {
+        match step["op"].as_str().unwrap() {
+            "idle" => idle.store(step["value"].as_bool().unwrap(), std::sync::atomic::Ordering::SeqCst),
+            "command" | "event" | "emit" | "before" | "tools" | "tool" => {
+                dispatch_runner_step(&runner, request, step, &trace).await
+            }
+            "trigger" => write_trigger_step(request, step, &trace, &mut trigger_events, &message_sent).await,
+            "receipt" => capture_receipt(request, &trace).await,
+            "name" => {
+                *fixture_name.lock().unwrap() = step["value"].as_str().map(str::to_owned).map(JsString::from);
+            }
+            "advance" => {
+                tokio::time::advance(std::time::Duration::from_millis(step["ms"].as_u64().unwrap())).await;
+                tokio::task::yield_now().await;
+            }
+
+            "bus" => {
+                assert!(
+                    bus.emit(
+                        &JsString::from(step["channel"].as_str().unwrap()),
+                        JsValue::from(step["data"].clone())
+                    )
+                    .is_empty()
+                );
+            }
+            "prompt" => {
+                *prompt.lock().unwrap() = step["value"].as_str().unwrap().into();
+            }
+            "append" | "label" => mutate_entry_step(&manager, step),
+            "renderEntry" | "renderMessage" | "renderTool" => render_fixture_step(&runner, step, &theme, &trace),
+            "footer" => {
+                let lines = ui.footer.render(step["width"].as_u64().unwrap() as usize);
+                trace.lock().unwrap().push(json!(["footer", lines]));
+            }
+            "branchChange" => change_footer_branch(step, &footer_root, &footer_data),
+            other => panic!("unknown step {other}"),
+        }
+    }
+    if let Some(footer_data) = footer_data {
+        footer_data.dispose();
+    }
+    let mut result = json!({"commands":commands, "tools":tools, "trace":trace.lock().unwrap().clone()});
+    if request["observeBus"] == true {
+        result["observed"] = json!(observed.lock().unwrap().clone());
+    }
+    result
+}
+
+async fn dispatch_runner_step(runner: &ExtensionRunner, request: &Value, step: &Value, trace: &Trace) {
+    match step["op"].as_str().unwrap() {
+        "command" => {
+            let command = runner.get_command(step["name"].as_str().unwrap()).unwrap();
+            if let Err(error) = (command.handler)(
+                step["args"].as_str().unwrap_or("").into(),
+                runner.create_command_context(),
+            )
+            .await
+            {
+                trace.lock().unwrap().push(json!(["error", error.to_string()]));
+            }
+        }
+        "event" | "emit" => {
+            let mut event: ExtensionEvent = serde_json::from_value(step["event"].clone()).unwrap();
+            let result = runner.emit(&mut event).await;
+            tokio::task::yield_now().await;
+            if step["op"] == "emit" {
+                let value = match result {
+                    EmitResult::None => Value::Null,
+                    EmitResult::SessionBeforeSwitch(result) => json!(result),
+                    EmitResult::SessionBeforeFork(result) => json!(result),
+                    other => panic!("unexpected result {other:?}"),
+                };
+                trace.lock().unwrap().push(json!(["result", value]));
+            }
+        }
+        "before" => {
+            let result = runner
+                .emit_before_agent_start(
+                    &JsString::from("task"),
+                    None,
+                    &JsString::from(step["value"].as_str().unwrap()),
+                    Default::default(),
+                )
+                .await;
+            trace.lock().unwrap().push(json!(["before", result]));
+        }
+        "tools" => {
+            let tools: Vec<_> = runner.get_all_registered_tools().iter().map(|registered| {
+                    let tool = &registered.definition;
+                    json!({"name":tool.name,"label":tool.label,"description":tool.description,"parameters":tool.parameters,"promptSnippet":tool.prompt_snippet,"promptGuidelines":tool.prompt_guidelines})
+                }).collect();
+            trace.lock().unwrap().push(json!(["tools", tools]));
+        }
+        "tool" => {
+            let tool = runner.get_tool_definition(step["name"].as_str().unwrap()).unwrap();
+            let result = (tool.execute)(
+                "fixture-call".into(),
+                JsValue::from(step["params"].clone()),
+                None,
+                if request["updates"].as_bool() == Some(true) {
+                    let log = trace.clone();
+                    Some(Arc::new(move |update| {
+                        log.lock().unwrap().push(json!(["update", update]));
+                        Ok(())
+                    }))
+                } else {
+                    None
+                },
+                Some(runner.create_context()),
+            )
+            .await;
+            match result {
+                Ok(result) => trace.lock().unwrap().push(json!(["tool", result])),
+                Err(error) => trace.lock().unwrap().push(json!(["error", error.to_string()])),
+            }
+        }
+        other => unreachable!("unexpected step {other}"),
+    }
+}
+
+fn mutate_entry_step(manager: &pi_coding_agent::core::session_manager::SharedSessionManager, step: &Value) {
+    match step["op"].as_str().unwrap() {
+        "append" => {
+            manager
+                .lock()
+                .unwrap()
+                .append_message(serde_json::from_value(step["message"].clone()).unwrap())
+                .unwrap();
+        }
+        "label" => {
+            let mut entries = manager.lock().unwrap();
+            let id = entries.get_entries()[step["index"].as_u64().unwrap() as usize]
+                .id()
+                .unwrap()
+                .to_owned();
+            entries
+                .append_label_change(&id, step["value"].as_str().map(JsString::from).as_ref())
+                .unwrap();
+        }
+        other => unreachable!("unexpected step {other}"),
+    }
+}
+
+fn render_fixture_step(runner: &ExtensionRunner, step: &Value, theme: &Theme, trace: &Trace) {
+    match step["op"].as_str().unwrap() {
+        "renderEntry" => {
+            let entry: CustomEntry = serde_json::from_value(step["entry"].clone()).unwrap();
+            let renderer = runner.get_entry_renderer(&entry.custom_type).unwrap();
+            let component = renderer(
+                &entry,
+                &EntryRenderOptions {
+                    expanded: step["expanded"].as_bool().unwrap(),
+                    session_id: "fixture".into(),
+                    request_render: std::rc::Rc::new(|| Ok(false)),
+                    register_cleanup: std::rc::Rc::new(|_| {}),
+                },
+                theme,
+            )
+            .unwrap();
+            let lines = component.borrow_mut().render(step["width"].as_u64().unwrap() as usize);
+            trace.lock().unwrap().push(json!(["renderEntry", lines]));
+        }
+        "renderMessage" => {
+            let message: CustomMessageValue = serde_json::from_value(step["message"].clone()).unwrap();
+            let renderer = runner.get_message_renderer(&message.custom_type).unwrap();
+            let component = renderer(
+                &message,
+                &MessageRenderOptions {
+                    expanded: step["expanded"].as_bool().unwrap(),
+                },
+                theme,
+            )
+            .unwrap();
+            let lines = component.borrow_mut().render(step["width"].as_u64().unwrap() as usize);
+            trace.lock().unwrap().push(json!(["renderMessage", lines]));
+        }
+        "renderTool" => {
+            let tool = runner.get_tool_definition(step["name"].as_str().unwrap()).unwrap();
+            let result = serde_json::from_value(step["result"].clone()).unwrap();
+            let options = ToolRenderResultOptions {
+                expanded: true,
+                is_partial: false,
+            };
+            let context = ToolRenderContext {
+                args: pi_js_compat::js_json!({}),
+                tool_call_id: "fixture-call".into(),
+                invalidate: Arc::new(|| {}),
+                last_component: None,
+                call_component: None,
+                state: ToolRenderState::new(),
+                cwd: "/fixture".into(),
+                execution_started: true,
+                args_complete: true,
+                is_partial: false,
+                expanded: true,
+                show_images: false,
+                is_error: false,
+            };
+            let component = tool.render_result.as_ref().unwrap()(&result, &options, theme, &context).unwrap();
+            let lines = component.borrow_mut().render(step["width"].as_u64().unwrap() as usize);
+            trace.lock().unwrap().push(json!(["renderTool", lines]));
+        }
+        other => unreachable!("unexpected step {other}"),
+    }
+}
+
+async fn write_trigger_step(
+    request: &Value,
+    step: &Value,
+    trace: &Trace,
+    trigger_events: &mut Option<TriggerWatcher>,
+    message_sent: &tokio::sync::Notify,
+) {
+    let path = request["triggerPath"].as_str().unwrap();
+    let content = step["content"].as_str().unwrap();
+    let previous_messages = trace.lock().unwrap().iter().filter(|v| v[0] == "sendMessage").count();
+    // One external write event, not truncate + write (which can race
+    // the watcher into processing the same content twice).
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    assert!(file.metadata().unwrap().len() <= content.len() as u64);
+    file.write_all(content.as_bytes()).unwrap();
+    drop(file);
+    let receiver = &mut trigger_events.as_mut().unwrap().1;
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            tokio::select! {
+                event = receiver.recv() => { if !event.unwrap().unwrap().kind.is_modify() { continue; } }
+                () = message_sent.notified() => {}
+            }
+            let file = std::fs::read_to_string(path).unwrap();
+            let expects_clear = !pi_js_compat::string::js_trim(content).is_empty() && request["sendError"].is_null();
+            let expects_message = !pi_js_compat::string::js_trim(content).is_empty();
+            let delivered = trace.lock().unwrap().iter().filter(|v| v[0] == "sendMessage").count() > previous_messages;
+            if (!expects_message || delivered) && (!expects_clear || file.is_empty()) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("trigger fixture timeout");
+    trace
+        .lock()
+        .unwrap()
+        .push(json!(["file", std::fs::read_to_string(path).unwrap()]));
+}
+
+async fn capture_receipt(request: &Value, trace: &Trace) {
+    let path = request["execReceipt"].as_str().unwrap().to_owned();
+    use notify::Watcher;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let _ = tx.send(event);
+    })
+    .unwrap();
+    watcher
+        .watch(
+            std::path::Path::new(&path).parent().unwrap(),
+            notify::RecursiveMode::NonRecursive,
+        )
+        .unwrap();
+    let bytes = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            if let Ok(bytes) = std::fs::read(&path)
+                && !bytes.is_empty()
+            {
+                break bytes;
+            }
+            rx.recv().await.unwrap().unwrap();
+        }
+    })
+    .await
+    .expect("command fixture timeout");
+    let args: Value = serde_json::from_slice(&bytes).unwrap();
+    trace.lock().unwrap().push(json!(["exec", args]));
+}
+
+fn change_footer_branch(step: &Value, footer_root: &tempfile::TempDir, footer_data: &Option<FooterDataProvider>) {
+    let dir = footer_root.path().join(step["name"].as_str().unwrap());
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(
+        dir.join(".git/HEAD"),
+        format!("ref: refs/heads/{}\n", step["name"].as_str().unwrap()),
+    )
+    .unwrap();
+    footer_data
+        .as_ref()
+        .unwrap()
+        .set_cwd(JsString::from(dir.to_str().expect("fixture path must be UTF-8")))
+        .unwrap();
+}
+
+type TriggerWatcher = (
+    notify::RecommendedWatcher,
+    tokio::sync::mpsc::UnboundedReceiver<notify::Result<notify::Event>>,
+);
+
+fn watch_trigger(request: &Value) -> Option<TriggerWatcher> {
+    request["triggerPath"].as_str().map(|path| {
+        use notify::Watcher;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            tx.send(event).unwrap();
+        })
+        .unwrap();
+        if std::path::Path::new(path).exists() {
+            watcher
+                .watch(std::path::Path::new(path), notify::RecursiveMode::NonRecursive)
+                .unwrap();
+        }
+        (watcher, rx)
+    })
+}
+
+fn bind_capture_ui(
+    runner: &mut ExtensionRunner,
+    request: &Value,
+    trace: &Trace,
+    theme: &Arc<Theme>,
+    footer_data: &Option<FooterDataProvider>,
+) -> Arc<CaptureUi> {
+    let ui = Arc::new(CaptureUi {
+        trace: trace.clone(),
+        theme: theme.clone(),
+        footer_data: footer_data.clone(),
+        footer: footer_thread::FooterThread::default(),
+        dialogs: Mutex::new(request["dialogs"].as_array().cloned().unwrap_or_default()),
+    });
+    runner.set_ui_context(
+        Some(ui.clone()),
+        if request["mode"] == "json" {
+            ExtensionMode::Json
+        } else {
+            ExtensionMode::Tui
+        },
+    );
+    if request["noUi"] == true {
+        runner.set_ui_context(None, ExtensionMode::Json);
+    }
+    ui
+}
+
+fn fixture_footer_data(request: &Value, footer_root: &tempfile::TempDir) -> Option<FooterDataProvider> {
+    (request["footer"].as_bool() == Some(true)).then(|| {
+        if let Some(branch) = request["branch"].as_str() {
+            std::fs::create_dir(footer_root.path().join(".git")).unwrap();
+            std::fs::write(
+                footer_root.path().join(".git/HEAD"),
+                format!("ref: refs/heads/{branch}\n"),
+            )
+            .unwrap();
+        }
+        FooterDataProvider::new(JsString::from(
+            (footer_root.path()).to_str().expect("fixture path must be UTF-8"),
+        ))
+    })
+}
+
+fn fixture_theme() -> Arc<Theme> {
+    let colors = [
+        ("dim", "#5a5b5c"),
+        ("accent", "#50b4e6"),
+        ("success", "#22cc66"),
+        ("toolTitle", "#d4d4d4"),
+        ("text", "#eeeeee"),
+        ("muted", "#808080"),
+        ("error", "#cc2222"),
+        ("warning", "#ccaa22"),
+    ];
+    Arc::new(
+        Theme::new(
+            &colors
+                .into_iter()
+                .map(|(role, color)| (role.into(), ColorValue::Text(color.into())))
+                .collect::<Vec<_>>(),
+            &[("customMessageBg".into(), ColorValue::Text("#101820".into()))],
+            ColorMode::Truecolor,
+            None,
+            None,
+        )
+        .unwrap(),
+    )
+}
+
+fn bind_fixture_command_context(runner: &mut ExtensionRunner, trace: &Trace) {
+    let log = trace.clone();
+    runner.bind_command_context(Some(ExtensionCommandContextActions {
+        show_approval_selector: Arc::new(|| Ok(())),
+        show_sandbox_selector: Arc::new(|| Ok(())),
+        wait_for_idle: Arc::new(|| Box::pin(async {})),
+        new_session: Arc::new(|_| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
+        fork: Arc::new(|_, _| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
+        navigate_tree: Arc::new(|_, _| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
+        switch_session: Arc::new(|_, _| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
+        reload: Arc::new(move || {
+            let log = log.clone();
+            Box::pin(async move {
+                log.lock().unwrap().push(json!(["reload"]));
+                Ok(())
+            })
+        }),
+        restart: Arc::new(|_| Box::pin(async { Ok(()) })),
+    }));
+    let errors = trace.clone();
+    runner.on_error(Arc::new(move |error| {
+        errors.lock().unwrap().push(json!(["handlerError", error.error]));
+    }));
+}
+
+type CoreControls = (
+    Arc<Mutex<String>>,
+    Arc<Mutex<Option<JsString>>>,
+    Arc<tokio::sync::Notify>,
+    Arc<std::sync::atomic::AtomicBool>,
+);
+
+fn bind_fixture_core(
+    runner: &mut ExtensionRunner,
+    request: &Value,
+    trace: &Trace,
+    manager: &pi_coding_agent::core::session_manager::SharedSessionManager,
+) -> CoreControls {
     let prompt = Arc::new(Mutex::new(String::new()));
     let mut context = fixture::context_actions();
     let current_prompt = prompt.clone();
@@ -395,358 +774,71 @@ pub async fn run(factory: impl FnOnce(Trace) -> ExtensionFactory, request: &Valu
         Ok(())
     });
     runner.bind_core(actions, context, None).unwrap();
-    let log = trace.clone();
-    runner.bind_command_context(Some(ExtensionCommandContextActions {
-        show_approval_selector: Arc::new(|| Ok(())),
-        show_sandbox_selector: Arc::new(|| Ok(())),
-        wait_for_idle: Arc::new(|| Box::pin(async {})),
-        new_session: Arc::new(|_| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
-        fork: Arc::new(|_, _| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
-        navigate_tree: Arc::new(|_, _| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
-        switch_session: Arc::new(|_, _| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
-        reload: Arc::new(move || {
-            let log = log.clone();
-            Box::pin(async move {
-                log.lock().unwrap().push(json!(["reload"]));
-                Ok(())
-            })
-        }),
-        restart: Arc::new(|_| Box::pin(async { Ok(()) })),
-    }));
-    let errors = trace.clone();
-    runner.on_error(Arc::new(move |error| {
-        errors.lock().unwrap().push(json!(["handlerError", error.error]));
-    }));
-    let colors = [
-        ("dim", "#5a5b5c"),
-        ("accent", "#50b4e6"),
-        ("success", "#22cc66"),
-        ("toolTitle", "#d4d4d4"),
-        ("text", "#eeeeee"),
-        ("muted", "#808080"),
-        ("error", "#cc2222"),
-        ("warning", "#ccaa22"),
-    ];
-    let theme = Arc::new(
-        Theme::new(
-            &colors
-                .into_iter()
-                .map(|(role, color)| (role.into(), ColorValue::Text(color.into())))
-                .collect::<Vec<_>>(),
-            &[("customMessageBg".into(), ColorValue::Text("#101820".into()))],
-            ColorMode::Truecolor,
-            None,
-            None,
-        )
-        .unwrap(),
-    );
-    let footer_root = tempfile::tempdir().unwrap();
-    let footer_data = (request["footer"].as_bool() == Some(true)).then(|| {
-        if let Some(branch) = request["branch"].as_str() {
-            std::fs::create_dir(footer_root.path().join(".git")).unwrap();
-            std::fs::write(
-                footer_root.path().join(".git/HEAD"),
-                format!("ref: refs/heads/{branch}\n"),
-            )
-            .unwrap();
-        }
-        FooterDataProvider::new(JsString::from(
-            (footer_root.path()).to_str().expect("fixture path must be UTF-8"),
-        ))
-    });
-    let ui = Arc::new(CaptureUi {
-        trace: trace.clone(),
-        theme: theme.clone(),
-        footer_data: footer_data.clone(),
-        footer: footer_thread::FooterThread::default(),
-        dialogs: Mutex::new(request["dialogs"].as_array().cloned().unwrap_or_default()),
-    });
-    runner.set_ui_context(
-        Some(ui.clone()),
-        if request["mode"] == "json" {
-            ExtensionMode::Json
-        } else {
-            ExtensionMode::Tui
-        },
-    );
-    if request["noUi"] == true {
-        runner.set_ui_context(None, ExtensionMode::Json);
-    }
-    let trigger_events = request["triggerPath"].as_str().map(|path| {
-        use notify::Watcher;
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            tx.send(event).unwrap();
-        })
-        .unwrap();
-        if std::path::Path::new(path).exists() {
-            watcher
-                .watch(std::path::Path::new(path), notify::RecursiveMode::NonRecursive)
-                .unwrap();
-        }
-        (watcher, rx)
-    });
-    let mut trigger_events = trigger_events;
-    if let Some(path) = request["execReceipt"].as_str() {
-        let _ = std::fs::remove_file(path);
-    }
-    for step in request["steps"].as_array().unwrap() {
-        match step["op"].as_str().unwrap() {
-            "idle" => idle.store(step["value"].as_bool().unwrap(), std::sync::atomic::Ordering::SeqCst),
-            "command" => {
-                let command = runner.get_command(step["name"].as_str().unwrap()).unwrap();
-                if let Err(error) = (command.handler)(
-                    step["args"].as_str().unwrap_or("").into(),
-                    runner.create_command_context(),
-                )
-                .await
-                {
-                    trace.lock().unwrap().push(json!(["error", error.to_string()]));
-                }
-            }
-            "event" | "emit" => {
-                let mut event: ExtensionEvent = serde_json::from_value(step["event"].clone()).unwrap();
-                let result = runner.emit(&mut event).await;
-                tokio::task::yield_now().await;
-                if step["op"] == "emit" {
-                    let value = match result {
-                        EmitResult::None => Value::Null,
-                        EmitResult::SessionBeforeSwitch(result) => json!(result),
-                        EmitResult::SessionBeforeFork(result) => json!(result),
-                        other => panic!("unexpected result {other:?}"),
-                    };
-                    trace.lock().unwrap().push(json!(["result", value]));
-                }
-            }
-            "trigger" => {
-                let path = request["triggerPath"].as_str().unwrap();
-                let content = step["content"].as_str().unwrap();
-                let previous_messages = trace.lock().unwrap().iter().filter(|v| v[0] == "sendMessage").count();
-                // One external write event, not truncate + write (which can race
-                // the watcher into processing the same content twice).
-                use std::io::Write;
-                let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-                assert!(file.metadata().unwrap().len() <= content.len() as u64);
-                file.write_all(content.as_bytes()).unwrap();
-                drop(file);
-                let receiver = &mut trigger_events.as_mut().unwrap().1;
-                tokio::time::timeout(std::time::Duration::from_secs(3), async {
-                    loop {
-                        tokio::select! {
-                            event = receiver.recv() => { if !event.unwrap().unwrap().kind.is_modify() { continue; } }
-                            () = message_sent.notified() => {}
-                        }
-                        let file = std::fs::read_to_string(path).unwrap();
-                        let expects_clear =
-                            !pi_js_compat::string::js_trim(content).is_empty() && request["sendError"].is_null();
-                        let expects_message = !pi_js_compat::string::js_trim(content).is_empty();
-                        let delivered =
-                            trace.lock().unwrap().iter().filter(|v| v[0] == "sendMessage").count() > previous_messages;
-                        if (!expects_message || delivered) && (!expects_clear || file.is_empty()) {
-                            break;
-                        }
-                    }
-                })
-                .await
-                .expect("trigger fixture timeout");
-                trace
-                    .lock()
-                    .unwrap()
-                    .push(json!(["file", std::fs::read_to_string(path).unwrap()]));
-            }
-            "receipt" => {
-                let path = request["execReceipt"].as_str().unwrap().to_owned();
-                use notify::Watcher;
-                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-                let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                    let _ = tx.send(event);
-                })
-                .unwrap();
-                watcher
-                    .watch(
-                        std::path::Path::new(&path).parent().unwrap(),
-                        notify::RecursiveMode::NonRecursive,
-                    )
-                    .unwrap();
-                let bytes = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-                    loop {
-                        if let Ok(bytes) = std::fs::read(&path)
-                            && !bytes.is_empty()
-                        {
-                            break bytes;
-                        }
-                        rx.recv().await.unwrap().unwrap();
-                    }
-                })
-                .await
-                .expect("command fixture timeout");
-                let args: Value = serde_json::from_slice(&bytes).unwrap();
-                trace.lock().unwrap().push(json!(["exec", args]));
-            }
-            "name" => {
-                *fixture_name.lock().unwrap() = step["value"].as_str().map(str::to_owned).map(JsString::from);
-            }
-            "advance" => {
-                tokio::time::advance(std::time::Duration::from_millis(step["ms"].as_u64().unwrap())).await;
-                tokio::task::yield_now().await;
-            }
+    (prompt, fixture_name, message_sent, idle)
+}
 
-            "bus" => {
-                assert!(
-                    bus.emit(
-                        &JsString::from(step["channel"].as_str().unwrap()),
-                        JsValue::from(step["data"].clone())
-                    )
-                    .is_empty()
-                );
+async fn load_bus_observer(
+    bus: &Arc<dyn pi_coding_agent::core::event_bus::EventBus>,
+    runtime: &ExtensionRuntime,
+    observed: &Trace,
+) -> Extension {
+    let log = observed.clone();
+    let observer: ExtensionFactory = Arc::new(move |api| {
+        let log = log.clone();
+        let result = api.events.on(
+            &JsString::from("my:notification"),
+            Arc::new(move |data| {
+                log.lock().unwrap().push(json!(["my:notification", data]));
+                Ok(())
+            }),
+        );
+        Box::pin(async move { result.map(|_| ()).map_err(HandlerError::new) })
+    });
+    load_extension_from_factory(
+        observer,
+        &JsString::from("/fixture"),
+        bus.clone(),
+        runtime.clone(),
+        &JsString::from("<observer:batch-a>"),
+    )
+    .await
+    .unwrap()
+}
+
+fn example_registration_metadata(extension: &Extension, request: &Value) -> (Vec<Value>, Vec<Value>) {
+    let commands: Vec<_> = extension
+        .read()
+        .commands
+        .values()
+        .map(|command| {
+            json!([
+                command.name,
+                command.description,
+                command.get_argument_completions.is_some()
+            ])
+        })
+        .collect();
+    let tools: Vec<_> = extension
+        .read()
+        .tools
+        .values()
+        .map(|tool| {
+            let tool = &tool.definition;
+            if request["metadata"].as_bool() == Some(true) {
+                json!([
+                    tool.name,
+                    tool.label,
+                    tool.description,
+                    tool.parameters,
+                    tool.prompt_snippet,
+                    tool.prompt_guidelines
+                ])
+            } else {
+                json!([tool.name, tool.label, tool.description, tool.parameters])
             }
-            "prompt" => {
-                *prompt.lock().unwrap() = step["value"].as_str().unwrap().into();
-            }
-            "before" => {
-                let result = runner
-                    .emit_before_agent_start(
-                        &JsString::from("task"),
-                        None,
-                        &JsString::from(step["value"].as_str().unwrap()),
-                        Default::default(),
-                    )
-                    .await;
-                trace.lock().unwrap().push(json!(["before", result]));
-            }
-            "append" => {
-                manager
-                    .lock()
-                    .unwrap()
-                    .append_message(serde_json::from_value(step["message"].clone()).unwrap())
-                    .unwrap();
-            }
-            "label" => {
-                let mut entries = manager.lock().unwrap();
-                let id = entries.get_entries()[step["index"].as_u64().unwrap() as usize]
-                    .id()
-                    .unwrap()
-                    .to_owned();
-                entries
-                    .append_label_change(&id, step["value"].as_str().map(JsString::from).as_ref())
-                    .unwrap();
-            }
-            "tools" => {
-                let tools: Vec<_> = runner.get_all_registered_tools().iter().map(|registered| {
-                    let tool = &registered.definition;
-                    json!({"name":tool.name,"label":tool.label,"description":tool.description,"parameters":tool.parameters,"promptSnippet":tool.prompt_snippet,"promptGuidelines":tool.prompt_guidelines})
-                }).collect();
-                trace.lock().unwrap().push(json!(["tools", tools]));
-            }
-            "renderEntry" => {
-                let entry: CustomEntry = serde_json::from_value(step["entry"].clone()).unwrap();
-                let renderer = runner.get_entry_renderer(&entry.custom_type).unwrap();
-                let component = renderer(
-                    &entry,
-                    &EntryRenderOptions {
-                        expanded: step["expanded"].as_bool().unwrap(),
-                        session_id: "fixture".into(),
-                        request_render: std::rc::Rc::new(|| Ok(false)),
-                        register_cleanup: std::rc::Rc::new(|_| {}),
-                    },
-                    &theme,
-                )
-                .unwrap();
-                let lines = component.borrow_mut().render(step["width"].as_u64().unwrap() as usize);
-                trace.lock().unwrap().push(json!(["renderEntry", lines]));
-            }
-            "renderMessage" => {
-                let message: CustomMessageValue = serde_json::from_value(step["message"].clone()).unwrap();
-                let renderer = runner.get_message_renderer(&message.custom_type).unwrap();
-                let component = renderer(
-                    &message,
-                    &MessageRenderOptions {
-                        expanded: step["expanded"].as_bool().unwrap(),
-                    },
-                    &theme,
-                )
-                .unwrap();
-                let lines = component.borrow_mut().render(step["width"].as_u64().unwrap() as usize);
-                trace.lock().unwrap().push(json!(["renderMessage", lines]));
-            }
-            "renderTool" => {
-                let tool = runner.get_tool_definition(step["name"].as_str().unwrap()).unwrap();
-                let result = serde_json::from_value(step["result"].clone()).unwrap();
-                let options = ToolRenderResultOptions {
-                    expanded: true,
-                    is_partial: false,
-                };
-                let context = ToolRenderContext {
-                    args: pi_js_compat::js_json!({}),
-                    tool_call_id: "fixture-call".into(),
-                    invalidate: Arc::new(|| {}),
-                    last_component: None,
-                    call_component: None,
-                    state: ToolRenderState::new(),
-                    cwd: "/fixture".into(),
-                    execution_started: true,
-                    args_complete: true,
-                    is_partial: false,
-                    expanded: true,
-                    show_images: false,
-                    is_error: false,
-                };
-                let component = tool.render_result.as_ref().unwrap()(&result, &options, &theme, &context).unwrap();
-                let lines = component.borrow_mut().render(step["width"].as_u64().unwrap() as usize);
-                trace.lock().unwrap().push(json!(["renderTool", lines]));
-            }
-            "footer" => {
-                let lines = ui.footer.render(step["width"].as_u64().unwrap() as usize);
-                trace.lock().unwrap().push(json!(["footer", lines]));
-            }
-            "branchChange" => {
-                let dir = footer_root.path().join(step["name"].as_str().unwrap());
-                std::fs::create_dir_all(dir.join(".git")).unwrap();
-                std::fs::write(
-                    dir.join(".git/HEAD"),
-                    format!("ref: refs/heads/{}\n", step["name"].as_str().unwrap()),
-                )
-                .unwrap();
-                footer_data
-                    .as_ref()
-                    .unwrap()
-                    .set_cwd(JsString::from(dir.to_str().expect("fixture path must be UTF-8")))
-                    .unwrap();
-            }
-            "tool" => {
-                let tool = runner.get_tool_definition(step["name"].as_str().unwrap()).unwrap();
-                let result = (tool.execute)(
-                    "fixture-call".into(),
-                    JsValue::from(step["params"].clone()),
-                    None,
-                    if request["updates"].as_bool() == Some(true) {
-                        let log = trace.clone();
-                        Some(Arc::new(move |update| {
-                            log.lock().unwrap().push(json!(["update", update]));
-                            Ok(())
-                        }))
-                    } else {
-                        None
-                    },
-                    Some(runner.create_context()),
-                )
-                .await;
-                match result {
-                    Ok(result) => trace.lock().unwrap().push(json!(["tool", result])),
-                    Err(error) => trace.lock().unwrap().push(json!(["error", error.to_string()])),
-                }
-            }
-            other => panic!("unknown step {other}"),
-        }
-    }
-    if let Some(footer_data) = footer_data {
-        footer_data.dispose();
-    }
-    let mut result = json!({"commands":commands, "tools":tools, "trace":trace.lock().unwrap().clone()});
-    if request["observeBus"] == true {
-        result["observed"] = json!(observed.lock().unwrap().clone());
-    }
-    result
+        })
+        .collect();
+    (commands, tools)
 }
 
 pub fn factory(register: fn(&ExtensionApi) -> Result<(), HandlerError>) -> impl FnOnce(Trace) -> ExtensionFactory {
