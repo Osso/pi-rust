@@ -846,18 +846,8 @@ pub struct NavigateTreeResult {
 // Helpers
 // =============================================================================
 
-/// `getAssistantMessageText`.
+/// `getAssistantMessageText`: text blocks plus signed public narration.
 pub fn get_assistant_message_text(message: &AssistantMessage) -> JsString {
-    JsString::join(
-        message.content.iter().filter_map(|content| match content {
-            AssistantContent::Text(text) => Some(&text.text),
-            _ => None,
-        }),
-        "",
-    )
-}
-
-fn get_assistant_public_text(message: &AssistantMessage) -> JsString {
     JsString::join(
         message
             .content
@@ -1212,6 +1202,8 @@ struct Inner {
     compaction_summary_materialization_abort_controller: Mutex<Option<AbortController>>,
     branch_summary_abort_controller: Mutex<Option<AbortController>>,
     pending_bash_messages: Mutex<Vec<BashExecutionMessage>>,
+    /// `_pendingCustomMessages`: context-only custom messages sent while streaming.
+    pending_custom_messages: Mutex<Vec<AgentMessage>>,
     /// `_bashAbortControllers`: one controller per running `executeBash`, keyed by a call id.
     bash_abort_controllers: Mutex<Vec<(u64, AbortController)>>,
     next_bash_call_id: AtomicU64,
@@ -1607,6 +1599,7 @@ fn build_session_inner(
         compaction_summary_materialization_abort_controller: Mutex::new(None),
         branch_summary_abort_controller: Mutex::new(None),
         pending_bash_messages: Mutex::new(Vec::new()),
+        pending_custom_messages: Mutex::new(Vec::new()),
         bash_abort_controllers: Mutex::new(Vec::new()),
         next_bash_call_id: AtomicU64::new(0),
         disposed: AtomicBool::new(false),
@@ -3664,7 +3657,16 @@ impl AgentSession {
         }
         let prompt =
             crate::core::runtime_coordination_format::format_shared_channel_prompt(&deliverable, &recipient.session_id);
-        let queued = self.send_shared_channel_prompt(&prompt, options).await?;
+        // Acceptance advances the (monotonic) cursor: an idle delivery resolves only after its whole turn.
+        // A failure inside the acceptance callback resurfaces from the advance after the send.
+        let accept = || {
+            let _ = crate::core::session_control_db::advance_shared_channel_cursor(
+                &control_db_path,
+                &recipient,
+                last_message_id,
+            );
+        };
+        let queued = self.send_shared_channel_prompt(&prompt, options, &accept).await?;
         crate::core::session_control_db::advance_shared_channel_cursor(&control_db_path, &recipient, last_message_id)?;
         if let Some(handler) = self.on_shared_channel_message_delivered() {
             handler(prompt);
@@ -3676,17 +3678,18 @@ impl AgentSession {
         &self,
         prompt: &JsString,
         options: DrainCoordinationOptions,
+        on_accepted: &(dyn Fn() + Send + Sync),
     ) -> Result<bool, AgentSessionError> {
         if options.trigger_if_idle && !self.is_streaming() {
-            Box::pin(self.send_custom_message(
+            let message = create_custom_message(
                 &"shared_channel".into(),
                 CustomMessageContent::Text(prompt.to_owned()),
                 true,
                 None,
-                true,
-                Some(StreamingBehavior::FollowUp),
-            ))
-            .await?;
+                crate::utils::iso_time::now_iso_string(),
+            );
+            Box::pin(self.deliver_custom_message(message, true, Some(StreamingBehavior::FollowUp), Some(on_accepted)))
+                .await?;
             return Ok(false);
         }
         lock(&self.inner.follow_up_messages).push(QueuedMessagePreview {
@@ -4827,7 +4830,7 @@ impl AgentSession {
             .store(false, Ordering::SeqCst);
         self.clear_thinking_phase_deadline();
         *lock(&self.inner.system_prompt_override) = None;
-        self.flush_pending_bash_messages();
+        self.flush_pending_run_messages();
         self.schedule_idle_compaction();
         let aborted = cancelled
             || (final_error.is_none()
@@ -4921,7 +4924,7 @@ impl AgentSession {
                 "Agent is already processing. Wait for completion before continuing.",
             ));
         }
-        self.flush_pending_bash_messages();
+        self.flush_pending_run_messages();
         if self.messages().is_empty() {
             return Ok(());
         }
@@ -5134,7 +5137,7 @@ impl AgentSession {
     }
 
     async fn prepare_prompt_turn(&self) -> Result<(), AgentSessionError> {
-        self.flush_pending_bash_messages();
+        self.flush_pending_run_messages();
         self.validate_model_authentication().await?;
         if let Some((last_assistant, identity)) = self.find_last_assistant_message_with_identity() {
             self.check_compaction(&last_assistant, Some(&identity), false).await?;
@@ -5443,19 +5446,56 @@ impl AgentSession {
             details,
             crate::utils::iso_time::now_iso_string(),
         );
-        if self.is_streaming() {
-            if deliver_as == Some(StreamingBehavior::FollowUp) {
-                self.inner.agent.follow_up(app_message);
-            } else {
-                self.steer_agent(app_message);
-            }
+        self.deliver_custom_message(app_message, trigger_turn, deliver_as, None)
+            .await
+    }
+
+    /// `sendCustomMessage` delivery for a non-`nextTurn` message; `on_accepted` runs once an idle
+    /// triggered turn has started.
+    async fn deliver_custom_message(
+        &self,
+        app_message: AgentMessage,
+        trigger_turn: bool,
+        deliver_as: Option<StreamingBehavior>,
+        on_accepted: Option<&(dyn Fn() + Send + Sync)>,
+    ) -> Result<(), AgentSessionError> {
+        if self.is_streaming() && trigger_turn {
+            self.queue_streaming_custom_message(app_message, deliver_as);
             return Ok(());
         }
         if trigger_turn {
-            return self.trigger_custom_message_turn(app_message).await;
+            return self
+                .trigger_custom_message_turn(app_message, deliver_as, on_accepted)
+                .await;
+        }
+        if self.is_streaming() {
+            // Appending now could land between an assistant tool call and its result; providers reject that order.
+            lock(&self.inner.pending_custom_messages).push(app_message);
+            return Ok(());
         }
         self.append_custom_message(&app_message);
         Ok(())
+    }
+
+    fn queue_streaming_custom_message(&self, app_message: AgentMessage, deliver_as: Option<StreamingBehavior>) {
+        if deliver_as == Some(StreamingBehavior::FollowUp) {
+            self.inner.agent.follow_up(app_message);
+        } else {
+            self.steer_agent(app_message);
+        }
+    }
+
+    fn flush_pending_custom_messages(&self) {
+        let pending = std::mem::take(&mut *lock(&self.inner.pending_custom_messages));
+        for app_message in &pending {
+            self.append_custom_message(app_message);
+        }
+    }
+
+    /// `_flushPendingRunMessages`: custom and bash messages held back while the agent ran.
+    fn flush_pending_run_messages(&self) {
+        self.flush_pending_custom_messages();
+        self.flush_pending_bash_messages();
     }
 
     /// Queues a custom message for the next user prompt turn.
@@ -5475,10 +5515,15 @@ impl AgentSession {
         ));
     }
 
-    async fn trigger_custom_message_turn(&self, message: AgentMessage) -> Result<(), AgentSessionError> {
+    async fn trigger_custom_message_turn(
+        &self,
+        message: AgentMessage,
+        deliver_as: Option<StreamingBehavior>,
+        on_accepted: Option<&(dyn Fn() + Send + Sync)>,
+    ) -> Result<(), AgentSessionError> {
         let guard = self.inner.turn_start_lock.lock().await;
         if self.is_streaming() {
-            self.steer_agent(message);
+            self.queue_streaming_custom_message(message, deliver_as);
             return Ok(());
         }
         let mut messages = vec![message];
@@ -5487,6 +5532,9 @@ impl AgentSession {
             return Err(error(
                 "Agent is already processing. Wait for completion before continuing.",
             ));
+        }
+        if let Some(on_accepted) = on_accepted {
+            on_accepted();
         }
         drop(guard);
         self.run_agent_prompt(messages).await
@@ -6246,7 +6294,7 @@ fn slash_command_name(text: &JsString) -> JsString {
 }
 
 fn duplicate_fingerprint(message: &AssistantMessage) -> String {
-    let text = get_assistant_public_text(message);
+    let text = get_assistant_message_text(message);
     pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json!({"text":text,"stopReason":message.stop_reason}))
 }
 
@@ -6708,7 +6756,7 @@ impl AgentSession {
             drop(guard);
             self.run_agent_continuation(start_messages, false).await
         };
-        self.flush_pending_bash_messages();
+        self.flush_pending_run_messages();
         result
     }
 
@@ -8251,7 +8299,7 @@ impl AgentSession {
             let AgentMessage::Assistant(assistant) = message else {
                 return None;
             };
-            let text = get_assistant_public_text(&assistant);
+            let text = get_assistant_message_text(&assistant);
             let is_public_reply = assistant.stop_reason == StopReason::Stop || !text.trim().is_empty();
             is_public_reply.then_some(text)
         })?;
@@ -8651,6 +8699,8 @@ impl AgentSession {
         runner.emit(&mut extension_event).await;
         if increment_turn {
             self.inner.turn_index.fetch_add(1, Ordering::SeqCst);
+            // The turn's tool results are persisted, so queued custom messages no longer split a call from its result.
+            self.flush_pending_custom_messages();
         }
         None
     }

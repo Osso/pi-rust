@@ -1881,6 +1881,75 @@ async fn get_last_assistant_text_skips_empty_aborted_messages() {
 }
 
 #[tokio::test]
+async fn context_only_custom_message_while_streaming_is_appended_after_the_turn_without_a_model_call() {
+    let fixture = fixture().await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let (stream_gate, stream_entered) = (Arc::clone(&gate), Arc::clone(&entered));
+    fixture.faux.set_responses(vec![
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+            let gate = Arc::clone(&stream_gate);
+            let entered = Arc::clone(&stream_entered);
+            Box::pin(async move {
+                entered.notify_one();
+                gate.notified().await;
+                Ok(visible_retry_completion_response())
+            })
+        })),
+        faux_assistant_message("unexpected second call", FauxAssistantMessageOptions::default()).into(),
+    ]);
+    let session = fixture.session.clone();
+    let prompt_task = tokio::spawn(async move { session.prompt("start", PromptOptions::default()).await });
+    entered.notified().await;
+    fixture
+        .session
+        .send_custom_message(
+            &JsString::from("note"),
+            pi_agent_core::harness::messages::CustomMessageContent::Text("context only".into()),
+            true,
+            None,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    gate.notify_one();
+    prompt_task.await.unwrap().unwrap();
+
+    assert_eq!(
+        fixture.faux.state().lock().unwrap().call_count,
+        1,
+        "no extra model call"
+    );
+    let roles: Vec<_> = fixture
+        .session
+        .messages()
+        .iter()
+        .map(|message| match message {
+            AgentMessage::User(_) => "user",
+            AgentMessage::Assistant(_) => "assistant",
+            AgentMessage::ToolResult(_) => "toolResult",
+            AgentMessage::Custom(_) => "custom",
+        })
+        .collect();
+    assert_eq!(roles, ["user", "assistant", "toolResult", "custom"]);
+    fixture.session.dispose();
+}
+
+#[test]
+fn assistant_message_text_includes_signed_narration_like_frozen() {
+    let mut message = faux_assistant_message("Before. ", Default::default());
+    message.content.push(signed_narration_block("Narrated reply"));
+    let mut unsigned = pi_ai::types::ThinkingContent::new("private thinking");
+    unsigned.thinking_signature = None;
+    message.content.push(pi_ai::types::AssistantContent::Thinking(unsigned));
+    assert_eq!(
+        pi_coding_agent::core::agent_session::get_assistant_message_text(&message),
+        "Before. Narrated reply"
+    );
+}
+
+#[tokio::test]
 async fn get_last_assistant_text_includes_signed_public_narration() {
     let fixture = fixture().await;
     let first = faux_assistant_message(
@@ -3267,6 +3336,74 @@ async fn shared_channel_delivery_formats_and_queues_messages_after_the_initial_c
     assert!(content.contains("- session: other-session"), "{content_utf8}");
     assert!(content.contains("hello channel"), "{content_utf8}");
     assert_eq!(custom.get("display").and_then(JsValue::as_bool), Some(true));
+}
+
+#[tokio::test]
+async fn idle_shared_channel_delivery_advances_the_cursor_once_its_turn_is_accepted() {
+    use pi_coding_agent::core::session_control_db::{
+        PostSharedChannelMessageInput, RuntimeMailboxAddress, post_shared_channel_message, read_shared_channel_cursor,
+    };
+
+    let fixture = fixture_with_multi_agent(
+        Default::default(),
+        Vec::<Arc<dyn pi_agent_core::agent::types::AgentTool>>::new(),
+        None,
+        None,
+        FixtureOverrides {
+            persist_session: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let control_db_path = fixture.session.control_db_path().expect("control db");
+    fixture.session.model_registry().refresh().unwrap();
+    fixture
+        .session
+        .drain_runtime_coordination()
+        .await
+        .expect("initialize cursor");
+    let post_id = post_shared_channel_message(
+        &control_db_path,
+        &PostSharedChannelMessageInput {
+            sender: RuntimeMailboxAddress {
+                agent_id: None,
+                session_id: JsString::from("other-session"),
+            },
+            body: JsString::from("hello channel"),
+        },
+    )
+    .expect("post channel message");
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let (stream_gate, stream_entered) = (Arc::clone(&gate), Arc::clone(&entered));
+    fixture
+        .faux
+        .set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+            move |_, _, _, _| {
+                let gate = Arc::clone(&stream_gate);
+                let entered = Arc::clone(&stream_entered);
+                Box::pin(async move {
+                    entered.notify_one();
+                    gate.notified().await;
+                    Ok(visible_retry_completion_response())
+                })
+            },
+        ))]);
+    let session = fixture.session.clone();
+    let drain = tokio::spawn(async move { session.drain_runtime_coordination().await });
+    entered.notified().await;
+
+    let recipient = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: fixture.session.session_id(),
+    };
+    assert_eq!(
+        read_shared_channel_cursor(&control_db_path, &recipient).unwrap(),
+        Some(post_id),
+        "the accepted delivery advances the cursor before its turn finishes"
+    );
+    gate.notify_one();
+    drain.await.unwrap().expect("drain shared channel");
 }
 
 #[tokio::test]
