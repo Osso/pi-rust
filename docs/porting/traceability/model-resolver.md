@@ -28,3 +28,5 @@ Changed TS behaviors are ported by `model_resolver::scope_matches_bracketed_mode
 - `cargo test -p pi-coding-agent --test main runtime_factory_api_key_scope_runs_in_an_isolated_process` — VERIFIED: the real runtime factory selects `anthropic/claude-opus-4-8` from scope with empty stored auth, applies `fixture-key`, and makes no provider request.
 
 The frozen oracle imports the pinned resolver, registry, and AuthStorage. It uses in-memory fixture models and does not call live providers. The native list-model color and runtime API-key probes run in isolated child processes. Adversarial runtime/type shapes remain outside the accepted parity bar.
+
+Bug hunt 2026-11-29: `is_disabled_thinking_base_id` restores the frozen negation (disabled base applies unless a literal `<base>:<level>` model exists). Proof: `cli_reports_a_disabled_base_model_with_a_thinking_suffix_as_not_found`.

@@ -838,6 +838,33 @@ fn cli_reports_disabled_explicit_models_as_not_found() {
     );
 }
 
+#[test]
+fn cli_reports_a_disabled_base_model_with_a_thinking_suffix_as_not_found() {
+    let mut runtime = stub(
+        vec![
+            model("openai", "gpt-4o", "GPT-4o"),
+            model("openai", "gpt-4o-mini", "Mini"),
+        ],
+        vec!["openai"],
+    );
+    runtime.disabled_models.push(("openai".to_owned(), "gpt-4o".to_owned()));
+    runtime.disabled_model_ids.push("gpt-4o".to_owned());
+
+    let result = resolve_cli_model(
+        &ResolveCliModelOptions {
+            cli_model: Some("openai/gpt-4o:high".into()),
+            ..Default::default()
+        },
+        &runtime,
+    )
+    .unwrap();
+    assert!(result.model.is_none());
+    assert_eq!(
+        result.error.unwrap(),
+        "Model \"openai/gpt-4o:high\" not found. Use --list-models to see available models."
+    );
+}
+
 fn neuralwatt_models() -> Vec<Model> {
     let mut models = all_models();
     models.push(model("neuralwatt", "some-base-model", "Some Base Model"));

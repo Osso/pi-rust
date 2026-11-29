@@ -604,7 +604,8 @@ fn is_disabled_thinking_base_id(provider: &str, model_id: &JsString, registry: &
     }
     let provider = JsString::from(provider).to_lowercase();
     let literal_id = model_id.to_lowercase();
-    registry.get_all().iter().any(|model| {
+    // A literal `<base>:<level>` model keeps its own enablement.
+    !registry.get_all().iter().any(|model| {
         JsString::from(&model.provider).to_lowercase() == provider
             && JsString::from(&model.id).to_lowercase() == literal_id
     })
