@@ -281,11 +281,9 @@ fn prepare_detached_job_finalization(
         )
         .optional()?;
     let Some(agent_data) = row else {
-        return Ok(Some(FinalizePreflight::Result(Box::new(
-            FinalizeDetachedJobResult::Err {
-                error: FinalizeDetachedJobError::AgentNotFound,
-            },
-        ))));
+        return Ok(Some(detached_job_preflight_error(
+            FinalizeDetachedJobError::AgentNotFound,
+        )));
     };
     let context = js_format!("multi_agent_agents:{}#{}", session_path, terminal.job_id);
     let agent = parse_stored_json_object_lossless(&agent_data, &context)?;
@@ -293,18 +291,14 @@ fn prepare_detached_job_finalization(
     let event_kind = format!("detached_job_{terminal_lifecycle}");
     let ownership = read_multi_agent_runtime_ownership_row(db, &session_path, &terminal.job_id)?;
     let Some(ownership) = ownership else {
-        return Ok(Some(FinalizePreflight::Result(Box::new(
-            FinalizeDetachedJobResult::Err {
-                error: FinalizeDetachedJobError::MutationMismatch,
-            },
-        ))));
+        return Ok(Some(detached_job_preflight_error(
+            FinalizeDetachedJobError::MutationMismatch,
+        )));
     };
     if !detached_job_ownership_matches(&ownership, &JsString::from(&session_path), terminal) {
-        return Ok(Some(FinalizePreflight::Result(Box::new(
-            FinalizeDetachedJobResult::Err {
-                error: FinalizeDetachedJobError::MutationMismatch,
-            },
-        ))));
+        return Ok(Some(detached_job_preflight_error(
+            FinalizeDetachedJobError::MutationMismatch,
+        )));
     }
     let current_lifecycle = agent
         .get("lifecycle")
@@ -330,11 +324,9 @@ fn prepare_detached_job_finalization(
         + 1;
     let can_finalize = current_lifecycle == "running" || current_lifecycle == "cancelling";
     if !can_finalize || has_active_persisted_descendant(db, &session_path, &terminal.job_id)? {
-        return Ok(Some(FinalizePreflight::Result(Box::new(
-            FinalizeDetachedJobResult::Err {
-                error: FinalizeDetachedJobError::InvalidTransition,
-            },
-        ))));
+        return Ok(Some(detached_job_preflight_error(
+            FinalizeDetachedJobError::InvalidTransition,
+        )));
     }
     let mut terminal_agent = agent.clone();
     for (key, value) in detached_job_agent_details(&agent, terminal, &terminal_lifecycle.into())? {
@@ -373,6 +365,10 @@ fn prepare_detached_job_finalization(
         terminal_revision,
         terminal_transport,
     }))))
+}
+
+fn detached_job_preflight_error(error: FinalizeDetachedJobError) -> FinalizePreflight {
+    FinalizePreflight::Result(Box::new(FinalizeDetachedJobResult::Err { error }))
 }
 
 fn resolve_detached_job_terminal_lifecycle(agent: &JsObject, terminal: &DetachedJobTerminalInput) -> &'static str {

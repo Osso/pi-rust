@@ -1124,26 +1124,7 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
     })
     .await
     .expect("fixture receives the first tool result while another handler waits");
-    let waiting_notice: JsString = "Claude bridge: 1 tool handler(s) still waiting — provider may be stuck".into();
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        loop {
-            if ui
-                .0
-                .lock()
-                .unwrap()
-                .contains(&(waiting_notice.clone(), Some(NotifyType::Warning)))
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("remaining MCP handler produces the source warning");
-    assert_eq!(
-        ui.0.lock().unwrap().as_slice(),
-        &[(waiting_notice, Some(NotifyType::Warning))]
-    );
+    assert_waiting_tool_notice(&ui.0).await;
     let partial_cursor = js_json::stringify_lossless(
         &bridge
             .sessions
@@ -1157,6 +1138,43 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
     // The second Pi callback replaces this stream while the original query remains parked.
     drop(partial);
 
+    assert_remaining_tool_order(&bridge, &config, &dir, partial_context, options, &session_key, &module).await;
+}
+
+async fn assert_waiting_tool_notice(
+    notices: &std::sync::Mutex<Vec<(JsString, Option<crate::core::extensions::types::NotifyType>)>>,
+) {
+    use crate::core::extensions::types::NotifyType;
+    let waiting_notice: JsString = "Claude bridge: 1 tool handler(s) still waiting — provider may be stuck".into();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if notices
+                .lock()
+                .unwrap()
+                .contains(&(waiting_notice.clone(), Some(NotifyType::Warning)))
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("remaining MCP handler produces the source warning");
+    assert_eq!(
+        notices.lock().unwrap().as_slice(),
+        &[(waiting_notice, Some(NotifyType::Warning))]
+    );
+}
+
+async fn assert_remaining_tool_order(
+    bridge: &provider::BridgeProvider,
+    config: &ProviderConfig,
+    dir: &tempfile::TempDir,
+    partial_context: Context,
+    options: SimpleStreamOptions,
+    session_key: &JsString,
+    module: &str,
+) {
     let mut final_context = partial_context;
     final_context.messages.push(Message::ToolResult(ToolResultMessage {
         role: ToolResultRole::Tag,
@@ -1169,7 +1187,7 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
         is_error: false,
         timestamp: 4.0,
     }));
-    let continuation = bridge.stream(model(&config), final_context, Some(options)).unwrap();
+    let continuation = bridge.stream(model(config), final_context, Some(options)).unwrap();
     let responses_ready = dir.path().join(".fixture-tool-order-responses-ready");
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while !responses_ready.exists() {
@@ -1185,7 +1203,7 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
             .unwrap()
             .as_ref()
             .unwrap()
-            .debug_shared_session(&session_key),
+            .debug_shared_session(session_key),
     );
     std::fs::write(dir.path().join(".fixture-tool-order-release"), "release").unwrap();
     assert_eq!(cursor, r#"{"sessionId":"12345678","cursor":5}"#);

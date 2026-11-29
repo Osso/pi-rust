@@ -532,13 +532,117 @@ async fn create_runtime(
         .is_none_or(|event| event.reason == crate::core::extensions::types::SessionStartReason::Startup);
     let project_trust_diagnostics = Arc::new(Mutex::new(Vec::new()));
     let cwd = request.cwd.clone();
+    let services = load_runtime_services(
+        options,
+        &session_manager,
+        auth_storage,
+        &cwd,
+        is_initial_runtime,
+        request.project_trust_context,
+        &project_trust_diagnostics,
+    )
+    .await?;
+
+    let mut diagnostics = collect_runtime_creation_diagnostics(&services, &project_trust_diagnostics);
+    let (session_options, cli_thinking_from_model) =
+        resolve_runtime_session_options(parsed, &services, &session_manager, &mut diagnostics).await?;
+
+    let result = create_agent_session_from_services(CreateAgentSessionFromServicesOptions {
+        no_supervisor: options.parsed.no_supervisor,
+        services: AgentSessionServices {
+            cwd: services.cwd.clone(),
+            agent_dir: services.agent_dir.clone(),
+            model_registry: services.model_registry.clone(),
+            auth_storage: services.auth_storage.clone(),
+            settings_manager: Arc::clone(&services.settings_manager),
+            resource_loader: Arc::clone(&services.resource_loader),
+            diagnostics: services.diagnostics.clone(),
+        },
+        session_manager,
+        model: session_options.model,
+        thinking_level: session_options.thinking_level,
+        scoped_models: session_options.scoped_models,
+        tools: session_options.tools,
+        exclude_tools: session_options.exclude_tools,
+        no_tools: session_options.no_tools,
+        permission_prompt_tool: session_options.permission_prompt_tool,
+        multi_agent_runtime_role: (parsed.no_supervisor != Some(true)).then_some(MultiAgentRuntimeRole::Orchestrator),
+        multi_agent_execution_capability: (parsed.no_supervisor != Some(true))
+            .then(create_multi_agent_execution_capability),
+        custom_tools: Vec::new(),
+        base_tools: Vec::new(),
+        multi_agent_store: options
+            .orchestration
+            .as_ref()
+            .map(|orchestration| Arc::clone(&orchestration.store)),
+        on_shared_channel_message_delivered: options.orchestration.as_ref().map(|orchestration| {
+            let handles = orchestration.runtime_handles.clone();
+            Arc::new(move |prompt: JsString| {
+                crate::bundled_extensions::agents_core::runtime::wake_wait_agents_after_coordination(&handles, &prompt);
+            }) as Arc<dyn Fn(JsString) + Send + Sync>
+        }),
+        session_start_event: request.session_start_event,
+    })
+    .await?;
+
+    bind_main_runtime_mutation_target(&result.session, options.orchestration.clone());
+
+    let cli_thinking_override = parsed.thinking.is_some() || cli_thinking_from_model;
+    if cli_thinking_override {
+        result
+            .session
+            .set_thinking_level(result.session.thinking_level())
+            .map_err(|error| pi_js_compat::js_json::encode_node_utf8(error.message()))?;
+    }
+
+    let model_fallback_message = result.model_fallback_message;
+    let no_models_message = format_no_models_available_message().map_err(CallbackError::from)?;
+    if let Some(diagnostic) = model_fallback_diagnostic(model_fallback_message.as_ref(), &no_models_message) {
+        diagnostics.push(diagnostic);
+    }
+    Ok(CreateAgentSessionRuntimeResult {
+        session: result.session,
+        services,
+        diagnostics,
+        model_fallback_message,
+    })
+}
+
+fn bind_main_runtime_mutation_target(
+    session: &crate::core::agent_session::AgentSession,
+    orchestration: Option<FirstPartyOrchestration>,
+) {
+    bind_agent_session_mutation_target_resolver(
+        session,
+        Arc::new(move || match &orchestration {
+            Some(orchestration) => {
+                crate::bundled_extensions::agents_core::runtime::resolve_selected_session_mutation_target(
+                    &orchestration.store,
+                    &orchestration.runtime_handles,
+                )
+            }
+            None => Ok(None),
+        }),
+    );
+}
+
+async fn load_runtime_services(
+    options: &RuntimeFactoryOptions,
+    session_manager: &SessionManager,
+    auth_storage: crate::core::auth_storage::AuthStorage,
+    cwd: &JsString,
+    is_initial_runtime: bool,
+    project_trust_context: Option<crate::core::extensions::types::ProjectTrustContext>,
+    project_trust_diagnostics: &Arc<Mutex<Vec<AgentSessionRuntimeDiagnostic>>>,
+) -> Result<AgentSessionServices, CallbackError> {
+    let parsed = &options.parsed;
     let cached_project_trust = options
         .project_trust_by_cwd
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(&cwd)
+        .get(cwd)
         .copied();
-    let has_trust_requiring_resources = has_trust_requiring_project_resources(&cwd).map_err(CallbackError::from)?;
+    let has_trust_requiring_resources = has_trust_requiring_project_resources(cwd).map_err(CallbackError::from)?;
     let should_resolve_project_trust =
         parsed.project_trust_override.is_none() && cached_project_trust.is_none() && has_trust_requiring_resources;
     let project_trusted = match (
@@ -547,11 +651,11 @@ async fn create_runtime(
     ) {
         (true, _) => false,
         (false, Some(trusted)) => trusted,
-        (false, None) => !has_trust_requiring_resources || trust_decision_is_trusted(&options.trust_store, &cwd)?,
+        (false, None) => !has_trust_requiring_resources || trust_decision_is_trusted(&options.trust_store, cwd)?,
     };
 
     let runtime_settings_manager = SettingsManager::create(
-        &cwd,
+        cwd,
         Some(&options.agent_dir),
         SettingsManagerCreateOptions {
             project_trusted: Some(project_trusted),
@@ -559,17 +663,71 @@ async fn create_runtime(
     )
     .map_err(CallbackError::from)?;
 
-    let reload_options = if should_resolve_project_trust {
+    let reload_options = make_runtime_trust_resolver(
+        options,
+        cwd,
+        should_resolve_project_trust,
+        is_initial_runtime,
+        project_trust_context,
+        project_trust_diagnostics,
+    );
+
+    let resource_loader_options = DefaultResourceLoaderOptions {
+        additional_extension_paths: options.additional_extension_paths.clone(),
+        additional_skill_paths: options.additional_skill_paths.clone(),
+        additional_prompt_template_paths: options.additional_prompt_template_paths.clone(),
+        additional_theme_paths: options.additional_theme_paths.clone(),
+        extension_factories: options.extension_factories.clone(),
+        extension_registry: Some(native_user_extension_registry()),
+        rules_scope: Some(crate::core::sdk::main_session_rules_scope(
+            &runtime_settings_manager,
+            session_manager,
+        )),
+        no_extensions: parsed.no_extensions.is_some_and(|value| value),
+        no_skills: parsed.no_skills.is_some_and(|value| value),
+        no_prompt_templates: parsed.no_prompt_templates.is_some_and(|value| value),
+        no_themes: parsed.no_themes.is_some_and(|value| value),
+        no_context_files: parsed.no_context_files.is_some_and(|value| value),
+        system_prompt: parsed.system_prompt.as_deref().map(JsString::from),
+        append_system_prompt: parsed
+            .append_system_prompt
+            .as_ref()
+            .map(|prompts| prompts.iter().map(|prompt| JsString::from(prompt.as_str())).collect()),
+        ..Default::default()
+    };
+
+    create_agent_session_services(CreateAgentSessionServicesOptions {
+        cwd: cwd.clone(),
+        agent_dir: Some(options.agent_dir.clone()),
+        settings_manager: Some(runtime_settings_manager),
+        model_registry: None,
+        auth_storage: Some(auth_storage),
+        extension_flag_values: Some(parsed.unknown_flags.clone()),
+        resource_loader_options: Some(resource_loader_options),
+        resource_loader: None,
+        resource_loader_reload_options: reload_options,
+    })
+    .await
+}
+
+fn make_runtime_trust_resolver(
+    options: &RuntimeFactoryOptions,
+    cwd: &JsString,
+    should_resolve_project_trust: bool,
+    is_initial_runtime: bool,
+    provided_trust_context: Option<crate::core::extensions::types::ProjectTrustContext>,
+    project_trust_diagnostics: &Arc<Mutex<Vec<AgentSessionRuntimeDiagnostic>>>,
+) -> Option<crate::core::resource_loader::ResolveProjectTrust> {
+    if should_resolve_project_trust {
         let trust_store = Arc::clone(&options.trust_store);
         let project_trust_by_cwd = Arc::clone(&options.project_trust_by_cwd);
-        let diagnostics = Arc::clone(&project_trust_diagnostics);
-        let trust_override = parsed.project_trust_override;
+        let diagnostics = Arc::clone(project_trust_diagnostics);
+        let trust_override = options.parsed.project_trust_override;
         let default_project_trust = options.startup_default_project_trust;
         let startup_ui = options.startup_ui.clone();
         let trust_prompt_mode = options.trust_prompt_mode;
         let app_mode = options.app_mode;
         let resolver_cwd = cwd.clone();
-        let provided_trust_context = request.project_trust_context;
         Some(Arc::new(
             move |extensions_result: crate::core::extensions::types::LoadExtensionsResult| {
                 let trust_store = Arc::clone(&trust_store);
@@ -622,48 +780,15 @@ async fn create_runtime(
         ) as crate::core::resource_loader::ResolveProjectTrust)
     } else {
         None
-    };
+    }
+}
 
-    let resource_loader_options = DefaultResourceLoaderOptions {
-        additional_extension_paths: options.additional_extension_paths.clone(),
-        additional_skill_paths: options.additional_skill_paths.clone(),
-        additional_prompt_template_paths: options.additional_prompt_template_paths.clone(),
-        additional_theme_paths: options.additional_theme_paths.clone(),
-        extension_factories: options.extension_factories.clone(),
-        extension_registry: Some(native_user_extension_registry()),
-        rules_scope: Some(crate::core::sdk::main_session_rules_scope(
-            &runtime_settings_manager,
-            &session_manager,
-        )),
-        no_extensions: parsed.no_extensions.is_some_and(|value| value),
-        no_skills: parsed.no_skills.is_some_and(|value| value),
-        no_prompt_templates: parsed.no_prompt_templates.is_some_and(|value| value),
-        no_themes: parsed.no_themes.is_some_and(|value| value),
-        no_context_files: parsed.no_context_files.is_some_and(|value| value),
-        system_prompt: parsed.system_prompt.as_deref().map(JsString::from),
-        append_system_prompt: parsed
-            .append_system_prompt
-            .as_ref()
-            .map(|prompts| prompts.iter().map(|prompt| JsString::from(prompt.as_str())).collect()),
-        ..Default::default()
-    };
-
-    let services = create_agent_session_services(CreateAgentSessionServicesOptions {
-        cwd: cwd.clone(),
-        agent_dir: Some(options.agent_dir.clone()),
-        settings_manager: Some(runtime_settings_manager),
-        model_registry: None,
-        auth_storage: Some(auth_storage),
-        extension_flag_values: Some(parsed.unknown_flags.clone()),
-        resource_loader_options: Some(resource_loader_options),
-        resource_loader: None,
-        resource_loader_reload_options: reload_options,
-    })
-    .await?;
-
+fn collect_runtime_creation_diagnostics(
+    services: &AgentSessionServices,
+    project_trust_diagnostics: &Mutex<Vec<AgentSessionRuntimeDiagnostic>>,
+) -> Vec<AgentSessionRuntimeDiagnostic> {
     let settings_manager = Arc::clone(&services.settings_manager);
     let resource_loader = Arc::clone(&services.resource_loader);
-    let model_registry = services.model_registry.clone();
     let mut diagnostics = project_trust_diagnostics
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -680,6 +805,17 @@ async fn create_runtime(
         }
     }));
 
+    diagnostics
+}
+
+async fn resolve_runtime_session_options(
+    parsed: &Args,
+    services: &AgentSessionServices,
+    session_manager: &SessionManager,
+    diagnostics: &mut Vec<AgentSessionRuntimeDiagnostic>,
+) -> Result<(CreateAgentSessionOptions, bool), CallbackError> {
+    let settings_manager = Arc::clone(&services.settings_manager);
+    let model_registry = services.model_registry.clone();
     let model_patterns = parsed
         .models
         .as_ref()
@@ -745,77 +881,7 @@ async fn create_runtime(
         }
     }
 
-    let result = create_agent_session_from_services(CreateAgentSessionFromServicesOptions {
-        no_supervisor: options.parsed.no_supervisor,
-        services: AgentSessionServices {
-            cwd: services.cwd.clone(),
-            agent_dir: services.agent_dir.clone(),
-            model_registry: services.model_registry.clone(),
-            auth_storage: services.auth_storage.clone(),
-            settings_manager: Arc::clone(&services.settings_manager),
-            resource_loader: Arc::clone(&services.resource_loader),
-            diagnostics: services.diagnostics.clone(),
-        },
-        session_manager,
-        model: session_options.model,
-        thinking_level: session_options.thinking_level,
-        scoped_models: session_options.scoped_models,
-        tools: session_options.tools,
-        exclude_tools: session_options.exclude_tools,
-        no_tools: session_options.no_tools,
-        permission_prompt_tool: session_options.permission_prompt_tool,
-        multi_agent_runtime_role: (parsed.no_supervisor != Some(true)).then_some(MultiAgentRuntimeRole::Orchestrator),
-        multi_agent_execution_capability: (parsed.no_supervisor != Some(true))
-            .then(create_multi_agent_execution_capability),
-        custom_tools: Vec::new(),
-        base_tools: Vec::new(),
-        multi_agent_store: options
-            .orchestration
-            .as_ref()
-            .map(|orchestration| Arc::clone(&orchestration.store)),
-        on_shared_channel_message_delivered: options.orchestration.as_ref().map(|orchestration| {
-            let handles = orchestration.runtime_handles.clone();
-            Arc::new(move |prompt: JsString| {
-                crate::bundled_extensions::agents_core::runtime::wake_wait_agents_after_coordination(&handles, &prompt);
-            }) as Arc<dyn Fn(JsString) + Send + Sync>
-        }),
-        session_start_event: request.session_start_event,
-    })
-    .await?;
-
-    let orchestration = options.orchestration.clone();
-    bind_agent_session_mutation_target_resolver(
-        &result.session,
-        Arc::new(move || match &orchestration {
-            Some(orchestration) => {
-                crate::bundled_extensions::agents_core::runtime::resolve_selected_session_mutation_target(
-                    &orchestration.store,
-                    &orchestration.runtime_handles,
-                )
-            }
-            None => Ok(None),
-        }),
-    );
-
-    let cli_thinking_override = parsed.thinking.is_some() || cli_thinking_from_model;
-    if cli_thinking_override {
-        result
-            .session
-            .set_thinking_level(result.session.thinking_level())
-            .map_err(|error| pi_js_compat::js_json::encode_node_utf8(error.message()))?;
-    }
-
-    let model_fallback_message = result.model_fallback_message;
-    let no_models_message = format_no_models_available_message().map_err(CallbackError::from)?;
-    if let Some(diagnostic) = model_fallback_diagnostic(model_fallback_message.as_ref(), &no_models_message) {
-        diagnostics.push(diagnostic);
-    }
-    Ok(CreateAgentSessionRuntimeResult {
-        session: result.session,
-        services,
-        diagnostics,
-        model_fallback_message,
-    })
+    Ok((session_options, cli_thinking_from_model))
 }
 
 /// Builds the `createRuntime` factory captured by `main`.
@@ -1610,32 +1676,7 @@ pub fn build_session_options(
     }
 
     if options.model.is_none() && !scoped_models.is_empty() && !has_existing_session {
-        let saved_provider = settings_manager.get_default_provider();
-        let saved_model_id = settings_manager.get_default_model();
-        let saved_model = match (saved_provider, saved_model_id) {
-            (Some(provider), Some(model_id)) => model_registry.find(provider, model_id),
-            _ => None,
-        };
-        let saved_in_scope = saved_model.as_ref().and_then(|saved| {
-            scoped_models
-                .iter()
-                .find(|scoped| models_are_equal(Some(&scoped.model), Some(saved)))
-        });
-        if let Some(scoped) = saved_in_scope {
-            options.model = Some(scoped.model.clone());
-            if parsed.thinking.is_none()
-                && let Some(thinking_level) = scoped.thinking_level
-            {
-                options.thinking_level = Some(thinking_level);
-            }
-        } else {
-            options.model = Some(scoped_models[0].model.clone());
-            if parsed.thinking.is_none()
-                && let Some(thinking_level) = scoped_models[0].thinking_level
-            {
-                options.thinking_level = Some(thinking_level);
-            }
-        }
+        apply_scoped_model_defaults(&mut options, parsed, scoped_models, model_registry, settings_manager);
     }
 
     if let Some(thinking) = parsed.thinking {
@@ -1674,6 +1715,41 @@ pub fn build_session_options(
     })
 }
 
+fn apply_scoped_model_defaults(
+    options: &mut CreateAgentSessionOptions,
+    parsed: &Args,
+    scoped_models: &[ScopedModel],
+    model_registry: &ModelRegistry,
+    settings_manager: &SettingsManager,
+) {
+    let saved_provider = settings_manager.get_default_provider();
+    let saved_model_id = settings_manager.get_default_model();
+    let saved_model = match (saved_provider, saved_model_id) {
+        (Some(provider), Some(model_id)) => model_registry.find(provider, model_id),
+        _ => None,
+    };
+    let saved_in_scope = saved_model.as_ref().and_then(|saved| {
+        scoped_models
+            .iter()
+            .find(|scoped| models_are_equal(Some(&scoped.model), Some(saved)))
+    });
+    if let Some(scoped) = saved_in_scope {
+        options.model = Some(scoped.model.clone());
+        if parsed.thinking.is_none()
+            && let Some(thinking_level) = scoped.thinking_level
+        {
+            options.thinking_level = Some(thinking_level);
+        }
+    } else {
+        options.model = Some(scoped_models[0].model.clone());
+        if parsed.thinking.is_none()
+            && let Some(thinking_level) = scoped_models[0].thinking_level
+        {
+            options.thinking_level = Some(thinking_level);
+        }
+    }
+}
+
 /// `resolveCliPaths`.
 pub fn resolve_cli_paths(cwd: &JsString, paths: Option<&[String]>) -> Result<Option<Vec<JsString>>, JsString> {
     paths
@@ -1693,21 +1769,6 @@ pub fn resolve_cli_paths(cwd: &JsString, paths: Option<&[String]>) -> Result<Opt
 }
 
 /// `normalizePath` for the `--session-dir` argument.
-/// Frozen `--session-dir ?? PI_CODING_AGENT_SESSION_DIR ?? settings.sessionDir`, where empty strings are falsy.
-fn resolve_startup_session_dir(
-    cli_session_dir: Option<&str>,
-    env_session_dir: Option<String>,
-    configured_session_dir: impl FnOnce() -> Option<JsString>,
-) -> Result<Option<JsString>, CallbackError> {
-    if let Some(dir) = cli_session_dir.filter(|dir| !dir.is_empty()) {
-        return Ok(Some(normalize_session_dir(dir)?));
-    }
-    if let Some(dir) = env_session_dir.filter(|dir| !dir.is_empty()) {
-        return Ok(Some(crate::config::expand_tilde_path(&dir)?));
-    }
-    Ok(configured_session_dir())
-}
-
 pub fn normalize_session_dir(value: &str) -> Result<JsString, JsString> {
     normalize_path(value, &PathInputOptions::default()).map_err(|error| error.message().clone())
 }
@@ -1908,20 +1969,67 @@ fn self_restart_session_start_event(handoff: Option<&SelfRestartHandoff>) -> Opt
 }
 
 async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<i32>, CallbackError> {
+    if let Some(code) = handle_early_main_commands(args).await? {
+        return Ok(code);
+    }
+    let MainBootstrap {
+        mut cwd,
+        agent_dir,
+        fetch,
+        offline_mode,
+        package_effects,
+    } = bootstrap_main(args, &options)?;
+    if let Some(code) = handle_main_cli_commands(args, &package_effects, &agent_dir).await? {
+        return Ok(code);
+    }
+    let (mut parsed, handoff) = prepare_restart_handoff(args).await?;
+    let (orchestration, extension_factories) = build_main_extensions(&parsed, &options, &fetch, &agent_dir);
+    if let Some(code) = handle_parsed_main_commands(&parsed, offline_mode, &fetch).await? {
+        return Ok(Some(code));
+    }
+    load_openrouter_catalog_at_startup()
+        .await
+        .map_err(CallbackError::from)?;
+    let app_mode = match resolve_main_mode_and_cwd(&parsed, &mut cwd) {
+        Ok(mode) => mode,
+        Err(MainFailure::Exit(MainExit(code))) => return Ok(Some(code)),
+        Err(MainFailure::Thrown(error)) => return Err(error),
+    };
+    let startup = match prepare_main_session(&parsed, &cwd, &agent_dir, app_mode, handoff.as_ref()).await {
+        Ok(startup) => startup,
+        Err(MainFailure::Exit(MainExit(code))) => return Ok(Some(code)),
+        Err(MainFailure::Thrown(error)) => return Err(error),
+    };
+    let create_runtime = create_main_runtime_factory(
+        &parsed,
+        &cwd,
+        &agent_dir,
+        app_mode,
+        &startup.settings_manager,
+        extension_factories,
+        orchestration.clone(),
+    )?;
+    let started = startup
+        .start_runtime(create_runtime, parsed.no_supervisor, &agent_dir, handoff.as_ref())
+        .await?;
+    run_started_main(started, &mut parsed, &cwd, app_mode, orchestration).await
+}
+
+async fn handle_early_main_commands(args: &[String]) -> Result<Option<Option<i32>>, CallbackError> {
     if args == ["relay", "serve"] || args == ["relay", "connect"] {
         console_error("pi relay was removed: cross-host messages use the pi server hub link (server.hub).");
-        return Ok(Some(1));
+        return Ok(Some(Some(1)));
     }
     if crate::cli::args::is_terminal_export_invocation(args) {
-        return crate::cli::export_terminal::export_terminal_history(parse_args(args)).map(Some);
+        return crate::cli::export_terminal::export_terminal_history(parse_args(args)).map(|code| Some(Some(code)));
     }
     if reject_invalid_standalone_worker_startup(args) {
-        return Ok(Some(1));
+        return Ok(Some(Some(1)));
     }
     match parse_resident_console_args(args) {
         Ok(Some(command)) => {
             crate::cli::resident_console_command::run_resident_console_command(command).await?;
-            return Ok(None);
+            return Ok(Some(None));
         }
         Ok(None) => {}
         Err(message) => return Err(message.into()),
@@ -1931,8 +2039,20 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
             .await
             .map_err(CallbackError::from)?;
         crate::architect::run_architect_service().await?;
-        return Ok(None);
+        return Ok(Some(None));
     }
+    Ok(None)
+}
+
+struct MainBootstrap {
+    cwd: JsString,
+    agent_dir: JsString,
+    fetch: Arc<dyn pi_ai::request::Fetch>,
+    offline_mode: bool,
+    package_effects: DefaultPackageCommandEffects,
+}
+
+fn bootstrap_main(args: &[String], options: &MainOptions) -> Result<MainBootstrap, CallbackError> {
     reset_timings(TimingLabel::Main);
     let package_command_extension_factories = options.extension_factories.clone();
     let offline_mode = offline_mode_from_env(args);
@@ -1947,7 +2067,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         )));
     }
 
-    let mut cwd = process_cwd().map_err(CallbackError::from)?;
+    let cwd = process_cwd().map_err(CallbackError::from)?;
     let agent_dir = get_agent_dir()?;
     let bootstrap_settings_manager = SettingsManager::create(
         &cwd,
@@ -1977,15 +2097,29 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         extension_factories: package_command_extension_factories.clone(),
     };
 
+    Ok(MainBootstrap {
+        cwd,
+        agent_dir,
+        fetch,
+        offline_mode,
+        package_effects,
+    })
+}
+
+async fn handle_main_cli_commands(
+    args: &[String],
+    package_effects: &DefaultPackageCommandEffects,
+    agent_dir: &JsString,
+) -> Result<Option<Option<i32>>, CallbackError> {
     let command_args: Vec<JsString> = args.iter().map(|arg| JsString::from(arg.as_str())).collect();
-    if let Some(outcome) = execute_package_command(&command_args, &package_effects).await? {
+    if let Some(outcome) = execute_package_command(&command_args, package_effects).await? {
         print_command_outcome(&outcome);
         let code = outcome.exit_code.unwrap_or(0);
-        return Ok(Some(code));
+        return Ok(Some(Some(code)));
     }
-    if let Some(outcome) = execute_config_command(&command_args, &package_effects).await? {
+    if let Some(outcome) = execute_config_command(&command_args, package_effects).await? {
         print_command_outcome(&outcome);
-        return Ok(None);
+        return Ok(Some(None));
     }
 
     let login = handle_login_command(
@@ -1999,20 +2133,20 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     )
     .await?;
     if login.handled {
-        return Ok(Some(login.exit_code.unwrap_or(0)));
+        return Ok(Some(Some(login.exit_code.unwrap_or(0))));
     }
 
     if let Some(exit_code) = handle_server_command(args).await {
-        return Ok(Some(exit_code));
+        return Ok(Some(Some(exit_code)));
     }
 
     if let Some(exit_code) = handle_questions_command(args).await? {
-        return Ok(Some(exit_code));
+        return Ok(Some(Some(exit_code)));
     }
 
     let control = handle_control_command(args, &CliControlDependencies)?;
     if control.handled {
-        return Ok(Some(control.exit_code.unwrap_or(0)));
+        return Ok(Some(Some(control.exit_code.unwrap_or(0))));
     }
 
     let debug = handle_debug_command(
@@ -2023,14 +2157,18 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     )
     .await?;
     if debug.handled {
-        return Ok(Some(debug.exit_code.unwrap_or(0)));
+        return Ok(Some(Some(debug.exit_code.unwrap_or(0))));
     }
 
     let sessions = handle_sessions_command(args, &CliSessionsDependencies).await?;
     if sessions.handled {
-        return Ok(Some(sessions.exit_code.unwrap_or(0)));
+        return Ok(Some(Some(sessions.exit_code.unwrap_or(0))));
     }
 
+    Ok(None)
+}
+
+async fn prepare_restart_handoff(args: &[String]) -> Result<(Args, Option<SelfRestartHandoff>), CallbackError> {
     let mut parsed = parse_args(args);
     let mut env: BTreeMap<String, String> = pi_js_compat::process_env::vars().into_iter().collect();
     let handoff = if parsed.no_supervisor == Some(true) {
@@ -2045,6 +2183,15 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
             .map_err(CallbackError::from)?;
     }
 
+    Ok((parsed, handoff))
+}
+
+fn build_main_extensions(
+    parsed: &Args,
+    options: &MainOptions,
+    fetch: &Arc<dyn pi_ai::request::Fetch>,
+    agent_dir: &JsString,
+) -> (Option<FirstPartyOrchestration>, Vec<InlineExtension>) {
     let runtime_extension_factories: Arc<Mutex<Vec<InlineExtension>>> = Arc::new(Mutex::new(Vec::new()));
     let interactive_view_is_user_owned = Arc::new(AtomicBool::new(false));
     let orchestration = (parsed.no_supervisor != Some(true)).then(|| FirstPartyOrchestration {
@@ -2054,7 +2201,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     });
     let first_party_extension_factories = create_first_party_extension_factories(
         orchestration.clone(),
-        Arc::clone(&fetch),
+        Arc::clone(fetch),
         agent_dir.clone(),
         Arc::new({
             let factories = Arc::clone(&runtime_extension_factories);
@@ -2070,6 +2217,14 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     };
     *runtime_extension_factories.lock().expect("runtime extension factories") = extension_factories.clone();
 
+    (orchestration, extension_factories)
+}
+
+async fn handle_parsed_main_commands(
+    parsed: &Args,
+    offline_mode: bool,
+    fetch: &Arc<dyn pi_ai::request::Fetch>,
+) -> Result<Option<i32>, CallbackError> {
     if !parsed.diagnostics.is_empty() {
         let chalk = Chalk::stderr();
         for diagnostic in &parsed.diagnostics {
@@ -2105,44 +2260,100 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     }
 
     if parsed.refresh_models == Some(true) {
-        let result = refresh_openrouter_catalog(offline_mode, true, Arc::clone(&fetch))
+        let result = refresh_openrouter_catalog(offline_mode, true, Arc::clone(fetch))
             .await
             .map_err(CallbackError::from)?;
         console_log(format_model_catalog_refresh_summary(&result));
         return Ok(Some(0));
     }
-    load_openrouter_catalog_at_startup()
-        .await
-        .map_err(CallbackError::from)?;
+    Ok(None)
+}
 
-    let mut app_mode = resolve_app_mode(&parsed, std::io::stdin().is_terminal(), std::io::stdout().is_terminal());
-    let should_take_over_stdout = app_mode != AppMode::Interactive && !is_plain_runtime_metadata_command(&parsed);
+fn resolve_main_mode_and_cwd(parsed: &Args, cwd: &mut JsString) -> MainResult<AppMode> {
+    let app_mode = resolve_app_mode(parsed, std::io::stdin().is_terminal(), std::io::stdout().is_terminal());
+    let should_take_over_stdout = app_mode != AppMode::Interactive && !is_plain_runtime_metadata_command(parsed);
 
     if parsed.mode == Some(Mode::Rpc) && !parsed.file_args.is_empty() {
         console_error(Chalk::stderr().red("Error: @file arguments are not supported in RPC mode"));
-        return Ok(Some(1));
+        return Err(MainExit(1).into());
     }
 
-    if let Err(MainExit(code)) = validate_fork_flags(&parsed) {
-        return Ok(Some(code));
+    if let Err(MainExit(code)) = validate_fork_flags(parsed) {
+        return Err(MainExit(code).into());
     }
-    if let Err(MainExit(code)) = validate_session_id_flags(&parsed) {
-        return Ok(Some(code));
+    if let Err(MainExit(code)) = validate_session_id_flags(parsed) {
+        return Err(MainExit(code).into());
     }
     if let Some(worktree) = parsed.worktree.as_deref() {
-        cwd = resolve_worktree(&worktree.into(), &cwd).map_err(CallbackError::from)?;
+        *cwd = resolve_worktree(&worktree.into(), cwd).map_err(CallbackError::from)?;
     }
 
     if should_take_over_stdout {
         take_over_stdout();
     }
 
-    let migrations = run_migrations(&cwd)?;
+    Ok(app_mode)
+}
+
+struct MainStartupSession {
+    migrations: crate::migrations::MigrationResult,
+    settings_manager: SettingsManager,
+    control_db_path: JsString,
+    session_manager: SessionManager,
+    control_message: Option<crate::core::session_control_db::IncomingControlMessage>,
+}
+
+async fn prepare_main_session(
+    parsed: &Args,
+    cwd: &JsString,
+    agent_dir: &JsString,
+    app_mode: AppMode,
+    handoff: Option<&SelfRestartHandoff>,
+) -> MainResult<MainStartupSession> {
+    let migrations = run_migrations(cwd).map_err(CallbackError::from)?;
     time(&"runMigrations".into(), TimingLabel::Main);
 
+    let startup_settings_manager = create_startup_settings(parsed, cwd, agent_dir, app_mode).await?;
+    let session_dir = resolve_startup_session_dir(parsed, &startup_settings_manager)?;
+    let control_db_path = get_control_db_path(&get_user_state_root().map_err(CallbackError::from)?);
+    if parsed.no_supervisor != Some(true) {
+        crate::core::empty_session_cleanup::sweep_abandoned_empty_sessions(&control_db_path)?;
+    }
+    let session_manager = load_main_session(
+        parsed,
+        cwd,
+        session_dir.as_ref(),
+        &startup_settings_manager,
+        &control_db_path,
+        app_mode,
+        handoff,
+    )
+    .await?;
+    let control_message = if parsed.no_supervisor != Some(true) && app_mode == AppMode::Interactive {
+        claim_latest_incoming_message(&control_db_path, session_manager.get_session_id())
+            .map_err(CallbackError::from)?
+    } else {
+        None
+    };
+
+    Ok(MainStartupSession {
+        migrations,
+        settings_manager: startup_settings_manager,
+        control_db_path,
+        session_manager,
+        control_message,
+    })
+}
+
+async fn create_startup_settings(
+    parsed: &Args,
+    cwd: &JsString,
+    agent_dir: &JsString,
+    app_mode: AppMode,
+) -> Result<SettingsManager, CallbackError> {
     let mut startup_settings_manager = SettingsManager::create(
-        &cwd,
-        Some(&agent_dir),
+        cwd,
+        Some(agent_dir),
         SettingsManagerCreateOptions { project_trusted: None },
     )
     .map_err(CallbackError::from)?;
@@ -2165,63 +2376,85 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         .await?;
     }
 
-    let session_dir = resolve_startup_session_dir(
+    Ok(startup_settings_manager)
+}
+
+fn resolve_startup_session_dir(
+    parsed: &Args,
+    startup_settings_manager: &SettingsManager,
+) -> Result<Option<JsString>, CallbackError> {
+    choose_startup_session_dir(
         parsed.session_dir.as_deref(),
         pi_js_compat::process_env::get(&crate::config::env_session_dir()),
         || startup_settings_manager.get_session_dir(),
-    )?;
-    let control_db_path = get_control_db_path(&get_user_state_root()?);
-    if parsed.no_supervisor != Some(true) {
-        crate::core::empty_session_cleanup::sweep_abandoned_empty_sessions(&control_db_path)?;
-    }
-    let mut session_manager = match create_session_manager(
-        &parsed,
-        &cwd,
-        session_dir.as_ref(),
-        &startup_settings_manager,
-        Some(&control_db_path),
     )
-    .await
-    {
-        Ok(manager) => manager,
-        Err(MainFailure::Exit(MainExit(code))) => return Ok(Some(code)),
-        Err(MainFailure::Thrown(error)) => return Err(error),
-    };
+}
+
+/// Frozen `--session-dir ?? PI_CODING_AGENT_SESSION_DIR ?? settings.sessionDir`, where empty strings are falsy.
+fn choose_startup_session_dir(
+    cli_session_dir: Option<&str>,
+    env_session_dir: Option<String>,
+    configured_session_dir: impl FnOnce() -> Option<JsString>,
+) -> Result<Option<JsString>, CallbackError> {
+    if let Some(dir) = cli_session_dir.filter(|dir| !dir.is_empty()) {
+        return Ok(Some(normalize_session_dir(dir)?));
+    }
+    if let Some(dir) = env_session_dir.filter(|dir| !dir.is_empty()) {
+        return Ok(Some(crate::config::expand_tilde_path(&dir)?));
+    }
+    Ok(configured_session_dir())
+}
+
+async fn load_main_session(
+    parsed: &Args,
+    cwd: &JsString,
+    session_dir: Option<&JsString>,
+    startup_settings_manager: &SettingsManager,
+    control_db_path: &JsString,
+    app_mode: AppMode,
+    handoff: Option<&SelfRestartHandoff>,
+) -> MainResult<SessionManager> {
+    let mut session_manager = create_session_manager(
+        parsed,
+        cwd,
+        session_dir,
+        startup_settings_manager,
+        Some(control_db_path),
+    )
+    .await?;
     session_manager
         .set_metadata_control_db_path(
-            Some(&control_db_path),
+            Some(control_db_path),
             crate::core::session_manager::SetMetadataControlDbPathOptions {
                 index_message_text: None,
                 cwd_override: None,
             },
         )
         .map_err(CallbackError::from)?;
-    if let Some(issue) = get_missing_session_cwd_issue(&session_manager, &cwd)? {
+    if let Some(issue) = get_missing_session_cwd_issue(&session_manager, cwd)? {
         if handoff.is_some() {
-            session_manager =
-                reopen_session_with_cwd(&issue, session_dir.as_ref(), &issue.fallback_cwd, &control_db_path)
-                    .map_err(CallbackError::from)?;
+            session_manager = reopen_session_with_cwd(&issue, session_dir, &issue.fallback_cwd, control_db_path)
+                .map_err(CallbackError::from)?;
         } else if app_mode == AppMode::Interactive {
-            let Some(selected_cwd) = prompt_for_missing_session_cwd(&issue, &startup_settings_manager).await? else {
-                return Ok(Some(0));
+            let Some(selected_cwd) = prompt_for_missing_session_cwd(&issue, startup_settings_manager).await? else {
+                return Err(MainExit(0).into());
             };
-            session_manager = reopen_session_with_cwd(&issue, session_dir.as_ref(), &selected_cwd, &control_db_path)
+            session_manager = reopen_session_with_cwd(&issue, session_dir, &selected_cwd, control_db_path)
                 .map_err(CallbackError::from)?;
         } else {
             console_error(Chalk::stderr().red(MissingSessionCwdError::new(issue).message()));
-            return Ok(Some(1));
+            return Err(MainExit(1).into());
         }
     }
     if handoff.is_some() {
         resolve_restart_interrupted_tool_calls(&mut session_manager)?;
     }
-    append_self_restart_notice(&mut session_manager, handoff.as_ref(), std::process::id())
-        .map_err(CallbackError::from)?;
+    append_self_restart_notice(&mut session_manager, handoff, std::process::id()).map_err(CallbackError::from)?;
     if let Some(name) = parsed.name.as_deref() {
         let name = name.trim();
         if name.is_empty() {
             console_error(Chalk::stderr().red("Error: --name requires a non-empty value"));
-            return Ok(Some(1));
+            return Err(MainExit(1).into());
         }
         if handoff.is_none() {
             session_manager
@@ -2230,14 +2463,19 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         }
     }
     time(&"createSessionManager".into(), TimingLabel::Main);
-    let control_message = if parsed.no_supervisor != Some(true) && app_mode == AppMode::Interactive {
-        claim_latest_incoming_message(&control_db_path, session_manager.get_session_id())
-            .map_err(CallbackError::from)?
-    } else {
-        None
-    };
+    Ok(session_manager)
+}
 
-    let trust_store = Arc::new(ProjectTrustStore::new(&agent_dir).map_err(CallbackError::from)?);
+fn create_main_runtime_factory(
+    parsed: &Args,
+    cwd: &JsString,
+    agent_dir: &JsString,
+    app_mode: AppMode,
+    startup_settings_manager: &SettingsManager,
+    extension_factories: Vec<InlineExtension>,
+    orchestration: Option<FirstPartyOrchestration>,
+) -> Result<CreateAgentSessionRuntimeFactory, CallbackError> {
+    let trust_store = Arc::new(ProjectTrustStore::new(agent_dir).map_err(CallbackError::from)?);
     let trust_prompt_mode = if parsed.help == Some(true)
         || parsed.list_models.is_some()
         || parsed.list_tools == Some(true)
@@ -2248,11 +2486,11 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         app_mode
     };
     let project_trust_by_cwd = Arc::new(Mutex::new(HashMap::new()));
-    let additional_extension_paths = resolve_cli_paths(&cwd, parsed.extensions.as_deref())?.unwrap_or_default();
-    let additional_skill_paths = resolve_cli_paths(&cwd, parsed.skills.as_deref())?.unwrap_or_default();
+    let additional_extension_paths = resolve_cli_paths(cwd, parsed.extensions.as_deref())?.unwrap_or_default();
+    let additional_skill_paths = resolve_cli_paths(cwd, parsed.skills.as_deref())?.unwrap_or_default();
     let additional_prompt_template_paths =
-        resolve_cli_paths(&cwd, parsed.prompt_templates.as_deref())?.unwrap_or_default();
-    let additional_theme_paths = resolve_cli_paths(&cwd, parsed.themes.as_deref())?.unwrap_or_default();
+        resolve_cli_paths(cwd, parsed.prompt_templates.as_deref())?.unwrap_or_default();
+    let additional_theme_paths = resolve_cli_paths(cwd, parsed.themes.as_deref())?.unwrap_or_default();
 
     let create_runtime = create_runtime_factory(RuntimeFactoryOptions {
         parsed: parsed.clone(),
@@ -2270,28 +2508,75 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         additional_prompt_template_paths,
         additional_theme_paths,
         extension_factories,
-        orchestration: orchestration.clone(),
+        orchestration,
     });
     time(&"createRuntime".into(), TimingLabel::Main);
-    let session_cwd = session_manager.get_cwd().clone();
-    let runtime = create_agent_session_runtime(
-        create_runtime,
-        &session_cwd,
-        &agent_dir,
-        session_manager,
-        parsed.no_supervisor,
-        self_restart_session_start_event(handoff.as_ref()),
-    )
-    .await?;
-    let runtime = runtime;
-    if parsed.no_supervisor != Some(true) {
-        reconcile_session_runtime_bindings(&control_db_path, &SessionDirectoryOptions::default())
-            .map_err(CallbackError::from)?;
-        LifecycleCoordinator::reconcile_dead_detached_runtimes(&control_db_path, &now_iso_string(), Some(&agent_dir))
-            .map_err(CallbackError::from)?;
-    }
-    time(&"createAgentSessionRuntime".into(), TimingLabel::Main);
+    Ok(create_runtime)
+}
 
+struct StartedMainRuntime {
+    migrations: crate::migrations::MigrationResult,
+    control_db_path: JsString,
+    session_cwd: JsString,
+    control_message: Option<crate::core::session_control_db::IncomingControlMessage>,
+    runtime: AgentSessionRuntime,
+}
+
+impl MainStartupSession {
+    async fn start_runtime(
+        self,
+        create_runtime: CreateAgentSessionRuntimeFactory,
+        no_supervisor: Option<bool>,
+        agent_dir: &JsString,
+        handoff: Option<&SelfRestartHandoff>,
+    ) -> Result<StartedMainRuntime, CallbackError> {
+        let Self {
+            migrations,
+            settings_manager: _,
+            control_db_path,
+            session_manager,
+            control_message,
+        } = self;
+        let session_cwd = session_manager.get_cwd().clone();
+        let runtime = create_agent_session_runtime(
+            create_runtime,
+            &session_cwd,
+            agent_dir,
+            session_manager,
+            no_supervisor,
+            self_restart_session_start_event(handoff),
+        )
+        .await?;
+        if no_supervisor != Some(true) {
+            reconcile_session_runtime_bindings(&control_db_path, &SessionDirectoryOptions::default())
+                .map_err(CallbackError::from)?;
+            LifecycleCoordinator::reconcile_dead_detached_runtimes(
+                &control_db_path,
+                &now_iso_string(),
+                Some(agent_dir),
+            )
+            .map_err(CallbackError::from)?;
+        }
+        time(&"createAgentSessionRuntime".into(), TimingLabel::Main);
+
+        Ok(StartedMainRuntime {
+            migrations,
+            control_db_path,
+            session_cwd,
+            control_message,
+            runtime,
+        })
+    }
+}
+
+async fn run_started_main(
+    started: StartedMainRuntime,
+    parsed: &mut Args,
+    cwd: &JsString,
+    mut app_mode: AppMode,
+    orchestration: Option<FirstPartyOrchestration>,
+) -> Result<Option<i32>, CallbackError> {
+    let runtime = &started.runtime;
     let (services, session, model_fallback_message, diagnostics) = {
         let runtime = runtime.clone();
         (
@@ -2301,9 +2586,48 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
             runtime.diagnostics().to_vec(),
         )
     };
+    let (image_auto_resize, theme) = configure_runtime_display(&services)?;
+    if handle_runtime_metadata_commands(parsed, runtime, &session, &services).await? {
+        return Ok(Some(0));
+    }
+
+    let initial = prepare_main_input(
+        parsed,
+        cwd,
+        &mut app_mode,
+        image_auto_resize,
+        theme.as_ref(),
+        &started.migrations,
+    )
+    .await?;
+    write_diagnostics_to_stderr(&take_unreported_diagnostics(runtime));
+    if diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.diagnostic_type == "error")
+    {
+        if diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("Failed to load extension"))
+        {
+            console_error(Chalk::stderr().yellow("Hint: Start without extensions using \"pi -ne\"."));
+        }
+        return Ok(Some(1));
+    }
+    time(&"createAgentSession".into(), TimingLabel::Main);
+
+    dispatch_main_mode(
+        started,
+        parsed,
+        app_mode,
+        initial,
+        orchestration,
+        model_fallback_message,
+    )
+    .await
+}
+
+fn configure_runtime_display(services: &AgentSessionServices) -> Result<(bool, Option<JsString>), CallbackError> {
     let settings_manager = Arc::clone(&services.settings_manager);
-    let model_registry = services.model_registry.clone();
-    let resource_loader = Arc::clone(&services.resource_loader);
     let (image_auto_resize, theme, http_idle_timeout_ms) = {
         let settings = settings_manager.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         apply_global_http_proxy(&settings);
@@ -2315,22 +2639,33 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     };
     let _ = configure_http_dispatcher(http_idle_timeout_ms as f64)?;
 
+    Ok((image_auto_resize, theme))
+}
+
+async fn handle_runtime_metadata_commands(
+    parsed: &Args,
+    runtime: &AgentSessionRuntime,
+    session: &crate::core::agent_session::AgentSession,
+    services: &AgentSessionServices,
+) -> Result<bool, CallbackError> {
+    let model_registry = services.model_registry.clone();
+    let resource_loader = Arc::clone(&services.resource_loader);
     if parsed.help == Some(true) {
         write_stdout(print_help(&extension_flags_from_loader(&resource_loader)));
-        return Ok(Some(0));
+        return Ok(true);
     }
 
-    if let Some(search_pattern) = list_models_search(&parsed) {
-        write_diagnostics_to_stderr(&take_unreported_diagnostics(&runtime));
+    if let Some(search_pattern) = list_models_search(parsed) {
+        write_diagnostics_to_stderr(&take_unreported_diagnostics(runtime));
         let search_pattern = search_pattern.map(JsString::from);
         list_models(&model_registry, search_pattern.as_ref(), &StdioListModelsIo)
             .await
             .map_err(CallbackError::from)?;
-        return Ok(Some(0));
+        return Ok(true);
     }
 
     if parsed.list_tools == Some(true) || parsed.list_extensions == Some(true) {
-        write_diagnostics_to_stderr(&take_unreported_diagnostics(&runtime));
+        write_diagnostics_to_stderr(&take_unreported_diagnostics(runtime));
         session
             .bind_extensions(ExtensionBindings::default())
             .await
@@ -2351,13 +2686,24 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         } else {
             write_stdout(list_extensions(&resource_loader.get_extensions().extensions));
         }
-        return Ok(Some(0));
+        return Ok(true);
     }
 
-    let stdin_content = if app_mode != AppMode::Rpc {
+    Ok(false)
+}
+
+async fn prepare_main_input(
+    parsed: &mut Args,
+    cwd: &JsString,
+    app_mode: &mut AppMode,
+    image_auto_resize: bool,
+    theme: Option<&JsString>,
+    migrations: &crate::migrations::MigrationResult,
+) -> Result<InitialMessageResult, CallbackError> {
+    let stdin_content = if *app_mode != AppMode::Rpc {
         let content = read_piped_stdin().await?;
-        if content.is_some() && app_mode == AppMode::Interactive {
-            app_mode = AppMode::Print;
+        if content.is_some() && *app_mode == AppMode::Interactive {
+            *app_mode = AppMode::Print;
         }
         content
     } else {
@@ -2365,30 +2711,33 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     };
     time(&"readPipedStdin".into(), TimingLabel::Main);
 
-    let initial = prepare_initial_message(&mut parsed, &cwd, image_auto_resize, stdin_content.as_deref()).await?;
+    let initial = prepare_initial_message(parsed, cwd, image_auto_resize, stdin_content.as_deref()).await?;
     time(&"prepareInitialMessage".into(), TimingLabel::Main);
-    init_theme(theme.as_ref(), app_mode == AppMode::Interactive).map_err(CallbackError::from)?;
+    init_theme(theme, *app_mode == AppMode::Interactive).map_err(CallbackError::from)?;
     time(&"initTheme".into(), TimingLabel::Main);
 
-    if app_mode == AppMode::Interactive && !migrations.deprecation_warnings.is_empty() {
+    if *app_mode == AppMode::Interactive && !migrations.deprecation_warnings.is_empty() {
         show_deprecation_warnings(&migrations.deprecation_warnings).await;
     }
     time(&"resolveModelScope".into(), TimingLabel::Main);
-    write_diagnostics_to_stderr(&take_unreported_diagnostics(&runtime));
-    if diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.diagnostic_type == "error")
-    {
-        if diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("Failed to load extension"))
-        {
-            console_error(Chalk::stderr().yellow("Hint: Start without extensions using \"pi -ne\"."));
-        }
-        return Ok(Some(1));
-    }
-    time(&"createAgentSession".into(), TimingLabel::Main);
+    Ok(initial)
+}
 
+async fn dispatch_main_mode(
+    started: StartedMainRuntime,
+    parsed: &Args,
+    app_mode: AppMode,
+    initial: InitialMessageResult,
+    orchestration: Option<FirstPartyOrchestration>,
+    model_fallback_message: Option<JsString>,
+) -> Result<Option<i32>, CallbackError> {
+    let StartedMainRuntime {
+        migrations,
+        control_db_path,
+        session_cwd,
+        control_message,
+        runtime,
+    } = started;
     let no_models_message = format_no_models_available_message()?;
     if app_mode != AppMode::Interactive
         && model_fallback_message
@@ -2448,53 +2797,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
             steer_multi_agent: Some(controls.steer_multi_agent),
             cancel_multi_agent: controls.cancel_multi_agent,
         };
-        let local = tokio::task::LocalSet::new();
-        let run_result = local
-            .run_until(async move {
-                use crate::modes::interactive::interactive_mode::{
-                    ResolvedMutationTarget, bind_interactive_mode_session_mutation_target_resolver,
-                };
-                let mode = InteractiveMode::new(runtime, options, None).await?;
-                let user_owned_view = orchestration
-                    .as_ref()
-                    .map(|orchestration| Arc::clone(&orchestration.is_agent_view_user_owned));
-                bind_interactive_mode_session_mutation_target_resolver(
-                    &mode,
-                    Arc::new(move || match &orchestration {
-                        Some(orchestration) => {
-                            crate::bundled_extensions::agents_core::runtime::resolve_selected_session_mutation_target(
-                                &orchestration.store,
-                                &orchestration.runtime_handles,
-                            )
-                            .map(|target| target.map(ResolvedMutationTarget::Interactive))
-                        }
-                        None => Ok(None),
-                    }),
-                );
-                if let Some(user_owned_view) = user_owned_view {
-                    user_owned_view.store(true, Ordering::SeqCst);
-                }
-                if startup_benchmark {
-                    let result = run_interactive_action_or_report_terminal_error(|| mode.init(), None).await?;
-                    if !result.ok {
-                        return Ok::<Option<i32>, CallbackError>(Some(result.exit_code.unwrap_or(1)));
-                    }
-                    // Allow terminal query replies before restoring the terminal.
-                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                    mode.stop()?;
-                    stop_theme_watcher();
-                    print_timings();
-                } else {
-                    print_timings();
-                    let result = run_interactive_action_or_report_terminal_error(|| mode.run(), None).await?;
-                    if !result.ok {
-                        return Ok(Some(result.exit_code.unwrap_or(1)));
-                    }
-                }
-                Ok(None)
-            })
-            .await;
-        return run_result;
+        return run_main_interactive(runtime, options, orchestration, startup_benchmark).await;
     }
 
     print_timings();
@@ -2517,6 +2820,60 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
     Ok((result != 0).then_some(result))
 }
 
+async fn run_main_interactive(
+    runtime: AgentSessionRuntime,
+    options: InteractiveModeOptions,
+    orchestration: Option<FirstPartyOrchestration>,
+    startup_benchmark: bool,
+) -> Result<Option<i32>, CallbackError> {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async move {
+            use crate::modes::interactive::interactive_mode::{
+                ResolvedMutationTarget, bind_interactive_mode_session_mutation_target_resolver,
+            };
+            let mode = InteractiveMode::new(runtime, options, None).await?;
+            let user_owned_view = orchestration
+                .as_ref()
+                .map(|orchestration| Arc::clone(&orchestration.is_agent_view_user_owned));
+            bind_interactive_mode_session_mutation_target_resolver(
+                &mode,
+                Arc::new(move || match &orchestration {
+                    Some(orchestration) => {
+                        crate::bundled_extensions::agents_core::runtime::resolve_selected_session_mutation_target(
+                            &orchestration.store,
+                            &orchestration.runtime_handles,
+                        )
+                        .map(|target| target.map(ResolvedMutationTarget::Interactive))
+                    }
+                    None => Ok(None),
+                }),
+            );
+            if let Some(user_owned_view) = user_owned_view {
+                user_owned_view.store(true, Ordering::SeqCst);
+            }
+            if startup_benchmark {
+                let result = run_interactive_action_or_report_terminal_error(|| mode.init(), None).await?;
+                if !result.ok {
+                    return Ok::<Option<i32>, CallbackError>(Some(result.exit_code.unwrap_or(1)));
+                }
+                // Allow terminal query replies before restoring the terminal.
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                mode.stop()?;
+                stop_theme_watcher();
+                print_timings();
+            } else {
+                print_timings();
+                let result = run_interactive_action_or_report_terminal_error(|| mode.run(), None).await?;
+                if !result.ok {
+                    return Ok(Some(result.exit_code.unwrap_or(1)));
+                }
+            }
+            Ok(None)
+        })
+        .await
+}
+
 #[cfg(test)]
 mod main_pin_behavior_tests {
     use super::{
@@ -2529,15 +2886,15 @@ mod main_pin_behavior_tests {
     fn empty_session_dir_flag_and_env_fall_through_to_the_configured_directory_like_frozen() {
         let configured = || Some(JsString::from("/srv/pi-sessions"));
         assert_eq!(
-            super::resolve_startup_session_dir(Some(""), Some(String::new()), configured).unwrap(),
+            super::choose_startup_session_dir(Some(""), Some(String::new()), configured).unwrap(),
             Some(JsString::from("/srv/pi-sessions"))
         );
         assert_eq!(
-            super::resolve_startup_session_dir(None, Some("/tmp/env-sessions".to_owned()), configured).unwrap(),
+            super::choose_startup_session_dir(None, Some("/tmp/env-sessions".to_owned()), configured).unwrap(),
             Some(JsString::from("/tmp/env-sessions"))
         );
         assert_eq!(
-            super::resolve_startup_session_dir(Some("/tmp/cli-sessions"), Some("/tmp/env".to_owned()), configured)
+            super::choose_startup_session_dir(Some("/tmp/cli-sessions"), Some("/tmp/env".to_owned()), configured)
                 .unwrap(),
             Some(JsString::from("/tmp/cli-sessions"))
         );

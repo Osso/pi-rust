@@ -574,6 +574,47 @@ impl ModelRegistry {
                 }
             }
         }
+        let mut models = Self::load_catalog_models(providers, &mut state);
+        for (provider, config) in js_json::object_entries_lossless(providers) {
+            let provider = provider.to_utf8().expect("provider identity validated");
+            let Some(definitions) = config.get("models").and_then(JsValue::as_array) else {
+                continue;
+            };
+            let defaults = compat::get_models(&provider).into_iter().next();
+            for definition in definitions {
+                match parse_custom_model(&provider, definition, config, defaults.as_ref()) {
+                    Ok(Some(model)) => {
+                        store_model_headers(
+                            &mut state,
+                            &provider,
+                            &JsString::from(model.id.as_str()),
+                            definition.get("headers"),
+                        );
+                        if let Some(index) = models
+                            .iter()
+                            .position(|existing: &Model| existing.provider == provider && existing.id == model.id)
+                        {
+                            models[index] = model;
+                        } else {
+                            models.push(model);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => state.error = Some(self.load_error(error)),
+                }
+            }
+        }
+        drop(state);
+        for oauth in self.auth_storage.get_oauth_providers() {
+            if let Some(credential) = oauth_credential(&self.auth_storage, oauth.id()) {
+                models = oauth.modify_models(models, &credential)?;
+            }
+        }
+        lock(&self.state).catalog_models = models;
+        self.rebuild_pools();
+        Ok(())
+    }
+    fn load_catalog_models(providers: &JsObject, state: &mut RegistryState) -> Vec<Model> {
         let mut models = Vec::new();
         for provider in compat::get_providers() {
             let config = providers.get(&JsString::from(provider.as_str()));
@@ -637,44 +678,7 @@ impl ModelRegistry {
                 }
             }
         }
-        for (provider, config) in js_json::object_entries_lossless(providers) {
-            let provider = provider.to_utf8().expect("provider identity validated");
-            let Some(definitions) = config.get("models").and_then(JsValue::as_array) else {
-                continue;
-            };
-            let defaults = compat::get_models(&provider).into_iter().next();
-            for definition in definitions {
-                match parse_custom_model(&provider, definition, config, defaults.as_ref()) {
-                    Ok(Some(model)) => {
-                        store_model_headers(
-                            &mut state,
-                            &provider,
-                            &JsString::from(model.id.as_str()),
-                            definition.get("headers"),
-                        );
-                        if let Some(index) = models
-                            .iter()
-                            .position(|existing: &Model| existing.provider == provider && existing.id == model.id)
-                        {
-                            models[index] = model;
-                        } else {
-                            models.push(model);
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => state.error = Some(self.load_error(error)),
-                }
-            }
-        }
-        drop(state);
-        for oauth in self.auth_storage.get_oauth_providers() {
-            if let Some(credential) = oauth_credential(&self.auth_storage, oauth.id()) {
-                models = oauth.modify_models(models, &credential)?;
-            }
-        }
-        lock(&self.state).catalog_models = models;
-        self.rebuild_pools();
-        Ok(())
+        models
     }
     fn rebuild_pools(&self) {
         let (models, pool_configs) = {

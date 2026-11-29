@@ -1098,6 +1098,12 @@ fn register_agent_goal_handlers(
     review_goal: &GoalEvidenceReview,
     runtime: &GoalExtensionRuntime,
 ) -> Result<(), String> {
+    register_goal_agent_start(pi, runtime)?;
+    register_goal_agent_end(pi, review_goal, runtime)?;
+    register_goal_before_agent_start(pi, runtime)
+}
+
+fn register_goal_agent_start(pi: &ExtensionApi, runtime: &GoalExtensionRuntime) -> Result<(), String> {
     let error_scheduler = runtime.error_status_scheduler.clone();
     let goal_work = runtime.goal_work.clone();
     pi.on_agent_start(move |_event, ctx: ExtensionContext| {
@@ -1112,6 +1118,14 @@ fn register_agent_goal_handlers(
         }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
     })?;
 
+    Ok(())
+}
+
+fn register_goal_agent_end(
+    pi: &ExtensionApi,
+    review_goal: &GoalEvidenceReview,
+    runtime: &GoalExtensionRuntime,
+) -> Result<(), String> {
     let review_goal = Arc::clone(review_goal);
     let scheduler = runtime.scheduler.clone();
     let empty_response_scheduler = runtime.empty_response_scheduler.clone();
@@ -1205,6 +1219,10 @@ fn register_agent_goal_handlers(
         }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
     })?;
 
+    Ok(())
+}
+
+fn register_goal_before_agent_start(pi: &ExtensionApi, runtime: &GoalExtensionRuntime) -> Result<(), String> {
     let clear_for_before = Arc::clone(&runtime.clear_goal_schedules);
     let paused_for_before = Arc::clone(&runtime.completion_paused_goals);
     pi.on_before_agent_start(move |event: BeforeAgentStartEvent, ctx: ExtensionContext| {

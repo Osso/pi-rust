@@ -499,36 +499,9 @@ pub async fn run(
     invocation: Invocation,
     terminal: Rc<RefCell<dyn Terminal>>,
 ) -> Result<RunOutcome, pi_js_compat::callback_error::CallbackError> {
-    let mut child = tokio::process::Command::new(invocation.program)
-        .args(invocation.prefix.iter().map(pi_js_compat::js_json::encode_node_utf8))
-        .args([
-            "--mode",
-            "rpc",
-            "--no-session",
-            "--no-extension",
-            "--extension",
-            &pi_js_compat::js_json::encode_node_utf8(&invocation.extension),
-        ])
-        .current_dir(invocation.cwd)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    let mut child = spawn_rpc_example(invocation)?;
     let mut stderr = child.stderr.take().expect("piped stderr");
-    let mut errors = Vec::new();
-    let mut stderr_open = true;
-    let startup = tokio::time::sleep(std::time::Duration::from_millis(500));
-    tokio::pin!(startup);
-    loop {
-        tokio::select! {
-            biased;
-            read = stderr.read_buf(&mut errors), if stderr_open => {
-                stderr_open = read.map_err(|e| e.to_string())? != 0;
-            }
-            _ = &mut startup => break,
-        }
-    }
+    let (mut errors, mut stderr_open) = read_rpc_startup_stderr(&mut stderr).await?;
     if child.try_wait().map_err(|e| e.to_string())?.is_some() {
         let stderr = String::from_utf8_lossy(&errors);
         return Ok(RunOutcome {
@@ -623,6 +596,46 @@ pub async fn run(
             js_format!("{}\n", stderr)
         },
     })
+}
+
+fn spawn_rpc_example(
+    invocation: Invocation,
+) -> Result<tokio::process::Child, pi_js_compat::callback_error::CallbackError> {
+    tokio::process::Command::new(invocation.program)
+        .args(invocation.prefix.iter().map(pi_js_compat::js_json::encode_node_utf8))
+        .args([
+            "--mode",
+            "rpc",
+            "--no-session",
+            "--no-extension",
+            "--extension",
+            &pi_js_compat::js_json::encode_node_utf8(&invocation.extension),
+        ])
+        .current_dir(invocation.cwd)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string().into())
+}
+
+async fn read_rpc_startup_stderr(
+    stderr: &mut tokio::process::ChildStderr,
+) -> Result<(Vec<u8>, bool), pi_js_compat::callback_error::CallbackError> {
+    let mut errors = Vec::new();
+    let mut stderr_open = true;
+    let startup = tokio::time::sleep(std::time::Duration::from_millis(500));
+    tokio::pin!(startup);
+    loop {
+        tokio::select! {
+            biased;
+            read = stderr.read_buf(&mut errors), if stderr_open => {
+                stderr_open = read.map_err(|e| e.to_string())? != 0;
+            }
+            _ = &mut startup => break,
+        }
+    }
+    Ok((errors, stderr_open))
 }
 
 /// Explicit native invocation replaces the original Node/dist entry point.

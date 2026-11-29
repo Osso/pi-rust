@@ -284,6 +284,13 @@ fn decode_command_body(value: &JsValue) -> Result<RpcCommandBody, String> {
         },
         "abort_bash" => Body::AbortBash,
         "detach_running_tool" => Body::DetachRunningTool,
+        _ => return decode_session_command(&kind, value),
+    })
+}
+
+fn decode_session_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody, String> {
+    use RpcCommandBody as Body;
+    Ok(match kind {
         "get_session_stats" => Body::GetSessionStats,
         "export_html" => Body::ExportHtml {
             output_path: optional_command_field(value, "outputPath")?,

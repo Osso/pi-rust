@@ -206,210 +206,24 @@ pub fn parse_args(args: &[String]) -> Args {
         let is_command_position =
             result.print != Some(true) && result.messages.is_empty() && result.file_args.is_empty();
 
+        if arg == "--" {
+            for positional in args.iter().skip(index) {
+                if positional.starts_with('@') {
+                    result.file_args.push(positional.clone());
+                } else {
+                    result.messages.push(positional.clone());
+                }
+            }
+            break;
+        }
+
+        if parse_session_flags(arg, next, &mut index, &mut result)
+            || parse_model_and_tool_flags(args, arg, next, &mut index, &mut result)
+            || parse_output_and_resource_flags(arg, next, &mut index, &mut result)
+        {
+            continue;
+        }
         match arg {
-            "--" => {
-                for positional in args.iter().skip(index) {
-                    if positional.starts_with('@') {
-                        result.file_args.push(positional.clone());
-                    } else {
-                        result.messages.push(positional.clone());
-                    }
-                }
-                break;
-            }
-            "--help" | "-h" => result.help = Some(true),
-            "--version" | "-v" => result.version = Some(true),
-            "--mode" => {
-                if let Some(mode) = next.filter(|value| !value.starts_with('-')) {
-                    index += 1;
-                    if let Some(mode) = Mode::parse(mode) {
-                        result.mode = Some(mode);
-                    } else {
-                        result.diagnostics.push(error(format!(
-                            "Invalid --mode value: {mode}. Valid values: text, json, rpc"
-                        )));
-                    }
-                } else {
-                    result.diagnostics.push(error("--mode requires text, json, or rpc"));
-                }
-            }
-            "--continue" | "-c" => result.continue_session = Some(true),
-            "--resume" | "-r" => result.resume = Some(true),
-            "--provider" if next.is_some() => {
-                result.provider = next.map(str::to_owned);
-                index += 1;
-            }
-            "--model" if next.is_some() => {
-                result.model = next.map(str::to_owned);
-                index += 1;
-            }
-            "--api-key" if next.is_some() => {
-                result.api_key = next.map(str::to_owned);
-                index += 1;
-            }
-            "--system-prompt" if next.is_some() => {
-                result.system_prompt = next.map(str::to_owned);
-                index += 1;
-            }
-            "--append-system-prompt" if next.is_some() => {
-                result
-                    .append_system_prompt
-                    .get_or_insert_with(Vec::new)
-                    .push(next.expect("guarded").to_owned());
-                index += 1;
-            }
-            "--name" | "-n" => match next {
-                Some(value) => {
-                    result.name = Some(value.to_owned());
-                    index += 1;
-                }
-                None => result.diagnostics.push(error("--name requires a value")),
-            },
-            "--no-session" => result.no_session = Some(true),
-            "--no-supervisor" => result.no_supervisor = Some(true),
-            "--session" if next.is_some() => {
-                result.session = next.map(JsString::from);
-                index += 1;
-            }
-            "--session-id" if next.is_some() => {
-                result.session_id = next.map(str::to_owned);
-                index += 1;
-            }
-            "--fork" if next.is_some() => {
-                result.fork = next.map(str::to_owned);
-                index += 1;
-            }
-            "--session-dir" if next.is_some() => {
-                result.session_dir = next.map(str::to_owned);
-                index += 1;
-            }
-            "--worktree" | "-w" => match next {
-                Some(value) => {
-                    result.worktree = Some(value.to_owned());
-                    index += 1;
-                }
-                None => result.diagnostics.push(error("--worktree requires a value")),
-            },
-            "--models" if next.is_some() => {
-                result.models = Some(split_non_empty_list(next.expect("guarded")));
-                index += 1;
-            }
-            "--no-tools" | "-nt" => result.no_tools = Some(true),
-            "--no-builtin-tools" | "-nbt" => result.no_builtin_tools = Some(true),
-            "--tools" | "-t" if next.is_some() => {
-                result.tools = Some(split_non_empty_list(next.expect("guarded")));
-                index += 1;
-            }
-            "--exclude-tools" | "-xt" if next.is_some() => {
-                result.exclude_tools = Some(split_non_empty_list(next.expect("guarded")));
-                index += 1;
-            }
-            "--permission-prompt-tool" => match next {
-                Some(value) => {
-                    result.permission_prompt_tool = Some(value.to_owned());
-                    index += 1;
-                }
-                None => result
-                    .diagnostics
-                    .push(error("--permission-prompt-tool requires a value")),
-            },
-            "--approval-preset" => {
-                parse_approval_preset(args, &mut index, &mut result);
-            }
-            "--approval-policy" => {
-                parse_approval_policy(args, &mut index, &mut result);
-            }
-            "--dangerously-bypass-approvals" => result.approval_preset = Some(ApprovalPresetName::AutoApprove),
-            "--thinking" if next.is_some() => {
-                let level = next.expect("guarded");
-                match parse_thinking_level(level) {
-                    Some(thinking) => result.thinking = Some(thinking),
-                    None => result.diagnostics.push(warning(format!(
-                        "Invalid thinking level \"{level}\". Valid values: {}",
-                        VALID_THINKING_LEVELS
-                            .iter()
-                            .map(|valid_level| valid_level.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ))),
-                }
-                index += 1;
-            }
-            "--print" | "-p" => {
-                result.print = Some(true);
-                if let Some(value) = next
-                    && !value.starts_with('@')
-                    && (!value.starts_with('-') || value.starts_with("---"))
-                {
-                    result.messages.push(value.to_owned());
-                    index += 1;
-                }
-            }
-            "--export-terminal" => {
-                result.terminal_export = Some(true);
-                if let Some(value) = next.filter(|value| !value.is_empty() && !value.starts_with('-')) {
-                    result.export_terminal = Some(value.to_owned());
-                    index += 1;
-                } else {
-                    result
-                        .diagnostics
-                        .push(error("--export-terminal requires a session file or ID"));
-                }
-            }
-            "--export-columns" => {
-                result.terminal_export = Some(true);
-                if next.is_some_and(|value| !value.starts_with("--")) {
-                    index += 1;
-                }
-                let columns = next
-                    .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-                    .and_then(|value| value.trim_start_matches('0').parse::<u64>().ok())
-                    .filter(|columns| *columns > 0 && *columns <= 9_007_199_254_740_991);
-                if let Some(columns) = columns {
-                    result.export_columns = Some(columns);
-                } else {
-                    result
-                        .diagnostics
-                        .push(error("--export-columns requires a positive integer"));
-                }
-            }
-            "--export" if next.is_some() => {
-                result.export = next.map(str::to_owned);
-                index += 1;
-            }
-            "--extension" | "-e" if next.is_some() => {
-                result
-                    .extensions
-                    .get_or_insert_with(Vec::new)
-                    .push(next.expect("guarded").to_owned());
-                index += 1;
-            }
-            "--no-extensions" | "-ne" => result.no_extensions = Some(true),
-            "--skill" if next.is_some() => {
-                result
-                    .skills
-                    .get_or_insert_with(Vec::new)
-                    .push(next.expect("guarded").to_owned());
-                index += 1;
-            }
-            "--prompt-template" if next.is_some() => {
-                result
-                    .prompt_templates
-                    .get_or_insert_with(Vec::new)
-                    .push(next.expect("guarded").to_owned());
-                index += 1;
-            }
-            "--theme" if next.is_some() => {
-                result
-                    .themes
-                    .get_or_insert_with(Vec::new)
-                    .push(next.expect("guarded").to_owned());
-                index += 1;
-            }
-            "--no-skills" | "-ns" => result.no_skills = Some(true),
-            "--no-prompt-templates" | "-np" => result.no_prompt_templates = Some(true),
-            "--no-themes" => result.no_themes = Some(true),
-            "--no-context-files" | "-nc" => result.no_context_files = Some(true),
             "--list-models" => {
                 if let Some(value) = next.filter(|value| !value.starts_with('-') && !value.starts_with('@')) {
                     result.list_models = Some(ListModels::Search(value.to_owned()));
@@ -447,6 +261,226 @@ pub fn parse_args(args: &[String]) -> Args {
         result.diagnostics.extend(collect_terminal_export_diagnostics(&result));
     }
     result
+}
+
+fn parse_session_flags(arg: &str, next: Option<&str>, index: &mut usize, result: &mut Args) -> bool {
+    match arg {
+        "--help" | "-h" => result.help = Some(true),
+        "--version" | "-v" => result.version = Some(true),
+        "--mode" => {
+            if let Some(mode) = next.filter(|value| !value.starts_with('-')) {
+                *index += 1;
+                if let Some(mode) = Mode::parse(mode) {
+                    result.mode = Some(mode);
+                } else {
+                    result.diagnostics.push(error(format!(
+                        "Invalid --mode value: {mode}. Valid values: text, json, rpc"
+                    )));
+                }
+            } else {
+                result.diagnostics.push(error("--mode requires text, json, or rpc"));
+            }
+        }
+        "--continue" | "-c" => result.continue_session = Some(true),
+        "--resume" | "-r" => result.resume = Some(true),
+        "--provider" if next.is_some() => {
+            result.provider = next.map(str::to_owned);
+            *index += 1;
+        }
+        "--model" if next.is_some() => {
+            result.model = next.map(str::to_owned);
+            *index += 1;
+        }
+        "--api-key" if next.is_some() => {
+            result.api_key = next.map(str::to_owned);
+            *index += 1;
+        }
+        "--system-prompt" if next.is_some() => {
+            result.system_prompt = next.map(str::to_owned);
+            *index += 1;
+        }
+        "--append-system-prompt" if next.is_some() => {
+            result
+                .append_system_prompt
+                .get_or_insert_with(Vec::new)
+                .push(next.expect("guarded").to_owned());
+            *index += 1;
+        }
+        "--name" | "-n" => match next {
+            Some(value) => {
+                result.name = Some(value.to_owned());
+                *index += 1;
+            }
+            None => result.diagnostics.push(error("--name requires a value")),
+        },
+        "--no-session" => result.no_session = Some(true),
+        "--no-supervisor" => result.no_supervisor = Some(true),
+        "--session" if next.is_some() => {
+            result.session = next.map(JsString::from);
+            *index += 1;
+        }
+        "--session-id" if next.is_some() => {
+            result.session_id = next.map(str::to_owned);
+            *index += 1;
+        }
+        "--fork" if next.is_some() => {
+            result.fork = next.map(str::to_owned);
+            *index += 1;
+        }
+        "--session-dir" if next.is_some() => {
+            result.session_dir = next.map(str::to_owned);
+            *index += 1;
+        }
+        "--worktree" | "-w" => match next {
+            Some(value) => {
+                result.worktree = Some(value.to_owned());
+                *index += 1;
+            }
+            None => result.diagnostics.push(error("--worktree requires a value")),
+        },
+        _ => return false,
+    }
+    true
+}
+
+fn parse_model_and_tool_flags(
+    args: &[String],
+    arg: &str,
+    next: Option<&str>,
+    index: &mut usize,
+    result: &mut Args,
+) -> bool {
+    match arg {
+        "--models" if next.is_some() => {
+            result.models = Some(split_non_empty_list(next.expect("guarded")));
+            *index += 1;
+        }
+        "--no-tools" | "-nt" => result.no_tools = Some(true),
+        "--no-builtin-tools" | "-nbt" => result.no_builtin_tools = Some(true),
+        "--tools" | "-t" if next.is_some() => {
+            result.tools = Some(split_non_empty_list(next.expect("guarded")));
+            *index += 1;
+        }
+        "--exclude-tools" | "-xt" if next.is_some() => {
+            result.exclude_tools = Some(split_non_empty_list(next.expect("guarded")));
+            *index += 1;
+        }
+        "--permission-prompt-tool" => match next {
+            Some(value) => {
+                result.permission_prompt_tool = Some(value.to_owned());
+                *index += 1;
+            }
+            None => result
+                .diagnostics
+                .push(error("--permission-prompt-tool requires a value")),
+        },
+        "--approval-preset" => {
+            parse_approval_preset(args, index, result);
+        }
+        "--approval-policy" => {
+            parse_approval_policy(args, index, result);
+        }
+        "--dangerously-bypass-approvals" => result.approval_preset = Some(ApprovalPresetName::AutoApprove),
+        "--thinking" if next.is_some() => {
+            let level = next.expect("guarded");
+            match parse_thinking_level(level) {
+                Some(thinking) => result.thinking = Some(thinking),
+                None => result.diagnostics.push(warning(format!(
+                    "Invalid thinking level \"{level}\". Valid values: {}",
+                    VALID_THINKING_LEVELS
+                        .iter()
+                        .map(|valid_level| valid_level.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ))),
+            }
+            *index += 1;
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn parse_output_and_resource_flags(arg: &str, next: Option<&str>, index: &mut usize, result: &mut Args) -> bool {
+    match arg {
+        "--print" | "-p" => {
+            result.print = Some(true);
+            if let Some(value) = next
+                && !value.starts_with('@')
+                && (!value.starts_with('-') || value.starts_with("---"))
+            {
+                result.messages.push(value.to_owned());
+                *index += 1;
+            }
+        }
+        "--export-terminal" => {
+            result.terminal_export = Some(true);
+            if let Some(value) = next.filter(|value| !value.is_empty() && !value.starts_with('-')) {
+                result.export_terminal = Some(value.to_owned());
+                *index += 1;
+            } else {
+                result
+                    .diagnostics
+                    .push(error("--export-terminal requires a session file or ID"));
+            }
+        }
+        "--export-columns" => {
+            result.terminal_export = Some(true);
+            if next.is_some_and(|value| !value.starts_with("--")) {
+                *index += 1;
+            }
+            let columns = next
+                .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+                .and_then(|value| value.trim_start_matches('0').parse::<u64>().ok())
+                .filter(|columns| *columns > 0 && *columns <= 9_007_199_254_740_991);
+            if let Some(columns) = columns {
+                result.export_columns = Some(columns);
+            } else {
+                result
+                    .diagnostics
+                    .push(error("--export-columns requires a positive integer"));
+            }
+        }
+        "--export" if next.is_some() => {
+            result.export = next.map(str::to_owned);
+            *index += 1;
+        }
+        "--extension" | "-e" if next.is_some() => {
+            result
+                .extensions
+                .get_or_insert_with(Vec::new)
+                .push(next.expect("guarded").to_owned());
+            *index += 1;
+        }
+        "--no-extensions" | "-ne" => result.no_extensions = Some(true),
+        "--skill" if next.is_some() => {
+            result
+                .skills
+                .get_or_insert_with(Vec::new)
+                .push(next.expect("guarded").to_owned());
+            *index += 1;
+        }
+        "--prompt-template" if next.is_some() => {
+            result
+                .prompt_templates
+                .get_or_insert_with(Vec::new)
+                .push(next.expect("guarded").to_owned());
+            *index += 1;
+        }
+        "--theme" if next.is_some() => {
+            result
+                .themes
+                .get_or_insert_with(Vec::new)
+                .push(next.expect("guarded").to_owned());
+            *index += 1;
+        }
+        "--no-skills" | "-ns" => result.no_skills = Some(true),
+        "--no-prompt-templates" | "-np" => result.no_prompt_templates = Some(true),
+        "--no-themes" => result.no_themes = Some(true),
+        "--no-context-files" | "-nc" => result.no_context_files = Some(true),
+        _ => return false,
+    }
+    true
 }
 
 /// Returns whether terminal-export options were parsed, rather than consumed as another option's value.

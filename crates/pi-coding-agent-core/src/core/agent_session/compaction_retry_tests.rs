@@ -202,34 +202,7 @@ async fn background_rate_limit_allows_foreground_overflow_retry_request() {
     )
     .await;
 
-    append_message_to_session_and_agent(
-        &session,
-        AgentMessage::User(UserMessage {
-            role: UserRole::Tag,
-            content: UserContent::Text(JsString::from("older question")),
-            input_source: None,
-            provider_native: None,
-            timestamp: 1.0,
-        }),
-    );
-    append_message_to_session_and_agent(
-        &session,
-        AgentMessage::Assistant(Box::new(faux_assistant_message("older answer", Default::default()))),
-    );
-    append_message_to_session_and_agent(
-        &session,
-        AgentMessage::User(UserMessage {
-            role: UserRole::Tag,
-            content: UserContent::Text(JsString::from("background trigger")),
-            input_source: None,
-            provider_native: None,
-            timestamp: 3.0,
-        }),
-    );
-    let mut trigger = faux_assistant_message("triggered background compaction", Default::default());
-    trigger.usage.input = BACKGROUND_START_TOKENS;
-    trigger.usage.total_tokens = BACKGROUND_START_TOKENS;
-    let identity = append_message_to_session_and_agent(&session, AgentMessage::Assistant(Box::new(trigger.clone())));
+    let (trigger, identity) = seed_background_retry_trigger(&session, BACKGROUND_START_TOKENS);
 
     let compaction_ends = Arc::new(Mutex::new(Vec::new()));
     let captured_ends = Arc::clone(&compaction_ends);
@@ -242,42 +215,7 @@ async fn background_rate_limit_allows_foreground_overflow_retry_request() {
             ));
         }
     }));
-    let mut turn_prefix_summary_response = faux_assistant_message(TURN_PREFIX_SUMMARY_RESPONSE, Default::default());
-    turn_prefix_summary_response.usage.input = 1.0;
-    turn_prefix_summary_response.usage.total_tokens = 1.0;
-    let turn_prefix_summary_calls = Arc::new(AtomicUsize::new(0));
-    let captured_turn_prefix_summary_calls = Arc::clone(&turn_prefix_summary_calls);
-    let turn_prefix_summary_step = FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
-        let calls = Arc::clone(&captured_turn_prefix_summary_calls);
-        let response = turn_prefix_summary_response.clone();
-        Box::pin(async move {
-            calls.fetch_add(1, Ordering::SeqCst);
-            Ok(response)
-        })
-    }));
-    // Match the frozen response script: four replies; the fifth request gets Faux's default error.
-    faux.set_responses(vec![
-        faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::types::StopReason::Error),
-                error_message: Some("429 Too Many Requests: rate limit reached for requests".into()),
-                ..Default::default()
-            },
-        )
-        .into(),
-        faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(pi_ai::types::StopReason::Error),
-                error_message: Some("Error: exceeded request buffer limit while retrying upstream".into()),
-                ..Default::default()
-            },
-        )
-        .into(),
-        faux_assistant_message("foreground compaction summary", Default::default()).into(),
-        turn_prefix_summary_step,
-    ]);
+    let turn_prefix_summary_calls = script_background_retry_responses(&faux, TURN_PREFIX_SUMMARY_RESPONSE);
 
     let continued = session
         .check_compaction(&trigger, Some(&identity), false)
@@ -314,6 +252,97 @@ async fn background_rate_limit_allows_foreground_overflow_retry_request() {
     assert_eq!(pending_responses, 0);
     assert_eq!(requests.len(), 5);
     assert_eq!(turn_prefix_summary_calls.load(Ordering::SeqCst), 1);
+    assert_background_retry_request_trace(&requests);
+    assert_eq!(
+        session
+            .session_manager()
+            .get_entries()
+            .iter()
+            .filter(|entry| entry.entry_type() == "compaction")
+            .count(),
+        1
+    );
+    session.dispose();
+}
+
+fn seed_background_retry_trigger(
+    session: &AgentSession,
+    background_start_tokens: f64,
+) -> (AssistantMessage, pi_agent_core::agent::AgentMessageIdentity) {
+    append_message_to_session_and_agent(
+        session,
+        AgentMessage::User(UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Text(JsString::from("older question")),
+            input_source: None,
+            provider_native: None,
+            timestamp: 1.0,
+        }),
+    );
+    append_message_to_session_and_agent(
+        session,
+        AgentMessage::Assistant(Box::new(faux_assistant_message("older answer", Default::default()))),
+    );
+    append_message_to_session_and_agent(
+        session,
+        AgentMessage::User(UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Text(JsString::from("background trigger")),
+            input_source: None,
+            provider_native: None,
+            timestamp: 3.0,
+        }),
+    );
+    let mut trigger = faux_assistant_message("triggered background compaction", Default::default());
+    trigger.usage.input = background_start_tokens;
+    trigger.usage.total_tokens = background_start_tokens;
+    let identity = append_message_to_session_and_agent(session, AgentMessage::Assistant(Box::new(trigger.clone())));
+
+    (trigger, identity)
+}
+
+fn script_background_retry_responses(faux: &FauxProviderHandle, turn_prefix_summary_text: &str) -> Arc<AtomicUsize> {
+    let mut turn_prefix_summary_response = faux_assistant_message(turn_prefix_summary_text, Default::default());
+    turn_prefix_summary_response.usage.input = 1.0;
+    turn_prefix_summary_response.usage.total_tokens = 1.0;
+    let turn_prefix_summary_calls = Arc::new(AtomicUsize::new(0));
+    let captured_turn_prefix_summary_calls = Arc::clone(&turn_prefix_summary_calls);
+    let turn_prefix_summary_step = FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+        let calls = Arc::clone(&captured_turn_prefix_summary_calls);
+        let response = turn_prefix_summary_response.clone();
+        Box::pin(async move {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(response)
+        })
+    }));
+    // Match the frozen response script: four replies; the fifth request gets Faux's default error.
+    faux.set_responses(vec![
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some("429 Too Many Requests: rate limit reached for requests".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some("Error: exceeded request buffer limit while retrying upstream".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("foreground compaction summary", Default::default()).into(),
+        turn_prefix_summary_step,
+    ]);
+
+    turn_prefix_summary_calls
+}
+
+fn assert_background_retry_request_trace(requests: &[serde_json::Value]) {
     let request_roles = requests
         .iter()
         .map(|messages| {
@@ -352,16 +381,6 @@ async fn background_rate_limit_allows_foreground_overflow_retry_request() {
     );
     assert!(request_text[4].contains("foreground compaction summary"));
     assert!(request_text[4].contains("answered after overflow recovery"));
-    assert_eq!(
-        session
-            .session_manager()
-            .get_entries()
-            .iter()
-            .filter(|entry| entry.entry_type() == "compaction")
-            .count(),
-        1
-    );
-    session.dispose();
 }
 
 #[tokio::test]

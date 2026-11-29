@@ -295,61 +295,68 @@ pub fn result(
         return fallback();
     };
     if d["mode"] == pi_js_compat::js_json!("single") && rs.len() == 1 {
-        let r = &rs[0];
-        let error = failed(r);
-        let icon = th.fg(if error { C::Error } else { C::Success }, if error { "✗" } else { "✓" });
-        let mut header = icon
-            + " "
-            + &th.fg(C::ToolTitle, th.bold(text(&r["agent"])))
-            + &th.fg(C::Muted, &js_format!(" ({})", text(&r["agentSource"])));
-        if error && r["stopReason"].as_string().is_some_and(|s| !s.is_empty()) {
-            header.push_str(&js_format!(
-                " {}",
-                th.fg(C::Error, &js_format!("[{}]", text(&r["stopReason"])))
-            ));
-        }
-        let stats = usage(&r["usage"], r["model"].as_string());
-        if options.expanded {
-            let mut c = Container::new();
-            c.add_child(txt(header));
-            if error && r["errorMessage"].as_string().is_some_and(|s| !s.is_empty()) {
-                c.add_child(txt(th.fg(C::Error, &js_format!("Error: {}", text(&r["errorMessage"])))));
-            }
-            spacer(&mut c);
-            c.add_child(txt(th.fg(C::Muted, "─── Task ───")));
-            c.add_child(txt(th.fg(C::Dim, text(&r["task"]))));
-            spacer(&mut c);
-            c.add_child(txt(th.fg(C::Muted, "─── Output ───")));
-            expanded_output(&mut c, r, th, true);
-            if !stats.is_empty() {
-                spacer(&mut c);
-                c.add_child(txt(th.fg(C::Dim, &stats)));
-            }
-            return component(c);
-        }
-        let display_items = items(r);
-        if error && r["errorMessage"].as_string().is_some_and(|s| !s.is_empty()) {
-            header.push_str(&js_format!(
-                "\n{}",
-                th.fg(C::Error, &js_format!("Error: {}", text(&r["errorMessage"])))
-            ));
-        } else if display_items.is_empty() {
-            header.push_str(&js_format!("\n{}", th.fg(C::Muted, "(no output)")));
-        } else {
-            header.push_str(&js_format!("\n{}", display(&display_items, 10, false, th)));
-            if display_items.len() > 10 {
-                header.push_str(&js_format!("\n{}", th.fg(C::Muted, "(Ctrl+O to expand)")));
-            }
-        }
-        if !stats.is_empty() {
-            header.push_str(&js_format!("\n{}", th.fg(C::Dim, &stats)));
-        }
-        return txt(header);
+        return render_single_result(&rs[0], options, th);
     }
     let chain = d["mode"] == pi_js_compat::js_json!("chain");
     if !chain && d["mode"] != pi_js_compat::js_json!("parallel") {
         return fallback();
     }
+    render_group_result(rs, chain, options, th)
+}
+
+fn render_single_result(r: &Value, options: &ToolRenderResultOptions, th: &Theme) -> ComponentRef {
+    let error = failed(r);
+    let icon = th.fg(if error { C::Error } else { C::Success }, if error { "✗" } else { "✓" });
+    let mut header = icon
+        + " "
+        + &th.fg(C::ToolTitle, th.bold(text(&r["agent"])))
+        + &th.fg(C::Muted, &js_format!(" ({})", text(&r["agentSource"])));
+    if error && r["stopReason"].as_string().is_some_and(|s| !s.is_empty()) {
+        header.push_str(&js_format!(
+            " {}",
+            th.fg(C::Error, &js_format!("[{}]", text(&r["stopReason"])))
+        ));
+    }
+    let stats = usage(&r["usage"], r["model"].as_string());
+    if options.expanded {
+        let mut c = Container::new();
+        c.add_child(txt(header));
+        if error && r["errorMessage"].as_string().is_some_and(|s| !s.is_empty()) {
+            c.add_child(txt(th.fg(C::Error, &js_format!("Error: {}", text(&r["errorMessage"])))));
+        }
+        spacer(&mut c);
+        c.add_child(txt(th.fg(C::Muted, "─── Task ───")));
+        c.add_child(txt(th.fg(C::Dim, text(&r["task"]))));
+        spacer(&mut c);
+        c.add_child(txt(th.fg(C::Muted, "─── Output ───")));
+        expanded_output(&mut c, r, th, true);
+        if !stats.is_empty() {
+            spacer(&mut c);
+            c.add_child(txt(th.fg(C::Dim, &stats)));
+        }
+        return component(c);
+    }
+    let display_items = items(r);
+    if error && r["errorMessage"].as_string().is_some_and(|s| !s.is_empty()) {
+        header.push_str(&js_format!(
+            "\n{}",
+            th.fg(C::Error, &js_format!("Error: {}", text(&r["errorMessage"])))
+        ));
+    } else if display_items.is_empty() {
+        header.push_str(&js_format!("\n{}", th.fg(C::Muted, "(no output)")));
+    } else {
+        header.push_str(&js_format!("\n{}", display(&display_items, 10, false, th)));
+        if display_items.len() > 10 {
+            header.push_str(&js_format!("\n{}", th.fg(C::Muted, "(Ctrl+O to expand)")));
+        }
+    }
+    if !stats.is_empty() {
+        header.push_str(&js_format!("\n{}", th.fg(C::Dim, &stats)));
+    }
+    txt(header)
+}
+
+fn render_group_result(rs: &[Value], chain: bool, options: &ToolRenderResultOptions, th: &Theme) -> ComponentRef {
     let running = if chain {
         0
     } else {
@@ -394,39 +401,55 @@ pub fn result(
         + &th.fg(C::Accent, &status);
     let stats = usage(&aggregate(rs), None);
     if options.expanded && running == 0 {
-        let mut c = Container::new();
-        c.add_child(txt(header));
-        for r in rs {
-            spacer(&mut c);
-            let ok = if chain {
-                r["exitCode"] == pi_js_compat::js_json!(0)
-            } else {
-                !failed(r)
-            };
-            let icon = th.fg(if ok { C::Success } else { C::Error }, if ok { "✓" } else { "✗" });
-            let prefix = if chain {
-                js_format!(
-                    "─── Step {}: ",
-                    pi_js_compat::js_json::to_js_string(&r["step"]).expect("step value converts to JS text")
-                )
-            } else {
-                "─── ".into()
-            };
-            let heading = th.fg(C::Muted, &prefix) + &th.fg(C::Accent, text(&r["agent"])) + " " + &icon;
-            c.add_child(txt(heading));
-            c.add_child(txt(th.fg(C::Muted, "Task: ") + &th.fg(C::Dim, text(&r["task"]))));
-            expanded_output(&mut c, r, th, false);
-            let stats = usage(&r["usage"], r["model"].as_string());
-            if !stats.is_empty() {
-                c.add_child(txt(th.fg(C::Dim, &stats)));
-            }
-        }
-        if !stats.is_empty() {
-            spacer(&mut c);
-            c.add_child(txt(th.fg(C::Dim, &js_format!("Total: {}", stats))));
-        }
-        return component(c);
+        return render_expanded_group(rs, chain, th, header, stats);
     }
+    render_compact_group(rs, chain, running, options, th, header, stats)
+}
+
+fn render_expanded_group(rs: &[Value], chain: bool, th: &Theme, header: JsString, stats: JsString) -> ComponentRef {
+    let mut c = Container::new();
+    c.add_child(txt(header));
+    for r in rs {
+        spacer(&mut c);
+        let ok = if chain {
+            r["exitCode"] == pi_js_compat::js_json!(0)
+        } else {
+            !failed(r)
+        };
+        let icon = th.fg(if ok { C::Success } else { C::Error }, if ok { "✓" } else { "✗" });
+        let prefix = if chain {
+            js_format!(
+                "─── Step {}: ",
+                pi_js_compat::js_json::to_js_string(&r["step"]).expect("step value converts to JS text")
+            )
+        } else {
+            "─── ".into()
+        };
+        let heading = th.fg(C::Muted, &prefix) + &th.fg(C::Accent, text(&r["agent"])) + " " + &icon;
+        c.add_child(txt(heading));
+        c.add_child(txt(th.fg(C::Muted, "Task: ") + &th.fg(C::Dim, text(&r["task"]))));
+        expanded_output(&mut c, r, th, false);
+        let stats = usage(&r["usage"], r["model"].as_string());
+        if !stats.is_empty() {
+            c.add_child(txt(th.fg(C::Dim, &stats)));
+        }
+    }
+    if !stats.is_empty() {
+        spacer(&mut c);
+        c.add_child(txt(th.fg(C::Dim, &js_format!("Total: {}", stats))));
+    }
+    component(c)
+}
+
+fn render_compact_group(
+    rs: &[Value],
+    chain: bool,
+    running: usize,
+    options: &ToolRenderResultOptions,
+    th: &Theme,
+    header: JsString,
+    stats: JsString,
+) -> ComponentRef {
     let mut s = header;
     for r in rs {
         let ok = if chain {

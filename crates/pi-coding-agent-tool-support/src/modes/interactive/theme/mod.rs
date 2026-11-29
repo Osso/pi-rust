@@ -848,6 +848,46 @@ fn validate_theme_json(label: &JsString, json: &Value) -> Result<(), ThemeError>
         return Err(invalid_theme(label, "/", "must be object"));
     };
 
+    let mut errors = collect_theme_validation_errors(root);
+    errors.truncate(MAX_VALIDATION_ERRORS);
+    let mut missing_colors: Vec<String> = Vec::new();
+    let mut other_errors: Vec<JsString> = Vec::new();
+    for error in errors {
+        match error {
+            ThemeValidationError::MissingColors(missing) => missing_colors.extend(missing),
+            ThemeValidationError::Other(message) => other_errors.push(message),
+        }
+    }
+
+    if missing_colors.is_empty() && other_errors.is_empty() {
+        return Ok(());
+    }
+
+    let mut message = js_format!("Invalid theme \"{}\":\n", label);
+    if !missing_colors.is_empty() {
+        missing_colors.sort();
+        message.push_str("\nMissing required color tokens:\n");
+        message.push_str(
+            missing_colors
+                .iter()
+                .map(|color| format!("  - {color}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        message.push_str("\n\nPlease add these colors to your theme's \"colors\" object.");
+        message.push_str("\nSee the built-in themes (dark.json, light.json) for reference values.");
+    }
+    if !other_errors.is_empty() {
+        message.push_str("\n\nOther errors:\n");
+        message.push_str(JsString::join(&other_errors, "\n"));
+    }
+    Err(ThemeError::Invalid {
+        label: label.into(),
+        message,
+    })
+}
+
+fn collect_theme_validation_errors(root: &JsObject) -> Vec<ThemeValidationError> {
     let mut errors: Vec<ThemeValidationError> = Vec::new();
 
     let mut required: Vec<&str> = Vec::new();
@@ -933,42 +973,7 @@ fn validate_theme_json(label: &JsString, json: &Value) -> Result<(), ThemeError>
         }
     }
 
-    errors.truncate(MAX_VALIDATION_ERRORS);
-    let mut missing_colors: Vec<String> = Vec::new();
-    let mut other_errors: Vec<JsString> = Vec::new();
-    for error in errors {
-        match error {
-            ThemeValidationError::MissingColors(missing) => missing_colors.extend(missing),
-            ThemeValidationError::Other(message) => other_errors.push(message),
-        }
-    }
-
-    if missing_colors.is_empty() && other_errors.is_empty() {
-        return Ok(());
-    }
-
-    let mut message = js_format!("Invalid theme \"{}\":\n", label);
-    if !missing_colors.is_empty() {
-        missing_colors.sort();
-        message.push_str("\nMissing required color tokens:\n");
-        message.push_str(
-            missing_colors
-                .iter()
-                .map(|color| format!("  - {color}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
-        message.push_str("\n\nPlease add these colors to your theme's \"colors\" object.");
-        message.push_str("\nSee the built-in themes (dark.json, light.json) for reference values.");
-    }
-    if !other_errors.is_empty() {
-        message.push_str("\n\nOther errors:\n");
-        message.push_str(JsString::join(&other_errors, "\n"));
-    }
-    Err(ThemeError::Invalid {
-        label: label.into(),
-        message,
-    })
+    errors
 }
 
 fn invalid_theme(label: &JsString, path: &str, message: &str) -> ThemeError {

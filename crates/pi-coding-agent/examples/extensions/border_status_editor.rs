@@ -187,6 +187,10 @@ pub fn border_status_editor_extension(pi: &ExtensionApi) -> Result<(), HandlerEr
             })
         },
     )?;
+    register_status_editor_ui(pi, state)
+}
+
+fn register_status_editor_ui(pi: &ExtensionApi, state: Arc<Mutex<State>>) -> Result<(), HandlerError> {
     let api = pi.clone();
     pi.on_session_start(
         move |_, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {

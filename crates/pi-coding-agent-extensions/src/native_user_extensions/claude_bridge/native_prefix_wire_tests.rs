@@ -160,6 +160,10 @@ fn claude_bridge_native_prefix_and_attachments_round_trip_with_frozen_typescript
         ),
     );
 
+    assert_tail_attachment_rewrite(&mut oracle);
+}
+
+fn assert_tail_attachment_rewrite(oracle: &mut Oracle) {
     let records = array(
         r#"[
             {"type":"user","uuid":"u0","message":{"content":"First prompt"}},

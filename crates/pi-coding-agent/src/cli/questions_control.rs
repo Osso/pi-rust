@@ -456,8 +456,12 @@ mod tests {
         .unwrap();
         assert!(output.stdout.lock().unwrap().ends_with("revised a1\n"));
 
+        assert_question_follow_up_delivery(&center, &output);
+    }
+
+    fn assert_question_follow_up_delivery(center: &QuestionCenter, output: &Output) {
         run_question_action(
-            &center,
+            center,
             &[
                 "ask".into(),
                 "worker".into(),
@@ -468,14 +472,14 @@ mod tests {
                 "CI".into(),
                 "fail?".into(),
             ],
-            &output,
+            output,
         )
         .unwrap();
         assert!(output.stdout.lock().unwrap().ends_with("asked u1\n"));
         run_question_action(
-            &center,
+            center,
             &["follow-up".into(), "u1".into(), "Which".into(), "package?".into()],
-            &output,
+            output,
         )
         .unwrap();
         assert!(output.stdout.lock().unwrap().ends_with("asked u2\n"));

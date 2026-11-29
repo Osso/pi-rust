@@ -117,97 +117,9 @@ pub(super) fn render(m: &Model, width: usize) -> Vec<JsString> {
         Demo::Stack => stack(m, width),
         Demo::Animation => animation(m, &s, width),
         Demo::Sidepanel => sidepanel(m, &s, width),
-        Demo::Toggle => boxed(
-            m,
-            vec![
-                "".into(),
-                accent(m, " Toggle Demo"),
-                "".into(),
-                " This overlay demonstrates the".into(),
-                " onHandle callback API.".into(),
-                "".into(),
-                js_format!(" Toggle count: {}", accent(m, s.toggle_count.to_string())),
-                "".into(),
-                dim(m, " Press 't' to hide for 1 second"),
-                dim(m, " (demonstrates setHidden API)"),
-                "".into(),
-                dim(m, " In real usage, a global keybinding"),
-                dim(m, " would toggle visibility externally."),
-                "".into(),
-                dim(m, " Press Esc to close"),
-                "".into(),
-            ],
-            width,
-            "Toggle Demo",
-        ),
-        Demo::Passive => {
-            let display = if s.typed.is_empty() {
-                dim(m, "(type here)")
-            } else {
-                JsString::from_utf16(s.typed.clone())
-            };
-            boxed(
-                m,
-                vec![
-                    "".into(),
-                    js_format!(
-                        " {}",
-                        dim(m, format!("focused={} inputs={}", m.focused.get(), s.inputs))
-                    ),
-                    js_format!(
-                        " {}",
-                        dim(
-                            m,
-                            &js_format!(
-                                "last: {}",
-                                if s.last_input.is_empty() {
-                                    JsString::from("none")
-                                } else {
-                                    s.last_input.clone()
-                                }
-                            )
-                        )
-                    ),
-                    "".into(),
-                    js_format!(" > {}", display),
-                    "".into(),
-                    dim(m, " Type to prove input goes here."),
-                    dim(m, " Press Esc to close both."),
-                    "".into(),
-                ],
-                width,
-                "Non-Capturing Demo",
-            )
-        }
-        Demo::Focus => {
-            let entries = m.entries.borrow();
-            let label = entries
-                .iter()
-                .find(|e| e.handle.is_focused())
-                .map(|e| panels::LABELS[e.index])
-                .unwrap_or("Controller");
-            boxed(
-                m,
-                vec![
-                    "".into(),
-                    js_format!(" Current focus: {}", accent(m, label)),
-                    "".into(),
-                    " Three overlapping panels above are".into(),
-                    js_format!(" {} overlays controlled with", accent(m, "nonCapturing")),
-                    " raw OverlayHandle.focus()/hide().".into(),
-                    "".into(),
-                    " Type in the focused panel's input.".into(),
-                    " Focused panel renders on top.".into(),
-                    "".into(),
-                    dim(m, " Tab/Shift+Tab = cycle panels"),
-                    dim(m, " Esc/Ctrl+D = dismiss panel"),
-                    dim(m, " Ctrl+C = close all"),
-                    "".into(),
-                ],
-                width,
-                "Focus + Input Demo",
-            )
-        }
+        Demo::Toggle => render_toggle(m, &s, width),
+        Demo::Passive => render_passive(m, &s, width),
+        Demo::Focus => render_focus(m, width),
         Demo::Streaming => streaming(m, &s, width),
         Demo::Overflow => m
             .overflow
@@ -217,6 +129,102 @@ pub(super) fn render(m: &Model, width: usize) -> Vec<JsString> {
             .render(m, width),
     }
 }
+fn render_toggle(m: &Model, s: &State, width: usize) -> Vec<JsString> {
+    boxed(
+        m,
+        vec![
+            "".into(),
+            accent(m, " Toggle Demo"),
+            "".into(),
+            " This overlay demonstrates the".into(),
+            " onHandle callback API.".into(),
+            "".into(),
+            js_format!(" Toggle count: {}", accent(m, s.toggle_count.to_string())),
+            "".into(),
+            dim(m, " Press 't' to hide for 1 second"),
+            dim(m, " (demonstrates setHidden API)"),
+            "".into(),
+            dim(m, " In real usage, a global keybinding"),
+            dim(m, " would toggle visibility externally."),
+            "".into(),
+            dim(m, " Press Esc to close"),
+            "".into(),
+        ],
+        width,
+        "Toggle Demo",
+    )
+}
+
+fn render_passive(m: &Model, s: &State, width: usize) -> Vec<JsString> {
+    let display = if s.typed.is_empty() {
+        dim(m, "(type here)")
+    } else {
+        JsString::from_utf16(s.typed.clone())
+    };
+    boxed(
+        m,
+        vec![
+            "".into(),
+            js_format!(
+                " {}",
+                dim(m, format!("focused={} inputs={}", m.focused.get(), s.inputs))
+            ),
+            js_format!(
+                " {}",
+                dim(
+                    m,
+                    &js_format!(
+                        "last: {}",
+                        if s.last_input.is_empty() {
+                            JsString::from("none")
+                        } else {
+                            s.last_input.clone()
+                        }
+                    )
+                )
+            ),
+            "".into(),
+            js_format!(" > {}", display),
+            "".into(),
+            dim(m, " Type to prove input goes here."),
+            dim(m, " Press Esc to close both."),
+            "".into(),
+        ],
+        width,
+        "Non-Capturing Demo",
+    )
+}
+
+fn render_focus(m: &Model, width: usize) -> Vec<JsString> {
+    let entries = m.entries.borrow();
+    let label = entries
+        .iter()
+        .find(|e| e.handle.is_focused())
+        .map(|e| panels::LABELS[e.index])
+        .unwrap_or("Controller");
+    boxed(
+        m,
+        vec![
+            "".into(),
+            js_format!(" Current focus: {}", accent(m, label)),
+            "".into(),
+            " Three overlapping panels above are".into(),
+            js_format!(" {} overlays controlled with", accent(m, "nonCapturing")),
+            " raw OverlayHandle.focus()/hide().".into(),
+            "".into(),
+            " Type in the focused panel's input.".into(),
+            " Focused panel renders on top.".into(),
+            "".into(),
+            dim(m, " Tab/Shift+Tab = cycle panels"),
+            dim(m, " Esc/Ctrl+D = dismiss panel"),
+            dim(m, " Ctrl+C = close all"),
+            "".into(),
+        ],
+        width,
+        "Focus + Input Demo",
+    )
+}
+
 fn stack(m: &Model, width: usize) -> Vec<JsString> {
     let color = panels::COLORS[m.index];
     let inner = width.saturating_sub(2).max(1);

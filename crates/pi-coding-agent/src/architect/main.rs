@@ -469,54 +469,7 @@ pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError
     )?);
     let observer = Arc::new(ArchitectObserver::new(&control_db_path, None)?);
 
-    let mailbox_observer = Arc::clone(&observer);
-    let mailbox_options = MultiAgentExtensionOptions {
-        on_session_message_sent: Some(Arc::new(move |message, to_session_id| {
-            complete_sent_architect_request(
-                &*mailbox_observer,
-                &SentArchitectMessage {
-                    thread_id: message.thread_id.clone(),
-                    to_agent_id: message.to_agent_id.clone(),
-                    to_session_id: to_session_id.clone(),
-                },
-            )
-            .map_err(HandlerError::new)
-        })),
-        store: Some(Arc::clone(&store)),
-        ..Default::default()
-    };
-    let mailbox_factory: ExtensionFactory = Arc::new(move |api| {
-        let result = agents_mailbox_extension(api, &mailbox_options);
-        Box::pin(async move { result })
-    });
-
-    let architect_factory: ExtensionFactory = Arc::new(move |api| {
-        let result = (|| -> Result<(), HandlerError> {
-            register_architect_project_spec_tool(api)?;
-            api.on_before_agent_start(|event: BeforeAgentStartEvent, _context: ExtensionContext| {
-                Box::pin(async move {
-                    Ok(Some(BeforeAgentStartEventResult {
-                        message: None,
-                        system_prompt: Some(js_format!("{}\n\n{}", event.system_prompt, ARCHITECT_SYSTEM_PROMPT)),
-                    }))
-                }) as BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
-            })?;
-            let gate: ToolGateHandle = Arc::new(move |event: ToolCallEvent, _context: ExtensionContext| {
-                Box::pin(async move {
-                    Ok(
-                        block_architect_restricted_tool(event.tool_name.as_str()).map(|result| ToolCallEventResult {
-                            block: result.block,
-                            input: None,
-                            reason: result.reason,
-                            terminate: None,
-                        }),
-                    )
-                }) as BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>>
-            });
-            api.register_tool_gate(gate).map_err(HandlerError::from)
-        })();
-        Box::pin(async move { result })
-    });
+    let (mailbox_factory, architect_factory) = architect_extension_factories(&observer, &store);
 
     let result = create_agent_session(CreateAgentSessionOptions {
         agent_dir: Some(agent_dir),
@@ -554,6 +507,15 @@ pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError
     .await
     .map_err(|error| error.message)?;
     let session = result.session;
+    run_architect_console(session, control_db_path, cwd, observer).await
+}
+
+async fn run_architect_console(
+    session: crate::core::agent_session::AgentSession,
+    control_db_path: JsString,
+    cwd: JsString,
+    observer: Arc<ArchitectObserver>,
+) -> Result<(), pi_ai::request::CallbackError> {
     let abort_controller = pi_js_compat::abort::AbortController::new();
     let prompt_queue = Arc::new(ArchitectConsolePromptQueue::new());
     let console_server = create_architect_console_server(CreateArchitectConsoleServerInput {
@@ -596,6 +558,62 @@ pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError
     )
     .await
     .map_err(Into::into)
+}
+
+fn architect_extension_factories(
+    observer: &Arc<ArchitectObserver>,
+    store: &Arc<MultiAgentStore>,
+) -> (ExtensionFactory, ExtensionFactory) {
+    let mailbox_observer = Arc::clone(observer);
+    let mailbox_options = MultiAgentExtensionOptions {
+        on_session_message_sent: Some(Arc::new(move |message, to_session_id| {
+            complete_sent_architect_request(
+                &*mailbox_observer,
+                &SentArchitectMessage {
+                    thread_id: message.thread_id.clone(),
+                    to_agent_id: message.to_agent_id.clone(),
+                    to_session_id: to_session_id.clone(),
+                },
+            )
+            .map_err(HandlerError::new)
+        })),
+        store: Some(Arc::clone(store)),
+        ..Default::default()
+    };
+    let mailbox_factory: ExtensionFactory = Arc::new(move |api| {
+        let result = agents_mailbox_extension(api, &mailbox_options);
+        Box::pin(async move { result })
+    });
+
+    let architect_factory: ExtensionFactory = Arc::new(move |api| {
+        let result = (|| -> Result<(), HandlerError> {
+            register_architect_project_spec_tool(api)?;
+            api.on_before_agent_start(|event: BeforeAgentStartEvent, _context: ExtensionContext| {
+                Box::pin(async move {
+                    Ok(Some(BeforeAgentStartEventResult {
+                        message: None,
+                        system_prompt: Some(js_format!("{}\n\n{}", event.system_prompt, ARCHITECT_SYSTEM_PROMPT)),
+                    }))
+                }) as BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
+            })?;
+            let gate: ToolGateHandle = Arc::new(move |event: ToolCallEvent, _context: ExtensionContext| {
+                Box::pin(async move {
+                    Ok(
+                        block_architect_restricted_tool(event.tool_name.as_str()).map(|result| ToolCallEventResult {
+                            block: result.block,
+                            input: None,
+                            reason: result.reason,
+                            terminate: None,
+                        }),
+                    )
+                }) as BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>>
+            });
+            api.register_tool_gate(gate).map_err(HandlerError::from)
+        })();
+        Box::pin(async move { result })
+    });
+
+    (mailbox_factory, architect_factory)
 }
 
 fn install_architect_stop_signals(stop: impl Fn() + Send + Sync + 'static) {

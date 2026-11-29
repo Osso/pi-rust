@@ -995,23 +995,7 @@ async fn observe_detachable_pyrun_evaluation(
     let mut progress =
         super::detached_progress::ArtifactProgressAccumulator::new(report_progress.callback(), ARTIFACT_POLL_MS);
     let mut has_truncated_progress = false;
-    let detach_state = Arc::new(DetachState {
-        cwd: input.ctx.cwd().unwrap_or_default(),
-        job_id: runner.job_id.clone(),
-        process_identity: runner.process_identity.clone(),
-        runner_pid: runner.runner_pid,
-        script_path: runner.script_path.clone(),
-        activation_path: runner.activation_path.clone(),
-        tool_call_id: input.tool_call_id.clone(),
-        controller: controller.clone(),
-        ownership: Mutex::new(None),
-        activated: AtomicBool::new(false),
-    });
-    let detach_for_handle = Arc::clone(&detach_state);
-    let detach_handle: Arc<dyn ToolDetachHandle> = Arc::new(DetachFn {
-        detach: Box::new(move || detach_state_fn(&detach_for_handle)),
-    });
-    let subscription = input.detach_registry.register(detach_handle);
+    let (detach_state, subscription) = register_detachable_pyrun_runner(&input, &controller, &runner);
     let wakeup = Arc::new(tokio::sync::Notify::new());
     let activity = wakeup.clone();
     let watch_error = Arc::new(AtomicBool::new(false));
@@ -1027,31 +1011,15 @@ async fn observe_detachable_pyrun_evaluation(
     let mut cancel_applied = false;
     let loop_result = async {
         loop {
-            let ownership = detach_state.ownership();
-            if ownership.is_none() {
-                respond_to_pending_foreground_bridge_requests(&input, &runner, &mut bridge_requests, false).await?;
-            }
-            if let Some(error) = bridge_requests
-                .failure
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-            {
-                return Err(error);
-            }
-            let artifact_read = read_json_line_chunk(
-                &runner.artifacts.output_path,
+            service_pyrun_foreground_bridge(&input, &runner, &mut bridge_requests, &detach_state).await?;
+            let artifact_read = read_pyrun_progress(
+                &runner,
                 &mut output_cursor,
-                Some(ARTIFACT_READ_BYTE_LIMIT),
-            )
-            .map_err(HandlerError::new)?;
+                &mut progress,
+                &mut has_truncated_progress,
+                &mut result,
+            )?;
             let records = artifact_read.values;
-            has_truncated_progress |= records
-                .iter()
-                .any(|record| record.get("kind").and_then(Value::as_string) == Some(&JsString::from("truncation")));
-            if let Some(consumed) = progress.consume(&records)? {
-                result = Some(js_json::from_value(&consumed).map_err(|error| HandlerError::new(error.to_string()))?);
-            }
             let ownership = detach_state.ownership();
             if let Some(formatted) = settle_foreground_evaluation(
                 &input,
@@ -1097,43 +1065,138 @@ async fn observe_detachable_pyrun_evaluation(
             if watch_error.load(Ordering::SeqCst) {
                 watcher.take();
             }
-            let sleep = async {
-                tokio::select! {
-                    () = wakeup.notified() => {},
-                    () = tokio::time::sleep(Duration::from_millis(ARTIFACT_POLL_MS)) => {},
-                }
-            };
-            match &input.signal {
-                Some(signal) if !cancel_applied && !detach_state.is_activated() => {
-                    tokio::select! {
-                        _ = signal.wait() => {
-                            cancel_applied = true;
-                            cancel_pyrun_evaluation(&detach_state)?;
-                        }
-                        () = sleep => {}
-                    }
-                }
-                _ => sleep.await,
-            }
+            wait_for_pyrun_activity(input.signal.as_ref(), &detach_state, &wakeup, &mut cancel_applied).await?;
         }
-        if let Some(result) = result {
-            return Ok(format_durable_pyrun_result(
-                &input.params,
-                result,
-                &report_progress,
-                has_truncated_progress,
-            ));
-        }
-        let Some(agent) = terminal_agent else {
-            return Err(HandlerError::new("Detached Pyrun job terminal state is unavailable"));
-        };
-        Ok(format_terminal_agent_error(&input.params, &agent))
+        format_settled_pyrun_evaluation(
+            &input.params,
+            result,
+            terminal_agent,
+            &report_progress,
+            has_truncated_progress,
+        )
     }
     .await;
     progress.close();
     drop(watcher);
     subscription.unregister();
     loop_result.map_err(|error| with_streamed_console(error, &report_progress))
+}
+
+async fn service_pyrun_foreground_bridge(
+    input: &DurablePyrunEvaluationInput,
+    runner: &LaunchedRunner,
+    bridge_requests: &mut ForegroundBridgeRequests,
+    detach_state: &DetachState,
+) -> Result<(), HandlerError> {
+    let ownership = detach_state.ownership();
+    if ownership.is_none() {
+        respond_to_pending_foreground_bridge_requests(input, runner, bridge_requests, false).await?;
+    }
+    if let Some(error) = bridge_requests
+        .failure
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    {
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn register_detachable_pyrun_runner(
+    input: &DurablePyrunEvaluationInput,
+    controller: &DetachedJobLifecycleController,
+    runner: &LaunchedRunner,
+) -> (Arc<DetachState>, crate::core::tool_detach_registry::DetachSubscription) {
+    let detach_state = Arc::new(DetachState {
+        cwd: input.ctx.cwd().unwrap_or_default(),
+        job_id: runner.job_id.clone(),
+        process_identity: runner.process_identity.clone(),
+        runner_pid: runner.runner_pid,
+        script_path: runner.script_path.clone(),
+        activation_path: runner.activation_path.clone(),
+        tool_call_id: input.tool_call_id.clone(),
+        controller: controller.clone(),
+        ownership: Mutex::new(None),
+        activated: AtomicBool::new(false),
+    });
+    let detach_for_handle = Arc::clone(&detach_state);
+    let detach_handle: Arc<dyn ToolDetachHandle> = Arc::new(DetachFn {
+        detach: Box::new(move || detach_state_fn(&detach_for_handle)),
+    });
+    let subscription = input.detach_registry.register(detach_handle);
+    (detach_state, subscription)
+}
+
+fn read_pyrun_progress(
+    runner: &LaunchedRunner,
+    output_cursor: &mut JsonLineCursor,
+    progress: &mut super::detached_progress::ArtifactProgressAccumulator,
+    has_truncated_progress: &mut bool,
+    result: &mut Option<CanonicalPyrunEvalResult>,
+) -> Result<JsonLineReadResult, HandlerError> {
+    let artifact_read = read_json_line_chunk(
+        &runner.artifacts.output_path,
+        output_cursor,
+        Some(ARTIFACT_READ_BYTE_LIMIT),
+    )
+    .map_err(HandlerError::new)?;
+    let records = &artifact_read.values;
+    *has_truncated_progress |= records
+        .iter()
+        .any(|record| record.get("kind").and_then(Value::as_string) == Some(&JsString::from("truncation")));
+    if let Some(consumed) = progress.consume(records)? {
+        *result = Some(js_json::from_value(&consumed).map_err(|error| HandlerError::new(error.to_string()))?);
+    }
+    Ok(artifact_read)
+}
+
+async fn wait_for_pyrun_activity(
+    signal: Option<&pi_js_compat::abort::AbortSignal>,
+    detach_state: &DetachState,
+    wakeup: &tokio::sync::Notify,
+    cancel_applied: &mut bool,
+) -> Result<(), HandlerError> {
+    let sleep = async {
+        tokio::select! {
+            () = wakeup.notified() => {},
+            () = tokio::time::sleep(Duration::from_millis(ARTIFACT_POLL_MS)) => {},
+        }
+    };
+    match signal {
+        Some(signal) if !*cancel_applied && !detach_state.is_activated() => {
+            tokio::select! {
+                _ = signal.wait() => {
+                    *cancel_applied = true;
+                    cancel_pyrun_evaluation(detach_state)?;
+                }
+                () = sleep => {}
+            }
+        }
+        _ => sleep.await,
+    }
+    Ok(())
+}
+
+fn format_settled_pyrun_evaluation(
+    params: &PyrunEvalParams,
+    result: Option<CanonicalPyrunEvalResult>,
+    terminal_agent: Option<AgentNode>,
+    report_progress: &PyrunProgressReporter,
+    has_truncated_progress: bool,
+) -> Result<AgentToolResult, HandlerError> {
+    if let Some(result) = result {
+        return Ok(format_durable_pyrun_result(
+            params,
+            result,
+            report_progress,
+            has_truncated_progress,
+        ));
+    }
+    let Some(agent) = terminal_agent else {
+        return Err(HandlerError::new("Detached Pyrun job terminal state is unavailable"));
+    };
+    Ok(format_terminal_agent_error(params, &agent))
 }
 
 /// `runDurableDetachablePyrunEvaluation`.

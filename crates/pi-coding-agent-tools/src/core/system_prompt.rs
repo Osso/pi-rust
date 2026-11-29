@@ -78,6 +78,71 @@ fn append_context_files(prompt: &mut JsString, context_files: &[ContextFile]) {
     prompt.push_str("</project_context>\n");
 }
 
+fn build_tool_guidelines(tools: &[&str], options: &BuildSystemPromptOptions) -> JsString {
+    let mut guidelines_list: Vec<JsString> = Vec::new();
+    let mut guidelines_set: HashSet<JsString> = HashSet::new();
+    let mut add_guideline = |guideline: JsString| {
+        if guidelines_set.insert(guideline.to_owned()) {
+            guidelines_list.push(guideline.to_owned());
+        }
+    };
+
+    let has_bash = tools.contains(&"bash");
+    let has_backgroundable_command_tool = has_bash || tools.contains(&"pyrun_eval");
+    let has_grep = tools.contains(&"grep");
+    let has_find = tools.contains(&"find");
+    let has_ls = tools.contains(&"ls");
+    let has_spawn_agent = tools.contains(&"spawn_agent");
+
+    if has_spawn_agent {
+        add_guideline("For codebase research, exploration, or file-reading investigation, you must use spawn_agent with agentType \"explore\" before direct file search, unless the user explicitly asks you not to delegate.".into());
+    }
+    if has_spawn_agent && !options.child_agent {
+        add_guideline("For scoped code changes, use spawn_agent with agentType \"implement\" unless the change is trivial or the user explicitly asks you not to delegate.".into());
+        add_guideline("Before claiming work is fixed, tested, passing, or complete, you must use spawn_agent with agentType \"verifier\" to run proof commands, unless the user explicitly asks you not to delegate.".into());
+        add_guideline("For code changes that affect user-facing behavior, public APIs, CLI output, configuration, specs, or changelog-worthy behavior, use spawn_agent with agentType \"documentation-update\" to audit and update relevant docs, specs, or changelogs before final completion.".into());
+        add_guideline("Documentation updates do not replace verification; still use a verifier before claiming work is fixed, tested, passing, or complete.".into());
+        add_guideline("For final code review or second opinions on non-trivial changes, use spawn_agent with agentType \"reviewer\".".into());
+    }
+
+    if has_backgroundable_command_tool && tools.contains(&"wait_agent") {
+        let auto_background_after_minutes = DEFAULT_AUTO_DETACH_AFTER_MS / MILLISECONDS_PER_MINUTE;
+        add_guideline(js_format!(
+            "Supported long-running command tools such as bash and Pyrun are automatically backgrounded after {} minutes; use wait_agent to wait for any agent completion, then inspect reported background job details or attached log files instead of assuming the command stopped.",
+            auto_background_after_minutes
+        ));
+    }
+
+    if has_bash && !has_grep && !has_find && !has_ls {
+        add_guideline("Use bash for file operations like ls, rg, find".into());
+    }
+
+    if tools.len() > 1 {
+        add_guideline("Before making tool calls, identify all calls whose inputs are already known and independent. Emit those calls together in the same assistant response; do not serialize independent exploration calls. Only wait when a later call requires an earlier result.".into());
+    }
+
+    for guideline in build_pyrun_agent_guidelines(tools)
+        .iter()
+        .chain(options.prompt_guidelines.as_deref().unwrap_or(&[]))
+    {
+        let normalized = guideline.trim();
+        if !normalized.is_empty() {
+            add_guideline(normalized);
+        }
+    }
+
+    add_guideline("Be concise in your responses".into());
+    add_guideline("Show file paths clearly when working with files".into());
+
+    JsString::join(
+        guidelines_list
+            .iter()
+            .map(|guideline| js_format!("- {}", guideline))
+            .collect::<Vec<_>>(),
+        "\n",
+    )
+}
+
 /// Builds the prompt using the current local date, like the frozen Date constructor.
 pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> Result<JsString, crate::config::ConfigError> {
     build_system_prompt_with_clock(options, pi_js_compat::date::js_now_millis)
@@ -152,69 +217,7 @@ pub fn build_system_prompt_with_clock(
         )
     };
 
-    let mut guidelines_list: Vec<JsString> = Vec::new();
-    let mut guidelines_set: HashSet<JsString> = HashSet::new();
-    let mut add_guideline = |guideline: JsString| {
-        if guidelines_set.insert(guideline.to_owned()) {
-            guidelines_list.push(guideline.to_owned());
-        }
-    };
-
-    let has_bash = tools.contains(&"bash");
-    let has_backgroundable_command_tool = has_bash || tools.contains(&"pyrun_eval");
-    let has_grep = tools.contains(&"grep");
-    let has_find = tools.contains(&"find");
-    let has_ls = tools.contains(&"ls");
-    let has_read = tools.contains(&"read");
-    let has_spawn_agent = tools.contains(&"spawn_agent");
-
-    if has_spawn_agent {
-        add_guideline("For codebase research, exploration, or file-reading investigation, you must use spawn_agent with agentType \"explore\" before direct file search, unless the user explicitly asks you not to delegate.".into());
-    }
-    if has_spawn_agent && !options.child_agent {
-        add_guideline("For scoped code changes, use spawn_agent with agentType \"implement\" unless the change is trivial or the user explicitly asks you not to delegate.".into());
-        add_guideline("Before claiming work is fixed, tested, passing, or complete, you must use spawn_agent with agentType \"verifier\" to run proof commands, unless the user explicitly asks you not to delegate.".into());
-        add_guideline("For code changes that affect user-facing behavior, public APIs, CLI output, configuration, specs, or changelog-worthy behavior, use spawn_agent with agentType \"documentation-update\" to audit and update relevant docs, specs, or changelogs before final completion.".into());
-        add_guideline("Documentation updates do not replace verification; still use a verifier before claiming work is fixed, tested, passing, or complete.".into());
-        add_guideline("For final code review or second opinions on non-trivial changes, use spawn_agent with agentType \"reviewer\".".into());
-    }
-
-    if has_backgroundable_command_tool && tools.contains(&"wait_agent") {
-        let auto_background_after_minutes = DEFAULT_AUTO_DETACH_AFTER_MS / MILLISECONDS_PER_MINUTE;
-        add_guideline(js_format!(
-            "Supported long-running command tools such as bash and Pyrun are automatically backgrounded after {} minutes; use wait_agent to wait for any agent completion, then inspect reported background job details or attached log files instead of assuming the command stopped.",
-            auto_background_after_minutes
-        ));
-    }
-
-    if has_bash && !has_grep && !has_find && !has_ls {
-        add_guideline("Use bash for file operations like ls, rg, find".into());
-    }
-
-    if tools.len() > 1 {
-        add_guideline("Before making tool calls, identify all calls whose inputs are already known and independent. Emit those calls together in the same assistant response; do not serialize independent exploration calls. Only wait when a later call requires an earlier result.".into());
-    }
-
-    for guideline in build_pyrun_agent_guidelines(&tools)
-        .iter()
-        .chain(options.prompt_guidelines.as_deref().unwrap_or(&[]))
-    {
-        let normalized = guideline.trim();
-        if !normalized.is_empty() {
-            add_guideline(normalized);
-        }
-    }
-
-    add_guideline("Be concise in your responses".into());
-    add_guideline("Show file paths clearly when working with files".into());
-
-    let guidelines = JsString::join(
-        guidelines_list
-            .iter()
-            .map(|guideline| js_format!("- {}", guideline))
-            .collect::<Vec<_>>(),
-        "\n",
-    );
+    let guidelines = build_tool_guidelines(&tools, options);
 
     let mut prompt = js_format!(
         "You are an expert coding assistant operating inside pi, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.
@@ -241,7 +244,7 @@ Pi documentation (read only when the user asks about pi itself, its SDK, extensi
     append_context_files(&mut prompt, context_files);
     prompt = append_user_rules_section(&prompt, options.rules_content.as_ref());
 
-    if has_read && !skills.is_empty() {
+    if tools.contains(&"read") && !skills.is_empty() {
         prompt.push_str(format_skills_for_prompt(skills));
     }
 

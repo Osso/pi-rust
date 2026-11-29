@@ -2170,6 +2170,13 @@ impl DefaultPackageManager {
             }
         }
 
+        self.get_origin_head_update_target(installed_path).await
+    }
+
+    async fn get_origin_head_update_target(
+        &self,
+        installed_path: &JsString,
+    ) -> Result<GitUpdateTargetSpec, PackageManagerError> {
         let _ = self
             .run_command(
                 &"git".into(),
@@ -3160,37 +3167,20 @@ impl DefaultPackageManager {
             )?;
         }
 
-        for agents_skills_dir in &project_agents_skill_dirs {
-            let agents_base_dir = node_dirname(agents_skills_dir);
-            let metadata = PathMetadata {
-                base_dir: Some(agents_base_dir.clone()),
-                ..project_metadata.clone()
-            };
-            self.add_resources(
-                accumulator,
-                ResourceType::Skills,
-                collect_auto_skill_entries(agents_skills_dir, SkillDiscoveryMode::Agents),
-                &metadata,
-                &project_settings.skills,
-                &agents_base_dir,
-            )?;
-        }
-
-        for tool_skills_dir in &project_tool_skill_dirs {
-            let tool_base_dir = node_dirname(tool_skills_dir);
-            let metadata = PathMetadata {
-                base_dir: Some(tool_base_dir.clone()),
-                ..project_metadata.clone()
-            };
-            self.add_resources(
-                accumulator,
-                ResourceType::Skills,
-                collect_auto_skill_entries(tool_skills_dir, SkillDiscoveryMode::Pi),
-                &metadata,
-                &project_settings.skills,
-                &tool_base_dir,
-            )?;
-        }
+        self.add_ancestor_skill_resources(
+            accumulator,
+            &project_agents_skill_dirs,
+            SkillDiscoveryMode::Agents,
+            &project_metadata,
+            project_settings,
+        )?;
+        self.add_ancestor_skill_resources(
+            accumulator,
+            &project_tool_skill_dirs,
+            SkillDiscoveryMode::Pi,
+            &project_metadata,
+            project_settings,
+        )?;
 
         if project_trusted {
             self.add_resources(
@@ -3211,11 +3201,31 @@ impl DefaultPackageManager {
             )?;
         }
 
+        self.add_user_auto_discovered_resources(
+            accumulator,
+            global_settings,
+            global_base_dir,
+            &user_metadata,
+            &user_dirs,
+            &user_agents_skills_dir,
+        )?;
+        Ok(())
+    }
+
+    fn add_user_auto_discovered_resources(
+        &self,
+        accumulator: &mut ResourceAccumulator,
+        global_settings: &PackageSettingsSnapshot,
+        global_base_dir: &JsString,
+        user_metadata: &PathMetadata,
+        user_dirs: &ResourceDirs,
+        user_agents_skills_dir: &JsString,
+    ) -> Result<(), PackageManagerError> {
         self.add_resources(
             accumulator,
             ResourceType::Extensions,
             collect_auto_extension_entries(&user_dirs.extensions),
-            &user_metadata,
+            user_metadata,
             &global_settings.extensions,
             global_base_dir,
         )?;
@@ -3223,12 +3233,12 @@ impl DefaultPackageManager {
             accumulator,
             ResourceType::Skills,
             collect_auto_skill_entries(&user_dirs.skills, SkillDiscoveryMode::Pi),
-            &user_metadata,
+            user_metadata,
             &global_settings.skills,
             global_base_dir,
         )?;
 
-        let user_agents_base_dir = node_dirname(&user_agents_skills_dir);
+        let user_agents_base_dir = node_dirname(user_agents_skills_dir);
         let agents_metadata = PathMetadata {
             base_dir: Some(user_agents_base_dir.clone()),
             ..user_metadata.clone()
@@ -3236,7 +3246,7 @@ impl DefaultPackageManager {
         self.add_resources(
             accumulator,
             ResourceType::Skills,
-            collect_auto_skill_entries(&user_agents_skills_dir, SkillDiscoveryMode::Agents),
+            collect_auto_skill_entries(user_agents_skills_dir, SkillDiscoveryMode::Agents),
             &agents_metadata,
             &global_settings.skills,
             &user_agents_base_dir,
@@ -3246,7 +3256,7 @@ impl DefaultPackageManager {
             accumulator,
             ResourceType::Prompts,
             collect_auto_prompt_entries(&user_dirs.prompts),
-            &user_metadata,
+            user_metadata,
             &global_settings.prompts,
             global_base_dir,
         )?;
@@ -3254,10 +3264,36 @@ impl DefaultPackageManager {
             accumulator,
             ResourceType::Themes,
             collect_auto_theme_entries(&user_dirs.themes),
-            &user_metadata,
+            user_metadata,
             &global_settings.themes,
             global_base_dir,
         )?;
+        Ok(())
+    }
+
+    fn add_ancestor_skill_resources(
+        &self,
+        accumulator: &mut ResourceAccumulator,
+        dirs: &[JsString],
+        discovery_mode: SkillDiscoveryMode,
+        project_metadata: &PathMetadata,
+        project_settings: &PackageSettingsSnapshot,
+    ) -> Result<(), PackageManagerError> {
+        for dir in dirs {
+            let base_dir = node_dirname(dir);
+            let metadata = PathMetadata {
+                base_dir: Some(base_dir.clone()),
+                ..project_metadata.clone()
+            };
+            self.add_resources(
+                accumulator,
+                ResourceType::Skills,
+                collect_auto_skill_entries(dir, discovery_mode),
+                &metadata,
+                &project_settings.skills,
+                &base_dir,
+            )?;
+        }
         Ok(())
     }
 

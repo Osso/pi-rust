@@ -12,7 +12,16 @@ use pi_js_compat::js_json;
 
 /// Coding-agent bindings merged after [`tui_keybindings`].
 pub fn app_keybindings() -> Vec<(JsString, KeybindingDefinition)> {
-    let entries: Vec<(&str, KeybindingDefinition)> = vec![
+    editor_and_session_bindings()
+        .chain(tree_and_selector_bindings())
+        .chain(agent_slot_bindings())
+        .chain(tree_filter_and_question_bindings())
+        .map(|(name, definition)| (JsString::from(name), definition))
+        .collect()
+}
+
+fn editor_and_session_bindings() -> impl Iterator<Item = (&'static str, KeybindingDefinition)> {
+    [
         ("app.interrupt", definition(&["escape"], "Cancel or abort")),
         ("app.clear", definition(&["ctrl+c"], "Clear editor")),
         ("app.exit", definition(&["ctrl+d"], "Exit when editor is empty")),
@@ -64,6 +73,12 @@ pub fn app_keybindings() -> Vec<(JsString, KeybindingDefinition)> {
         ("app.session.tree", definition(&[], "Open session tree")),
         ("app.session.fork", definition(&[], "Fork current session")),
         ("app.session.resume", definition(&[], "Resume a session")),
+    ]
+    .into_iter()
+}
+
+fn tree_and_selector_bindings() -> impl Iterator<Item = (&'static str, KeybindingDefinition)> {
+    [
         (
             "app.tree.foldOrUp",
             definition(&["ctrl+left", "alt+left"], "Fold tree branch or move up"),
@@ -110,6 +125,12 @@ pub fn app_keybindings() -> Vec<(JsString, KeybindingDefinition)> {
             "app.models.reorderDown",
             definition(&["alt+down"], "Move model down in order"),
         ),
+    ]
+    .into_iter()
+}
+
+fn agent_slot_bindings() -> impl Iterator<Item = (&'static str, KeybindingDefinition)> {
+    [
         ("app.agent.select", definition(&["alt+0"], "Open agent switcher")),
         (
             "app.agent.toggleClosed",
@@ -148,6 +169,12 @@ pub fn app_keybindings() -> Vec<(JsString, KeybindingDefinition)> {
             "app.agent.slot9",
             definition(&["alt+9"], "Switch to active agent slot 8"),
         ),
+    ]
+    .into_iter()
+}
+
+fn tree_filter_and_question_bindings() -> impl Iterator<Item = (&'static str, KeybindingDefinition)> {
+    [
         (
             "app.tree.filter.default",
             definition(&["ctrl+d"], "Tree filter: default view"),
@@ -210,11 +237,8 @@ pub fn app_keybindings() -> Vec<(JsString, KeybindingDefinition)> {
                 "pi questions: move the selection down (in addition to tui.select.down)",
             ),
         ),
-    ];
-    entries
-        .into_iter()
-        .map(|(name, definition)| (JsString::from(name), definition))
-        .collect()
+    ]
+    .into_iter()
 }
 
 fn definition(default_keys: &[&str], description: &str) -> KeybindingDefinition {

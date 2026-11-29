@@ -181,84 +181,15 @@ impl FooterComponent {
             .and_then(|usage| usage.percent)
             .map_or_else(|| "?".to_owned(), |percent| to_fixed(percent, 1));
 
-        let cwd = self.session_override.as_ref().map_or_else(
-            || self.session.session_manager().get_cwd().to_owned(),
-            |override_| override_.cwd.clone(),
+        let pwd = self.render_pwd(&session_data);
+
+        let mut stats_left = self.render_stats_left(
+            &session_data,
+            displayed_model.as_ref(),
+            context_window,
+            context_percent_value,
+            &context_percent,
         );
-        let home = pi_js_compat::process_env::get("HOME")
-            .filter(|home| !home.is_empty())
-            .or_else(|| pi_js_compat::process_env::get("USERPROFILE"));
-        let home = home.map(JsString::from);
-        let mut pwd = format_cwd_for_footer(&cwd, home.as_ref());
-
-        let branch = if self.session_override.is_some() {
-            None
-        } else {
-            self.footer_data.get_git_branch()
-        };
-        if let Some(branch) = branch.filter(|branch| !branch.is_empty()) {
-            pwd = js_format!("{} ({})", pwd, branch);
-        }
-        if let Some(session_name) = session_data.session_name.as_ref().filter(|name| !name.is_empty()) {
-            pwd = js_format!("{} • {}", pwd, session_name);
-        }
-
-        let mut stats_parts: Vec<JsString> = Vec::new();
-        if let Some(executable_name) = self.footer_data.get_executable_name().filter(|name| !name.is_empty()) {
-            stats_parts.push(js_format!("[{}]", executable_name));
-        }
-        if is_truthy(&JsValue::Number(session_data.input)) {
-            stats_parts.push(js_format!("↑{}", format_tokens(session_data.input)));
-        }
-        if is_truthy(&JsValue::Number(session_data.output)) {
-            stats_parts.push(js_format!("↓{}", format_tokens(session_data.output)));
-        }
-        if is_truthy(&JsValue::Number(session_data.cache_read)) {
-            stats_parts.push(js_format!("R{}", format_tokens(session_data.cache_read)));
-        }
-        if is_truthy(&JsValue::Number(session_data.cache_write)) {
-            stats_parts.push(js_format!("W{}", format_tokens(session_data.cache_write)));
-        }
-        if (session_data.cache_read > 0.0 || session_data.cache_write > 0.0)
-            && let Some(rate) = session_data.latest_cache_hit_rate
-        {
-            stats_parts.push(js_format!("CH{}%", to_fixed(rate, 1)));
-        }
-
-        let using_subscription = displayed_model
-            .as_ref()
-            .is_some_and(|model| self.session.model_registry().is_using_oauth(model));
-        if is_truthy(&JsValue::Number(session_data.cost)) || using_subscription {
-            stats_parts.push(js_format!(
-                "${}{}",
-                to_fixed(session_data.cost, 3),
-                if using_subscription { " (sub)" } else { "" }
-            ));
-        }
-
-        let auto_indicator = if self.auto_compact_enabled { " (auto)" } else { "" };
-        let context_percent_display = if context_percent == "?" {
-            format!("?/{}{auto_indicator}", format_tokens(context_window))
-        } else {
-            format!("{context_percent}%/{}{auto_indicator}", format_tokens(context_window))
-        };
-        let context_percent_str = if context_percent_value > 90.0 {
-            with_theme(|theme| theme.fg(ThemeColor::Error, &context_percent_display))
-        } else if context_percent_value > 70.0 {
-            with_theme(|theme| theme.fg(ThemeColor::Warning, &context_percent_display))
-        } else {
-            context_percent_display.into()
-        };
-        stats_parts.push(context_percent_str);
-        if are_experimental_features_enabled() {
-            stats_parts.push(js_format!(
-                "{} {}",
-                with_theme(|theme| theme.fg(ThemeColor::Dim, "•")),
-                with_theme(|theme| theme.bold(theme.fg(ThemeColor::Warning, "xp")))
-            ));
-        }
-
-        let mut stats_left = JsString::join(stats_parts, " ");
         let mut stats_left_width = visible_width(&stats_left);
         if stats_left_width > width {
             stats_left = truncate(&stats_left, width, "...");
@@ -319,6 +250,97 @@ impl FooterComponent {
             .map(|line| truncate(&line, width, &dim_ellipsis));
         lines.extend(extension_lines);
         Ok(lines)
+    }
+
+    fn render_pwd(&self, session_data: &SessionFooterData) -> JsString {
+        let cwd = self.session_override.as_ref().map_or_else(
+            || self.session.session_manager().get_cwd().to_owned(),
+            |override_| override_.cwd.clone(),
+        );
+        let home = pi_js_compat::process_env::get("HOME")
+            .filter(|home| !home.is_empty())
+            .or_else(|| pi_js_compat::process_env::get("USERPROFILE"));
+        let home = home.map(JsString::from);
+        let mut pwd = format_cwd_for_footer(&cwd, home.as_ref());
+
+        let branch = if self.session_override.is_some() {
+            None
+        } else {
+            self.footer_data.get_git_branch()
+        };
+        if let Some(branch) = branch.filter(|branch| !branch.is_empty()) {
+            pwd = js_format!("{} ({})", pwd, branch);
+        }
+        if let Some(session_name) = session_data.session_name.as_ref().filter(|name| !name.is_empty()) {
+            pwd = js_format!("{} • {}", pwd, session_name);
+        }
+
+        pwd
+    }
+
+    fn render_stats_left(
+        &self,
+        session_data: &SessionFooterData,
+        displayed_model: Option<&Model>,
+        context_window: f64,
+        context_percent_value: f64,
+        context_percent: &str,
+    ) -> JsString {
+        let mut stats_parts: Vec<JsString> = Vec::new();
+        if let Some(executable_name) = self.footer_data.get_executable_name().filter(|name| !name.is_empty()) {
+            stats_parts.push(js_format!("[{}]", executable_name));
+        }
+        if is_truthy(&JsValue::Number(session_data.input)) {
+            stats_parts.push(js_format!("↑{}", format_tokens(session_data.input)));
+        }
+        if is_truthy(&JsValue::Number(session_data.output)) {
+            stats_parts.push(js_format!("↓{}", format_tokens(session_data.output)));
+        }
+        if is_truthy(&JsValue::Number(session_data.cache_read)) {
+            stats_parts.push(js_format!("R{}", format_tokens(session_data.cache_read)));
+        }
+        if is_truthy(&JsValue::Number(session_data.cache_write)) {
+            stats_parts.push(js_format!("W{}", format_tokens(session_data.cache_write)));
+        }
+        if (session_data.cache_read > 0.0 || session_data.cache_write > 0.0)
+            && let Some(rate) = session_data.latest_cache_hit_rate
+        {
+            stats_parts.push(js_format!("CH{}%", to_fixed(rate, 1)));
+        }
+
+        let using_subscription =
+            displayed_model.is_some_and(|model| self.session.model_registry().is_using_oauth(model));
+        if is_truthy(&JsValue::Number(session_data.cost)) || using_subscription {
+            stats_parts.push(js_format!(
+                "${}{}",
+                to_fixed(session_data.cost, 3),
+                if using_subscription { " (sub)" } else { "" }
+            ));
+        }
+
+        let auto_indicator = if self.auto_compact_enabled { " (auto)" } else { "" };
+        let context_percent_display = if context_percent == "?" {
+            format!("?/{}{auto_indicator}", format_tokens(context_window))
+        } else {
+            format!("{context_percent}%/{}{auto_indicator}", format_tokens(context_window))
+        };
+        let context_percent_str = if context_percent_value > 90.0 {
+            with_theme(|theme| theme.fg(ThemeColor::Error, &context_percent_display))
+        } else if context_percent_value > 70.0 {
+            with_theme(|theme| theme.fg(ThemeColor::Warning, &context_percent_display))
+        } else {
+            context_percent_display.into()
+        };
+        stats_parts.push(context_percent_str);
+        if are_experimental_features_enabled() {
+            stats_parts.push(js_format!(
+                "{} {}",
+                with_theme(|theme| theme.fg(ThemeColor::Dim, "•")),
+                with_theme(|theme| theme.bold(theme.fg(ThemeColor::Warning, "xp")))
+            ));
+        }
+
+        JsString::join(stats_parts, " ")
     }
 }
 

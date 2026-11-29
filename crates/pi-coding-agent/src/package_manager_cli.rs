@@ -256,6 +256,20 @@ pub fn parse_package_command(args: &[JsString]) -> Option<PackageCommandOptions>
         missing_option_value: None,
         conflicting_options: None,
     };
+    let update_flags = parse_package_options(command, rest, &mut options);
+
+    options.source = options.source.filter(|source| !source.is_empty());
+    if command == PackageCommand::Update {
+        resolve_update_target(&mut options, update_flags);
+    }
+    Some(options)
+}
+
+fn parse_package_options(
+    command: PackageCommand,
+    rest: &[JsString],
+    options: &mut PackageCommandOptions,
+) -> UpdateFlags {
     let mut self_flag = false;
     let mut extensions_flag = false;
     let mut all_flag = false;
@@ -328,19 +342,12 @@ pub fn parse_package_command(args: &[JsString]) -> Option<PackageCommandOptions>
         index += 1;
     }
 
-    options.source = options.source.filter(|source| !source.is_empty());
-    if command == PackageCommand::Update {
-        resolve_update_target(
-            &mut options,
-            UpdateFlags {
-                self_flag,
-                extensions_flag,
-                all_flag,
-                extension_flag_source,
-            },
-        );
+    UpdateFlags {
+        self_flag,
+        extensions_flag,
+        all_flag,
+        extension_flag_source,
     }
-    Some(options)
 }
 
 struct UpdateFlags {
@@ -1204,50 +1211,74 @@ pub async fn execute_package_command(
             Ok(packages) => outcome.stdout.push(format_package_list(&packages)),
             Err(message) => package_error(&mut outcome, &message),
         },
-        PackageAction::Update {
-            target,
-            force,
-            show_extensions_skipped_note,
-        } => {
-            if show_extensions_skipped_note {
-                outcome.stdout.push(chalk_out.dim(&pi_js_compat::js_format!(
-                    "Extensions are skipped. Run {} update --extensions to update extensions.",
-                    config::package_config().app_name
-                )));
-            }
-            if update_target_includes_extensions(&target) {
-                let update_source = match &target {
-                    UpdateTarget::Extensions { source } => source.clone(),
-                    _ => None,
-                };
-                let (progress, buffer) = progress_buffer();
-                let result = effects
-                    .update_packages(&settings.store, update_source.as_ref(), progress)
-                    .await;
-                outcome.stdout.extend(drain_progress(&buffer));
-                match result {
-                    Ok(()) => match &update_source {
-                        Some(source) => outcome
-                            .stdout
-                            .push(chalk_out.green(&pi_js_compat::js_format!("Updated {}", source))),
-                        None => outcome.stdout.push(chalk_out.green("Updated packages")),
-                    },
-                    Err(message) => {
-                        package_error(&mut outcome, &message);
-                        return Ok(Some(outcome));
-                    }
-                }
-            }
-            if update_target_includes_self(&target)
-                && let Err(message) =
-                    run_self_update_target(&mut outcome, effects, &agent_dir, force, npm_command.as_deref()).await
-            {
-                package_error(&mut outcome, &message);
-            }
+        action @ PackageAction::Update { .. } => {
+            execute_update_package_action(
+                &mut outcome,
+                effects,
+                &settings.store,
+                &agent_dir,
+                npm_command.as_deref(),
+                action,
+                &chalk_out,
+            )
+            .await;
         }
         PackageAction::Config => {}
     }
     Ok(Some(outcome))
+}
+
+async fn execute_update_package_action(
+    outcome: &mut CommandOutcome,
+    effects: &dyn PackageCommandEffects,
+    settings: &Arc<SettingsManagerStore>,
+    agent_dir: &JsString,
+    npm_command: Option<&[JsString]>,
+    action: PackageAction,
+    chalk_out: &Chalk,
+) {
+    let PackageAction::Update {
+        target,
+        force,
+        show_extensions_skipped_note,
+    } = action
+    else {
+        unreachable!("update action")
+    };
+    if show_extensions_skipped_note {
+        outcome.stdout.push(chalk_out.dim(&pi_js_compat::js_format!(
+            "Extensions are skipped. Run {} update --extensions to update extensions.",
+            config::package_config().app_name
+        )));
+    }
+    if update_target_includes_extensions(&target) {
+        let update_source = match &target {
+            UpdateTarget::Extensions { source } => source.clone(),
+            _ => None,
+        };
+        let (progress, buffer) = progress_buffer();
+        let result = effects
+            .update_packages(settings, update_source.as_ref(), progress)
+            .await;
+        outcome.stdout.extend(drain_progress(&buffer));
+        match result {
+            Ok(()) => match &update_source {
+                Some(source) => outcome
+                    .stdout
+                    .push(chalk_out.green(&pi_js_compat::js_format!("Updated {}", source))),
+                None => outcome.stdout.push(chalk_out.green("Updated packages")),
+            },
+            Err(message) => {
+                package_error(outcome, &message);
+                return;
+            }
+        }
+    }
+    if update_target_includes_self(&target)
+        && let Err(message) = run_self_update_target(outcome, effects, agent_dir, force, npm_command).await
+    {
+        package_error(outcome, &message);
+    }
 }
 
 fn progress_buffer() -> (PackageProgressSink, Arc<Mutex<Vec<JsString>>>) {
