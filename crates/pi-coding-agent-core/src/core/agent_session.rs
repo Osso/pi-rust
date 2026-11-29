@@ -2976,6 +2976,11 @@ impl AgentSession {
         .await
     }
 
+    fn own_multi_agent_lifecycle(&self) -> Option<AgentLifecycle> {
+        let agent_id = self.inner.multi_agent_agent_id.as_ref()?;
+        Some(self.inner.multi_agent_store.as_ref()?.get_agent(agent_id)?.lifecycle)
+    }
+
     async fn deliver_ready_runtime_mailbox_messages(
         &self,
         control_db_path: &JsString,
@@ -2987,6 +2992,10 @@ impl AgentSession {
         if mode == MailboxDeliveryMode::Prompt {
             let model = self.inner.agent.model();
             if !self.inner.model_registry.has_configured_auth(&model)? {
+                return Ok(false);
+            }
+            // A closed child's aborted turn ends with messages still queued; they must not start another turn.
+            if self.own_multi_agent_lifecycle() == Some(AgentLifecycle::Cancelling) {
                 return Ok(false);
             }
         }
@@ -4502,9 +4511,6 @@ impl AgentSession {
                 self.inner.overflow_recovery_attempted.store(false, Ordering::SeqCst);
                 self.inner.length_recovery_attempted.store(false, Ordering::SeqCst);
                 let text = user_message_text(&user.content);
-                if text.is_empty() {
-                    return;
-                }
                 let mut steering = lock(&self.inner.steering_messages);
                 if let Some(index) = steering.iter().position(|message| message.text == text) {
                     steering.remove(index);

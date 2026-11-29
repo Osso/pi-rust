@@ -1936,6 +1936,50 @@ async fn context_only_custom_message_while_streaming_is_appended_after_the_turn_
     fixture.session.dispose();
 }
 
+#[tokio::test]
+async fn delivered_image_only_queued_messages_leave_the_queue() {
+    let fixture = fixture().await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let (stream_gate, stream_entered) = (Arc::clone(&gate), Arc::clone(&entered));
+    fixture.faux.set_responses(vec![
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+            let gate = Arc::clone(&stream_gate);
+            let entered = Arc::clone(&stream_entered);
+            Box::pin(async move {
+                entered.notify_one();
+                gate.notified().await;
+                Ok(visible_retry_completion_response())
+            })
+        })),
+        visible_retry_completion_response().into(),
+        visible_retry_completion_response().into(),
+    ]);
+    let session = fixture.session.clone();
+    let prompt_task = tokio::spawn(async move { session.prompt("start", PromptOptions::default()).await });
+    entered.notified().await;
+    let image = pi_ai::types::ImageContent::new("aGVsbG8=".to_owned(), "image/png");
+    fixture.session.steer("", std::slice::from_ref(&image)).await.unwrap();
+    fixture
+        .session
+        .follow_up("", std::slice::from_ref(&image))
+        .await
+        .unwrap();
+    assert_eq!(fixture.session.pending_message_count(), 2);
+    gate.notify_one();
+    prompt_task.await.unwrap().unwrap();
+
+    let user_messages = fixture
+        .session
+        .messages()
+        .iter()
+        .filter(|message| matches!(message, AgentMessage::User(_)))
+        .count();
+    assert_eq!(user_messages, 3);
+    assert_eq!(fixture.session.pending_message_count(), 0);
+    fixture.session.dispose();
+}
+
 #[test]
 fn assistant_message_text_includes_signed_narration_like_frozen() {
     let mut message = faux_assistant_message("Before. ", Default::default());

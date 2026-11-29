@@ -871,6 +871,48 @@ fn enqueue_stored_message_for(
 }
 
 #[tokio::test(start_paused = true)]
+async fn cancelling_child_leaves_queued_mailbox_messages_without_starting_a_turn() {
+    let env = test_env(true).await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .expect("bind runtime mailbox extensions");
+    let store = Arc::clone(env.store.as_ref().expect("store"));
+    let mut child = reserve_agent(&store, &env, "agent_1", None);
+    child.lifecycle = AgentLifecycle::Cancelling;
+    store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+    pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
+        &env.control_db,
+        &RuntimeMailboxAddress {
+            agent_id: Some("agent_1".into()),
+            session_id: session_id(&env),
+        },
+        std::process::id(),
+        Some(&JsString::from(&session_path(&env))),
+        Default::default(),
+    )
+    .expect("listener");
+    advance(30_000).await;
+    env.faux.set_responses(vec![
+        faux_assistant_message("must not run", FauxAssistantMessageOptions::default()).into(),
+    ]);
+    let id = enqueue_stored_message(&env, "Queued after close", "queued-after-close", Some("agent_1"));
+
+    env.session.drain_runtime_coordination().await.expect("drain");
+
+    assert!(user_texts(&env.session).is_empty(), "no turn for a cancelling child");
+    assert!(
+        read_runtime_mailbox_message(&env.control_db, id)
+            .expect("queued row")
+            .is_some(),
+        "the message stays queued"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn steering_delivery_marks_the_store_message_and_completes_the_agent() {
     let env = test_env(true).await;
     env.session
