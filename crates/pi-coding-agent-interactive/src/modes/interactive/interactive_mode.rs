@@ -602,7 +602,36 @@ type ResourceDisplayResult<T> = Result<T, pi_js_compat::node_error::NativeNodeEr
 
 pub(crate) fn format_display_path(path: &JsString) -> ResourceDisplayResult<JsString> {
     let home = pi_js_compat::node_os::homedir()?;
-    Ok(shorten_home_path(path, &home))
+    Ok(format_display_path_under(path, &home))
+}
+
+/// `formatDisplayPath`: unlike `shortenHomePath`, a home child named `..x` stays unshortened.
+fn format_display_path_under(path: &JsString, home: &JsString) -> JsString {
+    let shortened = shorten_home_path(path, home);
+    if shortened.starts_with("~/..") {
+        path.clone()
+    } else {
+        shortened
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn format_display_path_keeps_dot_dot_named_home_children() {
+    let home = JsString::from("/home/alex");
+    for (path, expected) in [
+        ("/home/alex", "~"),
+        ("/home/alex/notes", "~/notes"),
+        ("/home/alex/..backup", "/home/alex/..backup"),
+        ("/home/alex/a/..b", "~/a/..b"),
+        ("/home/alex-work/x", "/home/alex-work/x"),
+    ] {
+        assert_eq!(
+            format_display_path_under(&JsString::from(path), &home),
+            expected,
+            "{path}"
+        );
+    }
 }
 
 pub(crate) fn format_extension_display_path(path: &JsString) -> ResourceDisplayResult<JsString> {

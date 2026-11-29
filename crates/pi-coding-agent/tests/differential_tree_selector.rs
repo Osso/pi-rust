@@ -583,3 +583,21 @@ async fn tree_path_env_probe() {
 // Shared support is compiled once per integration target.
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;
+
+#[tokio::test(flavor = "current_thread")]
+async fn tree_label_edit_refilters_and_kitty_search_keys_match_frozen() {
+    let mut labeled = user("u", None, "hello");
+    labeled["label"] = json!("keep");
+    let nodes = vec![
+        labeled,
+        assistant("a", Some("u"), json!([{"type":"text","text":"answer"}])),
+    ];
+    let cases = vec![
+        json!({"nodes":nodes,"leaf":"a","filter":"labeled-only","steps":[
+            {"op":"label","id":"u","labelUnits":null},
+            {"op":"label","id":"a","labelUnits":"x".encode_utf16().collect::<Vec<_>>(),"timestamp":"2026-01-01T00:00:00.000Z"},
+        ]}),
+        json!({"nodes":nodes,"leaf":"a","steps":[key("\u{1b}[97u"), key("\u{1b}[27;2;32~"), key("n")]}),
+    ];
+    tokio::task::LocalSet::new().run_until(compare(cases)).await;
+}

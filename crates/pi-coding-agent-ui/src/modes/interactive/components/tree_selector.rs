@@ -1075,6 +1075,8 @@ impl TreeList {
                 break;
             }
         }
+        // The labeled-only filter and label search depend on labels.
+        self.apply_filter();
     }
 
     fn get_status_labels(&self) -> JsString {
@@ -1396,12 +1398,8 @@ impl TreeList {
         } else if keybindings.matches(key_data, "app.tree.toggleLabelTimestamp") {
             self.show_label_timestamps = !self.show_label_timestamps;
         } else {
-            let has_control_chars = key_data.units().iter().copied().any(|character| {
-                let code = u32::from(character);
-                code < 32 || code == 0x7f || (0x80..=0x9f).contains(&code)
-            });
-            if !has_control_chars && !key_data.is_empty() {
-                self.search_query.push_str(key_data);
+            if let Some(text) = pi_tui::decode_typed_text(key_data) {
+                self.search_query.push_str(&text);
                 self.folded_nodes.clear();
                 self.apply_filter();
             }
