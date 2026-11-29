@@ -94,161 +94,8 @@ fn oracle_for() -> oracle::TsOracle {
 async fn dispatch(temp_dir: &str) -> Value {
     let runtime = support::runtime();
     let logs = Arc::new(Mutex::new(Vec::new()));
-    let l = Arc::clone(&logs);
-    let a = support::extension(&runtime, temp_dir, &path_in(temp_dir, "a.ts"), move |api| {
-        let l1 = Arc::clone(&l);
-        api.on_agent_start(h!(AgentStartEvent, [l1], |_e, _c| {
-            support::log(&l1, "e1:agent_start");
-            Ok(None)
-        }))
-        .unwrap();
-        let l2 = Arc::clone(&l1);
-        api.on_agent_end(h!(AgentEndEvent, [l2], |e, _c| {
-            support::log(&l2, format!("e1:agent_end:{}", e.messages.len()));
-            Ok(None)
-        }))
-        .unwrap();
-        let l3 = Arc::clone(&l1);
-        api.on_context(h!(ContextEvent, [l3], |e, _c| {
-            support::log(&l3, format!("e1:context:{}", e.messages.len()));
-            let mut messages = e.messages.clone();
-            messages.push(support::custom_message_with("custom", "e1", "x", 1));
-            Ok(Some(ContextEventResult {
-                messages: Some(messages),
-            }))
-        }))
-        .unwrap();
-        let l4 = Arc::clone(&l1);
-        api.on_tool_result(h!(ToolResultEvent, [l4], |e, _c| {
-            support::log(&l4, format!("e1:tool_result:{}", e.content.len()));
-            let mut content = e.content.clone();
-            content.push(TextOrImageContent::Text(TextContent::new("e1")));
-            Ok(Some(ToolResultEventResult {
-                content: Some(content),
-                details: Some(JsValue::from(json!({"e1": true}))),
-                is_error: None,
-                usage: None,
-            }))
-        }))
-        .unwrap();
-        let l5 = Arc::clone(&l1);
-        api.on_before_agent_start(h!(BeforeAgentStartEvent, [l5], |_e, ctx| {
-            support::log(
-                &l5,
-                encode_node_utf8(&js_format!(
-                    "e1:before_agent_start:{}",
-                    ctx.get_system_prompt().unwrap()
-                )),
-            );
-            Ok(Some(BeforeAgentStartEventResult {
-                system_prompt: Some(js_format!("{}|e1", ctx.get_system_prompt().unwrap())),
-                message: None,
-            }))
-        }))
-        .unwrap();
-        api.on_input(h!(InputEvent, |e, _c| {
-            Ok(Some(InputEventResult::Transform {
-                text: js_format!("{}[e1]", e.text),
-                images: None,
-            }))
-        }))
-        .unwrap();
-        api.on_tool_call(h!(ToolCallEvent, |_e, _c| {
-            Ok(Some(ToolCallEventResult {
-                reason: Some(JsString::from("e1")),
-                ..Default::default()
-            }))
-        }))
-        .unwrap();
-        api.on_resources_discover(h!(ResourcesDiscoverEvent, |_e, _c| {
-            Ok(Some(ResourcesDiscoverResult {
-                skill_paths: Some(vec![JsString::from("s1")]),
-                prompt_paths: Some(vec![JsString::from("p1")]),
-                theme_paths: None,
-            }))
-        }))
-        .unwrap();
-        let l6 = Arc::clone(&l1);
-        api.on_user_bash(h!(UserBashEvent, [l6], |e, _c| {
-            support::log(&l6, encode_node_utf8(&js_format!("e1:user_bash:{}", e.command)));
-            Ok(Some(UserBashEventResult {
-                operations: None,
-                result: Some(JsValue::from(
-                    json!({"output": "r1", "exitCode": 0, "cancelled": false, "truncated": false}),
-                )),
-            }))
-        }))
-        .unwrap();
-        let l7 = Arc::clone(&l1);
-        api.on_message_end(h!(MessageEndEvent, [l7], |e, _c| {
-            support::log(
-                &l7,
-                encode_node_utf8(&js_format!("e1:message_end:{}", e.message.role())),
-            );
-            Ok(Some(MessageEndEventResult {
-                message: Some(e.message.clone()),
-            }))
-        }))
-        .unwrap();
-    })
-    .await;
-
-    let l = Arc::clone(&logs);
-    let b = support::extension(&runtime, temp_dir, &path_in(temp_dir, "b.ts"), move |api| {
-        let l1 = Arc::clone(&l);
-        api.on_agent_start(h!(AgentStartEvent, [l1], |_e, _c| {
-            support::log(&l1, "e2:agent_start");
-            Ok(None)
-        }))
-        .unwrap();
-        let l2 = Arc::clone(&l);
-        api.on_context(h!(ContextEvent, [l2], |e, _c| {
-            support::log(&l2, format!("e2:context:{}", e.messages.len()));
-            let mut messages = e.messages.clone();
-            messages.push(support::custom_message_with("custom", "e2", "y", 2));
-            Ok(Some(ContextEventResult {
-                messages: Some(messages),
-            }))
-        }))
-        .unwrap();
-        api.on_tool_result(h!(ToolResultEvent, |e, _c| {
-            let mut content = e.content.clone();
-            content.push(TextOrImageContent::Text(TextContent::new("e2")));
-            Ok(Some(ToolResultEventResult {
-                content: Some(content),
-                details: None,
-                is_error: None,
-                usage: None,
-            }))
-        }))
-        .unwrap();
-        api.on_before_agent_start(h!(BeforeAgentStartEvent, |_e, ctx| {
-            Ok(Some(BeforeAgentStartEventResult {
-                system_prompt: Some(js_format!("{}|e2", ctx.get_system_prompt().unwrap())),
-                message: None,
-            }))
-        }))
-        .unwrap();
-        api.on_input(h!(InputEvent, |e, _c| {
-            Ok(Some(InputEventResult::Transform {
-                text: js_format!("{}[e2]", e.text),
-                images: None,
-            }))
-        }))
-        .unwrap();
-        api.on_tool_call(h!(ToolCallEvent, |_e, _c| Ok(None))).unwrap();
-        api.on_resources_discover(h!(ResourcesDiscoverEvent, |_e, _c| {
-            Ok(Some(ResourcesDiscoverResult {
-                skill_paths: None,
-                prompt_paths: None,
-                theme_paths: Some(vec![JsString::from("t2")]),
-            }))
-        }))
-        .unwrap();
-        api.on_message_end(h!(MessageEndEvent, |_e, _c| Ok(None))).unwrap();
-    })
-    .await;
-
+    let a = dispatch_extension_a(&runtime, temp_dir, &logs).await;
+    let b = dispatch_extension_b(&runtime, temp_dir, &logs).await;
     let mut runner = support::runner_for(vec![a, b], temp_dir, runtime.clone(), support::model_registry().await);
     let errors = error_log(&runner);
     support::bind(&mut runner);
@@ -341,6 +188,171 @@ async fn dispatch(temp_dir: &str) -> Value {
     steps.push(json!({"log": logs.lock().unwrap().clone()}));
 
     json!({"steps": steps, "errors": errors_value(&errors)})
+}
+
+async fn dispatch_extension_a(runtime: &ExtensionRuntime, temp_dir: &str, logs: &Arc<Mutex<Vec<String>>>) -> Extension {
+    let l = Arc::clone(logs);
+    let a = support::extension(runtime, temp_dir, &path_in(temp_dir, "a.ts"), move |api| {
+        let l1 = Arc::clone(&l);
+        api.on_agent_start(h!(AgentStartEvent, [l1], |_e, _c| {
+            support::log(&l1, "e1:agent_start");
+            Ok(None)
+        }))
+        .unwrap();
+        let l2 = Arc::clone(&l1);
+        api.on_agent_end(h!(AgentEndEvent, [l2], |e, _c| {
+            support::log(&l2, format!("e1:agent_end:{}", e.messages.len()));
+            Ok(None)
+        }))
+        .unwrap();
+        let l3 = Arc::clone(&l1);
+        api.on_context(h!(ContextEvent, [l3], |e, _c| {
+            support::log(&l3, format!("e1:context:{}", e.messages.len()));
+            let mut messages = e.messages.clone();
+            messages.push(support::custom_message_with("custom", "e1", "x", 1));
+            Ok(Some(ContextEventResult {
+                messages: Some(messages),
+            }))
+        }))
+        .unwrap();
+        let l4 = Arc::clone(&l1);
+        api.on_tool_result(h!(ToolResultEvent, [l4], |e, _c| {
+            support::log(&l4, format!("e1:tool_result:{}", e.content.len()));
+            let mut content = e.content.clone();
+            content.push(TextOrImageContent::Text(TextContent::new("e1")));
+            Ok(Some(ToolResultEventResult {
+                content: Some(content),
+                details: Some(JsValue::from(json!({"e1": true}))),
+                is_error: None,
+                usage: None,
+            }))
+        }))
+        .unwrap();
+        let l5 = Arc::clone(&l1);
+        api.on_before_agent_start(h!(BeforeAgentStartEvent, [l5], |_e, ctx| {
+            support::log(
+                &l5,
+                encode_node_utf8(&js_format!(
+                    "e1:before_agent_start:{}",
+                    ctx.get_system_prompt().unwrap()
+                )),
+            );
+            Ok(Some(BeforeAgentStartEventResult {
+                system_prompt: Some(js_format!("{}|e1", ctx.get_system_prompt().unwrap())),
+                message: None,
+            }))
+        }))
+        .unwrap();
+        register_dispatch_input_and_tool_handlers(api, &l1);
+    })
+    .await;
+    a
+}
+
+fn register_dispatch_input_and_tool_handlers(api: &ExtensionApi, logs: &Arc<Mutex<Vec<String>>>) {
+    api.on_input(h!(InputEvent, |e, _c| {
+        Ok(Some(InputEventResult::Transform {
+            text: js_format!("{}[e1]", e.text),
+            images: None,
+        }))
+    }))
+    .unwrap();
+    api.on_tool_call(h!(ToolCallEvent, |_e, _c| {
+        Ok(Some(ToolCallEventResult {
+            reason: Some(JsString::from("e1")),
+            ..Default::default()
+        }))
+    }))
+    .unwrap();
+    api.on_resources_discover(h!(ResourcesDiscoverEvent, |_e, _c| {
+        Ok(Some(ResourcesDiscoverResult {
+            skill_paths: Some(vec![JsString::from("s1")]),
+            prompt_paths: Some(vec![JsString::from("p1")]),
+            theme_paths: None,
+        }))
+    }))
+    .unwrap();
+    let l6 = Arc::clone(logs);
+    api.on_user_bash(h!(UserBashEvent, [l6], |e, _c| {
+        support::log(&l6, encode_node_utf8(&js_format!("e1:user_bash:{}", e.command)));
+        Ok(Some(UserBashEventResult {
+            operations: None,
+            result: Some(JsValue::from(
+                json!({"output": "r1", "exitCode": 0, "cancelled": false, "truncated": false}),
+            )),
+        }))
+    }))
+    .unwrap();
+    let l7 = Arc::clone(logs);
+    api.on_message_end(h!(MessageEndEvent, [l7], |e, _c| {
+        support::log(
+            &l7,
+            encode_node_utf8(&js_format!("e1:message_end:{}", e.message.role())),
+        );
+        Ok(Some(MessageEndEventResult {
+            message: Some(e.message.clone()),
+        }))
+    }))
+    .unwrap();
+}
+
+async fn dispatch_extension_b(runtime: &ExtensionRuntime, temp_dir: &str, logs: &Arc<Mutex<Vec<String>>>) -> Extension {
+    let l = Arc::clone(logs);
+    let b = support::extension(runtime, temp_dir, &path_in(temp_dir, "b.ts"), move |api| {
+        let l1 = Arc::clone(&l);
+        api.on_agent_start(h!(AgentStartEvent, [l1], |_e, _c| {
+            support::log(&l1, "e2:agent_start");
+            Ok(None)
+        }))
+        .unwrap();
+        let l2 = Arc::clone(&l);
+        api.on_context(h!(ContextEvent, [l2], |e, _c| {
+            support::log(&l2, format!("e2:context:{}", e.messages.len()));
+            let mut messages = e.messages.clone();
+            messages.push(support::custom_message_with("custom", "e2", "y", 2));
+            Ok(Some(ContextEventResult {
+                messages: Some(messages),
+            }))
+        }))
+        .unwrap();
+        api.on_tool_result(h!(ToolResultEvent, |e, _c| {
+            let mut content = e.content.clone();
+            content.push(TextOrImageContent::Text(TextContent::new("e2")));
+            Ok(Some(ToolResultEventResult {
+                content: Some(content),
+                details: None,
+                is_error: None,
+                usage: None,
+            }))
+        }))
+        .unwrap();
+        api.on_before_agent_start(h!(BeforeAgentStartEvent, |_e, ctx| {
+            Ok(Some(BeforeAgentStartEventResult {
+                system_prompt: Some(js_format!("{}|e2", ctx.get_system_prompt().unwrap())),
+                message: None,
+            }))
+        }))
+        .unwrap();
+        api.on_input(h!(InputEvent, |e, _c| {
+            Ok(Some(InputEventResult::Transform {
+                text: js_format!("{}[e2]", e.text),
+                images: None,
+            }))
+        }))
+        .unwrap();
+        api.on_tool_call(h!(ToolCallEvent, |_e, _c| Ok(None))).unwrap();
+        api.on_resources_discover(h!(ResourcesDiscoverEvent, |_e, _c| {
+            Ok(Some(ResourcesDiscoverResult {
+                skill_paths: None,
+                prompt_paths: None,
+                theme_paths: Some(vec![JsString::from("t2")]),
+            }))
+        }))
+        .unwrap();
+        api.on_message_end(h!(MessageEndEvent, |_e, _c| Ok(None))).unwrap();
+    })
+    .await;
+    b
 }
 
 async fn errors_scenario(temp_dir: &str) -> Value {
@@ -851,8 +863,61 @@ fn compaction_preparation() -> CompactionPreparation {
 async fn session_events_scenario(temp_dir: &str) -> Value {
     let runtime = support::runtime();
     let logs = Arc::new(Mutex::new(Vec::new()));
-    let l = Arc::clone(&logs);
-    let a = support::extension(&runtime, temp_dir, &path_in(temp_dir, "a.ts"), move |api| {
+    let a = session_event_extension(&runtime, temp_dir, &logs).await;
+    let mut runner = support::runner_for(vec![a], temp_dir, runtime, support::model_registry().await);
+    support::bind(&mut runner);
+    let mut steps = Vec::new();
+
+    let mut switch = ExtensionEvent::SessionBeforeSwitch(SessionBeforeSwitchEvent {
+        reason: SessionSwitchReason::New,
+        target_session_file: Some(JsString::from("/tmp/s.jsonl")),
+    });
+    steps.push(json!({"switch": runner.emit(&mut switch).await.session_before_switch()}));
+
+    let mut fork = ExtensionEvent::SessionBeforeFork(SessionBeforeForkEvent {
+        entry_id: JsString::from("e"),
+        position: ForkPosition::At,
+    });
+    steps.push(json!({"fork": runner.emit(&mut fork).await.session_before_fork()}));
+
+    let preparation = compaction_preparation();
+    let mut before_compact = ExtensionEvent::SessionBeforeCompact(SessionBeforeCompactEvent {
+        preparation: preparation.clone(),
+        branch_entries: Vec::<SessionEntry>::new(),
+        custom_instructions: None,
+        reason: CompactionReason::Manual,
+        will_retry: false,
+        signal: None,
+    });
+    steps.push(json!({"beforeCompact": runner.emit(&mut before_compact).await.session_before_compact()}));
+
+    let mut compaction = ExtensionEvent::Compaction(CompactionEvent {
+        preparation,
+        branch_entries: Vec::new(),
+        custom_instructions: None,
+        reason: CompactionReason::Manual,
+        will_retry: false,
+        signal: None,
+    });
+    steps.push(json!({"compaction": runner.emit(&mut compaction).await.compaction()}));
+
+    let mut source = ExtensionEvent::SessionCompactionSource(SessionCompactionSourceEvent {
+        reason: CompactionReason::Manual,
+        will_retry: false,
+    });
+    steps.push(json!({"source": runner.emit(&mut source).await.session_compaction_source()}));
+
+    steps.push(json!({"log": logs.lock().unwrap().clone()}));
+    json!({"steps": steps, "errors": []})
+}
+
+async fn session_event_extension(
+    runtime: &ExtensionRuntime,
+    temp_dir: &str,
+    logs: &Arc<Mutex<Vec<String>>>,
+) -> Extension {
+    let l = Arc::clone(logs);
+    let a = support::extension(runtime, temp_dir, &path_in(temp_dir, "a.ts"), move |api| {
         let l1 = Arc::clone(&l);
         api.on_session_before_switch(h!(SessionBeforeSwitchEvent, [l1], |_e, _c| {
             support::log(&l1, "switch:a");
@@ -933,51 +998,7 @@ async fn session_events_scenario(temp_dir: &str) -> Value {
         .unwrap();
     })
     .await;
-    let mut runner = support::runner_for(vec![a], temp_dir, runtime, support::model_registry().await);
-    support::bind(&mut runner);
-    let mut steps = Vec::new();
-
-    let mut switch = ExtensionEvent::SessionBeforeSwitch(SessionBeforeSwitchEvent {
-        reason: SessionSwitchReason::New,
-        target_session_file: Some(JsString::from("/tmp/s.jsonl")),
-    });
-    steps.push(json!({"switch": runner.emit(&mut switch).await.session_before_switch()}));
-
-    let mut fork = ExtensionEvent::SessionBeforeFork(SessionBeforeForkEvent {
-        entry_id: JsString::from("e"),
-        position: ForkPosition::At,
-    });
-    steps.push(json!({"fork": runner.emit(&mut fork).await.session_before_fork()}));
-
-    let preparation = compaction_preparation();
-    let mut before_compact = ExtensionEvent::SessionBeforeCompact(SessionBeforeCompactEvent {
-        preparation: preparation.clone(),
-        branch_entries: Vec::<SessionEntry>::new(),
-        custom_instructions: None,
-        reason: CompactionReason::Manual,
-        will_retry: false,
-        signal: None,
-    });
-    steps.push(json!({"beforeCompact": runner.emit(&mut before_compact).await.session_before_compact()}));
-
-    let mut compaction = ExtensionEvent::Compaction(CompactionEvent {
-        preparation,
-        branch_entries: Vec::new(),
-        custom_instructions: None,
-        reason: CompactionReason::Manual,
-        will_retry: false,
-        signal: None,
-    });
-    steps.push(json!({"compaction": runner.emit(&mut compaction).await.compaction()}));
-
-    let mut source = ExtensionEvent::SessionCompactionSource(SessionCompactionSourceEvent {
-        reason: CompactionReason::Manual,
-        will_retry: false,
-    });
-    steps.push(json!({"source": runner.emit(&mut source).await.session_compaction_source()}));
-
-    steps.push(json!({"log": logs.lock().unwrap().clone()}));
-    json!({"steps": steps, "errors": []})
+    a
 }
 
 async fn mutations_scenario(temp_dir: &str) -> Value {

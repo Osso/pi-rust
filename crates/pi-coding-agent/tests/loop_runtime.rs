@@ -84,20 +84,7 @@ async fn run_case(ops: &Value) -> Value {
                 Ok(())
             }
             "state" => {
-                if let Some(idle) = op["idle"].as_bool() {
-                    harness.idle.store(idle, Ordering::SeqCst);
-                }
-                if let Some(pending) = op["pending"].as_bool() {
-                    harness.pending.store(pending, Ordering::SeqCst);
-                }
-                if let Some(id) = op["sessionId"].as_string() {
-                    lock_session_manager(&manager)
-                        .new_session(Some(NewSessionOptions {
-                            id: Some(id.clone()),
-                            ..Default::default()
-                        }))
-                        .expect("session switch");
-                }
+                apply_loop_state(op, &harness, &manager);
                 Ok(())
             }
             "message_end" => {
@@ -110,58 +97,21 @@ async fn run_case(ops: &Value) -> Value {
                 }
                 Ok(())
             }
-            "end" => {
-                let message = if op["include"].as_bool() == Some(true) {
-                    let sends = sends.lock().unwrap();
-                    loop_prompt_message(&sends, op["old"].as_bool() == Some(true))
-                } else {
-                    None
-                };
-                if let Some(message) = message.as_ref() {
-                    harness
-                        .runner
-                        .emit_message_end(MessageEndEvent {
-                            message: message.clone(),
-                        })
-                        .await;
-                }
-                if op["continuation"].as_bool() == Some(true) {
-                    if let Some(handler) = handlers.agent_end.first() {
-                        handler
-                            .call(
-                                AgentEndEvent {
-                                    messages: message.into_iter().collect(),
-                                    session_continuation: Some(AgentEndSessionContinuation::CwdRelocation),
-                                },
-                                harness.context(),
-                            )
-                            .await
-                            .map(|_| ())
-                    } else {
-                        Ok(())
-                    }
-                } else if let Some(handler) = handlers.agent_settled.first() {
-                    handler.call(AgentSettledEvent {}, harness.context()).await.map(|_| ())
-                } else {
-                    Ok(())
-                }
-            }
-            "shutdown" => handlers.session_shutdown[0]
-                .call(
-                    SessionShutdownEvent {
-                        reason: pi_coding_agent::core::extensions::types::SessionShutdownReason::Quit,
-                        target_session_file: None,
-                        close_transcript: None,
-                    },
-                    harness.context(),
-                )
-                .await
-                .map(|_| ()),
+            "end" => emit_loop_terminal_event(op, &harness, &handlers, &sends).await,
+            "shutdown" => emit_loop_shutdown(&harness, &handlers).await,
             _ => panic!("unknown op"),
         };
         steps.push(json!({"sent": sends.lock().unwrap().len(), "error": result.err().map(|error| error.message)}));
     }
     let sends = sends.lock().unwrap().clone();
+    emit_loop_shutdown(&harness, &handlers).await.expect("cleanup");
+    json!({"steps": steps, "sends": sends})
+}
+
+async fn emit_loop_shutdown(
+    harness: &Harness,
+    handlers: &pi_coding_agent::core::extensions::types::ExtensionHandlers,
+) -> Result<(), pi_coding_agent::core::extensions::types::HandlerError> {
     handlers.session_shutdown[0]
         .call(
             SessionShutdownEvent {
@@ -172,8 +122,70 @@ async fn run_case(ops: &Value) -> Value {
             harness.context(),
         )
         .await
-        .expect("cleanup");
-    json!({"steps": steps, "sends": sends})
+        .map(|_| ())
+}
+
+fn apply_loop_state(
+    op: &Value,
+    harness: &Harness,
+    manager: &pi_coding_agent::core::session_manager::SharedSessionManager,
+) {
+    if let Some(idle) = op["idle"].as_bool() {
+        harness.idle.store(idle, Ordering::SeqCst);
+    }
+    if let Some(pending) = op["pending"].as_bool() {
+        harness.pending.store(pending, Ordering::SeqCst);
+    }
+    if let Some(id) = op["sessionId"].as_string() {
+        lock_session_manager(manager)
+            .new_session(Some(NewSessionOptions {
+                id: Some(id.clone()),
+                ..Default::default()
+            }))
+            .expect("session switch");
+    }
+}
+
+async fn emit_loop_terminal_event(
+    op: &Value,
+    harness: &Harness,
+    handlers: &pi_coding_agent::core::extensions::types::ExtensionHandlers,
+    sends: &Mutex<Vec<Value>>,
+) -> Result<(), pi_coding_agent::core::extensions::types::HandlerError> {
+    let message = if op["include"].as_bool() == Some(true) {
+        let sends = sends.lock().unwrap();
+        loop_prompt_message(&sends, op["old"].as_bool() == Some(true))
+    } else {
+        None
+    };
+    if let Some(message) = message.as_ref() {
+        harness
+            .runner
+            .emit_message_end(MessageEndEvent {
+                message: message.clone(),
+            })
+            .await;
+    }
+    if op["continuation"].as_bool() == Some(true) {
+        if let Some(handler) = handlers.agent_end.first() {
+            handler
+                .call(
+                    AgentEndEvent {
+                        messages: message.into_iter().collect(),
+                        session_continuation: Some(AgentEndSessionContinuation::CwdRelocation),
+                    },
+                    harness.context(),
+                )
+                .await
+                .map(|_| ())
+        } else {
+            Ok(())
+        }
+    } else if let Some(handler) = handlers.agent_settled.first() {
+        handler.call(AgentSettledEvent {}, harness.context()).await.map(|_| ())
+    } else {
+        Ok(())
+    }
 }
 
 #[tokio::test(start_paused = true)]

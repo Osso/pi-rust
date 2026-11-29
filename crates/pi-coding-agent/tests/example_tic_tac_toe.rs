@@ -156,9 +156,7 @@ use extension_support as scheduler;
 
 #[tokio::test(start_paused = true)]
 async fn sibling_moves_finish_before_play_through_real_agent_scheduler() {
-    use pi_agent_core::agent::{AgentContext, AgentEvent, AgentLoopConfig, AgentMessage, StreamFn, agent_loop};
-    use pi_ai::types::{AssistantContent, AssistantMessage, AssistantMessageEvent, DoneReason, StopReason, ToolCall};
-    use pi_ai::utils::event_stream::create_assistant_message_event_stream;
+    use pi_agent_core::agent::{AgentContext, AgentEvent, AgentLoopConfig, AgentMessage, agent_loop};
     use pi_coding_agent::core::extensions::*;
     let temp = tempfile::tempdir().unwrap();
     let cwd = temp.path().to_str().unwrap();
@@ -202,38 +200,7 @@ async fn sibling_moves_finish_before_play_through_real_agent_scheduler() {
         runner.get_tool_definition("tic_tac_toe").unwrap(),
         &runner,
     );
-    let mut turn = AssistantMessage::empty("openai-responses", "fixture", "fixture", 0.0);
-    turn.stop_reason = StopReason::ToolUse;
-    turn.content = ["move_down", "move_right", "play"]
-        .into_iter()
-        .enumerate()
-        .map(|(index, action)| {
-            AssistantContent::ToolCall(ToolCall::new(
-                index.to_string(),
-                "tic_tac_toe",
-                (json!({"action":action}).as_object().unwrap().clone())
-                    .into_iter()
-                    .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
-                    .collect::<pi_js_compat::js_json::JsObject>(),
-            ))
-        })
-        .collect();
-    let turn = Arc::new(std::sync::Mutex::new(Some(turn)));
-    let stream_fn: StreamFn = Arc::new(move |_, _, _| {
-        let turn = turn.lock().unwrap().take();
-        Box::pin(async move {
-            let (sender, stream) = create_assistant_message_event_stream();
-            let (reason, message) = match turn {
-                Some(turn) => (DoneReason::ToolUse, turn),
-                None => (
-                    DoneReason::Stop,
-                    AssistantMessage::empty("openai-responses", "fixture", "fixture", 0.0),
-                ),
-            };
-            sender.push(AssistantMessageEvent::Done { reason, message });
-            Ok(stream)
-        })
-    });
+    let stream_fn = scripted_sibling_moves();
     let model = serde_json::from_value(json!({"id":"fixture","name":"Fixture","api":"openai-responses","provider":"fixture","baseUrl":"https://invalid.test","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":8192,"maxTokens":1024})).unwrap();
     let mut config = AgentLoopConfig::new(
         model,
@@ -271,6 +238,10 @@ async fn sibling_moves_finish_before_play_through_real_agent_scheduler() {
         ["0", "1", "2"]
     );
     assert!(started.elapsed() >= std::time::Duration::from_millis(600));
+    assert_scheduled_move_results(&results);
+}
+
+fn assert_scheduled_move_results(results: &[pi_ai::types::ToolResultMessage]) {
     let final_state = results[2].details.as_ref().unwrap();
     assert_eq!(
         final_state["board"],
@@ -295,6 +266,45 @@ async fn sibling_moves_finish_before_play_through_real_agent_scheduler() {
     assert_eq!(final_state["agentCursorRow"], pi_js_compat::js_json!(0));
     assert_eq!(final_state["agentCursorCol"], pi_js_compat::js_json!(0));
     assert_eq!(final_state["currentTurn"], pi_js_compat::js_json!("X"));
+}
+
+fn scripted_sibling_moves() -> pi_agent_core::agent::StreamFn {
+    use pi_agent_core::agent::StreamFn;
+    use pi_ai::types::{AssistantContent, AssistantMessage, AssistantMessageEvent, DoneReason, StopReason, ToolCall};
+    use pi_ai::utils::event_stream::create_assistant_message_event_stream;
+    let mut turn = AssistantMessage::empty("openai-responses", "fixture", "fixture", 0.0);
+    turn.stop_reason = StopReason::ToolUse;
+    turn.content = ["move_down", "move_right", "play"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, action)| {
+            AssistantContent::ToolCall(ToolCall::new(
+                index.to_string(),
+                "tic_tac_toe",
+                (json!({"action":action}).as_object().unwrap().clone())
+                    .into_iter()
+                    .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
+                    .collect::<pi_js_compat::js_json::JsObject>(),
+            ))
+        })
+        .collect();
+    let turn = Arc::new(std::sync::Mutex::new(Some(turn)));
+    let stream_fn: StreamFn = Arc::new(move |_, _, _| {
+        let turn = turn.lock().unwrap().take();
+        Box::pin(async move {
+            let (sender, stream) = create_assistant_message_event_stream();
+            let (reason, message) = match turn {
+                Some(turn) => (DoneReason::ToolUse, turn),
+                None => (
+                    DoneReason::Stop,
+                    AssistantMessage::empty("openai-responses", "fixture", "fixture", 0.0),
+                ),
+            };
+            sender.push(AssistantMessageEvent::Done { reason, message });
+            Ok(stream)
+        })
+    });
+    stream_fn
 }
 
 // Shared support is compiled once per integration target.

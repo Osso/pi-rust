@@ -211,7 +211,11 @@ async fn modes_dispatch_and_streaming_match_pinned_real_extension_runtime() {
             expected["updateCount"].as_u64().unwrap() as usize
         );
     }
-    let journal = std::fs::read_to_string(temp.path().join("journal.jsonl")).unwrap();
+    assert_child_invocation_records(temp.path());
+}
+
+fn assert_child_invocation_records(dir: &std::path::Path) {
+    let journal = std::fs::read_to_string(dir.join("journal.jsonl")).unwrap();
     let records = journal
         .lines()
         .map(|s| serde_json::from_str::<Value>(s).unwrap())
@@ -387,50 +391,7 @@ async fn check_renderers(running: bool, ties: bool) {
             ("SUBAGENT_FIXTURE", script.into_os_string()),
         ],
     );
-    let mut content = vec![];
-    for (name, args) in [
-        ("bash", json!({"command":"echo concrete"})),
-        ("read", json!({"path":"/tmp/input","offset":3,"limit":2})),
-        ("write", json!({"path":"/tmp/out","content":"a\nb"})),
-        ("edit", json!({"path":"/tmp/out"})),
-        ("ls", json!({"path":"/tmp"})),
-        ("grep", json!({"pattern":"needle","path":"/tmp"})),
-        ("find", json!({"pattern":"*.rs","path":"/tmp"})),
-        ("other", json!({"x":1})),
-    ] {
-        content.push(json!({"type":"toolCall","name":name,"arguments":args}));
-    }
-    content.push(json!({"type":"text","text":"final\nsecond\nthird\nfourth"}));
-    let mut row = json!({"agent":"scout","agentSource":"user","task":"the task","exitCode":0,"messages":[{"role":"assistant","content":content}],"usage":{"input":1234,"output":12000,"cacheRead":3,"cacheWrite":1,"cost":0.125,"turns":2,"contextTokens":20000},"model":"fixture/model","step":1});
-    if ties {
-        row["usage"]["input"] = json!(1250);
-        row["usage"]["output"] = json!(1250000);
-        row["usage"]["cost"] = json!(0.03125);
-    }
-    let mut renders = vec![
-        json!({"args":{}}),
-        json!({"args":{"agent":"scout","task":"long ".repeat(20)}}),
-        json!({"args":{"chain":(0..4).map(|_|json!({"agent":"scout","task":"before {previous}"})).collect::<Vec<_>>()}}),
-        json!({"args":{"tasks":(0..4).map(|_|json!({"agent":"scout","task":"x"})).collect::<Vec<_>>()}}),
-    ];
-    for mode in ["single", "chain", "parallel"] {
-        for expanded in [false, true] {
-            renders.push(json!({"result":{"content":[{"type":"text","text":"fallback"}],"details":{"mode":mode,"results":[row.clone()]}},"expanded":expanded}));
-        }
-    }
-    if running {
-        let mut partial = row.clone();
-        partial["exitCode"] = json!(-1);
-        partial["messages"] = json!([]);
-        renders.push(json!({"result":{"content":[],"details":{"mode":"parallel","results":[partial]}},"expanded":true,"partial":true}));
-    }
-    let mut error = row.clone();
-    error["exitCode"] = json!(2);
-    error["stopReason"] = json!("error");
-    error["errorMessage"] = json!("failed");
-    renders.push(json!({"result":{"content":[],"details":{"mode":"parallel","results":[error,row]}},"expanded":true}));
-    renders.push(json!({"result":{"content":[{"type":"text","text":"no details"}]},"expanded":false}));
-    renders.push(json!({"args":{"agent":"scout","task":format!("{}🚀", "a".repeat(59))}}));
+    let renders = subagent_render_cases(running, ties);
     let expected: JsValue = ts.request(&pi_js_compat::js_json!({"cwd":temp.path(),"renders":renders}));
     let theme = pi_coding_agent::modes::interactive::theme::Theme::new(
         &[
@@ -495,6 +456,54 @@ async fn check_renderers(running: bool, ties: bool) {
             .collect::<Vec<_>>();
         assert_eq!(pi_js_compat::js_json!(actual), expected["renders"][i], "render {i}");
     }
+}
+
+fn subagent_render_cases(running: bool, ties: bool) -> Vec<Value> {
+    let mut content = vec![];
+    for (name, args) in [
+        ("bash", json!({"command":"echo concrete"})),
+        ("read", json!({"path":"/tmp/input","offset":3,"limit":2})),
+        ("write", json!({"path":"/tmp/out","content":"a\nb"})),
+        ("edit", json!({"path":"/tmp/out"})),
+        ("ls", json!({"path":"/tmp"})),
+        ("grep", json!({"pattern":"needle","path":"/tmp"})),
+        ("find", json!({"pattern":"*.rs","path":"/tmp"})),
+        ("other", json!({"x":1})),
+    ] {
+        content.push(json!({"type":"toolCall","name":name,"arguments":args}));
+    }
+    content.push(json!({"type":"text","text":"final\nsecond\nthird\nfourth"}));
+    let mut row = json!({"agent":"scout","agentSource":"user","task":"the task","exitCode":0,"messages":[{"role":"assistant","content":content}],"usage":{"input":1234,"output":12000,"cacheRead":3,"cacheWrite":1,"cost":0.125,"turns":2,"contextTokens":20000},"model":"fixture/model","step":1});
+    if ties {
+        row["usage"]["input"] = json!(1250);
+        row["usage"]["output"] = json!(1250000);
+        row["usage"]["cost"] = json!(0.03125);
+    }
+    let mut renders = vec![
+        json!({"args":{}}),
+        json!({"args":{"agent":"scout","task":"long ".repeat(20)}}),
+        json!({"args":{"chain":(0..4).map(|_|json!({"agent":"scout","task":"before {previous}"})).collect::<Vec<_>>()}}),
+        json!({"args":{"tasks":(0..4).map(|_|json!({"agent":"scout","task":"x"})).collect::<Vec<_>>()}}),
+    ];
+    for mode in ["single", "chain", "parallel"] {
+        for expanded in [false, true] {
+            renders.push(json!({"result":{"content":[{"type":"text","text":"fallback"}],"details":{"mode":mode,"results":[row.clone()]}},"expanded":expanded}));
+        }
+    }
+    if running {
+        let mut partial = row.clone();
+        partial["exitCode"] = json!(-1);
+        partial["messages"] = json!([]);
+        renders.push(json!({"result":{"content":[],"details":{"mode":"parallel","results":[partial]}},"expanded":true,"partial":true}));
+    }
+    let mut error = row.clone();
+    error["exitCode"] = json!(2);
+    error["stopReason"] = json!("error");
+    error["errorMessage"] = json!("failed");
+    renders.push(json!({"result":{"content":[],"details":{"mode":"parallel","results":[error,row]}},"expanded":true}));
+    renders.push(json!({"result":{"content":[{"type":"text","text":"no details"}]},"expanded":false}));
+    renders.push(json!({"args":{"agent":"scout","task":format!("{}🚀", "a".repeat(59))}}));
+    renders
 }
 
 // Shared support is compiled once per integration target.

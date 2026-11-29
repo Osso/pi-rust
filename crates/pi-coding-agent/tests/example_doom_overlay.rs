@@ -258,15 +258,7 @@ impl ExtensionUiContext for Ui {
                     .unwrap_or_else(|| vec![json!({"input":"q"})]);
                 for step in steps {
                     if let Some(width) = step["render"].as_u64() {
-                        let frame = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            component.render(width as usize)
-                        })) {
-                            Ok(frame) => json!(frame),
-                            Err(error) => {
-                                json!({"error":pi_coding_agent::utils::uncaught::format_uncaught(error.as_ref())})
-                            }
-                        };
-                        trace.lock().unwrap().push(json!(["render", width, frame]));
+                        record_render_frame(component.as_ref(), width, &trace);
                     }
                     if let Some(data) = step["input"].as_str() {
                         let data = step["units"]
@@ -312,6 +304,16 @@ impl ExtensionUiContext for Ui {
         .boxed()
     }
 }
+fn record_render_frame(component: &dyn ExtensionUiComponent, width: u64, trace: &Trace) {
+    let frame = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| component.render(width as usize))) {
+        Ok(frame) => json!(frame),
+        Err(error) => {
+            json!({"error":pi_coding_agent::utils::uncaught::format_uncaught(error.as_ref())})
+        }
+    };
+    trace.lock().unwrap().push(json!(["render", width, frame]));
+}
+
 fn record_overlay_options(options: Option<ExtensionUiCustomOptions>, trace: &Trace) {
     let options = options.unwrap();
     let overlay = options.overlay_options.unwrap()();

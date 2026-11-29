@@ -304,17 +304,7 @@ impl ExtensionUiContext for Ui {
                     cloned
                 });
                 if script["rawPanelProbe"] == true {
-                    let panel = PANELS.with(|ps| ps.borrow()[0].clone());
-                    for unit in [0xd800, 0xdc00] {
-                        let raw = JsString::from_utf16(vec![unit]);
-                        panel.component.handle_input(&raw);
-                        let frame = JsString::join(panel.component.render(35), "\n");
-                        assert!(frame.contains(&raw), "typed unit lost in panel frame: {frame:?}");
-                        assert!(!frame.contains("\u{fffd}"), "typed unit replaced: {frame:?}");
-                        panel.component.handle_input(&JsString::from("\x7f"));
-                        let frame = JsString::join(panel.component.render(35), "\n");
-                        assert!(!frame.contains(&raw), "backspace retained typed unit: {frame:?}");
-                    }
+                    assert_raw_panel_input();
                     component.dispose();
                     PANELS.with(|ps| ps.borrow_mut().clear());
                     return Ok(None);
@@ -359,6 +349,20 @@ impl ExtensionUiContext for Ui {
         })
     }
 }
+fn assert_raw_panel_input() {
+    let panel = PANELS.with(|ps| ps.borrow()[0].clone());
+    for unit in [0xd800, 0xdc00] {
+        let raw = JsString::from_utf16(vec![unit]);
+        panel.component.handle_input(&raw);
+        let frame = JsString::join(panel.component.render(35), "\n");
+        assert!(frame.contains(&raw), "typed unit lost in panel frame: {frame:?}");
+        assert!(!frame.contains("\u{fffd}"), "typed unit replaced: {frame:?}");
+        panel.component.handle_input(&JsString::from("\x7f"));
+        let frame = JsString::join(panel.component.render(35), "\n");
+        assert!(!frame.contains(&raw), "backspace retained typed unit: {frame:?}");
+    }
+}
+
 fn mount_stack_overlay(
     factory: &ExtensionUiCustomFactory,
     started: tokio::time::Instant,

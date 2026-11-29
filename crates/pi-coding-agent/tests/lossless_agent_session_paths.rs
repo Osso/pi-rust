@@ -104,6 +104,10 @@ async fn ts_created_raw_session_path_survives_agent_session_persistence_identity
     };
     assert_ne!(os_alias.session_path, target.session_path);
     session.dispose();
+    assert_sdk_reopens_raw_session(path, directory, cwd, runtime).await;
+}
+
+async fn assert_sdk_reopens_raw_session(path: JsString, directory: JsString, cwd: JsString, runtime: ModelRegistry) {
     let reopened = SessionManager::open(&path, Some(&directory), None).unwrap();
     assert_eq!(reopened.get_session_file(), Some(&path));
     let sdk = pi_coding_agent::core::sdk::create_agent_session(pi_coding_agent::core::sdk::CreateAgentSessionOptions {

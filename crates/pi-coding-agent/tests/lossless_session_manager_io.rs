@@ -105,15 +105,7 @@ fn ts_file_load_lookup_tree_context_fork_and_write_remain_lossless() {
     )
     .unwrap();
     let fork_read = request(&mut source, "read", fork.get_session_file().unwrap(), None);
-    let actual_lines: Vec<_> = fork
-        .get_entries()
-        .iter()
-        .map(|entry| serde_json::to_string(entry).unwrap())
-        .collect();
-    assert_eq!(
-        pi_js_compat::js_json::to_value(&actual_lines).unwrap(),
-        *fork_read.get("entries").unwrap()
-    );
+    assert_serialized_entries(&fork, &fork_read);
     manager
         .append_custom_entry(
             &(JsString::from("new") + JsString::from_utf16(vec![0xd800])),
@@ -121,6 +113,10 @@ fn ts_file_load_lookup_tree_context_fork_and_write_remain_lossless() {
         )
         .unwrap();
     let written = request(&mut source, "read", &path, None);
+    assert_serialized_entries(&manager, &written);
+}
+
+fn assert_serialized_entries(manager: &SessionManager, expected: &JsValue) {
     let actual_lines: Vec<_> = manager
         .get_entries()
         .iter()
@@ -128,7 +124,7 @@ fn ts_file_load_lookup_tree_context_fork_and_write_remain_lossless() {
         .collect();
     assert_eq!(
         pi_js_compat::js_json::to_value(&actual_lines).unwrap(),
-        *written.get("entries").unwrap()
+        *expected.get("entries").unwrap()
     );
 }
 

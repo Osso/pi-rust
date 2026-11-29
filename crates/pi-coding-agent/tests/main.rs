@@ -1026,23 +1026,7 @@ async fn runtime_factory_api_key_scope_child() {
         "fixture-key",
     ]));
     let session_manager = SessionManager::in_memory(Some(&JsString::from(&cwd_string)), None).expect("session manager");
-    let trust_store = Arc::new(ProjectTrustStore::new(&JsString::from(&agent_dir_string)).expect("trust store"));
-    let factory = create_runtime_factory(RuntimeFactoryOptions {
-        parsed,
-        agent_dir: JsString::from(agent_dir_string.clone()),
-        startup_default_project_trust: DefaultProjectTrust::Never,
-        startup_ui: None,
-        trust_store,
-        trust_prompt_mode: AppMode::Print,
-        app_mode: AppMode::Print,
-        project_trust_by_cwd: Arc::new(Mutex::new(HashMap::new())),
-        additional_extension_paths: Vec::new(),
-        additional_skill_paths: Vec::new(),
-        additional_prompt_template_paths: Vec::new(),
-        additional_theme_paths: Vec::new(),
-        extension_factories: Vec::new(),
-        orchestration: None,
-    });
+    let factory = key_scope_runtime_factory(parsed, &agent_dir_string);
     let result = factory(CreateAgentSessionRuntimeOptions {
         project_trust_context: None,
         no_supervisor: Some(true),
@@ -1081,23 +1065,7 @@ async fn runtime_factory_api_key_scope_child() {
         "fixture-key",
     ]));
     let session_manager = SessionManager::in_memory(Some(&JsString::from(&cwd_string)), None).expect("session manager");
-    let trust_store = Arc::new(ProjectTrustStore::new(&JsString::from(&agent_dir_string)).expect("trust store"));
-    let factory = create_runtime_factory(RuntimeFactoryOptions {
-        parsed,
-        agent_dir: JsString::from(agent_dir_string.clone()),
-        startup_default_project_trust: DefaultProjectTrust::Never,
-        startup_ui: None,
-        trust_store,
-        trust_prompt_mode: AppMode::Print,
-        app_mode: AppMode::Print,
-        project_trust_by_cwd: Arc::new(Mutex::new(HashMap::new())),
-        additional_extension_paths: Vec::new(),
-        additional_skill_paths: Vec::new(),
-        additional_prompt_template_paths: Vec::new(),
-        additional_theme_paths: Vec::new(),
-        extension_factories: Vec::new(),
-        orchestration: None,
-    });
+    let factory = key_scope_runtime_factory(parsed, &agent_dir_string);
     let result = factory(CreateAgentSessionRuntimeOptions {
         project_trust_context: None,
         no_supervisor: Some(true),
@@ -1125,6 +1093,29 @@ async fn runtime_factory_api_key_scope_child() {
             if key == "fixture-key"
     ));
     result.session.dispose();
+}
+
+fn key_scope_runtime_factory(
+    parsed: pi_coding_agent::cli::args::Args,
+    agent_dir_string: &str,
+) -> pi_coding_agent::core::agent_session_runtime::CreateAgentSessionRuntimeFactory {
+    let trust_store = Arc::new(ProjectTrustStore::new(&JsString::from(agent_dir_string)).expect("trust store"));
+    create_runtime_factory(RuntimeFactoryOptions {
+        parsed,
+        agent_dir: JsString::from(agent_dir_string),
+        startup_default_project_trust: DefaultProjectTrust::Never,
+        startup_ui: None,
+        trust_store,
+        trust_prompt_mode: AppMode::Print,
+        app_mode: AppMode::Print,
+        project_trust_by_cwd: Arc::new(Mutex::new(HashMap::new())),
+        additional_extension_paths: Vec::new(),
+        additional_skill_paths: Vec::new(),
+        additional_prompt_template_paths: Vec::new(),
+        additional_theme_paths: Vec::new(),
+        extension_factories: Vec::new(),
+        orchestration: None,
+    })
 }
 
 #[test]
