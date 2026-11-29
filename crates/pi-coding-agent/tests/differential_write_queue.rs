@@ -80,23 +80,8 @@ async fn run_native(input: &JsValue) -> JsValue {
         started: Notify::new(),
         release: Semaphore::new(0),
     });
-    let make_tool = |label, pending| {
-        WriteTool::with_options(
-            root.clone(),
-            WriteToolOptions {
-                operations: Some(Arc::new(Operations {
-                    label,
-                    root: root.clone(),
-                    phase: phase.clone(),
-                    reject: input.get("reject").and_then(JsValue::as_string).cloned(),
-                    gate: pending,
-                    events: events.clone(),
-                })),
-            },
-        )
-    };
-    let first_tool = make_tool("a", Some(gate.clone()));
-    let second_tool = make_tool("b", None);
+    let first_tool = write_tool(input, &root, &phase, "a", Some(gate.clone()), &events);
+    let second_tool = write_tool(input, &root, &phase, "b", None, &events);
     let controller = AbortController::new();
     let path = input
         .get("path")
@@ -189,6 +174,29 @@ async fn run_native(input: &JsValue) -> JsValue {
         Err(error) => panic!("{error}"),
     };
     json!({"before":before,"events":events.lock().unwrap().clone(),"results":[outcome(a, &root),outcome(b, &root)],"content":content})
+}
+
+fn write_tool(
+    input: &JsValue,
+    root: &JsString,
+    phase: &JsString,
+    label: &'static str,
+    gate: Option<Arc<Gate>>,
+    events: &Arc<Mutex<Vec<JsValue>>>,
+) -> WriteTool {
+    WriteTool::with_options(
+        root.clone(),
+        WriteToolOptions {
+            operations: Some(Arc::new(Operations {
+                label,
+                root: root.clone(),
+                phase: phase.clone(),
+                reject: input.get("reject").and_then(JsValue::as_string).cloned(),
+                gate,
+                events: events.clone(),
+            })),
+        },
+    )
 }
 
 #[tokio::test]

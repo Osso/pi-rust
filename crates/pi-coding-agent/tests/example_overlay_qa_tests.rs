@@ -256,27 +256,7 @@ impl ExtensionUiContext for Ui {
         let delay = script["delay"].as_u64().unwrap_or(0);
         let calls = self.calls.clone();
         if let Some(started) = self.mount_clock {
-            calls
-                .lock()
-                .unwrap()
-                .push(json!(["mount", started.elapsed().as_millis()]));
-            let value = Rc::new(RefCell::new(None));
-            let saved = value.clone();
-            let component = factory(
-                ExtensionUiFactoryContext {
-                    tui: ExtensionUiTui::new(Arc::new(Terminal)),
-                    theme: theme(),
-                    keybindings: KeybindingsManager::new(Vec::new(), None),
-                },
-                ExtensionUiDone::new(Rc::new(move |result| *saved.borrow_mut() = result)),
-            )
-            .unwrap()
-            .now_or_never()
-            .expect("stack factory resolves immediately")
-            .unwrap();
-            component.handle_input(&JsString::from("\r"));
-            component.dispose();
-            let value = value.borrow().clone();
+            let value = mount_stack_overlay(&factory, started, &calls);
             return Box::pin(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                 Ok(value)
@@ -351,77 +331,7 @@ impl ExtensionUiContext for Ui {
                     .unwrap()
                     .push(frames(component.as_ref(), width, script["rawUnitArrays"] == true));
                 tokio::task::yield_now().await;
-                for step in script["steps"].as_array().into_iter().flatten() {
-                    if step["ready"] == true {
-                        wait_for_process_ready().await;
-                    }
-                    if let Some(event) = step.get("proc") {
-                        use std::io::Write;
-                        let path = pi_js_compat::process_env::get("OVERLAY_QA_CONTROL").unwrap();
-                        let mut control = std::fs::OpenOptions::new().append(true).open(path).unwrap();
-                        writeln!(control, "{event}").unwrap();
-                    }
-                    if step["exited"] == true {
-                        wait_for_process_exit().await;
-                        tokio::task::yield_now().await;
-                    }
-                    if step["running"] == true {
-                        let frame = JsString::join(component.render(width), "\n");
-                        assert!(
-                            frame.contains("● Running"),
-                            "exit must not finish before stdio closes: {frame:?}"
-                        );
-                        assert!(!frame.contains("✓ Done"));
-                    }
-                    if step["releaseTail"] == true {
-                        let path = pi_js_compat::process_env::get("OVERLAY_QA_CONTROL").unwrap();
-                        std::fs::write(format!("{path}.release"), "release").unwrap();
-                    }
-                    if let Some(text) = step["waitFor"].as_str() {
-                        let mut ready = false;
-                        for _ in 0..2000 {
-                            if JsString::join(component.render(width), "\n").contains(text) {
-                                ready = true;
-                                break;
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(1));
-                            tokio::task::yield_now().await;
-                        }
-                        assert!(ready, "process frame never contained {text}");
-                    }
-                    if step["dispose"] == true {
-                        component.dispose();
-                        if step["reap"] == true {
-                            wait_for_process_exit().await;
-                        }
-                    }
-
-                    if let Some(ms) = step["ms"].as_u64() {
-                        for _ in 0..ms {
-                            tokio::time::advance(std::time::Duration::from_millis(1)).await;
-                            tokio::task::yield_now().await;
-                        }
-                    }
-                    let input = step["key"].as_str().map(JsString::from).or_else(|| {
-                        step["units"].as_array().map(|units| {
-                            JsString::from_utf16(units.iter().map(|u| u.as_u64().unwrap() as u16).collect::<Vec<_>>())
-                        })
-                    });
-                    if let Some(key) = input {
-                        if let Some(index) = step["panel"].as_u64() {
-                            let p = PANELS.with(|ps| ps.borrow()[index as usize].clone());
-                            p.component.handle_input(&key);
-                        } else {
-                            component.handle_input(&key);
-                        }
-                    }
-                    tokio::task::yield_now().await;
-                    calls.lock().unwrap().push(frames(
-                        component.as_ref(),
-                        step["width"].as_u64().unwrap_or(width as u64) as usize,
-                        script["rawUnitArrays"] == true,
-                    ));
-                }
+                drive_overlay_script(component.as_ref(), &script, width, &calls).await;
                 component.invalidate();
                 component.dispose();
                 if let Some(cloned) = cloned {
@@ -449,6 +359,114 @@ impl ExtensionUiContext for Ui {
         })
     }
 }
+fn mount_stack_overlay(
+    factory: &ExtensionUiCustomFactory,
+    started: tokio::time::Instant,
+    calls: &Arc<Mutex<Vec<Value>>>,
+) -> Option<JsValue> {
+    calls
+        .lock()
+        .unwrap()
+        .push(json!(["mount", started.elapsed().as_millis()]));
+    let value = Rc::new(RefCell::new(None));
+    let saved = value.clone();
+    let component = factory(
+        ExtensionUiFactoryContext {
+            tui: ExtensionUiTui::new(Arc::new(Terminal)),
+            theme: theme(),
+            keybindings: KeybindingsManager::new(Vec::new(), None),
+        },
+        ExtensionUiDone::new(Rc::new(move |result| *saved.borrow_mut() = result)),
+    )
+    .unwrap()
+    .now_or_never()
+    .expect("stack factory resolves immediately")
+    .unwrap();
+    component.handle_input(&JsString::from("\r"));
+    component.dispose();
+    let value = value.borrow().clone();
+    value
+}
+
+async fn drive_overlay_script(
+    component: &dyn ExtensionUiComponent,
+    script: &Value,
+    width: usize,
+    calls: &Arc<Mutex<Vec<Value>>>,
+) {
+    for step in script["steps"].as_array().into_iter().flatten() {
+        if step["ready"] == true {
+            wait_for_process_ready().await;
+        }
+        if let Some(event) = step.get("proc") {
+            use std::io::Write;
+            let path = pi_js_compat::process_env::get("OVERLAY_QA_CONTROL").unwrap();
+            let mut control = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+            writeln!(control, "{event}").unwrap();
+        }
+        if step["exited"] == true {
+            wait_for_process_exit().await;
+            tokio::task::yield_now().await;
+        }
+        if step["running"] == true {
+            let frame = JsString::join(component.render(width), "\n");
+            assert!(
+                frame.contains("● Running"),
+                "exit must not finish before stdio closes: {frame:?}"
+            );
+            assert!(!frame.contains("✓ Done"));
+        }
+        if step["releaseTail"] == true {
+            let path = pi_js_compat::process_env::get("OVERLAY_QA_CONTROL").unwrap();
+            std::fs::write(format!("{path}.release"), "release").unwrap();
+        }
+        if let Some(text) = step["waitFor"].as_str() {
+            let mut ready = false;
+            for _ in 0..2000 {
+                if JsString::join(component.render(width), "\n").contains(text) {
+                    ready = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                tokio::task::yield_now().await;
+            }
+            assert!(ready, "process frame never contained {text}");
+        }
+        if step["dispose"] == true {
+            component.dispose();
+            if step["reap"] == true {
+                wait_for_process_exit().await;
+            }
+        }
+
+        if let Some(ms) = step["ms"].as_u64() {
+            for _ in 0..ms {
+                tokio::time::advance(std::time::Duration::from_millis(1)).await;
+                tokio::task::yield_now().await;
+            }
+        }
+        let input = step["key"].as_str().map(JsString::from).or_else(|| {
+            step["units"]
+                .as_array()
+                .map(|units| JsString::from_utf16(units.iter().map(|u| u.as_u64().unwrap() as u16).collect::<Vec<_>>()))
+        });
+        if let Some(key) = input {
+            if let Some(index) = step["panel"].as_u64() {
+                let p = PANELS.with(|ps| ps.borrow()[index as usize].clone());
+                p.component.handle_input(&key);
+            } else {
+                component.handle_input(&key);
+            }
+        }
+        tokio::task::yield_now().await;
+        calls.lock().unwrap().push(frames(
+            component,
+            step["width"].as_u64().unwrap_or(width as u64) as usize,
+            script["rawUnitArrays"] == true,
+        ));
+    }
+}
+
 async fn native(request: &Value) -> Value {
     if request["command"] == "overlay-overflow"
         && let Some(control) = pi_js_compat::process_env::get("OVERLAY_QA_CONTROL")

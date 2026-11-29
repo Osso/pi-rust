@@ -54,32 +54,7 @@ async fn timeout_abort_and_startup_results_match_frozen_client() {
             controller.abort(None);
         }
         let startups = Arc::new(AtomicUsize::new(0));
-        let startup_count = startups.clone();
-        let startup_case = case.clone();
-        let startup_controller = controller.clone();
-        let dependencies = SupervisorClientDependencies {
-            ensure_running: Some(Arc::new(move |_| {
-                startup_count.fetch_add(1, Ordering::SeqCst);
-                let case = startup_case.clone();
-                let controller = startup_controller.clone();
-                Box::pin(async move {
-                    if case["abortStartup"] == JsValue::Bool(true) {
-                        controller.abort(None);
-                    }
-                    if let Some(message) = case["startupError"].as_string() {
-                        return Err(EnsureSupervisorAvailabilityError::Error(NativeNodeError::new(
-                            "Error",
-                            message.clone(),
-                        )));
-                    }
-                    Ok(SupervisorAddress {
-                        session_id: "supervisor-session".into(),
-                        host: None,
-                    })
-                })
-            })),
-            restart_grace_ms: None,
-        };
+        let dependencies = startup_dependencies(&case, &startups, &controller);
         let timer = if case["abortLater"] == JsValue::Bool(true) {
             let controller = controller.clone();
             Some(tokio::spawn(async move {
@@ -131,5 +106,38 @@ async fn timeout_abort_and_startup_results_match_frozen_client() {
         }
         actual["requests"] = JsValue::Array(requests);
         assert_eq!(actual, expected["output"], "case {index}");
+    }
+}
+
+fn startup_dependencies(
+    case: &JsValue,
+    startups: &Arc<AtomicUsize>,
+    controller: &AbortController,
+) -> SupervisorClientDependencies {
+    let startup_count = startups.clone();
+    let startup_case = case.clone();
+    let startup_controller = controller.clone();
+    SupervisorClientDependencies {
+        ensure_running: Some(Arc::new(move |_| {
+            startup_count.fetch_add(1, Ordering::SeqCst);
+            let case = startup_case.clone();
+            let controller = startup_controller.clone();
+            Box::pin(async move {
+                if case["abortStartup"] == JsValue::Bool(true) {
+                    controller.abort(None);
+                }
+                if let Some(message) = case["startupError"].as_string() {
+                    return Err(EnsureSupervisorAvailabilityError::Error(NativeNodeError::new(
+                        "Error",
+                        message.clone(),
+                    )));
+                }
+                Ok(SupervisorAddress {
+                    session_id: "supervisor-session".into(),
+                    host: None,
+                })
+            })
+        })),
+        restart_grace_ms: None,
     }
 }

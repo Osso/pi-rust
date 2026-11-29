@@ -99,41 +99,7 @@ fn theme_constructor_numbers_registration_and_error_boundaries_match_frozen() {
                 }))
             }));
         }
-        theme::set_registered_themes(vec![Arc::new(
-            direct(&JsValue::Number(1.0), Some("old"), mode).unwrap(),
-        )])
-        .unwrap();
-        output.push(capture(|| {
-            theme::set_registered_themes(
-                [("first", 2.0), ("bad/name", 3.0), ("last", 4.0)]
-                    .into_iter()
-                    .map(|(name, index)| Arc::new(direct(&JsValue::Number(index), Some(name), mode).unwrap()))
-                    .collect(),
-            )?;
-            Ok(JsValue::Null)
-        }));
-        output.push(JsValue::Array(
-            ["old", "first", "last"]
-                .iter()
-                .map(|name| {
-                    theme::get_theme_by_name(&(*name).into()).map_or(JsValue::Null, |theme| {
-                        JsValue::String(theme.get_fg_ansi(ThemeColor::Accent).into())
-                    })
-                })
-                .collect(),
-        ));
-        theme::on_theme_change(Rc::new(|| {
-            std::panic::panic_any(NativeNodeError::from_constructor(
-                NativeErrorClass::TypeError,
-                JsString::from_utf16(vec![99, 97, 108, 108, 98, 97, 99, 107, 0xd800]),
-            ))
-        }));
-        output.push(capture(|| {
-            let result = theme::set_theme(&"first".into(), false)?;
-            Ok(js_json!({"success":result.success,"error":result.error}))
-        }));
-        output.push(js_json!({"accent":theme::current_theme().get_fg_ansi(ThemeColor::Accent),"name":theme::current_theme().name}));
-        theme::on_theme_change(Rc::new(|| {}));
+        append_registration_and_callback_results(&mut output, mode);
         let sparse = Theme::new(
             &[("mdCodeBlock".into(), ColorValue::Index(7.0))],
             &[],
@@ -177,6 +143,46 @@ fn theme_constructor_numbers_registration_and_error_boundaries_match_frozen() {
         assert_eq!(JsValue::Array(output), expected["output"], "mode {mode_name}");
     }
     process_env::clear();
+}
+
+fn append_registration_and_callback_results(output: &mut Vec<JsValue>, mode: ColorMode) {
+    theme::set_registered_themes(vec![Arc::new(
+        direct(&JsValue::Number(1.0), Some("old"), mode).unwrap(),
+    )])
+    .unwrap();
+    output.push(capture(|| {
+        theme::set_registered_themes(
+            [("first", 2.0), ("bad/name", 3.0), ("last", 4.0)]
+                .into_iter()
+                .map(|(name, index)| Arc::new(direct(&JsValue::Number(index), Some(name), mode).unwrap()))
+                .collect(),
+        )?;
+        Ok(JsValue::Null)
+    }));
+    output.push(JsValue::Array(
+        ["old", "first", "last"]
+            .iter()
+            .map(|name| {
+                theme::get_theme_by_name(&(*name).into()).map_or(JsValue::Null, |theme| {
+                    JsValue::String(theme.get_fg_ansi(ThemeColor::Accent).into())
+                })
+            })
+            .collect(),
+    ));
+    theme::on_theme_change(Rc::new(|| {
+        std::panic::panic_any(NativeNodeError::from_constructor(
+            NativeErrorClass::TypeError,
+            JsString::from_utf16(vec![99, 97, 108, 108, 98, 97, 99, 107, 0xd800]),
+        ))
+    }));
+    output.push(capture(|| {
+        let result = theme::set_theme(&"first".into(), false)?;
+        Ok(js_json!({"success":result.success,"error":result.error}))
+    }));
+    output.push(
+        js_json!({"accent":theme::current_theme().get_fg_ansi(ThemeColor::Accent),"name":theme::current_theme().name}),
+    );
+    theme::on_theme_change(Rc::new(|| {}));
 }
 
 // Shared support is compiled once per integration target.

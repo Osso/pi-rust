@@ -299,6 +299,70 @@ fn enter(label: &str) -> Vec<Value> {
 #[test]
 fn settings_state_callbacks_and_submenu_sequences_match_frozen() {
     install_uncaught_handler();
+    let mut cases = toggle_and_numeric_cases();
+    append_submenu_and_failure_cases(&mut cases);
+    let mut oracle = oracle::TsOracle::spawn("settings-selector-oracle.mts", "packages/coding-agent/src");
+    let mut mismatches = Vec::new();
+
+    for (name, request) in cases {
+        let expected = oracle.request(&request);
+        assert_eq!(expected["ok"], true, "source {name}: {expected}");
+        let actual = native(&request);
+
+        if actual != expected["output"] {
+            let index = actual
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(expected["output"].as_array().unwrap())
+                .position(|(actual, expected)| actual != expected)
+                .unwrap();
+            let fields: Vec<_> = ["lines", "list", "events", "children", "error"]
+                .into_iter()
+                .filter(|field| actual[index][field] != expected["output"][index][field])
+                .collect();
+            eprintln!(
+                "{name}: first mismatch step {index}, fields {fields:?}; source events {} native events {}",
+                expected["output"][index]["events"], actual[index]["events"]
+            );
+            if name == "constructor-navigation" {
+                for (line, (actual, expected)) in actual[index]["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .zip(expected["output"][index]["lines"].as_array().unwrap())
+                    .enumerate()
+                {
+                    if actual != expected {
+                        eprintln!(
+                            "first line {line}: source {} / native {}",
+                            stringify_lossless(&JsValue::String(raw(expected))),
+                            stringify_lossless(&JsValue::String(raw(actual)))
+                        );
+                        break;
+                    }
+                }
+            }
+            if let Some(event_index) = actual
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(expected["output"].as_array().unwrap())
+                .position(|(actual, expected)| actual["events"] != expected["events"])
+            {
+                eprintln!(
+                    "event mismatch at {event_index}: source {} / native {}",
+                    expected["output"][event_index]["events"], actual[event_index]["events"]
+                );
+            }
+            mismatches.push(name);
+        }
+    }
+
+    assert!(mismatches.is_empty(), "settings mismatches: {mismatches:?}");
+}
+
+fn toggle_and_numeric_cases() -> Vec<(&'static str, Value)> {
     let mut cases = Vec::<(&str, Value)>::new();
     for images in [false, true] {
         let mut case = request(vec![key("\u{1b}[B"), key("\u{1b}[A"), key("\u{1b}")]);
@@ -365,6 +429,10 @@ fn settings_state_callbacks_and_submenu_sequences_match_frozen() {
             cases.push(("numeric-config", case));
         }
     }
+    cases
+}
+
+fn append_submenu_and_failure_cases(cases: &mut Vec<(&'static str, Value)>) {
     let mut thinking = request({
         let mut steps = enter("Thinking level");
         steps.extend([key("\u{1b}[B"), key("\r")]);
@@ -431,65 +499,6 @@ fn settings_state_callbacks_and_submenu_sequences_match_frozen() {
     let mut failure = request(enter("Auto-compact"));
     failure["fail"] = json!("onAutoCompactChange");
     cases.push(("callback-error", failure));
-    let mut oracle = oracle::TsOracle::spawn("settings-selector-oracle.mts", "packages/coding-agent/src");
-    let mut mismatches = Vec::new();
-
-    for (name, request) in cases {
-        let expected = oracle.request(&request);
-        assert_eq!(expected["ok"], true, "source {name}: {expected}");
-        let actual = native(&request);
-
-        if actual != expected["output"] {
-            let index = actual
-                .as_array()
-                .unwrap()
-                .iter()
-                .zip(expected["output"].as_array().unwrap())
-                .position(|(actual, expected)| actual != expected)
-                .unwrap();
-            let fields: Vec<_> = ["lines", "list", "events", "children", "error"]
-                .into_iter()
-                .filter(|field| actual[index][field] != expected["output"][index][field])
-                .collect();
-            eprintln!(
-                "{name}: first mismatch step {index}, fields {fields:?}; source events {} native events {}",
-                expected["output"][index]["events"], actual[index]["events"]
-            );
-            if name == "constructor-navigation" {
-                for (line, (actual, expected)) in actual[index]["lines"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .zip(expected["output"][index]["lines"].as_array().unwrap())
-                    .enumerate()
-                {
-                    if actual != expected {
-                        eprintln!(
-                            "first line {line}: source {} / native {}",
-                            stringify_lossless(&JsValue::String(raw(expected))),
-                            stringify_lossless(&JsValue::String(raw(actual)))
-                        );
-                        break;
-                    }
-                }
-            }
-            if let Some(event_index) = actual
-                .as_array()
-                .unwrap()
-                .iter()
-                .zip(expected["output"].as_array().unwrap())
-                .position(|(actual, expected)| actual["events"] != expected["events"])
-            {
-                eprintln!(
-                    "event mismatch at {event_index}: source {} / native {}",
-                    expected["output"][event_index]["events"], actual[event_index]["events"]
-                );
-            }
-            mismatches.push(name);
-        }
-    }
-
-    assert!(mismatches.is_empty(), "settings mismatches: {mismatches:?}");
 }
 
 // Shared support is compiled once per integration target.

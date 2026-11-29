@@ -99,7 +99,82 @@ fn request_policy_and_prompts_match_the_pinned_typescript_module() {
 
 #[test]
 fn parsed_responses_match_the_typescript_module() {
-    let parse_cases: Vec<(&str, &str, Value)> = vec![
+    let parse_cases = supervisor_response_cases();
+    let parse_question_cases = question_response_cases();
+    let mut cases = Vec::new();
+    for (name, kind, response) in &parse_cases {
+        cases.push(json!({"kind": "parse", "name": name, "requestKind": kind, "response": response}));
+    }
+    for (name, payload, response) in &parse_question_cases {
+        cases.push(json!({"kind":"parse","name":name,"requestKind":"question","payload":payload,"response":response}));
+    }
+    let mut ts = oracle::TsOracle::spawn("coding-agent-supervisor-service-oracle.ts", SOURCE_MODULE);
+    let response = ts.request(&json!({"id": 1, "operation": "supervisor", "cases": cases}));
+    assert_eq!(
+        response["ok"],
+        pi_js_compat::js_json::JsValue::Bool(true),
+        "{response:?}"
+    );
+    let ts_results = response["output"]["results"].as_array().expect("results");
+
+    let mut index = 0;
+    for (name, kind, raw) in &parse_cases {
+        let request_kind = match *kind {
+            "approval_review" => SupervisorRequestKind::ApprovalReview,
+            "goal_set_review" => SupervisorRequestKind::GoalSetReview,
+            "supervisor_advisory" => SupervisorRequestKind::SupervisorAdvisory,
+            "question" => SupervisorRequestKind::Question,
+            "goal_completion_review" => SupervisorRequestKind::GoalCompletionReview,
+            _ => SupervisorRequestKind::GoalIdleReview,
+        };
+        let parsed = parse_supervisor_response(request_kind, raw)
+            .map(|response| stringify_supervisor_response(&response))
+            .unwrap_or_else(|| "null".into());
+        assert_eq!(ts_results[index]["name"], json!(*name));
+        assert_eq!(
+            JsString::from(parsed),
+            *ts_results[index]["value"].as_string().unwrap(),
+            "parse {name}"
+        );
+        index += 1;
+    }
+    for (name, payload, raw) in &parse_question_cases {
+        let payload = payload.as_object().expect("question payload is an object");
+        let parsed = parse_supervisor_response_with_payload(SupervisorRequestKind::Question, raw, payload)
+            .map(|response| stringify_supervisor_response(&response))
+            .unwrap_or_else(|| "null".into());
+        assert_eq!(ts_results[index]["name"], json!(*name));
+        assert_eq!(
+            JsString::from(parsed.clone()),
+            *ts_results[index]["value"].as_string().unwrap(),
+            "parse {name}"
+        );
+        if parsed != "null" {
+            let rust_response = json::parse_lossless(&parsed).expect("Rust response JSON");
+            let roundtrip = ts.request(&json!({
+                "id": 2,
+                "operation": "supervisor",
+                "cases": [{
+                    "kind":"parse",
+                    "name":format!("roundtrip-{name}"),
+                    "requestKind":"question",
+                    "payload":Value::Object(payload.clone()),
+                    "response":rust_response
+                }]
+            }));
+            assert_eq!(
+                roundtrip["output"]["results"][0]["value"],
+                json!(parsed.clone()),
+                "frozen parser accepts Rust response for {name}"
+            );
+        }
+        index += 1;
+    }
+    assert_eq!(index, ts_results.len());
+}
+
+fn supervisor_response_cases() -> Vec<(&'static str, &'static str, Value)> {
+    vec![
         (
             "approve-string",
             "approval_review",
@@ -182,9 +257,11 @@ fn parsed_responses_match_the_typescript_module() {
             "question",
             json!({"kind":"answer","answers":{"Which runner?":{"answer":"vitest","reason":"The repo uses it."}}}),
         ),
-    ];
+    ]
+}
 
-    let parse_question_cases = vec![
+fn question_response_cases() -> Vec<(&'static str, Value, Value)> {
+    vec![
         (
             "question-answer",
             json!({"questions":[{"question":"Which runner?"},{"question":"Which format?"}]}),
@@ -230,77 +307,7 @@ fn parsed_responses_match_the_typescript_module() {
             json!({"questions":[{"question":"Which runner?"}]}),
             json!({"kind":"error","reason":"Supervisor could not decide."}),
         ),
-    ];
-    let mut cases = Vec::new();
-    for (name, kind, response) in &parse_cases {
-        cases.push(json!({"kind": "parse", "name": name, "requestKind": kind, "response": response}));
-    }
-    for (name, payload, response) in &parse_question_cases {
-        cases.push(json!({"kind":"parse","name":name,"requestKind":"question","payload":payload,"response":response}));
-    }
-    let mut ts = oracle::TsOracle::spawn("coding-agent-supervisor-service-oracle.ts", SOURCE_MODULE);
-    let response = ts.request(&json!({"id": 1, "operation": "supervisor", "cases": cases}));
-    assert_eq!(
-        response["ok"],
-        pi_js_compat::js_json::JsValue::Bool(true),
-        "{response:?}"
-    );
-    let ts_results = response["output"]["results"].as_array().expect("results");
-
-    let mut index = 0;
-    for (name, kind, raw) in &parse_cases {
-        let request_kind = match *kind {
-            "approval_review" => SupervisorRequestKind::ApprovalReview,
-            "goal_set_review" => SupervisorRequestKind::GoalSetReview,
-            "supervisor_advisory" => SupervisorRequestKind::SupervisorAdvisory,
-            "question" => SupervisorRequestKind::Question,
-            "goal_completion_review" => SupervisorRequestKind::GoalCompletionReview,
-            _ => SupervisorRequestKind::GoalIdleReview,
-        };
-        let parsed = parse_supervisor_response(request_kind, raw)
-            .map(|response| stringify_supervisor_response(&response))
-            .unwrap_or_else(|| "null".into());
-        assert_eq!(ts_results[index]["name"], json!(*name));
-        assert_eq!(
-            JsString::from(parsed),
-            *ts_results[index]["value"].as_string().unwrap(),
-            "parse {name}"
-        );
-        index += 1;
-    }
-    for (name, payload, raw) in &parse_question_cases {
-        let payload = payload.as_object().expect("question payload is an object");
-        let parsed = parse_supervisor_response_with_payload(SupervisorRequestKind::Question, raw, payload)
-            .map(|response| stringify_supervisor_response(&response))
-            .unwrap_or_else(|| "null".into());
-        assert_eq!(ts_results[index]["name"], json!(*name));
-        assert_eq!(
-            JsString::from(parsed.clone()),
-            *ts_results[index]["value"].as_string().unwrap(),
-            "parse {name}"
-        );
-        if parsed != "null" {
-            let rust_response = json::parse_lossless(&parsed).expect("Rust response JSON");
-            let roundtrip = ts.request(&json!({
-                "id": 2,
-                "operation": "supervisor",
-                "cases": [{
-                    "kind":"parse",
-                    "name":format!("roundtrip-{name}"),
-                    "requestKind":"question",
-                    "payload":Value::Object(payload.clone()),
-                    "response":rust_response
-                }]
-            }));
-            assert_eq!(
-                roundtrip["output"]["results"][0]["value"],
-                json!(parsed.clone()),
-                "frozen parser accepts Rust response for {name}"
-            );
-        }
-        index += 1;
-    }
-    assert_eq!(index, ts_results.len());
+    ]
 }
 
 #[test]

@@ -459,6 +459,32 @@ async fn tree_filters_search_labels_and_entry_types_match_frozen() {
     let mut raw_user = user("raw", None, "");
     raw_user["contentUnits"] = json!(units);
     cases.push(json!({"nodes":[raw_user],"leaf":"raw","width":240,"steps":[json!({"op":"key","units":[0xd83d]}),key("\u{7f}"),key("\r")]}));
+    append_entry_type_filter_cases(&mut cases);
+    let long_nodes: Vec<_> = (0..24)
+        .map(|i| {
+            user(
+                &format!("n{i}"),
+                if i > 0 { Some(format!("n{}", i - 1)) } else { None }.as_deref(),
+                &format!("row {i}"),
+            )
+        })
+        .collect();
+    for height in [
+        json!(-2),
+        json!(13.5),
+        json!("Infinity"),
+        json!("-Infinity"),
+        json!("NaN"),
+    ] {
+        cases.push(json!({"nodes":long_nodes,"leaf":"n23","height":height,"steps":[key("\u{1b}[C"),key("\u{1b}[D"),key("\r")]}));
+    }
+    for tokens in [-500.0, -1500.0, 4503599627370497000.0, 1e30] {
+        cases.push(json!({"nodes":[metadata("compaction","c",None,json!({"summary":"round","firstKeptEntryId":"u","tokensBefore":tokens}))],"leaf":"c","steps":[]}));
+    }
+    tokio::task::LocalSet::new().run_until(compare(cases)).await;
+}
+
+fn append_entry_type_filter_cases(cases: &mut Vec<Value>) {
     let mut nodes = vec![
         user("u", None, "hello"),
         assistant("a", Some("u"), json!([{"type":"text","text":"answer"}])),
@@ -518,28 +544,6 @@ async fn tree_filters_search_labels_and_entry_types_match_frozen() {
     for filter in ["all", "default", "user-only", "no-tools", "labeled-only"] {
         cases.push(json!({"nodes":nodes,"leaf":"future","filter":filter,"height":12,"steps":[key("T"),key("\u{1b}[A"),key("\u{1b}[C"),key("\u{1b}[D"),key("\u{1b}[1;5D"),key("\u{1b}[1;5C"),key("\u{f}"),key("\u{1b}[111;6u"),key("summary"),key("\u{1b}")]}));
     }
-    let long_nodes: Vec<_> = (0..24)
-        .map(|i| {
-            user(
-                &format!("n{i}"),
-                if i > 0 { Some(format!("n{}", i - 1)) } else { None }.as_deref(),
-                &format!("row {i}"),
-            )
-        })
-        .collect();
-    for height in [
-        json!(-2),
-        json!(13.5),
-        json!("Infinity"),
-        json!("-Infinity"),
-        json!("NaN"),
-    ] {
-        cases.push(json!({"nodes":long_nodes,"leaf":"n23","height":height,"steps":[key("\u{1b}[C"),key("\u{1b}[D"),key("\r")]}));
-    }
-    for tokens in [-500.0, -1500.0, 4503599627370497000.0, 1e30] {
-        cases.push(json!({"nodes":[metadata("compaction","c",None,json!({"summary":"round","firstKeptEntryId":"u","tokensBefore":tokens}))],"leaf":"c","steps":[]}));
-    }
-    tokio::task::LocalSet::new().run_until(compare(cases)).await;
 }
 
 #[path = "support/env_probe.rs"]

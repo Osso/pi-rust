@@ -272,6 +272,21 @@ fn apply_step(manager: &mut SettingsManager, step: &Value, agent_dir: &Path, pro
         }
         "set_collapse_changelog" => manager.set_collapse_changelog(value.as_bool().unwrap()),
         "set_enable_install_telemetry" => manager.set_enable_install_telemetry(value.as_bool().unwrap()),
+        _ => return apply_resource_step(manager, op, step, value, scope, agent_dir, project_dir),
+    }
+    false
+}
+
+fn apply_resource_step(
+    manager: &mut SettingsManager,
+    op: &str,
+    step: &Value,
+    value: &Value,
+    scope: SettingsScope,
+    agent_dir: &Path,
+    project_dir: &Path,
+) -> bool {
+    match op {
         "set_packages" => manager.set_packages(parse_packages(value)),
         "roundtrip_packages" => manager.set_packages(manager.get_packages().unwrap()),
         "set_project_packages" => {
@@ -311,6 +326,21 @@ fn apply_step(manager: &mut SettingsManager, step: &Value, agent_dir: &Path, pro
                 manager.set_project_theme_paths(&parse_strings(value).iter().map(JsString::from).collect::<Vec<_>>());
             return result.is_err();
         }
+        _ => return apply_ui_and_disk_step(manager, op, step, value, scope, agent_dir, project_dir),
+    }
+    false
+}
+
+fn apply_ui_and_disk_step(
+    manager: &mut SettingsManager,
+    op: &str,
+    step: &Value,
+    value: &Value,
+    scope: SettingsScope,
+    agent_dir: &Path,
+    project_dir: &Path,
+) -> bool {
+    match op {
         "set_enable_skill_commands" => manager.set_enable_skill_commands(value.as_bool().unwrap()),
         "set_show_images" => manager.set_show_images(value.as_bool().unwrap()),
         "set_image_width_cells" => manager.set_image_width_cells(value.as_f64().unwrap()),
@@ -546,6 +576,14 @@ fn number(value: f64) -> Value {
 }
 
 fn scenarios() -> Vec<Scenario> {
+    validation_and_overlay_scenarios()
+        .into_iter()
+        .chain(persistence_and_migration_scenarios())
+        .chain(approval_and_setter_scenarios())
+        .collect()
+}
+
+fn validation_and_overlay_scenarios() -> Vec<Scenario> {
     vec![
         Scenario {
             name: "repin-validation-and-catalog",
@@ -629,6 +667,11 @@ fn scenarios() -> Vec<Scenario> {
                 json!({"op":"set_npm_command","value":null}),
             ],
         },
+    ]
+}
+
+fn persistence_and_migration_scenarios() -> Vec<Scenario> {
+    vec![
         Scenario {
             name: "reload-errors-and-recovery",
             global: Some(r#"{"theme":"global"}"#),
@@ -719,6 +762,11 @@ fn scenarios() -> Vec<Scenario> {
                 json!({"op": "reload"}),
             ],
         },
+    ]
+}
+
+fn approval_and_setter_scenarios() -> Vec<Scenario> {
+    vec![
         Scenario {
             name: "approval-sandbox",
             global: None,
@@ -872,52 +920,7 @@ pub(crate) fn bidirectional() {
         json!({"read":["global"],"write":["project"]}).into()
     );
 
-    // Two stale product managers plus a fixture-only independent writer. None may lose siblings.
-    let mut disk: Value = serde_json::from_str(&fs::read_to_string(agent.join("settings.json")).unwrap()).unwrap();
-    disk["outOfBand"] = json!({"producer":"fixture-only"});
-    disk["compaction"]["outOfBand"] = json!(17);
-    disk["terminal"]["outOfBand"] = json!({"keep":true});
-    fs::write(agent.join("settings.json"), disk.to_string()).unwrap();
-    rust.set_compaction_enabled(false);
-    rust.set_hide_tool_output(true);
-    rust.set_hide_coordination_messages(true);
-    rust.set_shell_path(Some(&JsString::from("~/literal/../shell")));
-    rust.set_project_extension_paths(&["Rust-extension".to_owned().into()])
-        .unwrap();
-    rust.flush();
-    let ts = ask(
-        &mut oracle,
-        vec![
-            json!({"op":"set_show_terminal_progress","value":true}),
-            json!({"op":"set_project_prompt_template_paths","value":["TS-prompt"]}),
-            json!({"op":"reload"}),
-        ],
-    );
-    let saved: Value = serde_json::from_str(ts["globalFile"].as_str().unwrap()).unwrap();
-    assert_eq!(saved["unknownRoot"], global["unknownRoot"]);
-    assert_eq!(saved["relay"], global["relay"]);
-    assert_eq!(saved["server"], global["server"]);
-    assert_eq!(saved["outOfBand"], json!({"producer":"fixture-only"}));
-    assert_eq!(
-        saved["compaction"],
-        json!({"thresholdTokens":70000,"backgroundStartTokens":50000,"keepRecentMessages":12,"idle":false,"unknownChild":{"ts":1},"outOfBand":17,"enabled":false})
-    );
-    assert_eq!(
-        saved["terminal"],
-        json!({"unknownChild":{"ts":2},"outOfBand":{"keep":true},"showImages":false,"showTerminalProgress":true})
-    );
-    assert_eq!(saved["hideToolOutput"], true);
-    assert_eq!(saved["hideCoordinationMessages"], true);
-    assert_eq!(saved["shellPath"], "~/literal/../shell");
-    assert_eq!(saved["retry"], global["retry"]);
-    let saved_project: Value = serde_json::from_str(ts["projectFile"].as_str().unwrap()).unwrap();
-    assert_eq!(saved_project["unknownProject"], local["unknownProject"]);
-    assert_eq!(saved_project["extensions"], json!(["Rust-extension"]));
-    assert_eq!(saved_project["skills"], json!(["TS-skill"]));
-    assert_eq!(saved_project["prompts"], json!(["TS-prompt"]));
-    rust.reload();
-    assert_eq!(snapshot(&rust), ts["snapshot"]);
-
+    let saved = assert_stale_manager_writes(&mut rust, &mut oracle, &ask, &agent, &global, &local);
     // Reverse: a stale Rust manager writes after the TS product writer; nested siblings survive.
     let ts = ask(
         &mut oracle,
@@ -947,12 +950,22 @@ pub(crate) fn bidirectional() {
     assert_eq!(final_global["compaction"], saved["compaction"]);
     assert_eq!(final_global["terminal"]["outOfBand"], saved["terminal"]["outOfBand"]);
 
+    assert_concurrent_manager_writes(&mut rust, &mut oracle, &ask, &agent, &saved);
+}
+
+fn assert_concurrent_manager_writes(
+    rust: &mut SettingsManager,
+    oracle: &mut oracle::TsOracle,
+    ask: &impl Fn(&mut oracle::TsOracle, Vec<Value>) -> Value,
+    agent: &Path,
+    saved: &Value,
+) {
     // Real process overlap, not only stale sequential handles: independent children of terminal.
     std::thread::scope(|scope| {
         let ts_writer = scope.spawn(|| {
             let mut steps = vec![json!({"op":"fixture_barrier"})];
             steps.extend((0..40).map(|index| json!({"op":"set_show_terminal_progress","value":index == 39})));
-            ask(&mut oracle, steps)
+            ask(oracle, steps)
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !agent.join("barrier-ready").exists() {
@@ -965,9 +978,9 @@ pub(crate) fn bidirectional() {
         }
         ts_writer.join().unwrap();
     });
-    let ts = ask(&mut oracle, vec![json!({"op":"reload"})]);
+    let ts = ask(oracle, vec![json!({"op":"reload"})]);
     rust.reload();
-    assert_eq!(snapshot(&rust), ts["snapshot"]);
+    assert_eq!(snapshot(rust), ts["snapshot"]);
     assert!(rust.get_show_images());
     assert!(rust.get_show_terminal_progress());
     let concurrent: Value = serde_json::from_str(ts["globalFile"].as_str().unwrap()).unwrap();
@@ -977,6 +990,62 @@ pub(crate) fn bidirectional() {
     );
     assert_eq!(concurrent["terminal"]["outOfBand"], saved["terminal"]["outOfBand"]);
     assert!(rust.drain_errors().is_empty());
+}
+
+fn assert_stale_manager_writes(
+    rust: &mut SettingsManager,
+    oracle: &mut oracle::TsOracle,
+    ask: &impl Fn(&mut oracle::TsOracle, Vec<Value>) -> Value,
+    agent: &Path,
+    global: &Value,
+    local: &Value,
+) -> Value {
+    // Two stale product managers plus a fixture-only independent writer. None may lose siblings.
+    let mut disk: Value = serde_json::from_str(&fs::read_to_string(agent.join("settings.json")).unwrap()).unwrap();
+    disk["outOfBand"] = json!({"producer":"fixture-only"});
+    disk["compaction"]["outOfBand"] = json!(17);
+    disk["terminal"]["outOfBand"] = json!({"keep":true});
+    fs::write(agent.join("settings.json"), disk.to_string()).unwrap();
+    rust.set_compaction_enabled(false);
+    rust.set_hide_tool_output(true);
+    rust.set_hide_coordination_messages(true);
+    rust.set_shell_path(Some(&JsString::from("~/literal/../shell")));
+    rust.set_project_extension_paths(&["Rust-extension".to_owned().into()])
+        .unwrap();
+    rust.flush();
+    let ts = ask(
+        oracle,
+        vec![
+            json!({"op":"set_show_terminal_progress","value":true}),
+            json!({"op":"set_project_prompt_template_paths","value":["TS-prompt"]}),
+            json!({"op":"reload"}),
+        ],
+    );
+    let saved: Value = serde_json::from_str(ts["globalFile"].as_str().unwrap()).unwrap();
+    assert_eq!(saved["unknownRoot"], global["unknownRoot"]);
+    assert_eq!(saved["relay"], global["relay"]);
+    assert_eq!(saved["server"], global["server"]);
+    assert_eq!(saved["outOfBand"], json!({"producer":"fixture-only"}));
+    assert_eq!(
+        saved["compaction"],
+        json!({"thresholdTokens":70000,"backgroundStartTokens":50000,"keepRecentMessages":12,"idle":false,"unknownChild":{"ts":1},"outOfBand":17,"enabled":false})
+    );
+    assert_eq!(
+        saved["terminal"],
+        json!({"unknownChild":{"ts":2},"outOfBand":{"keep":true},"showImages":false,"showTerminalProgress":true})
+    );
+    assert_eq!(saved["hideToolOutput"], true);
+    assert_eq!(saved["hideCoordinationMessages"], true);
+    assert_eq!(saved["shellPath"], "~/literal/../shell");
+    assert_eq!(saved["retry"], global["retry"]);
+    let saved_project: Value = serde_json::from_str(ts["projectFile"].as_str().unwrap()).unwrap();
+    assert_eq!(saved_project["unknownProject"], local["unknownProject"]);
+    assert_eq!(saved_project["extensions"], json!(["Rust-extension"]));
+    assert_eq!(saved_project["skills"], json!(["TS-skill"]));
+    assert_eq!(saved_project["prompts"], json!(["TS-prompt"]));
+    rust.reload();
+    assert_eq!(snapshot(rust), ts["snapshot"]);
+    saved
 }
 
 pub(crate) fn queued_write_ordering() {

@@ -143,6 +143,20 @@ async fn native(request: &Value) -> Value {
             BuildSystemPromptOptions::default(),
         )
         .await;
+    let results = execute_fixture_calls(&runner, request).await;
+    let ops = runner
+        .emit_user_bash(&UserBashEvent {
+            command: "ignored".into(),
+            exclude_from_context: false,
+            cwd: cwd.into(),
+        })
+        .await
+        .expect("SSH example user_bash handler succeeds");
+    let user = run_user_operations(ops, cwd).await;
+    json!({"metadata":metadata,"before":before,"trace":trace,"startError":errors.lock().unwrap().first(),"prompt":changed.and_then(|r|r.system_prompt),"results":results,"user":user})
+}
+
+async fn execute_fixture_calls(runner: &ExtensionRunner, request: &Value) -> Vec<Value> {
     let mut results = Vec::new();
     for call in request["calls"].as_array().unwrap() {
         let tool = runner.get_tool_definition(call["tool"].as_str().unwrap()).unwrap();
@@ -161,16 +175,7 @@ async fn native(request: &Value) -> Value {
             },
         );
     }
-    let ops = runner
-        .emit_user_bash(&UserBashEvent {
-            command: "ignored".into(),
-            exclude_from_context: false,
-            cwd: cwd.into(),
-        })
-        .await
-        .expect("SSH example user_bash handler succeeds");
-    let user = run_user_operations(ops, cwd).await;
-    json!({"metadata":metadata,"before":before,"trace":trace,"startError":errors.lock().unwrap().first(),"prompt":changed.and_then(|r|r.system_prompt),"results":results,"user":user})
+    results
 }
 async fn run_user_operations(ops: Option<UserBashEventResult>, cwd: &str) -> Vec<Value> {
     let Some(ops) = ops.and_then(|result| result.operations) else {
@@ -250,34 +255,7 @@ fn snapshot(cwd: &Path, remote: &Path) -> Value {
 #[tokio::test]
 async fn ssh_fixture_remote_matches_pinned_example() {
     if std::env::var_os("SSH_FIXTURE_CHILD").is_none() {
-        let temp = tempfile::tempdir().unwrap();
-        let bin = temp.path().join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        for program in [
-            "node", "git", "cat", "file", "base64", "mkdir", "sleep", "python3", "bash",
-        ] {
-            let executable = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-                .map(|directory| directory.join(program))
-                .find(|path| path.is_file())
-                .expect(program);
-            std::os::unix::fs::symlink(executable, bin.join(program)).unwrap();
-        }
-        executable_script::write_executable_script(&bin.join("ssh"), include_str!("support/fake-ssh.py"));
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "ssh_fixture_remote_matches_pinned_example", "--nocapture"])
-            .env("SSH_FIXTURE_CHILD", "1")
-            .env("SSH_FIXTURE_ROOT", temp.path())
-            .env("SSH_FIXTURE_LOG", temp.path().join("ssh.log"))
-            .env("SSH_FIXTURE_REMOTE", temp.path().join("remote"))
-            .env("PATH", &bin)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+        run_ssh_fixture_child();
         return;
     }
     let root = std::path::PathBuf::from(std::env::var("SSH_FIXTURE_ROOT").unwrap());
@@ -324,52 +302,7 @@ async fn ssh_fixture_remote_matches_pinned_example() {
         let actual = native(&request).await;
         let actual_files = snapshot(&cwd, &remote);
         let actual_log = std::fs::read_to_string(&log).unwrap();
-        // Exercise the real pi_tui renderer, not just a mock UI transcript.
-        let (terminal, term) = virtual_terminal::concrete(100, 24);
-        let tui = pi_tui::tui::TuiRenderer::new(term);
-        let message = actual["results"][7]["error"].as_str().unwrap();
-        use pi_coding_agent::modes::interactive::components::tool_execution::{
-            ToolExecutionComponent, ToolExecutionOptions, ToolExecutionResult,
-        };
-        use pi_coding_agent::modes::interactive::theme::{REQUIRED_COLORS, set_theme_instance};
-        let colors = REQUIRED_COLORS
-            .iter()
-            .map(|key| (JsString::from(*key), ColorValue::Text("#abcdef".into())))
-            .collect::<Vec<_>>();
-        set_theme_instance(Arc::new(
-            Theme::new(&colors, &colors, ColorMode::Truecolor, None, None).unwrap(),
-        ));
-        let execution = ToolExecutionComponent::new(
-            "read",
-            "call",
-            JsValue::from(json!({"path":"fail.txt"})),
-            ToolExecutionOptions::default(),
-            None,
-            Arc::new(|| {}),
-            cwd.to_str().unwrap(),
-        );
-        execution.borrow_mut().update_result(
-            ToolExecutionResult {
-                content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
-                    message,
-                ))],
-                details: None,
-                is_error: true,
-            },
-            false,
-            None,
-        );
-        let component: pi_tui::tui::ComponentRef = execution;
-        pi_tui::tui::TuiExt::add_child(tui.as_ref(), component);
-        pi_tui::tui::TuiExt::request_render(tui.as_ref(), false);
-        pi_tui::tui::TuiExt::render_now(tui.as_ref(), false).unwrap();
-        assert!(terminal.borrow().viewport().join("\n").contains(
-            if flag.is_null() || flag == "" || flag == "bad" || spawn_missing {
-                "ENOENT"
-            } else {
-                "SSH failed (7): scripted failure"
-            }
-        ));
+        assert_ssh_error_rendering(&actual, &cwd, &flag, spawn_missing);
         pi_js_compat::process_cwd::chdir(&pi_js_compat::node_fs::decode_node_path(std::ffi::OsStr::new(&(&root))))
             .unwrap();
         for dir in [&cwd, &remote] {
@@ -401,6 +334,86 @@ async fn ssh_fixture_remote_matches_pinned_example() {
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
+}
+
+fn run_ssh_fixture_child() {
+    let temp = tempfile::tempdir().unwrap();
+    let bin = temp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    for program in [
+        "node", "git", "cat", "file", "base64", "mkdir", "sleep", "python3", "bash",
+    ] {
+        let executable = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|directory| directory.join(program))
+            .find(|path| path.is_file())
+            .expect(program);
+        std::os::unix::fs::symlink(executable, bin.join(program)).unwrap();
+    }
+    executable_script::write_executable_script(&bin.join("ssh"), include_str!("support/fake-ssh.py"));
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "ssh_fixture_remote_matches_pinned_example", "--nocapture"])
+        .env("SSH_FIXTURE_CHILD", "1")
+        .env("SSH_FIXTURE_ROOT", temp.path())
+        .env("SSH_FIXTURE_LOG", temp.path().join("ssh.log"))
+        .env("SSH_FIXTURE_REMOTE", temp.path().join("remote"))
+        .env("PATH", &bin)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn assert_ssh_error_rendering(actual: &Value, cwd: &Path, flag: &Value, spawn_missing: bool) {
+    // Exercise the real pi_tui renderer, not just a mock UI transcript.
+    let (terminal, term) = virtual_terminal::concrete(100, 24);
+    let tui = pi_tui::tui::TuiRenderer::new(term);
+    let message = actual["results"][7]["error"].as_str().unwrap();
+    use pi_coding_agent::modes::interactive::components::tool_execution::{
+        ToolExecutionComponent, ToolExecutionOptions, ToolExecutionResult,
+    };
+    use pi_coding_agent::modes::interactive::theme::{REQUIRED_COLORS, set_theme_instance};
+    let colors = REQUIRED_COLORS
+        .iter()
+        .map(|key| (JsString::from(*key), ColorValue::Text("#abcdef".into())))
+        .collect::<Vec<_>>();
+    set_theme_instance(Arc::new(
+        Theme::new(&colors, &colors, ColorMode::Truecolor, None, None).unwrap(),
+    ));
+    let execution = ToolExecutionComponent::new(
+        "read",
+        "call",
+        JsValue::from(json!({"path":"fail.txt"})),
+        ToolExecutionOptions::default(),
+        None,
+        Arc::new(|| {}),
+        cwd.to_str().unwrap(),
+    );
+    execution.borrow_mut().update_result(
+        ToolExecutionResult {
+            content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
+                message,
+            ))],
+            details: None,
+            is_error: true,
+        },
+        false,
+        None,
+    );
+    let component: pi_tui::tui::ComponentRef = execution;
+    pi_tui::tui::TuiExt::add_child(tui.as_ref(), component);
+    pi_tui::tui::TuiExt::request_render(tui.as_ref(), false);
+    pi_tui::tui::TuiExt::render_now(tui.as_ref(), false).unwrap();
+    assert!(terminal.borrow().viewport().join("\n").contains(
+        if flag.is_null() || flag == "" || flag == "bad" || spawn_missing {
+            "ENOENT"
+        } else {
+            "SSH failed (7): scripted failure"
+        }
+    ));
 }
 
 // Shared support is compiled once per integration target.

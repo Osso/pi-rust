@@ -207,16 +207,20 @@ async fn pinned_custom_header_composition_matches_all_modes_and_colors() {
                 oracle.request(&json!({"id": mode_name, "mode": mode_name, "colors": colors, "widths": WIDTHS}));
             assert_eq!(expected["ok"], true, "{expected}");
             assert_eq!(actual, expected["output"], "mode {mode_name}, colors {colors}");
-            if mode == ExtensionMode::Tui {
-                let calls = ui.calls.lock().unwrap();
-                let lines = calls[2][2].as_array().unwrap();
-                assert_eq!(lines.len(), 9, "eight mascot lines plus subtitle");
-                assert_eq!(lines[0], "");
-                assert_eq!(lines[7], "");
-            }
+            assert_tui_header_layout(mode, &ui);
         }
     }
     pi_js_compat::process_env::clear();
+}
+
+fn assert_tui_header_layout(mode: ExtensionMode, ui: &CaptureUi) {
+    if mode == ExtensionMode::Tui {
+        let calls = ui.calls.lock().unwrap();
+        let lines = calls[2][2].as_array().unwrap();
+        assert_eq!(lines.len(), 9, "eight mascot lines plus subtitle");
+        assert_eq!(lines[0], "");
+        assert_eq!(lines[7], "");
+    }
 }
 
 // Shared support is compiled once per integration target.
