@@ -1,3 +1,4 @@
+use pi_js_compat::string::js_trim;
 use std::sync::Mutex;
 
 use crate::harness::types::{NodeRejection, OperationFailure, separate_rejection};
@@ -476,7 +477,7 @@ impl<'a> Loader<'a> {
             for error in validate_name(&name, parent_dir_name) {
                 diagnostics.push(invalid_metadata(&error, file_path));
             }
-            let Some(description) = description.filter(|description| !description.trim().is_empty()) else {
+            let Some(description) = description.filter(|description| !js_trim(description).is_empty()) else {
                 return Ok((None, diagnostics));
             };
 
@@ -636,7 +637,7 @@ fn validate_description(description: Option<&str>) -> Vec<String> {
     let mut errors = Vec::new();
     match description {
         None => errors.push("description is required".to_owned()),
-        Some(description) if description.trim().is_empty() => errors.push("description is required".to_owned()),
+        Some(description) if js_trim(description).is_empty() => errors.push("description is required".to_owned()),
         Some(description) => {
             let length = description.encode_utf16().count();
             if length > MAX_DESCRIPTION_LENGTH {

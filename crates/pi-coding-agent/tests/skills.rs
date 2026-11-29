@@ -185,6 +185,33 @@ fn invalid_yaml_reports_one_warning_at_the_file() {
 }
 
 #[test]
+fn unreadable_skill_reports_the_node_read_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = TempDir::new().unwrap();
+    let dir = temp.path().join("locked");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("SKILL.md");
+    fs::write(&path, "---\nname: locked\ndescription: d\n---\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&path).is_ok() {
+        return; // Running with CAP_DAC_OVERRIDE; the file stays readable.
+    }
+
+    let result = load_skills_from_dir(&LoadSkillsFromDirOptions {
+        dir: dir.to_string_lossy().into_owned().into(),
+        source: "test".to_owned().into(),
+    })
+    .unwrap();
+
+    assert!(result.skills.is_empty());
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(
+        result.diagnostics[0].message,
+        format!("EACCES: permission denied, open '{}'", path.display())
+    );
+}
+
+#[test]
 fn prefers_the_directory_root_skill_and_skips_dot_directories() {
     let temp = TempDir::new().unwrap();
     let root = temp.path().join("root-skill-preferred");

@@ -159,6 +159,31 @@ async fn attaches_source_info_to_diagnostics() {
 }
 
 #[tokio::test]
+async fn a_bom_only_description_is_blank_like_js_trim() {
+    let root = temp_dir();
+    let env = env_at(root.path());
+    write(
+        root.path(),
+        "user/bom/SKILL.md",
+        "---\nname: bom\ndescription: \"\\uFEFF\"\n---\nBody.",
+    );
+
+    let result = load_sourced_skills(&env, &[(JsString::from("user"), "user-source".to_owned())], None)
+        .await
+        .expect("load skills");
+
+    assert!(result.skills.is_empty());
+    assert_eq!(
+        result.diagnostics[0].diagnostic,
+        diagnostic(
+            SkillDiagnosticCode::InvalidMetadata,
+            "description is required",
+            root.path().join("user/bom/SKILL.md")
+        )
+    );
+}
+
+#[tokio::test]
 async fn loads_direct_markdown_children_only_from_the_root_directory() {
     let root = temp_dir();
     let env = env_at(root.path());

@@ -26,3 +26,5 @@ The shared parser moved to `harness/utils/frontmatter.ts`. Rust strips a leading
 `parseCommandArgs` now preserves empty quoted arguments, opens quotes only at argument start, accepts escapes for the active quote, and treats an unmatched opening quote as literal text before parsing again. `substituteArgs` performs one pass, so placeholder-looking argument values are not rescanned. Proof: 12 `prompt_templates` tests and the current-pin `differential_truncate` target.
 
 [Native IO promise-rejection propagation](harness-nodejs-env.md#native-io-rejection-carrier) preserves rejected Node failures separately from returned errors/diagnostics; deleted-cwd direct frozen caller matrix is the proof.
+
+Bug hunt 2026-11-29: the first-line description fallback skips lines that are blank under JS `trim` (including U+FEFF).

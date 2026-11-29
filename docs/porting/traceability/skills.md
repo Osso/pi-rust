@@ -64,3 +64,5 @@ unpaired UTF-16 units (literal or escaped) fails explicitly in
 `parse_yaml_frontmatter`. No replacement, silent omission, or partial YAML. This
 is an approved parity gap, not pending interim behavior. Native body text outside
 YAML remains lossless.
+
+Bug hunt 2026-11-29: an unreadable skill file reports the Node `readFileSync` error (`EACCES: permission denied, open ...`). Proof: `unreadable_skill_reports_the_node_read_error`.

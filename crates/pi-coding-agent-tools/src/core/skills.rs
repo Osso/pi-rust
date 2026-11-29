@@ -278,7 +278,10 @@ fn load_skill_from_file(path: &JsString, source: &JsString) -> LoadSkillsResult 
         Err(error) => {
             return LoadSkillsResult {
                 skills: vec![],
-                diagnostics: vec![warning(JsString::from(error.to_string()), path)],
+                diagnostics: vec![warning(
+                    pi_js_compat::node_fs::node_fs_error(&error, "open", path),
+                    path,
+                )],
             };
         }
     };

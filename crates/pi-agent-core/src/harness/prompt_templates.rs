@@ -3,6 +3,7 @@ use super::types::{ExecutionEnv, FileError, FileErrorCode, FileInfo, FileKind, P
 use crate::harness::types::{NodeRejection, separate_rejection};
 use pi_js_compat::collator::locale_compare_utf16;
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::string::js_trim;
 
 /// Stable diagnostic codes emitted while loading prompt templates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,7 +228,7 @@ async fn load_template_from_file(
         };
 
         let frontmatter = &parsed.frontmatter;
-        let first_line = parsed.body.split('\n').find(|line| !line.trim().is_empty());
+        let first_line = parsed.body.split('\n').find(|line| !js_trim(line).is_empty());
         let mut description = frontmatter
             .get("description")
             .and_then(|value| value.as_str())

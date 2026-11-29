@@ -25,3 +25,5 @@ Proof logs `/tmp/pi-rust-repin-delta-agent-core/{loaders-green,utility-loader-gr
 `prefixIgnorePattern` is now exported through the existing package-index wildcard. `prefix_ignore_pattern` preserves anchored and basename rules, negation, escaped markers, and literal glob characters in a nested directory prefix. Proof: `skill_loading::rebases_nested_ignore_patterns_without_changing_their_meaning` and the root-import behavior test in `public_entrypoints::prefix_ignore_pattern_is_available_from_the_root_api`.
 
 Skill files with a leading UTF-8 BOM now parse frontmatter. Whole-line `---` delimiters and shared BOM/newline handling are covered by `skill_loading::loads_a_skill_whose_file_starts_with_a_utf8_bom` and the [frontmatter trace](agent-core-frontmatter.md). `suite_core skill_loading::` (15 passed), `suite_core skill_formatting::` (8 retained), and `suite_core differential_harness_core::` (current-pin differential) pass.
+
+Bug hunt 2026-11-29: harness skill description blank check and prompt-template first-line fallback use JS `trim` (strips U+FEFF). Proof: `a_bom_only_description_is_blank_like_js_trim`.
