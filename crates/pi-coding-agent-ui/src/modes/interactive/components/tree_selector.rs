@@ -19,7 +19,7 @@ use pi_js_compat::number::{js_math_max, js_math_min, js_number_to_string, parse_
 use pi_tui::components::input::{Input, InputOptions};
 use pi_tui::components::spacer::Spacer;
 use pi_tui::components::text::Text;
-use pi_tui::keybindings::get_keybindings;
+use pi_tui::keybindings::{KeybindingsManager, get_keybindings};
 use pi_tui::tui::{Component, Container, Focusable, component};
 use pi_tui::utils::{slice_by_column, truncate_to_width_with, visible_width, wrap_text_with_ansi};
 
@@ -515,11 +515,10 @@ impl TreeList {
         }
     }
 
-    fn flatten_tree(&mut self, roots: &[SessionTreeNode]) -> Vec<FlatNode> {
-        let mut result = Vec::new();
-        self.tool_call_map.clear();
-
-        let leaf_id = self.current_leaf_id.clone();
+    fn collect_active_descendants(
+        roots: &[SessionTreeNode],
+        leaf_id: Option<JsString>,
+    ) -> HashMap<*const SessionTreeNode, bool> {
         let mut contains_active: HashMap<*const SessionTreeNode, bool> = HashMap::new();
         {
             let mut all_nodes: Vec<&SessionTreeNode> = Vec::new();
@@ -540,6 +539,62 @@ impl TreeList {
                 contains_active.insert(std::ptr::from_ref(node), has);
             }
         }
+        contains_active
+    }
+
+    fn find_visible_ancestor(
+        &self,
+        node_id: &JsString,
+        entry_map: &HashMap<JsString, usize>,
+        visible_ids: &HashSet<JsString>,
+    ) -> Option<JsString> {
+        let mut current_id = self
+            .flat_nodes
+            .get(*entry_map.get(node_id)?)
+            .and_then(|flat| flat.node.entry.parent_id())
+            .cloned();
+        while let Some(id) = current_id {
+            if visible_ids.contains(&id) {
+                return Some(id);
+            }
+            current_id = entry_map
+                .get(&id)
+                .and_then(|index| self.flat_nodes[*index].node.entry.parent_id())
+                .cloned();
+        }
+        None
+    }
+
+    fn child_gutters(
+        &self,
+        indent: usize,
+        show_connector: bool,
+        is_virtual_root_child: bool,
+        is_last: bool,
+        gutters: Vec<GutterInfo>,
+    ) -> Vec<GutterInfo> {
+        let connector_displayed = show_connector && !is_virtual_root_child;
+        let current_display_indent = if self.multiple_roots {
+            indent.saturating_sub(1)
+        } else {
+            indent
+        };
+        let connector_position = current_display_indent.saturating_sub(1);
+        let mut child_gutters = gutters;
+        if connector_displayed {
+            child_gutters.push(GutterInfo {
+                position: connector_position,
+                show: !is_last,
+            });
+        }
+        child_gutters
+    }
+
+    fn flatten_tree(&mut self, roots: &[SessionTreeNode]) -> Vec<FlatNode> {
+        let mut result = Vec::new();
+        self.tool_call_map.clear();
+
+        let contains_active = Self::collect_active_descendants(roots, self.current_leaf_id.clone());
 
         let multiple_roots = roots.len() > 1;
         let mut ordered_roots: Vec<&SessionTreeNode> = roots.iter().collect();
@@ -610,20 +665,7 @@ impl TreeList {
                 indent
             };
 
-            let connector_displayed = show_connector && !is_virtual_root_child;
-            let current_display_indent = if self.multiple_roots {
-                indent.saturating_sub(1)
-            } else {
-                indent
-            };
-            let connector_position = current_display_indent.saturating_sub(1);
-            let mut child_gutters = gutters;
-            if connector_displayed {
-                child_gutters.push(GutterInfo {
-                    position: connector_position,
-                    show: !is_last,
-                });
-            }
+            let child_gutters = self.child_gutters(indent, show_connector, is_virtual_root_child, is_last, gutters);
 
             for (index, child) in ordered_children.iter().enumerate().rev() {
                 let child_is_last = index == ordered_children.len() - 1;
@@ -816,24 +858,6 @@ impl TreeList {
             .map(|(index, flat)| (flat.node.entry.id().cloned().unwrap_or_default().to_owned(), index))
             .collect();
 
-        let find_visible_ancestor = |node_id: &JsString| -> Option<JsString> {
-            let mut current_id = self
-                .flat_nodes
-                .get(*entry_map.get(node_id)?)
-                .and_then(|flat| flat.node.entry.parent_id())
-                .cloned();
-            while let Some(id) = current_id {
-                if visible_ids.contains(&id) {
-                    return Some(id);
-                }
-                current_id = entry_map
-                    .get(&id)
-                    .and_then(|index| self.flat_nodes[*index].node.entry.parent_id())
-                    .cloned();
-            }
-            None
-        };
-
         let mut visible_parent: HashMap<JsString, Option<JsString>> = HashMap::new();
         let mut visible_children: HashMap<Option<JsString>, Vec<JsString>> = HashMap::new();
         visible_children.insert(None, Vec::new());
@@ -846,7 +870,7 @@ impl TreeList {
                 .cloned()
                 .unwrap_or_default()
                 .to_owned();
-            let ancestor_id = find_visible_ancestor(&node_id);
+            let ancestor_id = self.find_visible_ancestor(&node_id, &entry_map, &visible_ids);
             visible_parent.insert(node_id.clone(), ancestor_id.clone());
             visible_children.entry(ancestor_id).or_default().push(node_id);
         }
@@ -895,20 +919,7 @@ impl TreeList {
                 indent
             };
 
-            let connector_displayed = show_connector && !is_virtual_root_child;
-            let current_display_indent = if self.multiple_roots {
-                indent.saturating_sub(1)
-            } else {
-                indent
-            };
-            let connector_position = current_display_indent.saturating_sub(1);
-            let mut child_gutters = gutters;
-            if connector_displayed {
-                child_gutters.push(GutterInfo {
-                    position: connector_position,
-                    show: !is_last,
-                });
-            }
+            let child_gutters = self.child_gutters(indent, show_connector, is_virtual_root_child, is_last, gutters);
 
             for (index, child) in children.iter().enumerate().rev() {
                 let child_is_last = index == children.len() - 1;
@@ -1075,66 +1086,71 @@ impl TreeList {
         labels
     }
 
+    fn get_message_display_text(
+        &self,
+        entry: &SessionEntry,
+        message: &AgentMessage,
+    ) -> Result<JsString, NativeNodeError> {
+        Ok(match message.role() {
+            role if role == "user" => {
+                with_theme(|theme| theme.fg(ThemeColor::Accent, "user: "))
+                    + &normalize(&slice_utf16(&extract_message_full_content(message), 200))
+            }
+            role if role == "assistant" => {
+                let message = assistant_message(entry).expect("assistant entry");
+                let text_content = normalize(&slice_utf16(&extract_assistant_content(&message), 200));
+                if !text_content.is_empty() {
+                    with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: ")) + &text_content
+                } else if message.stop_reason == StopReason::Aborted {
+                    with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: "))
+                        + &with_theme(|theme| theme.fg(ThemeColor::Muted, "(aborted)"))
+                } else if let Some(error_message) = message.error_message.as_ref().filter(|text| !text.is_empty()) {
+                    let error = slice_utf16(&normalize(&error_message.clone()), 80);
+                    with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: "))
+                        + &with_theme(|theme| theme.fg(ThemeColor::Error, &error))
+                } else {
+                    with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: "))
+                        + &with_theme(|theme| theme.fg(ThemeColor::Muted, "(no content)"))
+                }
+            }
+            role if role == "toolResult" => {
+                let tool_call = match message {
+                    AgentMessage::ToolResult(result) if !result.tool_call_id.is_empty() => {
+                        self.tool_call_map.get(&result.tool_call_id)
+                    }
+                    _ => None,
+                };
+                if let Some(tool_call) = tool_call {
+                    let label = format_tool_call(&tool_call.name, &tool_call.arguments)?;
+                    with_theme(|theme| theme.fg(ThemeColor::Muted, label))
+                } else {
+                    let tool_name = match message {
+                        AgentMessage::ToolResult(result) => result.tool_name.clone(),
+                        _ => "tool".to_owned(),
+                    };
+                    with_theme(|theme| theme.fg(ThemeColor::Muted, &js_format!("[{}]", tool_name)))
+                }
+            }
+            role if role == "bashExecution" => {
+                let command = match message {
+                    AgentMessage::Custom(object) => object
+                        .get("command")
+                        .and_then(JsValue::as_string)
+                        .cloned()
+                        .unwrap_or_default(),
+                    _ => JsString::default(),
+                };
+                with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!("[bash]: {}", (&normalize(&command)))))
+            }
+            role => with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!("[{}]", (&role)))),
+        })
+    }
+
     fn get_entry_display_text(&self, node: &SessionTreeNode, is_selected: bool) -> Result<JsString, NativeNodeError> {
         let entry = &node.entry;
         let result = match entry.known().as_deref() {
             Some(KnownSessionEntry::Message(message)) => {
-                let message = message.message.as_ref();
-                match message.role() {
-                    role if role == "user" => {
-                        with_theme(|theme| theme.fg(ThemeColor::Accent, "user: "))
-                            + &normalize(&slice_utf16(&extract_message_full_content(message), 200))
-                    }
-                    role if role == "assistant" => {
-                        let message = assistant_message(entry).expect("assistant entry");
-                        let text_content = normalize(&slice_utf16(&extract_assistant_content(&message), 200));
-                        if !text_content.is_empty() {
-                            with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: ")) + &text_content
-                        } else if message.stop_reason == StopReason::Aborted {
-                            with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: "))
-                                + &with_theme(|theme| theme.fg(ThemeColor::Muted, "(aborted)"))
-                        } else if let Some(error_message) =
-                            message.error_message.as_ref().filter(|text| !text.is_empty())
-                        {
-                            let error = slice_utf16(&normalize(&error_message.clone()), 80);
-                            with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: "))
-                                + &with_theme(|theme| theme.fg(ThemeColor::Error, &error))
-                        } else {
-                            with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: "))
-                                + &with_theme(|theme| theme.fg(ThemeColor::Muted, "(no content)"))
-                        }
-                    }
-                    role if role == "toolResult" => {
-                        let tool_call = match message {
-                            AgentMessage::ToolResult(result) if !result.tool_call_id.is_empty() => {
-                                self.tool_call_map.get(&result.tool_call_id)
-                            }
-                            _ => None,
-                        };
-                        if let Some(tool_call) = tool_call {
-                            let label = format_tool_call(&tool_call.name, &tool_call.arguments)?;
-                            with_theme(|theme| theme.fg(ThemeColor::Muted, label))
-                        } else {
-                            let tool_name = match message {
-                                AgentMessage::ToolResult(result) => result.tool_name.clone(),
-                                _ => "tool".to_owned(),
-                            };
-                            with_theme(|theme| theme.fg(ThemeColor::Muted, &js_format!("[{}]", tool_name)))
-                        }
-                    }
-                    role if role == "bashExecution" => {
-                        let command = match message {
-                            AgentMessage::Custom(object) => object
-                                .get("command")
-                                .and_then(JsValue::as_string)
-                                .cloned()
-                                .unwrap_or_default(),
-                            _ => JsString::default(),
-                        };
-                        with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!("[bash]: {}", (&normalize(&command)))))
-                    }
-                    role => with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!("[{}]", (&role)))),
-                }
+                self.get_message_display_text(entry, message.message.as_ref())?
             }
             Some(KnownSessionEntry::CustomMessage(entry)) => {
                 with_theme(|theme| theme.fg(ThemeColor::CustomMessageLabel, &js_format!("[{}]: ", entry.custom_type)))
@@ -1257,6 +1273,45 @@ impl TreeList {
         }
     }
 
+    fn toggle_filter_mode(&mut self, mode: FilterMode) {
+        self.filter_mode = if self.filter_mode == mode {
+            FilterMode::Default
+        } else {
+            mode
+        };
+        self.folded_nodes.clear();
+        self.apply_filter();
+    }
+
+    fn handle_filter_key(&mut self, key_data: &JsString, keybindings: &KeybindingsManager) -> bool {
+        if keybindings.matches(key_data, "app.tree.filter.default") {
+            self.toggle_filter_mode(FilterMode::Default);
+        } else if keybindings.matches(key_data, "app.tree.filter.noTools") {
+            self.toggle_filter_mode(FilterMode::NoTools);
+        } else if keybindings.matches(key_data, "app.tree.filter.userOnly") {
+            self.toggle_filter_mode(FilterMode::UserOnly);
+        } else if keybindings.matches(key_data, "app.tree.filter.labeledOnly") {
+            self.toggle_filter_mode(FilterMode::LabeledOnly);
+        } else if keybindings.matches(key_data, "app.tree.filter.all") {
+            self.toggle_filter_mode(FilterMode::All);
+        } else if keybindings.matches(key_data, "app.tree.filter.cycleBackward") {
+            let modes = FilterMode::ALL_MODES;
+            let current = modes.iter().position(|mode| *mode == self.filter_mode).unwrap_or(0);
+            self.filter_mode = modes[(current + modes.len() - 1) % modes.len()];
+            self.folded_nodes.clear();
+            self.apply_filter();
+        } else if keybindings.matches(key_data, "app.tree.filter.cycleForward") {
+            let modes = FilterMode::ALL_MODES;
+            let current = modes.iter().position(|mode| *mode == self.filter_mode).unwrap_or(0);
+            self.filter_mode = modes[(current + 1) % modes.len()];
+            self.folded_nodes.clear();
+            self.apply_filter();
+        } else {
+            return false;
+        }
+        true
+    }
+
     pub fn handle_input(&mut self, key_data: &JsString) {
         let keybindings = get_keybindings();
         if keybindings.matches(key_data, "tui.select.up") {
@@ -1317,55 +1372,13 @@ impl TreeList {
             } else if let Some(on_cancel) = &self.on_cancel {
                 on_cancel();
             }
-        } else if keybindings.matches(key_data, "app.tree.filter.default") {
-            self.filter_mode = FilterMode::Default;
-            self.folded_nodes.clear();
-            self.apply_filter();
-        } else if keybindings.matches(key_data, "app.tree.filter.noTools") {
-            self.filter_mode = if self.filter_mode == FilterMode::NoTools {
-                FilterMode::Default
-            } else {
-                FilterMode::NoTools
-            };
-            self.folded_nodes.clear();
-            self.apply_filter();
-        } else if keybindings.matches(key_data, "app.tree.filter.userOnly") {
-            self.filter_mode = if self.filter_mode == FilterMode::UserOnly {
-                FilterMode::Default
-            } else {
-                FilterMode::UserOnly
-            };
-            self.folded_nodes.clear();
-            self.apply_filter();
-        } else if keybindings.matches(key_data, "app.tree.filter.labeledOnly") {
-            self.filter_mode = if self.filter_mode == FilterMode::LabeledOnly {
-                FilterMode::Default
-            } else {
-                FilterMode::LabeledOnly
-            };
-            self.folded_nodes.clear();
-            self.apply_filter();
-        } else if keybindings.matches(key_data, "app.tree.filter.all") {
-            self.filter_mode = if self.filter_mode == FilterMode::All {
-                FilterMode::Default
-            } else {
-                FilterMode::All
-            };
-            self.folded_nodes.clear();
-            self.apply_filter();
-        } else if keybindings.matches(key_data, "app.tree.filter.cycleBackward") {
-            let modes = FilterMode::ALL_MODES;
-            let current = modes.iter().position(|mode| *mode == self.filter_mode).unwrap_or(0);
-            self.filter_mode = modes[(current + modes.len() - 1) % modes.len()];
-            self.folded_nodes.clear();
-            self.apply_filter();
-        } else if keybindings.matches(key_data, "app.tree.filter.cycleForward") {
-            let modes = FilterMode::ALL_MODES;
-            let current = modes.iter().position(|mode| *mode == self.filter_mode).unwrap_or(0);
-            self.filter_mode = modes[(current + 1) % modes.len()];
-            self.folded_nodes.clear();
-            self.apply_filter();
-        } else if keybindings.matches(key_data, "tui.editor.deleteCharBackward") {
+        } else if !self.handle_filter_key(key_data, &keybindings) {
+            self.handle_search_and_label_key(key_data, &keybindings);
+        }
+    }
+
+    fn handle_search_and_label_key(&mut self, key_data: &JsString, keybindings: &KeybindingsManager) {
+        if keybindings.matches(key_data, "tui.editor.deleteCharBackward") {
             if !self.search_query.is_empty() {
                 self.search_query = self.search_query.slice(0, self.search_query.len().saturating_sub(1));
                 self.folded_nodes.clear();
@@ -1392,6 +1405,134 @@ impl TreeList {
                 self.folded_nodes.clear();
                 self.apply_filter();
             }
+        }
+    }
+
+    fn render_tree_prefix(&self, flat_node: &FlatNode, entry_id: &JsString, is_folded: bool) -> JsString {
+        let display_indent = if self.multiple_roots {
+            flat_node.indent.saturating_sub(1)
+        } else {
+            flat_node.indent
+        };
+        let connector = if flat_node.show_connector && !flat_node.is_virtual_root_child {
+            if flat_node.is_last { "└─ " } else { "├─ " }
+        } else {
+            ""
+        };
+        let connector_position = if connector.is_empty() {
+            None
+        } else {
+            Some(display_indent.saturating_sub(1))
+        };
+        let total_chars = display_indent * 3;
+        let mut prefix_chars = JsString::default();
+        for character_index in 0..total_chars {
+            let level = character_index / 3;
+            let position_in_level = character_index % 3;
+            let gutter = flat_node.gutters.iter().find(|gutter| gutter.position == level);
+            if let Some(gutter) = gutter {
+                if position_in_level == 0 {
+                    prefix_chars.push_str(if gutter.show { '│' } else { ' ' });
+                } else {
+                    prefix_chars.push_str(' ');
+                }
+            } else if connector_position == Some(level) {
+                if position_in_level == 0 {
+                    prefix_chars.push_str(if flat_node.is_last { '└' } else { '├' });
+                } else if position_in_level == 1 {
+                    let foldable = self.is_foldable(entry_id);
+                    prefix_chars.push_str(if is_folded {
+                        '⊞'
+                    } else if foldable {
+                        '⊟'
+                    } else {
+                        '─'
+                    });
+                } else {
+                    prefix_chars.push_str(' ');
+                }
+            } else {
+                prefix_chars.push_str(' ');
+            }
+        }
+        prefix_chars
+    }
+
+    fn render_tree_row(&self, i: usize) -> HorizontalViewportRow {
+        let flat_index = self.filtered_indices[i];
+        let flat_node = &self.flat_nodes[flat_index];
+        let entry = &flat_node.node.entry;
+        let is_selected = i as f64 == self.selected_index;
+        let entry_id = entry.id().cloned().unwrap_or_default();
+        let cursor = if is_selected {
+            with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
+        } else {
+            JsString::from("  ")
+        };
+        let is_folded = self.folded_nodes.contains(&entry_id);
+        let prefix_chars = self.render_tree_prefix(flat_node, &entry_id, is_folded);
+
+        let shows_fold_in_connector = flat_node.show_connector && !flat_node.is_virtual_root_child;
+        let fold_marker = if is_folded && !shows_fold_in_connector {
+            with_theme(|theme| theme.fg(ThemeColor::Accent, "⊞ "))
+        } else {
+            JsString::default()
+        };
+        let path_marker = if self.active_path_ids.contains(&entry_id) {
+            with_theme(|theme| theme.fg(ThemeColor::Accent, "• "))
+        } else {
+            JsString::default()
+        };
+        let label = flat_node
+            .node
+            .label
+            .as_ref()
+            .filter(|label| !label.is_empty())
+            .map(|label| with_theme(|theme| theme.fg(ThemeColor::Warning, &js_format!("[{}] ", label))))
+            .unwrap_or_default();
+        let label_timestamp = if self.show_label_timestamps {
+            flat_node
+                .node
+                .label
+                .as_ref()
+                .filter(|label| !label.is_empty())
+                .zip(
+                    flat_node
+                        .node
+                        .label_timestamp
+                        .as_ref()
+                        .filter(|timestamp| !timestamp.is_empty()),
+                )
+                .map(|(_, timestamp)| {
+                    with_theme(|theme| {
+                        theme.fg(
+                            ThemeColor::Muted,
+                            &js_format!("{} ", format_label_timestamp(timestamp, pi_ai::request::now_millis())),
+                        )
+                    })
+                })
+                .unwrap_or_default()
+        } else {
+            JsString::default()
+        };
+        let content = self
+            .get_entry_display_text(&flat_node.node, is_selected)
+            .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error));
+        let prefix_part = with_theme(|theme| theme.fg(ThemeColor::Dim, &prefix_chars)) + &fold_marker + &path_marker;
+        let anchor_col = visible_width(&prefix_part);
+        let mut gutter = cursor;
+        let mut body = prefix_part + &label + &label_timestamp + &content;
+        if is_selected {
+            gutter = with_theme(|theme| theme.bg(ThemeBg::SelectedBg, &gutter));
+            body = with_theme(|theme| theme.bg(ThemeBg::SelectedBg, &body));
+        }
+        let body_width = visible_width(&body);
+        HorizontalViewportRow {
+            gutter,
+            body,
+            anchor_col,
+            body_width,
+            is_selected,
         }
     }
 }
@@ -1439,131 +1580,7 @@ impl Component for TreeList {
 
         let mut rendered_rows = Vec::new();
         for i in range {
-            let flat_index = self.filtered_indices[i];
-            let flat_node = &self.flat_nodes[flat_index];
-            let entry = &flat_node.node.entry;
-            let is_selected = i as f64 == self.selected_index;
-            let entry_id = entry.id().cloned().unwrap_or_default();
-
-            let cursor = if is_selected {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
-            } else {
-                JsString::from("  ")
-            };
-
-            let display_indent = if self.multiple_roots {
-                flat_node.indent.saturating_sub(1)
-            } else {
-                flat_node.indent
-            };
-
-            let connector = if flat_node.show_connector && !flat_node.is_virtual_root_child {
-                if flat_node.is_last { "└─ " } else { "├─ " }
-            } else {
-                ""
-            };
-            let connector_position = if connector.is_empty() {
-                None
-            } else {
-                Some(display_indent.saturating_sub(1))
-            };
-
-            let total_chars = display_indent * 3;
-            let is_folded = self.folded_nodes.contains(&entry_id);
-            let mut prefix_chars = JsString::default();
-            for character_index in 0..total_chars {
-                let level = character_index / 3;
-                let position_in_level = character_index % 3;
-                let gutter = flat_node.gutters.iter().find(|gutter| gutter.position == level);
-                if let Some(gutter) = gutter {
-                    if position_in_level == 0 {
-                        prefix_chars.push_str(if gutter.show { '│' } else { ' ' });
-                    } else {
-                        prefix_chars.push_str(' ');
-                    }
-                } else if connector_position == Some(level) {
-                    if position_in_level == 0 {
-                        prefix_chars.push_str(if flat_node.is_last { '└' } else { '├' });
-                    } else if position_in_level == 1 {
-                        let foldable = self.is_foldable(&entry_id);
-                        prefix_chars.push_str(if is_folded {
-                            '⊞'
-                        } else if foldable {
-                            '⊟'
-                        } else {
-                            '─'
-                        });
-                    } else {
-                        prefix_chars.push_str(' ');
-                    }
-                } else {
-                    prefix_chars.push_str(' ');
-                }
-            }
-
-            let shows_fold_in_connector = flat_node.show_connector && !flat_node.is_virtual_root_child;
-            let fold_marker = if is_folded && !shows_fold_in_connector {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, "⊞ "))
-            } else {
-                JsString::default()
-            };
-            let path_marker = if self.active_path_ids.contains(&entry_id) {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, "• "))
-            } else {
-                JsString::default()
-            };
-            let label = flat_node
-                .node
-                .label
-                .as_ref()
-                .filter(|label| !label.is_empty())
-                .map(|label| with_theme(|theme| theme.fg(ThemeColor::Warning, &js_format!("[{}] ", label))))
-                .unwrap_or_default();
-            let label_timestamp = if self.show_label_timestamps {
-                flat_node
-                    .node
-                    .label
-                    .as_ref()
-                    .filter(|label| !label.is_empty())
-                    .zip(
-                        flat_node
-                            .node
-                            .label_timestamp
-                            .as_ref()
-                            .filter(|timestamp| !timestamp.is_empty()),
-                    )
-                    .map(|(_, timestamp)| {
-                        with_theme(|theme| {
-                            theme.fg(
-                                ThemeColor::Muted,
-                                &js_format!("{} ", format_label_timestamp(timestamp, pi_ai::request::now_millis())),
-                            )
-                        })
-                    })
-                    .unwrap_or_default()
-            } else {
-                JsString::default()
-            };
-            let content = self
-                .get_entry_display_text(&flat_node.node, is_selected)
-                .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error));
-            let prefix_part =
-                with_theme(|theme| theme.fg(ThemeColor::Dim, &prefix_chars)) + &fold_marker + &path_marker;
-            let anchor_col = visible_width(&prefix_part);
-            let mut gutter = cursor;
-            let mut body = prefix_part + &label + &label_timestamp + &content;
-            if is_selected {
-                gutter = with_theme(|theme| theme.bg(ThemeBg::SelectedBg, &gutter));
-                body = with_theme(|theme| theme.bg(ThemeBg::SelectedBg, &body));
-            }
-            let body_width = visible_width(&body);
-            rendered_rows.push(HorizontalViewportRow {
-                gutter,
-                body,
-                anchor_col,
-                body_width,
-                is_selected,
-            });
+            rendered_rows.push(self.render_tree_row(i));
         }
 
         lines.extend(render_horizontal_viewport(&rendered_rows, width));

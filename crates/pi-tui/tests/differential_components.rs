@@ -222,9 +222,8 @@ fn select_theme(markers: bool) -> SelectListTheme {
     }
 }
 
-#[test]
-fn select_list_render_and_callbacks_match_typescript() {
-    let cases = json!([
+fn select_list_cases() -> Value {
+    json!([
         {
             "items": [
                 {"value": "test", "label": "test", "description": "Line one\nLine two\nLine three"}
@@ -293,7 +292,12 @@ fn select_list_render_and_callbacks_match_typescript() {
                 {"kind": "key", "data": "\u{0003}"}
             ]
         }
-    ]);
+    ])
+}
+
+#[test]
+fn select_list_render_and_callbacks_match_typescript() {
+    let cases = select_list_cases();
     let mut oracle = TsOracle::spawn("tui-components-oracle.ts", SOURCE_DIRECTORY);
     let output = run(&mut oracle, "select_list", cases.clone());
 

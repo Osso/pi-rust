@@ -673,160 +673,169 @@ fn matches_ascii_key(data: &str, key_id: &str) -> bool {
                 || matches_kitty_sequence(data, CP_ESCAPE, modifier)
                 || matches_modify_other_keys(data, CP_ESCAPE, modifier)
         }
-        "space" => {
-            if !is_kitty_protocol_active() {
-                if modifier == MOD_CTRL && data == "\x00" {
-                    return true;
-                }
-                if modifier == MOD_ALT && data == "\x1b " {
-                    return true;
-                }
-            }
-            if modifier == 0 {
-                return data == " "
-                    || matches_kitty_sequence(data, CP_SPACE, 0)
-                    || matches_modify_other_keys(data, CP_SPACE, 0);
-            }
-            matches_kitty_sequence(data, CP_SPACE, modifier) || matches_modify_other_keys(data, CP_SPACE, modifier)
-        }
-        "tab" => {
-            if modifier == MOD_SHIFT {
-                return data == "\x1b[Z"
-                    || matches_kitty_sequence(data, CP_TAB, MOD_SHIFT)
-                    || matches_modify_other_keys(data, CP_TAB, MOD_SHIFT);
-            }
-            if modifier == 0 {
-                return data == "\t" || matches_kitty_sequence(data, CP_TAB, 0);
-            }
-            matches_kitty_sequence(data, CP_TAB, modifier) || matches_modify_other_keys(data, CP_TAB, modifier)
-        }
-        "enter" | "return" => match modifier {
-            MOD_SHIFT => {
-                if matches_kitty_sequence(data, CP_ENTER, MOD_SHIFT)
-                    || matches_kitty_sequence(data, CP_KP_ENTER, MOD_SHIFT)
-                {
-                    return true;
-                }
-                if matches_modify_other_keys(data, CP_ENTER, MOD_SHIFT) {
-                    return true;
-                }
-                if is_kitty_protocol_active() {
-                    return data == "\x1b\r" || data == "\n";
-                }
-                false
-            }
-            MOD_ALT => {
-                if matches_kitty_sequence(data, CP_ENTER, MOD_ALT) || matches_kitty_sequence(data, CP_KP_ENTER, MOD_ALT)
-                {
-                    return true;
-                }
-                if matches_modify_other_keys(data, CP_ENTER, MOD_ALT) {
-                    return true;
-                }
-                if !is_kitty_protocol_active() {
-                    return data == "\x1b\r";
-                }
-                false
-            }
-            0 => {
-                data == "\r"
-                    || (!is_kitty_protocol_active() && data == "\n")
-                    || data == "\x1bOM"
-                    || matches_kitty_sequence(data, CP_ENTER, 0)
-                    || matches_kitty_sequence(data, CP_KP_ENTER, 0)
-            }
-            _ => {
-                matches_kitty_sequence(data, CP_ENTER, modifier)
-                    || matches_kitty_sequence(data, CP_KP_ENTER, modifier)
-                    || matches_modify_other_keys(data, CP_ENTER, modifier)
-            }
-        },
-        "backspace" => match modifier {
-            MOD_ALT => {
-                if data == "\x1b\x7f" || data == "\x1b\x08" {
-                    return true;
-                }
-                matches_kitty_sequence(data, CP_BACKSPACE, MOD_ALT)
-                    || matches_modify_other_keys(data, CP_BACKSPACE, MOD_ALT)
-            }
-            MOD_CTRL => {
-                if matches_raw_backspace(data, MOD_CTRL) {
-                    return true;
-                }
-                matches_kitty_sequence(data, CP_BACKSPACE, MOD_CTRL)
-                    || matches_modify_other_keys(data, CP_BACKSPACE, MOD_CTRL)
-            }
-            0 => {
-                matches_raw_backspace(data, 0)
-                    || matches_kitty_sequence(data, CP_BACKSPACE, 0)
-                    || matches_modify_other_keys(data, CP_BACKSPACE, 0)
-            }
-            _ => {
-                matches_kitty_sequence(data, CP_BACKSPACE, modifier)
-                    || matches_modify_other_keys(data, CP_BACKSPACE, modifier)
-            }
-        },
-        "insert" => {
-            if modifier == 0 {
-                return matches_legacy_sequence(data, LEGACY_INSERT) || matches_kitty_sequence(data, CP_INSERT, 0);
-            }
-            if matches_legacy_modifier_sequence(data, LegacyModifierKey::Insert, modifier) {
-                return true;
-            }
-            matches_kitty_sequence(data, CP_INSERT, modifier)
-        }
-        "delete" => {
-            if modifier == 0 {
-                return matches_legacy_sequence(data, LEGACY_DELETE) || matches_kitty_sequence(data, CP_DELETE, 0);
-            }
-            if matches_legacy_modifier_sequence(data, LegacyModifierKey::Delete, modifier) {
-                return true;
-            }
-            matches_kitty_sequence(data, CP_DELETE, modifier)
-        }
+        "space" => matches_space_key(data, modifier),
+        "tab" => matches_tab_key(data, modifier),
+        "enter" | "return" => matches_enter_key(data, modifier),
+        "backspace" => matches_backspace_key(data, modifier),
+        "insert" => matches_navigation_key(data, modifier, LEGACY_INSERT, CP_INSERT, LegacyModifierKey::Insert),
+        "delete" => matches_navigation_key(data, modifier, LEGACY_DELETE, CP_DELETE, LegacyModifierKey::Delete),
         "clear" => {
             if modifier == 0 {
                 return matches_legacy_sequence(data, LEGACY_CLEAR);
             }
             matches_legacy_modifier_sequence(data, LegacyModifierKey::Clear, modifier)
         }
-        "home" => {
-            if modifier == 0 {
-                return matches_legacy_sequence(data, LEGACY_HOME) || matches_kitty_sequence(data, CP_HOME, 0);
-            }
-            if matches_legacy_modifier_sequence(data, LegacyModifierKey::Home, modifier) {
+        "home" => matches_navigation_key(data, modifier, LEGACY_HOME, CP_HOME, LegacyModifierKey::Home),
+        "end" => matches_navigation_key(data, modifier, LEGACY_END, CP_END, LegacyModifierKey::End),
+        "pageup" => matches_navigation_key(data, modifier, LEGACY_PAGE_UP, CP_PAGE_UP, LegacyModifierKey::PageUp),
+        "pagedown" => matches_navigation_key(
+            data,
+            modifier,
+            LEGACY_PAGE_DOWN,
+            CP_PAGE_DOWN,
+            LegacyModifierKey::PageDown,
+        ),
+        "up" | "down" | "left" | "right" => matches_arrow_key(data, &parsed.key, modifier),
+        "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" | "f9" | "f10" | "f11" | "f12" => {
+            let sequences = match parsed.key.as_str() {
+                "f1" => LEGACY_F1,
+                "f2" => LEGACY_F2,
+                "f3" => LEGACY_F3,
+                "f4" => LEGACY_F4,
+                "f5" => LEGACY_F5,
+                "f6" => LEGACY_F6,
+                "f7" => LEGACY_F7,
+                "f8" => LEGACY_F8,
+                "f9" => LEGACY_F9,
+                "f10" => LEGACY_F10,
+                "f11" => LEGACY_F11,
+                _ => LEGACY_F12,
+            };
+            (modifier == 0 && matches_legacy_sequence(data, sequences))
+                || function_key_codepoint(&parsed.key)
+                    .is_some_and(|codepoint| matches_kitty_sequence(data, codepoint, modifier))
+        }
+        _ => match_single_key(data, &parsed, modifier),
+    }
+}
+
+fn matches_space_key(data: &str, modifier: i64) -> bool {
+    if !is_kitty_protocol_active() {
+        if modifier == MOD_CTRL && data == "\x00" {
+            return true;
+        }
+        if modifier == MOD_ALT && data == "\x1b " {
+            return true;
+        }
+    }
+    if modifier == 0 {
+        return data == " "
+            || matches_kitty_sequence(data, CP_SPACE, 0)
+            || matches_modify_other_keys(data, CP_SPACE, 0);
+    }
+    matches_kitty_sequence(data, CP_SPACE, modifier) || matches_modify_other_keys(data, CP_SPACE, modifier)
+}
+
+fn matches_tab_key(data: &str, modifier: i64) -> bool {
+    if modifier == MOD_SHIFT {
+        return data == "\x1b[Z"
+            || matches_kitty_sequence(data, CP_TAB, MOD_SHIFT)
+            || matches_modify_other_keys(data, CP_TAB, MOD_SHIFT);
+    }
+    if modifier == 0 {
+        return data == "\t" || matches_kitty_sequence(data, CP_TAB, 0);
+    }
+    matches_kitty_sequence(data, CP_TAB, modifier) || matches_modify_other_keys(data, CP_TAB, modifier)
+}
+
+fn matches_enter_key(data: &str, modifier: i64) -> bool {
+    match modifier {
+        MOD_SHIFT => {
+            if matches_kitty_sequence(data, CP_ENTER, MOD_SHIFT) || matches_kitty_sequence(data, CP_KP_ENTER, MOD_SHIFT)
+            {
                 return true;
             }
-            matches_kitty_sequence(data, CP_HOME, modifier)
-        }
-        "end" => {
-            if modifier == 0 {
-                return matches_legacy_sequence(data, LEGACY_END) || matches_kitty_sequence(data, CP_END, 0);
-            }
-            if matches_legacy_modifier_sequence(data, LegacyModifierKey::End, modifier) {
+            if matches_modify_other_keys(data, CP_ENTER, MOD_SHIFT) {
                 return true;
             }
-            matches_kitty_sequence(data, CP_END, modifier)
-        }
-        "pageup" => {
-            if modifier == 0 {
-                return matches_legacy_sequence(data, LEGACY_PAGE_UP) || matches_kitty_sequence(data, CP_PAGE_UP, 0);
+            if is_kitty_protocol_active() {
+                return data == "\x1b\r" || data == "\n";
             }
-            if matches_legacy_modifier_sequence(data, LegacyModifierKey::PageUp, modifier) {
+            false
+        }
+        MOD_ALT => {
+            if matches_kitty_sequence(data, CP_ENTER, MOD_ALT) || matches_kitty_sequence(data, CP_KP_ENTER, MOD_ALT) {
                 return true;
             }
-            matches_kitty_sequence(data, CP_PAGE_UP, modifier)
-        }
-        "pagedown" => {
-            if modifier == 0 {
-                return matches_legacy_sequence(data, LEGACY_PAGE_DOWN)
-                    || matches_kitty_sequence(data, CP_PAGE_DOWN, 0);
-            }
-            if matches_legacy_modifier_sequence(data, LegacyModifierKey::PageDown, modifier) {
+            if matches_modify_other_keys(data, CP_ENTER, MOD_ALT) {
                 return true;
             }
-            matches_kitty_sequence(data, CP_PAGE_DOWN, modifier)
+            if !is_kitty_protocol_active() {
+                return data == "\x1b\r";
+            }
+            false
         }
+        0 => {
+            data == "\r"
+                || (!is_kitty_protocol_active() && data == "\n")
+                || data == "\x1bOM"
+                || matches_kitty_sequence(data, CP_ENTER, 0)
+                || matches_kitty_sequence(data, CP_KP_ENTER, 0)
+        }
+        _ => {
+            matches_kitty_sequence(data, CP_ENTER, modifier)
+                || matches_kitty_sequence(data, CP_KP_ENTER, modifier)
+                || matches_modify_other_keys(data, CP_ENTER, modifier)
+        }
+    }
+}
+
+fn matches_backspace_key(data: &str, modifier: i64) -> bool {
+    match modifier {
+        MOD_ALT => {
+            if data == "\x1b\x7f" || data == "\x1b\x08" {
+                return true;
+            }
+            matches_kitty_sequence(data, CP_BACKSPACE, MOD_ALT)
+                || matches_modify_other_keys(data, CP_BACKSPACE, MOD_ALT)
+        }
+        MOD_CTRL => {
+            if matches_raw_backspace(data, MOD_CTRL) {
+                return true;
+            }
+            matches_kitty_sequence(data, CP_BACKSPACE, MOD_CTRL)
+                || matches_modify_other_keys(data, CP_BACKSPACE, MOD_CTRL)
+        }
+        0 => {
+            matches_raw_backspace(data, 0)
+                || matches_kitty_sequence(data, CP_BACKSPACE, 0)
+                || matches_modify_other_keys(data, CP_BACKSPACE, 0)
+        }
+        _ => {
+            matches_kitty_sequence(data, CP_BACKSPACE, modifier)
+                || matches_modify_other_keys(data, CP_BACKSPACE, modifier)
+        }
+    }
+}
+
+fn matches_navigation_key(
+    data: &str,
+    modifier: i64,
+    legacy: &[&str],
+    codepoint: i64,
+    modified_key: LegacyModifierKey,
+) -> bool {
+    if modifier == 0 {
+        return matches_legacy_sequence(data, legacy) || matches_kitty_sequence(data, codepoint, 0);
+    }
+    if matches_legacy_modifier_sequence(data, modified_key, modifier) {
+        return true;
+    }
+    matches_kitty_sequence(data, codepoint, modifier)
+}
+
+fn matches_arrow_key(data: &str, key: &str, modifier: i64) -> bool {
+    match key {
         "up" => match modifier {
             MOD_ALT => data == "\x1bp" || matches_kitty_sequence(data, CP_UP, MOD_ALT),
             0 => matches_legacy_sequence(data, LEGACY_UP) || matches_kitty_sequence(data, CP_UP, 0),
@@ -879,26 +888,7 @@ fn matches_ascii_key(data: &str, key_id: &str) -> bool {
                     || matches_kitty_sequence(data, CP_RIGHT, modifier)
             }
         },
-        "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" | "f9" | "f10" | "f11" | "f12" => {
-            let sequences = match parsed.key.as_str() {
-                "f1" => LEGACY_F1,
-                "f2" => LEGACY_F2,
-                "f3" => LEGACY_F3,
-                "f4" => LEGACY_F4,
-                "f5" => LEGACY_F5,
-                "f6" => LEGACY_F6,
-                "f7" => LEGACY_F7,
-                "f8" => LEGACY_F8,
-                "f9" => LEGACY_F9,
-                "f10" => LEGACY_F10,
-                "f11" => LEGACY_F11,
-                _ => LEGACY_F12,
-            };
-            (modifier == 0 && matches_legacy_sequence(data, sequences))
-                || function_key_codepoint(&parsed.key)
-                    .is_some_and(|codepoint| matches_kitty_sequence(data, codepoint, modifier))
-        }
-        _ => match_single_key(data, &parsed, modifier),
+        _ => unreachable!(),
     }
 }
 

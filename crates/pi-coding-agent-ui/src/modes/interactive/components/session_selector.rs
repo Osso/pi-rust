@@ -228,6 +228,51 @@ impl SessionSelectorHeader {
         }
         false
     }
+
+    fn render_hints(&self, width: usize) -> (JsString, JsString) {
+        if let Some(_path) = &self.confirming_delete_path {
+            let confirm_hint = js_format!(
+                "Delete session? {} · {}",
+                key_hint("tui.select.confirm", "confirm"),
+                key_hint("tui.select.cancel", "cancel")
+            );
+            (
+                with_theme(|theme| theme.fg(ThemeColor::Error, truncate(&confirm_hint, width, "…"))),
+                JsString::default(),
+            )
+        } else if let Some(status) = &self.status_message {
+            let color = if status.kind == StatusKind::Error {
+                ThemeColor::Error
+            } else {
+                ThemeColor::Accent
+            };
+            (
+                with_theme(|theme| theme.fg(color, truncate(&status.message, width, "…"))),
+                JsString::default(),
+            )
+        } else {
+            let path_state = if self.show_path { "(on)" } else { "(off)" };
+            let sep = with_theme(|theme| theme.fg(ThemeColor::Muted, " · "));
+            let hint_1 = key_hint("tui.input.tab", "scope")
+                + &sep
+                + &with_theme(|theme| theme.fg(ThemeColor::Muted, "re:<pattern> regex · \"phrase\" exact"));
+            let mut hint_2_parts = vec![
+                key_hint("app.session.toggleSort", "sort"),
+                key_hint("app.session.toggleNamedFilter", "named"),
+                key_hint("app.session.delete", "delete"),
+                key_hint("app.session.archive", "archive"),
+                key_hint("app.session.togglePath", &js_format!("path {}", path_state)),
+            ];
+            if self.show_rename_hint {
+                hint_2_parts.push(key_hint("app.session.rename", "rename"));
+            }
+            let hint_2 = hint_2_parts
+                .into_iter()
+                .reduce(|left, right| left + &sep + right)
+                .unwrap_or_default();
+            (truncate(&hint_1, width, "…"), truncate(&hint_2, width, "…"))
+        }
+    }
 }
 
 impl Component for SessionSelectorHeader {
@@ -293,48 +338,7 @@ impl Component for SessionSelectorHeader {
             .saturating_sub(visible_width(&left))
             .saturating_sub(visible_width(&right_text));
 
-        let (hint_line_1, hint_line_2) = if let Some(_path) = &self.confirming_delete_path {
-            let confirm_hint = js_format!(
-                "Delete session? {} · {}",
-                key_hint("tui.select.confirm", "confirm"),
-                key_hint("tui.select.cancel", "cancel")
-            );
-            (
-                with_theme(|theme| theme.fg(ThemeColor::Error, truncate(&confirm_hint, width, "…"))),
-                JsString::default(),
-            )
-        } else if let Some(status) = &self.status_message {
-            let color = if status.kind == StatusKind::Error {
-                ThemeColor::Error
-            } else {
-                ThemeColor::Accent
-            };
-            (
-                with_theme(|theme| theme.fg(color, truncate(&status.message, width, "…"))),
-                JsString::default(),
-            )
-        } else {
-            let path_state = if self.show_path { "(on)" } else { "(off)" };
-            let sep = with_theme(|theme| theme.fg(ThemeColor::Muted, " · "));
-            let hint_1 = key_hint("tui.input.tab", "scope")
-                + &sep
-                + &with_theme(|theme| theme.fg(ThemeColor::Muted, "re:<pattern> regex · \"phrase\" exact"));
-            let mut hint_2_parts = vec![
-                key_hint("app.session.toggleSort", "sort"),
-                key_hint("app.session.toggleNamedFilter", "named"),
-                key_hint("app.session.delete", "delete"),
-                key_hint("app.session.archive", "archive"),
-                key_hint("app.session.togglePath", &js_format!("path {}", path_state)),
-            ];
-            if self.show_rename_hint {
-                hint_2_parts.push(key_hint("app.session.rename", "rename"));
-            }
-            let hint_2 = hint_2_parts
-                .into_iter()
-                .reduce(|left, right| left + &sep + right)
-                .unwrap_or_default();
-            (truncate(&hint_1, width, "…"), truncate(&hint_2, width, "…"))
-        };
+        let (hint_line_1, hint_line_2) = self.render_hints(width);
 
         vec![
             js_format!("{}{}{}", left, " ".repeat(spacing), right_text),
@@ -763,6 +767,88 @@ impl SessionList {
 }
 
 impl SessionList {
+    fn render_session_row(
+        &self,
+        node: &FlatSessionNode,
+        index: usize,
+        width: usize,
+        now: i64,
+    ) -> Result<JsString, pi_js_compat::node_error::NativeNodeError> {
+        let session = &node.session;
+        let is_selected = index as isize == self.selected_index;
+        let is_confirming_delete = Some(session.path.clone()) == self.confirming_delete_path;
+        let is_current = self.is_current_session_path(&session.path);
+        let prefix = self.build_tree_prefix(node);
+        let has_name = session.name.as_ref().is_some_and(|name| !name.is_empty());
+        let display_text = session.name.clone().unwrap_or_else(|| session.first_message.clone());
+        let normalized_message = JsString::from_utf16(
+            display_text
+                .units()
+                .iter()
+                .map(|unit| if *unit < 0x20 || *unit == 0x7f { 0x20 } else { *unit })
+                .collect(),
+        )
+        .trim();
+        let age = format_session_date(session.modified, now);
+        let message_count = session.message_count.to_string();
+        let mut right_part = js_format!("{} {}", message_count, age);
+        if self.show_cwd && !session.cwd.is_empty() {
+            right_part = js_format!("{} {}", shorten_path(&session.cwd)?, right_part);
+        }
+        if self.show_path {
+            right_part = js_format!("{} {}", shorten_path(&session.path)?, right_part);
+        }
+        let cursor = if is_selected {
+            with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
+        } else {
+            JsString::from("  ")
+        };
+        let prefix_width = visible_width(&prefix);
+        let right_width = visible_width(&right_part) + 2;
+        let available_for_message = (width as isize)
+            .saturating_sub(2)
+            .saturating_sub(prefix_width as isize)
+            .saturating_sub(right_width as isize);
+        let truncated_message = truncate(&normalized_message, (available_for_message.max(10)) as usize, "…");
+        let message_color = if is_confirming_delete {
+            Some(ThemeColor::Error)
+        } else if is_current {
+            Some(ThemeColor::Accent)
+        } else if has_name {
+            Some(ThemeColor::Warning)
+        } else {
+            None
+        };
+        let mut styled_message = message_color.map_or_else(
+            || truncated_message.clone(),
+            |color| with_theme(|theme| theme.fg(color, &truncated_message)),
+        );
+        if is_selected {
+            styled_message = with_theme(|theme| theme.bold(&styled_message));
+        }
+        let left_part = cursor + &with_theme(|theme| theme.fg(ThemeColor::Dim, &prefix)) + &styled_message;
+        let left_width = visible_width(&left_part);
+        let spacing = width
+            .saturating_sub(left_width)
+            .saturating_sub(visible_width(&right_part))
+            .max(1);
+        let styled_right = with_theme(|theme| {
+            theme.fg(
+                if is_confirming_delete {
+                    ThemeColor::Error
+                } else {
+                    ThemeColor::Dim
+                },
+                &right_part,
+            )
+        });
+        let mut line = left_part + &" ".repeat(spacing) + &styled_right;
+        if is_selected {
+            line = with_theme(|theme| theme.bg(ThemeBg::SelectedBg, &line));
+        }
+        Ok(truncate(&line, width, "..."))
+    }
+
     fn render_rows(&mut self, width: usize) -> Result<Vec<JsString>, pi_js_compat::node_error::NativeNodeError> {
         let mut lines = Vec::new();
         lines.extend(self.search_input.render(width));
@@ -797,87 +883,7 @@ impl SessionList {
         let now = now_millis();
 
         for index in start_index..end_index {
-            let node = &self.filtered_sessions[index];
-            let session = &node.session;
-            let is_selected = index as isize == self.selected_index;
-            let is_confirming_delete = Some(session.path.clone()) == self.confirming_delete_path;
-            let is_current = self.is_current_session_path(&session.path);
-
-            let prefix = self.build_tree_prefix(node);
-            let has_name = session.name.as_ref().is_some_and(|name| !name.is_empty());
-            let display_text = session.name.clone().unwrap_or_else(|| session.first_message.clone());
-            let normalized_message = JsString::from_utf16(
-                display_text
-                    .units()
-                    .iter()
-                    .map(|unit| if *unit < 0x20 || *unit == 0x7f { 0x20 } else { *unit })
-                    .collect(),
-            )
-            .trim();
-
-            let age = format_session_date(session.modified, now);
-            let message_count = session.message_count.to_string();
-            let mut right_part = js_format!("{} {}", message_count, age);
-            if self.show_cwd && !session.cwd.is_empty() {
-                right_part = js_format!("{} {}", shorten_path(&session.cwd)?, right_part);
-            }
-            if self.show_path {
-                right_part = js_format!("{} {}", shorten_path(&session.path)?, right_part);
-            }
-
-            let cursor = if is_selected {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
-            } else {
-                JsString::from("  ")
-            };
-
-            let prefix_width = visible_width(&prefix);
-            let right_width = visible_width(&right_part) + 2;
-            let available_for_message = (width as isize)
-                .saturating_sub(2)
-                .saturating_sub(prefix_width as isize)
-                .saturating_sub(right_width as isize);
-            let truncated_message = truncate(&normalized_message, (available_for_message.max(10)) as usize, "…");
-
-            let message_color = if is_confirming_delete {
-                Some(ThemeColor::Error)
-            } else if is_current {
-                Some(ThemeColor::Accent)
-            } else if has_name {
-                Some(ThemeColor::Warning)
-            } else {
-                None
-            };
-            let mut styled_message = message_color.map_or_else(
-                || truncated_message.clone(),
-                |color| with_theme(|theme| theme.fg(color, &truncated_message)),
-            );
-            if is_selected {
-                styled_message = with_theme(|theme| theme.bold(&styled_message));
-            }
-
-            let left_part = cursor + &with_theme(|theme| theme.fg(ThemeColor::Dim, &prefix)) + &styled_message;
-            let left_width = visible_width(&left_part);
-            let spacing = width
-                .saturating_sub(left_width)
-                .saturating_sub(visible_width(&right_part))
-                .max(1);
-            let styled_right = with_theme(|theme| {
-                theme.fg(
-                    if is_confirming_delete {
-                        ThemeColor::Error
-                    } else {
-                        ThemeColor::Dim
-                    },
-                    &right_part,
-                )
-            });
-
-            let mut line = left_part + &" ".repeat(spacing) + &styled_right;
-            if is_selected {
-                line = with_theme(|theme| theme.bg(ThemeBg::SelectedBg, &line));
-            }
-            lines.push(truncate(&line, width, "..."));
+            lines.push(self.render_session_row(&self.filtered_sessions[index], index, width, now)?);
         }
 
         if start_index > 0 || end_index < self.filtered_sessions.len() {

@@ -251,7 +251,15 @@ fn scenario(ops: Vec<Value>) -> Value {
 
 fn scenarios() -> Vec<(&'static str, Value)> {
     let mut cases = Vec::new();
+    add_wrapping_and_render_cases(&mut cases);
+    add_history_undo_and_paste_cases(&mut cases);
+    add_cursor_and_insert_cases(&mut cases);
+    add_autocomplete_cases(&mut cases);
+    add_working_and_navigation_cases(&mut cases);
+    cases
+}
 
+fn add_wrapping_and_render_cases(cases: &mut Vec<(&'static str, Value)>) {
     let mut scroll_ops = vec![
         json!({"op":"setText", "text": (0..20).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n")}),
         render(10),
@@ -334,6 +342,9 @@ fn scenarios() -> Vec<(&'static str, Value)> {
             ]
         }),
     ));
+}
+
+fn add_history_undo_and_paste_cases(cases: &mut Vec<(&'static str, Value)>) {
     cases.push((
         "history",
         scenario(vec![
@@ -426,6 +437,9 @@ fn scenarios() -> Vec<(&'static str, Value)> {
             ]
         }),
     ));
+}
+
+fn add_cursor_and_insert_cases(cases: &mut Vec<(&'static str, Value)>) {
     cases.push((
         "jump",
         scenario(vec![
@@ -482,6 +496,9 @@ fn scenarios() -> Vec<(&'static str, Value)> {
             render(30),
         ]),
     ));
+}
+
+fn add_autocomplete_cases(cases: &mut Vec<(&'static str, Value)>) {
     cases.push((
         "autocomplete-slash-menu",
         json!({
@@ -575,6 +592,9 @@ fn scenarios() -> Vec<(&'static str, Value)> {
             ]
         }),
     ));
+}
+
+fn add_working_and_navigation_cases(cases: &mut Vec<(&'static str, Value)>) {
     cases.push((
         "working-static",
         json!({
@@ -627,10 +647,7 @@ fn scenarios() -> Vec<(&'static str, Value)> {
         "backslash-enter",
         scenario(vec![input("\\"), input("\r"), input("x"), input("\r"), render(20)]),
     ));
-
-    cases
 }
-
 #[tokio::test]
 async fn approved_bottom_indicator_fits_narrow_colored_frames_like_typescript() {
     let mut oracle = TsOracle::spawn("editor-oracle.mts", "packages/tui/src");

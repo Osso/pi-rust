@@ -151,85 +151,34 @@ fn build_groups(
     let mut groups: Vec<ResourceGroup> = Vec::new();
     let mut group_indices: Vec<(JsString, usize)> = Vec::new();
 
-    let add_to_group = |resources: &[ResolvedResource],
-                        resource_type: ResourceType,
-                        groups: &mut Vec<ResourceGroup>,
-                        group_indices: &mut Vec<(JsString, usize)>|
-     -> Result<(), pi_js_compat::node_error::NativeNodeError> {
-        for resource in resources {
-            let metadata = &resource.metadata;
-            let group_key = js_format!(
-                "{}:{}:{}:{}",
-                origin_name(metadata.origin),
-                scope_name(metadata.scope),
-                metadata.source,
-                metadata.base_dir.clone().unwrap_or_default()
-            );
-            let group_index = match group_indices.iter().find(|(key, _)| *key == group_key) {
-                Some((_, index)) => *index,
-                None => {
-                    groups.push(ResourceGroup {
-                        label: get_group_label(metadata, agent_dir)?,
-                        scope: metadata.scope,
-                        origin: metadata.origin,
-                        source: metadata.source.clone(),
-                        subgroups: Vec::new(),
-                    });
-                    let index = groups.len() - 1;
-                    group_indices.push((group_key.clone(), index));
-                    index
-                }
-            };
-            let group = &mut groups[group_index];
-            let subgroup_index = match group
-                .subgroups
-                .iter()
-                .position(|subgroup| subgroup.resource_type == resource_type)
-            {
-                Some(index) => index,
-                None => {
-                    group.subgroups.push(ResourceSubgroup {
-                        resource_type,
-                        label: resource_type.label().into(),
-                        items: Vec::new(),
-                    });
-                    group.subgroups.len() - 1
-                }
-            };
-            let name = file_name(&resource.path);
-            let parent = parent_name(&resource.path);
-            let display_name = if resource_type == ResourceType::Extensions && parent != "extensions" {
-                js_format!("{}/{}", parent, name)
-            } else if resource_type == ResourceType::Skills && name == "SKILL.md" {
-                parent
-            } else {
-                name
-            };
-            group.subgroups[subgroup_index].items.push(ResourceItem {
-                path: resource.path.clone(),
-                enabled: resource.enabled,
-                metadata: metadata.clone(),
-                resource_type,
-                display_name,
-            });
-        }
-        Ok(())
-    };
-
     add_to_group(
         &resolved.extensions,
         ResourceType::Extensions,
         &mut groups,
         &mut group_indices,
+        agent_dir,
     )?;
-    add_to_group(&resolved.skills, ResourceType::Skills, &mut groups, &mut group_indices)?;
+    add_to_group(
+        &resolved.skills,
+        ResourceType::Skills,
+        &mut groups,
+        &mut group_indices,
+        agent_dir,
+    )?;
     add_to_group(
         &resolved.prompts,
         ResourceType::Prompts,
         &mut groups,
         &mut group_indices,
+        agent_dir,
     )?;
-    add_to_group(&resolved.themes, ResourceType::Themes, &mut groups, &mut group_indices)?;
+    add_to_group(
+        &resolved.themes,
+        ResourceType::Themes,
+        &mut groups,
+        &mut group_indices,
+        agent_dir,
+    )?;
 
     groups.sort_by(|a, b| {
         if a.origin != b.origin {
@@ -258,6 +207,73 @@ fn build_groups(
         }
     }
     Ok(groups)
+}
+
+fn add_to_group(
+    resources: &[ResolvedResource],
+    resource_type: ResourceType,
+    groups: &mut Vec<ResourceGroup>,
+    group_indices: &mut Vec<(JsString, usize)>,
+    agent_dir: &JsString,
+) -> Result<(), pi_js_compat::node_error::NativeNodeError> {
+    for resource in resources {
+        let metadata = &resource.metadata;
+        let group_key = js_format!(
+            "{}:{}:{}:{}",
+            origin_name(metadata.origin),
+            scope_name(metadata.scope),
+            metadata.source,
+            metadata.base_dir.clone().unwrap_or_default()
+        );
+        let group_index = match group_indices.iter().find(|(key, _)| *key == group_key) {
+            Some((_, index)) => *index,
+            None => {
+                groups.push(ResourceGroup {
+                    label: get_group_label(metadata, agent_dir)?,
+                    scope: metadata.scope,
+                    origin: metadata.origin,
+                    source: metadata.source.clone(),
+                    subgroups: Vec::new(),
+                });
+                let index = groups.len() - 1;
+                group_indices.push((group_key.clone(), index));
+                index
+            }
+        };
+        let group = &mut groups[group_index];
+        let subgroup_index = match group
+            .subgroups
+            .iter()
+            .position(|subgroup| subgroup.resource_type == resource_type)
+        {
+            Some(index) => index,
+            None => {
+                group.subgroups.push(ResourceSubgroup {
+                    resource_type,
+                    label: resource_type.label().into(),
+                    items: Vec::new(),
+                });
+                group.subgroups.len() - 1
+            }
+        };
+        let name = file_name(&resource.path);
+        let parent = parent_name(&resource.path);
+        let display_name = if resource_type == ResourceType::Extensions && parent != "extensions" {
+            js_format!("{}/{}", parent, name)
+        } else if resource_type == ResourceType::Skills && name == "SKILL.md" {
+            parent
+        } else {
+            name
+        };
+        group.subgroups[subgroup_index].items.push(ResourceItem {
+            path: resource.path.clone(),
+            enabled: resource.enabled,
+            metadata: metadata.clone(),
+            resource_type,
+            display_name,
+        });
+    }
+    Ok(())
 }
 
 fn origin_name(origin: MetadataOrigin) -> &'static str {

@@ -1054,6 +1054,16 @@ pub fn truncate_to_width_with(
         );
     }
 
+    truncate_complex_text(text, max_width, ellipsis, ellipsis_width, pad)
+}
+
+fn truncate_complex_text(
+    text: &JsString,
+    max_width: usize,
+    ellipsis: &JsString,
+    ellipsis_width: usize,
+    pad: bool,
+) -> JsString {
     let target_width = max_width - ellipsis_width;
     let mut result = JsString::default();
     let mut pending_ansi = JsString::default();

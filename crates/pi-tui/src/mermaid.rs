@@ -1032,86 +1032,7 @@ fn parse_class(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> Opti
     let mut cur_class: Option<usize> = None;
 
     for st in &statements[1..] {
-        if let Some(ci) = cur_class {
-            if st == "}" {
-                cur_class = None;
-            } else {
-                push_member(&mut infos[ci], st);
-            }
-            continue;
-        }
-        let first = st.split_whitespace().next().unwrap_or("");
-        match first.to_ascii_lowercase().as_str() {
-            "direction" => {
-                graph.dir = match st.split_whitespace().nth(1).unwrap_or("").to_ascii_uppercase().as_str() {
-                    "LR" => Dir::Right,
-                    "RL" => Dir::Left,
-                    "BT" => Dir::Up,
-                    _ => Dir::Down,
-                };
-                continue;
-            }
-            "note" | "callback" | "click" | "link" | "style" | "cssclass" | "classdef" | "namespace" | "}" => continue,
-            "class" => {
-                let rest = st["class".len()..].trim();
-                let (name, open) = match rest.strip_suffix('{') {
-                    Some(n) => (n.trim(), true),
-                    None => (rest, false),
-                };
-                if name.is_empty() || name.contains(char::is_whitespace) {
-                    return None;
-                }
-                let idx = graph.node_index(name, None, Shape::Rect)?;
-                sync_infos(&graph, &mut infos);
-                if open {
-                    cur_class = Some(idx);
-                }
-                continue;
-            }
-            _ => {}
-        }
-        if let Some(ann) = st.strip_prefix("<<") {
-            let (ann, rest) = ann.split_once(">>")?;
-            let name = rest.trim();
-            if name.is_empty() || name.contains(char::is_whitespace) {
-                return None;
-            }
-            let idx = graph.node_index(name, None, Shape::Rect)?;
-            sync_infos(&graph, &mut infos);
-            infos[idx].annotation = Some(ann.trim().to_string());
-            continue;
-        }
-        if let Some((from, to, head_from, head_to, line, label)) = parse_class_relation(st) {
-            let f = graph.node_index(&from, None, Shape::Rect)?;
-            sync_infos(&graph, &mut infos);
-            let t = graph.node_index(&to, None, Shape::Rect)?;
-            sync_infos(&graph, &mut infos);
-            if graph.edges.len() >= MAX_EDGES {
-                exceeded.set(true);
-                return None;
-            }
-            graph.edges.push(Edge {
-                from: f,
-                to: t,
-                label,
-                head_to,
-                head_from,
-                line,
-            });
-            continue;
-        }
-        if let Some((id, member)) = st.split_once(':') {
-            let id = id.trim();
-            let member = member.trim();
-            if id.is_empty() || id.contains(char::is_whitespace) || member.is_empty() {
-                return None;
-            }
-            let idx = graph.node_index(id, None, Shape::Rect)?;
-            sync_infos(&graph, &mut infos);
-            push_member(&mut infos[idx], member);
-            continue;
-        }
-        return None;
+        parse_class_statement(st, &mut graph, &mut infos, &mut cur_class)?;
     }
 
     if graph.nodes.is_empty() {
@@ -1119,6 +1040,96 @@ fn parse_class(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> Opti
     }
     sync_infos(&graph, &mut infos);
     Some((graph, infos))
+}
+
+fn parse_class_statement(
+    st: &str,
+    graph: &mut Graph,
+    infos: &mut Vec<ClassInfo>,
+    cur_class: &mut Option<usize>,
+) -> Option<()> {
+    if let Some(ci) = *cur_class {
+        if st == "}" {
+            *cur_class = None;
+        } else {
+            push_member(&mut infos[ci], st);
+        }
+        return Some(());
+    }
+    let first = st.split_whitespace().next().unwrap_or("");
+    match first.to_ascii_lowercase().as_str() {
+        "direction" => {
+            graph.dir = match st.split_whitespace().nth(1).unwrap_or("").to_ascii_uppercase().as_str() {
+                "LR" => Dir::Right,
+                "RL" => Dir::Left,
+                "BT" => Dir::Up,
+                _ => Dir::Down,
+            };
+            return Some(());
+        }
+        "note" | "callback" | "click" | "link" | "style" | "cssclass" | "classdef" | "namespace" | "}" => {
+            return Some(());
+        }
+        "class" => {
+            let rest = st["class".len()..].trim();
+            let (name, open) = match rest.strip_suffix('{') {
+                Some(n) => (n.trim(), true),
+                None => (rest, false),
+            };
+            if name.is_empty() || name.contains(char::is_whitespace) {
+                return None;
+            }
+            let idx = graph.node_index(name, None, Shape::Rect)?;
+            sync_infos(graph, infos);
+            if open {
+                *cur_class = Some(idx);
+            }
+            return Some(());
+        }
+        _ => {}
+    }
+    if let Some(ann) = st.strip_prefix("<<") {
+        let (ann, rest) = ann.split_once(">>")?;
+        let name = rest.trim();
+        if name.is_empty() || name.contains(char::is_whitespace) {
+            return None;
+        }
+        let idx = graph.node_index(name, None, Shape::Rect)?;
+        sync_infos(graph, infos);
+        infos[idx].annotation = Some(ann.trim().to_string());
+        return Some(());
+    }
+    if let Some((from, to, head_from, head_to, line, label)) = parse_class_relation(st) {
+        let f = graph.node_index(&from, None, Shape::Rect)?;
+        sync_infos(graph, infos);
+        let t = graph.node_index(&to, None, Shape::Rect)?;
+        sync_infos(graph, infos);
+        if graph.edges.len() >= MAX_EDGES {
+            graph.exceeded.set(true);
+            return None;
+        }
+        graph.edges.push(Edge {
+            from: f,
+            to: t,
+            label,
+            head_to,
+            head_from,
+            line,
+        });
+        return Some(());
+    }
+    if let Some((id, member)) = st.split_once(':') {
+        let id = id.trim();
+        let member = member.trim();
+        if id.is_empty() || id.contains(char::is_whitespace) || member.is_empty() {
+            return None;
+        }
+        let idx = graph.node_index(id, None, Shape::Rect)?;
+        sync_infos(graph, infos);
+        push_member(&mut infos[idx], member);
+        return Some(());
+    }
+    None
 }
 
 fn sync_infos(graph: &Graph, infos: &mut Vec<ClassInfo>) {
@@ -1806,26 +1817,8 @@ enum NodeExtra {
     Compartments(Vec<Vec<String>>),
 }
 
-fn layout_canvas(graph: &Graph, extras: &[NodeExtra], max_width: Option<usize>) -> Result<Canvas, Oversize> {
+fn measure_node_sizes(graph: &Graph, extras: &[NodeExtra], wrapped: &[Vec<String>]) -> NodeSizes {
     let n = graph.nodes.len();
-    if n == 0 {
-        return Err(Oversize::Cells);
-    }
-
-    let ranks = compute_ranks(graph);
-    let max_rank = *ranks.iter().max().unwrap_or(&0);
-
-    let mut by_rank: Vec<Vec<usize>> = vec![Vec::new(); max_rank + 1];
-    for (idx, &r) in ranks.iter().enumerate() {
-        by_rank[r].push(idx);
-    }
-    order_ranks(&mut by_rank, &graph.edges, &ranks);
-
-    let wrapped: Vec<Vec<String>> = graph
-        .nodes
-        .iter()
-        .map(|node| wrap_label(&node.label, WRAP_WIDTH, MAX_LINES))
-        .collect();
     let mut box_w: Vec<usize> = (0..n)
         .map(|i| match &extras[i] {
             NodeExtra::Frame(sub) => {
@@ -1875,14 +1868,37 @@ fn layout_canvas(graph: &Graph, extras: &[NodeExtra], max_width: Option<usize>) 
         })
         .collect();
     let lay_h: Vec<usize> = (0..n).map(|i| box_h[i] + extra_h[i]).collect();
-    let sizes = NodeSizes {
+    NodeSizes {
         box_w,
         box_h,
         lay_w,
         lay_h,
         extra_h,
         self_label_w,
-    };
+    }
+}
+
+fn layout_canvas(graph: &Graph, extras: &[NodeExtra], max_width: Option<usize>) -> Result<Canvas, Oversize> {
+    let n = graph.nodes.len();
+    if n == 0 {
+        return Err(Oversize::Cells);
+    }
+
+    let ranks = compute_ranks(graph);
+    let max_rank = *ranks.iter().max().unwrap_or(&0);
+
+    let mut by_rank: Vec<Vec<usize>> = vec![Vec::new(); max_rank + 1];
+    for (idx, &r) in ranks.iter().enumerate() {
+        by_rank[r].push(idx);
+    }
+    order_ranks(&mut by_rank, &graph.edges, &ranks);
+
+    let wrapped: Vec<Vec<String>> = graph
+        .nodes
+        .iter()
+        .map(|node| wrap_label(&node.label, WRAP_WIDTH, MAX_LINES))
+        .collect();
+    let sizes = measure_node_sizes(graph, extras, &wrapped);
 
     let mut placed: Vec<Placed> = (0..n)
         .map(|_| Placed {
@@ -3058,6 +3074,14 @@ struct Sequence {
 }
 
 impl Sequence {
+    fn ensure_item_capacity(&self) -> Option<()> {
+        if self.items.len() >= MAX_EDGES {
+            self.exceeded.set(true);
+            return None;
+        }
+        Some(())
+    }
+
     fn participant(&mut self, id: &str, label: Option<&str>) -> Option<usize> {
         if let Some(&i) = self.index.get(id) {
             if let Some(label) = label {
@@ -3119,10 +3143,7 @@ fn parse_sequence(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> O
             "note" => {
                 let rest = st[first.len()..].trim();
                 let (text_part, anchor) = parse_note_anchor(rest, &mut seq)?;
-                if seq.items.len() >= MAX_EDGES {
-                    exceeded.set(true);
-                    return None;
-                }
+                seq.ensure_item_capacity()?;
                 seq.items.push(SeqItem::Note {
                     anchor,
                     text: text_part,
@@ -3136,10 +3157,7 @@ fn parse_sequence(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> O
                 } else {
                     blocks.push(true);
                 }
-                if seq.items.len() >= MAX_EDGES {
-                    exceeded.set(true);
-                    return None;
-                }
+                seq.ensure_item_capacity()?;
                 seq.items.push(SeqItem::Divider {
                     text: decode_html_entities(st),
                 });
@@ -3147,10 +3165,7 @@ fn parse_sequence(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> O
             "rect" | "box" => blocks.push(false),
             "end" => {
                 if blocks.pop() == Some(true) {
-                    if seq.items.len() >= MAX_EDGES {
-                        exceeded.set(true);
-                        return None;
-                    }
+                    seq.ensure_item_capacity()?;
                     seq.items.push(SeqItem::Divider {
                         text: "end".to_string(),
                     });
@@ -3165,10 +3180,7 @@ fn parse_sequence(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> O
                         None => format!("{msg_count}."),
                     });
                 }
-                if seq.items.len() >= MAX_EDGES {
-                    exceeded.set(true);
-                    return None;
-                }
+                seq.ensure_item_capacity()?;
                 seq.items.push(SeqItem::Message {
                     from,
                     to,
@@ -3266,64 +3278,13 @@ fn layout_sequence(seq: &Sequence, styles: &MermaidStyles, max_width: Option<usi
     let box_w: Vec<usize> = labels.iter().map(|l| l.width().max(1) + 2 * PAD + 2).collect();
     let box_h = 3usize;
 
-    let item_text_w = |text: &Option<String>| text.as_deref().map(|t| t.width()).unwrap_or(0);
-
-    let mut gaps: Vec<usize> = (0..n.saturating_sub(1))
-        .map(|i| SEQ_GAP.max(box_w[i].div_ceil(2) + box_w[i + 1].div_ceil(2) + 1))
-        .collect();
-
-    let mut reqs: Vec<(usize, usize, usize)> = Vec::new();
-    for item in &seq.items {
-        match item {
-            SeqItem::Message { from, to, text, .. } => {
-                let tw = item_text_w(text);
-                if from != to {
-                    let (l, r) = (*from.min(to), *from.max(to));
-                    reqs.push((l, r, (tw + 2).max(4)));
-                } else if *from + 1 < n {
-                    reqs.push((*from, *from + 1, 5 + tw + 2));
-                }
-            }
-            SeqItem::Note { anchor, text } => {
-                let tw = text.width();
-                match *anchor {
-                    NoteAnchor::Over(l, r) if l < r => reqs.push((l, r, tw.saturating_sub(1))),
-                    NoteAnchor::Over(i, _) => {
-                        let half = (tw + 4).div_ceil(2) + 2;
-                        if i > 0 {
-                            reqs.push((i - 1, i, half));
-                        }
-                        if i + 1 < n {
-                            reqs.push((i, i + 1, half));
-                        }
-                    }
-                    NoteAnchor::Left(i) if i > 0 => reqs.push((i - 1, i, tw + 7)),
-                    NoteAnchor::Right(i) if i + 1 < n => reqs.push((i, i + 1, tw + 7)),
-                    _ => {}
-                }
-            }
-            SeqItem::Divider { .. } => {}
-        }
-    }
-    reqs.sort_by_key(|&(l, r, _)| r - l);
-    for (l, r, need) in reqs {
-        let cur: usize = gaps[l..r].iter().sum();
-        if cur < need {
-            gaps[r - 1] += need - cur;
-        }
-    }
-
-    let mut xs = vec![0usize; n];
-    xs[0] = box_w[0] / 2;
-    for i in 1..n {
-        xs[i] = xs[i - 1] + gaps[i - 1];
-    }
+    let xs = sequence_positions(seq, &box_w);
 
     let mut canvas_w = xs[n - 1] + box_w[n - 1].div_ceil(2) + 1;
     for item in &seq.items {
         match item {
             SeqItem::Message { from, to, text, .. } if from == to => {
-                canvas_w = canvas_w.max(xs[*from] + 5 + item_text_w(text) + 1);
+                canvas_w = canvas_w.max(xs[*from] + 5 + sequence_item_text_width(text.as_deref()) + 1);
             }
             SeqItem::Note { anchor, text } => {
                 let (x, w) = note_geometry(&xs, anchor, text.width());
@@ -3402,7 +3363,80 @@ fn layout_sequence(seq: &Sequence, styles: &MermaidStyles, max_width: Option<usi
         canvas.junction(x, bottom_top, U);
     }
 
-    for (item, &r) in seq.items.iter().zip(&rows) {
+    draw_sequence_items(&mut canvas, seq, &xs, &rows);
+
+    canvas.finalize_mask();
+    let (styled_lines, plain_lines) = canvas.to_lines(styles);
+    Ok(MermaidArt {
+        styled_lines,
+        plain_lines,
+        warnings: Some(Vec::new()),
+        width: 0,
+    })
+}
+
+fn sequence_item_text_width(text: Option<&str>) -> usize {
+    text.map(|text| text.width()).unwrap_or(0)
+}
+
+fn sequence_positions(seq: &Sequence, box_w: &[usize]) -> Vec<usize> {
+    let n = seq.labels.len();
+    let mut gaps: Vec<usize> = (0..n.saturating_sub(1))
+        .map(|i| SEQ_GAP.max(box_w[i].div_ceil(2) + box_w[i + 1].div_ceil(2) + 1))
+        .collect();
+
+    let mut reqs: Vec<(usize, usize, usize)> = Vec::new();
+    for item in &seq.items {
+        match item {
+            SeqItem::Message { from, to, text, .. } => {
+                let tw = sequence_item_text_width(text.as_deref());
+                if from != to {
+                    let (l, r) = (*from.min(to), *from.max(to));
+                    reqs.push((l, r, (tw + 2).max(4)));
+                } else if *from + 1 < n {
+                    reqs.push((*from, *from + 1, 5 + tw + 2));
+                }
+            }
+            SeqItem::Note { anchor, text } => {
+                let tw = text.width();
+                match *anchor {
+                    NoteAnchor::Over(l, r) if l < r => reqs.push((l, r, tw.saturating_sub(1))),
+                    NoteAnchor::Over(i, _) => {
+                        let half = (tw + 4).div_ceil(2) + 2;
+                        if i > 0 {
+                            reqs.push((i - 1, i, half));
+                        }
+                        if i + 1 < n {
+                            reqs.push((i, i + 1, half));
+                        }
+                    }
+                    NoteAnchor::Left(i) if i > 0 => reqs.push((i - 1, i, tw + 7)),
+                    NoteAnchor::Right(i) if i + 1 < n => reqs.push((i, i + 1, tw + 7)),
+                    _ => {}
+                }
+            }
+            SeqItem::Divider { .. } => {}
+        }
+    }
+    reqs.sort_by_key(|&(l, r, _)| r - l);
+    for (l, r, need) in reqs {
+        let cur: usize = gaps[l..r].iter().sum();
+        if cur < need {
+            gaps[r - 1] += need - cur;
+        }
+    }
+
+    let mut xs = vec![0usize; n];
+    xs[0] = box_w[0] / 2;
+    for i in 1..n {
+        xs[i] = xs[i - 1] + gaps[i - 1];
+    }
+
+    xs
+}
+
+fn draw_sequence_items(canvas: &mut Canvas, seq: &Sequence, xs: &[usize], rows: &[usize]) {
+    for (item, &r) in seq.items.iter().zip(rows) {
         match item {
             SeqItem::Message {
                 from,
@@ -3423,7 +3457,7 @@ fn layout_sequence(seq: &Sequence, styles: &MermaidStyles, max_width: Option<usi
                     canvas.set(x + 2, r + 2, line_ch, Cls::Edge);
                     canvas.set(x + 3, r + 2, '╯', Cls::Edge);
                     if let Some(t) = text {
-                        draw_seq_text(&mut canvas, t, x + 5, r + 1, Cls::Text);
+                        draw_seq_text(canvas, t, x + 5, r + 1, Cls::Text);
                     }
                 } else {
                     let (x0, x1) = (xs[*from], xs[*to]);
@@ -3445,29 +3479,20 @@ fn layout_sequence(seq: &Sequence, styles: &MermaidStyles, max_width: Option<usi
                         let span = hi - lo - 1;
                         let t = fit_label(t, span.max(1));
                         let tx = lo + 1 + span.saturating_sub(t.width()) / 2;
-                        draw_seq_text(&mut canvas, &t, tx, r, Cls::Text);
+                        draw_seq_text(canvas, &t, tx, r, Cls::Text);
                     }
                 }
             }
             SeqItem::Note { .. } => {}
             SeqItem::Divider { text } => {
-                for x in 0..canvas_w {
+                for x in 0..canvas.w {
                     canvas.set(x, r, '─', Cls::Edge);
                 }
-                let t = fit_label(text, canvas_w.saturating_sub(4));
-                draw_seq_text(&mut canvas, &format!(" {t} "), 2, r, Cls::EdgeLabel);
+                let t = fit_label(text, canvas.w.saturating_sub(4));
+                draw_seq_text(canvas, &format!(" {t} "), 2, r, Cls::EdgeLabel);
             }
         }
     }
-
-    canvas.finalize_mask();
-    let (styled_lines, plain_lines) = canvas.to_lines(styles);
-    Ok(MermaidArt {
-        styled_lines,
-        plain_lines,
-        warnings: Some(Vec::new()),
-        width: 0,
-    })
 }
 
 fn draw_seq_text(canvas: &mut Canvas, text: &str, x: usize, y: usize, cls: Cls) {

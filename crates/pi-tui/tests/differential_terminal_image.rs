@@ -66,6 +66,27 @@ fn terminal_image_matches_the_pinned_typescript_source() {
     let _guard = CAPS_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     let mut oracle = oracle::TsOracle::spawn("tui-leaves-oracle.ts", SOURCE_DIRECTORY);
 
+    assert_image_lines(&mut oracle);
+    assert_image_encoding(&mut oracle);
+    assert_image_dimensions(&mut oracle);
+    assert_image_cell_size(&mut oracle);
+    assert_optimized_image_cell_size(&mut oracle);
+    assert_terminal_detection(&mut oracle);
+    assert_image_rendering(&mut oracle);
+    assert_image_fallback(&mut oracle);
+    assert_hyperlinks(&mut oracle);
+    assert_image_deletion(&mut oracle);
+}
+
+fn image_size(width_px: u32, height_px: u32) -> ImageDimensions {
+    ImageDimensions { width_px, height_px }
+}
+
+fn cell_size(width_px: u32, height_px: u32) -> CellDimensions {
+    CellDimensions { width_px, height_px }
+}
+
+fn assert_image_lines(oracle: &mut oracle::TsOracle) {
     let lines = [
         "\x1b]1337;File=size=100,100;inline=1:base64encodeddata==\x07",
         "Some text \x1b]1337;File=size=100,100;inline=1:base64data==\x07 more text",
@@ -89,7 +110,9 @@ fn terminal_image_matches_the_pinned_typescript_source() {
     for (line, expected) in lines.iter().zip(results) {
         assert_eq!(is_image_line(*line), expected.as_bool().unwrap(), "{line:?}");
     }
+}
 
+fn assert_image_encoding(oracle: &mut oracle::TsOracle) {
     let long_data = "A".repeat(8192);
     let encode_cases = vec![
         json!({ "kind": "kitty", "data": "AAAA", "options": {} }),
@@ -174,7 +197,9 @@ fn terminal_image_matches_the_pinned_typescript_source() {
     for (expected, actual) in results.iter().zip(expected_encoded) {
         assert_eq!(actual, expected.as_str().unwrap());
     }
+}
 
+fn assert_image_dimensions(oracle: &mut oracle::TsOracle) {
     let png = {
         let mut bytes = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
         bytes.extend_from_slice(b"IHDR");
@@ -237,121 +262,63 @@ fn terminal_image_matches_the_pinned_typescript_source() {
         }
         pi_js_compat::base64::btoa(&bytes)
     };
-    let dimension_cases = vec![
-        json!({ "data": png, "mimeType": "image/png" }),
-        json!({ "data": "AAAA", "mimeType": "image/png" }),
-        json!({ "data": jpeg, "mimeType": "image/jpeg" }),
-        json!({ "data": jpeg_short, "mimeType": "image/jpeg" }),
-        json!({ "data": gif, "mimeType": "image/gif" }),
-        json!({ "data": vp8x, "mimeType": "image/webp" }),
-        json!({ "data": vp8l, "mimeType": "image/webp" }),
-        json!({ "data": vp8, "mimeType": "image/webp" }),
-        json!({ "data": "AAAA", "mimeType": "image/webp" }),
-        json!({ "data": png, "mimeType": "image/unknown" }),
-        json!({ "data": gif_high, "mimeType": "image/gif" }),
-        json!({ "data": webp_high, "mimeType": "image/webp" }),
-    ];
-    let response = oracle.request(&json!({
-        "id": "image-dimensions",
-        "operation": "terminal_image_dimensions",
-        "cases": dimension_cases,
-    }));
-    assert_eq!(response["ok"], true, "oracle failed: {response}");
-    let results = response["output"]["results"].as_array().unwrap();
-    let rust_dimensions: Vec<Value> = [
+    let dimension_cases: [(&str, &str); 12] = [
         (&png, "image/png"),
-        (&"AAAA".to_string(), "image/png"),
+        ("AAAA", "image/png"),
         (&jpeg, "image/jpeg"),
         (&jpeg_short, "image/jpeg"),
         (&gif, "image/gif"),
         (&vp8x, "image/webp"),
         (&vp8l, "image/webp"),
         (&vp8, "image/webp"),
-        (&"AAAA".to_string(), "image/webp"),
+        ("AAAA", "image/webp"),
         (&png, "image/unknown"),
         (&gif_high, "image/gif"),
         (&webp_high, "image/webp"),
-    ]
-    .iter()
-    .map(|(data, mime)| {
-        let encode = |value: Option<ImageDimensions>| match value {
-            Some(dimensions) => json!({ "widthPx": dimensions.width_px, "heightPx": dimensions.height_px }),
-            None => Value::Null,
-        };
-        json!({
-            "png": encode(get_png_dimensions(*data)),
-            "jpeg": encode(get_jpeg_dimensions(*data)),
-            "gif": encode(get_gif_dimensions(*data)),
-            "webp": encode(get_webp_dimensions(*data)),
-            "dispatched": encode(get_image_dimensions(*data, *mime)),
+    ];
+    assert_dimension_results(oracle, &dimension_cases);
+}
+
+fn assert_dimension_results(oracle: &mut oracle::TsOracle, dimension_cases: &[(&str, &str)]) {
+    let dimension_request: Vec<Value> = dimension_cases
+        .iter()
+        .map(|(data, mime)| json!({ "data": data, "mimeType": mime }))
+        .collect();
+    let response = oracle.request(&json!({
+        "id": "image-dimensions",
+        "operation": "terminal_image_dimensions",
+        "cases": dimension_request,
+    }));
+    assert_eq!(response["ok"], true, "oracle failed: {response}");
+    let results = response["output"]["results"].as_array().unwrap();
+    let rust_dimensions: Vec<Value> = dimension_cases
+        .iter()
+        .map(|(data, mime)| {
+            let encode = |value: Option<ImageDimensions>| match value {
+                Some(dimensions) => json!({ "widthPx": dimensions.width_px, "heightPx": dimensions.height_px }),
+                None => Value::Null,
+            };
+            json!({
+                "png": encode(get_png_dimensions(*data)),
+                "jpeg": encode(get_jpeg_dimensions(*data)),
+                "gif": encode(get_gif_dimensions(*data)),
+                "webp": encode(get_webp_dimensions(*data)),
+                "dispatched": encode(get_image_dimensions(*data, *mime)),
+            })
         })
-    })
-    .collect();
+        .collect();
     for (expected, actual) in results.iter().zip(rust_dimensions) {
         assert_eq!(actual, *expected);
     }
+}
 
+fn assert_image_cell_size(oracle: &mut oracle::TsOracle) {
     let calc_cases = [
-        (
-            ImageDimensions {
-                width_px: 100,
-                height_px: 100,
-            },
-            3.0,
-            None,
-            CellDimensions {
-                width_px: 10,
-                height_px: 10,
-            },
-        ),
-        (
-            ImageDimensions {
-                width_px: 10,
-                height_px: 100,
-            },
-            10.0,
-            Some(5.0),
-            CellDimensions {
-                width_px: 10,
-                height_px: 10,
-            },
-        ),
-        (
-            ImageDimensions {
-                width_px: 20,
-                height_px: 20,
-            },
-            2.0,
-            None,
-            CellDimensions {
-                width_px: 10,
-                height_px: 10,
-            },
-        ),
-        (
-            ImageDimensions {
-                width_px: 1000,
-                height_px: 500,
-            },
-            7.5,
-            None,
-            CellDimensions {
-                width_px: 9,
-                height_px: 18,
-            },
-        ),
-        (
-            ImageDimensions {
-                width_px: 1,
-                height_px: 1,
-            },
-            0.0,
-            Some(0.0),
-            CellDimensions {
-                width_px: 9,
-                height_px: 18,
-            },
-        ),
+        (image_size(100, 100), 3.0, None, cell_size(10, 10)),
+        (image_size(10, 100), 10.0, Some(5.0), cell_size(10, 10)),
+        (image_size(20, 20), 2.0, None, cell_size(10, 10)),
+        (image_size(1000, 500), 7.5, None, cell_size(9, 18)),
+        (image_size(1, 1), 0.0, Some(0.0), cell_size(9, 18)),
     ];
     let calc_request: Vec<Value> = calc_cases
         .iter()
@@ -379,68 +346,15 @@ fn terminal_image_matches_the_pinned_typescript_source() {
         assert_eq!(actual.columns, expected["columns"].as_f64().unwrap());
         assert_eq!(actual.rows, expected["rows"].as_f64().unwrap());
     }
+}
 
+fn assert_optimized_image_cell_size(oracle: &mut oracle::TsOracle) {
     let optimized_calc_cases = [
-        (
-            ImageDimensions {
-                width_px: 615,
-                height_px: 86,
-            },
-            60.0,
-            None,
-            CellDimensions {
-                width_px: 9,
-                height_px: 18,
-            },
-        ),
-        (
-            ImageDimensions {
-                width_px: 615,
-                height_px: 86,
-            },
-            60.0,
-            None,
-            CellDimensions {
-                width_px: 15,
-                height_px: 28,
-            },
-        ),
-        (
-            ImageDimensions {
-                width_px: 149,
-                height_px: 1000,
-            },
-            30.0,
-            Some(10.0),
-            CellDimensions {
-                width_px: 1,
-                height_px: 1,
-            },
-        ),
-        (
-            ImageDimensions {
-                width_px: 1,
-                height_px: 1000,
-            },
-            30.0,
-            Some(10.0),
-            CellDimensions {
-                width_px: 1,
-                height_px: 1,
-            },
-        ),
-        (
-            ImageDimensions {
-                width_px: 140,
-                height_px: 1000,
-            },
-            30.0,
-            Some(10.0),
-            CellDimensions {
-                width_px: 1,
-                height_px: 1,
-            },
-        ),
+        (image_size(615, 86), 60.0, None, cell_size(9, 18)),
+        (image_size(615, 86), 60.0, None, cell_size(15, 28)),
+        (image_size(149, 1000), 30.0, Some(10.0), cell_size(1, 1)),
+        (image_size(1, 1000), 30.0, Some(10.0), cell_size(1, 1)),
+        (image_size(140, 1000), 30.0, Some(10.0), cell_size(1, 1)),
     ];
     let optimized_request: Vec<Value> = optimized_calc_cases
         .iter()
@@ -469,7 +383,9 @@ fn terminal_image_matches_the_pinned_typescript_source() {
         assert_eq!(actual.columns, expected["columns"].as_f64().unwrap());
         assert_eq!(actual.rows, expected["rows"].as_f64().unwrap());
     }
+}
 
+fn assert_terminal_detection(oracle: &mut oracle::TsOracle) {
     let detect_cases: &[(&[(&str, &str)], bool)] = &[
         (&[], false),
         (&[("TMUX", "x"), ("TERM_PROGRAM", "ghostty")], true),
@@ -538,176 +454,10 @@ fn terminal_image_matches_the_pinned_typescript_source() {
         let actual = caps_json(detect_capabilities_in(&environment(values), || *tmux));
         assert_eq!(actual, *expected, "detect mismatch for {values:?}");
     }
+}
 
-    let render_cases = [
-        (
-            caps(Some(ImageProtocol::Kitty), true, true),
-            CellDimensions {
-                width_px: 10,
-                height_px: 10,
-            },
-            ImageDimensions {
-                width_px: 20,
-                height_px: 20,
-            },
-            ImageRenderOptions {
-                max_width_cells: Some(2.0),
-                ..Default::default()
-            },
-        ),
-        (
-            caps(Some(ImageProtocol::Kitty), true, true),
-            CellDimensions {
-                width_px: 10,
-                height_px: 10,
-            },
-            ImageDimensions {
-                width_px: 20,
-                height_px: 20,
-            },
-            ImageRenderOptions {
-                max_width_cells: Some(2.0),
-                move_cursor: Some(false),
-                ..Default::default()
-            },
-        ),
-        (
-            caps(Some(ImageProtocol::Kitty), true, true),
-            CellDimensions {
-                width_px: 10,
-                height_px: 10,
-            },
-            ImageDimensions {
-                width_px: 10,
-                height_px: 100,
-            },
-            ImageRenderOptions {
-                max_width_cells: Some(10.0),
-                max_height_cells: Some(5.0),
-                ..Default::default()
-            },
-        ),
-        (
-            caps(Some(ImageProtocol::Iterm2), true, true),
-            CellDimensions {
-                width_px: 9,
-                height_px: 18,
-            },
-            ImageDimensions {
-                width_px: 100,
-                height_px: 50,
-            },
-            ImageRenderOptions {
-                max_width_cells: Some(20.0),
-                preserve_aspect_ratio: Some(false),
-                ..Default::default()
-            },
-        ),
-        (
-            caps(Some(ImageProtocol::Iterm2), true, true),
-            CellDimensions {
-                width_px: 10,
-                height_px: 10,
-            },
-            ImageDimensions {
-                width_px: 10,
-                height_px: 100,
-            },
-            ImageRenderOptions {
-                max_width_cells: Some(10.0),
-                max_height_cells: Some(5.0),
-                ..Default::default()
-            },
-        ),
-        (
-            caps(None, false, false),
-            CellDimensions {
-                width_px: 9,
-                height_px: 18,
-            },
-            ImageDimensions {
-                width_px: 100,
-                height_px: 50,
-            },
-            ImageRenderOptions::default(),
-        ),
-        (
-            caps(Some(ImageProtocol::Kitty), true, true),
-            CellDimensions {
-                width_px: 13,
-                height_px: 19,
-            },
-            ImageDimensions {
-                width_px: 1105,
-                height_px: 323,
-            },
-            ImageRenderOptions {
-                max_width_cells: Some(30.0),
-                ..Default::default()
-            },
-        ),
-        (
-            caps(Some(ImageProtocol::Kitty), true, true),
-            CellDimensions {
-                width_px: 9,
-                height_px: 18,
-            },
-            ImageDimensions {
-                width_px: 615,
-                height_px: 86,
-            },
-            ImageRenderOptions {
-                max_width_cells: Some(60.0),
-                ..Default::default()
-            },
-        ),
-        (
-            caps(Some(ImageProtocol::Kitty), true, true),
-            CellDimensions {
-                width_px: 15,
-                height_px: 28,
-            },
-            ImageDimensions {
-                width_px: 615,
-                height_px: 86,
-            },
-            ImageRenderOptions {
-                max_width_cells: Some(60.0),
-                ..Default::default()
-            },
-        ),
-        (
-            caps(Some(ImageProtocol::Kitty), true, true),
-            CellDimensions {
-                width_px: 1,
-                height_px: 1,
-            },
-            ImageDimensions {
-                width_px: 149,
-                height_px: 1000,
-            },
-            ImageRenderOptions {
-                max_width_cells: Some(30.0),
-                max_height_cells: Some(10.0),
-                ..Default::default()
-            },
-        ),
-        (
-            caps(Some(ImageProtocol::Iterm2), true, true),
-            CellDimensions {
-                width_px: 9,
-                height_px: 18,
-            },
-            ImageDimensions {
-                width_px: 615,
-                height_px: 86,
-            },
-            ImageRenderOptions {
-                max_width_cells: Some(60.0),
-                ..Default::default()
-            },
-        ),
-    ];
+fn assert_image_rendering(oracle: &mut oracle::TsOracle) {
+    let render_cases = image_render_cases();
     let render_request: Vec<Value> = render_cases
         .iter()
         .map(|(caps, cell, image, options)| {
@@ -748,10 +498,7 @@ fn terminal_image_matches_the_pinned_typescript_source() {
         set_cell_dimensions(*cell);
         let actual = render_image("AAAA", *image, options);
         reset_capabilities_cache();
-        set_cell_dimensions(CellDimensions {
-            width_px: 9,
-            height_px: 18,
-        });
+        set_cell_dimensions(cell_size(9, 18));
         match (actual, expected) {
             (None, Value::Null) => {}
             (Some(actual), expected) => {
@@ -765,46 +512,134 @@ fn terminal_image_matches_the_pinned_typescript_source() {
             (None, _) => panic!("expected a rendered image"),
         }
     }
+}
 
+fn image_render_cases() -> [(
+    TerminalCapabilities,
+    CellDimensions,
+    ImageDimensions,
+    ImageRenderOptions,
+); 11] {
+    [
+        (
+            caps(Some(ImageProtocol::Kitty), true, true),
+            cell_size(10, 10),
+            image_size(20, 20),
+            render_width(2.0),
+        ),
+        (
+            caps(Some(ImageProtocol::Kitty), true, true),
+            cell_size(10, 10),
+            image_size(20, 20),
+            ImageRenderOptions {
+                max_width_cells: Some(2.0),
+                move_cursor: Some(false),
+                ..Default::default()
+            },
+        ),
+        (
+            caps(Some(ImageProtocol::Kitty), true, true),
+            cell_size(10, 10),
+            image_size(10, 100),
+            ImageRenderOptions {
+                max_width_cells: Some(10.0),
+                max_height_cells: Some(5.0),
+                ..Default::default()
+            },
+        ),
+        (
+            caps(Some(ImageProtocol::Iterm2), true, true),
+            cell_size(9, 18),
+            image_size(100, 50),
+            ImageRenderOptions {
+                max_width_cells: Some(20.0),
+                preserve_aspect_ratio: Some(false),
+                ..Default::default()
+            },
+        ),
+        (
+            caps(Some(ImageProtocol::Iterm2), true, true),
+            cell_size(10, 10),
+            image_size(10, 100),
+            ImageRenderOptions {
+                max_width_cells: Some(10.0),
+                max_height_cells: Some(5.0),
+                ..Default::default()
+            },
+        ),
+        (
+            caps(None, false, false),
+            cell_size(9, 18),
+            image_size(100, 50),
+            ImageRenderOptions::default(),
+        ),
+        (
+            caps(Some(ImageProtocol::Kitty), true, true),
+            cell_size(13, 19),
+            image_size(1105, 323),
+            render_width(30.0),
+        ),
+        (
+            caps(Some(ImageProtocol::Kitty), true, true),
+            cell_size(9, 18),
+            image_size(615, 86),
+            render_width(60.0),
+        ),
+        (
+            caps(Some(ImageProtocol::Kitty), true, true),
+            cell_size(15, 28),
+            image_size(615, 86),
+            render_width(60.0),
+        ),
+        (
+            caps(Some(ImageProtocol::Kitty), true, true),
+            cell_size(1, 1),
+            image_size(149, 1000),
+            ImageRenderOptions {
+                max_width_cells: Some(30.0),
+                max_height_cells: Some(10.0),
+                ..Default::default()
+            },
+        ),
+        (
+            caps(Some(ImageProtocol::Iterm2), true, true),
+            cell_size(9, 18),
+            image_size(615, 86),
+            render_width(60.0),
+        ),
+    ]
+}
+
+fn render_width(max_width_cells: f64) -> ImageRenderOptions {
+    ImageRenderOptions {
+        max_width_cells: Some(max_width_cells),
+        ..Default::default()
+    }
+}
+
+fn assert_image_fallback(oracle: &mut oracle::TsOracle) {
     let home = std::env::var("HOME").unwrap_or_default();
     let home_path = format!("{home}/.pi/agent/shot.png");
     let fallback_cases = [
         (
             caps(None, false, false),
             "image/png",
-            Some(ImageDimensions {
-                width_px: 1280,
-                height_px: 720,
-            }),
+            Some(image_size(1280, 720)),
             Some(home_path.clone()),
         ),
         (
             caps(None, false, true),
             "image/png",
-            Some(ImageDimensions {
-                width_px: 10,
-                height_px: 10,
-            }),
+            Some(image_size(10, 10)),
             Some(home_path.clone()),
         ),
         (
             caps(None, false, true),
             "image/png",
-            Some(ImageDimensions {
-                width_px: 1,
-                height_px: 1,
-            }),
+            Some(image_size(1, 1)),
             Some("clankolas.png".to_string()),
         ),
-        (
-            caps(None, false, false),
-            "image/png",
-            Some(ImageDimensions {
-                width_px: 8,
-                height_px: 6,
-            }),
-            None,
-        ),
+        (caps(None, false, false), "image/png", Some(image_size(8, 6)), None),
     ];
     let fallback_request: Vec<Value> = fallback_cases
         .iter()
@@ -830,7 +665,9 @@ fn terminal_image_matches_the_pinned_typescript_source() {
         reset_capabilities_cache();
         assert_eq!(actual, expected.as_str().unwrap());
     }
+}
 
+fn assert_hyperlinks(oracle: &mut oracle::TsOracle) {
     let hyperlink_cases = [
         ("click me", "https://example.com"),
         ("", "https://example.com"),
@@ -856,7 +693,9 @@ fn terminal_image_matches_the_pinned_typescript_source() {
     assert_eq!(response["ok"], true, "oracle failed: {response}");
     let expected = response["output"]["results"][0].as_str().unwrap();
     assert_eq!(hyperlink("plain", long_url), expected);
+}
 
+fn assert_image_deletion(oracle: &mut oracle::TsOracle) {
     let response = oracle.request(&json!({
         "id": "image-delete",
         "operation": "terminal_image_delete",

@@ -22,10 +22,7 @@ static CAPS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
 fn image_components_cache_styles_and_protocol_metadata_keep_native_units() {
-    use pi_tui::components::image::{Image, ImageOptions, ImageTheme};
     use pi_tui::terminal_image::*;
-    use pi_tui::tui::Component;
-    use std::{cell::RefCell, rc::Rc};
     let _lock = CAPS.lock().unwrap();
     let mut oracle = oracle::TsOracle::spawn("raw-tui-oracle.ts", "packages/tui/src");
     for units in [
@@ -52,91 +49,105 @@ fn image_components_cache_styles_and_protocol_metadata_keep_native_units() {
                 height_px: 18,
             });
             for width in [1, 3, 8] {
-                let expected = oracle
-                    .request(&json!({"operation":"image_values","units":units,"protocol":protocol_name,"width":width}));
-                assert_eq!(expected["ok"], true, "{expected}");
-                let dimensions = ImageDimensions {
-                    width_px: 18,
-                    height_px: 36,
-                };
-                let kitty = encode_kitty(
-                    &raw,
-                    &KittyEncodeOptions {
-                        columns: Some(2.0),
-                        rows: Some(3.0),
-                        image_id: Some(9),
-                        move_cursor: Some(false),
-                    },
-                );
-                let iterm = encode_iterm2(
-                    &raw,
-                    &Iterm2Options {
-                        width: Some(Iterm2Size::Text(raw.clone())),
-                        height: Some(Iterm2Size::Text(raw.clone() + "%")),
-                        name: Some(raw.clone() + ".png"),
-                        preserve_aspect_ratio: Some(false),
-                        inline: Some(false),
-                    },
-                );
-                let link = hyperlink(&raw, JsString::from("https://host/") + &raw);
-                let mime = JsString::from("image/") + &raw;
-                let filename = raw.clone() + ".png";
-                let fallback = image_fallback(&mime, Some(dimensions), Some(&filename));
-                let rendered = render_image(
-                    &raw,
-                    dimensions,
-                    &ImageRenderOptions {
-                        max_width_cells: Some(6.0),
-                        max_height_cells: Some(3.0),
-                        image_id: Some(9),
-                        move_cursor: Some(false),
-                        ..ImageRenderOptions::default()
-                    },
-                )
-                .map(|result| (result.sequence, result.rows, result.image_id));
-                let seen = Rc::new(RefCell::new(Vec::new()));
-                let captured = seen.clone();
-                let prefix = raw.clone();
-                let theme = Rc::new(ImageTheme {
-                    fallback_color: Rc::new(move |value| {
-                        captured.borrow_mut().push(value.clone());
-                        prefix.clone() + value + &prefix
-                    }),
-                });
-                let mut image = Image::new(
-                    raw.clone(),
-                    mime,
-                    theme,
-                    ImageOptions {
-                        filename: Some(filename),
-                        image_id: Some(9),
-                        ..ImageOptions::default()
-                    },
-                    Some(dimensions),
-                );
-                let first = image.render(width);
-                let cached = image.render(width);
-                image.invalidate();
-                let invalidated = image.render(width);
-                let actual = serde_json::to_string(&(
-                    kitty,
-                    iterm,
-                    link,
-                    fallback,
-                    (delete_kitty_image(9), delete_all_kitty_images()),
-                    rendered,
-                    (first, cached, invalidated, image.image_id()),
-                    seen.borrow().clone(),
-                ))
-                .unwrap();
-                assert_eq!(
-                    parse_lossless(actual).unwrap(),
-                    parse_lossless(expected["json"].as_str().unwrap()).unwrap(),
-                    "units={units:?} protocol={protocol_name} width={width}"
-                );
+                assert_image_component_values(&mut oracle, &raw, &units, protocol_name, width);
             }
         }
     }
+}
+
+fn assert_image_component_values(
+    oracle: &mut oracle::TsOracle,
+    raw: &JsString,
+    units: &[u16],
+    protocol_name: &str,
+    width: usize,
+) {
+    use pi_tui::components::image::{Image, ImageOptions, ImageTheme};
+    use pi_tui::terminal_image::*;
+    use pi_tui::tui::Component;
+    use std::{cell::RefCell, rc::Rc};
+    let expected =
+        oracle.request(&json!({"operation":"image_values","units":units,"protocol":protocol_name,"width":width}));
+    assert_eq!(expected["ok"], true, "{expected}");
+    let dimensions = ImageDimensions {
+        width_px: 18,
+        height_px: 36,
+    };
+    let kitty = encode_kitty(
+        raw,
+        &KittyEncodeOptions {
+            columns: Some(2.0),
+            rows: Some(3.0),
+            image_id: Some(9),
+            move_cursor: Some(false),
+        },
+    );
+    let iterm = encode_iterm2(
+        raw,
+        &Iterm2Options {
+            width: Some(Iterm2Size::Text(raw.clone())),
+            height: Some(Iterm2Size::Text(raw.clone() + "%")),
+            name: Some(raw.clone() + ".png"),
+            preserve_aspect_ratio: Some(false),
+            inline: Some(false),
+        },
+    );
+    let link = hyperlink(raw, JsString::from("https://host/") + raw);
+    let mime = JsString::from("image/") + raw;
+    let filename = raw.clone() + ".png";
+    let fallback = image_fallback(&mime, Some(dimensions), Some(&filename));
+    let rendered = render_image(
+        raw,
+        dimensions,
+        &ImageRenderOptions {
+            max_width_cells: Some(6.0),
+            max_height_cells: Some(3.0),
+            image_id: Some(9),
+            move_cursor: Some(false),
+            ..ImageRenderOptions::default()
+        },
+    )
+    .map(|result| (result.sequence, result.rows, result.image_id));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let captured = seen.clone();
+    let prefix = raw.clone();
+    let theme = Rc::new(ImageTheme {
+        fallback_color: Rc::new(move |value| {
+            captured.borrow_mut().push(value.clone());
+            prefix.clone() + value + &prefix
+        }),
+    });
+    let mut image = Image::new(
+        raw.clone(),
+        mime,
+        theme,
+        ImageOptions {
+            filename: Some(filename),
+            image_id: Some(9),
+            ..ImageOptions::default()
+        },
+        Some(dimensions),
+    );
+    let first = image.render(width);
+    let cached = image.render(width);
+    image.invalidate();
+    let invalidated = image.render(width);
+    let actual = serde_json::to_string(&(
+        kitty,
+        iterm,
+        link,
+        fallback,
+        (delete_kitty_image(9), delete_all_kitty_images()),
+        rendered,
+        (first, cached, invalidated, image.image_id()),
+        seen.borrow().clone(),
+    ))
+    .unwrap();
+    assert_eq!(
+        parse_lossless(actual).unwrap(),
+        parse_lossless(expected["json"].as_str().unwrap()).unwrap(),
+        "units={units:?} protocol={protocol_name} width={width}"
+    );
 }
 
 #[test]

@@ -467,77 +467,36 @@ fn apply_completion_matches_the_pinned_typescript_source() {
     }
 
     let cases = [
-        ApplyCase {
-            line: "@src",
-            cursor: 4,
-            value: "@src/",
-            label: "src/",
-            prefix: "@src",
-        },
-        ApplyCase {
-            line: "@src",
-            cursor: 4,
-            value: "@src.txt",
-            label: "src.txt",
-            prefix: "@src",
-        },
-        ApplyCase {
-            line: "@\"my folder/te\"",
-            cursor: 15,
-            value: "@\"my folder/test.txt\"",
-            label: "test.txt",
-            prefix: "@\"my folder/te",
-        },
-        ApplyCase {
-            line: "\"my folder/te\"",
-            cursor: 13,
-            value: "\"my folder/test.txt\"",
-            label: "test.txt",
-            prefix: "\"my folder/te",
-        },
-        ApplyCase {
-            line: "/mod",
-            cursor: 4,
-            value: "model",
-            label: "model",
-            prefix: "/mod",
-        },
-        ApplyCase {
-            line: "/cd s",
-            cursor: 5,
-            value: "src/",
-            label: "src/",
-            prefix: "s",
-        },
-        ApplyCase {
-            line: "src",
-            cursor: 3,
-            value: "src/",
-            label: "src/",
-            prefix: "src",
-        },
-        ApplyCase {
-            line: "see (./src/ma",
-            cursor: 13,
-            value: "./src/main.ts",
-            label: "main.ts",
-            prefix: "./src/ma",
-        },
-        ApplyCase {
-            line: "see (\"my dir/ma",
-            cursor: 15,
-            value: "\"my dir/main.ts\"",
-            label: "main.ts",
-            prefix: "\"my dir/ma",
-        },
-        ApplyCase {
-            line: "查看，@说明.md，后文",
-            cursor: 5,
-            value: "@说明.md",
-            label: "说明.md",
-            prefix: "@说",
-        },
-    ];
+        ("@src", 4, "@src/", "src/", "@src"),
+        ("@src", 4, "@src.txt", "src.txt", "@src"),
+        (
+            "@\"my folder/te\"",
+            15,
+            "@\"my folder/test.txt\"",
+            "test.txt",
+            "@\"my folder/te",
+        ),
+        (
+            "\"my folder/te\"",
+            13,
+            "\"my folder/test.txt\"",
+            "test.txt",
+            "\"my folder/te",
+        ),
+        ("/mod", 4, "model", "model", "/mod"),
+        ("/cd s", 5, "src/", "src/", "s"),
+        ("src", 3, "src/", "src/", "src"),
+        ("see (./src/ma", 13, "./src/main.ts", "main.ts", "./src/ma"),
+        ("see (\"my dir/ma", 15, "\"my dir/main.ts\"", "main.ts", "\"my dir/ma"),
+        ("查看，@说明.md，后文", 5, "@说明.md", "说明.md", "@说"),
+    ]
+    .map(|(line, cursor, value, label, prefix)| ApplyCase {
+        line,
+        cursor,
+        value,
+        label,
+        prefix,
+    });
 
     let requests: Vec<Value> = cases
         .iter()

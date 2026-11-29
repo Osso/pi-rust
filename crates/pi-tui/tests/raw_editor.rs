@@ -48,53 +48,7 @@ fn editor_raw_histories_callbacks_paste_inside_pair_edits_and_narrow_scroll_matc
         JsString::from("😀"),
         JsString::from_utf16(vec![97, 0xd800, 0x301, 98, 0xdc00]),
     ] {
-        let key = |value: JsString| json!({"key":value.units()});
-        let set = |value: JsString| json!({"set":value.units()});
-        let paste = JsString::from("\x1b[200~") + &raw + "\r\n\t" + &raw + "\x1b[106;5u" + &raw + "\x1b[201~";
-        let large = JsString::from("\x1b[200~") + JsString::from_utf16(raw.units().repeat(1001)) + "\x1b[201~";
-        let multi = JsString::join((0..10).map(|index| raw.clone() + "line" + index.to_string()), "\n");
-        let histories = [
-            vec![
-                set(raw.clone() + "a\nb" + &raw),
-                key("\x1b[D".into()),
-                key("x".into()),
-                key(raw.clone()),
-                key("\x7f".into()),
-                key("\x1b[3~".into()),
-                key("\x1f".into()),
-                key("\x0b".into()),
-                key("\x19".into()),
-                key("\r".into()),
-            ],
-            vec![
-                set("a😀b".into()),
-                key("\x01".into()),
-                key("\x1d".into()),
-                key(JsString::from_utf16(vec![0xde00])),
-                key("x".into()),
-                key("\x7f".into()),
-                key("\x1f".into()),
-                key("\x04".into()),
-                json!({"insert":raw.units()}),
-                key("\r".into()),
-            ],
-            vec![set("a".into()), key(paste), key("\x1f".into()), key("\r".into())],
-            vec![
-                json!({"history":[(raw.clone()+"old").units(),(JsString::from("İ ")+&raw+"old").units()]}),
-                set("draft".into()),
-                key("\x12".into()),
-                key("i\u{307}".into()),
-                key("\r".into()),
-                key("\r".into()),
-            ],
-            vec![
-                set(multi),
-                key("\x01".into()),
-                key("\x1b[A".into()),
-                key("\x1b[5~".into()),
-            ],
-            vec![key(large), key("\r".into())],
-        ];
+        let histories = raw_editor_histories(&raw);
         for width in [1, 2, 4, 9] {
             for (history_index, actions) in histories.iter().enumerate() {
                 let expected = oracle.request(&json!({"operation":"editor_actions","actions":actions,"width":width}));
@@ -155,6 +109,56 @@ fn editor_raw_histories_callbacks_paste_inside_pair_edits_and_narrow_scroll_matc
             }
         }
     }
+}
+
+fn raw_editor_histories(raw: &JsString) -> [Vec<serde_json::Value>; 6] {
+    let key = |value: JsString| json!({"key":value.units()});
+    let set = |value: JsString| json!({"set":value.units()});
+    let paste = JsString::from("\x1b[200~") + raw + "\r\n\t" + raw + "\x1b[106;5u" + raw + "\x1b[201~";
+    let large = JsString::from("\x1b[200~") + JsString::from_utf16(raw.units().repeat(1001)) + "\x1b[201~";
+    let multi = JsString::join((0..10).map(|index| raw.clone() + "line" + index.to_string()), "\n");
+    [
+        vec![
+            set(raw.clone() + "a\nb" + raw),
+            key("\x1b[D".into()),
+            key("x".into()),
+            key(raw.clone()),
+            key("\x7f".into()),
+            key("\x1b[3~".into()),
+            key("\x1f".into()),
+            key("\x0b".into()),
+            key("\x19".into()),
+            key("\r".into()),
+        ],
+        vec![
+            set("a😀b".into()),
+            key("\x01".into()),
+            key("\x1d".into()),
+            key(JsString::from_utf16(vec![0xde00])),
+            key("x".into()),
+            key("\x7f".into()),
+            key("\x1f".into()),
+            key("\x04".into()),
+            json!({"insert":raw.units()}),
+            key("\r".into()),
+        ],
+        vec![set("a".into()), key(paste), key("\x1f".into()), key("\r".into())],
+        vec![
+            json!({"history":[(raw.clone()+"old").units(),(JsString::from("İ ")+raw+"old").units()]}),
+            set("draft".into()),
+            key("\x12".into()),
+            key("i\u{307}".into()),
+            key("\r".into()),
+            key("\r".into()),
+        ],
+        vec![
+            set(multi),
+            key("\x01".into()),
+            key("\x1b[A".into()),
+            key("\x1b[5~".into()),
+        ],
+        vec![key(large), key("\r".into())],
+    ]
 }
 
 fn native(units: &serde_json::Value) -> JsString {

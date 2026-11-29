@@ -2806,6 +2806,8 @@ struct ExtensionOverlayRegistration {
     component: Rc<dyn ExtensionUiComponent>,
 }
 
+type ExtensionDialogCallbacks = (Rc<()>, Rc<dyn Fn(JsString)>, Rc<dyn Fn()>);
+
 struct ExtensionEditorDialog {
     token: Rc<()>,
     component: ComponentRef,
@@ -2817,6 +2819,193 @@ struct LiveCompactionDisplay {
     entry_id: JsString,
     result: crate::core::compaction::CompactionResult,
     timestamp: JsString,
+}
+
+/// The constructed containers, editor, and footer for a new interactive mode.
+struct InteractiveViewParts {
+    header_container: Rc<RefCell<Container>>,
+    loaded_resources_container: Rc<RefCell<Container>>,
+    chat_container: Rc<RefCell<crate::modes::interactive::components::render_region_container::RenderRegionContainer>>,
+    transcript_tail_container: Rc<RefCell<Container>>,
+    pending_messages_container: Rc<RefCell<Container>>,
+    status_container: Rc<RefCell<Container>>,
+    widget_container_above: Rc<RefCell<Container>>,
+    widget_container_below: Rc<RefCell<Container>>,
+    editor_container: Rc<RefCell<Container>>,
+    footer_container: Rc<RefCell<Container>>,
+    root_compositor: RefCell<Option<ComponentRef>>,
+    transcript_tail_region: RefCell<Option<Rc<FlowRenderRegion>>>,
+    status_render_region: RefCell<Option<Rc<RenderRegion>>>,
+    editor: RefCell<Rc<RefCell<dyn EditorComponent>>>,
+    default_editor: Rc<RefCell<CustomEditor>>,
+    editor_handle: RefCell<ComponentRef>,
+    footer: Rc<RefCell<FooterComponent>>,
+    footer_data_provider: Arc<FooterDataProvider>,
+    branch_change_subscription: RefCell<Option<crate::core::footer_data_provider::BranchChangeSubscription>>,
+    keybindings: KeybindingsManager,
+}
+
+impl InteractiveViewParts {
+    fn new(
+        session: &AgentSession,
+        ui: &Rc<InteractiveTuiHandle>,
+        agent_dir: &JsString,
+        editor_padding_x: usize,
+        autocomplete_max_visible: usize,
+    ) -> Result<Self, CallbackError> {
+        let header_container = SharedContainer::create().0;
+        let loaded_resources_container = SharedContainer::create().0;
+        use crate::modes::interactive::components::render_region_container::RenderRegionContainer;
+        let chat_ui = Rc::clone(ui);
+        let chat_container = Rc::new(RefCell::new(RenderRegionContainer::new(Rc::new(move |child| {
+            chat_ui
+                .create_render_region(child)
+                .expect("interactive renderer supports chat regions")
+        }))));
+        let transcript_tail_container = SharedContainer::create().0;
+        let pending_messages_container = SharedContainer::create().0;
+        let status_container = SharedContainer::create().0;
+        let widget_container_above = SharedContainer::create().0;
+        let widget_container_below = SharedContainer::create().0;
+        let editor_container = SharedContainer::create().0;
+        let footer_container = SharedContainer::create().0;
+
+        let keybindings = KeybindingsManager::create(Some(agent_dir)).map_err(CallbackError::from)?;
+        keybindings.clone().install();
+
+        let default_editor = Rc::new(RefCell::new(
+            CustomEditor::new(
+                Rc::new(InteractiveTuiHost(Rc::clone(ui))),
+                crate::modes::interactive::theme::get_editor_theme(),
+                keybindings.clone(),
+                CustomEditorOptions {
+                    editor: EditorOptions {
+                        padding_x: Some(editor_padding_x),
+                        autocomplete_max_visible: Some(autocomplete_max_visible),
+                    },
+                    legacy_prompt_history_path: Some(node_join(agent_dir, "prompt-history.json")),
+                    prompt_history_control_db_path: None,
+                    prompt_history_filter: Some(Rc::new(|text: &JsString| !is_skill_invocation(text, &[]))),
+                },
+            )
+            .map_err(CallbackError::from)?,
+        ));
+        let editor: Rc<RefCell<dyn EditorComponent>> = default_editor.clone();
+        let editor_handle: ComponentRef = component(AnyEditorHandle(Rc::clone(&editor)));
+
+        let footer_data_provider = Arc::new(FooterDataProvider::new(session.cwd()));
+        let footer = Rc::new(RefCell::new(FooterComponent::new(
+            Arc::new(session.clone()),
+            Arc::clone(&footer_data_provider),
+        )));
+        footer
+            .borrow_mut()
+            .set_auto_compact_enabled(session.auto_compaction_enabled());
+        Ok(Self {
+            header_container,
+            loaded_resources_container,
+            chat_container,
+            transcript_tail_container,
+            pending_messages_container,
+            status_container,
+            widget_container_above,
+            widget_container_below,
+            editor_container,
+            footer_container,
+            root_compositor: RefCell::new(None),
+            transcript_tail_region: RefCell::new(None),
+            status_render_region: RefCell::new(None),
+            editor: RefCell::new(editor),
+            default_editor,
+            editor_handle: RefCell::new(editor_handle),
+            footer,
+            footer_data_provider,
+            branch_change_subscription: RefCell::new(None),
+            keybindings,
+        })
+    }
+}
+
+/// Current input, streaming display, and prompt activity state.
+struct ModeInteractionState {
+    hide_thinking_block: Cell<bool>,
+    output_pad: Cell<usize>,
+    hidden_thinking_label: RefCell<JsString>,
+    streaming_component: RefCell<Option<ComponentRef>>,
+    streaming_message: RefCell<Option<AssistantMessage>>,
+    duplicate_turn_assistant_messages: RefCell<Vec<(JsString, pi_ai::types::AssistantMessage)>>,
+    executing_tool_names: RefCell<IndexMap<JsString, String>>,
+    executing_tool_started_at: RefCell<IndexMap<JsString, f64>>,
+    completed_tool_timings: RefCell<IndexMap<JsString, (f64, f64)>>,
+    extension_widgets_above: RefCell<IndexMap<JsString, ExtensionWidget>>,
+    extension_widgets_below: RefCell<IndexMap<JsString, ExtensionWidget>>,
+    extension_overlays: RefCell<Vec<ExtensionOverlayRegistration>>,
+    restore_extension_editor_slot: RefCell<Option<Rc<dyn Fn()>>>,
+    last_status_spacer: RefCell<Option<ComponentRef>>,
+    last_status_text: RefCell<Option<ComponentRef>>,
+    last_sigint_time: Cell<f64>,
+    last_escape_time: Cell<f64>,
+    working_message: RefCell<Option<JsString>>,
+    current_working_default_message: RefCell<JsString>,
+    working_loader_view: RefCell<Option<WorkingLoaderView>>,
+    retry_loader: RefCell<Option<ComponentRef>>,
+    retry_countdown: RefCell<Option<CountdownTimer>>,
+    retry_escape_handler: RefCell<Option<Rc<dyn Fn()>>>,
+    auto_compaction_escape_handler: RefCell<Option<Rc<dyn Fn()>>>,
+    auto_compaction_loader: RefCell<Option<ComponentRef>>,
+    auto_compaction_source_hint: RefCell<Option<crate::core::compaction::CompactionSourceInfo>>,
+    thinking_started_at: Cell<Option<f64>>,
+    completed_thinking_ms: Cell<Option<f64>>,
+    thinking_timer_next: Cell<Option<f64>>,
+    tool_waiting_timer_next: Cell<Option<f64>>,
+    child_activity_timer_next: Cell<Option<f64>>,
+    working_visible: Cell<bool>,
+    working_indicator_options: RefCell<Option<WorkingIndicatorOptions>>,
+    prompt_activity_sources: RefCell<std::collections::BTreeSet<PromptActivitySource>>,
+    response_complete_notification:
+        RefCell<Option<Box<dyn crate::core::desktop_notification::DesktopNotificationHandle>>>,
+}
+
+impl ModeInteractionState {
+    fn new(hide_thinking_block: bool, output_pad: usize) -> Self {
+        Self {
+            hide_thinking_block: Cell::new(hide_thinking_block),
+            output_pad: Cell::new(output_pad),
+            hidden_thinking_label: RefCell::new("Thinking...".into()),
+            streaming_component: RefCell::new(None),
+            streaming_message: RefCell::new(None),
+            duplicate_turn_assistant_messages: RefCell::new(Vec::new()),
+            executing_tool_names: RefCell::new(IndexMap::new()),
+            executing_tool_started_at: RefCell::new(IndexMap::new()),
+            completed_tool_timings: RefCell::new(IndexMap::new()),
+            extension_widgets_above: RefCell::new(IndexMap::new()),
+            extension_widgets_below: RefCell::new(IndexMap::new()),
+            extension_overlays: RefCell::new(Vec::new()),
+            restore_extension_editor_slot: RefCell::new(None),
+            last_status_spacer: RefCell::new(None),
+            last_status_text: RefCell::new(None),
+            last_sigint_time: Cell::new(0.0),
+            last_escape_time: Cell::new(0.0),
+            working_message: RefCell::new(None),
+            current_working_default_message: RefCell::new("Thinking...".into()),
+            working_loader_view: RefCell::new(None),
+            retry_loader: RefCell::new(None),
+            retry_countdown: RefCell::new(None),
+            retry_escape_handler: RefCell::new(None),
+            auto_compaction_escape_handler: RefCell::new(None),
+            auto_compaction_loader: RefCell::new(None),
+            auto_compaction_source_hint: RefCell::new(None),
+            thinking_started_at: Cell::new(None),
+            completed_thinking_ms: Cell::new(None),
+            thinking_timer_next: Cell::new(None),
+            tool_waiting_timer_next: Cell::new(None),
+            child_activity_timer_next: Cell::new(None),
+            working_visible: Cell::new(true),
+            working_indicator_options: RefCell::new(None),
+            prompt_activity_sources: RefCell::new(std::collections::BTreeSet::new()),
+            response_complete_notification: RefCell::new(None),
+        }
+    }
 }
 
 pub struct InteractiveMode {
@@ -2865,50 +3054,15 @@ pub struct InteractiveMode {
     shutdown_requested: Cell<bool>,
     is_shutting_down: Arc<AtomicBool>,
     signal_handlers: RefCell<Vec<tokio::task::JoinHandle<()>>>,
+    interaction: ModeInteractionState,
     tool_output_expanded: Cell<bool>,
-    hide_thinking_block: Cell<bool>,
-    output_pad: Cell<usize>,
-    hidden_thinking_label: RefCell<JsString>,
     is_bash_mode: Cell<bool>,
-    streaming_component: RefCell<Option<ComponentRef>>,
-    streaming_message: RefCell<Option<AssistantMessage>>,
-    duplicate_turn_assistant_messages: RefCell<Vec<(JsString, pi_ai::types::AssistantMessage)>>,
     pending_tools: RefCell<IndexMap<JsString, ComponentRef>>,
-    executing_tool_names: RefCell<IndexMap<JsString, String>>,
-    executing_tool_started_at: RefCell<IndexMap<JsString, f64>>,
-    completed_tool_timings: RefCell<IndexMap<JsString, (f64, f64)>>,
-    extension_widgets_above: RefCell<IndexMap<JsString, ExtensionWidget>>,
-    extension_widgets_below: RefCell<IndexMap<JsString, ExtensionWidget>>,
-    extension_overlays: RefCell<Vec<ExtensionOverlayRegistration>>,
     extension_editor_dialogs: RefCell<Vec<ExtensionEditorDialog>>,
-    restore_extension_editor_slot: RefCell<Option<Rc<dyn Fn()>>>,
     on_input_callback: RefCell<Option<InputCallback>>,
-    last_status_spacer: RefCell<Option<ComponentRef>>,
-    last_status_text: RefCell<Option<ComponentRef>>,
-    last_sigint_time: Cell<f64>,
-    last_escape_time: Cell<f64>,
-    working_message: RefCell<Option<JsString>>,
-    current_working_default_message: RefCell<JsString>,
     loading_animation: RefCell<Option<ComponentRef>>,
-    working_loader_view: RefCell<Option<WorkingLoaderView>>,
-    retry_loader: RefCell<Option<ComponentRef>>,
-    retry_countdown: RefCell<Option<CountdownTimer>>,
-    retry_escape_handler: RefCell<Option<Rc<dyn Fn()>>>,
-    auto_compaction_escape_handler: RefCell<Option<Rc<dyn Fn()>>>,
-    auto_compaction_loader: RefCell<Option<ComponentRef>>,
-    auto_compaction_source_hint: RefCell<Option<crate::core::compaction::CompactionSourceInfo>>,
-    thinking_started_at: Cell<Option<f64>>,
-    completed_thinking_ms: Cell<Option<f64>>,
-    thinking_timer_next: Cell<Option<f64>>,
-    tool_waiting_timer_next: Cell<Option<f64>>,
-    child_activity_timer_next: Cell<Option<f64>>,
     now_millis: RefCell<Rc<dyn Fn() -> f64>>,
-    working_visible: Cell<bool>,
-    working_indicator_options: RefCell<Option<WorkingIndicatorOptions>>,
-    prompt_activity_sources: RefCell<std::collections::BTreeSet<PromptActivitySource>>,
     compaction_queued_messages: RefCell<Vec<CompactionQueuedMessage>>,
-    response_complete_notification:
-        RefCell<Option<Box<dyn crate::core::desktop_notification::DesktopNotificationHandle>>>,
     custom_footer: RefCell<Option<ComponentRef>>,
     default_extension_footer: RefCell<Option<ComponentRef>>,
     built_in_header: RefCell<Option<MountedHeader>>,
@@ -3085,85 +3239,41 @@ impl InteractiveMode {
         let ui = InteractiveTuiHandle::new(renderer);
         ui.set_clear_on_shrink(clear_on_shrink);
 
-        let loader_themes = session.resource_loader().get_themes();
-        let registered: Vec<Arc<Theme>> = loader_themes.themes.into_iter().map(Arc::new).collect();
-        if !registered.is_empty() {
-            let _ = crate::modes::interactive::theme::set_registered_themes(registered);
-        }
-        let error_slot = Rc::clone(&mode_slot);
-        let theme_controller = crate::modes::interactive::theme::InteractiveThemeController::new(
-            Rc::new(InteractiveThemeUi(Rc::clone(&ui))),
-            Arc::clone(&settings_handle),
-            Rc::new(move |message: &JsString| {
-                if let Some(mode) = error_slot.borrow().as_ref().and_then(std::rc::Weak::upgrade) {
-                    mode.show_error(message);
-                }
-            }),
-            Rc::new({
-                let ui = Rc::clone(&ui);
-                move || ui.request_render()
-            }),
-        )
-        .map_err(CallbackError::from)?;
+        let theme_controller = Self::create_theme_controller(&session, &ui, &settings_handle, &mode_slot)?;
 
-        let (header_container, header_ref) = SharedContainer::create();
-        let (loaded_resources_container, loaded_ref) = SharedContainer::create();
-        use crate::modes::interactive::components::render_region_container::{
-            RenderRegionContainer, SharedRenderRegionContainer,
-        };
-        let chat_ui = Rc::clone(&ui);
-        let chat_container = Rc::new(RefCell::new(RenderRegionContainer::new(Rc::new(move |child| {
-            chat_ui
-                .create_render_region(child)
-                .expect("interactive renderer supports chat regions")
-        }))));
-        let chat_ref = component(SharedRenderRegionContainer(Rc::clone(&chat_container)));
-        let (transcript_tail_container, transcript_tail_ref) = SharedContainer::create();
-        let (pending_messages_container, pending_ref) = SharedContainer::create();
-        let (status_container, status_ref) = SharedContainer::create();
-        let (widget_container_above, widget_above_ref) = SharedContainer::create();
-        let (widget_container_below, widget_below_ref) = SharedContainer::create();
-        let (editor_container, editor_ref) = SharedContainer::create();
-        let (footer_container, footer_ref) = SharedContainer::create();
+        let view = InteractiveViewParts::new(&session, &ui, &agent_dir, editor_padding_x, autocomplete_max_visible)?;
 
-        let keybindings = KeybindingsManager::create(Some(&agent_dir)).map_err(CallbackError::from)?;
-        keybindings.clone().install();
+        let mode = Self::assemble_mode(
+            runtime,
+            options,
+            ui,
+            theme_controller,
+            view,
+            hide_thinking_block,
+            output_pad,
+        );
+        mode.register_and_mount(&mode_slot);
 
-        let default_editor = Rc::new(RefCell::new(
-            CustomEditor::new(
-                Rc::new(InteractiveTuiHost(Rc::clone(&ui))),
-                crate::modes::interactive::theme::get_editor_theme(),
-                keybindings.clone(),
-                CustomEditorOptions {
-                    editor: EditorOptions {
-                        padding_x: Some(editor_padding_x),
-                        autocomplete_max_visible: Some(autocomplete_max_visible),
-                    },
-                    legacy_prompt_history_path: Some(node_join(&agent_dir, "prompt-history.json")),
-                    prompt_history_control_db_path: None,
-                    prompt_history_filter: Some(Rc::new(|text: &JsString| !is_skill_invocation(text, &[]))),
-                },
-            )
-            .map_err(CallbackError::from)?,
-        ));
-        let editor: Rc<RefCell<dyn EditorComponent>> = default_editor.clone();
-        let editor_handle: ComponentRef = component(AnyEditorHandle(Rc::clone(&editor)));
+        let _ = theme_name;
 
-        let footer_data_provider = Arc::new(FooterDataProvider::new(session.cwd()));
-        let footer = Rc::new(RefCell::new(FooterComponent::new(
-            Arc::new(session.clone()),
-            Arc::clone(&footer_data_provider),
-        )));
-        footer
-            .borrow_mut()
-            .set_auto_compact_enabled(session.auto_compaction_enabled());
+        Ok(mode)
+    }
 
+    fn assemble_mode(
+        runtime: AgentSessionRuntime,
+        options: InteractiveModeOptions,
+        ui: Rc<InteractiveTuiHandle>,
+        theme_controller: crate::modes::interactive::theme::InteractiveThemeController,
+        view: InteractiveViewParts,
+        hide_thinking_block: bool,
+        output_pad: usize,
+    ) -> Rc<Self> {
         let (ui_sender, ui_receiver) = std::sync::mpsc::channel();
         let shared = Arc::new(UiShared::new());
         let multi_agent_store = options.multi_agent_store.clone();
         let (child_view_watch_sender, child_view_watch_events) = std::sync::mpsc::channel();
 
-        let mode = Rc::new(Self {
+        Rc::new(Self {
             runtime,
             auto_trust_on_reload_cwd: RefCell::new(options.auto_trust_on_reload_cwd.clone()),
             options,
@@ -3177,26 +3287,26 @@ impl InteractiveMode {
             agent_slot_input_listener: Cell::new(None),
             interrupt_input_listener: Cell::new(None),
             ui,
-            header_container,
-            loaded_resources_container,
-            chat_container,
-            transcript_tail_container,
-            pending_messages_container,
-            status_container,
-            widget_container_above,
-            widget_container_below,
-            editor_container,
-            footer_container,
-            root_compositor: RefCell::new(None),
-            transcript_tail_region: RefCell::new(None),
-            status_render_region: RefCell::new(None),
-            editor: RefCell::new(editor),
-            default_editor,
-            editor_handle: RefCell::new(editor_handle),
-            footer,
-            footer_data_provider,
-            branch_change_subscription: RefCell::new(None),
-            keybindings,
+            header_container: view.header_container,
+            loaded_resources_container: view.loaded_resources_container,
+            chat_container: view.chat_container,
+            transcript_tail_container: view.transcript_tail_container,
+            pending_messages_container: view.pending_messages_container,
+            status_container: view.status_container,
+            widget_container_above: view.widget_container_above,
+            widget_container_below: view.widget_container_below,
+            editor_container: view.editor_container,
+            footer_container: view.footer_container,
+            root_compositor: view.root_compositor,
+            transcript_tail_region: view.transcript_tail_region,
+            status_render_region: view.status_render_region,
+            editor: view.editor,
+            default_editor: view.default_editor,
+            editor_handle: view.editor_handle,
+            footer: view.footer,
+            footer_data_provider: view.footer_data_provider,
+            branch_change_subscription: view.branch_change_subscription,
+            keybindings: view.keybindings,
             version: crate::config::package_config().version.clone(),
             is_initialized: Cell::new(false),
             actions: RefCell::new(std::collections::VecDeque::new()),
@@ -3209,49 +3319,15 @@ impl InteractiveMode {
             shutdown_requested: Cell::new(false),
             is_shutting_down: Arc::new(AtomicBool::new(false)),
             signal_handlers: RefCell::new(Vec::new()),
+            interaction: ModeInteractionState::new(hide_thinking_block, output_pad),
             tool_output_expanded: Cell::new(false),
-            hide_thinking_block: Cell::new(hide_thinking_block),
-            output_pad: Cell::new(output_pad),
-            hidden_thinking_label: RefCell::new("Thinking...".into()),
             is_bash_mode: Cell::new(false),
-            streaming_component: RefCell::new(None),
-            streaming_message: RefCell::new(None),
-            duplicate_turn_assistant_messages: RefCell::new(Vec::new()),
             pending_tools: RefCell::new(IndexMap::new()),
-            executing_tool_names: RefCell::new(IndexMap::new()),
-            executing_tool_started_at: RefCell::new(IndexMap::new()),
-            completed_tool_timings: RefCell::new(IndexMap::new()),
-            extension_widgets_above: RefCell::new(IndexMap::new()),
-            extension_widgets_below: RefCell::new(IndexMap::new()),
-            extension_overlays: RefCell::new(Vec::new()),
             extension_editor_dialogs: RefCell::new(Vec::new()),
-            restore_extension_editor_slot: RefCell::new(None),
             on_input_callback: RefCell::new(None),
-            last_status_spacer: RefCell::new(None),
-            last_status_text: RefCell::new(None),
-            last_sigint_time: Cell::new(0.0),
-            last_escape_time: Cell::new(0.0),
-            working_message: RefCell::new(None),
-            current_working_default_message: RefCell::new("Thinking...".into()),
             loading_animation: RefCell::new(None),
-            working_loader_view: RefCell::new(None),
-            retry_loader: RefCell::new(None),
-            retry_countdown: RefCell::new(None),
-            retry_escape_handler: RefCell::new(None),
-            auto_compaction_escape_handler: RefCell::new(None),
-            auto_compaction_loader: RefCell::new(None),
-            auto_compaction_source_hint: RefCell::new(None),
-            thinking_started_at: Cell::new(None),
-            completed_thinking_ms: Cell::new(None),
-            thinking_timer_next: Cell::new(None),
-            tool_waiting_timer_next: Cell::new(None),
-            child_activity_timer_next: Cell::new(None),
             now_millis: RefCell::new(Rc::new(js_now_millis)),
-            working_visible: Cell::new(true),
-            working_indicator_options: RefCell::new(None),
-            prompt_activity_sources: RefCell::new(std::collections::BTreeSet::new()),
             compaction_queued_messages: RefCell::new(Vec::new()),
-            response_complete_notification: RefCell::new(None),
             custom_footer: RefCell::new(None),
             default_extension_footer: RefCell::new(None),
             built_in_header: RefCell::new(None),
@@ -3279,34 +3355,50 @@ impl InteractiveMode {
             pending_bash_components: RefCell::new(Vec::new()),
             provisional_user_messages: RefCell::new(Vec::new()),
             auth_ui: RefCell::new(None),
-        });
+        })
+    }
 
-        *mode_slot.borrow_mut() = Some(Rc::downgrade(&mode));
+    fn create_theme_controller(
+        session: &AgentSession,
+        ui: &Rc<InteractiveTuiHandle>,
+        settings_handle: &crate::core::settings_manager::SharedSettingsManager,
+        mode_slot: &Rc<RefCell<Option<std::rc::Weak<InteractiveMode>>>>,
+    ) -> Result<crate::modes::interactive::theme::InteractiveThemeController, CallbackError> {
+        let loader_themes = session.resource_loader().get_themes();
+        let registered: Vec<Arc<Theme>> = loader_themes.themes.into_iter().map(Arc::new).collect();
+        if !registered.is_empty() {
+            let _ = crate::modes::interactive::theme::set_registered_themes(registered);
+        }
+        let error_slot = Rc::clone(mode_slot);
+        crate::modes::interactive::theme::InteractiveThemeController::new(
+            Rc::new(InteractiveThemeUi(Rc::clone(ui))),
+            Arc::clone(settings_handle),
+            Rc::new(move |message: &JsString| {
+                if let Some(mode) = error_slot.borrow().as_ref().and_then(std::rc::Weak::upgrade) {
+                    mode.show_error(message);
+                }
+            }),
+            Rc::new({
+                let ui = Rc::clone(ui);
+                move || ui.request_render()
+            }),
+        )
+        .map_err(CallbackError::from)
+    }
 
-        let id = register_mode(&mode);
-        mode.ui_id.set(id);
-        mode.install_runtime_hooks();
+    fn register_and_mount(self: &Rc<Self>, mode_slot: &Rc<RefCell<Option<std::rc::Weak<InteractiveMode>>>>) {
+        *mode_slot.borrow_mut() = Some(Rc::downgrade(self));
 
-        mode.editor_container
+        let id = register_mode(self);
+        self.ui_id.set(id);
+        self.install_runtime_hooks();
+
+        self.editor_container
             .borrow_mut()
-            .add_child(Rc::clone(&mode.editor_handle.borrow()));
-        mode.footer_container
+            .add_child(Rc::clone(&self.editor_handle.borrow()));
+        self.footer_container
             .borrow_mut()
-            .add_child(component(FooterHandle(Rc::clone(&mode.footer))));
-
-        let _ = header_ref;
-        let _ = loaded_ref;
-        let _ = chat_ref;
-        let _ = transcript_tail_ref;
-        let _ = pending_ref;
-        let _ = status_ref;
-        let _ = widget_above_ref;
-        let _ = widget_below_ref;
-        let _ = editor_ref;
-        let _ = footer_ref;
-        let _ = theme_name;
-
-        Ok(mode)
+            .add_child(component(FooterHandle(Rc::clone(&self.footer))));
     }
 
     fn ui_context(&self) -> Arc<dyn ExtensionUiContext> {
@@ -3435,15 +3527,16 @@ impl InteractiveMode {
     /// `setPromptActivity`.
     fn set_prompt_activity(&self, source: PromptActivitySource, active: bool) {
         if active {
-            self.prompt_activity_sources.borrow_mut().insert(source);
+            self.interaction.prompt_activity_sources.borrow_mut().insert(source);
         } else {
-            self.prompt_activity_sources.borrow_mut().remove(&source);
+            self.interaction.prompt_activity_sources.borrow_mut().remove(&source);
         }
         self.sync_working_editor_state();
     }
 
     fn loader_indicator_options(&self) -> Option<pi_tui::LoaderIndicatorOptions> {
-        self.working_indicator_options
+        self.interaction
+            .working_indicator_options
             .borrow()
             .clone()
             .map(|options| pi_tui::LoaderIndicatorOptions {
@@ -3503,17 +3596,19 @@ impl InteractiveMode {
     fn get_working_loader_message(&self) -> JsString {
         let Some(store) = self.multi_agent_store.as_ref() else {
             return self
+                .interaction
                 .working_message
                 .borrow()
                 .clone()
-                .unwrap_or_else(|| self.current_working_default_message.borrow().clone());
+                .unwrap_or_else(|| self.interaction.current_working_default_message.borrow().clone());
         };
         let Some(selected_agent_id) = store.get_selected_agent_id() else {
             return self
+                .interaction
                 .working_message
                 .borrow()
                 .clone()
-                .unwrap_or_else(|| self.current_working_default_message.borrow().clone());
+                .unwrap_or_else(|| self.interaction.current_working_default_message.borrow().clone());
         };
         let Some(activity) = store
             .get_agent(&selected_agent_id)
@@ -3546,7 +3641,7 @@ impl InteractiveMode {
 
     /// `getThinkingWorkingMessage`.
     fn get_thinking_working_message(&self) -> JsString {
-        let Some(started_at) = self.thinking_started_at.get() else {
+        let Some(started_at) = self.interaction.thinking_started_at.get() else {
             return JsString::from("Thinking...");
         };
         let elapsed_ms = self.now_millis() - started_at;
@@ -3587,10 +3682,10 @@ impl InteractiveMode {
     /// `setDefaultWorkingMessage`.
     fn set_default_working_message(&self, message: impl Into<JsString>) {
         let message = message.into();
-        *self.current_working_default_message.borrow_mut() = message.clone();
+        *self.interaction.current_working_default_message.borrow_mut() = message.clone();
         let has_loader = self.loading_animation.borrow().is_some();
-        let has_override = self.working_message.borrow().is_some();
-        let is_child_view = *self.working_loader_view.borrow() == Some(WorkingLoaderView::Child);
+        let has_override = self.interaction.working_message.borrow().is_some();
+        let is_child_view = *self.interaction.working_loader_view.borrow() == Some(WorkingLoaderView::Child);
         if has_loader
             && !has_override
             && !is_child_view
@@ -3603,6 +3698,7 @@ impl InteractiveMode {
     /// `setWorkingMessageForActiveTools`.
     fn set_working_message_for_active_tools(&self) {
         let first_tool = self
+            .interaction
             .executing_tool_names
             .borrow()
             .iter()
@@ -3612,13 +3708,18 @@ impl InteractiveMode {
             self.set_default_working_message(self.get_thinking_working_message());
             return;
         };
-        let started_at = self.executing_tool_started_at.borrow().get(&tool_call_id).copied();
+        let started_at = self
+            .interaction
+            .executing_tool_started_at
+            .borrow()
+            .get(&tool_call_id)
+            .copied();
         self.set_default_working_message(self.get_tool_waiting_message(&tool_name, started_at, true));
     }
 
     /// `updateThinkingWorkingMessage`.
     fn update_thinking_working_message(&self) {
-        if !self.executing_tool_names.borrow().is_empty() {
+        if !self.interaction.executing_tool_names.borrow().is_empty() {
             return;
         }
         self.set_default_working_message(self.get_thinking_working_message());
@@ -3627,87 +3728,100 @@ impl InteractiveMode {
     /// `startThinkingTimer`.
     fn start_thinking_timer(&self) {
         self.stop_thinking_timer();
-        self.completed_thinking_ms.set(None);
-        self.thinking_started_at.set(Some(self.now_millis()));
+        self.interaction.completed_thinking_ms.set(None);
+        self.interaction.thinking_started_at.set(Some(self.now_millis()));
         self.update_thinking_working_message();
-        self.thinking_timer_next
+        self.interaction
+            .thinking_timer_next
             .set(Some(self.now_millis() + MIN_VISIBLE_ELAPSED_MS));
     }
 
     /// `stopThinkingTimer`.
     fn stop_thinking_timer(&self) {
-        self.thinking_timer_next.set(None);
-        if let Some(started_at) = self.thinking_started_at.get() {
-            self.completed_thinking_ms.set(Some(self.now_millis() - started_at));
+        self.interaction.thinking_timer_next.set(None);
+        if let Some(started_at) = self.interaction.thinking_started_at.get() {
+            self.interaction
+                .completed_thinking_ms
+                .set(Some(self.now_millis() - started_at));
         }
-        self.thinking_started_at.set(None);
+        self.interaction.thinking_started_at.set(None);
     }
 
     /// `startToolWaitingTimer`.
     fn start_tool_waiting_timer(&self) {
-        if self.tool_waiting_timer_next.get().is_some() {
+        if self.interaction.tool_waiting_timer_next.get().is_some() {
             return;
         }
-        self.tool_waiting_timer_next
+        self.interaction
+            .tool_waiting_timer_next
             .set(Some(self.now_millis() + MIN_VISIBLE_ELAPSED_MS));
     }
 
     /// `stopToolWaitingTimerIfIdle`.
     fn stop_tool_waiting_timer_if_idle(&self) {
-        if !self.executing_tool_names.borrow().is_empty() || self.tool_waiting_timer_next.get().is_none() {
+        if !self.interaction.executing_tool_names.borrow().is_empty()
+            || self.interaction.tool_waiting_timer_next.get().is_none()
+        {
             return;
         }
-        self.tool_waiting_timer_next.set(None);
+        self.interaction.tool_waiting_timer_next.set(None);
     }
 
     /// `startChildActivityTimer`.
     fn start_child_activity_timer(&self) {
-        if self.child_activity_timer_next.get().is_some() {
+        if self.interaction.child_activity_timer_next.get().is_some() {
             return;
         }
-        self.child_activity_timer_next
+        self.interaction
+            .child_activity_timer_next
             .set(Some(self.now_millis() + MIN_VISIBLE_ELAPSED_MS));
     }
 
     /// `stopChildActivityTimer`.
     fn stop_child_activity_timer(&self) {
-        self.child_activity_timer_next.set(None);
+        self.interaction.child_activity_timer_next.set(None);
     }
 
     /// Drives the ported `setInterval` callbacks and the retry countdown.
     fn poll_timers(&self) {
         let now = self.now_millis();
-        if let Some(next) = self.thinking_timer_next.get()
+        if let Some(next) = self.interaction.thinking_timer_next.get()
             && now >= next
         {
-            self.thinking_timer_next.set(Some(now + MIN_VISIBLE_ELAPSED_MS));
+            self.interaction
+                .thinking_timer_next
+                .set(Some(now + MIN_VISIBLE_ELAPSED_MS));
             self.update_thinking_working_message();
         }
-        if let Some(next) = self.tool_waiting_timer_next.get()
+        if let Some(next) = self.interaction.tool_waiting_timer_next.get()
             && now >= next
         {
-            self.tool_waiting_timer_next.set(Some(now + MIN_VISIBLE_ELAPSED_MS));
+            self.interaction
+                .tool_waiting_timer_next
+                .set(Some(now + MIN_VISIBLE_ELAPSED_MS));
             self.set_working_message_for_active_tools();
         }
-        if let Some(next) = self.child_activity_timer_next.get()
+        if let Some(next) = self.interaction.child_activity_timer_next.get()
             && now >= next
         {
-            self.child_activity_timer_next.set(Some(now + MIN_VISIBLE_ELAPSED_MS));
-            if *self.working_loader_view.borrow() == Some(WorkingLoaderView::Child)
+            self.interaction
+                .child_activity_timer_next
+                .set(Some(now + MIN_VISIBLE_ELAPSED_MS));
+            if *self.interaction.working_loader_view.borrow() == Some(WorkingLoaderView::Child)
                 && let Some(loader) = self.loading_animation.borrow().as_ref()
             {
                 set_loader_message(loader, self.get_working_loader_message());
             }
         }
-        let mut countdown = self.retry_countdown.borrow_mut().take();
+        let mut countdown = self.interaction.retry_countdown.borrow_mut().take();
         if let Some(timer) = countdown.as_mut()
             && !timer.poll(Instant::now())
         {
-            *self.retry_countdown.borrow_mut() = countdown;
+            *self.interaction.retry_countdown.borrow_mut() = countdown;
         }
         for loader in [
             self.loading_animation.borrow().clone(),
-            self.retry_loader.borrow().clone(),
+            self.interaction.retry_loader.borrow().clone(),
         ]
         .into_iter()
         .flatten()
@@ -3729,11 +3843,15 @@ impl InteractiveMode {
 
     /// `updateWorkingLoaderIndicator`.
     fn update_working_loader_indicator(&self) {
-        if self.loading_animation.borrow().is_none() || self.working_loader_view.borrow().is_none() {
+        if self.loading_animation.borrow().is_none() || self.interaction.working_loader_view.borrow().is_none() {
             return;
         }
-        let indicator =
-            self.get_working_loader_indicator(self.working_loader_view.borrow().unwrap_or(WorkingLoaderView::Main));
+        let indicator = self.get_working_loader_indicator(
+            self.interaction
+                .working_loader_view
+                .borrow()
+                .unwrap_or(WorkingLoaderView::Main),
+        );
         if let Some(loader) = self.loading_animation.borrow().as_ref()
             && let Some(loader) = loader
                 .borrow_mut()
@@ -3772,13 +3890,13 @@ impl InteractiveMode {
         {
             loader.stop();
         }
-        *self.working_loader_view.borrow_mut() = None;
+        *self.interaction.working_loader_view.borrow_mut() = None;
         self.status_container.borrow_mut().remove_child(&loader);
     }
 
     /// `stopRetryLoader`.
     fn stop_retry_loader(&self) {
-        let Some(loader) = self.retry_loader.borrow_mut().take() else {
+        let Some(loader) = self.interaction.retry_loader.borrow_mut().take() else {
             return;
         };
         if let Some(loader) = loader
@@ -3793,7 +3911,7 @@ impl InteractiveMode {
 
     /// Stops the compaction loader and clears its status row.
     fn stop_auto_compaction_loader(&self) {
-        let Some(loader) = self.auto_compaction_loader.borrow_mut().take() else {
+        let Some(loader) = self.interaction.auto_compaction_loader.borrow_mut().take() else {
             return;
         };
         if let Some(loader) = loader
@@ -3809,7 +3927,7 @@ impl InteractiveMode {
     /// `syncWorkingLoaderVisibility`.
     fn sync_working_loader_visibility(&self) {
         let viewing_child = self.is_viewing_agent_session();
-        let should_show = self.working_visible.get()
+        let should_show = self.interaction.working_visible.get()
             && if viewing_child {
                 self.is_selected_child_working()
             } else {
@@ -3826,7 +3944,9 @@ impl InteractiveMode {
         } else {
             WorkingLoaderView::Main
         };
-        if self.loading_animation.borrow().is_some() && *self.working_loader_view.borrow() == Some(desired_view) {
+        if self.loading_animation.borrow().is_some()
+            && *self.interaction.working_loader_view.borrow() == Some(desired_view)
+        {
             if let Some(loader) = self.loading_animation.borrow().as_ref() {
                 set_loader_message(loader, self.get_working_loader_message());
             }
@@ -3835,7 +3955,7 @@ impl InteractiveMode {
         self.stop_working_loader();
         let loader = self.create_working_loader(self.get_working_loader_indicator(desired_view));
         *self.loading_animation.borrow_mut() = Some(Rc::clone(&loader));
-        *self.working_loader_view.borrow_mut() = Some(desired_view);
+        *self.interaction.working_loader_view.borrow_mut() = Some(desired_view);
         self.status_container.borrow_mut().add_child(loader);
         if viewing_child {
             self.start_child_activity_timer();
@@ -3844,14 +3964,14 @@ impl InteractiveMode {
 
     /// `setWorkingVisible`.
     fn set_working_visible(&self, visible: bool) {
-        self.working_visible.set(visible);
+        self.interaction.working_visible.set(visible);
         self.sync_working_loader_visibility();
         self.ui.request_render();
     }
 
     /// `setWorkingIndicator`.
     fn set_working_indicator(&self, options: Option<WorkingIndicatorOptions>) {
-        *self.working_indicator_options.borrow_mut() = options;
+        *self.interaction.working_indicator_options.borrow_mut() = options;
         self.sync_working_editor_state();
         self.update_working_loader_indicator();
         self.ui.request_render();
@@ -3860,11 +3980,12 @@ impl InteractiveMode {
     /// `addCompletedThinkingDurationBeforeToolCall`.
     fn add_completed_thinking_duration_before_tool_call(&self, message: &AssistantMessage) {
         let elapsed_ms = self
+            .interaction
             .thinking_started_at
             .get()
             .map(|started_at| self.now_millis() - started_at)
-            .or_else(|| self.completed_thinking_ms.get());
-        self.completed_thinking_ms.set(None);
+            .or_else(|| self.interaction.completed_thinking_ms.get());
+        self.interaction.completed_thinking_ms.set(None);
         let Some(elapsed_ms) = elapsed_ms else {
             return;
         };
@@ -4801,8 +4922,8 @@ impl InteractiveMode {
     fn update_output_padding(&self, padding: u8) {
         let output_pad = padding as usize;
         self.settings_mut(|settings| settings.set_output_pad(padding));
-        self.output_pad.set(output_pad);
-        if let Some(streaming) = self.streaming_component.borrow().as_ref()
+        self.interaction.output_pad.set(output_pad);
+        if let Some(streaming) = self.interaction.streaming_component.borrow().as_ref()
             && let Some(component) = streaming
                 .borrow_mut()
                 .as_any_mut()
@@ -4814,7 +4935,7 @@ impl InteractiveMode {
     }
 
     fn output_pad(&self) -> usize {
-        self.output_pad.get()
+        self.interaction.output_pad.get()
     }
 
     fn rebuild_root_compositor(&self) {
@@ -4931,8 +5052,8 @@ impl InteractiveMode {
             let children = container.children();
             children.get(children.len().saturating_sub(2)).cloned()
         };
-        let last_status_text = self.last_status_text.borrow().clone();
-        let last_status_spacer = self.last_status_spacer.borrow().clone();
+        let last_status_text = self.interaction.last_status_text.borrow().clone();
+        let last_status_spacer = self.interaction.last_status_spacer.borrow().clone();
         if let (Some(last), Some(second_last), Some(last_text), Some(last_spacer)) =
             (last, second_last, last_status_text, last_status_spacer)
             && Rc::ptr_eq(&last, &last_text)
@@ -4956,8 +5077,8 @@ impl InteractiveMode {
             chat.add_child(Rc::clone(&spacer));
             chat.add_child(Rc::clone(&text));
         }
-        *self.last_status_spacer.borrow_mut() = Some(spacer);
-        *self.last_status_text.borrow_mut() = Some(text);
+        *self.interaction.last_status_spacer.borrow_mut() = Some(spacer);
+        *self.interaction.last_status_text.borrow_mut() = Some(text);
         self.ui.request_render();
     }
 
@@ -5096,9 +5217,9 @@ impl InteractiveMode {
             AgentMessage::Assistant(assistant) => {
                 let mut component_value = AssistantMessageComponent::new(
                     Some((**assistant).clone()),
-                    self.hide_thinking_block.get(),
+                    self.interaction.hide_thinking_block.get(),
                     Some(self.markdown_theme()),
-                    Some(self.hidden_thinking_label.borrow().clone()),
+                    Some(self.interaction.hidden_thinking_label.borrow().clone()),
                     self.output_pad(),
                 );
                 component_value.set_mermaid_mode_source(self.mermaid_mode_source());
@@ -5382,7 +5503,7 @@ impl InteractiveMode {
     ) {
         let live_pending_tools = std::mem::take(&mut *self.pending_tools.borrow_mut());
         let session_id = self.session().session_manager().get_session_id().to_owned();
-        let mut duplicate_turn_assistant_messages = self.duplicate_turn_assistant_messages.borrow().clone();
+        let mut duplicate_turn_assistant_messages = self.interaction.duplicate_turn_assistant_messages.borrow().clone();
         let tool_cwd = source_cwd.cloned().unwrap_or_else(|| self.cwd());
         let mut rendered_pending_tools: IndexMap<JsString, ComponentRef> = IndexMap::new();
         for entry in entries {
@@ -5524,7 +5645,12 @@ impl InteractiveMode {
                 let Some(component_ref) = rendered_pending_tools.shift_remove(&result.tool_call_id) else {
                     return;
                 };
-                let timing = self.completed_tool_timings.borrow().get(&result.tool_call_id).copied();
+                let timing = self
+                    .interaction
+                    .completed_tool_timings
+                    .borrow()
+                    .get(&result.tool_call_id)
+                    .copied();
                 if let Some(component_value) = component_ref
                     .borrow_mut()
                     .as_any_mut()
@@ -5552,10 +5678,20 @@ impl InteractiveMode {
     fn get_pending_tool_started_at(&self, tool_call_id: impl Into<JsString>) -> Option<f64> {
         let tool_call_id = tool_call_id.into();
         let Some(store) = self.multi_agent_store.as_ref() else {
-            return self.executing_tool_started_at.borrow().get(&tool_call_id).copied();
+            return self
+                .interaction
+                .executing_tool_started_at
+                .borrow()
+                .get(&tool_call_id)
+                .copied();
         };
         let Some(selected_agent_id) = store.get_selected_agent_id() else {
-            return self.executing_tool_started_at.borrow().get(&tool_call_id).copied();
+            return self
+                .interaction
+                .executing_tool_started_at
+                .borrow()
+                .get(&tool_call_id)
+                .copied();
         };
         let activity = store.get_agent(&selected_agent_id)?.current_activity?;
         match activity {
@@ -5605,7 +5741,7 @@ impl InteractiveMode {
         self.chat_container
             .borrow_mut()
             .track_scoped_child(Rc::clone(&component_ref));
-        if let Some(streaming) = self.streaming_component.borrow().as_ref() {
+        if let Some(streaming) = self.interaction.streaming_component.borrow().as_ref() {
             let mut chat = self.chat_container.borrow_mut();
             if let Some(index) = chat.children().iter().position(|child| Rc::ptr_eq(child, streaming)) {
                 chat.insert_child(index, component_ref);
@@ -5663,61 +5799,7 @@ impl InteractiveMode {
         let cwd = self.cwd();
 
         if show_listing {
-            let context_files: Vec<JsString> = agents_files.agents_files.iter().map(|file| file.path.clone()).collect();
-
-            if !context_files.is_empty() || !rules_files.rules_files.is_empty() {
-                self.loaded_resources_container
-                    .borrow_mut()
-                    .add_child(component(Spacer::new(1)));
-            }
-            if !context_files.is_empty() {
-                let expanded_items = context_files
-                    .iter()
-                    .map(|path| {
-                        let display = format_display_path(path)?;
-                        Ok(with_theme(|theme| {
-                            theme.fg(ThemeColor::Dim, &js_format!("  {}", display))
-                        }))
-                    })
-                    .collect::<ResourceDisplayResult<Vec<_>>>()?;
-                let expanded_body = JsString::join(expanded_items, "\n");
-                let compact_items = context_files
-                    .iter()
-                    .map(|path| format_context_path(path, &cwd))
-                    .collect::<ResourceDisplayResult<Vec<_>>>()?;
-                self.add_loaded_section(
-                    &JsString::from("Context"),
-                    &format_compact_list(&compact_items, false),
-                    &expanded_body,
-                    ThemeColor::MdHeading,
-                    expanded,
-                );
-            }
-            if !rules_files.rules_files.is_empty() {
-                let expanded_items = rules_files
-                    .rules_files
-                    .iter()
-                    .map(|file| {
-                        let display = format_display_path(&file.path)?;
-                        Ok(with_theme(|theme| {
-                            theme.fg(ThemeColor::Dim, &js_format!("  {}", display))
-                        }))
-                    })
-                    .collect::<ResourceDisplayResult<Vec<_>>>()?;
-                let expanded_body = JsString::join(expanded_items, "\n");
-                let compact_items = rules_files
-                    .rules_files
-                    .iter()
-                    .map(|file| format_display_path(&file.path))
-                    .collect::<ResourceDisplayResult<Vec<_>>>()?;
-                self.add_loaded_section(
-                    &JsString::from("User Rules"),
-                    &format_compact_list(&compact_items, false),
-                    &expanded_body,
-                    ThemeColor::MdHeading,
-                    expanded,
-                );
-            }
+            self.show_context_and_rule_sections(&agents_files, &rules_files, &cwd, expanded)?;
             if !active_tools.is_empty() {
                 self.add_loaded_section(
                     &JsString::from("Tools"),
@@ -5727,148 +5809,10 @@ impl InteractiveMode {
                     expanded,
                 );
             }
-            if !skills.skills.is_empty() {
-                let groups = build_scope_groups(
-                    &skills
-                        .skills
-                        .iter()
-                        .map(|skill| ScopeGroupItem {
-                            path: skill.file_path.clone(),
-                            source_info: Some(skill.source_info.clone()),
-                        })
-                        .collect::<Vec<_>>(),
-                );
-                let expanded_body = format_scope_groups(
-                    &groups,
-                    |item| format_display_path(&item.path),
-                    |item, _source| get_short_path(&item.path, item.source_info.as_ref()),
-                )?;
-                let compact_items = skills.skills.iter().map(|skill| skill.name.clone()).collect::<Vec<_>>();
-                self.add_loaded_section(
-                    &JsString::from("Skills"),
-                    &format_compact_list(&compact_items, true),
-                    &expanded_body,
-                    ThemeColor::MdHeading,
-                    expanded,
-                );
-            }
-            if !prompt_templates.is_empty() {
-                let groups = build_scope_groups(
-                    &prompt_templates
-                        .iter()
-                        .map(|template| ScopeGroupItem {
-                            path: template.file_path.clone(),
-                            source_info: Some(template.source_info.clone()),
-                        })
-                        .collect::<Vec<_>>(),
-                );
-                let by_path: HashMap<&JsString, &JsString> = prompt_templates
-                    .iter()
-                    .map(|template| (&template.file_path, &template.name))
-                    .collect();
-                let expanded_body = format_scope_groups(
-                    &groups,
-                    |item| match by_path.get(&item.path) {
-                        Some(name) => Ok(js_format!("/{}", name)),
-                        None => format_display_path(&item.path),
-                    },
-                    |item, _source| match by_path.get(&item.path) {
-                        Some(name) => Ok(js_format!("/{}", name)),
-                        None => format_display_path(&item.path),
-                    },
-                )?;
-                let compact_items = prompt_templates
-                    .iter()
-                    .map(|template| js_format!("/{}", template.name))
-                    .collect::<Vec<_>>();
-                self.add_loaded_section(
-                    &JsString::from("Prompts"),
-                    &format_compact_list(&compact_items, true),
-                    &expanded_body,
-                    ThemeColor::MdHeading,
-                    expanded,
-                );
-            }
-            let listed_extensions: Vec<(JsString, Option<SourceInfo>)> = extensions
-                .extensions
-                .iter()
-                .filter(|extension| extension.read().hidden != Some(true))
-                .map(|extension| {
-                    let registration = extension.read();
-                    (registration.path.clone(), Some(registration.source_info.clone()))
-                })
-                .collect();
-            if !listed_extensions.is_empty() {
-                let groups = build_scope_groups(
-                    &listed_extensions
-                        .iter()
-                        .map(|(path, source_info)| ScopeGroupItem {
-                            path: path.clone(),
-                            source_info: source_info.clone(),
-                        })
-                        .collect::<Vec<_>>(),
-                );
-                let expanded_body = format_scope_groups(
-                    &groups,
-                    |item| format_extension_display_path(&item.path),
-                    |item, _source| {
-                        format_extension_display_path(&get_short_path(&item.path, item.source_info.as_ref())?)
-                    },
-                )?;
-                let compact_labels = get_compact_extension_labels(&listed_extensions)?;
-                self.add_loaded_section(
-                    &JsString::from("Extensions"),
-                    &format_compact_list(&compact_labels, true),
-                    &expanded_body,
-                    ThemeColor::MdHeading,
-                    expanded,
-                );
-            }
-            let custom_themes: Vec<(JsString, Option<SourceInfo>, JsString)> = themes
-                .themes
-                .iter()
-                .filter_map(|theme| {
-                    let source_path = theme.source_path.as_ref()?;
-                    Some((
-                        source_path.clone(),
-                        theme.source_info.clone(),
-                        theme.name.clone().unwrap_or_default(),
-                    ))
-                })
-                .collect();
-            if !custom_themes.is_empty() {
-                let groups = build_scope_groups(
-                    &custom_themes
-                        .iter()
-                        .map(|(path, source_info, _)| ScopeGroupItem {
-                            path: path.clone(),
-                            source_info: source_info.clone(),
-                        })
-                        .collect::<Vec<_>>(),
-                );
-                let expanded_body = format_scope_groups(
-                    &groups,
-                    |item| format_display_path(&item.path),
-                    |item, _source| get_short_path(&item.path, item.source_info.as_ref()),
-                )?;
-                let compact_items = custom_themes
-                    .iter()
-                    .map(|(path, source_info, name)| {
-                        if name.is_empty() {
-                            get_compact_path_label(path, source_info.as_ref())
-                        } else {
-                            Ok(name.clone())
-                        }
-                    })
-                    .collect::<ResourceDisplayResult<Vec<_>>>()?;
-                self.add_loaded_section(
-                    &JsString::from("Themes"),
-                    &format_compact_list(&compact_items, true),
-                    &expanded_body,
-                    ThemeColor::MdHeading,
-                    expanded,
-                );
-            }
+            self.show_skill_section(&skills, expanded)?;
+            self.show_prompt_section(&prompt_templates, expanded)?;
+            self.show_extension_section(&extensions, expanded)?;
+            self.show_theme_section(&themes, expanded)?;
         }
 
         if show_diagnostics {
@@ -5898,6 +5842,243 @@ impl InteractiveMode {
             self.append_resource_diagnostics("Theme conflicts", &themes.diagnostics, &source_infos)?;
         }
         self.ui.request_render();
+        Ok(())
+    }
+
+    fn show_context_and_rule_sections(
+        &self,
+        agents_files: &crate::core::resource_loader::LoadedAgentsFiles,
+        rules_files: &crate::core::resource_loader::LoadedRulesFiles,
+        cwd: &JsString,
+        expanded: bool,
+    ) -> ResourceDisplayResult<()> {
+        let context_files: Vec<JsString> = agents_files.agents_files.iter().map(|file| file.path.clone()).collect();
+
+        if !context_files.is_empty() || !rules_files.rules_files.is_empty() {
+            self.loaded_resources_container
+                .borrow_mut()
+                .add_child(component(Spacer::new(1)));
+        }
+        if !context_files.is_empty() {
+            let expanded_items = context_files
+                .iter()
+                .map(|path| {
+                    let display = format_display_path(path)?;
+                    Ok(with_theme(|theme| {
+                        theme.fg(ThemeColor::Dim, &js_format!("  {}", display))
+                    }))
+                })
+                .collect::<ResourceDisplayResult<Vec<_>>>()?;
+            let expanded_body = JsString::join(expanded_items, "\n");
+            let compact_items = context_files
+                .iter()
+                .map(|path| format_context_path(path, cwd))
+                .collect::<ResourceDisplayResult<Vec<_>>>()?;
+            self.add_loaded_section(
+                &JsString::from("Context"),
+                &format_compact_list(&compact_items, false),
+                &expanded_body,
+                ThemeColor::MdHeading,
+                expanded,
+            );
+        }
+        if !rules_files.rules_files.is_empty() {
+            let expanded_items = rules_files
+                .rules_files
+                .iter()
+                .map(|file| {
+                    let display = format_display_path(&file.path)?;
+                    Ok(with_theme(|theme| {
+                        theme.fg(ThemeColor::Dim, &js_format!("  {}", display))
+                    }))
+                })
+                .collect::<ResourceDisplayResult<Vec<_>>>()?;
+            let expanded_body = JsString::join(expanded_items, "\n");
+            let compact_items = rules_files
+                .rules_files
+                .iter()
+                .map(|file| format_display_path(&file.path))
+                .collect::<ResourceDisplayResult<Vec<_>>>()?;
+            self.add_loaded_section(
+                &JsString::from("User Rules"),
+                &format_compact_list(&compact_items, false),
+                &expanded_body,
+                ThemeColor::MdHeading,
+                expanded,
+            );
+        }
+        Ok(())
+    }
+
+    fn show_skill_section(
+        &self,
+        skills: &crate::core::resource_loader::LoadedSkills,
+        expanded: bool,
+    ) -> ResourceDisplayResult<()> {
+        if !skills.skills.is_empty() {
+            let groups = build_scope_groups(
+                &skills
+                    .skills
+                    .iter()
+                    .map(|skill| ScopeGroupItem {
+                        path: skill.file_path.clone(),
+                        source_info: Some(skill.source_info.clone()),
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            let expanded_body = format_scope_groups(
+                &groups,
+                |item| format_display_path(&item.path),
+                |item, _source| get_short_path(&item.path, item.source_info.as_ref()),
+            )?;
+            let compact_items = skills.skills.iter().map(|skill| skill.name.clone()).collect::<Vec<_>>();
+            self.add_loaded_section(
+                &JsString::from("Skills"),
+                &format_compact_list(&compact_items, true),
+                &expanded_body,
+                ThemeColor::MdHeading,
+                expanded,
+            );
+        }
+        Ok(())
+    }
+
+    fn show_prompt_section(
+        &self,
+        prompt_templates: &[crate::core::prompt_templates::PromptTemplate],
+        expanded: bool,
+    ) -> ResourceDisplayResult<()> {
+        if !prompt_templates.is_empty() {
+            let groups = build_scope_groups(
+                &prompt_templates
+                    .iter()
+                    .map(|template| ScopeGroupItem {
+                        path: template.file_path.clone(),
+                        source_info: Some(template.source_info.clone()),
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            let by_path: HashMap<&JsString, &JsString> = prompt_templates
+                .iter()
+                .map(|template| (&template.file_path, &template.name))
+                .collect();
+            let expanded_body = format_scope_groups(
+                &groups,
+                |item| match by_path.get(&item.path) {
+                    Some(name) => Ok(js_format!("/{}", name)),
+                    None => format_display_path(&item.path),
+                },
+                |item, _source| match by_path.get(&item.path) {
+                    Some(name) => Ok(js_format!("/{}", name)),
+                    None => format_display_path(&item.path),
+                },
+            )?;
+            let compact_items = prompt_templates
+                .iter()
+                .map(|template| js_format!("/{}", template.name))
+                .collect::<Vec<_>>();
+            self.add_loaded_section(
+                &JsString::from("Prompts"),
+                &format_compact_list(&compact_items, true),
+                &expanded_body,
+                ThemeColor::MdHeading,
+                expanded,
+            );
+        }
+        Ok(())
+    }
+
+    fn show_extension_section(
+        &self,
+        extensions: &crate::core::extensions::LoadExtensionsResult,
+        expanded: bool,
+    ) -> ResourceDisplayResult<()> {
+        let listed_extensions: Vec<(JsString, Option<SourceInfo>)> = extensions
+            .extensions
+            .iter()
+            .filter(|extension| extension.read().hidden != Some(true))
+            .map(|extension| {
+                let registration = extension.read();
+                (registration.path.clone(), Some(registration.source_info.clone()))
+            })
+            .collect();
+        if !listed_extensions.is_empty() {
+            let groups = build_scope_groups(
+                &listed_extensions
+                    .iter()
+                    .map(|(path, source_info)| ScopeGroupItem {
+                        path: path.clone(),
+                        source_info: source_info.clone(),
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            let expanded_body = format_scope_groups(
+                &groups,
+                |item| format_extension_display_path(&item.path),
+                |item, _source| format_extension_display_path(&get_short_path(&item.path, item.source_info.as_ref())?),
+            )?;
+            let compact_labels = get_compact_extension_labels(&listed_extensions)?;
+            self.add_loaded_section(
+                &JsString::from("Extensions"),
+                &format_compact_list(&compact_labels, true),
+                &expanded_body,
+                ThemeColor::MdHeading,
+                expanded,
+            );
+        }
+        Ok(())
+    }
+
+    fn show_theme_section(
+        &self,
+        themes: &crate::core::resource_loader::LoadedThemes,
+        expanded: bool,
+    ) -> ResourceDisplayResult<()> {
+        let custom_themes: Vec<(JsString, Option<SourceInfo>, JsString)> = themes
+            .themes
+            .iter()
+            .filter_map(|theme| {
+                let source_path = theme.source_path.as_ref()?;
+                Some((
+                    source_path.clone(),
+                    theme.source_info.clone(),
+                    theme.name.clone().unwrap_or_default(),
+                ))
+            })
+            .collect();
+        if !custom_themes.is_empty() {
+            let groups = build_scope_groups(
+                &custom_themes
+                    .iter()
+                    .map(|(path, source_info, _)| ScopeGroupItem {
+                        path: path.clone(),
+                        source_info: source_info.clone(),
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            let expanded_body = format_scope_groups(
+                &groups,
+                |item| format_display_path(&item.path),
+                |item, _source| get_short_path(&item.path, item.source_info.as_ref()),
+            )?;
+            let compact_items = custom_themes
+                .iter()
+                .map(|(path, source_info, name)| {
+                    if name.is_empty() {
+                        get_compact_path_label(path, source_info.as_ref())
+                    } else {
+                        Ok(name.clone())
+                    }
+                })
+                .collect::<ResourceDisplayResult<Vec<_>>>()?;
+            self.add_loaded_section(
+                &JsString::from("Themes"),
+                &format_compact_list(&compact_items, true),
+                &expanded_body,
+                ThemeColor::MdHeading,
+                expanded,
+            );
+        }
         Ok(())
     }
 
@@ -6211,7 +6392,7 @@ impl InteractiveMode {
         *self.editor_handle.borrow_mut() = Rc::clone(&handle);
         if dialog_open {
             let mode_id = self.ui_id.get();
-            *self.restore_extension_editor_slot.borrow_mut() = Some(Rc::new(move || {
+            *self.interaction.restore_extension_editor_slot.borrow_mut() = Some(Rc::new(move || {
                 with_mode(mode_id, |mode| mode.restore_editor());
             }));
         } else {
@@ -6238,7 +6419,7 @@ impl InteractiveMode {
     fn render_widgets(&self) {
         self.render_widget_container(
             &self.widget_container_above,
-            &self.extension_widgets_above.borrow(),
+            &self.interaction.extension_widgets_above.borrow(),
             true,
             true,
         );
@@ -6254,7 +6435,7 @@ impl InteractiveMode {
         }
         self.render_widget_container(
             &self.widget_container_below,
-            &self.extension_widgets_below.borrow(),
+            &self.interaction.extension_widgets_below.borrow(),
             false,
             false,
         );
@@ -6289,8 +6470,8 @@ impl InteractiveMode {
     }
 
     fn request_extension_component_render(&self, identity: usize) -> Result<(), CallbackError> {
-        let above = self.extension_widgets_above.borrow();
-        let below = self.extension_widgets_below.borrow();
+        let above = self.interaction.extension_widgets_above.borrow();
+        let below = self.interaction.extension_widgets_below.borrow();
         let target = above.values().chain(below.values()).find_map(|widget| {
             let ExtensionWidget::Component(component) = widget else {
                 return None;
@@ -6308,7 +6489,10 @@ impl InteractiveMode {
     }
 
     fn remove_extension_widget(&self, key: &JsString) {
-        for widgets in [&self.extension_widgets_above, &self.extension_widgets_below] {
+        for widgets in [
+            &self.interaction.extension_widgets_above,
+            &self.interaction.extension_widgets_below,
+        ] {
             let component = match widgets.borrow().get(key) {
                 Some(ExtensionWidget::Component(component)) => Some(Rc::clone(component)),
                 _ => None,
@@ -6328,8 +6512,8 @@ impl InteractiveMode {
             return;
         };
         let widgets = match placement {
-            WidgetPlacement::AboveEditor => &self.extension_widgets_above,
-            WidgetPlacement::BelowEditor => &self.extension_widgets_below,
+            WidgetPlacement::AboveEditor => &self.interaction.extension_widgets_above,
+            WidgetPlacement::BelowEditor => &self.interaction.extension_widgets_below,
         };
         widgets.borrow_mut().insert(key.to_owned(), content);
         self.render_widgets();
@@ -6347,7 +6531,10 @@ impl InteractiveMode {
     }
 
     fn clear_extension_widgets(&self) {
-        for widgets in [&self.extension_widgets_above, &self.extension_widgets_below] {
+        for widgets in [
+            &self.interaction.extension_widgets_above,
+            &self.interaction.extension_widgets_below,
+        ] {
             let components: Vec<_> = widgets
                 .borrow()
                 .values()
@@ -6360,8 +6547,8 @@ impl InteractiveMode {
                 component.borrow_mut().dispose();
             }
         }
-        self.extension_widgets_above.borrow_mut().clear();
-        self.extension_widgets_below.borrow_mut().clear();
+        self.interaction.extension_widgets_above.borrow_mut().clear();
+        self.interaction.extension_widgets_below.borrow_mut().clear();
         self.render_widgets();
     }
 
@@ -6479,7 +6666,7 @@ impl InteractiveMode {
     }
 
     fn toggle_thinking_block_visibility(&self) {
-        let hidden = !self.hide_thinking_block.get();
+        let hidden = !self.interaction.hide_thinking_block.get();
         self.set_thinking_block_hidden(hidden);
         self.show_status(&js_format!(
             "Thinking blocks: {}",
@@ -6488,12 +6675,12 @@ impl InteractiveMode {
     }
 
     fn set_thinking_block_hidden(&self, hidden: bool) {
-        self.hide_thinking_block.set(hidden);
+        self.interaction.hide_thinking_block.set(hidden);
         self.settings_mut(|settings| settings.set_hide_thinking_block(hidden));
         self.chat_container.borrow_mut().clear();
         self.rebuild_chat_from_messages();
-        let streaming = self.streaming_component.borrow().clone();
-        let message = self.streaming_message.borrow().clone();
+        let streaming = self.interaction.streaming_component.borrow().clone();
+        let message = self.interaction.streaming_message.borrow().clone();
         if let (Some(streaming), Some(message)) = (streaming, message) {
             self.clear_transcript_tail();
             if let Some(component) = streaming
@@ -6539,11 +6726,11 @@ impl InteractiveMode {
 
     fn handle_ctrl_c(&self) -> Result<(), CallbackError> {
         let now = js_now_millis();
-        if now - self.last_sigint_time.get() < 500.0 {
+        if now - self.interaction.last_sigint_time.get() < 500.0 {
             self.actions.borrow_mut().push_back(ModeAction::Shutdown);
         } else {
             self.clear_editor()?;
-            self.last_sigint_time.set(now);
+            self.interaction.last_sigint_time.set(now);
         }
         Ok(())
     }
@@ -6683,8 +6870,8 @@ impl InteractiveMode {
             return;
         }
         let now = js_now_millis();
-        if now - self.last_escape_time.get() >= 500.0 {
-            self.last_escape_time.set(now);
+        if now - self.interaction.last_escape_time.get() >= 500.0 {
+            self.interaction.last_escape_time.set(now);
             return;
         }
         if action == DoubleEscapeAction::Tree {
@@ -6692,7 +6879,7 @@ impl InteractiveMode {
         } else {
             self.show_user_message_selector();
         }
-        self.last_escape_time.set(0.0);
+        self.interaction.last_escape_time.set(0.0);
     }
 
     /// `InteractiveMode.stop`: releases the session subscription and stops the TUI.
@@ -6709,7 +6896,7 @@ impl InteractiveMode {
             {
                 loader.stop();
             }
-            *self.working_loader_view.borrow_mut() = None;
+            *self.interaction.working_loader_view.borrow_mut() = None;
         }
         self.stop_child_activity_timer();
         self.clear_child_agent_view();
@@ -6828,7 +7015,7 @@ impl InteractiveMode {
     }
 
     fn close_response_complete_notification(&self) {
-        let notification = self.response_complete_notification.borrow_mut().take();
+        let notification = self.interaction.response_complete_notification.borrow_mut().take();
         // Frozen interactive-mode.ts:3824-3831 logs close errors without changing completion.
         if let Some(notification) = notification
             && let Err(error) = notification.close()
@@ -7247,17 +7434,38 @@ impl InteractiveMode {
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
         }));
 
-        fn action(mode: &Rc<InteractiveMode>, handler: impl Fn(&InteractiveMode) + 'static) -> AppActionHandler {
-            let mode = Rc::clone(mode);
-            Rc::new(move || {
-                handler(&mode);
-                true
-            })
-        }
+        self.bind_editor_actions();
+        self.bind_session_actions();
+        self.register_agent_slot_key_handlers();
+        self.register_global_agent_slot_input_handler();
+        self.register_global_interrupt_input_handler();
 
+        let mode = Rc::clone(self);
+        let debug_handler: Rc<dyn Fn()> = Rc::new(move || {
+            let mode = Rc::clone(&mode);
+            tokio::task::spawn_local(async move {
+                if let Err(error) = mode.session().prompt("/debug", PromptOptions::default()).await {
+                    mode.show_error(error.message());
+                }
+            });
+        });
+        *self.debug_handler.borrow_mut() = Some(Rc::clone(&debug_handler));
+        self.ui.set_on_debug(debug_handler);
+        self.update_editor_border_color();
+    }
+
+    fn editor_action(mode: &Rc<InteractiveMode>, handler: impl Fn(&InteractiveMode) + 'static) -> AppActionHandler {
+        let mode = Rc::clone(mode);
+        Rc::new(move || {
+            handler(&mode);
+            true
+        })
+    }
+
+    fn bind_editor_actions(self: &Rc<Self>) {
         self.default_editor.borrow_mut().on_action(
             "app.clear",
-            action(self, |mode| {
+            Self::editor_action(self, |mode| {
                 mode.handle_ctrl_c()
                     .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
             }),
@@ -7278,11 +7486,11 @@ impl InteractiveMode {
         }));
         self.default_editor.borrow_mut().on_action(
             "app.thinking.cycle",
-            action(self, InteractiveMode::cycle_thinking_level),
+            Self::editor_action(self, InteractiveMode::cycle_thinking_level),
         );
         self.default_editor.borrow_mut().on_action(
             "app.model.cycleForward",
-            action(self, |mode| {
+            Self::editor_action(self, |mode| {
                 mode.actions
                     .borrow_mut()
                     .push_back(ModeAction::CycleModel(CycleDirection::Forward));
@@ -7290,7 +7498,7 @@ impl InteractiveMode {
         );
         self.default_editor.borrow_mut().on_action(
             "app.model.cycleBackward",
-            action(self, |mode| {
+            Self::editor_action(self, |mode| {
                 mode.actions
                     .borrow_mut()
                     .push_back(ModeAction::CycleModel(CycleDirection::Backward));
@@ -7298,21 +7506,21 @@ impl InteractiveMode {
         );
         self.default_editor.borrow_mut().on_action(
             "app.model.select",
-            action(self, |mode| {
+            Self::editor_action(self, |mode| {
                 mode.show_model_selector(None)
                     .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
             }),
         );
         self.default_editor.borrow_mut().on_action(
             "app.tools.expand",
-            action(self, |mode| {
+            Self::editor_action(self, |mode| {
                 mode.toggle_tool_output_expansion()
                     .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
             }),
         );
         self.default_editor.borrow_mut().on_action(
             "app.tool.background",
-            action(self, |mode| {
+            Self::editor_action(self, |mode| {
                 // Frozen :3767 invokes this directly from its synchronous editor action.
                 mode.detach_running_tool()
                     .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
@@ -7320,62 +7528,51 @@ impl InteractiveMode {
         );
         self.default_editor.borrow_mut().on_action(
             "app.thinking.toggle",
-            action(self, InteractiveMode::toggle_thinking_block_visibility),
+            Self::editor_action(self, InteractiveMode::toggle_thinking_block_visibility),
         );
         self.default_editor.borrow_mut().on_action(
             "app.editor.external",
-            action(self, |mode| {
+            Self::editor_action(self, |mode| {
                 mode.actions.borrow_mut().push_back(ModeAction::ExternalEditor);
             }),
         );
         self.default_editor.borrow_mut().on_action(
             "app.message.followUp",
-            action(self, |mode| {
+            Self::editor_action(self, |mode| {
                 mode.actions.borrow_mut().push_back(ModeAction::FollowUp);
             }),
         );
         self.default_editor.borrow_mut().on_action(
             "app.message.dequeue",
-            action(self, |mode| {
+            Self::editor_action(self, |mode| {
                 mode.actions.borrow_mut().push_back(ModeAction::Dequeue);
             }),
         );
+    }
+
+    fn bind_session_actions(self: &Rc<Self>) {
         self.default_editor.borrow_mut().on_action(
             "app.session.new",
-            action(self, |mode| {
+            Self::editor_action(self, |mode| {
                 mode.actions.borrow_mut().push_back(ModeAction::NewSession);
             }),
         );
         self.default_editor.borrow_mut().on_action(
             "app.session.tree",
-            action(self, |mode| mode.show_tree_selector(None, None)),
+            Self::editor_action(self, |mode| mode.show_tree_selector(None, None)),
         );
         self.default_editor.borrow_mut().on_action(
             "app.session.fork",
-            action(self, |mode| mode.show_user_message_selector()),
+            Self::editor_action(self, |mode| mode.show_user_message_selector()),
         );
-        self.default_editor
-            .borrow_mut()
-            .on_action("app.session.resume", action(self, |mode| mode.show_session_selector()));
-        self.default_editor
-            .borrow_mut()
-            .on_action("app.agent.select", action(self, InteractiveMode::show_agent_switcher));
-        self.register_agent_slot_key_handlers();
-        self.register_global_agent_slot_input_handler();
-        self.register_global_interrupt_input_handler();
-
-        let mode = Rc::clone(self);
-        let debug_handler: Rc<dyn Fn()> = Rc::new(move || {
-            let mode = Rc::clone(&mode);
-            tokio::task::spawn_local(async move {
-                if let Err(error) = mode.session().prompt("/debug", PromptOptions::default()).await {
-                    mode.show_error(error.message());
-                }
-            });
-        });
-        *self.debug_handler.borrow_mut() = Some(Rc::clone(&debug_handler));
-        self.ui.set_on_debug(debug_handler);
-        self.update_editor_border_color();
+        self.default_editor.borrow_mut().on_action(
+            "app.session.resume",
+            Self::editor_action(self, |mode| mode.show_session_selector()),
+        );
+        self.default_editor.borrow_mut().on_action(
+            "app.agent.select",
+            Self::editor_action(self, InteractiveMode::show_agent_switcher),
+        );
     }
 
     /// Initializes the TUI, resources, extensions, and initial messages.
@@ -7616,7 +7813,57 @@ impl InteractiveMode {
         let sender = self.ui_sender.clone();
         let abort_sender = sender.clone();
         let shutdown_sender = sender.clone();
-        let actions = crate::core::extensions::types::ExtensionCommandContextActions {
+        let actions = Self::extension_command_actions(&session, &sender);
+
+        session
+            .bind_extensions(crate::core::agent_session::ExtensionBindings {
+                ui_context: Some(ui_context),
+                footer_data: Some(footer_data),
+                mode: Some(crate::core::extensions::types::ExtensionMode::Tui),
+                control_db_path: self.options.control_db_path.clone(),
+                command_context_actions: Some(actions),
+                abort_handler: Some(Arc::new(move || {
+                    let _ = abort_sender.send(UiRequest::AbortAndRestoreQueued);
+                })),
+                shutdown_handler: Some(Arc::new(move || {
+                    let _ = shutdown_sender.send(UiRequest::ShutdownRequested);
+                })),
+                on_error: Some(Arc::new({
+                    let sender = sender.clone();
+                    move |error| {
+                        let _ = sender.send(UiRequest::ShowExtensionError {
+                            extension_path: error.extension_path.clone(),
+                            error: error.error.clone(),
+                            stack: error.stack.clone(),
+                        });
+                    }
+                })),
+            })
+            .await
+            .map_err(CallbackError::from)?;
+        let registered = session
+            .resource_loader()
+            .get_themes()
+            .themes
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        crate::modes::interactive::theme::set_registered_themes(registered)
+            .map_err(|error| CallbackError::from_error(error.message(), error))?;
+        self.setup_autocomplete_provider();
+        self.setup_extension_shortcuts();
+        self.show_loaded_resources(false, true)?;
+        self.show_startup_notices_if_needed();
+        self.footer.borrow_mut().invalidate();
+        self.ui.request_render();
+        Ok(())
+    }
+
+    fn extension_command_actions(
+        session: &AgentSession,
+        sender: &std::sync::mpsc::Sender<UiRequest>,
+    ) -> crate::core::extensions::types::ExtensionCommandContextActions {
+        crate::core::extensions::types::ExtensionCommandContextActions {
             show_approval_selector: {
                 let sender = sender.clone();
                 Arc::new(move || {
@@ -7705,50 +7952,7 @@ impl InteractiveMode {
                     })
                 })
             },
-        };
-
-        session
-            .bind_extensions(crate::core::agent_session::ExtensionBindings {
-                ui_context: Some(ui_context),
-                footer_data: Some(footer_data),
-                mode: Some(crate::core::extensions::types::ExtensionMode::Tui),
-                control_db_path: self.options.control_db_path.clone(),
-                command_context_actions: Some(actions),
-                abort_handler: Some(Arc::new(move || {
-                    let _ = abort_sender.send(UiRequest::AbortAndRestoreQueued);
-                })),
-                shutdown_handler: Some(Arc::new(move || {
-                    let _ = shutdown_sender.send(UiRequest::ShutdownRequested);
-                })),
-                on_error: Some(Arc::new({
-                    let sender = sender.clone();
-                    move |error| {
-                        let _ = sender.send(UiRequest::ShowExtensionError {
-                            extension_path: error.extension_path.clone(),
-                            error: error.error.clone(),
-                            stack: error.stack.clone(),
-                        });
-                    }
-                })),
-            })
-            .await
-            .map_err(CallbackError::from)?;
-        let registered = session
-            .resource_loader()
-            .get_themes()
-            .themes
-            .into_iter()
-            .map(Arc::new)
-            .collect();
-        crate::modes::interactive::theme::set_registered_themes(registered)
-            .map_err(|error| CallbackError::from_error(error.message(), error))?;
-        self.setup_autocomplete_provider();
-        self.setup_extension_shortcuts();
-        self.show_loaded_resources(false, true)?;
-        self.show_startup_notices_if_needed();
-        self.footer.borrow_mut().invalidate();
-        self.ui.request_render();
-        Ok(())
+        }
     }
 
     fn setup_extension_shortcuts(&self) {
@@ -8243,35 +8447,39 @@ impl InteractiveMode {
             value if value == "quit" => self.shutdown_requested.set(true),
             value if value == "arminsayshi" => self.handle_armin_says_hi(),
             value if value == "dementedelves" => self.handle_demented_delves(),
-            _ => {
-                if self.session().extension_runner().get_command(name).is_some() {
-                    let text = if args.is_empty() {
-                        js_format!("/{}", name)
-                    } else {
-                        js_format!("/{} {}", name, args)
-                    };
-                    self.clear_editor()?;
-                    if let Err(error) = self.session().prompt(&text, PromptOptions::default()).await {
-                        self.show_error(error.message());
-                    }
-                    return Ok(true);
-                }
-                let templates = self.session().prompt_templates();
-                if let Some(template) = templates.into_iter().find(|template| &template.name == name) {
-                    let expanded = crate::core::prompt_templates::expand_prompt_template(
-                        &js_format!("/{} {}", name, args),
-                        &[template],
-                    );
-                    self.clear_editor()?;
-                    if let Err(error) = self.session().prompt(&expanded, PromptOptions::default()).await {
-                        self.show_error(error.message());
-                    }
-                    return Ok(true);
-                }
-                return Ok(false);
-            }
+            _ => return self.handle_extension_or_template_command(name, args).await,
         }
         Ok(true)
+    }
+
+    async fn handle_extension_or_template_command(
+        &self,
+        name: &JsString,
+        args: &JsString,
+    ) -> Result<bool, CallbackError> {
+        if self.session().extension_runner().get_command(name).is_some() {
+            let text = if args.is_empty() {
+                js_format!("/{}", name)
+            } else {
+                js_format!("/{} {}", name, args)
+            };
+            self.clear_editor()?;
+            if let Err(error) = self.session().prompt(&text, PromptOptions::default()).await {
+                self.show_error(error.message());
+            }
+            return Ok(true);
+        }
+        let templates = self.session().prompt_templates();
+        if let Some(template) = templates.into_iter().find(|template| &template.name == name) {
+            let expanded =
+                crate::core::prompt_templates::expand_prompt_template(&js_format!("/{} {}", name, args), &[template]);
+            self.clear_editor()?;
+            if let Err(error) = self.session().prompt(&expanded, PromptOptions::default()).await {
+                self.show_error(error.message());
+            }
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn steering_mode(&self) -> SteeringMode {
@@ -8324,7 +8532,7 @@ impl InteractiveMode {
                     return;
                 }
             },
-            hide_thinking_block: self.hide_thinking_block.get(),
+            hide_thinking_block: self.interaction.hide_thinking_block.get(),
             mermaid_rendering_mode: self.settings(|settings| settings.get_mermaid_rendering_mode()),
             hide_tool_output: self.settings(|settings| settings.get_hide_tool_output()),
             hide_coordination_messages: self.settings(|settings| settings.get_hide_coordination_messages()),
@@ -8343,6 +8551,11 @@ impl InteractiveMode {
             warnings: self.settings(|settings| settings.get_warnings()),
         };
 
+        let callbacks = self.settings_callbacks();
+        self.show_selector(component(SettingsSelectorComponent::new(config, Rc::new(callbacks))));
+    }
+
+    fn settings_callbacks(&self) -> SettingsCallbacks {
         let mode_id = self.ui_id.get();
 
         macro_rules! callback {
@@ -8353,87 +8566,34 @@ impl InteractiveMode {
             };
         }
 
-        let callbacks = SettingsCallbacks {
-            on_auto_compact_change: callback!(|mode: Rc<InteractiveMode>, enabled: bool| {
-                mode.session().set_auto_compaction_enabled(enabled);
-                mode.footer.borrow_mut().set_auto_compact_enabled(enabled);
-            }),
-            on_show_images_change: callback!(|mode: Rc<InteractiveMode>, enabled: bool| {
-                mode.settings_mut(|settings| settings.set_show_images(enabled));
-                for child in mode.chat_container.borrow().children().to_vec() {
-                    if let Some(component) = child
-                        .borrow_mut()
-                        .as_any_mut()
-                        .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                    {
-                        component.set_show_images(enabled);
-                    }
-                }
-            }),
-            on_image_width_cells_change: callback!(|mode: Rc<InteractiveMode>, width: f64| {
-                mode.settings_mut(|settings| settings.set_image_width_cells(width));
-                for child in mode.chat_container.borrow().children().to_vec() {
-                    if let Some(component) = child
-                        .borrow_mut()
-                        .as_any_mut()
-                        .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                    {
-                        component.set_image_width_cells(width);
-                    }
-                }
-            }),
-            on_auto_resize_images_change: callback!(|mode: Rc<InteractiveMode>, enabled: bool| {
-                mode.settings_mut(|settings| settings.set_image_auto_resize(enabled));
-            }),
-            on_block_images_change: callback!(|mode: Rc<InteractiveMode>, blocked: bool| {
-                mode.settings_mut(|settings| settings.set_block_images(blocked));
-            }),
-            on_enable_skill_commands_change: callback!(|mode: Rc<InteractiveMode>, enabled: bool| {
-                mode.settings_mut(|settings| settings.set_enable_skill_commands(enabled));
-                mode.setup_autocomplete_provider();
-            }),
-            on_steering_mode_change: callback!(|mode: Rc<InteractiveMode>, steering: SteeringMode| {
-                mode.session().set_steering_mode(match steering {
-                    SteeringMode::All => pi_agent_core::harness::QueueMode::All,
-                    SteeringMode::OneAtATime => pi_agent_core::harness::QueueMode::OneAtATime,
-                });
-            }),
-            on_follow_up_mode_change: callback!(|mode: Rc<InteractiveMode>, follow_up: SteeringMode| {
-                mode.session().set_follow_up_mode(match follow_up {
-                    SteeringMode::All => pi_agent_core::harness::QueueMode::All,
-                    SteeringMode::OneAtATime => pi_agent_core::harness::QueueMode::OneAtATime,
-                });
-            }),
-            on_transport_change: callback!(|mode: Rc<InteractiveMode>, transport: pi_ai::types::Transport| {
-                mode.settings_mut(|settings| settings.set_transport(transport));
-                mode.session().agent().set_transport(transport);
-            }),
-            on_http_idle_timeout_ms_change: callback!(|mode: Rc<InteractiveMode>, timeout_ms: f64| {
-                if let Err(error) = mode.settings_mut(|settings| settings.set_http_idle_timeout_ms(timeout_ms)) {
-                    mode.show_error(error.message());
-                    return;
-                }
-                let _ = crate::core::http_dispatcher::configure_http_dispatcher(timeout_ms);
-                mode.show_status(&js_format!(
-                    "HTTP idle timeout: {}",
-                    crate::core::http_dispatcher::format_http_idle_timeout_ms(timeout_ms)
-                ));
-            }),
-            on_thinking_level_change: callback!(
-                |mode: Rc<InteractiveMode>, level: pi_agent_core::harness::ThinkingLevel| {
-                    match mode.session().set_thinking_level(level) {
-                        Ok(()) => {
-                            mode.footer.borrow_mut().invalidate();
-                            mode.update_editor_border_color();
-                        }
-                        Err(error) => mode.show_error(error.message()),
-                    }
-                }
+        macro_rules! setting {
+            ($setter:ident) => {
+                callback!(|mode: Rc<InteractiveMode>, value| {
+                    mode.settings_mut(|settings| settings.$setter(value));
+                })
+            };
+        }
+        macro_rules! method {
+            ($handler:ident) => {
+                callback!(|mode: Rc<InteractiveMode>, value| mode.$handler(value))
+            };
+        }
+
+        SettingsCallbacks {
+            on_auto_compact_change: method!(apply_auto_compact_setting),
+            on_show_images_change: method!(apply_show_images_setting),
+            on_image_width_cells_change: method!(apply_image_width_setting),
+            on_auto_resize_images_change: setting!(set_image_auto_resize),
+            on_block_images_change: setting!(set_block_images),
+            on_enable_skill_commands_change: method!(apply_skill_commands_setting),
+            on_steering_mode_change: method!(apply_steering_mode_setting),
+            on_follow_up_mode_change: method!(apply_follow_up_mode_setting),
+            on_transport_change: method!(apply_transport_setting),
+            on_http_idle_timeout_ms_change: method!(apply_http_idle_timeout_setting),
+            on_thinking_level_change: method!(apply_thinking_level_setting),
+            on_theme_change: callback!(
+                |mode: Rc<InteractiveMode>, theme_setting: &JsString| mode.apply_theme_setting(theme_setting)
             ),
-            on_theme_change: callback!(|mode: Rc<InteractiveMode>, theme_setting: &JsString| {
-                mode.settings_mut(|settings| settings.set_theme(theme_setting));
-                mode.theme_controller.borrow_mut().apply_from_settings();
-            }),
             on_theme_preview: Some(Rc::new({
                 move |theme_name: &JsString| {
                     with_mode(mode_id, |mode| {
@@ -8441,95 +8601,22 @@ impl InteractiveMode {
                     });
                 }
             })),
-            on_mermaid_rendering_mode_change: callback!(|mode: Rc<InteractiveMode>, value| {
-                mode.settings_mut(|settings| settings.set_mermaid_rendering_mode(value));
-                mode.ui.request_render();
-            }),
-            on_hide_thinking_block_change: callback!(|mode: Rc<InteractiveMode>, hidden: bool| {
-                mode.set_thinking_block_hidden(hidden);
-            }),
-            on_hide_tool_output_change: callback!(|mode: Rc<InteractiveMode>, hidden: bool| {
-                mode.settings_mut(|settings| settings.set_hide_tool_output(hidden));
-                for child in mode.chat_container.borrow().children().to_vec() {
-                    if let Some(component) = child
-                        .borrow_mut()
-                        .as_any_mut()
-                        .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                    {
-                        component.set_hide_output(hidden);
-                    }
-                }
-            }),
-            on_hide_coordination_messages_change: callback!(|mode: Rc<InteractiveMode>, hidden: bool| {
-                mode.settings_mut(|settings| settings.set_hide_coordination_messages(hidden));
-                mode.update_pending_messages_display();
-                mode.ui.request_render();
-            }),
-            on_collapse_changelog_change: callback!(|mode: Rc<InteractiveMode>, collapsed: bool| {
-                mode.settings_mut(|settings| settings.set_collapse_changelog(collapsed));
-            }),
-            on_enable_install_telemetry_change: callback!(|mode: Rc<InteractiveMode>, enabled: bool| {
-                mode.settings_mut(|settings| settings.set_enable_install_telemetry(enabled));
-            }),
-            on_quiet_startup_change: callback!(|mode: Rc<InteractiveMode>, enabled: bool| {
-                mode.settings_mut(|settings| settings.set_quiet_startup(enabled));
-            }),
-            on_default_project_trust_change: callback!(
-                |mode: Rc<InteractiveMode>, trust: crate::core::settings_manager::DefaultProjectTrust| {
-                    mode.settings_mut(|settings| settings.set_default_project_trust(trust));
-                }
-            ),
-            on_double_escape_action_change: callback!(
-                |mode: Rc<InteractiveMode>, action: crate::core::settings_manager::DoubleEscapeAction| {
-                    mode.settings_mut(|settings| settings.set_double_escape_action(action));
-                }
-            ),
-            on_tree_filter_mode_change: callback!(
-                |mode: Rc<InteractiveMode>, filter: crate::core::settings_manager::TreeFilterMode| {
-                    mode.settings_mut(|settings| settings.set_tree_filter_mode(filter));
-                }
-            ),
-            on_show_hardware_cursor_change: callback!(|mode: Rc<InteractiveMode>, enabled: bool| {
-                mode.settings_mut(|settings| settings.set_show_hardware_cursor(enabled));
-                mode.ui.set_show_hardware_cursor(enabled);
-            }),
-            on_editor_padding_x_change: callback!(|mode: Rc<InteractiveMode>, padding: f64| {
-                mode.settings_mut(|settings| settings.set_editor_padding_x(padding));
-                mode.default_editor
-                    .borrow_mut()
-                    .set_padding_x(padding.max(0.0) as usize);
-                let current = mode.editor();
-                let default: Rc<RefCell<dyn EditorComponent>> = mode.default_editor.clone();
-                if !Rc::ptr_eq(&current, &default) {
-                    current.borrow_mut().set_padding_x(padding.max(0.0) as usize);
-                }
-            }),
-            on_output_pad_change: callback!(|mode: Rc<InteractiveMode>, padding: u8| {
-                mode.update_output_padding(padding);
-            }),
-            on_autocomplete_max_visible_change: callback!(|mode: Rc<InteractiveMode>, max_visible: f64| {
-                mode.settings_mut(|settings| settings.set_autocomplete_max_visible(max_visible));
-                mode.default_editor
-                    .borrow_mut()
-                    .set_autocomplete_max_visible(max_visible.max(0.0) as usize);
-                let current = mode.editor();
-                let default: Rc<RefCell<dyn EditorComponent>> = mode.default_editor.clone();
-                if !Rc::ptr_eq(&current, &default) {
-                    current
-                        .borrow_mut()
-                        .set_autocomplete_max_visible(max_visible.max(0.0) as usize);
-                }
-            }),
-            on_clear_on_shrink_change: callback!(|mode: Rc<InteractiveMode>, enabled: bool| {
-                mode.settings_mut(|settings| settings.set_clear_on_shrink(enabled));
-                mode.ui.set_clear_on_shrink(enabled);
-            }),
-            on_show_terminal_progress_change: callback!(|mode: Rc<InteractiveMode>, enabled: bool| {
-                mode.settings_mut(|settings| settings.set_show_terminal_progress(enabled));
-                if !enabled {
-                    mode.ui.terminal().borrow_mut().set_progress(false);
-                }
-            }),
+            on_mermaid_rendering_mode_change: method!(apply_mermaid_rendering_setting),
+            on_hide_thinking_block_change: method!(set_thinking_block_hidden),
+            on_hide_tool_output_change: method!(apply_hide_tool_output_setting),
+            on_hide_coordination_messages_change: method!(apply_hide_coordination_setting),
+            on_collapse_changelog_change: setting!(set_collapse_changelog),
+            on_enable_install_telemetry_change: setting!(set_enable_install_telemetry),
+            on_quiet_startup_change: setting!(set_quiet_startup),
+            on_default_project_trust_change: setting!(set_default_project_trust),
+            on_double_escape_action_change: setting!(set_double_escape_action),
+            on_tree_filter_mode_change: setting!(set_tree_filter_mode),
+            on_show_hardware_cursor_change: method!(apply_hardware_cursor_setting),
+            on_editor_padding_x_change: method!(apply_editor_padding_setting),
+            on_output_pad_change: method!(update_output_padding),
+            on_autocomplete_max_visible_change: method!(apply_autocomplete_limit_setting),
+            on_clear_on_shrink_change: method!(apply_clear_on_shrink_setting),
+            on_show_terminal_progress_change: method!(apply_terminal_progress_setting),
             on_warnings_change: callback!(
                 |mode: Rc<InteractiveMode>, warnings: crate::core::settings_manager::Settings| {
                     mode.settings_mut(|settings| settings.set_warnings(&warnings));
@@ -8543,8 +8630,144 @@ impl InteractiveMode {
                     });
                 })
             },
-        };
-        self.show_selector(component(SettingsSelectorComponent::new(config, Rc::new(callbacks))));
+        }
+    }
+
+    fn update_tool_components(&self, update: impl Fn(&mut ToolExecutionComponent)) {
+        for child in self.chat_container.borrow().children().to_vec() {
+            if let Some(component) = child
+                .borrow_mut()
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
+            {
+                update(component);
+            }
+        }
+    }
+
+    fn apply_auto_compact_setting(&self, enabled: bool) {
+        self.session().set_auto_compaction_enabled(enabled);
+        self.footer.borrow_mut().set_auto_compact_enabled(enabled);
+    }
+
+    fn apply_show_images_setting(&self, enabled: bool) {
+        self.settings_mut(|settings| settings.set_show_images(enabled));
+        self.update_tool_components(|component| component.set_show_images(enabled));
+    }
+
+    fn apply_image_width_setting(&self, width: f64) {
+        self.settings_mut(|settings| settings.set_image_width_cells(width));
+        self.update_tool_components(|component| component.set_image_width_cells(width));
+    }
+
+    fn apply_skill_commands_setting(&self, enabled: bool) {
+        self.settings_mut(|settings| settings.set_enable_skill_commands(enabled));
+        self.setup_autocomplete_provider();
+    }
+
+    fn apply_steering_mode_setting(&self, steering: SteeringMode) {
+        self.session().set_steering_mode(match steering {
+            SteeringMode::All => pi_agent_core::harness::QueueMode::All,
+            SteeringMode::OneAtATime => pi_agent_core::harness::QueueMode::OneAtATime,
+        });
+    }
+
+    fn apply_follow_up_mode_setting(&self, follow_up: SteeringMode) {
+        self.session().set_follow_up_mode(match follow_up {
+            SteeringMode::All => pi_agent_core::harness::QueueMode::All,
+            SteeringMode::OneAtATime => pi_agent_core::harness::QueueMode::OneAtATime,
+        });
+    }
+
+    fn apply_transport_setting(&self, transport: pi_ai::types::Transport) {
+        self.settings_mut(|settings| settings.set_transport(transport));
+        self.session().agent().set_transport(transport);
+    }
+
+    fn apply_http_idle_timeout_setting(&self, timeout_ms: f64) {
+        if let Err(error) = self.settings_mut(|settings| settings.set_http_idle_timeout_ms(timeout_ms)) {
+            self.show_error(error.message());
+            return;
+        }
+        let _ = crate::core::http_dispatcher::configure_http_dispatcher(timeout_ms);
+        self.show_status(&js_format!(
+            "HTTP idle timeout: {}",
+            crate::core::http_dispatcher::format_http_idle_timeout_ms(timeout_ms)
+        ));
+    }
+
+    fn apply_thinking_level_setting(&self, level: pi_agent_core::harness::ThinkingLevel) {
+        match self.session().set_thinking_level(level) {
+            Ok(()) => {
+                self.footer.borrow_mut().invalidate();
+                self.update_editor_border_color();
+            }
+            Err(error) => self.show_error(error.message()),
+        }
+    }
+
+    fn apply_theme_setting(&self, theme_setting: &JsString) {
+        self.settings_mut(|settings| settings.set_theme(theme_setting));
+        self.theme_controller.borrow_mut().apply_from_settings();
+    }
+
+    fn apply_mermaid_rendering_setting(&self, value: crate::core::settings_manager::MermaidRenderingMode) {
+        self.settings_mut(|settings| settings.set_mermaid_rendering_mode(value));
+        self.ui.request_render();
+    }
+
+    fn apply_hide_tool_output_setting(&self, hidden: bool) {
+        self.settings_mut(|settings| settings.set_hide_tool_output(hidden));
+        self.update_tool_components(|component| component.set_hide_output(hidden));
+    }
+
+    fn apply_hide_coordination_setting(&self, hidden: bool) {
+        self.settings_mut(|settings| settings.set_hide_coordination_messages(hidden));
+        self.update_pending_messages_display();
+        self.ui.request_render();
+    }
+
+    fn apply_hardware_cursor_setting(&self, enabled: bool) {
+        self.settings_mut(|settings| settings.set_show_hardware_cursor(enabled));
+        self.ui.set_show_hardware_cursor(enabled);
+    }
+
+    fn apply_editor_padding_setting(&self, padding: f64) {
+        self.settings_mut(|settings| settings.set_editor_padding_x(padding));
+        self.default_editor
+            .borrow_mut()
+            .set_padding_x(padding.max(0.0) as usize);
+        let current = self.editor();
+        let default: Rc<RefCell<dyn EditorComponent>> = self.default_editor.clone();
+        if !Rc::ptr_eq(&current, &default) {
+            current.borrow_mut().set_padding_x(padding.max(0.0) as usize);
+        }
+    }
+
+    fn apply_autocomplete_limit_setting(&self, max_visible: f64) {
+        self.settings_mut(|settings| settings.set_autocomplete_max_visible(max_visible));
+        self.default_editor
+            .borrow_mut()
+            .set_autocomplete_max_visible(max_visible.max(0.0) as usize);
+        let current = self.editor();
+        let default: Rc<RefCell<dyn EditorComponent>> = self.default_editor.clone();
+        if !Rc::ptr_eq(&current, &default) {
+            current
+                .borrow_mut()
+                .set_autocomplete_max_visible(max_visible.max(0.0) as usize);
+        }
+    }
+
+    fn apply_clear_on_shrink_setting(&self, enabled: bool) {
+        self.settings_mut(|settings| settings.set_clear_on_shrink(enabled));
+        self.ui.set_clear_on_shrink(enabled);
+    }
+
+    fn apply_terminal_progress_setting(&self, enabled: bool) {
+        self.settings_mut(|settings| settings.set_show_terminal_progress(enabled));
+        if !enabled {
+            self.ui.terminal().borrow_mut().set_progress(false);
+        }
     }
 
     fn show_agent_switcher(&self) {
@@ -9416,10 +9639,10 @@ impl InteractiveMode {
         self.setup_autocomplete_provider();
         self.default_editor.borrow_mut().on_extension_shortcut = None;
         self.update_terminal_title();
-        *self.working_message.borrow_mut() = None;
-        self.working_visible.set(true);
+        *self.interaction.working_message.borrow_mut() = None;
+        self.interaction.working_visible.set(true);
         self.set_working_indicator(None);
-        *self.hidden_thinking_label.borrow_mut() = "Thinking...".into();
+        *self.interaction.hidden_thinking_label.borrow_mut() = "Thinking...".into();
         Ok(())
     }
 
@@ -9429,7 +9652,7 @@ impl InteractiveMode {
                 Rc::clone(&self.editor_container),
                 Rc::clone(&self.ui),
             );
-            *self.restore_extension_editor_slot.borrow_mut() = Some(restore);
+            *self.interaction.restore_extension_editor_slot.borrow_mut() = Some(restore);
         }
         self.extension_editor_dialogs.borrow_mut().push(ExtensionEditorDialog {
             token,
@@ -9449,7 +9672,7 @@ impl InteractiveMode {
         };
         (dialog.dispose)();
         if self.extension_editor_dialogs.borrow().is_empty() {
-            if let Some(restore) = self.restore_extension_editor_slot.borrow_mut().take() {
+            if let Some(restore) = self.interaction.restore_extension_editor_slot.borrow_mut().take() {
                 restore();
             }
         } else {
@@ -9462,7 +9685,7 @@ impl InteractiveMode {
         for dialog in dialogs.into_iter().rev() {
             (dialog.dispose)();
         }
-        if let Some(restore) = self.restore_extension_editor_slot.borrow_mut().take() {
+        if let Some(restore) = self.interaction.restore_extension_editor_slot.borrow_mut().take() {
             restore();
         }
     }
@@ -9498,7 +9721,7 @@ impl InteractiveMode {
 
     fn close_extension_overlay(&self, overlay: &Rc<RefCell<Option<OverlayHandle>>>) {
         let registration = {
-            let mut registrations = self.extension_overlays.borrow_mut();
+            let mut registrations = self.interaction.extension_overlays.borrow_mut();
             let Some(index) = registrations
                 .iter()
                 .position(|registration| Rc::ptr_eq(&registration.overlay, overlay))
@@ -9511,7 +9734,7 @@ impl InteractiveMode {
     }
 
     fn clear_extension_overlays(&self) {
-        let registrations = std::mem::take(&mut *self.extension_overlays.borrow_mut());
+        let registrations = std::mem::take(&mut *self.interaction.extension_overlays.borrow_mut());
         for registration in registrations.into_iter().rev() {
             Self::dispose_extension_overlay(registration);
         }
@@ -9560,9 +9783,11 @@ impl InteractiveMode {
             .borrow_mut()
             .set_auto_compact_enabled(self.session().auto_compaction_enabled());
         self.footer_data_provider.set_cwd(self.cwd())?;
-        self.hide_thinking_block
+        self.interaction
+            .hide_thinking_block
             .set(self.settings(|settings| settings.get_hide_thinking_block()));
-        self.output_pad
+        self.interaction
+            .output_pad
             .set(self.settings(|settings| settings.get_output_pad()) as usize);
         self.ui
             .set_show_hardware_cursor(self.settings(|settings| settings.get_show_hardware_cursor()));
@@ -9601,8 +9826,8 @@ impl InteractiveMode {
         self.transcript_tail_container.borrow_mut().clear();
         self.pending_messages_container.borrow_mut().clear();
         self.compaction_queued_messages.borrow_mut().clear();
-        self.streaming_component.borrow_mut().take();
-        self.streaming_message.borrow_mut().take();
+        self.interaction.streaming_component.borrow_mut().take();
+        self.interaction.streaming_message.borrow_mut().take();
         self.clear_pending_tool_components();
         self.render_initial_messages();
     }
@@ -9722,9 +9947,11 @@ impl InteractiveMode {
         if restored.load(Ordering::SeqCst) {
             return;
         }
-        self.hide_thinking_block
+        self.interaction
+            .hide_thinking_block
             .set(self.settings(|settings| settings.get_hide_thinking_block()));
-        self.output_pad
+        self.interaction
+            .output_pad
             .set(self.settings(|settings| settings.get_output_pad() as usize));
         self.rebuild_chat_from_messages();
         restored.store(true, Ordering::SeqCst);
@@ -10443,37 +10670,10 @@ impl InteractiveMode {
         }
 
         self.restore_editor();
-        let mut wants_summary = false;
-        let mut custom_instructions: Option<JsString> = None;
-        if !self.settings(|settings| settings.get_branch_summary_skip_prompt()) {
-            loop {
-                let choice = self
-                    .show_extension_selector(
-                        &JsString::from("Summarize branch?"),
-                        &[
-                            JsString::from("No summary"),
-                            JsString::from("Summarize"),
-                            JsString::from("Summarize with custom prompt"),
-                        ],
-                    )
-                    .await;
-                let Some(choice) = choice else {
-                    self.show_tree_selector(Some(entry_id), Some(initial_filter_mode));
-                    return Ok(());
-                };
-                wants_summary = choice != "No summary";
-                if choice == "Summarize with custom prompt" {
-                    match self
-                        .show_extension_editor(&JsString::from("Custom summarization instructions"), None)
-                        .await
-                    {
-                        Some(text) => custom_instructions = Some(text),
-                        None => continue,
-                    }
-                }
-                break;
-            }
-        }
+        let Some((wants_summary, custom_instructions)) = self.ask_branch_summary().await else {
+            self.show_tree_selector(Some(entry_id), Some(initial_filter_mode));
+            return Ok(());
+        };
 
         if self.session().is_streaming() {
             self.restore_queued_messages_to_editor(true)?;
@@ -10484,38 +10684,7 @@ impl InteractiveMode {
 
         let mode_id = self.ui_id.get();
         let original_on_escape = self.default_editor.borrow().on_escape.clone();
-        let summary_loader: Option<ComponentRef> = if wants_summary {
-            self.default_editor.borrow_mut().on_escape = Some(Rc::new(move || {
-                with_mode(mode_id, |mode| mode.session().abort_branch_summary());
-            }));
-            self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
-            let request_render: Rc<dyn Fn()> = Rc::new(move || {
-                with_mode(mode_id, |mode| mode.ui.request_render());
-            });
-            let loader = component(pi_tui::components::loader::Loader::new(
-                request_render,
-                Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Accent, text))),
-                Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
-                js_format!(
-                    "Summarizing branch... ({} to cancel)",
-                    crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt")
-                ),
-                Some(hidden_loader_indicator()),
-            ));
-            if let Some(loader) = loader
-                .borrow_mut()
-                .as_any_mut()
-                .and_then(|any| any.downcast_mut::<pi_tui::components::loader::Loader>())
-            {
-                loader.start();
-            }
-            self.status_container.borrow_mut().add_child(Rc::clone(&loader));
-            self.set_prompt_activity(PromptActivitySource::BranchSummary, true);
-            self.ui.request_render();
-            Some(loader)
-        } else {
-            None
-        };
+        let summary_loader = wants_summary.then(|| self.start_branch_summary_loader(mode_id));
 
         let result = self
             .session()
@@ -10569,6 +10738,69 @@ impl InteractiveMode {
         }
         self.default_editor.borrow_mut().on_escape = original_on_escape;
         Ok(())
+    }
+
+    async fn ask_branch_summary(&self) -> Option<(bool, Option<JsString>)> {
+        let mut wants_summary = false;
+        let mut custom_instructions: Option<JsString> = None;
+        if !self.settings(|settings| settings.get_branch_summary_skip_prompt()) {
+            loop {
+                let choice = self
+                    .show_extension_selector(
+                        &JsString::from("Summarize branch?"),
+                        &[
+                            JsString::from("No summary"),
+                            JsString::from("Summarize"),
+                            JsString::from("Summarize with custom prompt"),
+                        ],
+                    )
+                    .await;
+                let choice = choice?;
+                wants_summary = choice != "No summary";
+                if choice == "Summarize with custom prompt" {
+                    match self
+                        .show_extension_editor(&JsString::from("Custom summarization instructions"), None)
+                        .await
+                    {
+                        Some(text) => custom_instructions = Some(text),
+                        None => continue,
+                    }
+                }
+                break;
+            }
+        }
+        Some((wants_summary, custom_instructions))
+    }
+
+    fn start_branch_summary_loader(&self, mode_id: usize) -> ComponentRef {
+        self.default_editor.borrow_mut().on_escape = Some(Rc::new(move || {
+            with_mode(mode_id, |mode| mode.session().abort_branch_summary());
+        }));
+        self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
+        let request_render: Rc<dyn Fn()> = Rc::new(move || {
+            with_mode(mode_id, |mode| mode.ui.request_render());
+        });
+        let loader = component(pi_tui::components::loader::Loader::new(
+            request_render,
+            Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Accent, text))),
+            Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
+            js_format!(
+                "Summarizing branch... ({} to cancel)",
+                crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt")
+            ),
+            Some(hidden_loader_indicator()),
+        ));
+        if let Some(loader) = loader
+            .borrow_mut()
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<pi_tui::components::loader::Loader>())
+        {
+            loader.start();
+        }
+        self.status_container.borrow_mut().add_child(Rc::clone(&loader));
+        self.set_prompt_activity(PromptActivitySource::BranchSummary, true);
+        self.ui.request_render();
+        loader
     }
 
     fn start_compaction_summary_edit(&self, entry: &CompactionEntry, summary: JsString) -> Result<(), CallbackError> {
@@ -10724,6 +10956,70 @@ impl InteractiveMode {
         };
         let control_db_path = self.options.control_db_path.clone();
         let mode_id = self.ui_id.get();
+        let (current_loader, all_loader, archived_loader) =
+            Self::session_list_loaders(&session, &cwd, &session_dir, &control_db_path);
+
+        let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |path: JsString| {
+            with_mode(mode_id, |mode| {
+                mode.restore_editor();
+                *mode.active_session_selector.borrow_mut() = None;
+                tokio::task::spawn_local(async move {
+                    if let Err(error) = mode.handle_resume_session(&path, None).await {
+                        mode.show_error(&error.message);
+                    }
+                });
+            });
+        });
+        let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
+            with_mode(mode_id, |mode| {
+                *mode.active_session_selector.borrow_mut() = None;
+                mode.restore_editor();
+                mode.ui.request_render();
+            });
+        });
+        let on_exit: Rc<dyn Fn()> = Rc::new(move || {
+            with_mode(mode_id, |mode| {
+                tokio::task::spawn_local(async move {
+                    mode.shutdown().await;
+                });
+            });
+        });
+        let request_render: Rc<dyn Fn()> = Rc::new(move || {
+            with_mode(mode_id, |mode| mode.ui.request_render());
+        });
+        let rename_session: RenameSessionFn = Rc::new(move |path: JsString, next_name: Option<JsString>| {
+            let result = with_mode(mode_id, |mode| {
+                mode.rename_session_from_selector(&path, next_name.as_ref())
+            });
+            Box::pin(async move { result.unwrap_or(Ok(())) })
+        });
+
+        let selector = Rc::new(tokio::sync::Mutex::new(SessionSelectorComponent::new(
+            current_loader,
+            all_loader,
+            on_select,
+            on_cancel,
+            on_exit,
+            request_render,
+            crate::modes::interactive::components::session_selector::SessionSelectorOptions {
+                rename_session: Some(rename_session),
+                show_rename_hint: Some(true),
+                keybindings: Some(self.keybindings.clone()),
+                control_db_path,
+                archived_sessions_loader: Some(archived_loader),
+                current_session_file_path: current_file.as_ref(),
+            },
+        )));
+        *self.active_session_selector.borrow_mut() = Some(Rc::clone(&selector));
+        self.show_selector(component(SharedSessionSelector(selector)));
+    }
+
+    fn session_list_loaders(
+        session: &AgentSession,
+        cwd: &JsString,
+        session_dir: &JsString,
+        control_db_path: &Option<JsString>,
+    ) -> (SessionListLoader, SessionListLoader, SessionListLoader) {
         let apply = Rc::new(sort_named_sessions_first);
 
         let current_loader: SessionListLoader = {
@@ -10794,60 +11090,7 @@ impl InteractiveMode {
                 Box::pin(async move { applied })
             })
         };
-
-        let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |path: JsString| {
-            with_mode(mode_id, |mode| {
-                mode.restore_editor();
-                *mode.active_session_selector.borrow_mut() = None;
-                tokio::task::spawn_local(async move {
-                    if let Err(error) = mode.handle_resume_session(&path, None).await {
-                        mode.show_error(&error.message);
-                    }
-                });
-            });
-        });
-        let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-            with_mode(mode_id, |mode| {
-                *mode.active_session_selector.borrow_mut() = None;
-                mode.restore_editor();
-                mode.ui.request_render();
-            });
-        });
-        let on_exit: Rc<dyn Fn()> = Rc::new(move || {
-            with_mode(mode_id, |mode| {
-                tokio::task::spawn_local(async move {
-                    mode.shutdown().await;
-                });
-            });
-        });
-        let request_render: Rc<dyn Fn()> = Rc::new(move || {
-            with_mode(mode_id, |mode| mode.ui.request_render());
-        });
-        let rename_session: RenameSessionFn = Rc::new(move |path: JsString, next_name: Option<JsString>| {
-            let result = with_mode(mode_id, |mode| {
-                mode.rename_session_from_selector(&path, next_name.as_ref())
-            });
-            Box::pin(async move { result.unwrap_or(Ok(())) })
-        });
-
-        let selector = Rc::new(tokio::sync::Mutex::new(SessionSelectorComponent::new(
-            current_loader,
-            all_loader,
-            on_select,
-            on_cancel,
-            on_exit,
-            request_render,
-            crate::modes::interactive::components::session_selector::SessionSelectorOptions {
-                rename_session: Some(rename_session),
-                show_rename_hint: Some(true),
-                keybindings: Some(self.keybindings.clone()),
-                control_db_path,
-                archived_sessions_loader: Some(archived_loader),
-                current_session_file_path: current_file.as_ref(),
-            },
-        )));
-        *self.active_session_selector.borrow_mut() = Some(Rc::clone(&selector));
-        self.show_selector(component(SharedSessionSelector(selector)));
+        (current_loader, all_loader, archived_loader)
     }
 
     async fn poll_active_session_selector(&self) {
@@ -11982,168 +12225,10 @@ impl InteractiveMode {
             UiRequest::LifecycleTransition(transition) | UiRequest::RendererCompletion(transition) => {
                 tokio::task::spawn_local(transition);
             }
-            UiRequest::Select {
-                title,
-                options,
-                timeout,
-                respond,
-            } => {
-                let dialog_token = Rc::new(());
-                let dialog_mode = self.ui_id.get();
-                let respond = Rc::new(RefCell::new(Some(respond)));
-                let select_respond = Rc::clone(&respond);
-                let select_token = Rc::clone(&dialog_token);
-                let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |option| {
-                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&select_token));
-                    respond_once(&select_respond, Some(option));
-                });
-                let cancel_respond = Rc::clone(&respond);
-                let cancel_token = Rc::clone(&dialog_token);
-                let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
-                    respond_once(&cancel_respond, None);
-                });
-                let selector = ExtensionSelectorComponent::new(
-                    &title,
-                    options,
-                    on_select,
-                    on_cancel,
-                    ExtensionSelectorOptions {
-                        request_render: Some(Rc::new({
-                            let ui = Rc::clone(&self.ui);
-                            move || ui.request_render()
-                        })),
-                        timeout: timeout.map(|timeout| timeout as u64),
-                        on_toggle_tools_expanded: Some(Rc::new({
-                            let mode = self.ui_id.get();
-                            move || {
-                                with_mode(mode, |mode| {
-                                    mode.toggle_tool_output_expansion()
-                                        .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-                                });
-                            }
-                        })),
-                    },
-                );
-                let selector = component(selector);
-                let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&selector));
-                self.open_extension_editor_dialog(dialog_token, selector, dispose);
-            }
-            UiRequest::Confirm {
-                title,
-                message,
-                timeout,
-                respond,
-            } => {
-                let dialog_token = Rc::new(());
-                let dialog_mode = self.ui_id.get();
-                let respond = Rc::new(RefCell::new(Some(respond)));
-                let yes_respond = Rc::clone(&respond);
-                let select_token = Rc::clone(&dialog_token);
-                let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |option| {
-                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&select_token));
-                    respond_once(&yes_respond, option == "Yes");
-                });
-                let cancel_respond = Rc::clone(&respond);
-                let cancel_token = Rc::clone(&dialog_token);
-                let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
-                    respond_once(&cancel_respond, false);
-                });
-                let selector = ExtensionSelectorComponent::new(
-                    &pi_js_compat::js_format!("{}\n{}", title, message),
-                    vec!["Yes".into(), "No".into()],
-                    on_select,
-                    on_cancel,
-                    ExtensionSelectorOptions {
-                        request_render: Some(Rc::new({
-                            let ui = Rc::clone(&self.ui);
-                            move || ui.request_render()
-                        })),
-                        timeout: timeout.map(|timeout| timeout as u64),
-                        on_toggle_tools_expanded: None,
-                    },
-                );
-                let selector = component(selector);
-                let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&selector));
-                self.open_extension_editor_dialog(dialog_token, selector, dispose);
-            }
-            UiRequest::Input {
-                title,
-                placeholder,
-                timeout,
-                secret,
-                respond,
-            } => {
-                let dialog_token = Rc::new(());
-                let dialog_mode = self.ui_id.get();
-                let respond = Rc::new(RefCell::new(Some(respond)));
-                let submit_respond = Rc::clone(&respond);
-                let submit_token = Rc::clone(&dialog_token);
-                let on_submit: Rc<dyn Fn(JsString)> = Rc::new(move |value| {
-                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&submit_token));
-                    respond_once(&submit_respond, Some(value));
-                });
-                let cancel_respond = Rc::clone(&respond);
-                let cancel_token = Rc::clone(&dialog_token);
-                let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
-                    respond_once(&cancel_respond, None);
-                });
-                let input = ExtensionInputComponent::new(
-                    &title,
-                    placeholder.as_ref(),
-                    on_submit,
-                    on_cancel,
-                    ExtensionInputOptions {
-                        request_render: Some(Rc::new({
-                            let ui = Rc::clone(&self.ui);
-                            move || ui.request_render()
-                        })),
-                        timeout: timeout.map(|timeout| timeout as u64),
-                        secret,
-                    },
-                );
-                let input = component(input);
-                let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&input));
-                self.open_extension_editor_dialog(dialog_token, input, dispose);
-            }
-            UiRequest::Editor {
-                title,
-                prefill,
-                respond,
-            } => {
-                let dialog_token = Rc::new(());
-                let dialog_mode = self.ui_id.get();
-                let respond = Rc::new(RefCell::new(Some(respond)));
-                let submit_respond = Rc::clone(&respond);
-                let submit_token = Rc::clone(&dialog_token);
-                let on_submit: Rc<dyn Fn(JsString)> = Rc::new(move |value| {
-                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&submit_token));
-                    respond_once(&submit_respond, Some(value));
-                });
-                let cancel_respond = Rc::clone(&respond);
-                let cancel_token = Rc::clone(&dialog_token);
-                let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
-                    with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
-                    respond_once(&cancel_respond, None);
-                });
-                let editor = ExtensionEditorComponent::new(
-                    Rc::new(InteractiveTuiHost(Rc::clone(&self.ui))),
-                    self.keybindings.clone(),
-                    &title,
-                    prefill.as_ref(),
-                    on_submit,
-                    on_cancel,
-                    crate::modes::interactive::components::extension_editor::ExtensionEditorOptions {
-                        editor: EditorOptions::default(),
-                        external_editor_command: Some(self.settings(|settings| settings.get_external_editor_command())),
-                    },
-                );
-                let editor = component(editor);
-                let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&editor));
-                self.open_extension_editor_dialog(dialog_token, editor, dispose);
-            }
+            request @ (UiRequest::Select { .. }
+            | UiRequest::Confirm { .. }
+            | UiRequest::Input { .. }
+            | UiRequest::Editor { .. }) => self.show_ui_request_dialog(request),
             UiRequest::Notify { message, notify_type } => match notify_type {
                 Some(NotifyType::Error) => self.show_error(&message),
                 Some(NotifyType::Warning) => self.show_warning(&message),
@@ -12161,13 +12246,86 @@ impl InteractiveMode {
             UiRequest::RequestRender => self.ui.request_render(),
             UiRequest::RequestComponentRender(identity) => self.request_extension_component_render(identity)?,
             UiRequest::RequestRenderForce => self.ui.request_render_force(),
+            request @ (UiRequest::SetStatus { .. }
+            | UiRequest::SetWorkingMessage(..)
+            | UiRequest::SetWorkingVisible(..)
+            | UiRequest::SetWorkingIndicator(..)
+            | UiRequest::SetHiddenThinkingLabel(..)
+            | UiRequest::SetWidget { .. }
+            | UiRequest::SetWidgetComponent { .. }
+            | UiRequest::SetTitle(..)
+            | UiRequest::PasteToEditor(..)
+            | UiRequest::SetEditorText(..)
+            | UiRequest::SetToolsExpanded(..)
+            | UiRequest::SetFooter(..)
+            | UiRequest::SetDefaultFooter(..)
+            | UiRequest::SetHeader { .. }
+            | UiRequest::Custom { .. }
+            | UiRequest::AddTerminalInput { .. }
+            | UiRequest::RemoveTerminalInput(..)
+            | UiRequest::AddAutocompleteProvider(..)
+            | UiRequest::SetEditorComponent(..)) => self.apply_extension_ui_request(request)?,
+            UiRequest::AbortAndRestoreQueued => {
+                self.restore_queued_messages_to_editor(true)?;
+            }
+            UiRequest::ShutdownRequested => {
+                self.shutdown_requested.set(true);
+            }
+            UiRequest::ShowApprovalSelector => {
+                self.show_approval_selector();
+            }
+            UiRequest::ShowSandboxSelector => {
+                self.show_sandbox_selector();
+            }
+            request @ (UiRequest::RuntimeNewSession { .. }
+            | UiRequest::RuntimeFork { .. }
+            | UiRequest::RuntimeNavigateTree { .. }
+            | UiRequest::RuntimeSwitchSession { .. }
+            | UiRequest::RuntimeReload { .. }
+            | UiRequest::RuntimeRestart { .. }) => self.handle_runtime_ui_request(request).await?,
+        }
+        Ok(())
+    }
+
+    fn show_ui_request_dialog(&self, request: UiRequest) {
+        match request {
+            UiRequest::Select {
+                title,
+                options,
+                timeout,
+                respond,
+            } => self.show_select_request(title, options, timeout, respond),
+            UiRequest::Confirm {
+                title,
+                message,
+                timeout,
+                respond,
+            } => self.show_confirm_request(title, message, timeout, respond),
+            UiRequest::Input {
+                title,
+                placeholder,
+                timeout,
+                secret,
+                respond,
+            } => self.show_input_request(title, placeholder, timeout, secret, respond),
+            UiRequest::Editor {
+                title,
+                prefill,
+                respond,
+            } => self.show_editor_request(title, prefill, respond),
+            _ => unreachable!("not an extension dialog request"),
+        }
+    }
+
+    fn apply_extension_ui_request(&self, request: UiRequest) -> Result<(), CallbackError> {
+        match request {
             UiRequest::SetStatus { key, text } => {
                 self.footer_data_provider.set_extension_status(&key, text);
                 self.footer.borrow_mut().invalidate();
                 self.ui.request_render();
             }
             UiRequest::SetWorkingMessage(message) => {
-                *self.working_message.borrow_mut() = message;
+                *self.interaction.working_message.borrow_mut() = message;
                 if let Some(loader) = self.loading_animation.borrow().as_ref() {
                     set_loader_message(loader, self.get_working_loader_message());
                 }
@@ -12176,7 +12334,7 @@ impl InteractiveMode {
             UiRequest::SetWorkingVisible(visible) => self.set_working_visible(visible),
             UiRequest::SetWorkingIndicator(options) => self.set_working_indicator(options),
             UiRequest::SetHiddenThinkingLabel(label) => {
-                *self.hidden_thinking_label.borrow_mut() = label.unwrap_or_else(|| "Thinking...".into());
+                *self.interaction.hidden_thinking_label.borrow_mut() = label.unwrap_or_else(|| "Thinking...".into());
                 self.ui.request_render();
             }
             UiRequest::SetWidget {
@@ -12228,37 +12386,7 @@ impl InteractiveMode {
                 options,
                 respond,
             } => self.show_extension_custom(Rc::new(move |context, done| factory(context, done)), options, respond)?,
-            UiRequest::AddTerminalInput { handler, respond } => {
-                let handler = Arc::new(handler);
-                let registered: TerminalInputHandler = Arc::clone(&handler);
-                let mode_id = self.ui_id.get();
-                let id = self.ui.add_input_listener(Rc::new(move |data: &JsString| {
-                    let result = match crate::utils::uncaught::catch_panics(|| handler(data)) {
-                        Ok(result) => result,
-                        Err(payload) => {
-                            let message = extension_terminal_input_error_message(payload.as_ref());
-                            let error = js_format!("Extension terminal input handler failed: {}", message);
-                            if let Some(mode) = with_mode(mode_id, |mode| mode) {
-                                mode.show_error(error);
-                            } else {
-                                eprintln!(
-                                    "could not report extension terminal input failure after UI owner shutdown: {error:?}"
-                                );
-                            }
-                            return TuiInputListenerResult::default();
-                        }
-                    };
-                    match result {
-                        Some(result) => TuiInputListenerResult {
-                            consume: result.consume.unwrap_or(false),
-                            data: result.data,
-                        },
-                        None => TuiInputListenerResult::default(),
-                    }
-                }));
-                self.terminal_input_listeners.borrow_mut().push((id, registered));
-                let _ = respond.send(id);
-            }
+            UiRequest::AddTerminalInput { handler, respond } => self.add_extension_terminal_input(handler, respond),
             UiRequest::RemoveTerminalInput(id) => {
                 self.ui.remove_input_listener(id);
                 self.terminal_input_listeners
@@ -12270,130 +12398,26 @@ impl InteractiveMode {
                 self.setup_autocomplete_provider();
             }
             UiRequest::SetEditorComponent(factory) => self.set_custom_editor_component(factory)?,
-            UiRequest::AbortAndRestoreQueued => {
-                self.restore_queued_messages_to_editor(true)?;
-            }
-            UiRequest::ShutdownRequested => {
-                self.shutdown_requested.set(true);
-            }
-            UiRequest::ShowApprovalSelector => {
-                self.show_approval_selector();
-            }
-            UiRequest::ShowSandboxSelector => {
-                self.show_sandbox_selector();
-            }
+            _ => unreachable!("not an extension presentation request"),
+        }
+        Ok(())
+    }
+
+    async fn handle_runtime_ui_request(&self, request: UiRequest) -> Result<(), CallbackError> {
+        match request {
             UiRequest::RuntimeNewSession { options, respond } => {
-                let options = options.map(|options| {
-                    let setup = options.setup.map(crate::modes::extension_actions::adapt_session_setup);
-                    let with_session = options
-                        .with_session
-                        .map(crate::modes::extension_actions::adapt_with_session);
-                    crate::core::agent_session_runtime::NewSessionOptions {
-                        parent_session: options.parent_session,
-                        setup,
-                        with_session,
-                    }
-                });
-                let runtime = self.runtime.clone();
-                let result = runtime
-                    .new_session(
-                        options.unwrap_or(crate::core::agent_session_runtime::NewSessionOptions {
-                            parent_session: None,
-                            setup: None,
-                            with_session: None,
-                        }),
-                    )
-                    .await;
-                let transition = match result {
-                    Ok(result) => Ok(SessionTransitionResult {
-                        cancelled: result.cancelled,
-                    }),
-                    Err(error) => self.handle_fatal_runtime_error(&JsString::from("Failed to create session"), error),
-                };
-                let _ = respond.send(transition);
+                self.runtime_new_session_request(options, respond).await
             }
             UiRequest::RuntimeFork {
                 entry_id,
                 options,
                 respond,
-            } => {
-                let position = options
-                    .as_ref()
-                    .and_then(|options| options.position)
-                    .map(|position| match position {
-                        crate::core::extensions::types::ForkPosition::Before => {
-                            crate::core::agent_session_runtime::ForkPosition::Before
-                        }
-                        crate::core::extensions::types::ForkPosition::At => {
-                            crate::core::agent_session_runtime::ForkPosition::At
-                        }
-                    })
-                    .unwrap_or(crate::core::agent_session_runtime::ForkPosition::Before);
-                let with_session = options
-                    .and_then(|options| options.with_session)
-                    .map(crate::modes::extension_actions::adapt_with_session);
-                let runtime = self.runtime.clone();
-                let result = runtime.fork(&entry_id, position, with_session).await;
-                let transition = match result {
-                    Ok(result) => {
-                        if !result.cancelled {
-                            self.pending_compaction_summary_edit_id.borrow_mut().take();
-                            self.live_compaction_display.borrow_mut().take();
-                            self.editor()
-                                .borrow_mut()
-                                .set_text(&result.selected_text.unwrap_or_default())?;
-                            self.show_status("Forked to new session");
-                        }
-                        Ok(SessionTransitionResult {
-                            cancelled: result.cancelled,
-                        })
-                    }
-                    Err(error) => self.handle_fatal_runtime_error(&JsString::from("Failed to fork session"), error),
-                };
-                let _ = respond.send(transition);
-            }
+            } => self.runtime_fork_request(entry_id, options, respond).await?,
             UiRequest::RuntimeNavigateTree {
                 entry_id,
                 options,
                 respond,
-            } => {
-                let result = self
-                    .session()
-                    .navigate_tree(
-                        &entry_id,
-                        crate::core::agent_session::NavigateTreeOptions {
-                            summarize: options.as_ref().and_then(|options| options.summarize),
-                            custom_instructions: options
-                                .as_ref()
-                                .and_then(|options| options.custom_instructions.clone()),
-                            replace_instructions: options.as_ref().and_then(|options| options.replace_instructions),
-                            label: options.as_ref().and_then(|options| options.label.clone()),
-                        },
-                    )
-                    .await;
-                let transition = (|| match result {
-                    Ok(result) if result.cancelled => Ok(SessionTransitionResult { cancelled: true }),
-                    Ok(result) => {
-                        self.pending_compaction_summary_edit_id.borrow_mut().take();
-                        self.live_compaction_display.borrow_mut().take();
-                        self.chat_container.borrow_mut().clear();
-                        self.render_initial_messages();
-                        if let Some(editor_text) = result.editor_text.filter(|text| !text.is_empty())
-                            && self.editor().borrow().get_text()?.trim().is_empty()
-                        {
-                            self.editor().borrow_mut().set_text(&editor_text)?;
-                        }
-                        self.show_status("Navigated to selected point");
-                        let mode_id = self.ui_id.get();
-                        with_mode(mode_id, |mode| {
-                            tokio::task::spawn_local(async move { mode.flush_compaction_queue(false).await });
-                        });
-                        Ok(SessionTransitionResult { cancelled: false })
-                    }
-                    Err(error) => Err(CallbackError::from(error)),
-                })();
-                let _ = respond.send(transition);
-            }
+            } => self.runtime_navigate_tree_request(entry_id, options, respond).await,
             UiRequest::RuntimeSwitchSession { path, options, respond } => {
                 let result = self.handle_resume_session(&path, options).await;
                 let _ = respond.send(result);
@@ -12410,8 +12434,300 @@ impl InteractiveMode {
                     .map_err(crate::core::extensions::types::HandlerError::from);
                 let _ = respond.send(result);
             }
+            _ => unreachable!("not a runtime transition request"),
         }
         Ok(())
+    }
+
+    fn extension_dialog_callbacks<T: Clone + 'static>(
+        &self,
+        respond: tokio::sync::oneshot::Sender<T>,
+        selected: impl Fn(JsString) -> T + 'static,
+        cancelled: T,
+    ) -> ExtensionDialogCallbacks {
+        let dialog_token = Rc::new(());
+        let dialog_mode = self.ui_id.get();
+        let respond = Rc::new(RefCell::new(Some(respond)));
+        let select_respond = Rc::clone(&respond);
+        let select_token = Rc::clone(&dialog_token);
+        let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |option| {
+            with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&select_token));
+            respond_once(&select_respond, selected(option));
+        });
+        let cancel_respond = Rc::clone(&respond);
+        let cancel_token = Rc::clone(&dialog_token);
+        let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
+            with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
+            respond_once(&cancel_respond, cancelled.clone());
+        });
+        (dialog_token, on_select, on_cancel)
+    }
+
+    fn show_select_request(
+        &self,
+        title: JsString,
+        options: Vec<JsString>,
+        timeout: Option<f64>,
+        respond: tokio::sync::oneshot::Sender<Option<JsString>>,
+    ) {
+        let (dialog_token, on_select, on_cancel) = self.extension_dialog_callbacks(respond, Some, None);
+        let selector = ExtensionSelectorComponent::new(
+            &title,
+            options,
+            on_select,
+            on_cancel,
+            ExtensionSelectorOptions {
+                request_render: Some(Rc::new({
+                    let ui = Rc::clone(&self.ui);
+                    move || ui.request_render()
+                })),
+                timeout: timeout.map(|timeout| timeout as u64),
+                on_toggle_tools_expanded: Some(Rc::new({
+                    let mode = self.ui_id.get();
+                    move || {
+                        with_mode(mode, |mode| {
+                            mode.toggle_tool_output_expansion()
+                                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+                        });
+                    }
+                })),
+            },
+        );
+        let selector = component(selector);
+        let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&selector));
+        self.open_extension_editor_dialog(dialog_token, selector, dispose);
+    }
+
+    fn show_confirm_request(
+        &self,
+        title: JsString,
+        message: JsString,
+        timeout: Option<f64>,
+        respond: tokio::sync::oneshot::Sender<bool>,
+    ) {
+        let (dialog_token, on_select, on_cancel) =
+            self.extension_dialog_callbacks(respond, |option| option == "Yes", false);
+        let selector = ExtensionSelectorComponent::new(
+            &pi_js_compat::js_format!("{}\n{}", title, message),
+            vec!["Yes".into(), "No".into()],
+            on_select,
+            on_cancel,
+            ExtensionSelectorOptions {
+                request_render: Some(Rc::new({
+                    let ui = Rc::clone(&self.ui);
+                    move || ui.request_render()
+                })),
+                timeout: timeout.map(|timeout| timeout as u64),
+                on_toggle_tools_expanded: None,
+            },
+        );
+        let selector = component(selector);
+        let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&selector));
+        self.open_extension_editor_dialog(dialog_token, selector, dispose);
+    }
+
+    fn show_input_request(
+        &self,
+        title: JsString,
+        placeholder: Option<JsString>,
+        timeout: Option<f64>,
+        secret: bool,
+        respond: tokio::sync::oneshot::Sender<Option<JsString>>,
+    ) {
+        let (dialog_token, on_submit, on_cancel) = self.extension_dialog_callbacks(respond, Some, None);
+        let input = ExtensionInputComponent::new(
+            &title,
+            placeholder.as_ref(),
+            on_submit,
+            on_cancel,
+            ExtensionInputOptions {
+                request_render: Some(Rc::new({
+                    let ui = Rc::clone(&self.ui);
+                    move || ui.request_render()
+                })),
+                timeout: timeout.map(|timeout| timeout as u64),
+                secret,
+            },
+        );
+        let input = component(input);
+        let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&input));
+        self.open_extension_editor_dialog(dialog_token, input, dispose);
+    }
+
+    fn show_editor_request(
+        &self,
+        title: JsString,
+        prefill: Option<JsString>,
+        respond: tokio::sync::oneshot::Sender<Option<JsString>>,
+    ) {
+        let (dialog_token, on_submit, on_cancel) = self.extension_dialog_callbacks(respond, Some, None);
+        let editor = ExtensionEditorComponent::new(
+            Rc::new(InteractiveTuiHost(Rc::clone(&self.ui))),
+            self.keybindings.clone(),
+            &title,
+            prefill.as_ref(),
+            on_submit,
+            on_cancel,
+            crate::modes::interactive::components::extension_editor::ExtensionEditorOptions {
+                editor: EditorOptions::default(),
+                external_editor_command: Some(self.settings(|settings| settings.get_external_editor_command())),
+            },
+        );
+        let editor = component(editor);
+        let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&editor));
+        self.open_extension_editor_dialog(dialog_token, editor, dispose);
+    }
+
+    fn add_extension_terminal_input(&self, handler: TerminalInputHandler, respond: std::sync::mpsc::Sender<usize>) {
+        let handler = Arc::new(handler);
+        let registered: TerminalInputHandler = Arc::clone(&handler);
+        let mode_id = self.ui_id.get();
+        let id = self.ui.add_input_listener(Rc::new(move |data: &JsString| {
+            let result = match crate::utils::uncaught::catch_panics(|| handler(data)) {
+                Ok(result) => result,
+                Err(payload) => {
+                    let message = extension_terminal_input_error_message(payload.as_ref());
+                    let error = js_format!("Extension terminal input handler failed: {}", message);
+                    if let Some(mode) = with_mode(mode_id, |mode| mode) {
+                        mode.show_error(error);
+                    } else {
+                        eprintln!(
+                            "could not report extension terminal input failure after UI owner shutdown: {error:?}"
+                        );
+                    }
+                    return TuiInputListenerResult::default();
+                }
+            };
+            match result {
+                Some(result) => TuiInputListenerResult {
+                    consume: result.consume.unwrap_or(false),
+                    data: result.data,
+                },
+                None => TuiInputListenerResult::default(),
+            }
+        }));
+        self.terminal_input_listeners.borrow_mut().push((id, registered));
+        let _ = respond.send(id);
+    }
+
+    async fn runtime_new_session_request(
+        &self,
+        options: Option<crate::core::extensions::types::NewSessionOptions>,
+        respond: tokio::sync::oneshot::Sender<Result<SessionTransitionResult, CallbackError>>,
+    ) {
+        let options = options.map(|options| {
+            let setup = options.setup.map(crate::modes::extension_actions::adapt_session_setup);
+            let with_session = options
+                .with_session
+                .map(crate::modes::extension_actions::adapt_with_session);
+            crate::core::agent_session_runtime::NewSessionOptions {
+                parent_session: options.parent_session,
+                setup,
+                with_session,
+            }
+        });
+        let runtime = self.runtime.clone();
+        let result = runtime
+            .new_session(
+                options.unwrap_or(crate::core::agent_session_runtime::NewSessionOptions {
+                    parent_session: None,
+                    setup: None,
+                    with_session: None,
+                }),
+            )
+            .await;
+        let transition = match result {
+            Ok(result) => Ok(SessionTransitionResult {
+                cancelled: result.cancelled,
+            }),
+            Err(error) => self.handle_fatal_runtime_error(&JsString::from("Failed to create session"), error),
+        };
+        let _ = respond.send(transition);
+    }
+
+    async fn runtime_fork_request(
+        &self,
+        entry_id: JsString,
+        options: Option<crate::core::extensions::types::ForkOptions>,
+        respond: tokio::sync::oneshot::Sender<Result<SessionTransitionResult, CallbackError>>,
+    ) -> Result<(), CallbackError> {
+        let position = options
+            .as_ref()
+            .and_then(|options| options.position)
+            .map(|position| match position {
+                crate::core::extensions::types::ForkPosition::Before => {
+                    crate::core::agent_session_runtime::ForkPosition::Before
+                }
+                crate::core::extensions::types::ForkPosition::At => {
+                    crate::core::agent_session_runtime::ForkPosition::At
+                }
+            })
+            .unwrap_or(crate::core::agent_session_runtime::ForkPosition::Before);
+        let with_session = options
+            .and_then(|options| options.with_session)
+            .map(crate::modes::extension_actions::adapt_with_session);
+        let runtime = self.runtime.clone();
+        let result = runtime.fork(&entry_id, position, with_session).await;
+        let transition = match result {
+            Ok(result) => {
+                if !result.cancelled {
+                    self.pending_compaction_summary_edit_id.borrow_mut().take();
+                    self.live_compaction_display.borrow_mut().take();
+                    self.editor()
+                        .borrow_mut()
+                        .set_text(&result.selected_text.unwrap_or_default())?;
+                    self.show_status("Forked to new session");
+                }
+                Ok(SessionTransitionResult {
+                    cancelled: result.cancelled,
+                })
+            }
+            Err(error) => self.handle_fatal_runtime_error(&JsString::from("Failed to fork session"), error),
+        };
+        let _ = respond.send(transition);
+        Ok(())
+    }
+
+    async fn runtime_navigate_tree_request(
+        &self,
+        entry_id: JsString,
+        options: Option<crate::core::extensions::types::NavigateTreeOptions>,
+        respond: tokio::sync::oneshot::Sender<Result<SessionTransitionResult, CallbackError>>,
+    ) {
+        let result = self
+            .session()
+            .navigate_tree(
+                &entry_id,
+                crate::core::agent_session::NavigateTreeOptions {
+                    summarize: options.as_ref().and_then(|options| options.summarize),
+                    custom_instructions: options.as_ref().and_then(|options| options.custom_instructions.clone()),
+                    replace_instructions: options.as_ref().and_then(|options| options.replace_instructions),
+                    label: options.as_ref().and_then(|options| options.label.clone()),
+                },
+            )
+            .await;
+        let transition = (|| match result {
+            Ok(result) if result.cancelled => Ok(SessionTransitionResult { cancelled: true }),
+            Ok(result) => {
+                self.pending_compaction_summary_edit_id.borrow_mut().take();
+                self.live_compaction_display.borrow_mut().take();
+                self.chat_container.borrow_mut().clear();
+                self.render_initial_messages();
+                if let Some(editor_text) = result.editor_text.filter(|text| !text.is_empty())
+                    && self.editor().borrow().get_text()?.trim().is_empty()
+                {
+                    self.editor().borrow_mut().set_text(&editor_text)?;
+                }
+                self.show_status("Navigated to selected point");
+                let mode_id = self.ui_id.get();
+                with_mode(mode_id, |mode| {
+                    tokio::task::spawn_local(async move { mode.flush_compaction_queue(false).await });
+                });
+                Ok(SessionTransitionResult { cancelled: false })
+            }
+            Err(error) => Err(CallbackError::from(error)),
+        })();
+        let _ = respond.send(transition);
     }
 
     fn set_extension_footer(&self, factory: Option<ExtensionUiFooterFactory>) {
@@ -12660,10 +12976,13 @@ impl InteractiveMode {
         if overlay {
             let overlay_handle = self.ui.show_overlay(component_ref, overlay_options);
             *overlay_handle_slot.borrow_mut() = Some(overlay_handle.clone());
-            self.extension_overlays.borrow_mut().push(ExtensionOverlayRegistration {
-                overlay: overlay_handle_slot,
-                component: Rc::clone(&inner),
-            });
+            self.interaction
+                .extension_overlays
+                .borrow_mut()
+                .push(ExtensionOverlayRegistration {
+                    overlay: overlay_handle_slot,
+                    component: Rc::clone(&inner),
+                });
             let handle: Rc<dyn crate::core::extensions::ExtensionUiOverlayHandle> =
                 Rc::new(InteractiveOverlayHandle(overlay_handle));
             inner.on_overlay_handle(Rc::clone(&handle));
@@ -12696,8 +13015,8 @@ impl InteractiveMode {
     fn sync_tool_execution_tracking_for_hidden_main_event(&self, event: &AgentSessionEvent) {
         match event {
             AgentSessionEvent::Agent(AgentEvent::AgentStart | AgentEvent::AgentEnd { .. }) => {
-                self.executing_tool_names.borrow_mut().clear();
-                self.executing_tool_started_at.borrow_mut().clear();
+                self.interaction.executing_tool_names.borrow_mut().clear();
+                self.interaction.executing_tool_started_at.borrow_mut().clear();
                 self.stop_tool_waiting_timer_if_idle();
                 self.set_working_message_for_active_tools();
             }
@@ -12707,10 +13026,12 @@ impl InteractiveMode {
                 started_at,
                 ..
             }) => {
-                self.executing_tool_names
+                self.interaction
+                    .executing_tool_names
                     .borrow_mut()
                     .insert(tool_call_id.clone().into(), tool_name.clone());
-                self.executing_tool_started_at
+                self.interaction
+                    .executing_tool_started_at
                     .borrow_mut()
                     .insert((tool_call_id.clone()).into(), *started_at);
                 self.start_tool_waiting_timer();
@@ -12722,11 +13043,18 @@ impl InteractiveMode {
                 finished_at,
                 ..
             }) => {
-                self.completed_tool_timings
+                self.interaction
+                    .completed_tool_timings
                     .borrow_mut()
                     .insert((tool_call_id.clone()).into(), (*started_at, *finished_at));
-                self.executing_tool_names.borrow_mut().shift_remove(tool_call_id);
-                self.executing_tool_started_at.borrow_mut().shift_remove(tool_call_id);
+                self.interaction
+                    .executing_tool_names
+                    .borrow_mut()
+                    .shift_remove(tool_call_id);
+                self.interaction
+                    .executing_tool_started_at
+                    .borrow_mut()
+                    .shift_remove(tool_call_id);
                 self.stop_tool_waiting_timer_if_idle();
                 self.set_working_message_for_active_tools();
             }
@@ -12745,7 +13073,7 @@ impl InteractiveMode {
         match &**assistant_message_event {
             pi_ai::types::AssistantMessageEvent::TextDelta { delta, .. } => !delta.is_empty(),
             pi_ai::types::AssistantMessageEvent::ThinkingDelta { delta, .. } => {
-                !self.hide_thinking_block.get() && !delta.is_empty()
+                !self.interaction.hide_thinking_block.get() && !delta.is_empty()
             }
             pi_ai::types::AssistantMessageEvent::ThinkingEnd {
                 content_index, partial, ..
@@ -12771,7 +13099,8 @@ impl InteractiveMode {
             }) = &event
         {
             let session_id = self.session().session_manager().get_session_id().to_owned();
-            self.duplicate_turn_assistant_messages
+            self.interaction
+                .duplicate_turn_assistant_messages
                 .borrow_mut()
                 .push((session_id, (**assistant).clone()));
         }
@@ -12795,288 +13124,10 @@ impl InteractiveMode {
             return;
         }
         match event {
-            AgentSessionEvent::Agent(AgentEvent::AgentStart) => {
-                self.clear_pending_tools();
-                self.executing_tool_names.borrow_mut().clear();
-                self.executing_tool_started_at.borrow_mut().clear();
-                self.stop_tool_waiting_timer_if_idle();
-                self.stop_thinking_timer();
-                self.set_default_working_message("Thinking...");
-                if self.settings(|settings| settings.get_show_terminal_progress()) {
-                    self.ui.terminal().borrow_mut().set_progress(true);
-                }
-                if let Some(handler) = self.retry_escape_handler.borrow_mut().take() {
-                    self.default_editor.borrow_mut().on_escape = Some(handler);
-                }
-                self.retry_countdown.borrow_mut().take();
-                self.stop_working_loader();
-                if let Some(loader) = self.retry_loader.borrow_mut().take() {
-                    set_loader_message(&loader, self.get_working_loader_message());
-                    *self.loading_animation.borrow_mut() = Some(loader);
-                    *self.working_loader_view.borrow_mut() = Some(WorkingLoaderView::Main);
-                }
-                self.sync_working_loader_visibility();
-                self.ui.request_render();
+            AgentSessionEvent::Agent(event) => {
+                self.handle_agent_display_event(event, runtime_message_marker, visible_delta)
             }
-            AgentSessionEvent::Agent(AgentEvent::ModelRequestStart | AgentEvent::ModelRequestEnd) => {
-                self.ui.request_render();
-            }
-            AgentSessionEvent::Agent(AgentEvent::MessageStart { message }) => match &message {
-                AgentMessage::Assistant(assistant) => {
-                    self.set_working_message_for_active_tools();
-                    let mut component_value = AssistantMessageComponent::new(
-                        None,
-                        self.hide_thinking_block.get(),
-                        Some(self.markdown_theme()),
-                        Some(self.hidden_thinking_label.borrow().clone()),
-                        self.output_pad(),
-                    );
-                    component_value.set_mermaid_mode_source(self.mermaid_mode_source());
-                    component_value.set_streaming(true);
-                    component_value.update_content((**assistant).clone());
-                    let component_ref = component(component_value);
-                    self.transcript_tail_container
-                        .borrow_mut()
-                        .add_child(Rc::clone(&component_ref));
-                    *self.streaming_component.borrow_mut() = Some(component_ref);
-                    *self.streaming_message.borrow_mut() = Some((**assistant).clone());
-                    self.ui.request_render();
-                }
-                AgentMessage::Custom(_) => {
-                    self.add_message_to_chat(&message, false);
-                    self.ui.request_render();
-                }
-                AgentMessage::User(_) => {
-                    if crate::core::runtime_message_markers::is_duplicate_turn_guard_message(
-                        None,
-                        runtime_message_marker,
-                    ) {
-                        return;
-                    }
-                    if !self.consume_prepared_user_message(&message) {
-                        self.add_message_to_chat(&message, false);
-                    }
-                    self.update_pending_messages_display();
-                    self.ui.request_render();
-                }
-                AgentMessage::ToolResult(_) => {}
-            },
-            AgentSessionEvent::Agent(AgentEvent::MessageUpdate { message, .. }) => {
-                if !visible_delta {
-                    return;
-                }
-                let streaming = self.streaming_component.borrow().clone();
-                if let (Some(streaming), AgentMessage::Assistant(assistant)) = (streaming, &message) {
-                    *self.streaming_message.borrow_mut() = Some((**assistant).clone());
-                    if let Some(component_value) = streaming
-                        .borrow_mut()
-                        .as_any_mut()
-                        .and_then(|any| any.downcast_mut::<AssistantMessageComponent>())
-                    {
-                        component_value.update_content((**assistant).clone());
-                    }
-                    self.ui.request_render();
-                }
-            }
-            AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }) => {
-                self.footer.borrow_mut().invalidate();
-                if matches!(message, AgentMessage::User(_)) {
-                    return;
-                }
-                if matches!(message, AgentMessage::Assistant(_))
-                    && is_duplicate_turn_assistant_message(None, runtime_message_marker)
-                {
-                    self.discard_streaming_component();
-                    self.ui.request_render();
-                    return;
-                }
-                if let AgentMessage::Assistant(assistant) = &message
-                    && self.streaming_component.borrow().is_some()
-                {
-                    let mut assistant = (**assistant).clone();
-                    let mut error_message = None;
-                    if assistant.stop_reason == pi_ai::types::StopReason::Aborted {
-                        let retry_attempt = self.session().retry_attempt();
-                        error_message = Some(if retry_attempt > 0 {
-                            js_format!(
-                                "Aborted after {} retry attempt{}",
-                                retry_attempt,
-                                if retry_attempt > 1 { "s" } else { "" }
-                            )
-                        } else {
-                            JsString::from("Operation aborted")
-                        });
-                        assistant.error_message = error_message.clone();
-                    }
-                    *self.streaming_message.borrow_mut() = Some(assistant.clone());
-                    if let Some(streaming) = self.streaming_component.borrow().as_ref()
-                        && let Some(component_value) = streaming
-                            .borrow_mut()
-                            .as_any_mut()
-                            .and_then(|any| any.downcast_mut::<AssistantMessageComponent>())
-                    {
-                        component_value.set_streaming(false);
-                        component_value.update_content(assistant.clone());
-                    }
-                    self.move_streaming_component_to_chat();
-                    self.add_completed_thinking_duration_before_tool_call(&assistant);
-
-                    if matches!(
-                        assistant.stop_reason,
-                        pi_ai::types::StopReason::Aborted | pi_ai::types::StopReason::Error
-                    ) {
-                        let error_message = error_message
-                            .or_else(|| assistant.error_message.clone().filter(|error| !error.is_empty()))
-                            .unwrap_or_else(|| JsString::from("Error"));
-                        for component in self.pending_tools.borrow().values() {
-                            if let Some(component_value) = component
-                                .borrow_mut()
-                                .as_any_mut()
-                                .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                            {
-                                component_value.update_result(
-                                    ToolExecutionResult {
-                                        content: vec![pi_ai::types::TextOrImageContent::Text(
-                                            pi_ai::types::TextContent::new(error_message.clone()),
-                                        )],
-                                        details: None,
-                                        is_error: true,
-                                    },
-                                    false,
-                                    None,
-                                );
-                            }
-                        }
-                        self.clear_pending_tools();
-                        self.executing_tool_names.borrow_mut().clear();
-                        self.executing_tool_started_at.borrow_mut().clear();
-                        self.stop_tool_waiting_timer_if_idle();
-                    } else {
-                        for content in &assistant.content {
-                            if let pi_ai::types::AssistantContent::ToolCall(call) = content {
-                                self.ensure_tool_component(
-                                    &call.name,
-                                    &call.id,
-                                    JsValue::Object(call.arguments.clone()),
-                                );
-                            }
-                        }
-                        for component in self.pending_tools.borrow().values() {
-                            if let Some(component_value) = component
-                                .borrow_mut()
-                                .as_any_mut()
-                                .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                            {
-                                component_value.set_args_complete();
-                            }
-                        }
-                    }
-                    *self.streaming_component.borrow_mut() = None;
-                    *self.streaming_message.borrow_mut() = None;
-                }
-                self.ui.request_render();
-            }
-            AgentSessionEvent::Agent(AgentEvent::ToolExecutionStart {
-                tool_call_id,
-                tool_name,
-                args,
-                started_at,
-            }) => {
-                self.executing_tool_names
-                    .borrow_mut()
-                    .insert(tool_call_id.clone().into(), tool_name.clone());
-                self.executing_tool_started_at
-                    .borrow_mut()
-                    .insert((tool_call_id.clone()).into(), started_at);
-                self.ensure_tool_component(&tool_name, &tool_call_id, args);
-                if let Some(component_ref) = self.pending_tools.borrow().get(&tool_call_id).cloned()
-                    && let Some(component_value) = component_ref
-                        .borrow_mut()
-                        .as_any_mut()
-                        .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                {
-                    component_value.mark_execution_started(started_at, ToolExecutionStartOptions::default());
-                }
-                self.start_tool_waiting_timer();
-                self.set_working_message_for_active_tools();
-                self.ui.request_render();
-            }
-            AgentSessionEvent::Agent(AgentEvent::ToolExecutionUpdate {
-                tool_call_id,
-                partial_result,
-                ..
-            }) => {
-                let component_ref = self.pending_tools.borrow().get(&tool_call_id).cloned();
-                if let Some(component_ref) = component_ref
-                    && let Some(component_value) = component_ref
-                        .borrow_mut()
-                        .as_any_mut()
-                        .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                {
-                    component_value.update_result(
-                        ToolExecutionResult {
-                            content: partial_result.content.clone(),
-                            details: partial_result.details.clone(),
-                            is_error: false,
-                        },
-                        true,
-                        None,
-                    );
-                }
-            }
-            AgentSessionEvent::Agent(AgentEvent::ToolExecutionEnd {
-                tool_call_id,
-                result,
-                is_error,
-                started_at,
-                finished_at,
-                ..
-            }) => {
-                self.completed_tool_timings
-                    .borrow_mut()
-                    .insert((tool_call_id.clone()).into(), (started_at, finished_at));
-                let component_ref = self.pending_tools.borrow_mut().shift_remove(&tool_call_id);
-                let had_component = component_ref.is_some();
-                if let Some(component_ref) = component_ref
-                    && let Some(component_value) = component_ref
-                        .borrow_mut()
-                        .as_any_mut()
-                        .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
-                {
-                    component_value.mark_execution_started(started_at, ToolExecutionStartOptions::default());
-                    component_value.update_result(
-                        ToolExecutionResult {
-                            content: result.content.clone(),
-                            details: result.details.clone(),
-                            is_error,
-                        },
-                        false,
-                        Some(finished_at),
-                    );
-                }
-                self.executing_tool_names.borrow_mut().shift_remove(&tool_call_id);
-                self.executing_tool_started_at.borrow_mut().shift_remove(&tool_call_id);
-                self.stop_tool_waiting_timer_if_idle();
-                self.set_default_working_message("Thinking...");
-                self.set_working_message_for_active_tools();
-                if had_component {
-                    self.ui.request_render();
-                }
-            }
-            AgentSessionEvent::AgentEnd(_) => {
-                self.stop_thinking_timer();
-                self.executing_tool_names.borrow_mut().clear();
-                self.executing_tool_started_at.borrow_mut().clear();
-                self.stop_tool_waiting_timer_if_idle();
-                if self.settings(|settings| settings.get_show_terminal_progress()) {
-                    self.ui.terminal().borrow_mut().set_progress(false);
-                }
-                self.stop_working_loader();
-                crate::modes::interactive::working_editor::clear_working_editor(&mut *self.editor().borrow_mut());
-                self.discard_streaming_component();
-                self.clear_pending_tools();
-                self.ui.request_render();
-            }
+            AgentSessionEvent::AgentEnd(_) => self.handle_agent_end_display(),
             AgentSessionEvent::QueueUpdate(_) => {
                 self.update_pending_messages_display();
                 self.ui.request_render();
@@ -13086,151 +13137,10 @@ impl InteractiveMode {
                     wake();
                 }
             }
-            AgentSessionEvent::CompactionStart(event) => {
-                self.stop_working_loader();
-                if self.settings(|settings| settings.get_show_terminal_progress()) {
-                    self.ui.terminal().borrow_mut().set_progress(true);
-                }
-                let previous_escape = self.default_editor.borrow().on_escape.clone();
-                *self.auto_compaction_escape_handler.borrow_mut() = previous_escape;
-                let session = self.session();
-                self.default_editor.borrow_mut().on_escape = Some(Rc::new(move || {
-                    session.abort_compaction();
-                }));
-                self.status_container.borrow_mut().clear();
-                *self.auto_compaction_source_hint.borrow_mut() = event.source_hint.clone();
-                let cancel_hint = js_format!(
-                    "({} to cancel)",
-                    crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt")
-                );
-                let label = format_compaction_start_label(&JsString::from(&event.reason), &cancel_hint);
-                let ui = Rc::clone(&self.ui);
-                let request_render: Rc<dyn Fn()> = Rc::new(move || {
-                    ui.request_render();
-                });
-                let loader = component(Loader::new(
-                    request_render,
-                    Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Accent, text))),
-                    Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
-                    label,
-                    Some(hidden_loader_indicator()),
-                ));
-                *self.auto_compaction_loader.borrow_mut() = Some(Rc::clone(&loader));
-                self.status_container.borrow_mut().add_child(loader);
-                self.set_prompt_activity(PromptActivitySource::Compaction, true);
-                self.ui.request_render();
-            }
-            AgentSessionEvent::CompactionEnd(event) => {
-                if self.settings(|settings| settings.get_show_terminal_progress()) {
-                    self.ui.terminal().borrow_mut().set_progress(false);
-                }
-                if let Some(handler) = self.auto_compaction_escape_handler.borrow_mut().take() {
-                    self.default_editor.borrow_mut().on_escape = Some(handler);
-                }
-                if self.auto_compaction_loader.borrow().is_some() {
-                    self.stop_auto_compaction_loader();
-                    self.status_container.borrow_mut().clear();
-                }
-                self.set_prompt_activity(PromptActivitySource::Compaction, false);
-                if event.aborted {
-                    if event.reason == "manual" {
-                        self.show_error("Compaction cancelled");
-                    } else {
-                        self.show_status("Auto-compaction cancelled");
-                    }
-                } else if let Some(result) = &event.result {
-                    let source_log_message = format_compaction_source_log_message(result.source.as_ref());
-                    self.rebuild_chat_after_compaction(result);
-                    self.footer.borrow_mut().invalidate();
-                    self.show_status(&source_log_message);
-                } else if let Some(error) = event.error_message.as_ref().filter(|error| !error.is_empty()) {
-                    let source_hint = self.auto_compaction_source_hint.borrow().clone();
-                    let failure_message =
-                        format_compaction_failure_message(error, &JsString::from(&event.reason), source_hint.as_ref());
-                    if event.reason == "manual" {
-                        self.show_error(&failure_message);
-                    } else {
-                        self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
-                        self.chat_container.borrow_mut().add_child(component(Text::new(
-                            with_theme(|theme| theme.fg(ThemeColor::Error, failure_message.clone())),
-                            1,
-                            0,
-                        )));
-                    }
-                }
-                *self.auto_compaction_source_hint.borrow_mut() = None;
-                self.sync_working_loader_visibility();
-                if let Some(mode) = with_mode(self.ui_id.get(), |mode| mode) {
-                    tokio::task::spawn_local(async move {
-                        mode.flush_compaction_queue(event.will_retry).await;
-                    });
-                }
-                self.ui.request_render();
-            }
-            AgentSessionEvent::AutoRetryStart(event) => {
-                let previous_escape = self.default_editor.borrow().on_escape.clone();
-                *self.retry_escape_handler.borrow_mut() = previous_escape;
-                let session = self.session();
-                self.default_editor.borrow_mut().on_escape = Some(Rc::new(move || {
-                    session.abort_retry();
-                }));
-                self.status_container.borrow_mut().clear();
-                self.retry_countdown.borrow_mut().take();
-                let attempt = event.attempt;
-                let max_attempts = event.max_attempts;
-                let retry_message = move |seconds: f64| {
-                    js_format!(
-                        "Retrying ({}/{}) in {}s... ({} to cancel)",
-                        attempt,
-                        max_attempts,
-                        pi_js_compat::number::js_number_to_string(seconds),
-                        crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt")
-                    )
-                };
-                let ui = Rc::clone(&self.ui);
-                let request_render: Rc<dyn Fn()> = Rc::new(move || {
-                    ui.request_render();
-                });
-                let loader = component(Loader::new(
-                    Rc::clone(&request_render),
-                    Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Warning, text))),
-                    Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
-                    retry_message((event.delay_ms / 1000.0).ceil()),
-                    Some(hidden_loader_indicator()),
-                ));
-                *self.retry_loader.borrow_mut() = Some(Rc::clone(&loader));
-                let tick_loader = Rc::clone(&loader);
-                let countdown = CountdownTimer::new(
-                    event.delay_ms,
-                    Some(request_render),
-                    Rc::new(move |seconds| set_loader_message(&tick_loader, retry_message(seconds))),
-                    Rc::new(|| {}),
-                );
-                *self.retry_countdown.borrow_mut() = Some(countdown);
-                self.status_container.borrow_mut().add_child(loader);
-                self.set_prompt_activity(PromptActivitySource::Retry, true);
-                self.ui.request_render();
-            }
-            AgentSessionEvent::AutoRetryEnd(event) => {
-                if let Some(handler) = self.retry_escape_handler.borrow_mut().take() {
-                    self.default_editor.borrow_mut().on_escape = Some(handler);
-                }
-                self.retry_countdown.borrow_mut().take();
-                self.stop_retry_loader();
-                self.set_prompt_activity(PromptActivitySource::Retry, false);
-                if !event.success {
-                    self.show_error(&js_format!(
-                        "Retry failed after {} attempts: {}",
-                        event.attempt,
-                        event
-                            .final_error
-                            .as_ref()
-                            .filter(|error| !error.is_empty())
-                            .unwrap_or(&JsString::from("Unknown error"))
-                    ));
-                }
-                self.ui.request_render();
-            }
+            AgentSessionEvent::CompactionStart(event) => self.handle_compaction_start_display(event),
+            AgentSessionEvent::CompactionEnd(event) => self.handle_compaction_end_display(*event),
+            AgentSessionEvent::AutoRetryStart(event) => self.handle_retry_start_display(event),
+            AgentSessionEvent::AutoRetryEnd(event) => self.handle_retry_end_display(event),
             AgentSessionEvent::ProviderStreamRetry(event) => {
                 let message = Self::format_provider_stream_retry_message(&event.retry);
                 self.chat_container.borrow_mut().add_child(component(Text::new(
@@ -13261,11 +13171,490 @@ impl InteractiveMode {
                 }
             }
             AgentSessionEvent::AgentSettled(_) => {}
-            AgentSessionEvent::Agent(AgentEvent::AgentEnd { .. }) => {}
-            AgentSessionEvent::Agent(AgentEvent::TurnStart) => {}
-            AgentSessionEvent::Agent(AgentEvent::TurnEnd { .. }) => {}
             AgentSessionEvent::Message(_) => {}
         }
+    }
+
+    fn handle_agent_display_event(
+        &self,
+        event: AgentEvent,
+        runtime_message_marker: Option<RuntimeMessageMarker>,
+        visible_delta: bool,
+    ) {
+        match event {
+            AgentEvent::AgentStart => self.handle_agent_start_display(),
+            AgentEvent::ModelRequestStart | AgentEvent::ModelRequestEnd => {
+                self.ui.request_render();
+            }
+            AgentEvent::MessageStart { message } => self.handle_message_start_display(message, runtime_message_marker),
+            AgentEvent::MessageUpdate { message, .. } => self.handle_message_update_display(message, visible_delta),
+            AgentEvent::MessageEnd { message } => self.handle_message_end_display(message, runtime_message_marker),
+            AgentEvent::ToolExecutionStart {
+                tool_call_id,
+                tool_name,
+                args,
+                started_at,
+            } => self.handle_tool_start_display(tool_call_id, tool_name, args, started_at),
+            AgentEvent::ToolExecutionUpdate {
+                tool_call_id,
+                partial_result,
+                ..
+            } => self.handle_tool_update_display(tool_call_id, partial_result),
+            AgentEvent::ToolExecutionEnd {
+                tool_call_id,
+                result,
+                is_error,
+                started_at,
+                finished_at,
+                ..
+            } => self.handle_tool_end_display(tool_call_id, result, is_error, started_at, finished_at),
+            AgentEvent::AgentEnd { .. } => {}
+            AgentEvent::TurnStart => {}
+            AgentEvent::TurnEnd { .. } => {}
+        }
+    }
+
+    fn handle_agent_start_display(&self) {
+        self.clear_pending_tools();
+        self.interaction.executing_tool_names.borrow_mut().clear();
+        self.interaction.executing_tool_started_at.borrow_mut().clear();
+        self.stop_tool_waiting_timer_if_idle();
+        self.stop_thinking_timer();
+        self.set_default_working_message("Thinking...");
+        if self.settings(|settings| settings.get_show_terminal_progress()) {
+            self.ui.terminal().borrow_mut().set_progress(true);
+        }
+        if let Some(handler) = self.interaction.retry_escape_handler.borrow_mut().take() {
+            self.default_editor.borrow_mut().on_escape = Some(handler);
+        }
+        self.interaction.retry_countdown.borrow_mut().take();
+        self.stop_working_loader();
+        if let Some(loader) = self.interaction.retry_loader.borrow_mut().take() {
+            set_loader_message(&loader, self.get_working_loader_message());
+            *self.loading_animation.borrow_mut() = Some(loader);
+            *self.interaction.working_loader_view.borrow_mut() = Some(WorkingLoaderView::Main);
+        }
+        self.sync_working_loader_visibility();
+        self.ui.request_render();
+    }
+
+    fn handle_message_update_display(&self, message: AgentMessage, visible_delta: bool) {
+        if !visible_delta {
+            return;
+        }
+        let streaming = self.interaction.streaming_component.borrow().clone();
+        if let (Some(streaming), AgentMessage::Assistant(assistant)) = (streaming, &message) {
+            *self.interaction.streaming_message.borrow_mut() = Some((**assistant).clone());
+            if let Some(component_value) = streaming
+                .borrow_mut()
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<AssistantMessageComponent>())
+            {
+                component_value.update_content((**assistant).clone());
+            }
+            self.ui.request_render();
+        }
+    }
+
+    fn complete_streaming_tool_display(&self, assistant: &AssistantMessage, error_message: Option<JsString>) {
+        if matches!(
+            assistant.stop_reason,
+            pi_ai::types::StopReason::Aborted | pi_ai::types::StopReason::Error
+        ) {
+            let error_message = error_message
+                .or_else(|| assistant.error_message.clone().filter(|error| !error.is_empty()))
+                .unwrap_or_else(|| JsString::from("Error"));
+            for component in self.pending_tools.borrow().values() {
+                if let Some(component_value) = component
+                    .borrow_mut()
+                    .as_any_mut()
+                    .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
+                {
+                    component_value.update_result(
+                        ToolExecutionResult {
+                            content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
+                                error_message.clone(),
+                            ))],
+                            details: None,
+                            is_error: true,
+                        },
+                        false,
+                        None,
+                    );
+                }
+            }
+            self.clear_pending_tools();
+            self.interaction.executing_tool_names.borrow_mut().clear();
+            self.interaction.executing_tool_started_at.borrow_mut().clear();
+            self.stop_tool_waiting_timer_if_idle();
+        } else {
+            for content in &assistant.content {
+                if let pi_ai::types::AssistantContent::ToolCall(call) = content {
+                    self.ensure_tool_component(&call.name, &call.id, JsValue::Object(call.arguments.clone()));
+                }
+            }
+            for component in self.pending_tools.borrow().values() {
+                if let Some(component_value) = component
+                    .borrow_mut()
+                    .as_any_mut()
+                    .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
+                {
+                    component_value.set_args_complete();
+                }
+            }
+        }
+    }
+
+    fn handle_message_end_display(&self, message: AgentMessage, runtime_message_marker: Option<RuntimeMessageMarker>) {
+        self.footer.borrow_mut().invalidate();
+        if matches!(message, AgentMessage::User(_)) {
+            return;
+        }
+        if matches!(message, AgentMessage::Assistant(_))
+            && is_duplicate_turn_assistant_message(None, runtime_message_marker)
+        {
+            self.discard_streaming_component();
+            self.ui.request_render();
+            return;
+        }
+        if let AgentMessage::Assistant(assistant) = &message
+            && self.interaction.streaming_component.borrow().is_some()
+        {
+            let mut assistant = (**assistant).clone();
+            let mut error_message = None;
+            if assistant.stop_reason == pi_ai::types::StopReason::Aborted {
+                let retry_attempt = self.session().retry_attempt();
+                error_message = Some(if retry_attempt > 0 {
+                    js_format!(
+                        "Aborted after {} retry attempt{}",
+                        retry_attempt,
+                        if retry_attempt > 1 { "s" } else { "" }
+                    )
+                } else {
+                    JsString::from("Operation aborted")
+                });
+                assistant.error_message = error_message.clone();
+            }
+            *self.interaction.streaming_message.borrow_mut() = Some(assistant.clone());
+            if let Some(streaming) = self.interaction.streaming_component.borrow().as_ref()
+                && let Some(component_value) = streaming
+                    .borrow_mut()
+                    .as_any_mut()
+                    .and_then(|any| any.downcast_mut::<AssistantMessageComponent>())
+            {
+                component_value.set_streaming(false);
+                component_value.update_content(assistant.clone());
+            }
+            self.move_streaming_component_to_chat();
+            self.add_completed_thinking_duration_before_tool_call(&assistant);
+
+            self.complete_streaming_tool_display(&assistant, error_message);
+            *self.interaction.streaming_component.borrow_mut() = None;
+            *self.interaction.streaming_message.borrow_mut() = None;
+        }
+        self.ui.request_render();
+    }
+
+    fn handle_tool_start_display(&self, tool_call_id: String, tool_name: String, args: JsValue, started_at: f64) {
+        self.interaction
+            .executing_tool_names
+            .borrow_mut()
+            .insert(tool_call_id.clone().into(), tool_name.clone());
+        self.interaction
+            .executing_tool_started_at
+            .borrow_mut()
+            .insert((tool_call_id.clone()).into(), started_at);
+        self.ensure_tool_component(&tool_name, &tool_call_id, args);
+        if let Some(component_ref) = self.pending_tools.borrow().get(&tool_call_id).cloned()
+            && let Some(component_value) = component_ref
+                .borrow_mut()
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
+        {
+            component_value.mark_execution_started(started_at, ToolExecutionStartOptions::default());
+        }
+        self.start_tool_waiting_timer();
+        self.set_working_message_for_active_tools();
+        self.ui.request_render();
+    }
+
+    fn handle_tool_update_display(
+        &self,
+        tool_call_id: String,
+        partial_result: pi_agent_core::agent::types::AgentToolResult,
+    ) {
+        let component_ref = self.pending_tools.borrow().get(&tool_call_id).cloned();
+        if let Some(component_ref) = component_ref
+            && let Some(component_value) = component_ref
+                .borrow_mut()
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
+        {
+            component_value.update_result(
+                ToolExecutionResult {
+                    content: partial_result.content.clone(),
+                    details: partial_result.details.clone(),
+                    is_error: false,
+                },
+                true,
+                None,
+            );
+        }
+    }
+
+    fn handle_tool_end_display(
+        &self,
+        tool_call_id: String,
+        result: pi_agent_core::agent::types::AgentToolResult,
+        is_error: bool,
+        started_at: f64,
+        finished_at: f64,
+    ) {
+        self.interaction
+            .completed_tool_timings
+            .borrow_mut()
+            .insert((tool_call_id.clone()).into(), (started_at, finished_at));
+        let component_ref = self.pending_tools.borrow_mut().shift_remove(&tool_call_id);
+        let had_component = component_ref.is_some();
+        if let Some(component_ref) = component_ref
+            && let Some(component_value) = component_ref
+                .borrow_mut()
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<ToolExecutionComponent>())
+        {
+            component_value.mark_execution_started(started_at, ToolExecutionStartOptions::default());
+            component_value.update_result(
+                ToolExecutionResult {
+                    content: result.content.clone(),
+                    details: result.details.clone(),
+                    is_error,
+                },
+                false,
+                Some(finished_at),
+            );
+        }
+        self.interaction
+            .executing_tool_names
+            .borrow_mut()
+            .shift_remove(&tool_call_id);
+        self.interaction
+            .executing_tool_started_at
+            .borrow_mut()
+            .shift_remove(&tool_call_id);
+        self.stop_tool_waiting_timer_if_idle();
+        self.set_default_working_message("Thinking...");
+        self.set_working_message_for_active_tools();
+        if had_component {
+            self.ui.request_render();
+        }
+    }
+
+    fn handle_message_start_display(
+        &self,
+        message: AgentMessage,
+        runtime_message_marker: Option<RuntimeMessageMarker>,
+    ) {
+        match &message {
+            AgentMessage::Assistant(assistant) => {
+                self.set_working_message_for_active_tools();
+                let mut component_value = AssistantMessageComponent::new(
+                    None,
+                    self.interaction.hide_thinking_block.get(),
+                    Some(self.markdown_theme()),
+                    Some(self.interaction.hidden_thinking_label.borrow().clone()),
+                    self.output_pad(),
+                );
+                component_value.set_mermaid_mode_source(self.mermaid_mode_source());
+                component_value.set_streaming(true);
+                component_value.update_content((**assistant).clone());
+                let component_ref = component(component_value);
+                self.transcript_tail_container
+                    .borrow_mut()
+                    .add_child(Rc::clone(&component_ref));
+                *self.interaction.streaming_component.borrow_mut() = Some(component_ref);
+                *self.interaction.streaming_message.borrow_mut() = Some((**assistant).clone());
+                self.ui.request_render();
+            }
+            AgentMessage::Custom(_) => {
+                self.add_message_to_chat(&message, false);
+                self.ui.request_render();
+            }
+            AgentMessage::User(_) => {
+                if crate::core::runtime_message_markers::is_duplicate_turn_guard_message(None, runtime_message_marker) {
+                    return;
+                }
+                if !self.consume_prepared_user_message(&message) {
+                    self.add_message_to_chat(&message, false);
+                }
+                self.update_pending_messages_display();
+                self.ui.request_render();
+            }
+            AgentMessage::ToolResult(_) => {}
+        }
+    }
+
+    fn handle_agent_end_display(&self) {
+        self.stop_thinking_timer();
+        self.interaction.executing_tool_names.borrow_mut().clear();
+        self.interaction.executing_tool_started_at.borrow_mut().clear();
+        self.stop_tool_waiting_timer_if_idle();
+        if self.settings(|settings| settings.get_show_terminal_progress()) {
+            self.ui.terminal().borrow_mut().set_progress(false);
+        }
+        self.stop_working_loader();
+        crate::modes::interactive::working_editor::clear_working_editor(&mut *self.editor().borrow_mut());
+        self.discard_streaming_component();
+        self.clear_pending_tools();
+        self.ui.request_render();
+    }
+
+    fn handle_compaction_start_display(&self, event: crate::core::agent_session::CompactionStartEvent) {
+        self.stop_working_loader();
+        if self.settings(|settings| settings.get_show_terminal_progress()) {
+            self.ui.terminal().borrow_mut().set_progress(true);
+        }
+        let previous_escape = self.default_editor.borrow().on_escape.clone();
+        *self.interaction.auto_compaction_escape_handler.borrow_mut() = previous_escape;
+        let session = self.session();
+        self.default_editor.borrow_mut().on_escape = Some(Rc::new(move || {
+            session.abort_compaction();
+        }));
+        self.status_container.borrow_mut().clear();
+        *self.interaction.auto_compaction_source_hint.borrow_mut() = event.source_hint.clone();
+        let cancel_hint = js_format!(
+            "({} to cancel)",
+            crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt")
+        );
+        let label = format_compaction_start_label(&JsString::from(&event.reason), &cancel_hint);
+        let ui = Rc::clone(&self.ui);
+        let request_render: Rc<dyn Fn()> = Rc::new(move || {
+            ui.request_render();
+        });
+        let loader = component(Loader::new(
+            request_render,
+            Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Accent, text))),
+            Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
+            label,
+            Some(hidden_loader_indicator()),
+        ));
+        *self.interaction.auto_compaction_loader.borrow_mut() = Some(Rc::clone(&loader));
+        self.status_container.borrow_mut().add_child(loader);
+        self.set_prompt_activity(PromptActivitySource::Compaction, true);
+        self.ui.request_render();
+    }
+
+    fn handle_compaction_end_display(&self, event: crate::core::agent_session::CompactionEndEvent) {
+        if self.settings(|settings| settings.get_show_terminal_progress()) {
+            self.ui.terminal().borrow_mut().set_progress(false);
+        }
+        if let Some(handler) = self.interaction.auto_compaction_escape_handler.borrow_mut().take() {
+            self.default_editor.borrow_mut().on_escape = Some(handler);
+        }
+        if self.interaction.auto_compaction_loader.borrow().is_some() {
+            self.stop_auto_compaction_loader();
+            self.status_container.borrow_mut().clear();
+        }
+        self.set_prompt_activity(PromptActivitySource::Compaction, false);
+        if event.aborted {
+            if event.reason == "manual" {
+                self.show_error("Compaction cancelled");
+            } else {
+                self.show_status("Auto-compaction cancelled");
+            }
+        } else if let Some(result) = &event.result {
+            let source_log_message = format_compaction_source_log_message(result.source.as_ref());
+            self.rebuild_chat_after_compaction(result);
+            self.footer.borrow_mut().invalidate();
+            self.show_status(&source_log_message);
+        } else if let Some(error) = event.error_message.as_ref().filter(|error| !error.is_empty()) {
+            let source_hint = self.interaction.auto_compaction_source_hint.borrow().clone();
+            let failure_message =
+                format_compaction_failure_message(error, &JsString::from(&event.reason), source_hint.as_ref());
+            if event.reason == "manual" {
+                self.show_error(&failure_message);
+            } else {
+                self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
+                self.chat_container.borrow_mut().add_child(component(Text::new(
+                    with_theme(|theme| theme.fg(ThemeColor::Error, failure_message.clone())),
+                    1,
+                    0,
+                )));
+            }
+        }
+        *self.interaction.auto_compaction_source_hint.borrow_mut() = None;
+        self.sync_working_loader_visibility();
+        if let Some(mode) = with_mode(self.ui_id.get(), |mode| mode) {
+            tokio::task::spawn_local(async move {
+                mode.flush_compaction_queue(event.will_retry).await;
+            });
+        }
+        self.ui.request_render();
+    }
+
+    fn handle_retry_start_display(&self, event: crate::core::agent_session::AutoRetryStartEvent) {
+        let previous_escape = self.default_editor.borrow().on_escape.clone();
+        *self.interaction.retry_escape_handler.borrow_mut() = previous_escape;
+        let session = self.session();
+        self.default_editor.borrow_mut().on_escape = Some(Rc::new(move || {
+            session.abort_retry();
+        }));
+        self.status_container.borrow_mut().clear();
+        self.interaction.retry_countdown.borrow_mut().take();
+        let attempt = event.attempt;
+        let max_attempts = event.max_attempts;
+        let retry_message = move |seconds: f64| {
+            js_format!(
+                "Retrying ({}/{}) in {}s... ({} to cancel)",
+                attempt,
+                max_attempts,
+                pi_js_compat::number::js_number_to_string(seconds),
+                crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt")
+            )
+        };
+        let ui = Rc::clone(&self.ui);
+        let request_render: Rc<dyn Fn()> = Rc::new(move || {
+            ui.request_render();
+        });
+        let loader = component(Loader::new(
+            Rc::clone(&request_render),
+            Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Warning, text))),
+            Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
+            retry_message((event.delay_ms / 1000.0).ceil()),
+            Some(hidden_loader_indicator()),
+        ));
+        *self.interaction.retry_loader.borrow_mut() = Some(Rc::clone(&loader));
+        let tick_loader = Rc::clone(&loader);
+        let countdown = CountdownTimer::new(
+            event.delay_ms,
+            Some(request_render),
+            Rc::new(move |seconds| set_loader_message(&tick_loader, retry_message(seconds))),
+            Rc::new(|| {}),
+        );
+        *self.interaction.retry_countdown.borrow_mut() = Some(countdown);
+        self.status_container.borrow_mut().add_child(loader);
+        self.set_prompt_activity(PromptActivitySource::Retry, true);
+        self.ui.request_render();
+    }
+
+    fn handle_retry_end_display(&self, event: crate::core::agent_session::AutoRetryEndEvent) {
+        if let Some(handler) = self.interaction.retry_escape_handler.borrow_mut().take() {
+            self.default_editor.borrow_mut().on_escape = Some(handler);
+        }
+        self.interaction.retry_countdown.borrow_mut().take();
+        self.stop_retry_loader();
+        self.set_prompt_activity(PromptActivitySource::Retry, false);
+        if !event.success {
+            self.show_error(&js_format!(
+                "Retry failed after {} attempts: {}",
+                event.attempt,
+                event
+                    .final_error
+                    .as_ref()
+                    .filter(|error| !error.is_empty())
+                    .unwrap_or(&JsString::from("Unknown error"))
+            ));
+        }
+        self.ui.request_render();
     }
 
     fn format_provider_stream_retry_message(retry: &pi_ai::types::ProviderRetryEvent) -> JsString {
@@ -13369,7 +13758,7 @@ impl InteractiveMode {
             },
             None,
         );
-        *self.response_complete_notification.borrow_mut() = notification;
+        *self.interaction.response_complete_notification.borrow_mut() = notification;
     }
 
     /// `clearTranscriptTail`.
@@ -13382,7 +13771,7 @@ impl InteractiveMode {
 
     /// `moveStreamingComponentToChat`.
     fn move_streaming_component_to_chat(&self) {
-        let Some(component_ref) = self.streaming_component.borrow().clone() else {
+        let Some(component_ref) = self.interaction.streaming_component.borrow().clone() else {
             return;
         };
         self.clear_transcript_tail();
@@ -13399,12 +13788,12 @@ impl InteractiveMode {
 
     /// `discardStreamingComponent`.
     fn discard_streaming_component(&self) {
-        if self.streaming_component.borrow().is_none() {
+        if self.interaction.streaming_component.borrow().is_none() {
             return;
         }
         self.clear_transcript_tail();
-        *self.streaming_component.borrow_mut() = None;
-        *self.streaming_message.borrow_mut() = None;
+        *self.interaction.streaming_component.borrow_mut() = None;
+        *self.interaction.streaming_message.borrow_mut() = None;
     }
 }
 
@@ -14583,25 +14972,7 @@ mod ui_tests {
                 let (submitted, queued) = tokio::sync::oneshot::channel();
                 let runtime = mode.runtime.clone();
                 let target = js_path(&temp.path().join("worker"));
-                let worker = std::thread::spawn(move || {
-                    tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .unwrap()
-                        .block_on(async move {
-                            let mut relocation = Box::pin(runtime.relocate(&target, None));
-                            let mut submitted = Some(submitted);
-                            std::future::poll_fn(move |context| {
-                                let result = relocation.as_mut().poll(context);
-                                if let Some(submitted) = submitted.take() {
-                                    submitted.send(()).unwrap();
-                                }
-                                result
-                            })
-                            .await
-                            .unwrap();
-                        });
-                });
+                let worker = spawn_relocation_worker(runtime, target, submitted);
                 queued.await.unwrap();
                 let owner = tokio::task::spawn_local({
                     let runtime = mode.runtime.clone();
@@ -14631,6 +15002,32 @@ mod ui_tests {
                 assert!(mode.session().cwd().ends_with("/owner"));
             })
             .await;
+    }
+
+    fn spawn_relocation_worker(
+        runtime: AgentSessionRuntime,
+        target: JsString,
+        submitted: tokio::sync::oneshot::Sender<()>,
+    ) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async move {
+                    let mut relocation = Box::pin(runtime.relocate(&target, None));
+                    let mut submitted = Some(submitted);
+                    std::future::poll_fn(move |context| {
+                        let result = relocation.as_mut().poll(context);
+                        if let Some(submitted) = submitted.take() {
+                            submitted.send(()).unwrap();
+                        }
+                        result
+                    })
+                    .await
+                    .unwrap();
+                });
+        })
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -14732,23 +15129,7 @@ mod ui_tests {
         runtime_diagnostics: Vec<AgentSessionRuntimeDiagnostic>,
     }
 
-    async fn build_mode_with_extra_providers(
-        loader: Arc<dyn crate::core::resource_loader::ResourceLoader>,
-        initial_active_tool_names: Option<Vec<String>>,
-        settings: SettingsManager,
-        extra_providers: Vec<Arc<dyn pi_ai::models::Provider>>,
-        extra_credentials: serde_json::Map<String, Value>,
-        persist_session: bool,
-        setup: TestModeSetup,
-    ) -> (
-        Rc<InteractiveMode>,
-        Rc<RefCell<CaptureTerminal>>,
-        Arc<pi_ai::providers::faux::FauxProviderHandle>,
-        tempfile::TempDir,
-    ) {
-        init_dark_theme();
-        let temp = tempfile::tempdir().expect("temp dir");
-        let cwd = setup.cwd.clone().unwrap_or_else(|| temp.path().display().to_string());
+    fn fixture_faux_provider() -> Arc<pi_ai::providers::faux::FauxProviderHandle> {
         let faux = Arc::new(faux_provider(RegisterFauxProviderOptions {
             provider: Some("faux".to_owned()),
             api: Some("faux".to_owned()),
@@ -14781,6 +15162,132 @@ mod ui_tests {
             )
             .into(),
         ]);
+        faux
+    }
+
+    fn fixture_agent(faux: &pi_ai::providers::faux::FauxProviderHandle, session_manager: &SessionManager) -> Agent {
+        let model = faux.get_model(None).expect("faux model");
+        let stream_provider = Arc::clone(&faux.provider);
+        let messages = session_manager.build_session_context().messages;
+        Agent::new(AgentOptions {
+            initial_state: Some(AgentInitialState {
+                model: Some(model),
+                system_prompt: Some(JsString::default()),
+                thinking_level: Some(ThinkingLevel::Off),
+                tools: Some(Vec::new()),
+                messages: Some(messages),
+            }),
+            stream_fn: Some(Arc::new(
+                move |model: Model, context: Context, options: SimpleStreamOptions| {
+                    let stream = stream_provider.stream_simple(model, context, options);
+                    Box::pin(async move { stream.map_err(pi_agent_core::AgentError::from) })
+                },
+            )),
+            ..Default::default()
+        })
+        .expect("agent")
+    }
+
+    fn fixture_runtime_factory(
+        loader: &Arc<dyn crate::core::resource_loader::ResourceLoader>,
+        initial_active_tool_names: Option<Vec<String>>,
+        settings: SettingsManager,
+        model_registry: &ModelRegistry,
+        faux: &Arc<pi_ai::providers::faux::FauxProviderHandle>,
+        setup: &TestModeSetup,
+    ) -> crate::core::agent_session_runtime::CreateAgentSessionRuntimeFactory {
+        let model_registry = model_registry.clone();
+        let faux = faux.clone();
+        let loader = Arc::clone(loader);
+        let settings = Arc::new(Mutex::new(settings));
+        let observer = setup.runtime_request_observer.clone();
+        let failure = setup.runtime_factory_failure.clone();
+        let runtime_diagnostics = setup.runtime_diagnostics.clone();
+        Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
+            if let Some(observer) = &observer {
+                observer(&request);
+            }
+            let model_registry = model_registry.clone();
+            let faux = faux.clone();
+            let loader = Arc::clone(&loader);
+            let settings = Arc::clone(&settings);
+            let initial_active_tool_names = initial_active_tool_names.clone();
+            let failure = failure.clone();
+            let runtime_diagnostics = runtime_diagnostics.clone();
+            Box::pin(async move {
+                if let Some(failure) = failure.as_ref().and_then(|failure| failure.lock().unwrap().clone()) {
+                    return Err(failure);
+                }
+                let agent = fixture_agent(&faux, &request.session_manager);
+                let settings_manager = Arc::clone(&settings);
+                let session = AgentSession::new(AgentSessionConfig {
+                    agent,
+                    session_manager: Arc::new(Mutex::new(request.session_manager)),
+                    settings_manager: Arc::clone(&settings_manager),
+                    cwd: request.cwd.clone(),
+                    scoped_models: Vec::new(),
+                    resource_loader: Arc::clone(&loader),
+                    model_registry: model_registry.clone(),
+                    initial_active_tool_names,
+                    allowed_tool_names: None,
+                    excluded_tool_names: None,
+                    permission_prompt_tool: None,
+                    agent_dir: Some(request.agent_dir.clone()),
+                    control_db_path: Some(js_format!("{}/control.sqlite", request.agent_dir)),
+                    base_tools: Vec::new(),
+                    custom_tools: Vec::new(),
+                    custom_tool_definitions: Vec::new(),
+                    multi_agent_runtime_role: None,
+                    multi_agent_execution_capability: None,
+                    thinking_phase_timeout_ms: None,
+                    no_supervisor: None,
+                    supervisor_decision_requester: None,
+                    multi_agent_store: None,
+                    multi_agent_agent_id: None,
+                    multi_agent_parent_session_id: None,
+                    multi_agent_requires_agent_id: false,
+                    disable_runtime_coordination_inbound: false,
+                    on_shared_channel_message_delivered: None,
+                    extension_runner_ref: None,
+                    session_start_event: request.session_start_event,
+                })
+                .map_err(|error| error.to_string())?;
+                Ok(CreateAgentSessionRuntimeResult {
+                    session,
+                    services: AgentSessionServices {
+                        cwd: request.cwd,
+                        agent_dir: request.agent_dir,
+                        auth_storage: model_registry.auth_storage().clone(),
+                        model_registry,
+                        settings_manager,
+                        resource_loader: loader,
+                        diagnostics: runtime_diagnostics.clone(),
+                    },
+                    diagnostics: runtime_diagnostics,
+                    model_fallback_message: None,
+                })
+            }) as pi_ai::request::BoxFuture<'static, Result<CreateAgentSessionRuntimeResult, CallbackError>>
+        }) as crate::core::agent_session_runtime::CreateAgentSessionRuntimeFactory
+    }
+
+    async fn build_mode_with_extra_providers(
+        loader: Arc<dyn crate::core::resource_loader::ResourceLoader>,
+        initial_active_tool_names: Option<Vec<String>>,
+        settings: SettingsManager,
+        extra_providers: Vec<Arc<dyn pi_ai::models::Provider>>,
+        extra_credentials: serde_json::Map<String, Value>,
+        persist_session: bool,
+        setup: TestModeSetup,
+    ) -> (
+        Rc<InteractiveMode>,
+        Rc<RefCell<CaptureTerminal>>,
+        Arc<pi_ai::providers::faux::FauxProviderHandle>,
+        tempfile::TempDir,
+    ) {
+        init_dark_theme();
+        let temp = tempfile::tempdir().expect("temp dir");
+        let cwd = setup.cwd.clone().unwrap_or_else(|| temp.path().display().to_string());
+        let faux = fixture_faux_provider();
         let mut credentials = extra_credentials;
         credentials.insert(
             "faux".to_owned(),
@@ -14795,100 +15302,14 @@ mod ui_tests {
             scripted_registry::register_scripted_provider(&model_registry, provider);
         }
 
-        let factory = {
-            let model_registry = model_registry.clone();
-            let faux = faux.clone();
-            let loader = Arc::clone(&loader);
-            let settings = Arc::new(Mutex::new(settings));
-            let observer = setup.runtime_request_observer.clone();
-            let failure = setup.runtime_factory_failure.clone();
-            let runtime_diagnostics = setup.runtime_diagnostics.clone();
-            Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
-                if let Some(observer) = &observer {
-                    observer(&request);
-                }
-                let model_registry = model_registry.clone();
-                let faux = faux.clone();
-                let loader = Arc::clone(&loader);
-                let settings = Arc::clone(&settings);
-                let initial_active_tool_names = initial_active_tool_names.clone();
-                let failure = failure.clone();
-                let runtime_diagnostics = runtime_diagnostics.clone();
-                Box::pin(async move {
-                    if let Some(failure) = failure.as_ref().and_then(|failure| failure.lock().unwrap().clone()) {
-                        return Err(failure);
-                    }
-                    let model = faux.get_model(None).expect("faux model");
-                    let stream_provider = Arc::clone(&faux.provider);
-                    let messages = request.session_manager.build_session_context().messages;
-                    let agent = Agent::new(AgentOptions {
-                        initial_state: Some(AgentInitialState {
-                            model: Some(model),
-                            system_prompt: Some(JsString::default()),
-                            thinking_level: Some(ThinkingLevel::Off),
-                            tools: Some(Vec::new()),
-                            messages: Some(messages),
-                        }),
-                        stream_fn: Some(Arc::new(
-                            move |model: Model, context: Context, options: SimpleStreamOptions| {
-                                let stream = stream_provider.stream_simple(model, context, options);
-                                Box::pin(async move { stream.map_err(pi_agent_core::AgentError::from) })
-                            },
-                        )),
-                        ..Default::default()
-                    })
-                    .expect("agent");
-                    let settings_manager = Arc::clone(&settings);
-                    let session = AgentSession::new(AgentSessionConfig {
-                        agent,
-                        session_manager: Arc::new(Mutex::new(request.session_manager)),
-                        settings_manager: Arc::clone(&settings_manager),
-                        cwd: request.cwd.clone(),
-                        scoped_models: Vec::new(),
-                        resource_loader: Arc::clone(&loader),
-                        model_registry: model_registry.clone(),
-                        initial_active_tool_names,
-                        allowed_tool_names: None,
-                        excluded_tool_names: None,
-                        permission_prompt_tool: None,
-                        agent_dir: Some(request.agent_dir.clone()),
-                        control_db_path: Some(js_format!("{}/control.sqlite", request.agent_dir)),
-                        base_tools: Vec::new(),
-                        custom_tools: Vec::new(),
-                        custom_tool_definitions: Vec::new(),
-                        multi_agent_runtime_role: None,
-                        multi_agent_execution_capability: None,
-                        thinking_phase_timeout_ms: None,
-                        no_supervisor: None,
-                        supervisor_decision_requester: None,
-                        multi_agent_store: None,
-                        multi_agent_agent_id: None,
-                        multi_agent_parent_session_id: None,
-                        multi_agent_requires_agent_id: false,
-                        disable_runtime_coordination_inbound: false,
-                        on_shared_channel_message_delivered: None,
-                        extension_runner_ref: None,
-                        session_start_event: request.session_start_event,
-                    })
-                    .map_err(|error| error.to_string())?;
-                    Ok(CreateAgentSessionRuntimeResult {
-                        session,
-                        services: AgentSessionServices {
-                            cwd: request.cwd,
-                            agent_dir: request.agent_dir,
-                            auth_storage: model_registry.auth_storage().clone(),
-                            model_registry,
-                            settings_manager,
-                            resource_loader: loader,
-                            diagnostics: runtime_diagnostics.clone(),
-                        },
-                        diagnostics: runtime_diagnostics,
-                        model_fallback_message: None,
-                    })
-                })
-                    as pi_ai::request::BoxFuture<'static, Result<CreateAgentSessionRuntimeResult, CallbackError>>
-            }) as crate::core::agent_session_runtime::CreateAgentSessionRuntimeFactory
-        };
+        let factory = fixture_runtime_factory(
+            &loader,
+            initial_active_tool_names,
+            settings,
+            &model_registry,
+            &faux,
+            &setup,
+        );
         let session_manager = if persist_session {
             let session_dir = Path::new(&cwd).join("sessions").display().to_string();
             SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(&session_dir)), None)
@@ -15235,7 +15656,7 @@ mod ui_tests {
                             if event.reason == crate::core::extensions::SessionStartReason::Reload {
                                 with_mode(mode_id.load(Ordering::SeqCst),|mode| {
                                     let lines: Vec<_> = mode.chat_container.borrow_mut().render(120).into_iter().map(|line|pi_tui::utils::strip_terminal_sequences(&line).trim()).filter(|line|!line.is_empty()).map(|line|line.units().to_vec()).collect();
-                                    *snapshot.lock().unwrap() = Some(serde_json::json!({"lines":lines,"hidden":mode.hide_thinking_block.get(),"history":mode.default_editor.borrow().get_history().iter().map(|line|line.units().to_vec()).collect::<Vec<_>>()}));
+                                    *snapshot.lock().unwrap() = Some(serde_json::json!({"lines":lines,"hidden":mode.interaction.hide_thinking_block.get(),"history":mode.default_editor.borrow().get_history().iter().map(|line|line.units().to_vec()).collect::<Vec<_>>()}));
                                     mode.chat_container.borrow_mut().add_child(component(Text::new("extension reload message",0,0)));
                                 }).expect("session_start runs on live UI owner");
                             }
@@ -16292,61 +16713,7 @@ mod ui_tests {
     async fn autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                let extension_runtime = crate::core::extensions::create_extension_runtime();
-                let mut extensions = Vec::new();
-                for (index, name) in ["model", "model", "alpha", "alpha"].into_iter().enumerate() {
-                    let name = name.to_owned();
-                    let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
-                        api.register_command(name.clone(), None, None, Arc::new(|_, _| Box::pin(async { Ok(()) })))
-                            .unwrap();
-                        Box::pin(async { Ok(()) })
-                    });
-                    extensions.push(
-                        crate::core::extensions::load_extension_from_factory(
-                            factory,
-                            &"/tmp".into(),
-                            Arc::new(crate::core::event_bus::EventBusController::new()),
-                            extension_runtime.clone(),
-                            &JsString::from(format!("/tmp/autocomplete-shadow-{index}")),
-                        )
-                        .await
-                        .unwrap(),
-                    );
-                }
-                let prompts = ["model", "alpha", "solo", "reload"]
-                    .into_iter()
-                    .map(|name| {
-                        let file_path = JsString::from(format!("/virtual/prompts/{name}.md"));
-                        crate::core::prompt_templates::PromptTemplate {
-                            name: name.into(),
-                            description: JsString::from(format!("{name} template")),
-                            argument_hint: None,
-                            content: "template".into(),
-                            source_info: crate::core::source_info::create_synthetic_source_info(
-                                &file_path,
-                                &crate::core::source_info::SyntheticSourceInfoOptions {
-                                    source: "test".into(),
-                                    scope: None,
-                                    origin: None,
-                                    base_dir: None,
-                                },
-                            ),
-                            file_path,
-                        }
-                    })
-                    .collect();
-                let loader = Arc::new(StaticResourceLoader {
-                    prompts: crate::core::resource_loader::LoadedPrompts {
-                        prompts,
-                        diagnostics: Vec::new(),
-                    },
-                    extensions: Some(crate::core::extensions::LoadExtensionsResult {
-                        extensions,
-                        errors: Vec::new(),
-                        runtime: extension_runtime,
-                    }),
-                    ..Default::default()
-                });
+                let loader = autocomplete_shadow_loader().await;
                 let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
                 mode.settings_mut(|settings| settings.set_quiet_startup(true));
                 let _events = start(&mode).await;
@@ -16410,6 +16777,64 @@ mod ui_tests {
             .await;
     }
 
+    async fn autocomplete_shadow_loader() -> Arc<StaticResourceLoader> {
+        let extension_runtime = crate::core::extensions::create_extension_runtime();
+        let mut extensions = Vec::new();
+        for (index, name) in ["model", "model", "alpha", "alpha"].into_iter().enumerate() {
+            let name = name.to_owned();
+            let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
+                api.register_command(name.clone(), None, None, Arc::new(|_, _| Box::pin(async { Ok(()) })))
+                    .unwrap();
+                Box::pin(async { Ok(()) })
+            });
+            extensions.push(
+                crate::core::extensions::load_extension_from_factory(
+                    factory,
+                    &"/tmp".into(),
+                    Arc::new(crate::core::event_bus::EventBusController::new()),
+                    extension_runtime.clone(),
+                    &JsString::from(format!("/tmp/autocomplete-shadow-{index}")),
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        let prompts = ["model", "alpha", "solo", "reload"]
+            .into_iter()
+            .map(|name| {
+                let file_path = JsString::from(format!("/virtual/prompts/{name}.md"));
+                crate::core::prompt_templates::PromptTemplate {
+                    name: name.into(),
+                    description: JsString::from(format!("{name} template")),
+                    argument_hint: None,
+                    content: "template".into(),
+                    source_info: crate::core::source_info::create_synthetic_source_info(
+                        &file_path,
+                        &crate::core::source_info::SyntheticSourceInfoOptions {
+                            source: "test".into(),
+                            scope: None,
+                            origin: None,
+                            base_dir: None,
+                        },
+                    ),
+                    file_path,
+                }
+            })
+            .collect();
+        Arc::new(StaticResourceLoader {
+            prompts: crate::core::resource_loader::LoadedPrompts {
+                prompts,
+                diagnostics: Vec::new(),
+            },
+            extensions: Some(crate::core::extensions::LoadExtensionsResult {
+                extensions,
+                errors: Vec::new(),
+                runtime: extension_runtime,
+            }),
+            ..Default::default()
+        })
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn model_argument_completions_promote_the_exact_provider_reference() {
         tokio::task::LocalSet::new()
@@ -16446,39 +16871,7 @@ mod ui_tests {
             .run_until(async {
                 let temp = tempfile::tempdir().unwrap();
                 let models_path = temp.path().join("models.json");
-                let models_config = |disabled: &[&str]| {
-                    serde_json::json!({
-                        "providers": {
-                            "faux": {
-                                "api": "openai-completions",
-                                "baseUrl": "https://fixture.invalid/v1",
-                                "apiKey": "fixture-key",
-                                "disabledModels": disabled,
-                                "models": [
-                                    {
-                                        "id": "faux-1",
-                                        "name": "Faux Model",
-                                        "reasoning": true,
-                                        "input": ["text"],
-                                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-                                        "contextWindow": 4096,
-                                        "maxTokens": 1024
-                                    },
-                                    {
-                                        "id": "faux-2",
-                                        "name": "Blocked Model",
-                                        "reasoning": false,
-                                        "input": ["text"],
-                                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-                                        "contextWindow": 4096,
-                                        "maxTokens": 1024
-                                    }
-                                ]
-                            }
-                        }
-                    })
-                };
-                std::fs::write(&models_path, models_config(&[]).to_string()).unwrap();
+                std::fs::write(&models_path, model_completion_fixture_config(&[]).to_string()).unwrap();
                 let registry = ModelRegistry::create(
                     AuthStorage::in_memory([] as [(&str, Value); 0]),
                     Some(models_path.display().to_string().into()),
@@ -16486,7 +16879,7 @@ mod ui_tests {
                 .unwrap();
                 let blocked_model = registry.find("faux", "faux-2").unwrap();
                 let enabled_model = registry.find("faux", "faux-1").unwrap();
-                std::fs::write(&models_path, models_config(&["faux-2"]).to_string()).unwrap();
+                std::fs::write(&models_path, model_completion_fixture_config(&["faux-2"]).to_string()).unwrap();
                 registry.refresh().unwrap();
 
                 let setup = TestModeSetup {
@@ -16504,25 +16897,6 @@ mod ui_tests {
                 )
                 .await;
                 let provider = mode.create_base_autocomplete_provider();
-                let read_completions = |provider: Rc<dyn AutocompleteProvider>| async move {
-                    let line = JsString::from("/model faux/");
-                    provider
-                        .get_suggestions(
-                            vec![line.clone()],
-                            0,
-                            line.len(),
-                            pi_tui::autocomplete::AutocompleteOptions {
-                                signal: Default::default(),
-                                force: true,
-                            },
-                        )
-                        .await
-                        .unwrap()
-                        .items
-                        .into_iter()
-                        .map(|item| item.label.to_utf8().unwrap())
-                        .collect::<Vec<_>>()
-                };
 
                 let available_candidates = mode.get_model_candidates().unwrap();
                 assert_eq!(
@@ -16532,7 +16906,7 @@ mod ui_tests {
                         .collect::<Vec<_>>(),
                     ["faux-1"]
                 );
-                assert_eq!(read_completions(provider.clone()).await, ["faux-1"]);
+                assert_eq!(read_model_fixture_completions(provider.clone()).await, ["faux-1"]);
 
                 let mut stale_name_model = enabled_model.clone();
                 stale_name_model.name = "Stale scoped value".into();
@@ -16560,7 +16934,7 @@ mod ui_tests {
                     .collect::<Vec<_>>();
                 assert_eq!(scoped_ids, ["faux-1"]);
                 assert_eq!(scoped_candidates[0].name, "Faux Model");
-                assert_eq!(read_completions(provider).await, ["faux-1"]);
+                assert_eq!(read_model_fixture_completions(provider).await, ["faux-1"]);
                 assert!(
                     crate::core::model_resolver::find_exact_model_reference_match(
                         &JsString::from("faux/faux-2"),
@@ -16578,6 +16952,59 @@ mod ui_tests {
                 mode.stop().unwrap();
             })
             .await;
+    }
+
+    fn model_completion_fixture_config(disabled: &[&str]) -> Value {
+        serde_json::json!({
+            "providers": {
+                "faux": {
+                    "api": "openai-completions",
+                    "baseUrl": "https://fixture.invalid/v1",
+                    "apiKey": "fixture-key",
+                    "disabledModels": disabled,
+                    "models": [
+                        {
+                            "id": "faux-1",
+                            "name": "Faux Model",
+                            "reasoning": true,
+                            "input": ["text"],
+                            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                            "contextWindow": 4096,
+                            "maxTokens": 1024
+                        },
+                        {
+                            "id": "faux-2",
+                            "name": "Blocked Model",
+                            "reasoning": false,
+                            "input": ["text"],
+                            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                            "contextWindow": 4096,
+                            "maxTokens": 1024
+                        }
+                    ]
+                }
+            }
+        })
+    }
+
+    async fn read_model_fixture_completions(provider: Rc<dyn AutocompleteProvider>) -> Vec<String> {
+        let line = JsString::from("/model faux/");
+        provider
+            .get_suggestions(
+                vec![line.clone()],
+                0,
+                line.len(),
+                pi_tui::autocomplete::AutocompleteOptions {
+                    signal: Default::default(),
+                    force: true,
+                },
+            )
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|item| item.label.to_utf8().unwrap())
+            .collect::<Vec<_>>()
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -16903,34 +17330,7 @@ mod ui_tests {
     async fn tmpdir_clipboard_and_share_consumers_match_frozen_mutable_environment() {
         const CHILD: &str = "PI_TMPDIR_CONSUMER_CHILD";
         let Some(operation) = std::env::var(CHILD).ok() else {
-            let mut failures = Vec::new();
-            for operation in ["powershell", "image", "image-text", "share"] {
-                let sandbox = tempfile::tempdir().unwrap();
-                let before = sandbox.path().join("before");
-                let after = sandbox.path().join("after-😀");
-                let bin = sandbox.path().join("bin");
-                for path in [&before, &after, &bin] {
-                    std::fs::create_dir(path).unwrap();
-                }
-                let fixture = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"))
-                    .join("tests/fixtures/tmpdir_consumers.py");
-                for program in ["wl-paste", "xclip", "wslpath", "gh"] {
-                    let path = bin.join(program);
-                    std::fs::copy(&fixture, &path).unwrap();
-                    use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
-                }
-                let output=std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact","modes::interactive::interactive_mode::ui_tests::tmpdir_clipboard_and_share_consumers_match_frozen_mutable_environment","--nocapture"])
-                    .env(CHILD,operation).env("PATH",std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap()).env("PI_TMPDIR_PROBE_OPERATION",operation).env("PI_TMPDIR_PROBE_REPORT",sandbox.path().join("report.json")).env("PI_TMPDIR_PROBE_AFTER",&after).env("PI_TMPDIR_PROBE_BIN",&bin).env("TMPDIR",before).env_remove("TMP").env_remove("TEMP").output().unwrap();
-                if !output.status.success() {
-                    failures.push(format!(
-                        "{operation}:stdout {} stderr {}",
-                        String::from_utf8_lossy(&output.stdout),
-                        String::from_utf8_lossy(&output.stderr)
-                    ));
-                }
-            }
-            assert!(failures.is_empty(), "{}", failures.join("\n"));
+            assert_tmpdir_consumer_children(CHILD);
             return;
         };
         tokio::task::LocalSet::new()
@@ -16969,76 +17369,8 @@ mod ui_tests {
                     }
                     let expected = source.request(&serde_json::json!({"operation":operation,"env":environment}));
                     assert_eq!(expected["ok"], true, "{expected}");
-                    let path = if operation == "powershell" {
-                        let environment = crate::utils::clipboard_image::ClipboardEnvironment::from_process();
-                        let result = crate::utils::clipboard_image::read_clipboard_image(&environment, None)
-                            .await
-                            .unwrap();
-                        assert!(result.is_none());
-                        let observed: serde_json::Value =
-                            serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
-                        JsString::from(observed["path"].as_str().unwrap())
-                    } else {
-                        let (mode, _terminal, _faux, _temp) = if operation == "share" {
-                            build_mode_with_persisted_session().await
-                        } else {
-                            build_mode().await
-                        };
-                        let _events = start(&mode).await;
-                        if operation == "image-text" {
-                            mode.editor()
-                                .borrow_mut()
-                                .set_text(&JsString::from("original"))
-                                .unwrap();
-                            mode.handle_clipboard_paste().await;
-                            assert_eq!(expected["output"]["unchanged"], true);
-                            assert_eq!(
-                                mode.editor().borrow().get_text().unwrap(),
-                                "original",
-                                "frozen image-only paste ignores text clipboard"
-                            );
-                            mode.stop().unwrap();
-                            continue;
-                        }
-                        let path = if operation == "image" {
-                            mode.handle_clipboard_paste().await;
-                            let path = mode.editor().borrow().get_text().unwrap();
-                            assert_eq!(
-                                std::fs::read(encode_node_utf8(&path)).unwrap(),
-                                b"clipboard-image-bytes"
-                            );
-                            path
-                        } else {
-                            mode.session()
-                                .session_manager()
-                                .append_message(AgentMessage::User(pi_ai::types::UserMessage {
-                                    role: pi_ai::types::UserRole::Tag,
-                                    content: pi_ai::types::UserContent::Text("share fixture".into()),
-                                    input_source: None,
-                                    provider_native: None,
-                                    timestamp: 0.0,
-                                }))
-                                .unwrap();
-                            mode.session()
-                                .session_manager()
-                                .append_message(AgentMessage::Assistant(Box::new(AssistantMessage::empty(
-                                    "faux", "faux", "faux-1", 1.0,
-                                ))))
-                                .unwrap();
-                            mode.handle_share_command_with_program(&JsString::from(bin.join("gh").to_str().unwrap()))
-                                .await;
-                            let bytes = std::fs::read(&report).unwrap_or_else(|error| {
-                                panic!(
-                                    "share fixture did not reach gist call: {error}; frame {:?}",
-                                    mode.chat_container.borrow_mut().render(200)
-                                )
-                            });
-                            let observed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-                            assert_eq!(observed["exists"], true);
-                            JsString::from(observed["path"].as_str().unwrap())
-                        };
-                        mode.stop().unwrap();
-                        path
+                    let Some(path) = observe_tmpdir_consumer_path(&operation, &bin, &report, &expected).await else {
+                        continue;
                     };
                     let actual = crate::utils::paths::node_dirname(&path);
                     let expected = JsString::from(expected["output"]["root"].as_str().unwrap());
@@ -17057,9 +17389,119 @@ mod ui_tests {
             .await;
     }
 
+    fn assert_tmpdir_consumer_children(child_env: &str) {
+        let mut failures = Vec::new();
+        for operation in ["powershell", "image", "image-text", "share"] {
+            let sandbox = tempfile::tempdir().unwrap();
+            let before = sandbox.path().join("before");
+            let after = sandbox.path().join("after-😀");
+            let bin = sandbox.path().join("bin");
+            for path in [&before, &after, &bin] {
+                std::fs::create_dir(path).unwrap();
+            }
+            let fixture = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"))
+                .join("tests/fixtures/tmpdir_consumers.py");
+            for program in ["wl-paste", "xclip", "wslpath", "gh"] {
+                let path = bin.join(program);
+                std::fs::copy(&fixture, &path).unwrap();
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let output=std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact","modes::interactive::interactive_mode::ui_tests::tmpdir_clipboard_and_share_consumers_match_frozen_mutable_environment","--nocapture"])
+                .env(child_env,operation).env("PATH",std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap()).env("PI_TMPDIR_PROBE_OPERATION",operation).env("PI_TMPDIR_PROBE_REPORT",sandbox.path().join("report.json")).env("PI_TMPDIR_PROBE_AFTER",&after).env("PI_TMPDIR_PROBE_BIN",&bin).env("TMPDIR",before).env_remove("TMP").env_remove("TEMP").output().unwrap();
+            if !output.status.success() {
+                failures.push(format!(
+                    "{operation}:stdout {} stderr {}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    async fn observe_tmpdir_consumer_path(
+        operation: &str,
+        bin: &Path,
+        report: &Path,
+        expected: &serde_json::Value,
+    ) -> Option<JsString> {
+        let path = if operation == "powershell" {
+            let environment = crate::utils::clipboard_image::ClipboardEnvironment::from_process();
+            let result = crate::utils::clipboard_image::read_clipboard_image(&environment, None)
+                .await
+                .unwrap();
+            assert!(result.is_none());
+            let observed: serde_json::Value = serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
+            JsString::from(observed["path"].as_str().unwrap())
+        } else {
+            let (mode, _terminal, _faux, _temp) = if operation == "share" {
+                build_mode_with_persisted_session().await
+            } else {
+                build_mode().await
+            };
+            let _events = start(&mode).await;
+            if operation == "image-text" {
+                mode.editor()
+                    .borrow_mut()
+                    .set_text(&JsString::from("original"))
+                    .unwrap();
+                mode.handle_clipboard_paste().await;
+                assert_eq!(expected["output"]["unchanged"], true);
+                assert_eq!(
+                    mode.editor().borrow().get_text().unwrap(),
+                    "original",
+                    "frozen image-only paste ignores text clipboard"
+                );
+                mode.stop().unwrap();
+                return None;
+            }
+            let path = if operation == "image" {
+                mode.handle_clipboard_paste().await;
+                let path = mode.editor().borrow().get_text().unwrap();
+                assert_eq!(
+                    std::fs::read(encode_node_utf8(&path)).unwrap(),
+                    b"clipboard-image-bytes"
+                );
+                path
+            } else {
+                mode.session()
+                    .session_manager()
+                    .append_message(AgentMessage::User(pi_ai::types::UserMessage {
+                        role: pi_ai::types::UserRole::Tag,
+                        content: pi_ai::types::UserContent::Text("share fixture".into()),
+                        input_source: None,
+                        provider_native: None,
+                        timestamp: 0.0,
+                    }))
+                    .unwrap();
+                mode.session()
+                    .session_manager()
+                    .append_message(AgentMessage::Assistant(Box::new(AssistantMessage::empty(
+                        "faux", "faux", "faux-1", 1.0,
+                    ))))
+                    .unwrap();
+                mode.handle_share_command_with_program(&JsString::from(bin.join("gh").to_str().unwrap()))
+                    .await;
+                let bytes = std::fs::read(report).unwrap_or_else(|error| {
+                    panic!(
+                        "share fixture did not reach gist call: {error}; frame {:?}",
+                        mode.chat_container.borrow_mut().render(200)
+                    )
+                });
+                let observed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(observed["exists"], true);
+                JsString::from(observed["path"].as_str().unwrap())
+            };
+            mode.stop().unwrap();
+            path
+        };
+        Some(path)
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn loaded_diagnostic_sections_match_frozen_skill_prompt_extension_theme_order() {
-        use pi_js_compat::js_json::{JsObject, JsValue, to_value};
+        use pi_js_compat::js_json::{JsValue, to_value};
         tokio::task::LocalSet::new()
             .run_until(async {
                 let diagnostic = |message: JsString, path: &str| ResourceDiagnostic {
@@ -17112,38 +17554,9 @@ mod ui_tests {
                 let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
                 mode.settings_mut(|settings| settings.set_quiet_startup(true));
                 let _events = start(&mode).await;
-                let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS
-                    .iter()
-                    .map(|name| ((*name).into(), crate::modes::interactive::theme::ColorValue::Index(0.0)))
-                    .collect();
-                crate::modes::interactive::theme::set_theme_instance(Arc::new(
-                    Theme::new(
-                        &colors,
-                        &[],
-                        crate::modes::interactive::theme::ColorMode::Color256,
-                        None,
-                        None,
-                    )
-                    .unwrap(),
-                ));
-                let commands = mode
-                    .session()
-                    .extension_runner()
-                    .get_registered_commands()
-                    .into_iter()
-                    .map(|command| {
-                        JsValue::Object(JsObject::from([
-                            ("name".into(), JsValue::String(command.name)),
-                            ("invocationName".into(), JsValue::String(command.invocation_name)),
-                            ("sourceInfo".into(), to_value(&command.source_info).unwrap()),
-                        ]))
-                    })
-                    .collect();
-                let mut request = JsValue::from(
-                    serde_json::json!({"width":160,"colors":crate::modes::interactive::theme::REQUIRED_COLORS}),
-                );
+                init_zero_index_theme();
+                let mut request = registered_command_oracle_request(&mode);
                 let fields = request.as_object_mut().unwrap();
-                fields.insert("commands".into(), JsValue::Array(commands));
                 fields.insert("skillDiagnostics".into(), to_value(&skill_diagnostics).unwrap());
                 fields.insert("promptDiagnostics".into(), to_value(&prompt_diagnostics).unwrap());
                 fields.insert("themeDiagnostics".into(), to_value(&theme_diagnostics).unwrap());
@@ -17176,9 +17589,50 @@ mod ui_tests {
             .await;
     }
 
+    fn init_zero_index_theme() {
+        let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS
+            .iter()
+            .map(|name| ((*name).into(), crate::modes::interactive::theme::ColorValue::Index(0.0)))
+            .collect();
+        crate::modes::interactive::theme::set_theme_instance(Arc::new(
+            Theme::new(
+                &colors,
+                &[],
+                crate::modes::interactive::theme::ColorMode::Color256,
+                None,
+                None,
+            )
+            .unwrap(),
+        ));
+    }
+
+    fn registered_command_oracle_request(mode: &InteractiveMode) -> JsValue {
+        use pi_js_compat::js_json::{JsObject, JsValue, to_value};
+        let commands = mode
+            .session()
+            .extension_runner()
+            .get_registered_commands()
+            .into_iter()
+            .map(|command| {
+                JsValue::Object(JsObject::from([
+                    ("name".into(), JsValue::String(command.name)),
+                    ("invocationName".into(), JsValue::String(command.invocation_name)),
+                    ("sourceInfo".into(), to_value(&command.source_info).unwrap()),
+                ]))
+            })
+            .collect();
+        let mut request =
+            JsValue::from(serde_json::json!({"width":160,"colors":crate::modes::interactive::theme::REQUIRED_COLORS}));
+        request
+            .as_object_mut()
+            .unwrap()
+            .insert("commands".into(), JsValue::Array(commands));
+        request
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn rank5_builtin_conflicts_render_frozen_registered_command_diagnostics() {
-        use pi_js_compat::js_json::{JsObject, JsValue, to_value};
+        use pi_js_compat::js_json::JsValue;
         tokio::task::LocalSet::new()
             .run_until(async {
                 let mut source = crate::test_oracle::TsOracle::spawn(
@@ -17228,40 +17682,8 @@ mod ui_tests {
                     let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
                     mode.settings_mut(|settings| settings.set_quiet_startup(true));
                     let _events = start(&mode).await;
-                    let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS
-                        .iter()
-                        .map(|name| ((*name).into(), crate::modes::interactive::theme::ColorValue::Index(0.0)))
-                        .collect();
-                    crate::modes::interactive::theme::set_theme_instance(Arc::new(
-                        Theme::new(
-                            &colors,
-                            &[],
-                            crate::modes::interactive::theme::ColorMode::Color256,
-                            None,
-                            None,
-                        )
-                        .unwrap(),
-                    ));
-                    let commands = mode
-                        .session()
-                        .extension_runner()
-                        .get_registered_commands()
-                        .into_iter()
-                        .map(|command| {
-                            JsValue::Object(JsObject::from([
-                                ("name".into(), JsValue::String(command.name)),
-                                ("invocationName".into(), JsValue::String(command.invocation_name)),
-                                ("sourceInfo".into(), to_value(&command.source_info).unwrap()),
-                            ]))
-                        })
-                        .collect();
-                    let mut request = JsValue::from(
-                        serde_json::json!({"width":160,"colors":crate::modes::interactive::theme::REQUIRED_COLORS}),
-                    );
-                    request
-                        .as_object_mut()
-                        .unwrap()
-                        .insert("commands".into(), JsValue::Array(commands));
+                    init_zero_index_theme();
+                    let request = registered_command_oracle_request(&mode);
                     let expected = source.request(&request);
                     assert_eq!(
                         expected.get("ok").and_then(JsValue::as_bool),
@@ -17385,20 +17807,7 @@ mod ui_tests {
                 });
                 let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
                 let _events = start(&mode).await;
-                let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS
-                    .iter()
-                    .map(|name| ((*name).into(), crate::modes::interactive::theme::ColorValue::Index(0.0)))
-                    .collect();
-                crate::modes::interactive::theme::set_theme_instance(Arc::new(
-                    Theme::new(
-                        &colors,
-                        &[],
-                        crate::modes::interactive::theme::ColorMode::Color256,
-                        None,
-                        None,
-                    )
-                    .unwrap(),
-                ));
+                init_zero_index_theme();
                 let mut request = JsValue::from(
                     serde_json::json!({"width":100,"colors":crate::modes::interactive::theme::REQUIRED_COLORS}),
                 );
@@ -18005,6 +18414,7 @@ mod ui_tests {
                 }
                 mode.handle_ui_requests().await;
                 let widgets: Vec<_> = mode
+                    .interaction
                     .extension_widgets_above
                     .borrow()
                     .values()
@@ -19351,10 +19761,10 @@ mod ui_tests {
                 mode.set_prompt_activity(PromptActivitySource::SummaryMaterialization, false);
                 assert!(!working(&mode));
 
-                mode.working_visible.set(false);
+                mode.interaction.working_visible.set(false);
                 mode.set_prompt_activity(PromptActivitySource::Compaction, true);
                 assert!(!working(&mode), "hidden working state must not animate");
-                mode.working_visible.set(true);
+                mode.interaction.working_visible.set(true);
                 mode.set_prompt_activity(PromptActivitySource::Compaction, false);
             })
             .await;
@@ -19785,68 +20195,7 @@ mod ui_tests {
     async fn concurrent_share_commands_keep_exports_separate() {
         const CHILD: &str = "PI_CONCURRENT_SHARE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            let sandbox = tempfile::tempdir().unwrap();
-            let gh = sandbox.path().join("gh");
-            let uploads = sandbox.path().join("uploads.jsonl");
-            std::fs::write(
-                &gh,
-                "#!/usr/bin/env python3\nimport base64, json, os, sys, time\nif sys.argv[1:3] == ['auth', 'status']:\n    raise SystemExit(0)\ntime.sleep(0.3)\npath = sys.argv[4]\ntry:\n    with open(path, encoding='utf-8') as source:\n        html = source.read()\n    encoded = html.split('<script id=\\\"session-data\\\" type=\\\"application/json\\\">', 1)[1].split('</script>', 1)[0]\n    data = base64.b64decode(encoded).decode('utf-8')\n    record = {'path': path, 'length': len(html), 'markers': [marker for marker in ('share-session-a', 'share-session-b') if marker in data]}\nexcept OSError as error:\n    record = {'path': path, 'error': str(error)}\nwith open(os.environ['PI_SHARE_UPLOADS'], 'a', encoding='utf-8') as output:\n    output.write(json.dumps(record) + '\\n')\nprint('https://gist.github.com/alice/id')\n",
-            )
-            .unwrap();
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
-            let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "modes::interactive::interactive_mode::ui_tests::concurrent_share_commands_keep_exports_separate",
-                    "--nocapture",
-                ])
-                .env(CHILD, "1")
-                .env("TMPDIR", sandbox.path())
-                .env("PI_SHARE_GH", &gh)
-                .env("PI_SHARE_UPLOADS", &uploads)
-                .output()
-                .unwrap();
-            assert!(
-                child.status.success(),
-                "child stdout: {}\\nchild stderr: {}",
-                String::from_utf8_lossy(&child.stdout),
-                String::from_utf8_lossy(&child.stderr)
-            );
-            let uploaded: Vec<serde_json::Value> = std::fs::read_to_string(&uploads)
-                .unwrap()
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
-            let mut paths: Vec<_> = uploaded
-                .iter()
-                .map(|record| record["path"].as_str().unwrap().to_owned())
-                .collect();
-            paths.sort();
-            assert_eq!(paths.len(), 2, "{uploaded:?}");
-            assert_ne!(paths[0], paths[1], "each share uses its own export path: {uploaded:?}");
-            assert!(
-                uploaded.iter().all(|record| {
-                    record["length"].as_u64().is_some_and(|length| length > 0) && record.get("error").is_none()
-                }),
-                "{uploaded:?}"
-            );
-            let mut markers: Vec<Vec<String>> = uploaded
-                .iter()
-                .map(|record| serde_json::from_value(record["markers"].clone()).unwrap())
-                .collect();
-            markers.sort();
-            assert_eq!(
-                markers,
-                vec![vec!["share-session-a".to_owned()], vec!["share-session-b".to_owned()]],
-                "each gist must read its own session export: {uploaded:?}"
-            );
-            let mut leftovers: Vec<_> = std::fs::read_dir(sandbox.path())
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                .collect();
-            leftovers.sort();
-            assert_eq!(leftovers, ["gh", "uploads.jsonl"]);
+            assert_concurrent_share_parent(CHILD);
             return;
         }
 
@@ -19896,6 +20245,72 @@ mod ui_tests {
                 second.stop().unwrap();
             })
             .await;
+    }
+
+    #[cfg(unix)]
+    fn assert_concurrent_share_parent(child_env: &str) {
+        let sandbox = tempfile::tempdir().unwrap();
+        let gh = sandbox.path().join("gh");
+        let uploads = sandbox.path().join("uploads.jsonl");
+        std::fs::write(
+            &gh,
+            "#!/usr/bin/env python3\nimport base64, json, os, sys, time\nif sys.argv[1:3] == ['auth', 'status']:\n    raise SystemExit(0)\ntime.sleep(0.3)\npath = sys.argv[4]\ntry:\n    with open(path, encoding='utf-8') as source:\n        html = source.read()\n    encoded = html.split('<script id=\\\"session-data\\\" type=\\\"application/json\\\">', 1)[1].split('</script>', 1)[0]\n    data = base64.b64decode(encoded).decode('utf-8')\n    record = {'path': path, 'length': len(html), 'markers': [marker for marker in ('share-session-a', 'share-session-b') if marker in data]}\nexcept OSError as error:\n    record = {'path': path, 'error': str(error)}\nwith open(os.environ['PI_SHARE_UPLOADS'], 'a', encoding='utf-8') as output:\n    output.write(json.dumps(record) + '\\n')\nprint('https://gist.github.com/alice/id')\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "modes::interactive::interactive_mode::ui_tests::concurrent_share_commands_keep_exports_separate",
+                "--nocapture",
+            ])
+            .env(child_env, "1")
+            .env("TMPDIR", sandbox.path())
+            .env("PI_SHARE_GH", &gh)
+            .env("PI_SHARE_UPLOADS", &uploads)
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "child stdout: {}\\nchild stderr: {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        let uploaded: Vec<serde_json::Value> = std::fs::read_to_string(&uploads)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let mut paths: Vec<_> = uploaded
+            .iter()
+            .map(|record| record["path"].as_str().unwrap().to_owned())
+            .collect();
+        paths.sort();
+        assert_eq!(paths.len(), 2, "{uploaded:?}");
+        assert_ne!(paths[0], paths[1], "each share uses its own export path: {uploaded:?}");
+        assert!(
+            uploaded.iter().all(|record| {
+                record["length"].as_u64().is_some_and(|length| length > 0) && record.get("error").is_none()
+            }),
+            "{uploaded:?}"
+        );
+        let mut markers: Vec<Vec<String>> = uploaded
+            .iter()
+            .map(|record| serde_json::from_value(record["markers"].clone()).unwrap())
+            .collect();
+        markers.sort();
+        assert_eq!(
+            markers,
+            vec![vec!["share-session-a".to_owned()], vec!["share-session-b".to_owned()]],
+            "each gist must read its own session export: {uploaded:?}"
+        );
+        let mut leftovers: Vec<_> = std::fs::read_dir(sandbox.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        leftovers.sort();
+        assert_eq!(leftovers, ["gh", "uploads.jsonl"]);
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -20200,7 +20615,7 @@ mod ui_tests {
                 clock.install(&mode);
                 let loader = mode.create_working_loader(mode.get_working_loader_indicator(WorkingLoaderView::Main));
                 *mode.loading_animation.borrow_mut() = Some(Rc::clone(&loader));
-                *mode.working_loader_view.borrow_mut() = Some(WorkingLoaderView::Main);
+                *mode.interaction.working_loader_view.borrow_mut() = Some(WorkingLoaderView::Main);
                 mode.status_container.borrow_mut().add_child(loader);
 
                 mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart))
@@ -20346,7 +20761,7 @@ mod ui_tests {
 
                 assert!(mode.select_agent_view(&child_id).unwrap());
                 let notification_closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                *mode.response_complete_notification.borrow_mut() =
+                *mode.interaction.response_complete_notification.borrow_mut() =
                     Some(Box::new(RecordingNotificationHandle(Arc::clone(&notification_closed))));
                 mode.handle_event(AgentSessionEvent::Agent(AgentEvent::AgentStart))
                     .await;
@@ -20635,8 +21050,11 @@ mod ui_tests {
                     status.contains("Compacting context... (escape to cancel)"),
                     "{status:?}"
                 );
-                assert!(mode.auto_compaction_loader.borrow().is_some());
-                assert_eq!(mode.auto_compaction_source_hint.borrow().as_ref(), Some(&source_hint));
+                assert!(mode.interaction.auto_compaction_loader.borrow().is_some());
+                assert_eq!(
+                    mode.interaction.auto_compaction_source_hint.borrow().as_ref(),
+                    Some(&source_hint)
+                );
                 assert_eq!(*terminal.borrow().progress, vec![true]);
 
                 let escape = mode.default_editor.borrow().on_escape.clone().expect("escape handler");
@@ -20658,7 +21076,7 @@ mod ui_tests {
                 )))
                 .await;
 
-                assert!(mode.auto_compaction_loader.borrow().is_none());
+                assert!(mode.interaction.auto_compaction_loader.borrow().is_none());
                 assert!(status_text(&mode).is_empty());
                 assert_eq!(*terminal.borrow().progress, vec![true, false]);
                 assert!(chat_text(&mode).contains("Compaction cancelled"));
@@ -20684,35 +21102,7 @@ mod ui_tests {
             .run_until(async {
                 let (mode, _terminal, _faux, _temp) = build_mode().await;
                 let _events = start(&mode).await;
-                let local_source = compaction_source(
-                    crate::core::compaction::CompactionSourceType::Local,
-                    "anthropic",
-                    "claude-sonnet-4-5",
-                );
-                mode.handle_event(AgentSessionEvent::CompactionStart(
-                    crate::core::agent_session::CompactionStartEvent {
-                        event_type: "compaction_start",
-                        reason: "manual".to_owned(),
-                        source_hint: Some(local_source.clone()),
-                    },
-                ))
-                .await;
-                mode.handle_event(AgentSessionEvent::CompactionEnd(Box::new(
-                    crate::core::agent_session::CompactionEndEvent {
-                        event_type: "compaction_end",
-                        reason: "manual".to_owned(),
-                        result: Some(compaction_result(Some(local_source.clone()))),
-                        aborted: false,
-                        will_retry: false,
-                        error_message: None,
-                    },
-                )))
-                .await;
-                let chat = chat_text(&mode);
-                assert!(
-                    chat.contains("Compaction completed (anthropic/claude-sonnet-4-5)"),
-                    "{chat:?}"
-                );
+                assert_successful_compaction_source(&mode).await;
 
                 mode.handle_event(AgentSessionEvent::CompactionStart(
                     crate::core::agent_session::CompactionStartEvent {
@@ -20791,6 +21181,38 @@ mod ui_tests {
             .await;
     }
 
+    async fn assert_successful_compaction_source(mode: &Rc<InteractiveMode>) {
+        let local_source = compaction_source(
+            crate::core::compaction::CompactionSourceType::Local,
+            "anthropic",
+            "claude-sonnet-4-5",
+        );
+        mode.handle_event(AgentSessionEvent::CompactionStart(
+            crate::core::agent_session::CompactionStartEvent {
+                event_type: "compaction_start",
+                reason: "manual".to_owned(),
+                source_hint: Some(local_source.clone()),
+            },
+        ))
+        .await;
+        mode.handle_event(AgentSessionEvent::CompactionEnd(Box::new(
+            crate::core::agent_session::CompactionEndEvent {
+                event_type: "compaction_end",
+                reason: "manual".to_owned(),
+                result: Some(compaction_result(Some(local_source.clone()))),
+                aborted: false,
+                will_retry: false,
+                error_message: None,
+            },
+        )))
+        .await;
+        let chat = chat_text(mode);
+        assert!(
+            chat.contains("Compaction completed (anthropic/claude-sonnet-4-5)"),
+            "{chat:?}"
+        );
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn child_view_overrides_the_footer_session() {
         let local = tokio::task::LocalSet::new();
@@ -20831,8 +21253,8 @@ mod ui_tests {
             .run_until(async {
                 let (mode, _terminal, _faux, _temp) = build_mode().await;
                 let _events = start(&mode).await;
-                mode.hide_thinking_block.set(true);
-                *mode.hidden_thinking_label.borrow_mut() = "PRIVATE".into();
+                mode.interaction.hide_thinking_block.set(true);
+                *mode.interaction.hidden_thinking_label.borrow_mut() = "PRIVATE".into();
                 let mut partial = faux_assistant_message("", Default::default());
                 partial.content = vec![pi_ai::types::AssistantContent::Thinking(
                     pi_ai::types::ThinkingContent::new("PUBLIC"),
@@ -21599,117 +22021,136 @@ mod ui_tests {
                 let _events = start(&mode).await;
                 for overlay in [false, true] {
                     for (early, reject) in [(false, false), (false, true), (true, false), (true, true)] {
-                        mode.editor().borrow_mut().set_text(&JsString::from("before")).unwrap();
-                        let editor = mode.ui.get_focused_component().unwrap();
-                        let (release, pending) = tokio::sync::oneshot::channel::<Result<(), JsString>>();
-                        let pending = Arc::new(std::sync::Mutex::new(Some(pending)));
-                        let handles = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-                        let counted = handles.clone();
-                        let disposed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-                        let counted_disposal = disposed.clone();
-                        let ui = mode.ui_context();
-                        let mut result = Some(ui.custom(
-                            Arc::new(move |context, done| {
-                                let pending = pending.lock().unwrap().take().unwrap();
-                                let disposed = counted_disposal.clone();
-                                if early {
-                                    done.call(Some(pi_js_compat::js_json!("early")));
-                                }
-                                Ok(Box::pin(async move {
-                                    pending.await.unwrap()?;
-                                    let component: Box<dyn ExtensionUiComponent> = Box::new(AsyncEditorForm {
-                                        form: LocalEditorForm {
-                                            editor: RefCell::new(pi_tui::components::editor::Editor::new(
-                                                Rc::new(context.tui),
-                                                crate::modes::interactive::theme::get_editor_theme(),
-                                                pi_tui::components::editor::EditorOptions::default(),
-                                            )),
-                                            done,
-                                        },
-                                        disposed,
-                                    });
-                                    Ok(component)
-                                }))
-                            }),
-                            Some(ExtensionUiCustomOptions {
-                                overlay: Some(overlay),
-                                on_handle: Some(Arc::new(move |_| {
-                                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                                })),
-                                ..Default::default()
-                            }),
-                        ));
-                        mode.handle_ui_requests().await;
-                        tokio::task::yield_now().await;
-                        assert!(!mode.ui.has_overlay_entries(), "pending factory must not mount");
-                        assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-                        ui.set_editor_text(&JsString::from("during")).unwrap();
-                        mode.handle_ui_requests().await;
-                        terminal.borrow_mut().writes.clear();
-                        mode.ui.request_render_force();
-                        mode.ui.render_now().unwrap();
-                        assert!(
-                            JsString::join(&terminal.borrow().writes, "").contains("during"),
-                            "pending factory leaves editor visible"
-                        );
-                        let early_result = if early {
-                            Some(result.take().unwrap().await)
-                        } else {
-                            None
-                        };
-                        release
-                            .send(if reject {
-                                Err(JsString::from("async failure"))
-                            } else {
-                                Ok(())
-                            })
-                            .unwrap();
-                        tokio::task::yield_now().await;
-                        tokio::task::yield_now().await;
-                        if early {
-                            assert_eq!(early_result.unwrap().unwrap(), Some(pi_js_compat::js_json!("early")));
-                            assert!(!mode.ui.has_overlay_entries());
-                            assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-                            assert_eq!(
-                                mode.editor().borrow().get_text().unwrap(),
-                                "during",
-                                "late settlement must not restore twice"
-                            );
-                        } else if reject {
-                            assert_eq!(result.take().unwrap().await, Err(CallbackError::new("async failure")));
-                            assert!(!mode.ui.has_overlay_entries());
-                            assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-                            assert_eq!(
-                                mode.editor().borrow().get_text().unwrap(),
-                                if overlay { "during" } else { "before" }
-                            );
-                        } else {
-                            assert_eq!(mode.ui.has_overlay_entries(), overlay);
-                            assert!(!Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-                            terminal.borrow_mut().writes.clear();
-                            mode.ui.render_now().unwrap();
-                            terminal.borrow_mut().send_input("\r");
-                            mode.ui.process_events();
-                            assert_eq!(result.take().unwrap().await.unwrap(), Some(pi_js_compat::js_json!("")));
-                            assert_eq!(
-                                mode.editor().borrow().get_text().unwrap(),
-                                if overlay { "during" } else { "before" }
-                            );
-                        }
-                        assert_eq!(
-                            disposed.load(std::sync::atomic::Ordering::SeqCst),
-                            usize::from(!early && !reject),
-                            "unmounted components must not receive dispose"
-                        );
-                        assert_eq!(
-                            handles.load(std::sync::atomic::Ordering::SeqCst),
-                            usize::from(overlay && !early && !reject)
-                        );
-                        assert!(!mode.ui.has_overlay_entries());
+                        assert_async_factory_settlement(&mode, &terminal, overlay, early, reject).await;
                     }
                 }
             })
             .await;
+    }
+
+    async fn assert_async_factory_settlement(
+        mode: &InteractiveMode,
+        terminal: &RefCell<CaptureTerminal>,
+        overlay: bool,
+        early: bool,
+        reject: bool,
+    ) {
+        mode.editor().borrow_mut().set_text(&JsString::from("before")).unwrap();
+        let editor = mode.ui.get_focused_component().unwrap();
+        let (release, pending) = tokio::sync::oneshot::channel::<Result<(), JsString>>();
+        let pending = Arc::new(std::sync::Mutex::new(Some(pending)));
+        let handles = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = handles.clone();
+        let disposed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted_disposal = disposed.clone();
+        let ui = mode.ui_context();
+        let mut result = Some(ui.custom(
+            Arc::new(move |context, done| {
+                let pending = pending.lock().unwrap().take().unwrap();
+                let disposed = counted_disposal.clone();
+                if early {
+                    done.call(Some(pi_js_compat::js_json!("early")));
+                }
+                Ok(Box::pin(async move {
+                    pending.await.unwrap()?;
+                    let component: Box<dyn ExtensionUiComponent> = Box::new(AsyncEditorForm {
+                        form: LocalEditorForm {
+                            editor: RefCell::new(pi_tui::components::editor::Editor::new(
+                                Rc::new(context.tui),
+                                crate::modes::interactive::theme::get_editor_theme(),
+                                pi_tui::components::editor::EditorOptions::default(),
+                            )),
+                            done,
+                        },
+                        disposed,
+                    });
+                    Ok(component)
+                }))
+            }),
+            Some(ExtensionUiCustomOptions {
+                overlay: Some(overlay),
+                on_handle: Some(Arc::new(move |_| {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                })),
+                ..Default::default()
+            }),
+        ));
+        assert_pending_factory_keeps_editor(mode, terminal, &editor, ui.as_ref()).await;
+        let early_result = if early {
+            Some(result.take().unwrap().await)
+        } else {
+            None
+        };
+        release
+            .send(if reject {
+                Err(JsString::from("async failure"))
+            } else {
+                Ok(())
+            })
+            .unwrap();
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        if early {
+            assert_eq!(early_result.unwrap().unwrap(), Some(pi_js_compat::js_json!("early")));
+            assert!(!mode.ui.has_overlay_entries());
+            assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+            assert_eq!(
+                mode.editor().borrow().get_text().unwrap(),
+                "during",
+                "late settlement must not restore twice"
+            );
+        } else if reject {
+            assert_eq!(result.take().unwrap().await, Err(CallbackError::new("async failure")));
+            assert!(!mode.ui.has_overlay_entries());
+            assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+            assert_eq!(
+                mode.editor().borrow().get_text().unwrap(),
+                if overlay { "during" } else { "before" }
+            );
+        } else {
+            assert_eq!(mode.ui.has_overlay_entries(), overlay);
+            assert!(!Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+            terminal.borrow_mut().writes.clear();
+            mode.ui.render_now().unwrap();
+            terminal.borrow_mut().send_input("\r");
+            mode.ui.process_events();
+            assert_eq!(result.take().unwrap().await.unwrap(), Some(pi_js_compat::js_json!("")));
+            assert_eq!(
+                mode.editor().borrow().get_text().unwrap(),
+                if overlay { "during" } else { "before" }
+            );
+        }
+        assert_eq!(
+            disposed.load(std::sync::atomic::Ordering::SeqCst),
+            usize::from(!early && !reject),
+            "unmounted components must not receive dispose"
+        );
+        assert_eq!(
+            handles.load(std::sync::atomic::Ordering::SeqCst),
+            usize::from(overlay && !early && !reject)
+        );
+        assert!(!mode.ui.has_overlay_entries());
+    }
+
+    async fn assert_pending_factory_keeps_editor(
+        mode: &InteractiveMode,
+        terminal: &RefCell<CaptureTerminal>,
+        editor: &ComponentRef,
+        ui: &dyn ExtensionUiContext,
+    ) {
+        mode.handle_ui_requests().await;
+        tokio::task::yield_now().await;
+        assert!(!mode.ui.has_overlay_entries(), "pending factory must not mount");
+        assert!(Rc::ptr_eq(editor, &mode.ui.get_focused_component().unwrap()));
+        ui.set_editor_text(&JsString::from("during")).unwrap();
+        mode.handle_ui_requests().await;
+        terminal.borrow_mut().writes.clear();
+        mode.ui.request_render_force();
+        mode.ui.render_now().unwrap();
+        assert!(
+            JsString::join(&terminal.borrow().writes, "").contains("during"),
+            "pending factory leaves editor visible"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -22817,7 +23258,7 @@ mod ui_tests {
                 clock.install(&mode);
                 let loader = mode.create_working_loader(mode.get_working_loader_indicator(WorkingLoaderView::Main));
                 *mode.loading_animation.borrow_mut() = Some(Rc::clone(&loader));
-                *mode.working_loader_view.borrow_mut() = Some(WorkingLoaderView::Main);
+                *mode.interaction.working_loader_view.borrow_mut() = Some(WorkingLoaderView::Main);
                 mode.status_container.borrow_mut().add_child(loader);
                 mode.ensure_tool_component("bash", call_id, args.clone());
                 mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ToolExecutionStart {
