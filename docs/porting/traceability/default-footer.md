@@ -82,3 +82,5 @@ VERIFIED (pinned source diff): `index.ts` removes input/output token totals and 
 - Session start clears compaction status, starts RPC PR publisher only in RPC mode and skips installing a TUI footer; shutdown stops it. See [RPC PR status](pull-request-rpc-status.md).
 - `register_reply_speed` subscribes to model_request_start; `ReplySpeed::record_request_start` overwrites the timestamp. `measures_provider_wall_time_and_retains_the_last_speed_on_failure` and footer event tests cover 84 tokens over 2 seconds including hidden reasoning.
 - `background_compaction_status_lifecycle_matches_frozen` now dispatches every registered handler in the frozen oracle.
+
+Delta audit 2026-11-29: the footer redraws when agent lifecycle counts change (c22a79b33) and session_tree resets the cost cache (2f11e3bf6; module-global epoch mirrors the frozen module-level WeakMap). Proof: `footer_redraws_when_agent_counts_change`, `footer_cost_recounts_every_entry_after_tree_navigation`.

@@ -163,8 +163,12 @@ struct SessionUsage {
     cost: f64,
 }
 
+/// `usageByLeaf` reset: tree navigation leaves replies off the parent chain, so it bumps this epoch.
+static USAGE_CACHE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[derive(Default)]
 struct SessionUsageCache {
+    epoch: u64,
     session_id: Option<JsString>,
     leaf_id: Option<JsString>,
     usage: Option<SessionUsage>,
@@ -211,7 +215,8 @@ fn session_usage(session: &FooterSessionOverride, cache: &mut SessionUsageCache)
     };
     let session_id = session_manager.get_session_id();
     let leaf_id = session_manager.get_leaf_id();
-    let same_session = cache.session_id.as_ref() == Some(&session_id);
+    let epoch = USAGE_CACHE_EPOCH.load(std::sync::atomic::Ordering::SeqCst);
+    let same_session = cache.epoch == epoch && cache.session_id.as_ref() == Some(&session_id);
     if same_session
         && cache.leaf_id == leaf_id
         && let Some(usage) = cache.usage
@@ -231,6 +236,7 @@ fn session_usage(session: &FooterSessionOverride, cache: &mut SessionUsageCache)
             .iter()
             .fold(SessionUsage::default(), add_entry_usage)
     });
+    cache.epoch = epoch;
     cache.session_id = Some(session_id);
     cache.leaf_id = leaf_id;
     cache.usage = Some(usage);
@@ -379,6 +385,7 @@ pub struct DefaultFooterComponent {
     usage_cache: Mutex<SessionUsageCache>,
     pull_request_status: Option<Arc<PullRequestStatus>>,
     subscriptions: Mutex<Vec<BranchChangeSubscription>>,
+    agent_subscription: Mutex<Option<crate::core::multi_agent_store::AgentSubscription>>,
 }
 
 impl DefaultFooterComponent {
@@ -389,6 +396,7 @@ impl DefaultFooterComponent {
             usage_cache: Mutex::new(SessionUsageCache::default()),
             pull_request_status,
             subscriptions: Mutex::new(vec![subscription]),
+            agent_subscription: Mutex::new(None),
         }
     }
 
@@ -397,6 +405,13 @@ impl DefaultFooterComponent {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(subscription);
+    }
+
+    fn set_agent_subscription(&self, subscription: crate::core::multi_agent_store::AgentSubscription) {
+        *self
+            .agent_subscription
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(subscription);
     }
 
     pub fn render_checked(&self, width: usize) -> Result<Vec<JsString>, CallbackError> {
@@ -423,6 +438,10 @@ impl ExtensionUiComponent for DefaultFooterComponent {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
+        self.agent_subscription
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
     }
 }
 
@@ -487,10 +506,31 @@ fn build_footer_factory(
                 Some(Arc::clone(&pull_request_status)),
             );
             component.add_branch_change_subscription(unsubscribe);
+            if let Some(store) = store.as_ref() {
+                component.set_agent_subscription(subscribe_agent_count_redraws(store, footer.tui.clone()));
+            }
             pull_request_status.start();
             Box::new(component)
         },
     )
+}
+
+/// The agents widget redraws only its own lines, so a lifecycle change that alters the counts redraws here.
+fn subscribe_agent_count_redraws(
+    store: &Arc<MultiAgentStore>,
+    tui: crate::core::extensions::types::ExtensionUiTui,
+) -> crate::core::multi_agent_store::AgentSubscription {
+    let counts = Mutex::new(count_default_footer_agents(store));
+    let counted = Arc::clone(store);
+    store.subscribe_agent_updates(move |_previous, _current| {
+        let next = count_default_footer_agents(&counted);
+        let mut counts = counts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *counts != next {
+            *counts = next;
+            tui.request_render();
+        }
+        Ok(())
+    })
 }
 
 fn set_background_compaction_status(ctx: &ExtensionContext, text: Option<&str>) -> Result<(), HandlerError> {
@@ -577,6 +617,11 @@ pub fn default_footer_extension(
     let reply_speed = Arc::new(Mutex::new(ReplySpeed::default()));
     register_background_compaction_status(pi)?;
     register_reply_speed(pi, Arc::clone(&reply_speed))?;
+    pi.on_session_tree(|_event, _ctx: ExtensionContext| {
+        USAGE_CACHE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Ok(None) }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
+    })
+    .map_err(HandlerError::new)?;
     let rpc_pull_request = Arc::new(Mutex::new(None));
     let shutdown_status = Arc::clone(&rpc_pull_request);
     pi.on_session_shutdown(move |_, _ctx| {

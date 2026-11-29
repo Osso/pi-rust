@@ -1118,3 +1118,110 @@ pub mod shared_bundled;
 pub mod shared_extensions;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;
+
+async fn footer_extension_harness(
+    store: Arc<MultiAgentStore>,
+    session: Arc<Mutex<SessionManager>>,
+) -> (Harness, Box<dyn ExtensionUiComponent>, Arc<Mutex<usize>>) {
+    let runtime = create_extension_runtime();
+    let extension = support::extension(&runtime, "/tmp/project", "<first-party:default-footer>", move |pi| {
+        default_footer_extension(
+            pi,
+            &DefaultFooterExtensionOptions {
+                multi_agent_store: Some(Arc::clone(&store)),
+            },
+        )
+        .expect("default footer extension")
+    })
+    .await;
+    let mut options = HarnessOptions::new("/tmp/project");
+    options.session_manager = session;
+    options.model = Some(test_model(false));
+    let mut harness = Harness::new(vec![extension], runtime, options).await;
+    harness.runner.set_ui_context(
+        Some(harness.ui.clone()),
+        pi_coding_agent::core::extensions::types::ExtensionMode::Tui,
+    );
+    harness
+        .runner
+        .emit(&mut ExtensionEvent::SessionStart(SessionStartEvent {
+            reason: SessionStartReason::Startup,
+            previous_session_file: None,
+        }))
+        .await;
+    let factory = harness
+        .ui
+        .footer_factories
+        .lock()
+        .unwrap()
+        .first()
+        .cloned()
+        .expect("footer factory");
+    let renders = Arc::new(Mutex::new(0));
+    let component = factory(ExtensionUiFooterContext {
+        tui: ExtensionUiTui::new(Arc::new(StubTui {
+            renders: Arc::clone(&renders),
+        })),
+        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+        footer_data: FooterDataProvider::new(JsString::from("/tmp/no-repository")),
+    });
+    (harness, component, renders)
+}
+
+#[tokio::test]
+async fn footer_redraws_when_agent_counts_change() {
+    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions {
+        now: Some(Arc::new(|| Ok("2026-06-27T00:00:00.000Z".into()))),
+    }));
+    let session = Arc::new(Mutex::new(
+        SessionManager::in_memory(Some(&JsString::from("/tmp/project")), None).expect("session"),
+    ));
+    let (_harness, component, renders) = footer_extension_harness(Arc::clone(&store), session).await;
+    let before = *renders.lock().unwrap();
+    let agent_id = spawn_agent(&store, "Worker", None);
+    let after_spawn = *renders.lock().unwrap();
+    assert!(after_spawn > before, "a new running agent changes the counts");
+    let mut agent = store.get_agent(&agent_id).expect("agent");
+    agent.display_name = "Renamed".into();
+    agent.revision += 1;
+    store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
+    assert_eq!(*renders.lock().unwrap(), after_spawn, "unchanged counts do not redraw");
+    component.dispose();
+}
+
+#[tokio::test]
+async fn footer_cost_recounts_every_entry_after_tree_navigation() {
+    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+    let session = Arc::new(Mutex::new(
+        SessionManager::in_memory(Some(&JsString::from("/tmp/project")), None).expect("session"),
+    ));
+    let (harness, component, _renders) = footer_extension_harness(store, Arc::clone(&session)).await;
+    let first = {
+        let mut session = session.lock().unwrap();
+        session.append_message(assistant_message(0.0, 0.0, 1.0)).unwrap();
+        session.get_leaf_id().cloned().unwrap()
+    };
+    assert!(strip_ansi(&component.render(160)[1]).contains("cost $1.00"));
+    let old_leaf = {
+        let mut session = session.lock().unwrap();
+        session.append_message(assistant_message(0.0, 0.0, 2.0)).unwrap();
+        let old_leaf = session.get_leaf_id().cloned();
+        session.branch(&first).unwrap();
+        session.append_message(assistant_message(0.0, 0.0, 3.0)).unwrap();
+        old_leaf
+    };
+    harness
+        .runner
+        .emit(&mut ExtensionEvent::SessionTree(
+            pi_coding_agent::core::extensions::types::SessionTreeEvent {
+                new_leaf_id: Some(first),
+                old_leaf_id: old_leaf,
+                summary_entry: None,
+                from_extension: None,
+            },
+        ))
+        .await;
+    let stats = strip_ansi(&component.render(160)[1]);
+    assert!(stats.contains("cost $6.00"), "{stats:?}");
+    component.dispose();
+}
