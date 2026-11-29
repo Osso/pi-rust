@@ -20,7 +20,90 @@ async fn manual_compaction_during_tool_execution_resumes_and_reports_retry_like_
     let hook_prompts = Arc::new(Mutex::new(Vec::<JsString>::new()));
     let hook_prompt_capture = Arc::clone(&hook_prompts);
     let (tool_started, tool_release, tool_signal) = (Arc::clone(&started), Arc::clone(&release), Arc::clone(&signal));
-    let factory: ExtensionFactory = Arc::new(move |api| {
+    let factory = manual_compaction_hold_tool_factory(
+        marker_capture,
+        hook_prompt_capture,
+        saved_capture,
+        tool_started,
+        tool_release,
+        tool_signal,
+    );
+    let fixture = fixture_with_timeout_extension_settings(
+        factory,
+        json!({"retry":{"enabled":false},"compaction":{"enabled":false,"keepRecentMessages":1}}),
+    )
+    .await;
+    fixture.session.set_active_tools_by_name(&["hold".into()]).unwrap();
+    seed_manual_tool_compaction_history(&fixture);
+    let end_flags = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&end_flags);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::CompactionEnd(end) = event {
+            capture.lock().unwrap().push(end.will_retry);
+        }
+    }));
+    install_manual_tool_compaction_responses(&fixture, &prompt_capture);
+    let session = fixture.session.clone();
+    let prompt = tokio::spawn(async move { session.prompt("start tool", Default::default()).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("tool started");
+    assert!(!fixture.session.agent().pending_tool_calls().is_empty());
+    let session = fixture.session.clone();
+    let compact = tokio::spawn(async move { session.compact(None).await });
+    let abort = signal.lock().unwrap().clone().expect("tool signal");
+    tokio::time::timeout(std::time::Duration::from_secs(5), abort.wait())
+        .await
+        .expect("compaction aborted the running tool");
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), compact)
+        .await
+        .expect("compact settled")
+        .unwrap()
+        .unwrap();
+    prompt.await.unwrap().unwrap();
+    let final_text = fixture
+        .session
+        .messages()
+        .iter()
+        .rev()
+        .find_map(|message| match message {
+            AgentMessage::Assistant(message) => Some(
+                message
+                    .content
+                    .iter()
+                    .filter_map(|block| match block {
+                        pi_ai::types::AssistantContent::Text(text) => Some(text.text.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .map(|parts| JsString::join(parts, ""))
+        .unwrap_or_default();
+    let actual = json!({"savedRetry":saved_retry.lock().unwrap().clone(),"retry":end_flags.lock().unwrap().clone(),"calls":fixture.faux.state().lock().unwrap().call_count,"finalText":final_text});
+    let system_prompts = request_prompts.lock().unwrap().clone();
+    let hook_prompts = hook_prompts.lock().unwrap().clone();
+    fixture.session.dispose();
+    assert_eq!(hook_prompts, vec![JsString::from("start tool"), JsString::default()]);
+    assert_eq!(system_prompts.len(), 2);
+    assert!(system_prompts[0].contains("EXTENSION-BLOCK-1"));
+    assert!(system_prompts[1].contains("EXTENSION-BLOCK-2"));
+    // Matches the frozen manual-compaction race test, which retains one recent message.
+    let expected = json!({"savedRetry":[true],"retry":[true],"calls":2,"finalText":"resumed"});
+    assert_eq!(actual, expected);
+}
+
+fn manual_compaction_hold_tool_factory(
+    marker_capture: Arc<AtomicUsize>,
+    hook_prompt_capture: Arc<Mutex<Vec<JsString>>>,
+    saved_capture: Arc<Mutex<Vec<bool>>>,
+    tool_started: Arc<tokio::sync::Notify>,
+    tool_release: Arc<tokio::sync::Notify>,
+    tool_signal: Arc<Mutex<Option<pi_js_compat::abort::AbortSignal>>>,
+) -> ExtensionFactory {
+    Arc::new(move |api| {
         let marker_capture = Arc::clone(&marker_capture);
         let hook_prompt_capture = Arc::clone(&hook_prompt_capture);
         api.on_before_agent_start(move |event: BeforeAgentStartEvent, _ctx: ExtensionContext| {
@@ -88,45 +171,36 @@ async fn manual_compaction_during_tool_execution_resumes_and_reports_retry_like_
             })).unwrap())}))
         }) as pi_ai::request::BoxFuture<'static,Result<Option<CompactionEventResult>,HandlerError>>).unwrap();
         Box::pin(async { Ok(()) })
-    });
-    let fixture = fixture_with_timeout_extension_settings(
-        factory,
-        json!({"retry":{"enabled":false},"compaction":{"enabled":false,"keepRecentMessages":1}}),
-    )
-    .await;
-    fixture.session.set_active_tools_by_name(&["hold".into()]).unwrap();
-    {
-        let mut manager = fixture.session.session_manager();
-        for i in 0..4 {
-            manager
-                .append_message(
-                    serde_json::from_value(json!({"role":"user","content":format!("history {i}"),"timestamp":i*2}))
-                        .unwrap(),
-                )
-                .unwrap();
-            manager
-                .append_message(AgentMessage::Assistant(Box::new(faux_assistant_message(
-                    format!("history answer {i}"),
-                    Default::default(),
-                ))))
-                .unwrap();
-        }
-        let (context, ids) = manager.build_session_context_with_identities();
-        fixture
-            .session
-            .agent()
-            .set_messages_with_identities(context.messages, ids)
+    })
+}
+
+fn seed_manual_tool_compaction_history(fixture: &Fixture) {
+    let mut manager = fixture.session.session_manager();
+    for i in 0..4 {
+        manager
+            .append_message(
+                serde_json::from_value(json!({"role":"user","content":format!("history {i}"),"timestamp":i*2}))
+                    .unwrap(),
+            )
+            .unwrap();
+        manager
+            .append_message(AgentMessage::Assistant(Box::new(faux_assistant_message(
+                format!("history answer {i}"),
+                Default::default(),
+            ))))
             .unwrap();
     }
-    let end_flags = Arc::new(Mutex::new(Vec::new()));
-    let capture = Arc::clone(&end_flags);
-    fixture.session.subscribe(Arc::new(move |event| {
-        if let AgentSessionEvent::CompactionEnd(end) = event {
-            capture.lock().unwrap().push(end.will_retry);
-        }
-    }));
-    let first_prompt_capture = Arc::clone(&prompt_capture);
-    let second_prompt_capture = Arc::clone(&prompt_capture);
+    let (context, ids) = manager.build_session_context_with_identities();
+    fixture
+        .session
+        .agent()
+        .set_messages_with_identities(context.messages, ids)
+        .unwrap();
+}
+
+fn install_manual_tool_compaction_responses(fixture: &Fixture, prompt_capture: &Arc<Mutex<Vec<String>>>) {
+    let first_prompt_capture = Arc::clone(prompt_capture);
+    let second_prompt_capture = Arc::clone(prompt_capture);
     fixture.faux.set_responses(vec![
         pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
             first_prompt_capture
@@ -155,54 +229,4 @@ async fn manual_compaction_during_tool_execution_resumes_and_reports_retry_like_
             Box::pin(async { Ok(faux_assistant_message("resumed", Default::default())) })
         })),
     ]);
-    let session = fixture.session.clone();
-    let prompt = tokio::spawn(async move { session.prompt("start tool", Default::default()).await });
-    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
-        .await
-        .expect("tool started");
-    assert!(!fixture.session.agent().pending_tool_calls().is_empty());
-    let session = fixture.session.clone();
-    let compact = tokio::spawn(async move { session.compact(None).await });
-    let abort = signal.lock().unwrap().clone().expect("tool signal");
-    tokio::time::timeout(std::time::Duration::from_secs(5), abort.wait())
-        .await
-        .expect("compaction aborted the running tool");
-    release.notify_one();
-    tokio::time::timeout(std::time::Duration::from_secs(5), compact)
-        .await
-        .expect("compact settled")
-        .unwrap()
-        .unwrap();
-    prompt.await.unwrap().unwrap();
-    let final_text = fixture
-        .session
-        .messages()
-        .iter()
-        .rev()
-        .find_map(|message| match message {
-            AgentMessage::Assistant(message) => Some(
-                message
-                    .content
-                    .iter()
-                    .filter_map(|block| match block {
-                        pi_ai::types::AssistantContent::Text(text) => Some(text.text.clone()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>(),
-            ),
-            _ => None,
-        })
-        .map(|parts| JsString::join(parts, ""))
-        .unwrap_or_default();
-    let actual = json!({"savedRetry":saved_retry.lock().unwrap().clone(),"retry":end_flags.lock().unwrap().clone(),"calls":fixture.faux.state().lock().unwrap().call_count,"finalText":final_text});
-    let system_prompts = request_prompts.lock().unwrap().clone();
-    let hook_prompts = hook_prompts.lock().unwrap().clone();
-    fixture.session.dispose();
-    assert_eq!(hook_prompts, vec![JsString::from("start tool"), JsString::default()]);
-    assert_eq!(system_prompts.len(), 2);
-    assert!(system_prompts[0].contains("EXTENSION-BLOCK-1"));
-    assert!(system_prompts[1].contains("EXTENSION-BLOCK-2"));
-    // Matches the frozen manual-compaction race test, which retains one recent message.
-    let expected = json!({"savedRetry":[true],"retry":[true],"calls":2,"finalText":"resumed"});
-    assert_eq!(actual, expected);
 }

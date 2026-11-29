@@ -60,43 +60,9 @@ async fn prompt_input_preserves_absent_empty_and_populated_images_like_frozen() 
 
 #[tokio::test]
 async fn prompt_images_preserve_presence_and_empty_transform_through_before_start_like_frozen() {
-    use pi_coding_agent::core::extensions::types::{
-        BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionContext, InputEvent, InputEventResult, InputImages,
-    };
-    use pi_coding_agent::core::extensions::{ExtensionFactory, HandlerError};
     let views = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&views);
-    let factory: ExtensionFactory = Arc::new(move |api| {
-        api.on_input(|event: InputEvent, _ctx: ExtensionContext| {
-            Box::pin(async move {
-                let result = if event.text == "clear" {
-                    InputEventResult::Transform {
-                        text: event.text,
-                        images: Some(InputImages::new(Vec::new())),
-                    }
-                } else {
-                    InputEventResult::Continue
-                };
-                Ok(Some(result))
-            }) as pi_ai::request::BoxFuture<'static, Result<Option<InputEventResult>, HandlerError>>
-        })
-        .unwrap();
-        let captured = Arc::clone(&captured);
-        api.on_before_agent_start(move |event: BeforeAgentStartEvent, _ctx: ExtensionContext| {
-            let captured = Arc::clone(&captured);
-            Box::pin(async move {
-                captured.lock().unwrap().push(
-                    event
-                        .images
-                        .map_or(json!("absent"), |images| serde_json::to_value(images).unwrap()),
-                );
-                Ok(None)
-            })
-                as pi_ai::request::BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
-        })
-        .unwrap();
-        Box::pin(async { Ok(()) })
-    });
+    let factory = prompt_image_capture_factory(captured);
     let fixture = fixture_with_timeout_extension(factory).await;
     fixture.session.set_active_tools_by_name(&[]).unwrap();
     fixture.faux.set_responses(
@@ -163,4 +129,45 @@ async fn prompt_images_preserve_presence_and_empty_transform_through_before_star
         json!({"views":views.lock().unwrap().clone(),"users":users}),
         expected["value"]
     );
+}
+
+fn prompt_image_capture_factory(
+    captured: Arc<Mutex<Vec<Value>>>,
+) -> pi_coding_agent::core::extensions::ExtensionFactory {
+    use pi_coding_agent::core::extensions::HandlerError;
+    use pi_coding_agent::core::extensions::types::{
+        BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionContext, InputEvent, InputEventResult, InputImages,
+    };
+
+    Arc::new(move |api| {
+        api.on_input(|event: InputEvent, _ctx: ExtensionContext| {
+            Box::pin(async move {
+                let result = if event.text == "clear" {
+                    InputEventResult::Transform {
+                        text: event.text,
+                        images: Some(InputImages::new(Vec::new())),
+                    }
+                } else {
+                    InputEventResult::Continue
+                };
+                Ok(Some(result))
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<InputEventResult>, HandlerError>>
+        })
+        .unwrap();
+        let captured = Arc::clone(&captured);
+        api.on_before_agent_start(move |event: BeforeAgentStartEvent, _ctx: ExtensionContext| {
+            let captured = Arc::clone(&captured);
+            Box::pin(async move {
+                captured.lock().unwrap().push(
+                    event
+                        .images
+                        .map_or(json!("absent"), |images| serde_json::to_value(images).unwrap()),
+                );
+                Ok(None)
+            })
+                as pi_ai::request::BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    })
 }

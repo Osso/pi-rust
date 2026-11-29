@@ -223,7 +223,74 @@ async fn env_with_pool(
         models: Some(vec![faux_model()]),
         ..Default::default()
     });
-    let runtime = match pools {
+    let runtime = create_pooled_compaction_registry(&dir, &faux, pools).await;
+    let model = faux.get_model(None).expect("model");
+    let mut manager = SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(&session_dir)), None)
+        .expect("session manager");
+    seed_compactable_session(&mut manager);
+
+    let captured = Captured::new();
+    let before_capture = Arc::clone(&captured);
+    let compaction_capture = Arc::clone(&captured);
+    let background_capture = Arc::clone(&captured);
+    let saved_capture = Arc::clone(&captured);
+    let factory = compaction_capture_factory(
+        before_capture,
+        compaction_capture,
+        background_capture,
+        saved_capture,
+        before,
+        compaction_hook,
+    );
+
+    let settings_manager = SettingsManager::in_memory(settings(compaction), SettingsManagerCreateOptions::default());
+    let result = create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(JsString::from(cwd.clone())),
+        agent_dir: Some(JsString::from(agent_dir)),
+        model_registry: Some(runtime),
+        model: Some(model),
+        thinking_level: Some(ThinkingLevel::Off),
+        no_tools: Some(NoTools::All),
+        session_manager: Some(manager),
+        settings_manager: Some(Arc::new(Mutex::new(settings_manager))),
+        extension_factories: vec![InlineExtension::Factory {
+            extension_path: Some(JsString::from("<inline:compaction-test>")),
+            factory,
+        }],
+        ..Default::default()
+    })
+    .await
+    .expect("session");
+    assert!(
+        result.extensions_result.errors.is_empty(),
+        "{:?}",
+        result.extensions_result.errors
+    );
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    let saved_capture = Arc::clone(&captured);
+    result.session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
+        sink.lock().expect("events").push(event.clone());
+        if matches!(event, AgentSessionEvent::CompactionEnd(_)) {
+            saved_capture.lock().unwrap().saved_order.push("compaction_end");
+        }
+    }));
+    Env {
+        session: result.session,
+        faux,
+        captured,
+        events,
+        _dir: dir,
+    }
+}
+
+async fn create_pooled_compaction_registry(
+    dir: &tempfile::TempDir,
+    faux: &FauxProviderHandle,
+    pools: Option<serde_json::Value>,
+) -> ModelRegistry {
+    match pools {
         Some(pools) => {
             let models_path = dir.path().join("models.json");
             std::fs::write(
@@ -241,19 +308,19 @@ async fn env_with_pool(
             scripted_registry::register_scripted_provider(&runtime, Arc::clone(&faux.provider));
             runtime
         }
-        None => model_registry(&faux).await,
-    };
-    let model = faux.get_model(None).expect("model");
-    let mut manager = SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(&session_dir)), None)
-        .expect("session manager");
-    seed_compactable_session(&mut manager);
+        None => model_registry(faux).await,
+    }
+}
 
-    let captured = Captured::new();
-    let before_capture = Arc::clone(&captured);
-    let compaction_capture = Arc::clone(&captured);
-    let background_capture = Arc::clone(&captured);
-    let saved_capture = Arc::clone(&captured);
-    let factory = Arc::new(move |api: &pi_coding_agent::core::extensions::ExtensionApi| {
+fn compaction_capture_factory(
+    before_capture: Arc<Mutex<Captured>>,
+    compaction_capture: Arc<Mutex<Captured>>,
+    background_capture: Arc<Mutex<Captured>>,
+    saved_capture: Arc<Mutex<Captured>>,
+    before: Option<BeforeHook>,
+    compaction_hook: Option<CompactionHook>,
+) -> pi_coding_agent::core::extensions::ExtensionFactory {
+    Arc::new(move |api: &pi_coding_agent::core::extensions::ExtensionApi| {
         let before_capture = Arc::clone(&before_capture);
         let compaction_capture = Arc::clone(&compaction_capture);
         let background_start_capture = Arc::clone(&background_capture);
@@ -315,80 +382,48 @@ async fn env_with_pool(
                     Ok(None)
                 }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
             })?;
-            api.on_background_compaction_start(move |_event, _ctx| {
-                let captured = Arc::clone(&background_start_capture);
-                Box::pin(async move {
-                    let gate = {
-                        let mut captured = captured.lock().unwrap();
-                        captured.background.push("background_compaction_start");
-                        captured.background_start_gate.clone()
-                    };
-                    if let Some(gate) = gate {
-                        gate.notified().await;
-                    }
-                    Ok(None)
-                }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
-            })?;
-            api.on_background_compaction_end(move |_event, _ctx| {
-                let captured = Arc::clone(&background_end_capture);
-                Box::pin(async move {
-                    let gate = {
-                        let mut captured = captured.lock().unwrap();
-                        captured.background.push("background_compaction_end");
-                        captured.background_end_gate.clone()
-                    };
-                    if let Some(gate) = gate {
-                        gate.notified().await;
-                    }
-                    Ok(None)
-                }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
-            })?;
+            register_background_compaction_captures(api, background_start_capture, background_end_capture)?;
             Ok(())
         })();
         Box::pin(async move { registered.map_err(HandlerError::new) })
             as pi_coding_agent::core::extensions::BoxFuture<'static, Result<(), HandlerError>>
-    });
-
-    let settings_manager = SettingsManager::in_memory(settings(compaction), SettingsManagerCreateOptions::default());
-    let result = create_agent_session(CreateAgentSessionOptions {
-        cwd: Some(JsString::from(cwd.clone())),
-        agent_dir: Some(JsString::from(agent_dir)),
-        model_registry: Some(runtime),
-        model: Some(model),
-        thinking_level: Some(ThinkingLevel::Off),
-        no_tools: Some(NoTools::All),
-        session_manager: Some(manager),
-        settings_manager: Some(Arc::new(Mutex::new(settings_manager))),
-        extension_factories: vec![InlineExtension::Factory {
-            extension_path: Some(JsString::from("<inline:compaction-test>")),
-            factory,
-        }],
-        ..Default::default()
     })
-    .await
-    .expect("session");
-    assert!(
-        result.extensions_result.errors.is_empty(),
-        "{:?}",
-        result.extensions_result.errors
-    );
+}
 
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&events);
-    let saved_capture = Arc::clone(&captured);
-    result.session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
-        sink.lock().expect("events").push(event.clone());
-        if matches!(event, AgentSessionEvent::CompactionEnd(_)) {
-            saved_capture.lock().unwrap().saved_order.push("compaction_end");
-        }
-    }));
-    Env {
-        session: result.session,
-        faux,
-        captured,
-        events,
-        _dir: dir,
-    }
+fn register_background_compaction_captures(
+    api: &pi_coding_agent::core::extensions::ExtensionApi,
+    background_start_capture: Arc<Mutex<Captured>>,
+    background_end_capture: Arc<Mutex<Captured>>,
+) -> Result<(), String> {
+    api.on_background_compaction_start(move |_event, _ctx| {
+        let captured = Arc::clone(&background_start_capture);
+        Box::pin(async move {
+            let gate = {
+                let mut captured = captured.lock().unwrap();
+                captured.background.push("background_compaction_start");
+                captured.background_start_gate.clone()
+            };
+            if let Some(gate) = gate {
+                gate.notified().await;
+            }
+            Ok(None)
+        }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+    })?;
+    api.on_background_compaction_end(move |_event, _ctx| {
+        let captured = Arc::clone(&background_end_capture);
+        Box::pin(async move {
+            let gate = {
+                let mut captured = captured.lock().unwrap();
+                captured.background.push("background_compaction_end");
+                captured.background_end_gate.clone()
+            };
+            if let Some(gate) = gate {
+                gate.notified().await;
+            }
+            Ok(None)
+        }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+    })?;
+    Ok(())
 }
 
 fn compaction_entry(session: &AgentSession) -> SessionEntry {

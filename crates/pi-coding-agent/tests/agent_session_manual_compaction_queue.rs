@@ -6,25 +6,7 @@ use pi_coding_agent::core::extensions::{ExtensionFactory, HandlerError};
 async fn manual_compaction_preserves_a_queued_follow_up_for_the_resumed_turn() {
     let thinking_started = Arc::new(tokio::sync::Notify::new());
     let release_thinking = Arc::new(tokio::sync::Notify::new());
-    let factory: ExtensionFactory = Arc::new(|api| {
-        api.on_compaction(|event: CompactionEvent, _context: ExtensionContext| {
-            Box::pin(async move {
-                Ok(Some(CompactionEventResult {
-                    cancel: None,
-                    compaction: Some(
-                        serde_json::from_value(json!({
-                            "summary": "Earlier work summarized",
-                            "firstKeptEntryId": event.preparation.first_kept_entry_id,
-                            "tokensBefore": event.preparation.tokens_before,
-                        }))
-                        .expect("valid compaction result"),
-                    ),
-                }))
-            }) as pi_ai::request::BoxFuture<'static, Result<Option<CompactionEventResult>, HandlerError>>
-        })
-        .expect("register compaction handler");
-        Box::pin(async { Ok(()) })
-    });
+    let factory = manual_compaction_summary_factory();
     let fixture = fixture_with_timeout_extension_settings(
         factory,
         json!({"retry":{"enabled":false},"compaction":{"keepRecentMessages":1}}),
@@ -109,4 +91,26 @@ async fn manual_compaction_preserves_a_queued_follow_up_for_the_resumed_turn() {
     );
     assert_eq!(fixture.faux.get_pending_response_count(), 0);
     fixture.session.dispose();
+}
+
+fn manual_compaction_summary_factory() -> ExtensionFactory {
+    Arc::new(|api| {
+        api.on_compaction(|event: CompactionEvent, _context: ExtensionContext| {
+            Box::pin(async move {
+                Ok(Some(CompactionEventResult {
+                    cancel: None,
+                    compaction: Some(
+                        serde_json::from_value(json!({
+                            "summary": "Earlier work summarized",
+                            "firstKeptEntryId": event.preparation.first_kept_entry_id,
+                            "tokensBefore": event.preparation.tokens_before,
+                        }))
+                        .expect("valid compaction result"),
+                    ),
+                }))
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<CompactionEventResult>, HandlerError>>
+        })
+        .expect("register compaction handler");
+        Box::pin(async { Ok(()) })
+    })
 }

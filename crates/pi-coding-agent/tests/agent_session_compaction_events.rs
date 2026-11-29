@@ -51,51 +51,7 @@ async fn assert_saved_event_boundary(operation: &str) {
                 .push(callback_target.lock().unwrap().as_ref().unwrap().is_compacting());
         }
     }));
-    let anchor = if auto {
-        let mut model = env.session.model();
-        model.context_window = 1000.0;
-        model.auto_compaction_threshold = Some(900.0);
-        env.session.agent().set_model(model);
-        let anchor = append_usage_anchor(&env.session, 800.0);
-        env.session
-            .send_custom_message(
-                &"tail".into(),
-                pi_agent_core::harness::messages::CustomMessageContent::Text("x".repeat(800).into()),
-                false,
-                None,
-                false,
-                None,
-            )
-            .await
-            .unwrap();
-        Some(anchor)
-    } else {
-        None
-    };
-    let session = env.session.clone();
-    let mut task = tokio::spawn(async move {
-        if let Some(anchor) = anchor {
-            let state = session.state();
-            session.agent().prepare_next_turn_with_context_hook().unwrap()(
-                PrepareNextTurnContext {
-                    message: anchor,
-                    tool_results: Vec::new(),
-                    new_messages: Vec::new(),
-                    context: AgentContext {
-                        system_prompt: state.system_prompt,
-                        messages: state.messages,
-                        tools: Some(state.tools),
-                    },
-                },
-                None,
-            )
-            .await
-            .expect("next turn");
-            Ok(())
-        } else {
-            session.compact(None).await.map(|_| ())
-        }
-    });
+    let mut task = spawn_saved_compaction(&env, auto).await;
     let mut completed = None;
     let handler_started = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::select! {
@@ -144,6 +100,67 @@ async fn assert_saved_event_boundary(operation: &str) {
         "order":env.captured.lock().unwrap().saved_order,"endCompacting":end_states.lock().unwrap().clone(),
         "afterCompacting":env.session.is_compacting(),"error":error,"snapshots":snapshots});
     env.session.dispose();
+    assert_saved_compaction_matches_oracle(&env, operation, auto, cancel, actual);
+}
+
+async fn spawn_saved_compaction(
+    env: &Env,
+    auto: bool,
+) -> tokio::task::JoinHandle<Result<(), pi_coding_agent::core::agent_session::AgentSessionError>> {
+    let anchor = if auto {
+        let mut model = env.session.model();
+        model.context_window = 1000.0;
+        model.auto_compaction_threshold = Some(900.0);
+        env.session.agent().set_model(model);
+        let anchor = append_usage_anchor(&env.session, 800.0);
+        env.session
+            .send_custom_message(
+                &"tail".into(),
+                pi_agent_core::harness::messages::CustomMessageContent::Text("x".repeat(800).into()),
+                false,
+                None,
+                false,
+                None,
+            )
+            .await
+            .unwrap();
+        Some(anchor)
+    } else {
+        None
+    };
+    let session = env.session.clone();
+    tokio::spawn(async move {
+        if let Some(anchor) = anchor {
+            let state = session.state();
+            session.agent().prepare_next_turn_with_context_hook().unwrap()(
+                PrepareNextTurnContext {
+                    message: anchor,
+                    tool_results: Vec::new(),
+                    new_messages: Vec::new(),
+                    context: AgentContext {
+                        system_prompt: state.system_prompt,
+                        messages: state.messages,
+                        tools: Some(state.tools),
+                    },
+                },
+                None,
+            )
+            .await
+            .expect("next turn");
+            Ok(())
+        } else {
+            session.compact(None).await.map(|_| ())
+        }
+    })
+}
+
+fn assert_saved_compaction_matches_oracle(
+    env: &Env,
+    operation: &str,
+    auto: bool,
+    cancel: bool,
+    actual: serde_json::Value,
+) {
     let mut oracle =
         callbacks_oracle::TsOracle::spawn("agent-session-oracle.ts", "packages/coding-agent/src/core/sdk.ts");
     let expected =

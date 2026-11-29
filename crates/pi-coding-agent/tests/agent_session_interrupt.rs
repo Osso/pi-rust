@@ -286,6 +286,29 @@ async fn supervisor_interrupt_stops_a_blocked_bash_turn_and_keeps_queued_follow_
     fixture.session.follow_up("then summarize", &[]).await.unwrap();
     enqueue_test_supervisor_interrupt(&fixture, "  skip the stuck build  ");
 
+    assert_interrupt_and_follow_up_delivered(&captured_contexts, &fixture).await;
+    let prompt_result = tokio::time::timeout(std::time::Duration::from_secs(5), initial_prompt)
+        .await
+        .expect("interrupted turn and queued follow-up finish")
+        .expect("initial prompt task");
+    fixture.session.dispose();
+
+    let delivered_contexts = captured_contexts.lock().unwrap().clone();
+    assert!(
+        delivered_contexts
+            .iter()
+            .any(|context| context.contains("Supervisor interrupt: skip the stuck build"))
+    );
+    assert!(
+        delivered_contexts
+            .iter()
+            .any(|context| context.contains("then summarize"))
+    );
+    assert!(!is_process_identity_alive(&shell_identity));
+    prompt_result.expect("initial prompt succeeds");
+}
+
+async fn assert_interrupt_and_follow_up_delivered(captured_contexts: &Mutex<Vec<String>>, fixture: &Fixture) {
     let delivered_interrupt = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let delivered = {
@@ -329,25 +352,6 @@ async fn supervisor_interrupt_stops_a_blocked_bash_turn_and_keeps_queued_follow_
             fixture.session.has_pending_messages()
         );
     }
-    let prompt_result = tokio::time::timeout(std::time::Duration::from_secs(5), initial_prompt)
-        .await
-        .expect("interrupted turn and queued follow-up finish")
-        .expect("initial prompt task");
-    fixture.session.dispose();
-
-    let delivered_contexts = captured_contexts.lock().unwrap().clone();
-    assert!(
-        delivered_contexts
-            .iter()
-            .any(|context| context.contains("Supervisor interrupt: skip the stuck build"))
-    );
-    assert!(
-        delivered_contexts
-            .iter()
-            .any(|context| context.contains("then summarize"))
-    );
-    assert!(!is_process_identity_alive(&shell_identity));
-    prompt_result.expect("initial prompt succeeds");
 }
 
 #[test]
