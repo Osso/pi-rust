@@ -75,7 +75,28 @@ enum Case {
 }
 
 fn cases() -> Vec<Case> {
-    let mut cases = vec![
+    let mut cases = path_value_cases();
+
+    let dir = TempDir::new().expect("temp dir");
+    let file = dir.path().join("file.txt");
+    fs::write(&file, "hello").expect("write file");
+    let link = dir.path().join("link.txt");
+    symlink(&file, &link).expect("symlink");
+    let dangling = dir.path().join("dangling.txt");
+    symlink(dir.path().join("missing-target"), &dangling).expect("dangling symlink");
+    let missing = dir.path().join("missing.txt");
+
+    cases.push(Case::Canonicalize(file.clone()));
+    cases.push(Case::Canonicalize(dir.path().to_path_buf()));
+    cases.push(Case::Canonicalize(link));
+    cases.push(Case::Canonicalize(dangling));
+    cases.push(Case::Canonicalize(missing));
+
+    cases
+}
+
+fn path_value_cases() -> Vec<Case> {
+    vec![
         Case::IsLocal("my-package"),
         Case::IsLocal("./foo"),
         Case::IsLocal("file:///tmp/foo"),
@@ -168,24 +189,7 @@ fn cases() -> Vec<Case> {
         Case::FormatRelative("sub/file", "/tmp/pi-paths-cwd"),
         Case::FormatRelative("/tmp/other/file", "/tmp/pi-paths-cwd"),
         Case::FormatRelative("/tmp/pi-paths-cwd", "/tmp/pi-paths-cwd"),
-    ];
-
-    let dir = TempDir::new().expect("temp dir");
-    let file = dir.path().join("file.txt");
-    fs::write(&file, "hello").expect("write file");
-    let link = dir.path().join("link.txt");
-    symlink(&file, &link).expect("symlink");
-    let dangling = dir.path().join("dangling.txt");
-    symlink(dir.path().join("missing-target"), &dangling).expect("dangling symlink");
-    let missing = dir.path().join("missing.txt");
-
-    cases.push(Case::Canonicalize(file.clone()));
-    cases.push(Case::Canonicalize(dir.path().to_path_buf()));
-    cases.push(Case::Canonicalize(link));
-    cases.push(Case::Canonicalize(dangling));
-    cases.push(Case::Canonicalize(missing));
-
-    cases
+    ]
 }
 
 #[test]

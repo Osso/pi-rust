@@ -50,6 +50,13 @@ fn model(id: &str, provider: &str, context_window: f64, max_tokens: f64, reasoni
 }
 
 fn cases() -> Vec<Case> {
+    [catalog_formatting_cases(), catalog_search_cases()]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+fn catalog_formatting_cases() -> Vec<Case> {
     vec![
         Case {
             id: 28_300,
@@ -90,6 +97,11 @@ fn cases() -> Vec<Case> {
             search: None,
             load_error: None,
         },
+    ]
+}
+
+fn catalog_search_cases() -> Vec<Case> {
+    vec![
         Case {
             id: 28_304,
             name: "fuzzy search match",

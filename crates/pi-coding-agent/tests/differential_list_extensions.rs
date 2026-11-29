@@ -127,80 +127,7 @@ fn wire(extensions: &[Extension]) -> Value {
 fn specs(case: usize) -> Vec<ExtensionSpec> {
     match case {
         0 => Vec::new(),
-        1 => vec![
-            ExtensionSpec {
-                path: "/ext/builtin/plan.ts",
-                source: "builtin",
-                scope: "user",
-                commands: 2,
-                tools: 1,
-                handlers: 3,
-            },
-            ExtensionSpec {
-                path: "<first-party:status>",
-                source: "ignored",
-                scope: "project",
-                commands: 0,
-                tools: 0,
-                handlers: 1,
-            },
-            ExtensionSpec {
-                path: "/home/user/.pi/agent/extensions/notes/index.ts",
-                source: "package:@scope/notes",
-                scope: "project",
-                commands: 12,
-                tools: 4,
-                handlers: 0,
-            },
-            ExtensionSpec {
-                path: "/extensions/commonjs/index.cjs",
-                source: "package:commonjs",
-                scope: "project",
-                commands: 0,
-                tools: 0,
-                handlers: 0,
-            },
-            ExtensionSpec {
-                path: "/extensions/commonjs-types/index.cts",
-                source: "package:commonjs-types",
-                scope: "project",
-                commands: 0,
-                tools: 0,
-                handlers: 0,
-            },
-            ExtensionSpec {
-                path: "/extensions/module/index.mjs",
-                source: "package:module",
-                scope: "project",
-                commands: 0,
-                tools: 0,
-                handlers: 0,
-            },
-            ExtensionSpec {
-                path: "/extensions/module-types/index.mts",
-                source: "package:module-types",
-                scope: "project",
-                commands: 0,
-                tools: 0,
-                handlers: 0,
-            },
-            ExtensionSpec {
-                path: "/extensions/typescript/index.ts",
-                source: "package:typescript",
-                scope: "project",
-                commands: 0,
-                tools: 0,
-                handlers: 0,
-            },
-            ExtensionSpec {
-                path: "/extensions/javascript/index.js",
-                source: "package:javascript",
-                scope: "project",
-                commands: 0,
-                tools: 0,
-                handlers: 0,
-            },
-        ],
+        1 => mixed_extension_specs(),
         2 => vec![
             ExtensionSpec {
                 path: "/z/zeta.ts",
@@ -272,6 +199,83 @@ fn specs(case: usize) -> Vec<ExtensionSpec> {
             },
         ],
     }
+}
+
+fn mixed_extension_specs() -> Vec<ExtensionSpec> {
+    vec![
+        ExtensionSpec {
+            path: "/ext/builtin/plan.ts",
+            source: "builtin",
+            scope: "user",
+            commands: 2,
+            tools: 1,
+            handlers: 3,
+        },
+        ExtensionSpec {
+            path: "<first-party:status>",
+            source: "ignored",
+            scope: "project",
+            commands: 0,
+            tools: 0,
+            handlers: 1,
+        },
+        ExtensionSpec {
+            path: "/home/user/.pi/agent/extensions/notes/index.ts",
+            source: "package:@scope/notes",
+            scope: "project",
+            commands: 12,
+            tools: 4,
+            handlers: 0,
+        },
+        ExtensionSpec {
+            path: "/extensions/commonjs/index.cjs",
+            source: "package:commonjs",
+            scope: "project",
+            commands: 0,
+            tools: 0,
+            handlers: 0,
+        },
+        ExtensionSpec {
+            path: "/extensions/commonjs-types/index.cts",
+            source: "package:commonjs-types",
+            scope: "project",
+            commands: 0,
+            tools: 0,
+            handlers: 0,
+        },
+        ExtensionSpec {
+            path: "/extensions/module/index.mjs",
+            source: "package:module",
+            scope: "project",
+            commands: 0,
+            tools: 0,
+            handlers: 0,
+        },
+        ExtensionSpec {
+            path: "/extensions/module-types/index.mts",
+            source: "package:module-types",
+            scope: "project",
+            commands: 0,
+            tools: 0,
+            handlers: 0,
+        },
+        ExtensionSpec {
+            path: "/extensions/typescript/index.ts",
+            source: "package:typescript",
+            scope: "project",
+            commands: 0,
+            tools: 0,
+            handlers: 0,
+        },
+        ExtensionSpec {
+            path: "/extensions/javascript/index.js",
+            source: "package:javascript",
+            scope: "project",
+            commands: 0,
+            tools: 0,
+            handlers: 0,
+        },
+    ]
 }
 
 #[tokio::test]
