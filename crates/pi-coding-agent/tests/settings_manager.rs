@@ -184,6 +184,20 @@ fn preserves_external_settings_added_after_startup() {
 }
 
 #[test]
+fn save_keeps_a_settings_file_that_became_empty() {
+    let workspace = Workspace::new();
+    workspace.write_global(r#"{"theme":"dark"}"#);
+    let mut manager = workspace.manager();
+
+    workspace.write_global("");
+    manager.set_default_thinking_level(pi_agent_core::harness::ThinkingLevel::High);
+    manager.flush();
+
+    assert_eq!(fs::read_to_string(workspace.agent_dir.join("settings.json")).unwrap(), "");
+    assert_eq!(manager.drain_errors().len(), 1, "the empty file is reported as invalid JSON");
+}
+
+#[test]
 fn in_memory_changes_override_file_changes_for_the_same_key() {
     let workspace = Workspace::new();
     workspace.write_global(r#"{"theme":"dark"}"#);

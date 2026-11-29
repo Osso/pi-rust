@@ -1049,7 +1049,7 @@ impl SettingsManager {
         let mut storage_error = None;
         let mut current_parse_error = None;
         let result = self.storage.with_lock(scope, &mut |current| {
-            let current_file_settings = match current.filter(|content| !content.is_empty()) {
+            let current_file_settings = match current {
                 Some(content) => match parse_settings(content) {
                     Ok(mut settings) => {
                         migrate_settings(&mut settings);

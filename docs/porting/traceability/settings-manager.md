@@ -265,3 +265,5 @@ The frozen `Settings` interface adds optional `server.hub: string` and `server.h
 ## Re-pin 293fea626 — 20f811c34
 
 TS deletes the `Settings.relay` declaration; the native lossless settings object has no typed relay accessor. Removal of the session/availability consumers eliminates its former runtime effect. The bidirectional stale-writer differential retains `relay` as unknown persisted data in both write directions along with `server.hub` and `server.hubCommand`. The Mermaid approved delta is unchanged.
+
+Delta audit 2026-11-29: a save over a settings file that became empty reports invalid JSON and keeps the file (492b66d87). Proof: `save_keeps_a_settings_file_that_became_empty`.
