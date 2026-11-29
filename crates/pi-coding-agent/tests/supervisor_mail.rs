@@ -745,57 +745,49 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
     );
     assert_eq!(source_read["replyTo"]["host"], json!("asker-host"));
 
-    let source_cancel_reason = JsString::from("source canceled the native request");
-    let local_answers = JsObject::from([("Which runner?".into(), JsValue::String("source-answer".into()))]);
-    oracle_call(
+    assert_source_mail_cancellation(
         &mut source,
-        "mail",
-        "cancelSubmittedSupervisorRequest",
         &source_outbox,
-        json!([
-            source_outbox,
-            js_json::to_value(&supervisor).unwrap(),
-            js_json::to_value(&route).unwrap(),
-            source_cancel_reason,
-            JsValue::Object(local_answers.clone())
-        ]),
+        &rust_target,
+        &supervisor,
+        &route,
+        native_claim.id,
     );
-    let source_cancel = supervisor_cancel_message(&source_outbox);
-    assert!(
-        native_mail::ingest_supervisor_request_mail(
-            &rust_target.as_str().into(),
-            &inbound_message(source_cancel, "asker-host")
-        )
-        .unwrap()
+    assert_native_mail_cancellation(
+        &mut source,
+        &native_outbox,
+        &source_target,
+        &supervisor,
+        &route,
+        source_claim.id,
     );
-    let rust_row = read_supervisor_request(&rust_target, native_claim.id).unwrap().unwrap();
-    assert_eq!(rust_row.status, SupervisorRequestStatus::Cancelled);
-    assert_eq!(
-        rust_row.response,
-        Some(json!({
-            "kind":"answer",
-            "answers":{"Which runner?":{"answer":"source-answer","reason":""}},
-            "answeredBy":"local"
-        }))
-    );
+}
 
+fn assert_native_mail_cancellation(
+    source: &mut oracle::TsOracle,
+    native_outbox: &str,
+    source_target: &str,
+    supervisor: &SupervisorAddress,
+    route: &SupervisorReplyRoute,
+    request_id: i64,
+) {
     let native_cancel_reason = JsString::from("native canceled the source request");
     let native_local_answers = js_json::from_value(&json!({"Which runner?":"native-answer"})).unwrap();
     cancel_submitted_supervisor_request(
-        &native_outbox.as_str().into(),
-        &supervisor,
-        &route,
+        &native_outbox.into(),
+        supervisor,
+        route,
         &native_cancel_reason,
         Some(&native_local_answers),
     )
     .unwrap();
-    let native_cancel = supervisor_cancel_message(&native_outbox);
+    let native_cancel = supervisor_cancel_message(native_outbox);
     assert_eq!(
         oracle_call(
-            &mut source,
+            source,
             "mail",
             "ingestSupervisorRequestMail",
-            &source_target,
+            source_target,
             json!([
                 source_target,
                 js_json::to_value(&inbound_message(native_cancel, "asker-host")).unwrap()
@@ -804,11 +796,11 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
         json!(true)
     );
     let source_row = oracle_call(
-        &mut source,
+        source,
         "db",
         "readSupervisorRequest",
-        &source_target,
-        json!([source_target, source_claim.id]),
+        source_target,
+        json!([source_target, request_id]),
     );
     assert_eq!(source_row["status"], json!("cancelled"));
     assert_eq!(
@@ -818,6 +810,46 @@ fn request_ingestion_persists_routes_created_by_source_and_native_mail() {
             "answers":{"Which runner?":{"answer":"native-answer","reason":""}},
             "answeredBy":"local"
         })
+    );
+}
+
+fn assert_source_mail_cancellation(
+    source: &mut oracle::TsOracle,
+    source_outbox: &str,
+    rust_target: &str,
+    supervisor: &SupervisorAddress,
+    route: &SupervisorReplyRoute,
+    request_id: i64,
+) {
+    let source_cancel_reason = JsString::from("source canceled the native request");
+    let local_answers = JsObject::from([("Which runner?".into(), JsValue::String("source-answer".into()))]);
+    oracle_call(
+        source,
+        "mail",
+        "cancelSubmittedSupervisorRequest",
+        source_outbox,
+        json!([
+            source_outbox,
+            js_json::to_value(supervisor).unwrap(),
+            js_json::to_value(route).unwrap(),
+            source_cancel_reason,
+            JsValue::Object(local_answers.clone())
+        ]),
+    );
+    let source_cancel = supervisor_cancel_message(source_outbox);
+    assert!(
+        native_mail::ingest_supervisor_request_mail(&rust_target.into(), &inbound_message(source_cancel, "asker-host"))
+            .unwrap()
+    );
+    let rust_row = read_supervisor_request(rust_target, request_id).unwrap().unwrap();
+    assert_eq!(rust_row.status, SupervisorRequestStatus::Cancelled);
+    assert_eq!(
+        rust_row.response,
+        Some(json!({
+            "kind":"answer",
+            "answers":{"Which runner?":{"answer":"source-answer","reason":""}},
+            "answeredBy":"local"
+        }))
     );
 }
 

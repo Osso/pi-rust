@@ -284,29 +284,9 @@ async fn live_request_keeps_old_model_next_request_uses_effective_model_and_effo
     let release = Arc::new(tokio::sync::Notify::new());
     let observed = Arc::new(Mutex::new(Vec::new()));
     let first_signal = Arc::new(Mutex::new(None));
-    let response = |hold: bool| {
-        let started = started.clone();
-        let release = release.clone();
-        let observed = observed.clone();
-        let first_signal = first_signal.clone();
-        FauxResponseStep::Factory(Arc::new(move |_context, options, _state, model| {
-            let started = started.clone();
-            let release = release.clone();
-            let observed = observed.clone();
-            let first_signal = first_signal.clone();
-            Box::pin(async move {
-                let options = options.expect("request options");
-                observed.lock().unwrap().push((model.id, options.reasoning));
-                if hold {
-                    *first_signal.lock().unwrap() = options.stream.request.signal.clone();
-                    started.notify_one();
-                    release.notified().await;
-                }
-                Ok(faux_assistant_message("done", FauxAssistantMessageOptions::default()))
-            })
-        }))
-    };
-    fixture.faux.set_responses(vec![response(true), response(false)]);
+    fixture
+        .faux
+        .set_responses(live_model_response_steps(&started, &release, &observed, &first_signal));
     let child = fixture.child.clone();
     let pending = tokio::spawn(async move { child.prompt("first", PromptOptions::default()).await });
     tokio::time::timeout(Duration::from_secs(5), started.notified())
@@ -370,14 +350,7 @@ async fn live_request_keeps_old_model_next_request_uses_effective_model_and_effo
         *observed.lock().unwrap(),
         vec![("old".into(), Some(pi_ai::types::ThinkingLevel::Low))]
     );
-    assert_eq!(
-        fixture.store.get_selected_agent_id().clone(),
-        Some(JsString::from("viewed"))
-    );
-    assert_eq!(
-        pi_js_compat::js_json::to_value(&fixture.store.get_agent(&JsString::from("child")).unwrap().model).unwrap(),
-        json!({"providerId":"faux","modelId":"new","thinkingLevel":"high"})
-    );
+    assert_effective_child_model(&fixture.store);
     release.notify_one();
     tokio::time::timeout(Duration::from_secs(5), pending)
         .await
@@ -397,6 +370,47 @@ async fn live_request_keeps_old_model_next_request_uses_effective_model_and_effo
         pi_js_compat::js_json::to_value(&fixture.settings.lock().unwrap().get_global_settings()).unwrap(),
         "child mutation must not change global defaults"
     );
+}
+
+fn assert_effective_child_model(store: &MultiAgentStore) {
+    assert_eq!(store.get_selected_agent_id().clone(), Some(JsString::from("viewed")));
+    assert_eq!(
+        pi_js_compat::js_json::to_value(&store.get_agent(&JsString::from("child")).unwrap().model).unwrap(),
+        json!({"providerId":"faux","modelId":"new","thinkingLevel":"high"})
+    );
+}
+
+type ObservedModelRequests = Arc<Mutex<Vec<(String, Option<pi_ai::types::ThinkingLevel>)>>>;
+
+fn live_model_response_steps(
+    started: &Arc<tokio::sync::Notify>,
+    release: &Arc<tokio::sync::Notify>,
+    observed: &ObservedModelRequests,
+    first_signal: &Arc<Mutex<Option<pi_js_compat::abort::AbortSignal>>>,
+) -> Vec<FauxResponseStep> {
+    let response = |hold: bool| {
+        let started = started.clone();
+        let release = release.clone();
+        let observed = observed.clone();
+        let first_signal = first_signal.clone();
+        FauxResponseStep::Factory(Arc::new(move |_context, options, _state, model| {
+            let started = started.clone();
+            let release = release.clone();
+            let observed = observed.clone();
+            let first_signal = first_signal.clone();
+            Box::pin(async move {
+                let options = options.expect("request options");
+                observed.lock().unwrap().push((model.id, options.reasoning));
+                if hold {
+                    *first_signal.lock().unwrap() = options.stream.request.signal.clone();
+                    started.notify_one();
+                    release.notified().await;
+                }
+                Ok(faux_assistant_message("done", FauxAssistantMessageOptions::default()))
+            })
+        }))
+    };
+    vec![response(true), response(false)]
 }
 
 struct BoundaryChild(Option<Arc<dyn pi_coding_agent::core::extensions::types::ViewedSessionMutationTarget>>);

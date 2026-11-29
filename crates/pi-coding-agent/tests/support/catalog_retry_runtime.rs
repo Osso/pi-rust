@@ -41,74 +41,7 @@ impl Fetch for RetryFailureFetch {
 #[tokio::test(start_paused = true)]
 async fn catalog_retry_runtime_matches_frozen_timer_boundary() {
     const NOW: f64 = 1_766_000_000_000.0;
-    let future_date = crate::utils::iso_time::format_iso_millis((NOW + 2000.0) as i64);
-    let maximum_jitter = f64::from_bits(0x3fefffffffffffff);
-    let cases = [
-        ("jitter bounds", vec![], 0.0, vec![0.0, maximum_jitter], false),
-        (
-            "fractional waits",
-            vec![],
-            0.0,
-            vec![0.123456789, 0.3333333333333],
-            false,
-        ),
-        (
-            "trimmed seconds",
-            vec![("Retry-After", " 1 ".to_owned())],
-            1000.0,
-            vec![0.5],
-            false,
-        ),
-        (
-            "future date",
-            vec![("retry-after", future_date)],
-            2000.0,
-            vec![0.5],
-            false,
-        ),
-        (
-            "past date",
-            vec![("retry-after", "2020-01-01".to_owned())],
-            0.0,
-            vec![0.5],
-            false,
-        ),
-        (
-            "invalid date",
-            vec![("retry-after", "nonsense".to_owned())],
-            0.0,
-            vec![0.5],
-            false,
-        ),
-        (
-            "duplicates",
-            vec![("Retry-After", "1".to_owned()), ("retry-after", "2".to_owned())],
-            0.0,
-            vec![0.5],
-            false,
-        ),
-        (
-            "deadline equality",
-            vec![("retry-after", "5".to_owned())],
-            5000.0,
-            vec![0.5],
-            false,
-        ),
-        (
-            "huge seconds",
-            vec![("retry-after", "99999999999".to_owned())],
-            99_999_999_999_000.0,
-            vec![0.5],
-            false,
-        ),
-        (
-            "abort during delay",
-            vec![("retry-after", "4".to_owned())],
-            4000.0,
-            vec![0.5],
-            true,
-        ),
-    ];
+    let cases = retry_timer_cases(NOW);
     for (label, headers, retry_after, random_values, real_delay) in cases {
         let directory = tempfile::tempdir().unwrap();
         let mut source = oracle::TsOracle::spawn_with_environment(
@@ -193,4 +126,77 @@ async fn catalog_retry_runtime_matches_frozen_timer_boundary() {
         tokio::time::advance(Duration::from_secs(6)).await;
         assert_eq!(signal.aborted(), aborted, "timer was not cleared: {label}");
     }
+}
+
+type RetryTimerCase = (&'static str, Vec<(&'static str, String)>, f64, Vec<f64>, bool);
+
+fn retry_timer_cases(now: f64) -> Vec<RetryTimerCase> {
+    let future_date = crate::utils::iso_time::format_iso_millis((now + 2000.0) as i64);
+    let maximum_jitter = f64::from_bits(0x3fefffffffffffff);
+    vec![
+        ("jitter bounds", vec![], 0.0, vec![0.0, maximum_jitter], false),
+        (
+            "fractional waits",
+            vec![],
+            0.0,
+            vec![0.123456789, 0.3333333333333],
+            false,
+        ),
+        (
+            "trimmed seconds",
+            vec![("Retry-After", " 1 ".to_owned())],
+            1000.0,
+            vec![0.5],
+            false,
+        ),
+        (
+            "future date",
+            vec![("retry-after", future_date)],
+            2000.0,
+            vec![0.5],
+            false,
+        ),
+        (
+            "past date",
+            vec![("retry-after", "2020-01-01".to_owned())],
+            0.0,
+            vec![0.5],
+            false,
+        ),
+        (
+            "invalid date",
+            vec![("retry-after", "nonsense".to_owned())],
+            0.0,
+            vec![0.5],
+            false,
+        ),
+        (
+            "duplicates",
+            vec![("Retry-After", "1".to_owned()), ("retry-after", "2".to_owned())],
+            0.0,
+            vec![0.5],
+            false,
+        ),
+        (
+            "deadline equality",
+            vec![("retry-after", "5".to_owned())],
+            5000.0,
+            vec![0.5],
+            false,
+        ),
+        (
+            "huge seconds",
+            vec![("retry-after", "99999999999".to_owned())],
+            99_999_999_999_000.0,
+            vec![0.5],
+            false,
+        ),
+        (
+            "abort during delay",
+            vec![("retry-after", "4".to_owned())],
+            4000.0,
+            vec![0.5],
+            true,
+        ),
+    ]
 }

@@ -274,28 +274,7 @@ async fn build_harness_with_supervisor_host(
         ExtensionMode::Tui,
     );
 
-    let mut actions = extension_support::actions();
-    let session_for_messages = Arc::clone(&session);
-    let recorded_messages = Arc::clone(&messages);
-    let persist_reminders_for_messages = Arc::clone(&persist_reminders);
-    actions.send_message = Arc::new(move |message, _options| {
-        let persist_entry = message.custom_type != "reminder" || persist_reminders_for_messages.load(Ordering::SeqCst);
-        if persist_entry {
-            session_for_messages
-                .lock()
-                .unwrap()
-                .append_custom_message_entry(
-                    &message.custom_type,
-                    message.content.clone(),
-                    message.display,
-                    message.details.clone(),
-                )
-                .map_err(|error| pi_coding_agent::core::extensions::types::HandlerError::new(error.to_string()))?;
-        }
-        recorded_messages.lock().unwrap().push(message.clone());
-        let _ = message_sender.send(message);
-        Ok(())
-    });
+    let actions = recording_supervisor_actions(&session, &messages, &persist_reminders, message_sender);
     let mut context_actions = extension_support::context_actions();
     let database_path = control_db_path.clone();
     context_actions.get_control_db_path = Some(Arc::new(move || Some(database_path.clone())));
@@ -325,6 +304,37 @@ async fn build_harness_with_supervisor_host(
         idle,
         persist_reminders,
     }
+}
+
+fn recording_supervisor_actions(
+    session: &SharedSessionManager,
+    messages: &Arc<Mutex<Vec<CustomMessagePayload>>>,
+    persist_reminders: &Arc<AtomicBool>,
+    message_sender: mpsc::UnboundedSender<CustomMessagePayload>,
+) -> pi_coding_agent::core::extensions::ExtensionActions {
+    let mut actions = extension_support::actions();
+    let session_for_messages = Arc::clone(session);
+    let recorded_messages = Arc::clone(messages);
+    let persist_reminders_for_messages = Arc::clone(persist_reminders);
+    actions.send_message = Arc::new(move |message, _options| {
+        let persist_entry = message.custom_type != "reminder" || persist_reminders_for_messages.load(Ordering::SeqCst);
+        if persist_entry {
+            session_for_messages
+                .lock()
+                .unwrap()
+                .append_custom_message_entry(
+                    &message.custom_type,
+                    message.content.clone(),
+                    message.display,
+                    message.details.clone(),
+                )
+                .map_err(|error| pi_coding_agent::core::extensions::types::HandlerError::new(error.to_string()))?;
+        }
+        recorded_messages.lock().unwrap().push(message.clone());
+        let _ = message_sender.send(message);
+        Ok(())
+    });
+    actions
 }
 
 fn supervisor_settings(
