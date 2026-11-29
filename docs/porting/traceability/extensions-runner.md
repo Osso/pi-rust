@@ -154,3 +154,5 @@ JsString. The producer passes original callback values and native extension
 identity to AgentSession; source labels/baseDir are composed with native path
 operations. Keybinding/shortcut runner methods are untouched by this slice.
 Current runtime proof is GREEN in the runner differential and native contract cases; see [closure proof](../ext-api-repin-proof.md).
+
+Bug hunt 2026-11-28: immediate provider handlers hold the runner state weakly (frozen captures this; Rust Arc cycle leaked the runtime and settings).
