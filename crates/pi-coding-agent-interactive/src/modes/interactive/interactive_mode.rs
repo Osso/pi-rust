@@ -6585,6 +6585,10 @@ impl InteractiveMode {
         let (steering, follow_up) = self.get_all_queued_messages(true);
         let mut container = self.pending_messages_container.borrow_mut();
         container.clear();
+        // User bash output shown while the agent works lives here until it moves to the chat.
+        for bash in self.pending_bash_components.borrow().iter() {
+            container.add_child(Rc::clone(bash));
+        }
         if steering.is_empty() && follow_up.is_empty() {
             return;
         }
@@ -14362,6 +14366,31 @@ mod ui_tests {
                     mode.editor().borrow().get_expanded_text().unwrap(),
                     js_format!("queued\n\n{}", pasted)
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn queued_message_refresh_keeps_pending_bash_output_visible() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let bash = component(pi_tui::Text::new("pending bash output", 0, 0));
+                mode.pending_messages_container.borrow_mut().add_child(Rc::clone(&bash));
+                mode.pending_bash_components.borrow_mut().push(bash);
+                mode.compaction_queued_messages
+                    .borrow_mut()
+                    .push(CompactionQueuedMessage {
+                        text: "queued".into(),
+                        mode: "followUp",
+                    });
+
+                mode.update_pending_messages_display();
+
+                let rendered = JsString::join(mode.pending_messages_container.borrow_mut().render(80), "\n");
+                let rendered = encode_node_utf8(&pi_tui::utils::strip_terminal_sequences(&rendered));
+                assert!(rendered.contains("pending bash output"), "{rendered}");
+                assert!(rendered.contains("queued"), "{rendered}");
             })
             .await;
     }
