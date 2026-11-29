@@ -149,16 +149,20 @@ impl QuestionListComponent {
             &rows[0],
             &widths,
             &vec![ThemeColor::Dim; HEADERS.len()],
-            "  ",
+            &JsString::from("  "),
         )];
         let end = self.scroll_top.saturating_add(MAX_VISIBLE_ROWS).min(self.rows.len());
         for index in self.scroll_top..end {
-            let marker = if index == self.selected_index { "→ " } else { "  " };
+            let marker = if index == self.selected_index {
+                with_theme(|theme| theme.fg(ThemeColor::Accent, "→ "))
+            } else {
+                JsString::from("  ")
+            };
             lines.push(table_line(
                 &self.rows[index],
                 &widths,
                 &row_colors(&self.options.entries[index], index == self.selected_index),
-                marker,
+                &marker,
             ));
         }
         if self.scroll_top > 0 || end < self.rows.len() {
@@ -456,7 +460,7 @@ fn row_colors(entry: &QuestionEntry, selected: bool) -> Vec<ThemeColor> {
     ]
 }
 
-fn table_line(cells: &[JsString], widths: &[usize], colors: &[ThemeColor], marker: &str) -> JsString {
+fn table_line(cells: &[JsString], widths: &[usize], colors: &[ThemeColor], marker: &JsString) -> JsString {
     let columns = cells.iter().enumerate().map(|(index, cell)| {
         let truncated = truncate_to_width_with(cell, widths[index], "…", true);
         with_theme(|theme| theme.fg(colors[index], truncated))
@@ -658,5 +662,8 @@ mod tests {
         assert!(output.contains("All questions"));
         assert!(output.contains("u7"));
         assert!(output.contains("A missing lockfile."));
+        let accent_marker = with_theme(|theme| theme.fg(ThemeColor::Accent, "→ "));
+        assert_ne!(accent_marker, "→ ", "the test theme must emit color");
+        assert!(output.contains(&(JsString::from(" ") + &accent_marker)));
     }
 }
