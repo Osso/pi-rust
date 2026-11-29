@@ -48,10 +48,14 @@ fn build_collator(locale: &str) -> CollatorBorrowed<'static> {
 
 /// ICU's default locale comes from the environment; so does Node's.
 pub fn host_locale() -> String {
-    let raw = crate::process_env::get("LC_ALL")
-        .filter(|value| !value.is_empty())
-        .or_else(|| crate::process_env::get("LC_COLLATE").filter(|value| !value.is_empty()))
-        .or_else(|| crate::process_env::get("LANG").filter(|value| !value.is_empty()))
+    locale_from_env(crate::process_env::get)
+}
+
+/// ICU4C `uprv_getPOSIXIDForDefaultLocale`: LC_ALL, then LC_MESSAGES, then LANG (LC_COLLATE is ignored).
+fn locale_from_env(get: impl Fn(&str) -> Option<String>) -> String {
+    let raw = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .find_map(|name| get(name).filter(|value| !value.is_empty()))
         .unwrap_or_else(|| "und".to_owned());
     let language = raw.split(['.', '@']).next().unwrap_or("und");
     let normalized = language.replace('_', "-");
@@ -59,5 +63,29 @@ pub fn host_locale() -> String {
         "und".to_owned()
     } else {
         normalized
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::locale_from_env;
+
+    fn resolve(vars: &[(&str, &str)]) -> String {
+        locale_from_env(|name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        })
+    }
+
+    #[test]
+    fn default_locale_follows_icu_environment_precedence() {
+        let lang = ("LANG", "en_US.UTF-8");
+        assert_eq!(resolve(&[lang, ("LC_COLLATE", "sv_SE.UTF-8")]), "en-US");
+        assert_eq!(resolve(&[lang, ("LC_CTYPE", "sv_SE.UTF-8")]), "en-US");
+        assert_eq!(resolve(&[lang, ("LC_MESSAGES", "sv_SE.UTF-8")]), "sv-SE");
+        assert_eq!(resolve(&[lang, ("LC_ALL", "sv_SE.UTF-8")]), "sv-SE");
+        assert_eq!(resolve(&[("LANG", "sv_SE.UTF-8"), ("LC_ALL", "")]), "sv-SE");
+        assert_eq!(resolve(&[]), "und");
     }
 }

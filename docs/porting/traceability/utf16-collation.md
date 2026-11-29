@@ -14,3 +14,5 @@ A RED stub comparison returned Equal for `"\ud800"` vs `"\ud801"`; real Node ret
 Dependencies are pinned exactly and prerequisites documented in [dependencies](../../dependencies.md): ICU4C development headers/libraries, pkg-config, Clang/libclang; matching ICU4C shared libraries at runtime. Development host ICU4C: 78.3. No host installation or configuration changes.
 
 Development logs: `/tmp/pi-rust-image-generator-proof/shared-red.log` (original pair RED); `collation-green.log` (256 exact Node pairs GREEN). Only focused development tests and formatting run here; parent owns final gates.
+
+Bug hunt 2026-11-29: the default collation locale follows ICU precedence LC_ALL, LC_MESSAGES, LANG (Node ignores LC_COLLATE). Proof: `default_locale_follows_icu_environment_precedence`.
