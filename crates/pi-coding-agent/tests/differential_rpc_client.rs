@@ -12,6 +12,78 @@ async fn native(request: &JsValue) -> JsValue {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("child.mjs");
     std::fs::write(&path, CHILD).unwrap();
+    let options = rpc_fixture_client_options(request, &path);
+    let client = RpcClient::new(options);
+    let removal = std::sync::Arc::new(std::sync::Mutex::new(None));
+    if request.get("listenerRemovesItself").and_then(JsValue::as_bool) == Some(true) {
+        let slot = removal.clone();
+        let subscription = client.on_event(move |_| {
+            drop(slot.lock().unwrap().take());
+            Ok(())
+        });
+        *removal.lock().unwrap() = Some(subscription);
+    }
+    let _fault = if request.get("listenerFault").and_then(JsValue::as_bool) == Some(true) {
+        Some(client.on_event(|event| {
+            if event.get("willRetry").and_then(JsValue::as_bool) == Some(true) {
+                return Err(pi_ai::request::CallbackError::new("fixture callback"));
+            }
+            Ok(())
+        }))
+    } else {
+        None
+    };
+    if request.get("operation").and_then(JsValue::as_string) == Some(&"spawn_error".into()) {
+        let first = start_outcome(&client).await;
+        let second = start_outcome(&client).await;
+        client.stop().await.unwrap();
+        let third = start_outcome(&client).await;
+        client.stop().await.unwrap();
+        return pi_js_compat::js_json!({"ok":true,"value":[first,second,third]});
+    }
+    client.start().await.unwrap();
+    let result = if request.get("operation").and_then(JsValue::as_string) == Some(&"pipe_error".into()) {
+        run_closed_pipe_case(&client).await
+    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"blocked_write".into()) {
+        run_blocked_write_case(&client).await
+    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"stop_writing".into()) {
+        client.stop().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        Ok(pi_js_compat::js_json!({"ok":true,"value":{"stderr":client.stderr()}}))
+    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"void_command".into()) {
+        call_void_command(&client, request)
+            .await
+            .map(|()| pi_js_compat::js_json!({"ok":true}))
+    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"ui_response".into()) {
+        send_ui_response(&client, request).await
+    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"idle".into()) {
+        let (idle, sent) = tokio::join!(client.wait_for_idle(2000.0), client.prompt("input", None));
+        sent.unwrap();
+        idle.map(|()| pi_js_compat::js_json!({"ok":true}))
+    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"timeout".into()) {
+        run_rpc_timeout_case(&client, request).await
+    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"collector_skip".into()) {
+        run_collector_skip_case(&client).await
+    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"typed".into()) {
+        run_typed_rpc_case(&client, request).await
+    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"send".into()) {
+        client
+            .send(RpcCommandBody::GetState)
+            .await
+            .map(|value| pi_js_compat::js_json!({"ok":true,"value":value}))
+    } else {
+        let (events, sent) = tokio::join!(client.collect_events(2000.0), client.prompt("input", None));
+        sent.unwrap();
+        events.map(|value| pi_js_compat::js_json!({"ok":true,"value":value}))
+    };
+    client.stop().await.unwrap();
+    match result {
+        Ok(value) => value,
+        Err(error) => pi_js_compat::js_json!({"ok":false,"error":error.value()}),
+    }
+}
+
+fn rpc_fixture_client_options(request: &JsValue, path: &std::path::Path) -> RpcClientOptions {
     let mut options = RpcClientOptions {
         executable_path: request.get("executable").and_then(JsValue::as_string).cloned(),
         cli_path: Some(path.to_str().unwrap().into()),
@@ -58,174 +130,132 @@ async fn native(request: &JsValue) -> JsValue {
             "0".into()
         },
     );
-    let client = RpcClient::new(options);
-    let removal = std::sync::Arc::new(std::sync::Mutex::new(None));
-    if request.get("listenerRemovesItself").and_then(JsValue::as_bool) == Some(true) {
-        let slot = removal.clone();
-        let subscription = client.on_event(move |_| {
-            drop(slot.lock().unwrap().take());
-            Ok(())
-        });
-        *removal.lock().unwrap() = Some(subscription);
+    options
+}
+
+async fn run_closed_pipe_case(client: &RpcClient) -> Result<JsValue, pi_coding_agent::modes::rpc::RpcClientError> {
+    let input_closed = std::sync::Arc::new(tokio::sync::Notify::new());
+    let closed = input_closed.clone();
+    let _subscription = client.on_event(move |event| {
+        if event.get("type").and_then(JsValue::as_string) == Some(&"stdin_closed".into()) {
+            closed.notify_one();
+        }
+        Ok(())
+    });
+    let results = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(client.get_state(), async {
+            input_closed.notified().await;
+            client.get_state().await
+        })
+    })
+    .await;
+    match results {
+        Ok((first, second)) => Ok(
+            pi_js_compat::js_json!({"ok":true,"value":[first.err().map(|error|error.to_string()),second.err().map(|error|error.to_string())]}),
+        ),
+        Err(_) => Ok(pi_js_compat::js_json!({"blocked":true})),
     }
-    let _fault = if request.get("listenerFault").and_then(JsValue::as_bool) == Some(true) {
-        Some(client.on_event(|event| {
-            if event.get("willRetry").and_then(JsValue::as_bool) == Some(true) {
-                return Err(pi_ai::request::CallbackError::new("fixture callback"));
-            }
-            Ok(())
-        }))
-    } else {
-        None
+}
+
+async fn run_blocked_write_case(client: &RpcClient) -> Result<JsValue, pi_coding_agent::modes::rpc::RpcClientError> {
+    let results = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(client.prompt("x".repeat(2 * 1024 * 1024), None), client.stop())
+    })
+    .await;
+    match results {
+        Ok((sent, stopped)) => Ok(
+            pi_js_compat::js_json!({"ok":true,"value":[sent.err().map(|error|error.to_string()),stopped.err().map(|error|error.to_string())]}),
+        ),
+        Err(_) => Ok(pi_js_compat::js_json!({"blocked":true})),
+    }
+}
+
+async fn run_rpc_timeout_case(
+    client: &RpcClient,
+    request: &JsValue,
+) -> Result<JsValue, pi_coding_agent::modes::rpc::RpcClientError> {
+    let delay = match request.get("delay").unwrap() {
+        JsValue::Number(value) => *value,
+        JsValue::String(value) if value == "NaN" => f64::NAN,
+        JsValue::String(value) if value == "Infinity" => f64::INFINITY,
+        JsValue::String(value) if value == "-Infinity" => f64::NEG_INFINITY,
+        _ => panic!("unknown timer fixture"),
     };
-    if request.get("operation").and_then(JsValue::as_string) == Some(&"spawn_error".into()) {
-        let first = start_outcome(&client).await;
-        let second = start_outcome(&client).await;
-        client.stop().await.unwrap();
-        let third = start_outcome(&client).await;
-        client.stop().await.unwrap();
-        return pi_js_compat::js_json!({"ok":true,"value":[first,second,third]});
-    }
-    client.start().await.unwrap();
-    let result = if request.get("operation").and_then(JsValue::as_string) == Some(&"pipe_error".into()) {
-        let input_closed = std::sync::Arc::new(tokio::sync::Notify::new());
-        let closed = input_closed.clone();
-        let _subscription = client.on_event(move |event| {
-            if event.get("type").and_then(JsValue::as_string) == Some(&"stdin_closed".into()) {
-                closed.notify_one();
-            }
-            Ok(())
-        });
-        let results = tokio::time::timeout(Duration::from_secs(2), async {
-            tokio::join!(client.get_state(), async {
-                input_closed.notified().await;
-                client.get_state().await
-            })
-        })
-        .await;
-        match results {
-            Ok((first, second)) => Ok(
-                pi_js_compat::js_json!({"ok":true,"value":[first.err().map(|error|error.to_string()),second.err().map(|error|error.to_string())]}),
-            ),
-            Err(_) => Ok(pi_js_compat::js_json!({"blocked":true})),
-        }
-    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"blocked_write".into()) {
-        let results = tokio::time::timeout(Duration::from_secs(2), async {
-            tokio::join!(client.prompt("x".repeat(2 * 1024 * 1024), None), client.stop())
-        })
-        .await;
-        match results {
-            Ok((sent, stopped)) => Ok(
-                pi_js_compat::js_json!({"ok":true,"value":[sent.err().map(|error|error.to_string()),stopped.err().map(|error|error.to_string())]}),
-            ),
-            Err(_) => Ok(pi_js_compat::js_json!({"blocked":true})),
-        }
-    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"stop_writing".into()) {
-        client.stop().await.unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        Ok(pi_js_compat::js_json!({"ok":true,"value":{"stderr":client.stderr()}}))
-    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"void_command".into()) {
-        call_void_command(&client, request)
+    if request.get("idleTimeout").and_then(JsValue::as_bool) == Some(true) {
+        tokio::time::timeout(Duration::from_secs(2), client.wait_for_idle(delay))
             .await
+            .expect("normalized idle timeout must settle")
             .map(|()| pi_js_compat::js_json!({"ok":true}))
-    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"ui_response".into()) {
-        send_ui_response(&client, request).await
-    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"idle".into()) {
-        let (idle, sent) = tokio::join!(client.wait_for_idle(2000.0), client.prompt("input", None));
-        sent.unwrap();
-        idle.map(|()| pi_js_compat::js_json!({"ok":true}))
-    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"timeout".into()) {
-        let delay = match request.get("delay").unwrap() {
-            JsValue::Number(value) => *value,
-            JsValue::String(value) if value == "NaN" => f64::NAN,
-            JsValue::String(value) if value == "Infinity" => f64::INFINITY,
-            JsValue::String(value) if value == "-Infinity" => f64::NEG_INFINITY,
-            _ => panic!("unknown timer fixture"),
-        };
-        if request.get("idleTimeout").and_then(JsValue::as_bool) == Some(true) {
-            tokio::time::timeout(Duration::from_secs(2), client.wait_for_idle(delay))
-                .await
-                .expect("normalized idle timeout must settle")
-                .map(|()| pi_js_compat::js_json!({"ok":true}))
-        } else {
-            tokio::time::timeout(Duration::from_secs(2), client.collect_events(delay))
-                .await
-                .expect("normalized collection timeout must settle")
-                .map(|value| pi_js_compat::js_json!({"ok":true,"value":value}))
-        }
-    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"collector_skip".into()) {
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<JsValue>::new()));
-        let captured = seen.clone();
-        let (events, (sent, _watcher)) = tokio::join!(client.collect_events(2000.0), async {
-            let watcher = client.on_event(move |event| {
-                captured.lock().unwrap().push(event.clone());
-                Ok(())
-            });
-            (client.prompt("input", None).await, watcher)
-        });
-        sent.unwrap();
-        events.map(
-            |events| pi_js_compat::js_json!({"ok":true,"value":{"events":events,"seen":seen.lock().unwrap().clone()}}),
-        )
-    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"typed".into()) {
-        match request
-            .get("method")
-            .and_then(JsValue::as_string)
-            .and_then(|s| s.to_utf8().ok())
-            .as_deref()
-        {
-            Some("model") => client
-                .set_model("provider", "id")
-                .await
-                .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
-            Some("cycle") => client
-                .cycle_model()
-                .await
-                .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
-            Some("models") => client
-                .get_available_models()
-                .await
-                .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
-            Some("new") => client
-                .new_session(None)
-                .await
-                .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
-            Some("entries") => client
-                .get_entries(None)
-                .await
-                .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
-            Some("tree") => client
-                .get_tree()
-                .await
-                .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
-            Some("fork_messages") => client
-                .get_fork_messages()
-                .await
-                .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
-            Some("text") => client
-                .get_last_assistant_text()
-                .await
-                .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
-            Some("detach") => client
-                .detach_running_tool()
-                .await
-                .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
-            _ => panic!("unknown fixture method"),
-        }
-    } else if request.get("operation").and_then(JsValue::as_string) == Some(&"send".into()) {
-        client
-            .send(RpcCommandBody::GetState)
-            .await
-            .map(|value| pi_js_compat::js_json!({"ok":true,"value":value}))
     } else {
-        let (events, sent) = tokio::join!(client.collect_events(2000.0), client.prompt("input", None));
-        sent.unwrap();
-        events.map(|value| pi_js_compat::js_json!({"ok":true,"value":value}))
-    };
-    client.stop().await.unwrap();
-    match result {
-        Ok(value) => value,
-        Err(error) => pi_js_compat::js_json!({"ok":false,"error":error.value()}),
+        tokio::time::timeout(Duration::from_secs(2), client.collect_events(delay))
+            .await
+            .expect("normalized collection timeout must settle")
+            .map(|value| pi_js_compat::js_json!({"ok":true,"value":value}))
+    }
+}
+
+async fn run_collector_skip_case(client: &RpcClient) -> Result<JsValue, pi_coding_agent::modes::rpc::RpcClientError> {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<JsValue>::new()));
+    let captured = seen.clone();
+    let (events, (sent, _watcher)) = tokio::join!(client.collect_events(2000.0), async {
+        let watcher = client.on_event(move |event| {
+            captured.lock().unwrap().push(event.clone());
+            Ok(())
+        });
+        (client.prompt("input", None).await, watcher)
+    });
+    sent.unwrap();
+    events
+        .map(|events| pi_js_compat::js_json!({"ok":true,"value":{"events":events,"seen":seen.lock().unwrap().clone()}}))
+}
+
+async fn run_typed_rpc_case(
+    client: &RpcClient,
+    request: &JsValue,
+) -> Result<JsValue, pi_coding_agent::modes::rpc::RpcClientError> {
+    match request
+        .get("method")
+        .and_then(JsValue::as_string)
+        .and_then(|s| s.to_utf8().ok())
+        .as_deref()
+    {
+        Some("model") => client
+            .set_model("provider", "id")
+            .await
+            .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
+        Some("cycle") => client
+            .cycle_model()
+            .await
+            .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
+        Some("models") => client
+            .get_available_models()
+            .await
+            .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
+        Some("new") => client
+            .new_session(None)
+            .await
+            .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
+        Some("entries") => client
+            .get_entries(None)
+            .await
+            .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
+        Some("tree") => client
+            .get_tree()
+            .await
+            .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
+        Some("fork_messages") => client
+            .get_fork_messages()
+            .await
+            .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
+        Some("text") => client
+            .get_last_assistant_text()
+            .await
+            .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
+        Some("detach") => client
+            .detach_running_tool()
+            .await
+            .map(|value| pi_js_compat::js_json!({"ok":true,"value":value})),
+        _ => panic!("unknown fixture method"),
     }
 }
 

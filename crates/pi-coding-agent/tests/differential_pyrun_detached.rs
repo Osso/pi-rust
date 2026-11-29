@@ -314,6 +314,29 @@ fn runner_requests_results_and_session_keys_match_the_typescript_wire_format() {
     let mut oracle = oracle();
     let response = oracle.request(&json!({"id": 3, "operation": "runnerWire", "cases": cases}));
     assert_eq!(response["ok"], json!(true), "{response:?}");
+    assert_runner_wire_bytes(&response, &params, &results);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let socket = runtime
+        .block_on(ensure_pyrun_session_proxy_with_executable(
+            target,
+            std::path::PathBuf::from(env!("CARGO_BIN_EXE_pi")),
+        ))
+        .expect("start proxy");
+    let expected = response["output"][0]["socketName"]
+        .as_string()
+        .expect("socket name")
+        .to_utf8()
+        .unwrap();
+    assert_eq!(
+        socket.file_name().and_then(|name| name.to_str()),
+        Some(expected.as_str())
+    );
+}
+
+fn assert_runner_wire_bytes(response: &Value, params: &[CanonicalPyrunEvalParams], results: &[&str]) {
     for (index, output) in response["output"].as_array().expect("outputs").iter().enumerate() {
         let params_text = js_json::stringify_lossless(&js_json::to_value(&params[index]).expect("params"));
         assert_eq!(
@@ -348,23 +371,4 @@ fn runner_requests_results_and_session_keys_match_the_typescript_wire_format() {
             output["piUndefined"].as_string().unwrap().to_utf8().unwrap()
         );
     }
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let socket = runtime
-        .block_on(ensure_pyrun_session_proxy_with_executable(
-            target,
-            std::path::PathBuf::from(env!("CARGO_BIN_EXE_pi")),
-        ))
-        .expect("start proxy");
-    let expected = response["output"][0]["socketName"]
-        .as_string()
-        .expect("socket name")
-        .to_utf8()
-        .unwrap();
-    assert_eq!(
-        socket.file_name().and_then(|name| name.to_str()),
-        Some(expected.as_str())
-    );
 }

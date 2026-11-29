@@ -78,7 +78,40 @@ async fn validation_headless_and_raw_answer_metadata_match_frozen() {
     let mut raw_answers = pi_js_compat::js_json::JsObject::new();
     raw_answers.insert(question.clone(), JsValue::String(JsString::from("answer-") + &raw));
     let mut oracle = oracle::TsOracle::spawn("coding-agent-session-tools-oracle.ts", "packages/coding-agent/src");
-    let cases = [
+    let cases = question_validation_cases(&raw, &question, answer, raw_answers);
+    for (has_ui, mode, params, answer) in cases {
+        let mut request = json!({"id":1,"operation":"tool:execute","module":"core/tools/ask-questions.ts","factory":"createAskQuestionsToolDefinition","params":params,"cwd":"/repo"});
+        let mut builder =
+            tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "session"))
+                .mode(mode);
+        if has_ui {
+            builder = builder.ui(Arc::new(AnswerUi(answer.clone())));
+            request["uiScript"] = question_panel_script(&params, &raw);
+            request["contextMode"] = json!(if mode == ExtensionMode::Rpc { "rpc" } else { "tui" });
+        }
+        let expected = oracle.request(&request);
+        assert_eq!(expected["ok"], json!(true), "{expected:?}");
+        let context = builder.build().await.1;
+        let outcome = AskQuestionsTool::new()
+            .execute("tool-call".into(), params.clone(), None, None, Some(context), None)
+            .await;
+        let actual = match outcome {
+            Ok(result) => {
+                json!({"ok":true,"content":result.content,"details":result.details,"isError":result.is_error,"terminate":result.terminate})
+            }
+            Err(error) => json!({"ok":false,"error":error.message}),
+        };
+        assert_eq!(actual, expected["output"], "{params:?}");
+    }
+}
+
+fn question_validation_cases(
+    raw: &JsString,
+    question: &JsString,
+    answer: JsValue,
+    raw_answers: pi_js_compat::js_json::JsObject,
+) -> Vec<(bool, ExtensionMode, JsValue, JsValue)> {
+    vec![
         (
             false,
             ExtensionMode::Print,
@@ -151,31 +184,7 @@ async fn validation_headless_and_raw_answer_metadata_match_frozen() {
             json!({"blocking":true,"questions":[{"question":"10"},{"question":"2"}]}),
             json!({"answers":{"10":raw,"2":"answer-2"},"cancelled":false}),
         ),
-    ];
-    for (has_ui, mode, params, answer) in cases {
-        let mut request = json!({"id":1,"operation":"tool:execute","module":"core/tools/ask-questions.ts","factory":"createAskQuestionsToolDefinition","params":params,"cwd":"/repo"});
-        let mut builder =
-            tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "session"))
-                .mode(mode);
-        if has_ui {
-            builder = builder.ui(Arc::new(AnswerUi(answer.clone())));
-            request["uiScript"] = question_panel_script(&params, &raw);
-            request["contextMode"] = json!(if mode == ExtensionMode::Rpc { "rpc" } else { "tui" });
-        }
-        let expected = oracle.request(&request);
-        assert_eq!(expected["ok"], json!(true), "{expected:?}");
-        let context = builder.build().await.1;
-        let outcome = AskQuestionsTool::new()
-            .execute("tool-call".into(), params.clone(), None, None, Some(context), None)
-            .await;
-        let actual = match outcome {
-            Ok(result) => {
-                json!({"ok":true,"content":result.content,"details":result.details,"isError":result.is_error,"terminate":result.terminate})
-            }
-            Err(error) => json!({"ok":false,"error":error.message}),
-        };
-        assert_eq!(actual, expected["output"], "{params:?}");
-    }
+    ]
 }
 
 #[tokio::test]

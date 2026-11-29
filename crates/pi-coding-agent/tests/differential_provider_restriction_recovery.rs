@@ -122,37 +122,7 @@ fn validation_and_prompt_match_frozen() {
 #[tokio::test]
 async fn advisory_request_and_decisions_match_frozen() {
     let mut oracle = source();
-    let answers = [
-        "not json",
-        "null",
-        "[]",
-        "{}",
-        r#"{"kind":"blocked","reason":"no authorization"}"#,
-        r#"{"kind":"blocked","reason":" "}"#,
-        r#"{"kind":"rescope","task":"summarize public docs","basisQuote":"public docs","reason":"narrower"}"#,
-        r#"{"kind":"rescope","task":"  INVESTIGATE\tpublic docs ","basisQuote":"public docs","reason":"same"}"#,
-        r#"{"kind":"rescope","task":"other","basisQuote":"absent","reason":"narrower"}"#,
-        r#"{"kind":"rescope","task":"other","basisQuote":"public docs","reason":"narrower","extra":true}"#,
-    ];
-    let mut cases: Vec<JsValue> = answers
-        .iter()
-        .map(|answer| json!({"response":{"kind":"advisory","answer":answer}}))
-        .collect();
-    cases.extend([
-        json!({"response":{"kind":"error","reason":"service failed"}}),
-        json!({"response":{"kind":"complete","reason":"done"}}),
-        json!({"preAbort":true,"response":{"kind":"advisory","answer":answers[6]}}),
-        json!({"abortDuring":true,"response":{"kind":"advisory","answer":answers[6]}}),
-        json!({"throwReason":"transport failure"}),
-        json!({"abortDuring":true,"throwReason":"transport failure"}),
-        json!({"original":" \u{feff}","response":{"kind":"error","reason":"unused"}}),
-        json!({"original":"😀".repeat(4001),"response":{"kind":"error","reason":"unused"}}),
-        json!({"error":"","response":{"kind":"error","reason":"unused"}}),
-        json!({"error":"\u{feff}","response":{"kind":"error","reason":"unused"}}),
-        json!({"activeGoal":"","response":{"kind":"error","reason":"goal included"}}),
-        json!({"activeGoal":"authorized goal","response":{"kind":"error","reason":"goal included"}}),
-        json!({"original":JsString::from_utf16(vec![0xd800,0x61]),"response":{"kind":"advisory","answer":"{\"kind\":\"rescope\",\"task\":\"different\",\"basisQuote\":\"\\ud800\",\"reason\":\"native quote\"}"}}),
-    ]);
+    let cases = advisory_decision_cases();
     for (i, case) in cases.into_iter().enumerate() {
         let original = case
             .get("original")
@@ -224,4 +194,39 @@ async fn advisory_request_and_decisions_match_frozen() {
             "case {i}"
         );
     }
+}
+
+fn advisory_decision_cases() -> Vec<JsValue> {
+    let answers = [
+        "not json",
+        "null",
+        "[]",
+        "{}",
+        r#"{"kind":"blocked","reason":"no authorization"}"#,
+        r#"{"kind":"blocked","reason":" "}"#,
+        r#"{"kind":"rescope","task":"summarize public docs","basisQuote":"public docs","reason":"narrower"}"#,
+        r#"{"kind":"rescope","task":"  INVESTIGATE\tpublic docs ","basisQuote":"public docs","reason":"same"}"#,
+        r#"{"kind":"rescope","task":"other","basisQuote":"absent","reason":"narrower"}"#,
+        r#"{"kind":"rescope","task":"other","basisQuote":"public docs","reason":"narrower","extra":true}"#,
+    ];
+    let mut cases: Vec<JsValue> = answers
+        .iter()
+        .map(|answer| json!({"response":{"kind":"advisory","answer":answer}}))
+        .collect();
+    cases.extend([
+        json!({"response":{"kind":"error","reason":"service failed"}}),
+        json!({"response":{"kind":"complete","reason":"done"}}),
+        json!({"preAbort":true,"response":{"kind":"advisory","answer":answers[6]}}),
+        json!({"abortDuring":true,"response":{"kind":"advisory","answer":answers[6]}}),
+        json!({"throwReason":"transport failure"}),
+        json!({"abortDuring":true,"throwReason":"transport failure"}),
+        json!({"original":" \u{feff}","response":{"kind":"error","reason":"unused"}}),
+        json!({"original":"😀".repeat(4001),"response":{"kind":"error","reason":"unused"}}),
+        json!({"error":"","response":{"kind":"error","reason":"unused"}}),
+        json!({"error":"\u{feff}","response":{"kind":"error","reason":"unused"}}),
+        json!({"activeGoal":"","response":{"kind":"error","reason":"goal included"}}),
+        json!({"activeGoal":"authorized goal","response":{"kind":"error","reason":"goal included"}}),
+        json!({"original":JsString::from_utf16(vec![0xd800,0x61]),"response":{"kind":"advisory","answer":"{\"kind\":\"rescope\",\"task\":\"different\",\"basisQuote\":\"\\ud800\",\"reason\":\"native quote\"}"}}),
+    ]);
+    cases
 }

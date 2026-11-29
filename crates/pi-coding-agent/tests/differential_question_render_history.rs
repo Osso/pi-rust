@@ -64,6 +64,14 @@ fn question_results_update_call_answers_and_keep_retained_result_components_unch
         Some(ColorMode::Truecolor),
     )
     .unwrap();
+    assert_question_render_frames(&cases, &expected, &theme);
+}
+
+fn assert_question_render_frames(
+    cases: &JsValue,
+    expected: &JsValue,
+    theme: &pi_coding_agent::modes::interactive::theme::Theme,
+) {
     let definition = create_ask_questions_tool_definition();
     let mut state = ToolRenderState::new();
     let mut call: Option<ComponentRef> = None;
@@ -110,7 +118,7 @@ fn question_results_update_call_answers_and_keep_retained_result_components_unch
             is_error: false,
         };
         let outcome = if is_call {
-            definition.render_call.as_ref().unwrap()(&args, &theme, &context)
+            definition.render_call.as_ref().unwrap()(&args, theme, &context)
         } else {
             definition.render_result.as_ref().unwrap()(
                 &js_json::from_value(&step["result"]).unwrap(),
@@ -118,7 +126,7 @@ fn question_results_update_call_answers_and_keep_retained_result_components_unch
                     expanded: true,
                     is_partial: false,
                 },
-                &theme,
+                theme,
                 &context,
             )
         };
