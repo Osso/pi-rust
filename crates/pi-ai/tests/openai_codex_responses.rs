@@ -1147,6 +1147,45 @@ async fn websocket_cache_does_not_reuse_a_socket_the_server_closed_while_idle() 
 }
 
 #[tokio::test]
+async fn websocket_ignores_an_empty_message() {
+    let fetch = RecordingFetch::new(Vec::new());
+    let server = start_ws_server(Arc::new(|_, _| {
+        let mut events = vec![json!({"__raw": ""})];
+        events.extend(completed_event("resp", Some("ok"), None));
+        events
+    }))
+    .await;
+    let token = mock_token("acc_empty");
+    let message = collect(stream(
+        ws_model(&server.url),
+        context(),
+        ws_options(fetch, Transport::Websocket, Some("empty-message"), &token),
+    ))
+    .await
+    .1;
+
+    assert_eq!(message.error_message, None);
+    assert_eq!(text_of(&message), Some(&pi_js_compat::js_json::JsString::from("ok")));
+}
+
+#[tokio::test]
+async fn websocket_failure_with_an_empty_session_id_records_no_stats() {
+    let fetch = RecordingFetch::new(Vec::new());
+    let server = start_ws_server(Arc::new(|_, _| vec![json!({"__close": 1011})])).await;
+    let token = mock_token("acc_empty_session");
+    let message = collect(stream(
+        ws_model(&server.url),
+        context(),
+        ws_options(fetch, Transport::Websocket, Some(""), &token),
+    ))
+    .await
+    .1;
+
+    assert!(message.error_message.is_some());
+    assert!(get_openai_codex_websocket_debug_stats(&"".into()).is_none());
+}
+
+#[tokio::test]
 async fn websocket_cache_is_scoped_to_the_authenticated_account() {
     let fetch = RecordingFetch::new(Vec::new());
     let server = start_ws_server(Arc::new(|_, _| completed_event("resp", Some("ok"), None))).await;

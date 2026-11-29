@@ -142,3 +142,6 @@ VERIFIED — Rust carries the parsed final HTTP response delay to `AssistantMess
 | Pricing by the final request body's `service_tier` | VERIFIED | `current_pin_on_payload_service_tier_controls_codex_pricing` proves that `onPayload` priority controls pricing when the response says `default`; the 48-case matrix covers the SDK tier domain. |
 
 Bug hunt 2026-11-29: a cached WebSocket is reusable only while TS `readyState === OPEN`; frames already received while idle are drained, and a peer close, EOF or error makes the socket unusable so a fresh one is opened. Proof: `websocket_cache_does_not_reuse_a_socket_the_server_closed_while_idle`.
+
+Bug hunt 2026-11-29: an empty WebSocket message is ignored (TS `if (!text) return`). Empty session IDs are falsy for stats reset and failure recording. Proof: `websocket_ignores_an_empty_message`, `websocket_failure_with_an_empty_session_id_records_no_stats`.
+Recorded gap 2026-11-29: a structured `retryAfterMs` from headers on a thrown `onPayload`/`onResponse` callback error is not carried; the message-derived delay is kept.

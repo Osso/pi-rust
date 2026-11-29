@@ -2015,7 +2015,7 @@ pub fn reset_openai_codex_websocket_debug_stats(session_id: Option<&JsString>) {
     let mut stats = websocket_debug_stats_store()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    match session_id {
+    match session_id.filter(|session_id| !session_id.is_empty()) {
         Some(session_id) => {
             stats.remove(session_id);
         }
@@ -2080,7 +2080,7 @@ fn register_websocket_cleanup() {
 }
 
 fn record_websocket_failure(session_id: Option<&JsString>, error: &CodexStreamError) {
-    let Some(session_id) = session_id else {
+    let Some(session_id) = session_id.filter(|session_id| !session_id.is_empty()) else {
         return;
     };
     update_websocket_debug_stats(session_id, |stats| {
@@ -3115,6 +3115,10 @@ impl WsEventSource {
     }
 
     fn handle_text(&mut self, text: &str) {
+        // TS `if (!text) return`: an empty message is ignored.
+        if text.is_empty() {
+            return;
+        }
         let parsed: JsValue = match pi_js_compat::js_json::parse_lossless(text) {
             Ok(parsed) => parsed,
             Err(error) => {

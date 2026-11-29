@@ -111,8 +111,13 @@ pub async fn start_ws_server_with_gate(script: ServerScript, gate: Option<FrameG
                                     captured.server_closes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                                     return;
                                 }
+                                // `{"__raw": text}` sends `text` verbatim instead of the JSON event.
+                                let text = match event.get("__raw").and_then(Value::as_str) {
+                                    Some(raw) => raw.to_owned(),
+                                    None => event.to_string(),
+                                };
                                 if socket
-                                    .send(tokio_tungstenite::tungstenite::Message::text(event.to_string()))
+                                    .send(tokio_tungstenite::tungstenite::Message::text(text))
                                     .await
                                     .is_err()
                                 {
