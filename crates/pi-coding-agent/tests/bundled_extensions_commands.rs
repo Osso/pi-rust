@@ -171,44 +171,7 @@ async fn session_archive_matches_typescript() {
     let temp = TempDir::new().expect("temp dir");
     let db_path = temp.path().join("control.sqlite");
     let db_path = db_path.to_str().expect("utf-8 test path").to_owned();
-    let mut manager = SessionManager::create(
-        &JsString::from(temp.path().to_str().expect("utf-8 test path")),
-        Some(&JsString::from(temp.path().to_str().expect("utf-8 test path"))),
-        None,
-    )
-    .unwrap();
-    manager.persist_for_recovery().unwrap();
-    let session_file = manager.get_session_file().unwrap().to_owned();
-    write_session_metadata(
-        &db_path,
-        &WritableSessionMetadata {
-            session_path: session_file.clone(),
-            id: manager.get_session_id().to_owned(),
-            cwd: temp.path().to_str().expect("utf-8 test path").to_owned().into(),
-            name: None,
-            parent_session_path: None,
-            archived_at: None,
-            is_archived: None,
-            is_subagent: None,
-            subagent_name: None,
-            model_provider: None,
-            model_id: None,
-            thinking_level: None,
-            created_at: "2026-07-11T00:00:00.000Z".to_owned().into(),
-            modified_at: "2026-07-11T00:00:00.000Z".to_owned().into(),
-            message_count: 1,
-            first_message: "hello".to_owned().into(),
-        },
-    )
-    .unwrap();
-
-    manager
-        .set_metadata_control_db_path(
-            Some(&JsString::from(&db_path)),
-            SetMetadataControlDbPathOptions::default(),
-        )
-        .unwrap();
-    let manager = Arc::new(std::sync::Mutex::new(manager));
+    let (manager, session_file) = persisted_archive_fixture(&temp, &db_path);
 
     let harness = Harness::load_full(
         temp.path().to_str().expect("utf-8 test path"),
@@ -297,6 +260,48 @@ async fn session_archive_matches_typescript() {
             close_transcript: None,
         }))
         .await;
+}
+
+fn persisted_archive_fixture(temp: &TempDir, db_path: &str) -> (Arc<Mutex<SessionManager>>, JsString) {
+    let mut manager = SessionManager::create(
+        &JsString::from(temp.path().to_str().expect("utf-8 test path")),
+        Some(&JsString::from(temp.path().to_str().expect("utf-8 test path"))),
+        None,
+    )
+    .unwrap();
+    manager.persist_for_recovery().unwrap();
+    let session_file = manager.get_session_file().unwrap().to_owned();
+    write_session_metadata(
+        db_path,
+        &WritableSessionMetadata {
+            session_path: session_file.clone(),
+            id: manager.get_session_id().to_owned(),
+            cwd: temp.path().to_str().expect("utf-8 test path").to_owned().into(),
+            name: None,
+            parent_session_path: None,
+            archived_at: None,
+            is_archived: None,
+            is_subagent: None,
+            subagent_name: None,
+            model_provider: None,
+            model_id: None,
+            thinking_level: None,
+            created_at: "2026-07-11T00:00:00.000Z".to_owned().into(),
+            modified_at: "2026-07-11T00:00:00.000Z".to_owned().into(),
+            message_count: 1,
+            first_message: "hello".to_owned().into(),
+        },
+    )
+    .unwrap();
+
+    manager
+        .set_metadata_control_db_path(
+            Some(&JsString::from(db_path)),
+            SetMetadataControlDbPathOptions::default(),
+        )
+        .unwrap();
+    let manager = Arc::new(std::sync::Mutex::new(manager));
+    (manager, session_file)
 }
 
 #[tokio::test]
@@ -550,6 +555,10 @@ async fn registers_all_small_extensions_under_source_ids() {
         .await;
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(extensions.len(), 27);
+    assert_small_extension_tools_and_commands(&extensions);
+}
+
+fn assert_small_extension_tools_and_commands(extensions: &[pi_coding_agent::core::extensions::Extension]) {
     let tool_names: Vec<String> = extensions
         .iter()
         .flat_map(|extension| extension.read().tools.keys().cloned().collect::<Vec<_>>())
@@ -661,24 +670,7 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
         .unwrap();
     let session_path = manager.get_session_file().unwrap().clone();
     let session_id = manager.get_session_id().to_owned();
-    let mut child_manager = SessionManager::create(
-        &JsString::from(cwd),
-        Some(&JsString::from(cwd)),
-        Some(NewSessionOptions {
-            parent_session: Some(session_path.clone()),
-            is_subagent: true,
-            subagent_name: Some("Worker".into()),
-            ..Default::default()
-        }),
-    )
-    .unwrap();
-    child_manager
-        .set_metadata_control_db_path(Some(&JsString::from(&db)), SetMetadataControlDbPathOptions::default())
-        .unwrap();
-    child_manager.persist_for_recovery().unwrap();
-    let child_session_path = child_manager.get_session_file().unwrap().to_utf8().unwrap();
-    let child_session_id = child_manager.get_session_id().to_utf8().unwrap();
-    drop(child_manager);
+    let (child_session_path, child_session_id) = persist_archive_child(cwd, &db, &session_path);
     let child_session_path_value = JsString::from(child_session_path.as_str());
     let manager = Arc::new(Mutex::new(manager));
 
@@ -730,23 +722,7 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
     let request_data = Arc::new(Mutex::new(None));
     let observed_request = Arc::clone(&request_data);
     let store_for_close = Arc::clone(&store);
-    let subscription = harness.event_bus.on_request(
-        &"agents:close-all".into(),
-        Arc::new(move |request| {
-            *observed_request.lock().unwrap() = Some(request.data.clone());
-            if let Some(mut child) = store_for_close.get_agent(&"worker".into()) {
-                child.lifecycle = AgentLifecycle::Aborted;
-                child.revision += 1;
-                store_for_close
-                    .publish_lifecycle_coordinator_snapshot(&child)
-                    .map_err(|error| pi_js_compat::callback_error::CallbackError::new(error.message))?;
-            }
-            request.response = Some(Box::pin(async {
-                Ok(pi_js_compat::js_json::JsValue::Array(Vec::new()))
-            }));
-            Ok(())
-        }),
-    );
+    let subscription = register_archive_close_request(&harness, observed_request, store_for_close);
 
     let handler = harness.command("delete").handler;
     handler("".into(), runner.create_command_context()).await.unwrap();
@@ -782,6 +758,53 @@ async fn session_archive_delete_closes_transcript_child_before_quit() {
     assert!(!std::path::Path::new(&child_session_path).exists());
     assert!(read_session_metadata(&db, &session_path).unwrap().is_none());
     assert!(read_session_metadata(&db, &child_session_path_value).unwrap().is_none());
+}
+
+fn persist_archive_child(cwd: &str, db: &str, session_path: &JsString) -> (String, String) {
+    let mut child_manager = SessionManager::create(
+        &JsString::from(cwd),
+        Some(&JsString::from(cwd)),
+        Some(NewSessionOptions {
+            parent_session: Some(session_path.clone()),
+            is_subagent: true,
+            subagent_name: Some("Worker".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    child_manager
+        .set_metadata_control_db_path(Some(&JsString::from(db)), SetMetadataControlDbPathOptions::default())
+        .unwrap();
+    child_manager.persist_for_recovery().unwrap();
+    let child_session_path = child_manager.get_session_file().unwrap().to_utf8().unwrap();
+    let child_session_id = child_manager.get_session_id().to_utf8().unwrap();
+    drop(child_manager);
+    (child_session_path, child_session_id)
+}
+
+fn register_archive_close_request(
+    harness: &Harness,
+    observed_request: Arc<Mutex<Option<pi_js_compat::js_json::JsValue>>>,
+    store_for_close: Arc<pi_coding_agent::core::multi_agent_store::MultiAgentStore>,
+) -> pi_coding_agent::core::event_bus::Subscription {
+    use pi_coding_agent::core::multi_agent_store::AgentLifecycle;
+    harness.event_bus.on_request(
+        &"agents:close-all".into(),
+        Arc::new(move |request| {
+            *observed_request.lock().unwrap() = Some(request.data.clone());
+            if let Some(mut child) = store_for_close.get_agent(&"worker".into()) {
+                child.lifecycle = AgentLifecycle::Aborted;
+                child.revision += 1;
+                store_for_close
+                    .publish_lifecycle_coordinator_snapshot(&child)
+                    .map_err(|error| pi_js_compat::callback_error::CallbackError::new(error.message))?;
+            }
+            request.response = Some(Box::pin(async {
+                Ok(pi_js_compat::js_json::JsValue::Array(Vec::new()))
+            }));
+            Ok(())
+        }),
+    )
 }
 
 #[tokio::test]
@@ -879,7 +902,6 @@ async fn session_archive_keeps_session_when_closed_children_still_run() {
 #[tokio::test]
 async fn session_archive_command_branches_match_frozen() {
     use pi_coding_agent::core::extensions::types::{ExtensionEvent, SessionShutdownEvent, SessionShutdownReason};
-    use pi_coding_agent::core::multi_agent_store::{AgentSnapshot, MultiAgentStore};
     use pi_coding_agent::core::session_control_db::archive_session;
     let temp = TempDir::new().unwrap();
     let db = temp.path().join("control.sqlite").display().to_string();
@@ -895,13 +917,66 @@ async fn session_archive_command_branches_match_frozen() {
         .unwrap();
     let path = manager.get_session_file().unwrap().to_owned();
     let manager = Arc::new(Mutex::new(manager));
+    assert_archive_command_modes(&manager, &db, &path).await;
+    archive_session(&db, &path).unwrap();
+    let harness = Harness::load_full(
+        "/tmp",
+        Arc::clone(&manager),
+        Arc::new(RecordingUi::default()),
+        Some(db.clone()),
+        pi_coding_agent::bundled_extensions::session_archive::session_archive_extension,
+    )
+    .await;
+    let mut oracle = oracle_for("packages/coding-agent/extensions/session-archive/src/index.ts");
+    let response = oracle.request(&json!({"id":2,"extension":"session-archive","steps":[{"op":"command","name":"unarchive","controlDbPath":db,"sessionFile":path}]}));
+    archive_session(&db, &path).unwrap();
+    harness.run_command("unarchive", "").await.unwrap();
+    assert_eq!(
+        calls_json(&harness.take_calls()),
+        response["output"]["steps"][0]["calls"]
+    );
+    assert_eq!(
+        read_session_metadata(&db, &path).unwrap().unwrap().is_archived,
+        Some(false)
+    );
+    assert_delete_child_counts(&manager, &db, &path, &mut oracle).await;
+    let ui = Arc::new(RecordingUi::default());
+    *ui.confirmed.lock().unwrap() = true;
+    let harness = Harness::load_full(
+        "/tmp",
+        Arc::clone(&manager),
+        ui,
+        Some(db.clone()),
+        pi_coding_agent::bundled_extensions::session_archive::session_archive_extension,
+    )
+    .await;
+    let response = oracle.request(&json!({"id":4,"extension":"session-archive","steps":[{"op":"command","name":"delete","controlDbPath":db,"sessionFile":path,"confirmed":true}]}));
+    harness.run_command("delete", "").await.unwrap();
+    assert_eq!(
+        calls_json(&harness.take_calls()),
+        response["output"]["steps"][0]["calls"]
+    );
+    assert!(std::path::Path::new(&path.to_utf8().expect("utf-8 test path")).exists());
+    harness
+        .runner
+        .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
+            reason: SessionShutdownReason::Quit,
+            target_session_file: None,
+            close_transcript: Some(Arc::new(|| Box::pin(async {}))),
+        }))
+        .await;
+    assert!(!std::path::Path::new(&path.to_utf8().expect("utf-8 test path")).exists());
+    assert!(read_session_metadata(&db, &path).unwrap().is_none());
+}
+
+async fn assert_archive_command_modes(manager: &Arc<Mutex<SessionManager>>, db: &str, path: &JsString) {
     for command in ["archive", "delete", "unarchive"] {
         for mode in ["usage", "no-db", "unpersisted", "valid"] {
             let persisted = mode != "unpersisted";
-            let db_path = (mode != "no-db").then(|| db.clone());
+            let db_path = (mode != "no-db").then(|| db.to_owned());
             let args = if mode == "usage" { "now" } else { "" };
             let session = if persisted {
-                Arc::clone(&manager)
+                Arc::clone(manager)
             } else {
                 Arc::new(Mutex::new(
                     SessionManager::in_memory(Some(&JsString::from("/tmp")), None).unwrap(),
@@ -916,7 +991,7 @@ async fn session_archive_command_branches_match_frozen() {
             )
             .await;
             let mut oracle = oracle_for("packages/coding-agent/extensions/session-archive/src/index.ts");
-            let response = oracle.request(&json!({"id":1,"extension":"session-archive","steps":[{"op":"command","name":command,"args":args,"controlDbPath":db_path,"sessionFile":persisted.then_some(&path)}]}));
+            let response = oracle.request(&json!({"id":1,"extension":"session-archive","steps":[{"op":"command","name":command,"args":args,"controlDbPath":db_path,"sessionFile":persisted.then_some(path)}]}));
             assert_eq!(
                 response["output"]["steps"][0]["error"],
                 pi_js_compat::js_json::JsValue::Null,
@@ -952,27 +1027,15 @@ async fn session_archive_command_branches_match_frozen() {
             }
         }
     }
-    archive_session(&db, &path).unwrap();
-    let harness = Harness::load_full(
-        "/tmp",
-        Arc::clone(&manager),
-        Arc::new(RecordingUi::default()),
-        Some(db.clone()),
-        pi_coding_agent::bundled_extensions::session_archive::session_archive_extension,
-    )
-    .await;
-    let mut oracle = oracle_for("packages/coding-agent/extensions/session-archive/src/index.ts");
-    let response = oracle.request(&json!({"id":2,"extension":"session-archive","steps":[{"op":"command","name":"unarchive","controlDbPath":db,"sessionFile":path}]}));
-    archive_session(&db, &path).unwrap();
-    harness.run_command("unarchive", "").await.unwrap();
-    assert_eq!(
-        calls_json(&harness.take_calls()),
-        response["output"]["steps"][0]["calls"]
-    );
-    assert_eq!(
-        read_session_metadata(&db, &path).unwrap().unwrap().is_archived,
-        Some(false)
-    );
+}
+
+async fn assert_delete_child_counts(
+    manager: &Arc<Mutex<SessionManager>>,
+    db: &str,
+    path: &JsString,
+    oracle: &mut oracle::TsOracle,
+) {
+    use pi_coding_agent::core::multi_agent_store::{AgentSnapshot, MultiAgentStore};
     for (count, has_path) in [(1, true), (2, true), (1, false)] {
         let store = Arc::new(MultiAgentStore::new(Default::default()));
         let agents:Vec<_> = (0..count).map(|index| json!({"id":format!("agent-{index}"),"displayName":"child","agentType":"worker","lifecycle":"running","revision":1,"createdAt":"2026-10-21T00:00:00.000Z","updatedAt":"2026-10-21T00:00:00.000Z","cwd":"/tmp","permission":{"policy":"on-request","narrowed":true},"transcript":{"sessionId":"child","path":has_path.then_some("/tmp/child.jsonl")}})).collect();
@@ -987,9 +1050,9 @@ async fn session_archive_command_branches_match_frozen() {
         *ui.confirmed.lock().unwrap() = true;
         let harness = Harness::load_full(
             "/tmp",
-            Arc::clone(&manager),
+            Arc::clone(manager),
             ui,
-            Some(db.clone()),
+            Some(db.to_owned()),
             pi_coding_agent::bundled_extensions::session_archive::session_archive_extension,
         )
         .await;
@@ -999,7 +1062,7 @@ async fn session_archive_command_branches_match_frozen() {
                 support::actions(&harness.calls),
                 pi_coding_agent::core::extensions::types::ExtensionContextActions {
                     get_multi_agent_store: Some(Arc::new(move || Some(Arc::clone(&store)))),
-                    ..support::context_actions(&harness.calls, Some(db.clone()))
+                    ..support::context_actions(&harness.calls, Some(db.to_owned()))
                 },
                 None,
             )
@@ -1013,33 +1076,6 @@ async fn session_archive_command_branches_match_frozen() {
             response["output"]["steps"][0]["calls"]
         );
     }
-    let ui = Arc::new(RecordingUi::default());
-    *ui.confirmed.lock().unwrap() = true;
-    let harness = Harness::load_full(
-        "/tmp",
-        Arc::clone(&manager),
-        ui,
-        Some(db.clone()),
-        pi_coding_agent::bundled_extensions::session_archive::session_archive_extension,
-    )
-    .await;
-    let response = oracle.request(&json!({"id":4,"extension":"session-archive","steps":[{"op":"command","name":"delete","controlDbPath":db,"sessionFile":path,"confirmed":true}]}));
-    harness.run_command("delete", "").await.unwrap();
-    assert_eq!(
-        calls_json(&harness.take_calls()),
-        response["output"]["steps"][0]["calls"]
-    );
-    assert!(std::path::Path::new(&path.to_utf8().expect("utf-8 test path")).exists());
-    harness
-        .runner
-        .emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
-            reason: SessionShutdownReason::Quit,
-            target_session_file: None,
-            close_transcript: Some(Arc::new(|| Box::pin(async {}))),
-        }))
-        .await;
-    assert!(!std::path::Path::new(&path.to_utf8().expect("utf-8 test path")).exists());
-    assert!(read_session_metadata(&db, &path).unwrap().is_none());
 }
 
 #[tokio::test]

@@ -103,6 +103,32 @@ async fn ask_secret_matches_typescript() {
         )]
     );
 
+    assert_ask_secret_non_tui_and_invalid_record(&harness, steps).await;
+
+    let cancelled_ui = Arc::new(RecordingUi {
+        confirmed: std::sync::Mutex::new(false),
+        calls: harness.calls.clone(),
+        inputs: std::sync::Mutex::new([None].into_iter().collect()),
+    });
+    let mut runner = harness.runner.clone();
+    runner.set_ui_context(
+        Some(cancelled_ui),
+        pi_coding_agent::core::extensions::types::ExtensionMode::Tui,
+    );
+    let result = (tool.execute)(
+        "call-4".to_owned(),
+        valid_params(),
+        None,
+        None,
+        Some(runner.create_context()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(json!(result), steps[4]["result"]);
+    assert_eq!(calls_json(&harness.take_calls()), steps[4]["calls"]);
+}
+
+async fn assert_ask_secret_non_tui_and_invalid_record(harness: &Harness, steps: &[pi_js_compat::js_json::JsValue]) {
     let non_tui = create_ask_secret_tool_definition(AskSecretToolOptions {
         provision: Some(Arc::new(|_, _, _| Box::pin(async { Ok(()) }))),
         ..Default::default()
@@ -133,28 +159,6 @@ async fn ask_secret_matches_typescript() {
         pi_js_compat::js_json::JsValue::String(error.message),
         steps[3]["error"]["message"]
     );
-
-    let cancelled_ui = Arc::new(RecordingUi {
-        confirmed: std::sync::Mutex::new(false),
-        calls: harness.calls.clone(),
-        inputs: std::sync::Mutex::new([None].into_iter().collect()),
-    });
-    let mut runner = harness.runner.clone();
-    runner.set_ui_context(
-        Some(cancelled_ui),
-        pi_coding_agent::core::extensions::types::ExtensionMode::Tui,
-    );
-    let result = (tool.execute)(
-        "call-4".to_owned(),
-        valid_params(),
-        None,
-        None,
-        Some(runner.create_context()),
-    )
-    .await
-    .unwrap();
-    assert_eq!(json!(result), steps[4]["result"]);
-    assert_eq!(calls_json(&harness.take_calls()), steps[4]["calls"]);
 }
 
 fn source_secret_step(step: &pi_js_compat::js_json::JsValue) -> pi_js_compat::js_json::JsValue {
@@ -472,8 +476,14 @@ async fn browser_cli_matches_typescript() {
     .unwrap();
     assert_eq!(json!(result), steps[1]["result"]);
     assert_eq!(calls_json(&harness.take_calls()), steps[1]["calls"]);
+    assert_browser_cli_runner_arguments(runner_calls.lock().unwrap().as_slice());
+
+    assert_browser_cli_failure(&harness, steps).await;
+}
+
+fn assert_browser_cli_runner_arguments(runner_calls: &[(String, Vec<JsString>, bool)]) {
     assert_eq!(
-        runner_calls.lock().unwrap().as_slice(),
+        runner_calls,
         &[
             (
                 "browser-cli".to_owned(),
@@ -499,7 +509,9 @@ async fn browser_cli_matches_typescript() {
             )
         ]
     );
+}
 
+async fn assert_browser_cli_failure(harness: &Harness, steps: &[pi_js_compat::js_json::JsValue]) {
     let failing_queue = Arc::new(std::sync::Mutex::new(vec![
         BrowserCliCommandResult {
             stdout: "Clicked\n".into(),

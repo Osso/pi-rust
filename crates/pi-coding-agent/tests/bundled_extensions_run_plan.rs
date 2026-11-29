@@ -133,6 +133,12 @@ async fn run_plan_matches_typescript() {
         steps[11]["error"]["message"]
     );
 
+    assert_run_plan_non_idle_rejection(&harness, steps).await;
+
+    assert_restored_run_plan(&cwd, &plan_path, steps).await;
+}
+
+async fn assert_run_plan_non_idle_rejection(harness: &Harness, steps: &[pi_js_compat::js_json::JsValue]) {
     let mut idle_runner = harness.runner.clone();
     idle_runner
         .bind_core(
@@ -153,9 +159,11 @@ async fn run_plan_matches_typescript() {
         steps[12]["error"]["message"]
     );
     assert_eq!(calls_json(&harness.take_calls()), steps[12]["calls"]);
+}
 
+async fn assert_restored_run_plan(cwd: &str, plan_path: &std::path::Path, steps: &[pi_js_compat::js_json::JsValue]) {
     process_env::clear();
-    let mut restored_manager = SessionManager::in_memory(Some(&JsString::from(&cwd)), None).unwrap();
+    let mut restored_manager = SessionManager::in_memory(Some(&JsString::from(cwd)), None).unwrap();
     restored_manager
         .append_custom_entry(
             &JsString::from("run-plan:active"),
@@ -163,7 +171,7 @@ async fn run_plan_matches_typescript() {
         )
         .unwrap();
     let restored = Harness::load_full(
-        &cwd,
+        cwd,
         Arc::new(std::sync::Mutex::new(restored_manager)),
         Arc::new(RecordingUi::default()),
         None,
@@ -372,13 +380,33 @@ async fn run_plan_persists_cleared_state_when_reused_command_finds_no_items() {
         .unwrap();
     shared_manager.lock().unwrap().persist_for_recovery().unwrap();
 
+    assert_cleared_plan_stays_inactive(
+        &plan_path,
+        &session_file,
+        &session_dir,
+        &cwd,
+        &native_calls,
+        &mut source,
+    )
+    .await;
+    process_env::clear();
+}
+
+async fn assert_cleared_plan_stays_inactive(
+    plan_path: &JsString,
+    session_file: &JsString,
+    session_dir: &JsString,
+    cwd: &str,
+    native_calls: &support::Calls,
+    source: &mut oracle::TsOracle,
+) {
     fs::write(
-        pi_js_compat::js_json::encode_node_utf8(&plan_path),
+        pi_js_compat::js_json::encode_node_utf8(plan_path),
         "- [x] Original task\n- [ ] Newly added task\n",
     )
     .unwrap();
-    let rust_reloaded = SessionManager::open(&session_file, Some(&session_dir), None).unwrap();
-    let reloaded = load_run_plan_harness(&cwd, rust_reloaded).await;
+    let rust_reloaded = SessionManager::open(session_file, Some(session_dir), None).unwrap();
+    let reloaded = load_run_plan_harness(cwd, rust_reloaded).await;
     emit_session_start(&reloaded).await;
     emit_agent_settled(&reloaded).await;
     assert!(
@@ -406,7 +434,6 @@ async fn run_plan_persists_cleared_state_when_reused_command_finds_no_items() {
             .unwrap()
             .is_empty()
     );
-    process_env::clear();
 }
 
 #[tokio::test]
