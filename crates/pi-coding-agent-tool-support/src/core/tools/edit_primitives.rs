@@ -635,26 +635,6 @@ pub fn apply_replacements(content: impl Into<JsString>, replacements: &[TextRepl
     result
 }
 
-/// Applies replacements matched against `base_content` to `original_content`, preserving
-/// unchanged line blocks from the original.
-pub fn apply_replacements_preserving_unchanged_lines(
-    original_content: impl Into<JsString>,
-    base_content: impl Into<JsString>,
-    replacements: &[TextReplacement],
-) -> Result<JsString, EditError> {
-    let matched = replacements
-        .iter()
-        .cloned()
-        .map(|replacement| MatchedEdit {
-            edit_index: 0,
-            replacement,
-            in_original: false,
-        })
-        .collect::<Vec<_>>();
-    apply_matched_replacements_preserving_unchanged_lines(&original_content.into(), &base_content.into(), &matched)
-        .map(|(content, _)| content)
-}
-
 struct ReplacementGroup {
     start_line: usize,
     end_line: usize,

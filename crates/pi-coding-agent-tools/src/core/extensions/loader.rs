@@ -26,7 +26,7 @@ use crate::utils::paths::{
 use super::extension_runtime::{ExtensionRuntime, FactoryRegistrationRollback, create_extension_runtime};
 use super::types::{
     BoxFuture, CommandHandler, Extension, ExtensionApi, ExtensionEventBus, ExtensionHandlers, ExtensionLoadError,
-    ExtensionShortcut, ExtensionState, HandlerError, LoadExtensionsResult, RegisteredCommand, RegisteredTool,
+    ExtensionShortcut, ExtensionState, HandlerError, LoadExtensionsResult, RegisteredTool,
 };
 
 /// Extension entry point receiving the registration API.
@@ -610,22 +610,6 @@ pub fn extension_event_bus(
     extension_path: JsString,
 ) -> ExtensionEventBus {
     ExtensionEventBus::new(bus, runtime, extension_path)
-}
-
-/// Re-exported placeholder for extension command metadata.
-pub fn registered_command(
-    name: impl Into<JsString>,
-    source_info: crate::core::source_info::SourceInfo,
-    description: Option<JsString>,
-    handler: CommandHandler,
-) -> RegisteredCommand {
-    RegisteredCommand {
-        name: name.into(),
-        source_info,
-        description,
-        get_argument_completions: None,
-        handler,
-    }
 }
 
 /// Re-exported placeholder for shortcut metadata.

@@ -37,7 +37,7 @@ Rust: `crates/pi-agent-core/src/harness/tools/edit_diff.rs`. Behavioral proof: `
 | `edit-diff.ts:64-72` | Line spans and offsets | `get_line_spans` |
 | `edit-diff.ts:74-97` | Widen a replacement to touched lines and reject out-of-range spans | `get_replacement_line_range`; fuzzy preservation test |
 | `edit-diff.ts:99-108` | Reverse-order replacements with an offset | `apply_replacements`; exact and fuzzy edits |
-| `edit-diff.ts:120-167` | Preserve unchanged original line blocks, merging overlapping groups | `apply_replacements_preserving_unchanged_lines`; fuzzy preservation test and differential fuzzy fixture |
+| `edit-diff.ts:120-167` | Preserve unchanged original line blocks, merging overlapping groups | `apply_matched_replacements_preserving_unchanged_lines` (private, as frozen); fuzzy preservation test and differential fuzzy fixture |
 | `edit-diff.ts:187-195` | `Edit`/`AppliedEditsResult` records | Existing records; see record traceability docs |
 | `edit-diff.ts:205-242` | Exact-first, then fuzzy match with UTF-16 offsets and replacement content | `fuzzy_find_text`/`find_text`; UTF-16 offset test and fuzzy differential fixture |
 | `edit-diff.ts:244-247` | Strip one BOM | `strip_bom`; existing tests |
