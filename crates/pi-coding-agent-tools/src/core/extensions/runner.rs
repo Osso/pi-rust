@@ -466,17 +466,19 @@ impl ExtensionRunner {
     }
 
     fn bind_immediate_provider_actions(&self, provider_actions: Option<ProviderActions>) {
-        let register_runner = self.clone();
+        // The runtime owns these handlers and the runner owns the runtime, so they hold the runner
+        // state weakly; capturing the runner itself would form an Arc cycle that outlives disposal.
+        let register_state = Arc::downgrade(&self.state);
         let register_actions = provider_actions.clone();
-        let unregister_runner = self.clone();
+        let unregister_state = Arc::downgrade(&self.state);
         let unregister_actions = provider_actions;
         self.runtime
             .set_provider_handlers(super::extension_runtime::ProviderHandlers {
                 register_provider: Arc::new(move |name, config, _extension_path| {
-                    register_runner.register_provider(register_actions.as_ref(), name, config)
+                    register_provider_with(&register_state, register_actions.as_ref(), name, config)
                 }),
                 unregister_provider: Arc::new(move |name, _extension_path| {
-                    unregister_runner.unregister_provider(unregister_actions.as_ref(), name)
+                    unregister_provider_with(&unregister_state, unregister_actions.as_ref(), name)
                 }),
             });
     }
@@ -487,21 +489,7 @@ impl ExtensionRunner {
         name: &str,
         config: &ProviderConfig,
     ) -> Result<(), CallbackError> {
-        if let Some(register) = provider_actions.and_then(|actions| actions.register_provider.as_ref()) {
-            register(name, config)?;
-            return Ok(());
-        }
-        let registry = Arc::clone(&self.live().model_registry);
-        // Frozen runner.ts:461–473 propagates immediate operations unchanged.
-        registry.register_provider(name, config.clone())
-    }
-
-    fn unregister_provider(&self, provider_actions: Option<&ProviderActions>, name: &str) -> Result<(), CallbackError> {
-        if let Some(unregister) = provider_actions.and_then(|actions| actions.unregister_provider.as_ref()) {
-            return unregister(name);
-        }
-        let registry = Arc::clone(&self.live().model_registry);
-        registry.unregister_provider(name)
+        register_provider_with(&Arc::downgrade(&self.state), provider_actions, name, config)
     }
 
     fn report_provider_registration_error(&self, extension_path: &JsString, error: &JsString) {
@@ -1909,4 +1897,44 @@ fn replace_tool_input(target: &mut JsObject, source: &JsObject) {
     for (key, value) in source {
         target.insert(key.clone(), value.clone());
     }
+}
+
+type WeakContextState = std::sync::Weak<Mutex<ExtensionContextState>>;
+
+fn live_model_registry(state: &WeakContextState) -> Result<Arc<ModelRegistry>, CallbackError> {
+    let state = state
+        .upgrade()
+        .ok_or_else(|| CallbackError::new("Extension runner was disposed"))?;
+    let registry = Arc::clone(
+        &state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .model_registry,
+    );
+    Ok(registry)
+}
+
+fn register_provider_with(
+    state: &WeakContextState,
+    provider_actions: Option<&ProviderActions>,
+    name: &str,
+    config: &ProviderConfig,
+) -> Result<(), CallbackError> {
+    if let Some(register) = provider_actions.and_then(|actions| actions.register_provider.as_ref()) {
+        register(name, config)?;
+        return Ok(());
+    }
+    // Frozen runner.ts:461–473 propagates immediate operations unchanged.
+    live_model_registry(state)?.register_provider(name, config.clone())
+}
+
+fn unregister_provider_with(
+    state: &WeakContextState,
+    provider_actions: Option<&ProviderActions>,
+    name: &str,
+) -> Result<(), CallbackError> {
+    if let Some(unregister) = provider_actions.and_then(|actions| actions.unregister_provider.as_ref()) {
+        return unregister(name);
+    }
+    live_model_registry(state)?.unregister_provider(name)
 }

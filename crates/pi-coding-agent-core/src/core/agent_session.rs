@@ -1927,10 +1927,16 @@ impl AgentSession {
                 settings.get_shell_path(),
             )
         };
-        let session = self.clone();
+        // The session owns these tool definitions, so the lifecycle callback holds it weakly.
+        let session = Arc::downgrade(&self.inner);
         let background_jobs = self.inner.multi_agent_store.as_ref().map(|_| {
             Arc::new(BashBackgroundJobs {
-                get_lifecycle: Some(Arc::new(move || Ok(session.get_detached_job_lifecycle_controller()))),
+                get_lifecycle: Some(Arc::new(move || {
+                    let inner = session
+                        .upgrade()
+                        .ok_or_else(|| JsString::from("Agent session was disposed"))?;
+                    Ok(AgentSession { inner }.get_detached_job_lifecycle_controller())
+                })),
                 lifecycle: None,
             })
         });
@@ -5902,6 +5908,17 @@ impl AgentSession {
     }
 
     /// Surfaces a provider-internal retry as a session event.
+    /// Provider retry notifier for the SDK stream function, which the session's own agent owns;
+    /// it holds the session weakly so the agent-owned closure does not keep the session alive.
+    pub fn provider_retry_notifier(&self) -> Arc<dyn Fn(ProviderRetryEvent) + Send + Sync> {
+        let weak = Arc::downgrade(&self.inner);
+        Arc::new(move |retry| {
+            if let Some(inner) = weak.upgrade() {
+                AgentSession { inner }.notify_provider_retry(retry);
+            }
+        })
+    }
+
     pub fn notify_provider_retry(&self, retry: ProviderRetryEvent) {
         self.emit(AgentSessionEvent::ProviderStreamRetry(ProviderStreamRetryEvent {
             event_type: "provider_stream_retry",

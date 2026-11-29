@@ -662,10 +662,7 @@ async fn create_agent_session_internal(
         };
         session_diagnostics.append_session_retry(&request, retry.attempt, retry.max_attempts, retry.delay_ms);
     }));
-    let notifier_session = session.clone();
-    *lock(&session_ref) = Some(Arc::new(move |event: pi_ai::types::ProviderRetryEvent| {
-        notifier_session.notify_provider_retry(event);
-    }));
+    *lock(&session_ref) = Some(session.provider_retry_notifier());
 
     let extensions_result = resource_loader.get_extensions();
     Ok(CreateAgentSessionResult {

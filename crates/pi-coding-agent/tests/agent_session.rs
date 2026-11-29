@@ -8092,3 +8092,40 @@ pub mod shared_image_fixtures;
 pub mod shared_oracle;
 #[path = "support/scripted_registry.rs"]
 pub mod shared_scripted_registry;
+
+#[tokio::test]
+async fn disposed_sdk_session_is_released_after_its_last_handle_drops() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let faux = faux_provider(RegisterFauxProviderOptions::default());
+    let cwd = JsString::from(temp_dir.path().display().to_string());
+    let settings_manager = Arc::new(std::sync::Mutex::new(SettingsManager::in_memory(
+        serde_json::from_value(json!({})).unwrap(),
+        SettingsManagerCreateOptions::default(),
+    )));
+    let settings_probe = Arc::downgrade(&settings_manager);
+    let session =
+        pi_coding_agent::core::sdk::create_agent_session(pi_coding_agent::core::sdk::CreateAgentSessionOptions {
+            no_supervisor: Some(true),
+            cwd: Some(cwd.clone()),
+            agent_dir: Some(cwd),
+            model: Some(faux.get_model(None).expect("faux model")),
+            thinking_level: Some(ThinkingLevel::Off),
+            resource_loader: Some(pi_coding_agent::core::resource_loader::StaticResourceLoader::new()),
+            session_manager: Some(SessionManager::in_memory(None, None).expect("in-memory session")),
+            settings_manager: Some(settings_manager),
+            control_db_path: Some(JsString::from(temp_dir.path().join("control.db").display().to_string())),
+            ..Default::default()
+        })
+        .await
+        .expect("SDK session")
+        .session;
+
+    session.dispose();
+    drop(session);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    assert!(
+        settings_probe.upgrade().is_none(),
+        "the disposed session (and its settings) must not be kept alive by its own agent"
+    );
+}
