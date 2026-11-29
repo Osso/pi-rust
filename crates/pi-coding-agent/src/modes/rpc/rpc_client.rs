@@ -766,23 +766,21 @@ impl RpcClient {
         request: PendingRequest,
         command_type: &str,
     ) -> Result<JsValue, RpcClientError> {
+        // Frozen's timer deletes the pending entry even when the caller stops awaiting; dropping this
+        // future (timeout or caller cancellation) releases the correlation so late replies become events.
+        let _release = PendingRelease {
+            inner: &self.inner,
+            id: &request.id,
+        };
         match tokio::time::timeout(REQUEST_TIMEOUT, request.receiver).await {
             Ok(Ok(response)) => response,
             Ok(Err(_)) => Err(RpcClientError::Stopped {
                 stderr: self.inner.stderr(),
             }),
-            Err(_) => {
-                self.inner
-                    .sync
-                    .lock()
-                    .expect("sync state poisoned")
-                    .pending
-                    .remove(&request.id);
-                Err(RpcClientError::RequestTimeout {
-                    command: command_type.to_owned(),
-                    stderr: self.inner.stderr(),
-                })
-            }
+            Err(_) => Err(RpcClientError::RequestTimeout {
+                command: command_type.to_owned(),
+                stderr: self.inner.stderr(),
+            }),
         }
     }
 
@@ -1383,6 +1381,20 @@ fn install_process(inner: &Arc<ClientInner>, generation: u64, spawned: SpawnedPr
     ));
     process.reader = Some(reader);
     sync.stdin = Some(stdin_sender);
+}
+
+/// Removes a request's correlation when its awaiting future ends for any reason.
+struct PendingRelease<'a> {
+    inner: &'a ClientInner,
+    id: &'a str,
+}
+
+impl Drop for PendingRelease<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut sync) = self.inner.sync.lock() {
+            sync.pending.remove(self.id);
+        }
+    }
 }
 
 async fn write_stdin(

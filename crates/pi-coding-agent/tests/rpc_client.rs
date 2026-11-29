@@ -375,6 +375,42 @@ setInterval(() => {}, 1000);
 }
 
 #[tokio::test]
+async fn abandoned_request_releases_its_correlation_so_a_late_response_is_an_event() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let script = write_script(
+        &dir,
+        r#"import { createInterface } from "node:readline";
+const lines = createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+  const command = JSON.parse(line);
+  setTimeout(() => {
+    process.stdout.write(JSON.stringify({ id: command.id, type: "response", command: command.type, success: true, data: {} }) + "\n");
+  }, 500);
+});
+"#,
+    );
+    let client = RpcClient::new(options(script));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let _subscription = client.on_event(move |event| {
+        let _ = sender.send(event.clone());
+        Ok(())
+    });
+    client.start().await.expect("client must start");
+
+    let abandoned = tokio::time::timeout(Duration::from_millis(50), client.send(RpcCommandBody::GetCommands)).await;
+    assert!(abandoned.is_err(), "the caller gives up before the child answers");
+
+    let event = tokio::time::timeout(Duration::from_secs(5), receiver.recv())
+        .await
+        .expect("the late response must arrive as an event")
+        .expect("event channel must stay open");
+    assert_eq!(event["type"], JsValue::from(json!("response")));
+    assert_eq!(event["id"], JsValue::from(json!("req_1")));
+
+    client.stop().await.expect("client must stop");
+}
+
+#[tokio::test]
 async fn clone_sends_the_clone_command_and_returns_cancelled() {
     let dir = tempfile::tempdir().expect("temp dir");
     let script = write_script(
