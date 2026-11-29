@@ -321,6 +321,65 @@ impl Fetch for ScriptedFetch {
         })
     }
 }
+fn radius_retry_sequence(scenario: &str) -> Vec<(u16, Value)> {
+    let registration =
+        |id: &str, interval: u64| json!({"id":id,"heartbeatIntervalMs":interval,"expiresInMs":interval*2});
+    if scenario == "machine" {
+        vec![
+            (200, registration("m1", 10)),
+            (500, json!("oops")),
+            (500, json!("oops")),
+            (200, json!({})),
+            (404, json!("gone")),
+            (404, json!("gone")),
+            (404, json!("gone")),
+            (200, registration("m2", 10)),
+            (200, registration("p1", 10)),
+            (200, json!({})),
+        ]
+    } else {
+        vec![
+            (200, registration("m1", 1000000)),
+            (200, registration("p1", 10)),
+            (500, json!("oops")),
+            (200, json!({})),
+            (404, json!("gone")),
+            (404, json!("gone")),
+            (404, json!("gone")),
+            (200, registration("p2", 10)),
+            (200, json!({})),
+            (200, json!({})),
+        ]
+    }
+}
+
+async fn advance_radius_retry_delays(scenario: &str, fake: &ScriptedFetch) {
+    let delays = if scenario == "machine" {
+        vec![10, 1125, 2250, 10, 10, 10]
+    } else {
+        vec![10, 1125, 10, 10, 10]
+    };
+    for delay in delays {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        let before = fake.requests.lock().unwrap().len();
+        tokio::time::advance(std::time::Duration::from_millis(delay - 1)).await;
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            fake.requests.lock().unwrap().len(),
+            before,
+            "{scenario}: fired before frozen deadline"
+        );
+        tokio::time::advance(std::time::Duration::from_millis(1)).await;
+        for _ in 0..30 {
+            tokio::task::yield_now().await;
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn frozen_radius_machine_and_pi_retry_recovery_matrices() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -341,35 +400,7 @@ async fn frozen_radius_machine_and_pi_retry_recovery_matrices() {
             .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let mut expected: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let registration =
-            |id: &str, interval: u64| json!({"id":id,"heartbeatIntervalMs":interval,"expiresInMs":interval*2});
-        let sequence = if scenario == "machine" {
-            vec![
-                (200, registration("m1", 10)),
-                (500, json!("oops")),
-                (500, json!("oops")),
-                (200, json!({})),
-                (404, json!("gone")),
-                (404, json!("gone")),
-                (404, json!("gone")),
-                (200, registration("m2", 10)),
-                (200, registration("p1", 10)),
-                (200, json!({})),
-            ]
-        } else {
-            vec![
-                (200, registration("m1", 1000000)),
-                (200, registration("p1", 10)),
-                (500, json!("oops")),
-                (200, json!({})),
-                (404, json!("gone")),
-                (404, json!("gone")),
-                (404, json!("gone")),
-                (200, registration("p2", 10)),
-                (200, json!({})),
-                (200, json!({})),
-            ]
-        };
+        let sequence = radius_retry_sequence(scenario);
         let fake = Arc::new(ScriptedFetch {
             sequence: Mutex::new(sequence.into()),
             requests: Mutex::new(vec![]),
@@ -402,30 +433,7 @@ async fn frozen_radius_machine_and_pi_retry_recovery_matrices() {
             let instance = presence.register_pi(record).await.unwrap();
             *coordinator.0.lock().unwrap() = instance;
         }
-        let delays = if scenario == "machine" {
-            vec![10, 1125, 2250, 10, 10, 10]
-        } else {
-            vec![10, 1125, 10, 10, 10]
-        };
-        for delay in delays {
-            for _ in 0..20 {
-                tokio::task::yield_now().await;
-            }
-            let before = fake.requests.lock().unwrap().len();
-            tokio::time::advance(std::time::Duration::from_millis(delay - 1)).await;
-            for _ in 0..10 {
-                tokio::task::yield_now().await;
-            }
-            assert_eq!(
-                fake.requests.lock().unwrap().len(),
-                before,
-                "{scenario}: fired before frozen deadline"
-            );
-            tokio::time::advance(std::time::Duration::from_millis(1)).await;
-            for _ in 0..30 {
-                tokio::task::yield_now().await;
-            }
-        }
+        advance_radius_retry_delays(scenario, &fake).await;
         if scenario == "pi" {
             let instance = coordinator.0.lock().unwrap().clone();
             presence.disconnect_pi(&instance).await.unwrap();
