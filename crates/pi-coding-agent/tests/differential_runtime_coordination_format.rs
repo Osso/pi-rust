@@ -80,7 +80,7 @@ fn runtime_coordination_format_matches_the_pinned_typescript_source() {
     }
 }
 
-fn runtime_coordination_cases() -> Vec<Case> {
+fn runtime_coordination_cases() -> Vec<Value> {
     vec![
         mailbox_case(
             "same-session",
