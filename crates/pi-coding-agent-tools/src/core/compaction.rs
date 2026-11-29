@@ -902,7 +902,7 @@ pub fn prepare_compaction(
             .get(index)
             .and_then(SessionEntry::as_compaction)
             .ok_or_else(|| CompactionError::new("Previous compaction entry is missing"))?;
-        previous_summary = Some(strip_file_operations(&prev_compaction.summary));
+        previous_summary = Some(prev_compaction.summary.clone());
         let first_kept_entry_index = path_entries
             .iter()
             .position(|entry| entry.id() == Some(&prev_compaction.first_kept_entry_id));

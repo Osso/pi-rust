@@ -467,6 +467,8 @@ fn differential_prepare_compaction() {
     let goal_reminders = goal_reminder_compaction_entries();
     let repeated = repeated_compaction_entries();
     let file_ops = file_operation_compaction_entries();
+    let mut repeated_with_files = repeated.clone();
+    repeated_with_files[6]["summary"] = json!("First summary\n\n<read-files>\nsrc/main.rs\n</read-files>");
 
     let cases = [
         json!({ "entries": linear_entries(), "settings": DEFAULT_COMPACTION_SETTINGS }),
@@ -475,6 +477,7 @@ fn differential_prepare_compaction() {
         json!({ "entries": repeated, "settings": DEFAULT_COMPACTION_SETTINGS }),
         json!({ "entries": repeated, "settings": { "enabled": true, "reserveTokens": 16384, "keepRecentMessages": 100 } }),
         json!({ "entries": file_ops, "settings": DEFAULT_COMPACTION_SETTINGS }),
+        json!({ "entries": repeated_with_files, "settings": DEFAULT_COMPACTION_SETTINGS }),
         json!({ "entries": [message_entry("1", None, user_message("short request")), message_entry("2", Some("1"), assistant_message("short response", usage(0.0, 0.0, 0.0, 0.0)))], "settings": DEFAULT_COMPACTION_SETTINGS }),
     ];
 
