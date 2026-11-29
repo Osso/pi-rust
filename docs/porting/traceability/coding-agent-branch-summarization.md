@@ -23,3 +23,5 @@ Gap: adversarial/wrong-typed inputs, OS faults, numeric extremes and runtime sch
 - Pi-generated compaction details contribute file lists; hook-generated details do not. If no branch message fits, the result still carries file lists and formats them in the summary.
 - Output uses a 4096-token cap limited by the model's positive `maxTokens`; a `length` stop returns no partial summary and uses the shared frozen failure reason. Requests forward `sessionId`.
 - Native behavioral tests cover all listed changed branches. Frozen differentials from `0647c9ba0` cover compaction details with present/missing `firstKeptEntryId` and no-content file-list results. Focused commands and outcomes are in `/tmp/pi-rust-repin2/session-compact/ledger.md`.
+
+Bug hunt 2026-11-29: branch summarization sends one request (frozen `completeSimple`/`streamFn` without `retryTransientSummarization`). Proof: `returns_a_transient_provider_error_without_retrying`.

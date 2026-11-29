@@ -577,7 +577,26 @@ fn create_summarization_options(
     }
 }
 
-/// Complete one frozen summary request; acquisition and result rejection escape unchanged.
+/// One summary request (`streamFn(...).result()` or `completeSimple`); acquisition and result
+/// rejection escape unchanged.
+pub(crate) async fn complete_summary_once(
+    model: Model,
+    context: Context,
+    options: SimpleStreamOptions,
+    stream_fn: Option<StreamFn>,
+) -> Result<AssistantMessage, pi_agent_core::AgentError> {
+    let result = match stream_fn {
+        Some(stream_fn) => stream_fn(model, context, options)
+            .await?
+            .result()
+            .await
+            .map_err(|error| pi_ai::request::CallbackError::new(error.message().clone())),
+        None => complete_simple(model, context, options).await,
+    };
+    result.map_err(pi_agent_core::AgentError::from)
+}
+
+/// A compaction summary request with frozen transient-failure retries (`retryTransientSummarization`).
 pub(crate) async fn complete_summarization(
     model: &Model,
     context: Context,
@@ -589,23 +608,7 @@ pub(crate) async fn complete_summarization(
     let stream_fn = stream_fn.cloned();
     let model = model.clone();
     crate::core::compaction::summarization_retry::retry_transient_summarization(
-        move || {
-            let model = model.clone();
-            let context = context.clone();
-            let options = options.clone();
-            let stream_fn = stream_fn.clone();
-            async move {
-                let result = match stream_fn {
-                    Some(stream_fn) => stream_fn(model, context, options)
-                        .await?
-                        .result()
-                        .await
-                        .map_err(|error| pi_ai::request::CallbackError::new(error.message().clone())),
-                    None => complete_simple(model, context, options).await,
-                };
-                result.map_err(pi_agent_core::AgentError::from)
-            }
-        },
+        move || complete_summary_once(model.clone(), context.clone(), options.clone(), stream_fn.clone()),
         signal.as_ref(),
     )
     .await

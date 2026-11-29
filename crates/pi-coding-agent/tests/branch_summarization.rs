@@ -633,6 +633,25 @@ async fn reports_provider_errors_with_a_fallback_message() {
     assert_eq!(result.error.as_ref(), Some(&JsString::from("Summarization failed")));
 }
 
+#[tokio::test(start_paused = true)]
+async fn returns_a_transient_provider_error_without_retrying() {
+    let mut factory = EntryFactory::new();
+    let entries = vec![factory.message(&user("explore"))];
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let model = model(128_000.0);
+    let stream_fn = stream_fn(Arc::clone(&log), failure(StopReason::Error, "overloaded"));
+
+    let result = generate_branch_summary(&entries, &options(&model, Some(&stream_fn)))
+        .await
+        .expect("branch request");
+    assert_eq!(result.error.as_ref(), Some(&JsString::from("overloaded")));
+    assert_eq!(
+        log.lock().unwrap().len(),
+        1,
+        "frozen branch summarization sends one request"
+    );
+}
+
 #[tokio::test]
 async fn rejects_branch_summaries_stopped_at_the_token_cap() {
     let mut factory = EntryFactory::new();

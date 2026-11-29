@@ -20,7 +20,7 @@ use super::utils::{
     FileOperations, SUMMARIZATION_SYSTEM_PROMPT, add_summary_file_ops, compute_file_lists, create_file_ops,
     extract_file_ops_from_message, format_file_operations, serialize_conversation,
 };
-use super::{CompactionError, complete_summarization, estimate_tokens};
+use super::{CompactionError, complete_summary_once, estimate_tokens};
 use crate::core::session_manager::{KnownSessionEntry, SessionEntry, SessionManager};
 
 /// Result of a branch-summary generation attempt.
@@ -350,11 +350,19 @@ pub async fn generate_branch_summary(
                 f64::INFINITY
             })),
             session_id: options.session_id.clone(),
+            cache_retention: Some(pi_ai::types::CacheRetention::None),
             ..StreamOptions::default()
         },
         ..SimpleStreamOptions::default()
     };
-    let response = complete_summarization(options.model, context, request_options, options.stream_fn).await?;
+    // Frozen branch summarization sends one request; only compaction retries transient failures.
+    let response = complete_summary_once(
+        options.model.clone(),
+        context,
+        request_options,
+        options.stream_fn.cloned(),
+    )
+    .await?;
 
     if response.stop_reason == StopReason::Aborted {
         return Ok(BranchSummaryResult {
