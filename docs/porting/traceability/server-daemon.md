@@ -31,3 +31,6 @@ Source: `packages/coding-agent/src/cli/server-daemon.ts` at pin `4d836f6c5`.
 `66cd23341` throttles each published session update to 2 s, retaining the prior published snapshot until the next eligible call; removal is immediate. `84ef135ac` terminates a connector on client stdin closure or stdout broken pipe as well as socket closure. `stdio_connector_exits_when_either_client_stream_closes_while_socket_stays_open` covers both client boundaries.
 
 **VERIFIED:** the real daemon tests cover process restart with active Pyrun, changed agent activity, expired question dialogs, and connector disconnect. Existing daemon hub command fixture moved upstream to `server-wire.ts` in the separate relay lane.
+
+Bug hunt 2026-11-29: missing socket ancestors are created with mode 0700 like Node `mkdirSync({ recursive, mode })`. Proof: `parity_daemon_ignores_an_empty_hub_setting` runtime-directory mode.
+Discrepancy (frozen bug, not ported) 2026-11-29: an invalid configured `hubCommand` (e.g. `[]` with a remote hub) throws after listen; TS reports `pi server: ...`, sets exit code 1 and keeps serving without signal handlers. Rust reports the same error and exits 1; the stale socket is removed at next start.

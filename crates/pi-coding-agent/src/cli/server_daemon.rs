@@ -3,7 +3,7 @@
 use std::io;
 use std::ops::ControlFlow;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::UnixStream as BlockingUnixStream;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -347,7 +347,11 @@ fn prepare_socket_directory(path: &Path) -> Result<(), JsString> {
     let directory = path
         .parent()
         .ok_or_else(|| JsString::from("Server socket path has no parent directory"))?;
-    std::fs::create_dir_all(directory).map_err(|error| socket_fs_error("mkdir", directory, error))?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(SERVER_DIR_MODE)
+        .create(directory)
+        .map_err(|error| socket_fs_error("mkdir", directory, error))?;
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(SERVER_DIR_MODE))
         .map_err(|error| socket_fs_error("chmod", directory, error))
 }

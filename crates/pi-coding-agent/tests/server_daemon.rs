@@ -1362,10 +1362,12 @@ async fn parity_daemon_ignores_an_empty_hub_setting() {
         r#"{"server":{"hub":"","hubCommand":[]}}"#,
     )
     .expect("write empty hub setting");
-    let socket_path = runtime.path().join("pi/server.sock");
+    // A missing runtime directory is created with the server mode, like Node mkdirSync({ recursive, mode }).
+    let runtime_dir = runtime.path().join("missing-runtime");
+    let socket_path = runtime_dir.join("pi/server.sock");
     let mut server = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
         .arg("server")
-        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env("XDG_RUNTIME_DIR", &runtime_dir)
         .env("PI_SERVER_HOST_ID", "empty-hub-test-host")
         .env(pi_coding_agent::config::env_agent_dir(), agent.path())
         .env(pi_coding_agent::config::env_state_dir(), state.path())
@@ -1377,6 +1379,14 @@ async fn parity_daemon_ignores_an_empty_hub_setting() {
         .spawn()
         .expect("server starts");
     wait_for_socket(&mut server, &socket_path).await;
+    assert_eq!(
+        std::fs::metadata(&runtime_dir)
+            .expect("runtime metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
     let mut stream = UnixStream::connect(&socket_path)
         .await
         .expect("empty hub setting does not start the invalid spoke command");
