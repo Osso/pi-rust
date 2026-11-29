@@ -35,3 +35,5 @@ Consumer audit: frozen `packages/coding-agent/src/core/session-tool-output.ts:32
 Recorded focused timeout/kill, callback/corruption cleanup and large-history proofs: [integration ledger](session-storage-integration.md). Release/SDK decoding no longer requires a worker asset, as proved by the missing-package regression. Fork test originally RED on stale plain File::open ENOENT.
 
 Failure-boundary tests: `spool_callback_and_corruption_failures_cleanup_private_files` proves exact decompressed bytes, private0600 output, callback error preserved, no leftover plaintext, corrupt/truncated worker error cleanup. `storage_thread_90second_timeout_cleans_spool` blocks real native decoding on FIFO and asserts the exact90-second timeout and temporary cleanup; it releases the test-owned blocked open afterward. Earlier subprocess kill/reap proof is historical and invalidated by thread replacement. FIFO is failure injection, not a primary transcript/schema fixture.
+
+Bug hunt 2026-11-29: a timed-out spool cancels its worker (frozen `finally` → `worker.terminate()`); the copy loop stops at the next read and closes the archive. Proof: `timed_out_spool_stops_reading_the_archive`.
