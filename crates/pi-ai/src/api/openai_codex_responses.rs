@@ -2363,29 +2363,30 @@ async fn release_websocket(lease: WsLease, mut connection: Option<WsConnection>,
         }
         return;
     };
-    let session_closed = cache_entry_mutex(&entry).session_closed.signal().aborted();
-    let reusable = !session_closed && keep && connection.as_mut().is_some_and(WsConnection::is_reusable);
-    if !reusable {
-        {
-            let mut cache = cache_lock();
-            let mut entry_state = cache_entry_mutex(&entry);
+    let open = keep && connection.as_mut().is_some_and(WsConnection::is_reusable);
+    // Check session cleanup and park the socket under one lock (cache, then entry, like
+    // `close_openai_codex_websocket_sessions`), so a concurrent close cannot be missed.
+    let idle_cancel = {
+        let mut cache = cache_lock();
+        let mut entry_state = cache_entry_mutex(&entry);
+        entry_state.busy = false;
+        if !open || entry_state.session_closed.signal().aborted() {
             entry_state.idle_cancel.abort(None);
-            entry_state.busy = false;
             entry_state.socket = None;
+            drop(entry_state);
             remove_cached_entry(&mut cache, &session_id, &identity, &entry);
+            None
+        } else {
+            entry_state.socket = connection.take();
+            entry_state.idle_cancel = AbortController::new();
+            Some(entry_state.idle_cancel.signal())
         }
+    };
+    let Some(idle_cancel) = idle_cancel else {
         if let Some(connection) = connection {
             close_websocket(connection, 1000, "done").await;
         }
         return;
-    }
-
-    let idle_cancel = {
-        let mut entry_state = cache_entry_mutex(&entry);
-        entry_state.socket = connection;
-        entry_state.busy = false;
-        entry_state.idle_cancel = AbortController::new();
-        entry_state.idle_cancel.signal()
     };
     schedule_session_websocket_expiry(session_id, identity, entry, idle_cancel);
 }

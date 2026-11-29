@@ -147,3 +147,4 @@ Bug hunt 2026-11-29: an empty WebSocket message is ignored (TS `if (!text) retur
 Recorded gap 2026-11-29: a structured `retryAfterMs` from headers on a thrown `onPayload`/`onResponse` callback error is not carried; the message-derived delay is kept.
 
 Bug hunt 2026-11-29: `closeOpenAICodexWebSocketSessions` also closes a busy cached socket with `debug_close` (TS closes `entry.socket`); the active request then ends on the close, and release does not park the socket in a removed entry. Proof: `closing_a_session_closes_its_busy_cached_socket`.
+Release checks session cleanup and parks the socket under one cache+entry lock, so a concurrent close cannot leave a parked socket in a removed entry.
