@@ -1040,6 +1040,8 @@ impl Parser {
             Some(0x72) => '\r' as u16,
             Some(0x74) => '\t' as u16,
             Some(0x75) => return self.parse_unicode_escape(units),
+            // V8 escape table covers one-byte units; a wider unit is an unexpected token.
+            Some(unit) if unit > 0xff => return Err(self.unexpected_token()),
             Some(_) => return Err(self.error_at("Bad escaped character in JSON")),
         };
         units.push(unit);
