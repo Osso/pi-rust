@@ -1955,6 +1955,8 @@ struct CacheEntry {
     busy: bool,
     created_at: tokio::time::Instant,
     idle_cancel: AbortController,
+    /// Aborted by `closeOpenAICodexWebSocketSessions`; a leased socket then sends `debug_close`.
+    session_closed: AbortController,
     continuation: Option<CachedWebSocketContinuationState>,
 }
 
@@ -2041,6 +2043,7 @@ pub fn close_openai_codex_websocket_sessions(session_id: Option<&JsString>) {
                 for entry in account_entries.into_values() {
                     let mut entry = cache_entry_mutex(&entry);
                     entry.idle_cancel.abort(None);
+                    entry.session_closed.abort(None);
                     if let Some(socket) = entry.socket.take() {
                         sockets.push(socket);
                     }
@@ -2052,6 +2055,7 @@ pub fn close_openai_codex_websocket_sessions(session_id: Option<&JsString>) {
                 for entry in account_entries.into_values() {
                     let mut entry = cache_entry_mutex(&entry);
                     entry.idle_cancel.abort(None);
+                    entry.session_closed.abort(None);
                     if let Some(socket) = entry.socket.take() {
                         sockets.push(socket);
                     }
@@ -2320,6 +2324,7 @@ fn insert_cached_entry(session_id: &JsString, identity: WebSocketCacheIdentity) 
         busy: true,
         created_at: tokio::time::Instant::now(),
         idle_cancel: AbortController::new(),
+        session_closed: AbortController::new(),
         continuation: None,
     }));
     cache_lock()
@@ -2358,7 +2363,8 @@ async fn release_websocket(lease: WsLease, mut connection: Option<WsConnection>,
         }
         return;
     };
-    let reusable = keep && connection.as_mut().is_some_and(WsConnection::is_reusable);
+    let session_closed = cache_entry_mutex(&entry).session_closed.signal().aborted();
+    let reusable = !session_closed && keep && connection.as_mut().is_some_and(WsConnection::is_reusable);
     if !reusable {
         {
             let mut cache = cache_lock();
@@ -2629,6 +2635,9 @@ async fn process_websocket_stream(
         split_stream,
         WsEventSourceConfig {
             signal: execution.options.stream.request.signal.clone(),
+            session_closed: entry
+                .as_ref()
+                .map(|entry| cache_entry_mutex(entry).session_closed.signal()),
             idle_timeout_ms: execution.http_timeout_ms,
             sender: sender.clone(),
             partial: output.clone(),
@@ -2968,6 +2977,7 @@ enum WsWait {
     PongTimeout,
     Idle,
     Aborted,
+    SessionClosed,
 }
 
 struct WebSocketLiveness {
@@ -3019,6 +3029,7 @@ impl WebSocketLiveness {
 
 struct WsEventSourceConfig {
     signal: Option<AbortSignal>,
+    session_closed: Option<AbortSignal>,
     idle_timeout_ms: Option<f64>,
     sender: AssistantMessageEventSender,
     partial: AssistantMessage,
@@ -3031,6 +3042,8 @@ struct WsEventSource {
     sink: SplitSink<WsStream, Message>,
     stream: SplitStream<WsStream>,
     signal: Option<AbortSignal>,
+    /// Cleared once the `debug_close` frame is sent; the peer's close then ends the stream.
+    session_closed: Option<AbortSignal>,
     idle_timeout_ms: Option<f64>,
     queue: VecDeque<JsValue>,
     done: bool,
@@ -3054,6 +3067,7 @@ impl WsEventSource {
             sink,
             stream,
             signal: config.signal,
+            session_closed: config.session_closed,
             idle_timeout_ms: config.idle_timeout_ms,
             queue: VecDeque::new(),
             done: false,
@@ -3176,6 +3190,13 @@ impl WsEventSource {
             tokio::time::sleep_until(deadline)
         });
         let pong_deadline = self.pong_deadline;
+        let session_closed = self.session_closed.clone();
+        let session_closed = async {
+            match &session_closed {
+                Some(signal) => signal.wait().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             biased;
             _ = async {
@@ -3193,6 +3214,7 @@ impl WsEventSource {
                 }
             } => WsWait::Idle,
             _ = abort => WsWait::Aborted,
+            _ = session_closed => WsWait::SessionClosed,
         }
     }
 
@@ -3289,6 +3311,10 @@ impl ResponsesEventSource for WsEventSource {
                         self.fail(CodexStreamError::Transport(
                             format!("WebSocket idle timeout after {timeout_ms}ms").into(),
                         ));
+                    }
+                    WsWait::SessionClosed => {
+                        self.session_closed = None;
+                        self.close_with(1000, "debug_close").await;
                     }
                     WsWait::Aborted => {
                         self.closed = true;

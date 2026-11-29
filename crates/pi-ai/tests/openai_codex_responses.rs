@@ -1186,6 +1186,49 @@ async fn websocket_failure_with_an_empty_session_id_records_no_stats() {
 }
 
 #[tokio::test]
+async fn closing_a_session_closes_its_busy_cached_socket() {
+    let fetch = RecordingFetch::new(Vec::new());
+    // The server never answers, so the request stays in progress until the session closes.
+    let server = start_ws_server(Arc::new(|_, _| Vec::new())).await;
+    let token = mock_token("acc_busy_close");
+    let request = tokio::spawn(collect(stream(
+        ws_model(&server.url),
+        context(),
+        ws_options(fetch, Transport::WebsocketCached, Some("busy-close"), &token),
+    )));
+    while server
+        .records
+        .connections
+        .lock()
+        .unwrap()
+        .first()
+        .is_none_or(|c| c.frames.is_empty())
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    close_openai_codex_websocket_sessions(Some(&"busy-close".into()));
+    let message = tokio::time::timeout(std::time::Duration::from_secs(5), request)
+        .await
+        .expect("closing the session ends the request")
+        .expect("request task")
+        .1;
+
+    assert!(
+        message
+            .error_message
+            .as_ref()
+            .is_some_and(|error| error.starts_with("WebSocket closed")),
+        "{:?}",
+        message.error_message
+    );
+    let connections = server.records.connections.lock().unwrap();
+    assert_eq!(connections[0].close, Some((1000, "debug_close".to_owned())));
+    drop(connections);
+    reset_openai_codex_websocket_debug_stats(Some(&"busy-close".into()));
+}
+
+#[tokio::test]
 async fn websocket_cache_is_scoped_to_the_authenticated_account() {
     let fetch = RecordingFetch::new(Vec::new());
     let server = start_ws_server(Arc::new(|_, _| completed_event("resp", Some("ok"), None))).await;

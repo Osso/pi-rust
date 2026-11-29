@@ -145,3 +145,5 @@ Bug hunt 2026-11-29: a cached WebSocket is reusable only while TS `readyState ==
 
 Bug hunt 2026-11-29: an empty WebSocket message is ignored (TS `if (!text) return`). Empty session IDs are falsy for stats reset and failure recording. Proof: `websocket_ignores_an_empty_message`, `websocket_failure_with_an_empty_session_id_records_no_stats`.
 Recorded gap 2026-11-29: a structured `retryAfterMs` from headers on a thrown `onPayload`/`onResponse` callback error is not carried; the message-derived delay is kept.
+
+Bug hunt 2026-11-29: `closeOpenAICodexWebSocketSessions` also closes a busy cached socket with `debug_close` (TS closes `entry.socket`); the active request then ends on the close, and release does not park the socket in a removed entry. Proof: `closing_a_session_closes_its_busy_cached_socket`.

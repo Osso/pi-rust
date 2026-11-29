@@ -143,7 +143,7 @@ pub async fn start_ws_server_with_gate(script: ServerScript, gate: Option<FrameG
                             let mut connections = captured.connections.lock().unwrap();
                             connections[index].close =
                                 frame.map(|frame| (u16::from(frame.code), frame.reason.as_str().to_owned()));
-                            return;
+                            // Keep polling so tungstenite flushes its close reply, like a real server.
                         }
                         _ => {}
                     }
