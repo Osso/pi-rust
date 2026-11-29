@@ -358,9 +358,13 @@ async fn dispatch_prompting(
             let images = core_images(command, &format!("{tag}.images"), true)?;
             let images = images.as_deref().unwrap_or_default();
             if tag == "steer" {
-                session.steer(&message, images).await?;
+                session
+                    .steer_from(&message, images, pi_ai::types::InputSource::Rpc)
+                    .await?;
             } else {
-                session.follow_up(&message, images).await?;
+                session
+                    .follow_up_from(&message, images, pi_ai::types::InputSource::Rpc)
+                    .await?;
             }
         }
         "abort" => session.abort().await?,

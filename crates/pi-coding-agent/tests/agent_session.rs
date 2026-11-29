@@ -1552,7 +1552,11 @@ async fn queued_previews_keep_input_provenance_and_are_non_consuming_snapshots()
     let expected = pi_js_compat::js_json!([{"text":raw,"inputSource":"extension"}]);
     assert_eq!(actual, expected);
     assert_eq!(snapshot.follow_up[0].text, "later");
-    assert_eq!(snapshot.follow_up[0].input_source, None);
+    // Frozen followUp defaults its source to "interactive" (agent-session.ts followUp).
+    assert_eq!(
+        snapshot.follow_up[0].input_source,
+        Some(pi_ai::types::InputSource::Interactive)
+    );
     snapshot.steering[0].text = "mutated snapshot".into();
     assert_eq!(fixture.session.get_steering_messages(), vec![raw.clone()]);
     assert_eq!(fixture.session.pending_message_count(), 2);
@@ -3653,6 +3657,43 @@ async fn abort_bash_cancels_running_execution() {
     assert!(fixture.session.is_bash_running());
     fixture.session.abort_bash();
     let result = task.await.expect("bash task");
+    assert!(result.cancelled);
+    assert!(!fixture.session.is_bash_running());
+}
+
+#[tokio::test]
+async fn abort_bash_still_cancels_a_long_command_after_an_overlapping_one_finishes() {
+    use pi_coding_agent::core::agent_session::ExecuteBashOptions;
+
+    let fixture = fixture().await;
+    let session = fixture.session.clone();
+    let long = tokio::spawn(async move {
+        session
+            .execute_bash(
+                &JsString::from("sleep"),
+                None,
+                ExecuteBashOptions {
+                    operations: Some(Arc::new(BlockingBashOperations)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("bash returns a cancelled result")
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    let short = fixture
+        .session
+        .execute_bash(&JsString::from("true"), None, ExecuteBashOptions::default())
+        .await
+        .expect("short bash");
+    assert!(!short.cancelled);
+
+    assert!(fixture.session.is_bash_running(), "the long command is still running");
+    fixture.session.abort_bash();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), long)
+        .await
+        .expect("abort_bash reaches the long command")
+        .expect("bash task");
     assert!(result.cancelled);
     assert!(!fixture.session.is_bash_running());
 }
@@ -7494,6 +7535,59 @@ fn assert_timeout_correction_events(fixture: &Fixture, session_events: &std::syn
     assert_eq!(event_types.last(), Some(&"agent_settled"));
     assert!(last_agent_end < event_types.len() - 1);
     assert!(last_bash_commit < event_types.len() - 1);
+}
+
+#[tokio::test]
+async fn queued_follow_ups_run_input_handlers_and_record_their_source_like_frozen() {
+    use pi_coding_agent::core::extensions::types::{ExtensionContext, InputEvent, InputEventResult};
+    use pi_coding_agent::core::extensions::{ExtensionFactory, HandlerError};
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_by_handler = Arc::clone(&seen);
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let seen = Arc::clone(&seen_by_handler);
+        api.on_input(move |event: InputEvent, _ctx: ExtensionContext| {
+            seen.lock().unwrap().push((event.text.clone(), event.source));
+            let result = if event.text == "drop me" {
+                InputEventResult::Handled
+            } else {
+                InputEventResult::Transform {
+                    text: event.text.replace("old", "new"),
+                    images: None,
+                }
+            };
+            Box::pin(async move { Ok(Some(result)) })
+                as pi_ai::request::BoxFuture<'static, Result<Option<InputEventResult>, HandlerError>>
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    });
+    let fixture = fixture_with_timeout_extension(factory).await;
+
+    fixture.session.follow_up("use the old API", &[]).await.unwrap();
+    fixture.session.follow_up("drop me", &[]).await.unwrap();
+    fixture
+        .session
+        .follow_up_from("old rpc text", &[], pi_ai::types::InputSource::Rpc)
+        .await
+        .unwrap();
+
+    let previews = fixture.session.get_queued_message_previews().follow_up;
+    let queued: Vec<_> = previews
+        .iter()
+        .map(|preview| (preview.text.clone(), preview.input_source))
+        .collect();
+    assert_eq!(
+        queued,
+        [
+            (
+                JsString::from("use the new API"),
+                Some(pi_ai::types::InputSource::Interactive)
+            ),
+            (JsString::from("new rpc text"), Some(pi_ai::types::InputSource::Rpc)),
+        ]
+    );
+    assert_eq!(seen.lock().unwrap().len(), 3);
+    fixture.session.dispose();
 }
 
 #[tokio::test(start_paused = true)]

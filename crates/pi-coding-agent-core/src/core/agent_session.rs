@@ -1212,7 +1212,9 @@ struct Inner {
     compaction_summary_materialization_abort_controller: Mutex<Option<AbortController>>,
     branch_summary_abort_controller: Mutex<Option<AbortController>>,
     pending_bash_messages: Mutex<Vec<BashExecutionMessage>>,
-    bash_abort_controller: Mutex<Option<AbortController>>,
+    /// `_bashAbortControllers`: one controller per running `executeBash`, keyed by a call id.
+    bash_abort_controllers: Mutex<Vec<(u64, AbortController)>>,
+    next_bash_call_id: AtomicU64,
     disposed: AtomicBool,
     extension_runner: Mutex<ExtensionRunner>,
     extension_runner_ref: Option<Arc<Mutex<Option<ExtensionRunner>>>>,
@@ -1605,7 +1607,8 @@ fn build_session_inner(
         compaction_summary_materialization_abort_controller: Mutex::new(None),
         branch_summary_abort_controller: Mutex::new(None),
         pending_bash_messages: Mutex::new(Vec::new()),
-        bash_abort_controller: Mutex::new(None),
+        bash_abort_controllers: Mutex::new(Vec::new()),
+        next_bash_call_id: AtomicU64::new(0),
         disposed: AtomicBool::new(false),
         extension_runner: Mutex::new(placeholder_runner),
         extension_runner_ref: config.extension_runner_ref,
@@ -5278,22 +5281,63 @@ impl AgentSession {
         }
     }
 
-    /// Queues a steering message while the agent is running.
-    pub async fn steer(&self, text: impl Into<JsString>, images: &[ImageContent]) -> Result<(), AgentSessionError> {
-        let text = text.into();
-        let text = &text;
+    /// `_prepareQueuedInput`: rejects extension commands, runs input handlers, and expands skills and
+    /// templates; `None` when an input handler consumed the message.
+    async fn prepare_queued_input(
+        &self,
+        text: &JsString,
+        images: &[ImageContent],
+        behavior: StreamingBehavior,
+        source: InputSource,
+    ) -> Result<Option<(JsString, Vec<ImageContent>)>, AgentSessionError> {
         if text.starts_with("/") {
             self.throw_if_unqueueable_slash_command(text)?;
         }
-        let mut expanded = self.expand_skill_command(text);
-        expanded = expand_prompt_template(&expanded, &self.prompt_templates());
+        let streaming_behavior = self.is_streaming().then_some(behavior);
+        let (text, images) = match self
+            .emit_extension_input(text, Some(images), Some(source), streaming_behavior)
+            .await
+        {
+            InputEventResult::Handled => return Ok(None),
+            InputEventResult::Transform {
+                text,
+                images: transformed,
+            } => (
+                text,
+                transformed.map_or_else(|| images.to_vec(), |images| images.into_vec()),
+            ),
+            InputEventResult::Continue => (text.clone(), images.to_vec()),
+        };
+        let expanded = expand_prompt_template(&self.expand_skill_command(&text), &self.prompt_templates());
+        Ok(Some((expanded, images)))
+    }
+
+    /// Queues a steering message while the agent is running (source `interactive`).
+    pub async fn steer(&self, text: impl Into<JsString>, images: &[ImageContent]) -> Result<(), AgentSessionError> {
+        self.steer_from(text, images, InputSource::Interactive).await
+    }
+
+    /// `steer(text, images, { source })`.
+    pub async fn steer_from(
+        &self,
+        text: impl Into<JsString>,
+        images: &[ImageContent],
+        source: InputSource,
+    ) -> Result<(), AgentSessionError> {
+        let Some((expanded, images)) = self
+            .prepare_queued_input(&text.into(), images, StreamingBehavior::Steer, source)
+            .await?
+        else {
+            return Ok(());
+        };
+        let images = images.as_slice();
         let guard = self.inner.turn_start_lock.lock().await;
         if self.is_streaming() {
-            self.queue_steer(&expanded, images, None).await;
+            self.queue_steer(&expanded, images, Some(source)).await;
             return Ok(());
         }
         self.validate_model_authentication().await?;
-        self.queue_steer(&expanded, images, None).await;
+        self.queue_steer(&expanded, images, Some(source)).await;
         let start_messages = self.apply_continuation_before_agent_start().await;
         drop(guard);
         let session = self.clone();
@@ -5305,16 +5349,24 @@ impl AgentSession {
         Ok(())
     }
 
-    /// Queues a follow-up message delivered after the agent finishes.
+    /// Queues a follow-up message delivered after the agent finishes (source `interactive`).
     pub async fn follow_up(&self, text: impl Into<JsString>, images: &[ImageContent]) -> Result<(), AgentSessionError> {
-        let text = text.into();
-        let text = &text;
-        if text.starts_with("/") {
-            self.throw_if_unqueueable_slash_command(text)?;
+        self.follow_up_from(text, images, InputSource::Interactive).await
+    }
+
+    /// `followUp(text, images, { source })`.
+    pub async fn follow_up_from(
+        &self,
+        text: impl Into<JsString>,
+        images: &[ImageContent],
+        source: InputSource,
+    ) -> Result<(), AgentSessionError> {
+        if let Some((expanded, images)) = self
+            .prepare_queued_input(&text.into(), images, StreamingBehavior::FollowUp, source)
+            .await?
+        {
+            self.queue_follow_up(&expanded, &images, Some(source)).await;
         }
-        let mut expanded = self.expand_skill_command(text);
-        expanded = expand_prompt_template(&expanded, &self.prompt_templates());
-        self.queue_follow_up(&expanded, images, None).await;
         Ok(())
     }
 
@@ -7430,7 +7482,13 @@ impl AgentSession {
 
         let controller_abort = AbortController::new();
         let abort = controller_abort.signal();
-        *lock(&self.inner.bash_abort_controller) = Some(controller_abort);
+        let call_id = self.inner.next_bash_call_id.fetch_add(1, Ordering::SeqCst);
+        lock(&self.inner.bash_abort_controllers).push((call_id, controller_abort));
+        // Frozen `finally` removes this call's controller, including when the call is dropped mid-run.
+        let _registration = BashCallRegistration {
+            inner: &self.inner,
+            call_id,
+        };
         let (prefix, shell_path) = {
             let settings = lock(&self.inner.settings_manager);
             (settings.get_shell_command_prefix().cloned(), settings.get_shell_path())
@@ -7462,7 +7520,6 @@ impl AgentSession {
             }
             Err(cause) => Err(error(cause.message)),
         };
-        *lock(&self.inner.bash_abort_controller) = None;
         result
     }
 
@@ -7506,14 +7563,17 @@ impl AgentSession {
 
     /// Cancels a running bash command.
     pub fn abort_bash(&self) {
-        let controller = lock(&self.inner.bash_abort_controller).clone();
-        if let Some(controller) = controller {
+        let controllers: Vec<_> = lock(&self.inner.bash_abort_controllers)
+            .iter()
+            .map(|(_, controller)| controller.clone())
+            .collect();
+        for controller in controllers {
             controller.abort(None);
         }
     }
 
     pub fn is_bash_running(&self) -> bool {
-        lock(&self.inner.bash_abort_controller).is_some()
+        !lock(&self.inner.bash_abort_controllers).is_empty()
     }
 
     // Frozen agent-session.ts:5875-5884 forwards detach throws without a catch.
@@ -9824,3 +9884,15 @@ mod compaction_retry_tests;
 
 #[cfg(test)]
 mod reload_active_tool_tests;
+
+/// Removes one `execute_bash` call's abort controller when the call ends.
+struct BashCallRegistration<'a> {
+    inner: &'a Inner,
+    call_id: u64,
+}
+
+impl Drop for BashCallRegistration<'_> {
+    fn drop(&mut self) {
+        lock(&self.inner.bash_abort_controllers).retain(|(id, _)| *id != self.call_id);
+    }
+}

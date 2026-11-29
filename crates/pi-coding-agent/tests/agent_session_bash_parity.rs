@@ -90,7 +90,7 @@ async fn bash_commit_observers_see_execution_active_until_finally() {
 }
 
 #[tokio::test]
-async fn overlapping_bash_abort_targets_only_the_latest_and_first_completion_clears_tracking() {
+async fn overlapping_bash_abort_cancels_every_command_and_tracking_lasts_until_the_last_finishes() {
     let fixture = fixture().await;
     let release = Arc::new(tokio::sync::Notify::new());
     let operations = Arc::new(CapturingBash {
@@ -135,9 +135,10 @@ async fn overlapping_bash_abort_targets_only_the_latest_and_first_completion_cle
     release.notify_one();
     tasks.remove(0).await.unwrap().unwrap();
     fixture.session.dispose();
-    assert_eq!(states, vec![false, true]);
+    // Frozen tracks one controller per call (#7103, in pin 293fea626).
+    assert_eq!(states, vec![true, true]);
     assert!(
-        !tracking_after_first,
-        "frozen finally clears the single tracked controller"
+        tracking_after_first,
+        "the second command is still running after the first finishes"
     );
 }
