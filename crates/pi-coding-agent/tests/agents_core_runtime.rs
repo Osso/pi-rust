@@ -4982,3 +4982,44 @@ async fn reciprocal_agents_core_ts_rust_ts_extension_persistence() {
 async fn reciprocal_agents_core_rust_ts_rust_extension_persistence() {
     reciprocal_extension_roundtrip(false).await;
 }
+
+#[test]
+fn stale_lifecycle_mirror_retires_without_listener_errors() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "agents_core_runtime::stale_lifecycle_mirror_child",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("1 passed"), "{stdout}");
+    assert!(!stderr.contains("listener failed"), "{stderr}");
+}
+
+#[tokio::test]
+#[ignore = "child process of stale_lifecycle_mirror_retires_without_listener_errors"]
+async fn stale_lifecycle_mirror_child() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (runner, ctx) = test_context(&test, None, None, false).await;
+    let mut agent = seed_child(&store, &test, "worker", "worker-transcript");
+    create_multi_agent_pi_request_handler(&MultiAgentExtensionOptions {
+        store: Some(Arc::clone(&store)),
+        ..Default::default()
+    })
+    .handle(&json!({"method":"agents.list"}), &ctx, None, None)
+    .await
+    .unwrap();
+    runner.invalidate(None);
+    for lifecycle in [AgentLifecycle::WaitingForInput, AgentLifecycle::Running] {
+        agent.lifecycle = lifecycle;
+        agent.revision += 1;
+        store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
+    }
+}

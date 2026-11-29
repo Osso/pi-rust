@@ -578,6 +578,14 @@ impl RuntimeLifecycleMirror {
             let Some(ctx) = ctx else {
                 return Ok(());
             };
+            // An invalidated context retires the subscription instead of failing every later notice.
+            if let Err(error) = ctx.control_db_path() {
+                if !mentions_stale(&pi_js_compat::js_json::encode_node_utf8(&error.message)) {
+                    return Err(error.into());
+                }
+                dispose_mirror_state(&mut bound.lock().expect("mirror state"));
+                return Ok(());
+            }
             enqueue_lifecycle_runtime_mailbox_message(&listener_store, message, &ctx).map_err(Into::into)
         });
         state.unsubscribe = Some(subscription);
@@ -586,11 +594,21 @@ impl RuntimeLifecycleMirror {
     }
 
     pub fn dispose(&self) {
-        let mut state = self.state.lock().expect("mirror state");
-        state.unsubscribe = None;
-        state.bound_ctx = None;
-        state.bound_session_id = None;
+        dispose_mirror_state(&mut self.state.lock().expect("mirror state"));
     }
+}
+
+fn dispose_mirror_state(state: &mut MirrorState) {
+    state.unsubscribe = None;
+    state.bound_ctx = None;
+    state.bound_session_id = None;
+}
+
+/// `/\bstale\b/i` over ASCII word characters.
+fn mentions_stale(message: &str) -> bool {
+    message
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| word.eq_ignore_ascii_case("stale"))
 }
 
 pub fn mirror_pending_lifecycle_runtime_mailbox_messages(
