@@ -8023,15 +8023,19 @@ impl AgentSession {
                     signal: Some(abort.clone()),
                 },
             );
-            if let crate::core::extensions::runner::EmitResult::SessionBeforeTree(result) =
-                runner.emit(&mut event).await
-            {
-                if result.cancel == Some(true) {
-                    return Err(None);
-                }
-                if abort.aborted() {
-                    return Err(Some(true));
-                }
+            let emitted = runner.emit(&mut event).await;
+            let result = match emitted {
+                crate::core::extensions::runner::EmitResult::SessionBeforeTree(result) => Some(result),
+                _ => None,
+            };
+            if result.as_ref().is_some_and(|result| result.cancel == Some(true)) {
+                return Err(None);
+            }
+            // A cancel during a side-effect-only hook (no result) still aborts navigation.
+            if abort.aborted() {
+                return Err(Some(true));
+            }
+            if let Some(result) = result {
                 if let Some(summary) = result.summary
                     && preparation.user_wants_summary
                 {
