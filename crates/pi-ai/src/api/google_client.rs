@@ -1473,6 +1473,82 @@ fn header_timeout_error(
     ))
 }
 
+/// Shared Google stream lifecycle. The output timestamp is taken before `prepare`
+/// resolves the client and payload; failures become one `error` event.
+pub(crate) fn spawn_generate_stream<P>(
+    api: &'static str,
+    model: Model,
+    request: crate::request::ProviderRequestOptions,
+    prepare: P,
+) -> crate::utils::event_stream::AssistantMessageEventStream
+where
+    P: std::future::Future<Output = Result<(GoogleClient, JsValue), JsString>> + Send + 'static,
+{
+    let (sender, stream) = crate::utils::event_stream::create_assistant_message_event_stream();
+    tokio::spawn(async move {
+        let signal = request.signal.clone();
+        let mut output = AssistantMessage::empty(
+            api,
+            model.provider.clone(),
+            model.id.clone(),
+            crate::request::now_millis() as f64,
+        );
+        let result = async {
+            let (client, params) = prepare.await?;
+            run_generate_stream(&sender, &mut output, &model, &client, &params, &request).await
+        }
+        .await;
+        if let Err(message) = result {
+            output.retry_after_ms = output
+                .retry_after_ms
+                .or_else(|| crate::utils::retry_after::get_retry_after_ms_from_text(Some(&message)));
+            let reason = if signal.as_ref().is_some_and(AbortSignal::aborted) {
+                output.stop_reason = StopReason::Aborted;
+                crate::types::ErrorReason::Aborted
+            } else {
+                output.stop_reason = StopReason::Error;
+                crate::types::ErrorReason::Error
+            };
+            output.error_message = Some(message);
+            sender.push(AssistantMessageEvent::Error {
+                reason,
+                error: output.clone(),
+            });
+            sender.end(Some(output));
+        }
+    });
+    stream
+}
+
+async fn run_generate_stream(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    model: &Model,
+    client: &GoogleClient,
+    params: &JsValue,
+    request: &crate::request::ProviderRequestOptions,
+) -> Result<(), JsString> {
+    let mut google_stream = open_generate_stream(client, params, request)
+        .await
+        .map_err(|error| error.message)?;
+    sender.push(AssistantMessageEvent::Start {
+        partial: output.clone(),
+    });
+    let finished = pump_stream(&mut google_stream, output, sender, model)
+        .await
+        .map_err(|error| error.message)?;
+    let reason = completed_reason(output, request.signal.as_ref())?;
+    if !finished {
+        return Err("Google stream ended without finishReason".into());
+    }
+    sender.push(AssistantMessageEvent::Done {
+        reason,
+        message: output.clone(),
+    });
+    sender.end(None);
+    Ok(())
+}
+
 #[cfg(test)]
 mod utf8_tests {
     use super::*;

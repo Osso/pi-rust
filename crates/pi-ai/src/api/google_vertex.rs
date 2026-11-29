@@ -5,7 +5,7 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::api::google_client::{GoogleClient, completed_reason, open_generate_stream, pump_stream};
+use crate::api::google_client::{GoogleClient, spawn_generate_stream};
 use crate::api::google_generative_ai::GoogleThinkingOptions;
 use crate::api::google_shared::{
     GenerateContentParamsInput, GoogleRequestError, GoogleThinkingLevel, build_generate_content_params,
@@ -15,15 +15,9 @@ use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::simple_options::build_base_options;
 use crate::models::clamp_thinking_level;
 use crate::request::{ProviderStreams, SimpleStreamOptions, StreamOptions, error_stream, now_millis};
-use crate::types::{
-    AssistantMessage, AssistantMessageEvent, Context, ErrorReason, Model, ModelThinkingLevel, ProviderEnv, StopReason,
-    ThinkingBudgets,
-};
-use crate::utils::event_stream::{
-    AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
-};
+use crate::types::{Context, Model, ModelThinkingLevel, ProviderEnv, ThinkingBudgets};
+use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::provider_env::get_provider_env_value;
-use crate::utils::retry_after::get_retry_after_ms_from_text;
 
 const GCP_VERTEX_CREDENTIALS_MARKER: &str = "gcp-vertex-credentials";
 
@@ -159,71 +153,13 @@ pub fn google_vertex_api() -> LazyApi {
 }
 
 fn run_stream(model: Model, context: Context, options: GoogleVertexOptions) -> AssistantMessageEventStream {
-    let (sender, stream) = create_assistant_message_event_stream();
-    let signal = options.stream.request.signal.clone();
-    tokio::spawn(async move {
-        let mut output = AssistantMessage::empty(
-            "google-vertex",
-            model.provider.clone(),
-            model.id.clone(),
-            now_millis() as f64,
-        );
-        match run(&sender, &mut output, &model, &context, &options, signal.as_ref()).await {
-            Ok(()) => {}
-            Err(message) => {
-                output.retry_after_ms = output
-                    .retry_after_ms
-                    .or_else(|| get_retry_after_ms_from_text(Some(&message)));
-                let reason = if signal.as_ref().is_some_and(AbortSignal::aborted) {
-                    output.stop_reason = StopReason::Aborted;
-                    ErrorReason::Aborted
-                } else {
-                    output.stop_reason = StopReason::Error;
-                    ErrorReason::Error
-                };
-                output.error_message = Some(message);
-                sender.push(AssistantMessageEvent::Error {
-                    reason,
-                    error: output.clone(),
-                });
-                sender.end(Some(output));
-            }
-        }
-    });
-    stream
-}
-
-async fn run(
-    sender: &AssistantMessageEventSender,
-    output: &mut AssistantMessage,
-    model: &Model,
-    context: &Context,
-    options: &GoogleVertexOptions,
-    signal: Option<&AbortSignal>,
-) -> Result<(), pi_js_compat::js_json::JsString> {
-    let client = resolve_client(model, options)?;
-    let params = prepare_params(model, context, options).await?;
-    let mut google_stream = open_generate_stream(&client, &params, &options.stream.request)
-        .await
-        .map_err(|error| error.message)?;
-
-    sender.push(AssistantMessageEvent::Start {
-        partial: output.clone(),
-    });
-    let finished = pump_stream(&mut google_stream, output, sender, model)
-        .await
-        .map_err(|error| error.message)?;
-
-    let reason = completed_reason(output, signal)?;
-    if !finished {
-        return Err("Google stream ended without finishReason".into());
-    }
-    sender.push(AssistantMessageEvent::Done {
-        reason,
-        message: output.clone(),
-    });
-    sender.end(None);
-    Ok(())
+    let request = options.stream.request.clone();
+    let prepare_model = model.clone();
+    spawn_generate_stream("google-vertex", model, request, async move {
+        let client = resolve_client(&prepare_model, &options)?;
+        let params = prepare_params(&prepare_model, &context, &options).await?;
+        Ok((client, params))
+    })
 }
 
 fn resolve_client(
