@@ -897,30 +897,28 @@ fn execute_questions(
         }
         let result = finish_supervisor_question(supervisor, wait_for_question_result(pending, &race).await).await?;
         drop(queue);
-        let answers_text = format_answers(&result.answers);
-        let text = if result.cancelled {
-            if answers_text.is_empty() {
-                JsString::from("Questions cancelled")
-            } else {
-                JsString::from("Questions cancelled; answers given so far:\n") + answers_text
-            }
-        } else {
-            let answerer = if result.answered_by.as_ref().is_some_and(|value| value == "supervisor") {
-                "Supervisor"
-            } else {
-                "User"
-            };
-            JsString::from(answerer) + " answered questions:\n" + answers_text
-        };
-        let answered_by = result.answered_by.clone();
-        Ok(question_result_with_answerer(
-            &params,
-            text,
-            result.answers,
-            result.cancelled,
-            answered_by.as_ref(),
-        ))
+        Ok(format_blocking_question_result(&params, result))
     })
+}
+
+fn format_blocking_question_result(params: &JsValue, result: PanelResult) -> AgentToolResult {
+    let answers_text = format_answers(&result.answers);
+    let text = if result.cancelled {
+        if answers_text.is_empty() {
+            JsString::from("Questions cancelled")
+        } else {
+            JsString::from("Questions cancelled; answers given so far:\n") + answers_text
+        }
+    } else {
+        let answerer = if result.answered_by.as_ref().is_some_and(|value| value == "supervisor") {
+            "Supervisor"
+        } else {
+            "User"
+        };
+        JsString::from(answerer) + " answered questions:\n" + answers_text
+    };
+    let answered_by = result.answered_by.clone();
+    question_result_with_answerer(params, text, result.answers, result.cancelled, answered_by.as_ref())
 }
 
 struct SystemDesktopNotifier {

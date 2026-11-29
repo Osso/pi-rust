@@ -271,6 +271,40 @@ Use this EXACT format:
 
 Keep each section concise. Preserve exact file paths, function names, and error messages.";
 
+fn build_branch_summary_context(
+    messages: &[AgentMessage],
+    options: &GenerateBranchSummaryOptions<'_>,
+) -> Result<pi_ai::types::Context, pi_agent_core::AgentError> {
+    let converted = convert_to_llm(messages)?;
+    let conversation_text = serialize_conversation(&converted);
+
+    let custom_instructions = options
+        .custom_instructions
+        .filter(|instructions| !instructions.is_empty());
+    let instructions = match (options.replace_instructions, custom_instructions) {
+        (true, Some(custom)) => custom.to_owned(),
+        (false, Some(custom)) => JsString::from(BRANCH_SUMMARY_PROMPT) + "\n\nAdditional focus: " + custom,
+        _ => BRANCH_SUMMARY_PROMPT.into(),
+    };
+    let prompt_text = JsString::from("<conversation>\n") + conversation_text + "\n</conversation>\n\n" + instructions;
+
+    let summarization_message = pi_ai::types::Message::User(UserMessage {
+        role: UserRole::Tag,
+        content: UserContent::Blocks(vec![TextOrImageContent::Text(pi_ai::types::TextContent::new(
+            prompt_text,
+        ))]),
+        input_source: None,
+        provider_native: None,
+        timestamp: pi_js_compat::date::js_now_millis(),
+    });
+
+    Ok(pi_ai::types::Context {
+        system_prompt: Some(SUMMARIZATION_SYSTEM_PROMPT.into()),
+        messages: vec![summarization_message],
+        tools: None,
+    })
+}
+
 /// Generate a summary of abandoned branch entries.
 pub async fn generate_branch_summary(
     entries: &[SessionEntry],
@@ -300,34 +334,7 @@ pub async fn generate_branch_summary(
         });
     }
 
-    let converted = convert_to_llm(&messages)?;
-    let conversation_text = serialize_conversation(&converted);
-
-    let custom_instructions = options
-        .custom_instructions
-        .filter(|instructions| !instructions.is_empty());
-    let instructions = match (options.replace_instructions, custom_instructions) {
-        (true, Some(custom)) => custom.to_owned(),
-        (false, Some(custom)) => JsString::from(BRANCH_SUMMARY_PROMPT) + "\n\nAdditional focus: " + custom,
-        _ => BRANCH_SUMMARY_PROMPT.into(),
-    };
-    let prompt_text = JsString::from("<conversation>\n") + conversation_text + "\n</conversation>\n\n" + instructions;
-
-    let summarization_message = pi_ai::types::Message::User(UserMessage {
-        role: UserRole::Tag,
-        content: UserContent::Blocks(vec![TextOrImageContent::Text(pi_ai::types::TextContent::new(
-            prompt_text,
-        ))]),
-        input_source: None,
-        provider_native: None,
-        timestamp: pi_js_compat::date::js_now_millis(),
-    });
-
-    let context = pi_ai::types::Context {
-        system_prompt: Some(SUMMARIZATION_SYSTEM_PROMPT.into()),
-        messages: vec![summarization_message],
-        tools: None,
-    };
+    let context = build_branch_summary_context(&messages, options)?;
     let request_options = SimpleStreamOptions {
         stream: StreamOptions {
             request: ProviderRequestOptions {

@@ -305,62 +305,8 @@ async fn exec_local(
     if options.signal.as_ref().is_some_and(AbortSignal::aborted) {
         return Err(ToolError::new("aborted").into());
     }
-    let shell_config = get_shell_config(shell_path).map_err(|error| ToolError::new(error.message().clone()))?;
-    if tokio::fs::metadata(encode_node_utf8(cwd)).await.is_err() {
-        return Err(ToolError::new(js_format!(
-            "Working directory does not exist: {}\nCannot execute bash commands.",
-            cwd
-        ))
-        .into());
-    }
-
-    let command_from_stdin = shell_config.command_transport == CommandTransport::Stdin;
-    let output_file = match &options.detach {
-        Some(detach) => match &detach.artifacts {
-            Some(artifacts) => Some(open_output_file(&artifacts.output_path)?),
-            None => None,
-        },
-        None => None,
-    };
-
-    let spawned = prepare_local_bash_command(command, cwd, &shell_config, options.env, output_file.as_ref())
-        .map(|mut builder| builder.spawn());
-    if let Some(file) = output_file {
-        nix::unistd::close(file).map_err(|error| {
-            ToolError::new(pi_js_compat::node_fs::node_fs_error(
-                &std::io::Error::from(error),
-                "close",
-                &JsString::default(),
-            ))
-        })?;
-    }
-    let mut child = match spawned? {
-        Ok(child) => child,
-        Err(error) => {
-            if pi_js_compat::node_child_process::spawn_error_is_async(&error)
-                && let Some(artifacts) = options.detach.as_ref().and_then(|detach| detach.artifacts.as_ref())
-            {
-                remove_bash_artifacts(&artifacts.directory)?;
-            }
-            return Err(ToolError::new(
-                pi_js_compat::node_fs::node_spawn_error_record(&error, &shell_config.shell).message,
-            )
-            .into());
-        }
-    };
-    let child_pid = child.id();
-    if let Some(pid) = child_pid {
-        track_detached_child_pid(pid);
-    }
-    if command_from_stdin && let Some(mut stdin) = child.stdin.take() {
-        let input = encode_node_utf8(command);
-        tokio::spawn(async move {
-            // Frozen stdin.end queues the write and ignores pipe errors; it must
-            // not postpone timeout/abort observation while the pipe is full.
-            let _ = stdin.write_all(input.as_bytes()).await;
-            let _ = stdin.shutdown().await;
-        });
-    }
+    let (child, child_pid) =
+        spawn_local_bash_child(shell_path, command, cwd, options.env, options.detach.as_ref()).await?;
 
     let process_started_at = Instant::now();
     let stream_forwarder = Arc::new(Mutex::new(LocalBashStreamForwarder::default()));
@@ -410,45 +356,11 @@ async fn exec_local(
             }
             () = cancellation(detach_signal), if !detach_handled && detach_signal.is_some() => {
                 detach_handled = true;
-                if let Some(poller) = poller.take() {
-                    let polled = poller.poll_once(&options.on_data);
-                    poller.task.abort();
-                    if let Err(error) = polled {
-                        if !detach_initially_aborted {
-                            crate::utils::uncaught::throw_callback_uncaught(error);
-                        }
-                        adoption_error = Some(ToolError::new(error.message));
-                        break None;
-                    }
+                if let Err(error) = deactivate_local_bash_output(&mut poller, &stream_forwarder, &options.on_data, detach_initially_aborted) {
+                    adoption_error = Some(error);
+                    break None;
                 }
-                let pending_streams = stream_forwarder
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .deactivate();
-                if let Err(error) = forward_bash_stream_chunks(pending_streams, &options.on_data) {
-                    crate::utils::uncaught::throw_callback_uncaught(error);
-                }
-                let process = DetachedBashProcess {
-                    // Frozen's adoption object omits artifacts even when supplied.
-                    artifacts: None,
-                    child: BashChildProcess { pid: child_pid },
-                    command: command.clone(),
-                    cwd: cwd.clone(),
-                    exit: exit.clone(),
-                    pid: child_pid,
-                    started_at: now_millis(),
-                    timeout_handle: timeout_handle.clone(),
-                };
-                adoption = Some(match options.detach.as_ref().and_then(|detach| detach.adopt.as_ref()) {
-                    Some(adopt) => adopt(process),
-                    None => Box::pin(async {
-                        Ok(BashDetachedResult {
-                            job_id: "background".into(),
-                            message: "Background job started".into(),
-                            log_path: None,
-                        })
-                    }),
-                });
+                adoption = Some(start_local_bash_adoption(options.detach.as_ref(), command, cwd, child_pid, &exit, timeout_handle.as_ref()));
             }
             expired = wait_for_bash_timeout(deadline, timeout_handle.as_ref()), if !timeout_cancelled => {
                 if !expired {
@@ -468,32 +380,159 @@ async fn exec_local(
         poller.task.abort();
     }
     if detached.is_some() {
-        if let (Some(deadline), Some(pid)) = (deadline, child_pid) {
-            let timeout_handle = timeout_handle.clone();
-            tokio::spawn(async move {
-                if wait_for_bash_timeout(Some(deadline), timeout_handle.as_ref()).await {
-                    kill_process_tree(pid);
-                }
-            });
-        }
+        transfer_local_bash_timeout(deadline, child_pid, timeout_handle.as_ref());
         return Ok(BashExecResult {
             exit_code: None,
             detached,
         });
     }
-    if let Some(artifacts) = options.detach.as_ref().and_then(|detach| detach.artifacts.as_ref()) {
-        remove_bash_artifacts(&artifacts.directory)?;
+    cleanup_local_bash_process(options.detach.as_ref(), child_pid, timeout_handle)?;
+    finish_local_bash_exit(
+        exit_status,
+        options.signal.as_ref(),
+        timeout_ms,
+        options.timeout,
+        timed_out,
+        adoption_error,
+    )
+}
+
+async fn spawn_local_bash_child(
+    shell_path: Option<&JsString>,
+    command: &JsString,
+    cwd: &JsString,
+    env: Option<IndexMap<JsString, Option<JsString>>>,
+    detach: Option<&BashDetachOptions>,
+) -> Result<(tokio::process::Child, Option<u32>), BashOperationError> {
+    let shell_config = get_shell_config(shell_path).map_err(|error| ToolError::new(error.message().clone()))?;
+    if tokio::fs::metadata(encode_node_utf8(cwd)).await.is_err() {
+        return Err(ToolError::new(js_format!(
+            "Working directory does not exist: {}\nCannot execute bash commands.",
+            cwd
+        ))
+        .into());
     }
+
+    let command_from_stdin = shell_config.command_transport == CommandTransport::Stdin;
+    let output_file = match detach {
+        Some(detach) => match &detach.artifacts {
+            Some(artifacts) => Some(open_output_file(&artifacts.output_path)?),
+            None => None,
+        },
+        None => None,
+    };
+
+    let spawned = prepare_local_bash_command(command, cwd, &shell_config, env, output_file.as_ref())
+        .map(|mut builder| builder.spawn());
+    if let Some(file) = output_file {
+        nix::unistd::close(file).map_err(|error| {
+            ToolError::new(pi_js_compat::node_fs::node_fs_error(
+                &std::io::Error::from(error),
+                "close",
+                &JsString::default(),
+            ))
+        })?;
+    }
+    let mut child = match spawned? {
+        Ok(child) => child,
+        Err(error) => {
+            if pi_js_compat::node_child_process::spawn_error_is_async(&error)
+                && let Some(artifacts) = detach.and_then(|detach| detach.artifacts.as_ref())
+            {
+                remove_bash_artifacts(&artifacts.directory)?;
+            }
+            return Err(ToolError::new(
+                pi_js_compat::node_fs::node_spawn_error_record(&error, &shell_config.shell).message,
+            )
+            .into());
+        }
+    };
+    let child_pid = child.id();
     if let Some(pid) = child_pid {
-        untrack_detached_child_pid(pid);
+        track_detached_child_pid(pid);
     }
-    if let Some(handle) = timeout_handle {
-        handle.cancel();
+    if command_from_stdin && let Some(mut stdin) = child.stdin.take() {
+        let input = encode_node_utf8(command);
+        tokio::spawn(async move {
+            // Frozen stdin.end queues the write and ignores pipe errors; it must
+            // not postpone timeout/abort observation while the pipe is full.
+            let _ = stdin.write_all(input.as_bytes()).await;
+            let _ = stdin.shutdown().await;
+        });
     }
+
+    Ok((child, child_pid))
+}
+
+fn deactivate_local_bash_output(
+    poller: &mut Option<DurableOutputPoller>,
+    stream_forwarder: &Mutex<LocalBashStreamForwarder>,
+    on_data: &BashDataCallback,
+    detach_initially_aborted: bool,
+) -> Result<(), ToolError> {
+    if let Some(poller) = poller.take() {
+        let polled = poller.poll_once(on_data);
+        poller.task.abort();
+        if let Err(error) = polled {
+            if !detach_initially_aborted {
+                crate::utils::uncaught::throw_callback_uncaught(error);
+            }
+            return Err(ToolError::new(error.message));
+        }
+    }
+    let pending_streams = stream_forwarder
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .deactivate();
+    if let Err(error) = forward_bash_stream_chunks(pending_streams, on_data) {
+        crate::utils::uncaught::throw_callback_uncaught(error);
+    }
+    Ok(())
+}
+
+fn start_local_bash_adoption(
+    detach: Option<&BashDetachOptions>,
+    command: &JsString,
+    cwd: &JsString,
+    child_pid: Option<u32>,
+    exit: &BashProcessExit,
+    timeout_handle: Option<&BashTimeoutHandle>,
+) -> BoxFuture<'static, Result<BashDetachedResult, ToolError>> {
+    let process = DetachedBashProcess {
+        // Frozen's adoption object omits artifacts even when supplied.
+        artifacts: None,
+        child: BashChildProcess { pid: child_pid },
+        command: command.clone(),
+        cwd: cwd.clone(),
+        exit: exit.clone(),
+        pid: child_pid,
+        started_at: now_millis(),
+        timeout_handle: timeout_handle.cloned(),
+    };
+    match detach.and_then(|detach| detach.adopt.as_ref()) {
+        Some(adopt) => adopt(process),
+        None => Box::pin(async {
+            Ok(BashDetachedResult {
+                job_id: "background".into(),
+                message: "Background job started".into(),
+                log_path: None,
+            })
+        }),
+    }
+}
+
+fn finish_local_bash_exit(
+    exit_status: Option<Result<ProcessOutput, ToolError>>,
+    signal: Option<&AbortSignal>,
+    timeout_ms: Option<f64>,
+    timeout: Option<f64>,
+    timed_out: bool,
+    adoption_error: Option<ToolError>,
+) -> Result<BashExecResult, BashOperationError> {
     if let Some(error) = adoption_error {
         return Err(error.into());
     }
-    if options.signal.as_ref().is_some_and(AbortSignal::aborted) {
+    if signal.is_some_and(AbortSignal::aborted) {
         return Err(ToolError::new("aborted").into());
     }
     let process_output = match exit_status {
@@ -511,7 +550,7 @@ async fn exec_local(
             })
         });
         return Err(BashOperationError::with_shell_exit(
-            format!("timeout:{}", js_number_to_string(options.timeout.unwrap_or_default())),
+            format!("timeout:{}", js_number_to_string(timeout.unwrap_or_default())),
             shell_exit,
         ));
     }
@@ -519,6 +558,38 @@ async fn exec_local(
         exit_code: Some(exit_code),
         detached: None,
     })
+}
+
+fn transfer_local_bash_timeout(
+    deadline: Option<tokio::time::Instant>,
+    child_pid: Option<u32>,
+    timeout_handle: Option<&BashTimeoutHandle>,
+) {
+    if let (Some(deadline), Some(pid)) = (deadline, child_pid) {
+        let timeout_handle = timeout_handle.cloned();
+        tokio::spawn(async move {
+            if wait_for_bash_timeout(Some(deadline), timeout_handle.as_ref()).await {
+                kill_process_tree(pid);
+            }
+        });
+    }
+}
+
+fn cleanup_local_bash_process(
+    detach: Option<&BashDetachOptions>,
+    child_pid: Option<u32>,
+    timeout_handle: Option<BashTimeoutHandle>,
+) -> Result<(), ToolError> {
+    if let Some(artifacts) = detach.and_then(|detach| detach.artifacts.as_ref()) {
+        remove_bash_artifacts(&artifacts.directory)?;
+    }
+    if let Some(pid) = child_pid {
+        untrack_detached_child_pid(pid);
+    }
+    if let Some(handle) = timeout_handle {
+        handle.cancel();
+    }
+    Ok(())
 }
 
 fn local_bash_exit_code(output: &ProcessOutput) -> f64 {
@@ -1059,15 +1130,7 @@ async fn execute_bash(
         _ => command,
     };
     let spawn_context = resolve_spawn_context(resolved_command, cwd, options.spawn_hook.as_ref())?;
-    let lifecycle = if let Some(jobs) = options.background_jobs.as_ref() {
-        let current = match &jobs.get_lifecycle {
-            Some(get) => get().map_err(|error| ToolError::new(error.message))?,
-            None => None,
-        };
-        current.or_else(|| jobs.lifecycle.clone())
-    } else {
-        None
-    };
+    let lifecycle = resolve_bash_background_lifecycle(options.background_jobs.as_deref())?;
     let detach_controller =
         if options.configured_detach.is_none() && lifecycle.is_some() && options.detach_registry.is_some() {
             Some(pi_js_compat::abort::AbortController::new())
@@ -1095,24 +1158,7 @@ async fn execute_bash(
     throttle.emit_initial()?;
     let accepting_output = Arc::new(AtomicBool::new(true));
 
-    let on_data: BashDataCallback = {
-        let output = Arc::clone(&output);
-        let throttle = Arc::clone(&throttle);
-        let accepting_output = Arc::clone(&accepting_output);
-        Arc::new(move |data: &[u8]| {
-            if !accepting_output.load(Ordering::SeqCst) {
-                return Ok(());
-            }
-            output
-                .lock()
-                .expect("output lock")
-                .append(data)
-                .map_err(CallbackError::from)?;
-            throttle
-                .schedule(&output)
-                .map_err(|error| CallbackError::new(error.message))
-        })
-    };
+    let on_data = create_bash_output_callback(&output, &throttle, &accepting_output);
 
     let use_detached_runner = !custom_operations && lifecycle.is_some() && detach.is_some();
     let runner_activated = Arc::new(AtomicBool::new(false));
@@ -1168,13 +1214,58 @@ async fn execute_bash(
 
     accepting_output.store(false, Ordering::SeqCst);
     let snapshot = finish_output(&output, &throttle)?;
+    format_bash_execution_result(result, &output, snapshot)
+}
+
+fn resolve_bash_background_lifecycle(
+    jobs: Option<&BashBackgroundJobs>,
+) -> Result<Option<Arc<DetachedJobLifecycleController>>, ToolError> {
+    Ok(if let Some(jobs) = jobs {
+        let current = match &jobs.get_lifecycle {
+            Some(get) => get().map_err(|error| ToolError::new(error.message))?,
+            None => None,
+        };
+        current.or_else(|| jobs.lifecycle.clone())
+    } else {
+        None
+    })
+}
+
+fn create_bash_output_callback(
+    output: &Arc<Mutex<OutputAccumulator>>,
+    throttle: &Arc<UpdateThrottle>,
+    accepting_output: &Arc<AtomicBool>,
+) -> BashDataCallback {
+    let output = Arc::clone(output);
+    let throttle = Arc::clone(throttle);
+    let accepting_output = Arc::clone(accepting_output);
+    Arc::new(move |data: &[u8]| {
+        if !accepting_output.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        output
+            .lock()
+            .expect("output lock")
+            .append(data)
+            .map_err(CallbackError::from)?;
+        throttle
+            .schedule(&output)
+            .map_err(|error| CallbackError::new(error.message))
+    })
+}
+
+fn format_bash_execution_result(
+    result: Result<BashRunnerResult, BashOperationError>,
+    output: &Arc<Mutex<OutputAccumulator>>,
+    snapshot: super::output_accumulator::OutputSnapshot,
+) -> Result<AgentToolResult, ToolError> {
     match result {
         Ok(result) if result.detached.is_some() => {
             let detached = result.detached.expect("detached result");
-            Ok(format_detached_output(&output, snapshot, detached))
+            Ok(format_detached_output(output, snapshot, detached))
         }
         Ok(result) => {
-            let (text, details) = format_output(&output, &snapshot, "(no output)");
+            let (text, details) = format_output(output, &snapshot, "(no output)");
             if result.exit_code.is_null() {
                 return Err(ToolError::new(append_status(
                     &text,
@@ -1196,7 +1287,7 @@ async fn execute_bash(
             })
         }
         Err(error) => {
-            let (text, _) = format_output(&output, &snapshot, "");
+            let (text, _) = format_output(output, &snapshot, "");
             if error.message == "aborted" {
                 return Err(ToolError::new(append_status(&text, "Command aborted")));
             }
