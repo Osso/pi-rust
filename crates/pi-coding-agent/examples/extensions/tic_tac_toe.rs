@@ -423,85 +423,8 @@ fn result_details(result: &AgentToolResult) -> Option<Details> {
 
 pub fn tic_tac_toe_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let game = Arc::new(Mutex::new(Game::default()));
-    let state = game.clone();
-    pi.on_session_start(
-        move |_: SessionStartEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let state = state.clone();
-            Box::pin(async move {
-                restore(&state, &ctx)?;
-                Ok(None)
-            })
-        },
-    )?;
-    let state = game.clone();
-    pi.on_session_tree(
-        move |_: SessionTreeEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let state = state.clone();
-            Box::pin(async move {
-                restore(&state, &ctx)?;
-                Ok(None)
-            })
-        },
-    )?;
-    let state = game.clone();
-    pi.on_before_agent_start(
-        move |event: BeforeAgentStartEvent,
-              _: ExtensionContext|
-              -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
-            let state = state.clone();
-            Box::pin(async move {
-                if !state.lock().unwrap().active {
-                    return Ok(None);
-                }
-                Ok(Some(BeforeAgentStartEventResult {
-                    system_prompt: Some(event.system_prompt + INSTRUCTIONS),
-                    ..Default::default()
-                }))
-            })
-        },
-    )?;
-    pi.register_message_renderer(
-        MOVE_TYPE,
-        Arc::new(|message, options, theme| {
-            let d = message
-                .details
-                .as_ref()
-                .filter(|v| !v.is_null())
-                .map(|v| pi_js_compat::js_json::from_value::<Details>(v).expect("persisted board details"));
-            let turn = if d.as_ref().is_some_and(|d| d.current_turn == 'O') {
-                js_format!("{} (Agent)", theme.fg(C::Warning, theme.bold("O")))
-            } else {
-                js_format!("{} (You)", theme.fg(C::Accent, theme.bold("X")))
-            };
-            let title = js_format!(
-                "{}  {}  next: {}",
-                theme.fg(C::Accent, theme.bold("Player X played")),
-                theme.fg(C::Dim, "→"),
-                turn
-            );
-            Some(component(Banner {
-                title,
-                details: d,
-                expanded: options.expanded,
-                theme: theme.clone(),
-            }))
-        }),
-    )?;
-    pi.register_message_renderer(
-        OVER_TYPE,
-        Arc::new(|message, _, theme| {
-            let d = message
-                .details
-                .as_ref()
-                .filter(|v| !v.is_null())
-                .map(|v| pi_js_compat::js_json::from_value::<Details>(v).expect("persisted board details"));
-            Some(component(GameOver {
-                status: d.as_ref().map_or("draw", |d| d.status.as_str()).into(),
-                details: d,
-                theme: theme.clone(),
-            }))
-        }),
-    )?;
+    register_game_lifecycle(pi, &game)?;
+    register_game_renderers(pi)?;
     let state = game.clone();
     let api = pi.clone();
     pi.register_command(
@@ -580,6 +503,92 @@ pub fn tic_tac_toe_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             render_tool_result(summary,result,options.expanded,theme)
         })),
     })
+}
+fn register_game_lifecycle(pi: &ExtensionApi, game: &SharedGame) -> Result<(), HandlerError> {
+    let state = game.clone();
+    pi.on_session_start(
+        move |_: SessionStartEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let state = state.clone();
+            Box::pin(async move {
+                restore(&state, &ctx)?;
+                Ok(None)
+            })
+        },
+    )?;
+    let state = game.clone();
+    pi.on_session_tree(
+        move |_: SessionTreeEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let state = state.clone();
+            Box::pin(async move {
+                restore(&state, &ctx)?;
+                Ok(None)
+            })
+        },
+    )?;
+    let state = game.clone();
+    pi.on_before_agent_start(
+        move |event: BeforeAgentStartEvent,
+              _: ExtensionContext|
+              -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
+            let state = state.clone();
+            Box::pin(async move {
+                if !state.lock().unwrap().active {
+                    return Ok(None);
+                }
+                Ok(Some(BeforeAgentStartEventResult {
+                    system_prompt: Some(event.system_prompt + INSTRUCTIONS),
+                    ..Default::default()
+                }))
+            })
+        },
+    )?;
+    Ok(())
+}
+
+fn register_game_renderers(pi: &ExtensionApi) -> Result<(), HandlerError> {
+    pi.register_message_renderer(
+        MOVE_TYPE,
+        Arc::new(|message, options, theme| {
+            let d = message
+                .details
+                .as_ref()
+                .filter(|v| !v.is_null())
+                .map(|v| pi_js_compat::js_json::from_value::<Details>(v).expect("persisted board details"));
+            let turn = if d.as_ref().is_some_and(|d| d.current_turn == 'O') {
+                js_format!("{} (Agent)", theme.fg(C::Warning, theme.bold("O")))
+            } else {
+                js_format!("{} (You)", theme.fg(C::Accent, theme.bold("X")))
+            };
+            let title = js_format!(
+                "{}  {}  next: {}",
+                theme.fg(C::Accent, theme.bold("Player X played")),
+                theme.fg(C::Dim, "→"),
+                turn
+            );
+            Some(component(Banner {
+                title,
+                details: d,
+                expanded: options.expanded,
+                theme: theme.clone(),
+            }))
+        }),
+    )?;
+    pi.register_message_renderer(
+        OVER_TYPE,
+        Arc::new(|message, _, theme| {
+            let d = message
+                .details
+                .as_ref()
+                .filter(|v| !v.is_null())
+                .map(|v| pi_js_compat::js_json::from_value::<Details>(v).expect("persisted board details"));
+            Some(component(GameOver {
+                status: d.as_ref().map_or("draw", |d| d.status.as_str()).into(),
+                details: d,
+                theme: theme.clone(),
+            }))
+        }),
+    )?;
+    Ok(())
 }
 fn render_tool_result(summary: JsString, result: &AgentToolResult, expanded: bool, theme: &Theme) -> ComponentRef {
     if let Some(details) = result_details(result).filter(|_| expanded) {

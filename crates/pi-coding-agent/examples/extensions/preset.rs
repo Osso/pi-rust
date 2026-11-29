@@ -123,6 +123,26 @@ pub(crate) fn register_with_logger(pi: &ExtensionApi, logger: Logger) -> Result<
             })
         },
     )?;
+    register_preset_session_start(pi, &state, logger)?;
+    let api = pi.clone();
+    let shared = state;
+    pi.on_turn_start(
+        move |_: TurnStartEvent, _: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let result = (|| {
+                if let Some(name) = &shared.lock().unwrap().active {
+                    api.append_entry(
+                        &JsString::from("preset-state"),
+                        Some(JsValue::from(json!({"name":name}))),
+                    )?;
+                }
+                Ok(None)
+            })();
+            Box::pin(async move { result })
+        },
+    )?;
+    Ok(())
+}
+fn register_preset_session_start(pi: &ExtensionApi, state: &Shared, logger: Logger) -> Result<(), HandlerError> {
     let api = pi.clone();
     let shared = state.clone();
     pi.on_session_start(
@@ -180,22 +200,6 @@ pub(crate) fn register_with_logger(pi: &ExtensionApi, logger: Logger) -> Result<
                 status(&shared, &ctx)?;
                 Ok(None)
             })
-        },
-    )?;
-    let api = pi.clone();
-    let shared = state;
-    pi.on_turn_start(
-        move |_: TurnStartEvent, _: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let result = (|| {
-                if let Some(name) = &shared.lock().unwrap().active {
-                    api.append_entry(
-                        &JsString::from("preset-state"),
-                        Some(JsValue::from(json!({"name":name}))),
-                    )?;
-                }
-                Ok(None)
-            })();
-            Box::pin(async move { result })
         },
     )?;
     Ok(())

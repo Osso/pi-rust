@@ -166,18 +166,7 @@ mod tests {
         let root = tempfile::tempdir().expect("temporary root");
         let cwd = JsString::from(root.path().join("cwd").display().to_string());
         let session_dir = JsString::from(root.path().join("sessions").display().to_string());
-        std::fs::create_dir_all(encode_node_utf8(&cwd)).expect("cwd directory");
-        std::fs::create_dir_all(encode_node_utf8(&session_dir)).expect("session directory");
-        let mut transcript = SessionManager::create(&cwd, Some(&session_dir), None).expect("child transcript");
-        let message = serde_json::from_value(serde_json::json!({
-            "role":"user",
-            "content":"Read the child transcript",
-            "timestamp":1
-        }))
-        .expect("user message");
-        transcript.append_message(message).expect("append transcript message");
-        transcript.persist_for_recovery().expect("persist transcript");
-        let transcript_path = transcript.get_session_file().expect("transcript path").clone();
+        let transcript_path = write_child_transcript(&cwd, &session_dir);
 
         let store = Arc::new(MultiAgentStore::new(Default::default()));
         let id = store
@@ -276,5 +265,19 @@ mod tests {
             pi_js_compat::js_json::to_value(&missing).unwrap(),
             pi_js_compat::js_json!({"id":"missing","type":"response","command":"get_agent_messages","success":false,"error":"Unknown agent: absent"})
         );
+    }
+    fn write_child_transcript(cwd: &JsString, session_dir: &JsString) -> JsString {
+        std::fs::create_dir_all(encode_node_utf8(cwd)).expect("cwd directory");
+        std::fs::create_dir_all(encode_node_utf8(session_dir)).expect("session directory");
+        let mut transcript = SessionManager::create(cwd, Some(session_dir), None).expect("child transcript");
+        let message = serde_json::from_value(serde_json::json!({
+            "role":"user",
+            "content":"Read the child transcript",
+            "timestamp":1
+        }))
+        .expect("user message");
+        transcript.append_message(message).expect("append transcript message");
+        transcript.persist_for_recovery().expect("persist transcript");
+        transcript.get_session_file().expect("transcript path").clone()
     }
 }

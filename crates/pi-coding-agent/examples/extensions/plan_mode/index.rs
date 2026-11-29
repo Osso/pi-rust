@@ -22,6 +22,57 @@ type Shared = Arc<Mutex<State>>;
 
 pub fn plan_mode_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let state: Shared = Arc::default();
+    register_plan_controls(pi, &state)?;
+    register_plan_constraints(pi, &state)?;
+    let api = pi.clone();
+    let shared = state.clone();
+    pi.on_turn_end(
+        move |event: TurnEndEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let api = api.clone();
+            let shared = shared.clone();
+            Box::pin(async move {
+                let mut s = shared.lock().unwrap();
+                if !s.executing || s.todos.is_empty() {
+                    return Ok(None);
+                }
+                let Some(text) = assistant_text(&js_json::to_value(&event.message).unwrap()) else {
+                    return Ok(None);
+                };
+                if mark_completed_steps(&text, &mut s.todos) > 0 {
+                    update(&s, &ctx)?;
+                }
+                persist(&api, &s)?;
+                Ok(None)
+            })
+        },
+    )?;
+    let api = pi.clone();
+    let shared = state.clone();
+    pi.on_agent_end(
+        move |event: AgentEndEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let api = api.clone();
+            let shared = shared.clone();
+            Box::pin(async move {
+                finish_turn(&api, &shared, &ctx, &js_json::to_value(&event.messages).unwrap()).await?;
+                Ok(None)
+            })
+        },
+    )?;
+    let api = pi.clone();
+    let shared = state.clone();
+    pi.on_session_start(
+        move |_: SessionStartEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let api = api.clone();
+            let shared = shared.clone();
+            Box::pin(async move {
+                restore(&api, &shared, &ctx)?;
+                Ok(None)
+            })
+        },
+    )?;
+    Ok(())
+}
+fn register_plan_controls(pi: &ExtensionApi, state: &Shared) -> Result<(), HandlerError> {
     pi.register_flag(
         "plan",
         Some("Start in plan mode (read-only exploration)".into()),
@@ -80,6 +131,10 @@ pub fn plan_mode_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             Box::pin(async move { toggle(&api, &shared, &ctx) })
         }),
     )?;
+    Ok(())
+}
+
+fn register_plan_constraints(pi: &ExtensionApi, state: &Shared) -> Result<(), HandlerError> {
     let shared = state.clone();
     pi.on_tool_call(move|event:ToolCallEvent,_:ExtensionContext|->BoxFuture<'static,Result<Option<ToolCallEventResult>,HandlerError>>{
         let enabled=shared.lock().unwrap().enabled;
@@ -132,52 +187,6 @@ pub fn plan_mode_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         else if s.executing&&!s.todos.is_empty(){Some(custom_message("plan-execution-context",js_format!("[EXECUTING PLAN - Full tool access enabled]\n\nRemaining steps:\n{}\n\nExecute each step in order.\nAfter completing a step, include a [DONE:n] tag in your response.",remaining(&s.todos)),false))}else{None};
         Box::pin(async move{Ok(message.map(|message|BeforeAgentStartEventResult{message:Some(message),system_prompt:None}))})
     })?;
-    let api = pi.clone();
-    let shared = state.clone();
-    pi.on_turn_end(
-        move |event: TurnEndEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let api = api.clone();
-            let shared = shared.clone();
-            Box::pin(async move {
-                let mut s = shared.lock().unwrap();
-                if !s.executing || s.todos.is_empty() {
-                    return Ok(None);
-                }
-                let Some(text) = assistant_text(&js_json::to_value(&event.message).unwrap()) else {
-                    return Ok(None);
-                };
-                if mark_completed_steps(&text, &mut s.todos) > 0 {
-                    update(&s, &ctx)?;
-                }
-                persist(&api, &s)?;
-                Ok(None)
-            })
-        },
-    )?;
-    let api = pi.clone();
-    let shared = state.clone();
-    pi.on_agent_end(
-        move |event: AgentEndEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let api = api.clone();
-            let shared = shared.clone();
-            Box::pin(async move {
-                finish_turn(&api, &shared, &ctx, &js_json::to_value(&event.messages).unwrap()).await?;
-                Ok(None)
-            })
-        },
-    )?;
-    let api = pi.clone();
-    let shared = state.clone();
-    pi.on_session_start(
-        move |_: SessionStartEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let api = api.clone();
-            let shared = shared.clone();
-            Box::pin(async move {
-                restore(&api, &shared, &ctx)?;
-                Ok(None)
-            })
-        },
-    )?;
     Ok(())
 }
 fn custom_message(kind: &str, content: JsString, display: bool) -> CustomMessagePayload {
@@ -377,31 +386,7 @@ async fn finish_turn(
         )
         .await?;
     if choice.as_ref().is_some_and(|c| c.starts_with("Execute")) {
-        let mut s = shared.lock().unwrap();
-        s.enabled = false;
-        s.executing = true;
-        normal(pi, &mut s)?;
-        update(&s, ctx)?;
-        persist(pi, &s)?;
-        let content = js_format!(
-            "Execute the plan.\n\nRemaining steps:\n{}\n\nStart with: {}\nAfter completing a step, include a [DONE:n] tag in your response.",
-            remaining(&s.todos),
-            s.todos[0].text.clone()
-        );
-        pi.send_message(
-            plan_message,
-            Some(SendMessageOptions {
-                deliver_as: Some(MessageDelivery::FollowUp),
-                ..Default::default()
-            }),
-        )?;
-        pi.send_message(
-            custom_message("plan-mode-execute", content, true),
-            Some(SendMessageOptions {
-                trigger_turn: Some(true),
-                deliver_as: Some(MessageDelivery::FollowUp),
-            }),
-        )?;
+        execute_selected_plan(pi, shared, ctx, plan_message)?;
     } else if choice.as_ref() == Some(&JsString::from("Refine the plan"))
         && let Some(text) = ctx
             .ui()?
@@ -424,6 +409,39 @@ async fn finish_turn(
             }),
         )?;
     }
+    Ok(())
+}
+fn execute_selected_plan(
+    pi: &ExtensionApi,
+    shared: &Shared,
+    ctx: &ExtensionContext,
+    plan_message: CustomMessagePayload,
+) -> Result<(), HandlerError> {
+    let mut s = shared.lock().unwrap();
+    s.enabled = false;
+    s.executing = true;
+    normal(pi, &mut s)?;
+    update(&s, ctx)?;
+    persist(pi, &s)?;
+    let content = js_format!(
+        "Execute the plan.\n\nRemaining steps:\n{}\n\nStart with: {}\nAfter completing a step, include a [DONE:n] tag in your response.",
+        remaining(&s.todos),
+        s.todos[0].text.clone()
+    );
+    pi.send_message(
+        plan_message,
+        Some(SendMessageOptions {
+            deliver_as: Some(MessageDelivery::FollowUp),
+            ..Default::default()
+        }),
+    )?;
+    pi.send_message(
+        custom_message("plan-mode-execute", content, true),
+        Some(SendMessageOptions {
+            trigger_turn: Some(true),
+            deliver_as: Some(MessageDelivery::FollowUp),
+        }),
+    )?;
     Ok(())
 }
 fn restore(pi: &ExtensionApi, shared: &Shared, ctx: &ExtensionContext) -> Result<(), HandlerError> {

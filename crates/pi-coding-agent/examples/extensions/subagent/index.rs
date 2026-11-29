@@ -478,40 +478,7 @@ async fn run_single(
                 .push_str(String::from_utf8_lossy(&bytes[..count]).as_ref());
         }
     });
-    let mut reader = BufReader::new(stdout);
-    let mut bytes = Vec::new();
-    let cancel = signal.unwrap_or_default();
-    let mut aborted = false;
-    let mut escalation_checked = false;
-    let kill_deadline = tokio::time::sleep(Duration::ZERO);
-    tokio::pin!(kill_deadline);
-    loop {
-        bytes.clear();
-        let read = tokio::select! {biased;
-         _=cancel.wait(),if !aborted=>{
-             aborted=true;
-             signal_child_process(&child, rustix::process::Signal::TERM);
-             kill_deadline.as_mut().reset(tokio::time::Instant::now()+Duration::from_secs(5));
-             continue;
-         },
-         _=&mut kill_deadline,if aborted&&!escalation_checked=>{
-             let child_is_running = child.try_wait().map_err(|error|HandlerError::new(error.to_string()))?.is_none();
-             if child_is_running {
-                 signal_child_process(&child, rustix::process::Signal::KILL);
-             }
-             escalation_checked=true;
-             continue;
-         },
-         read=reader.read_until(b'\n',&mut bytes)=>read.map_err(|error|HandlerError::new(error.to_string()))?,
-        };
-        if read == 0 {
-            break;
-        }
-        if let Ok(event) = pi_js_compat::js_json::parse_lossless(String::from_utf8_lossy(&bytes).as_ref()) {
-            r["stderr"] = json!(stderr_text.lock().unwrap().clone());
-            apply_event(&mut r, event, &mut base, &update);
-        }
-    }
+    let aborted = read_subagent_events(&mut child, stdout, &stderr_text, signal, &mut r, &mut base, &update).await?;
     let status = child.wait().await.map_err(|e| HandlerError::new(e.to_string()))?;
     r["exitCode"] = json!(status.code().unwrap_or(0));
     stderr
@@ -524,6 +491,51 @@ async fn run_single(
         return Err(HandlerError::new("Subagent was aborted"));
     }
     Ok(r)
+}
+async fn read_subagent_events(
+    child: &mut Child,
+    stdout: tokio::process::ChildStdout,
+    stderr_text: &Arc<Mutex<JsString>>,
+    signal: Option<AbortSignal>,
+    r: &mut Value,
+    base: &mut Value,
+    update: &Option<AgentToolUpdateCallback>,
+) -> Result<bool, HandlerError> {
+    let mut reader = BufReader::new(stdout);
+    let mut bytes = Vec::new();
+    let cancel = signal.unwrap_or_default();
+    let mut aborted = false;
+    let mut escalation_checked = false;
+    let kill_deadline = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(kill_deadline);
+    loop {
+        bytes.clear();
+        let read = tokio::select! {biased;
+         _=cancel.wait(),if !aborted=>{
+             aborted=true;
+             signal_child_process(child, rustix::process::Signal::TERM);
+             kill_deadline.as_mut().reset(tokio::time::Instant::now()+Duration::from_secs(5));
+             continue;
+         },
+         _=&mut kill_deadline,if aborted&&!escalation_checked=>{
+             let child_is_running = child.try_wait().map_err(|error|HandlerError::new(error.to_string()))?.is_none();
+             if child_is_running {
+                 signal_child_process(child, rustix::process::Signal::KILL);
+             }
+             escalation_checked=true;
+             continue;
+         },
+         read=reader.read_until(b'\n',&mut bytes)=>read.map_err(|error|HandlerError::new(error.to_string()))?,
+        };
+        if read == 0 {
+            break;
+        }
+        if let Ok(event) = pi_js_compat::js_json::parse_lossless(String::from_utf8_lossy(&bytes).as_ref()) {
+            r["stderr"] = json!(stderr_text.lock().unwrap().clone());
+            apply_event(r, event, base, update);
+        }
+    }
+    Ok(aborted)
 }
 fn signal_child_process(child: &Child, signal: rustix::process::Signal) {
     let child_pid = child
