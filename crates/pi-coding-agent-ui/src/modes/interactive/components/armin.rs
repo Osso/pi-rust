@@ -258,45 +258,7 @@ impl ArminComponent {
                 *row += 1;
                 false
             }
-            EffectState::Rain { drops } => {
-                let mut all_settled = true;
-                self.current_grid = empty_grid();
-                for (x, drop) in drops.iter_mut().enumerate() {
-                    let drop = &mut *drop;
-                    let mut row = DISPLAY_HEIGHT as isize - 1;
-                    while row >= (DISPLAY_HEIGHT as isize - drop.settled as isize) {
-                        if row >= 0 {
-                            self.current_grid[row as usize][x] = self.final_grid[row as usize][x].clone();
-                        }
-                        row -= 1;
-                    }
-                    if drop.settled >= DISPLAY_HEIGHT {
-                        continue;
-                    }
-                    all_settled = false;
-
-                    let mut target_row: isize = -1;
-                    let mut candidate = DISPLAY_HEIGHT as isize - 1 - drop.settled as isize;
-                    while candidate >= 0 {
-                        if self.final_grid[candidate as usize][x] != " " {
-                            target_row = candidate;
-                            break;
-                        }
-                        candidate -= 1;
-                    }
-
-                    drop.y += 1;
-                    if drop.y >= 0 && (drop.y as usize) < DISPLAY_HEIGHT {
-                        if target_row >= 0 && drop.y >= target_row {
-                            drop.settled = DISPLAY_HEIGHT - target_row as usize;
-                            drop.y = -((random_f64() * 5.0).floor() as isize) - 1;
-                        } else {
-                            self.current_grid[drop.y as usize][x] = "\u{2593}".into();
-                        }
-                    }
-                }
-                all_settled
-            }
+            EffectState::Rain { drops } => Self::tick_rain(&mut self.current_grid, &self.final_grid, drops),
             EffectState::Fade { positions, idx } => {
                 for _ in 0..15 {
                     if *idx >= positions.len() {
@@ -366,6 +328,44 @@ impl ArminComponent {
                 false
             }
         }
+    }
+
+    fn tick_rain(current_grid: &mut Vec<Vec<JsString>>, final_grid: &[Vec<JsString>], drops: &mut [Drop]) -> bool {
+        let mut all_settled = true;
+        *current_grid = empty_grid();
+        for (x, drop) in drops.iter_mut().enumerate() {
+            let drop = &mut *drop;
+            let mut row = DISPLAY_HEIGHT as isize - 1;
+            while row >= (DISPLAY_HEIGHT as isize - drop.settled as isize) {
+                if row >= 0 {
+                    current_grid[row as usize][x] = final_grid[row as usize][x].clone();
+                }
+                row -= 1;
+            }
+            if drop.settled >= DISPLAY_HEIGHT {
+                continue;
+            }
+            all_settled = false;
+            let mut target_row: isize = -1;
+            let mut candidate = DISPLAY_HEIGHT as isize - 1 - drop.settled as isize;
+            while candidate >= 0 {
+                if final_grid[candidate as usize][x] != " " {
+                    target_row = candidate;
+                    break;
+                }
+                candidate -= 1;
+            }
+            drop.y += 1;
+            if drop.y >= 0 && (drop.y as usize) < DISPLAY_HEIGHT {
+                if target_row >= 0 && drop.y >= target_row {
+                    drop.settled = DISPLAY_HEIGHT - target_row as usize;
+                    drop.y = -((random_f64() * 5.0).floor() as isize) - 1;
+                } else {
+                    current_grid[drop.y as usize][x] = "\u{2593}".into();
+                }
+            }
+        }
+        all_settled
     }
 
     fn update_display(&mut self) {

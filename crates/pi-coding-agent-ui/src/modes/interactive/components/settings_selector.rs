@@ -804,78 +804,26 @@ impl SettingsSelectorComponent {
 
         let mut items = base_items(&config, &callbacks, &follow_up_key, current_warnings.clone());
 
-        if supports_images {
-            items.insert(
-                1,
-                SettingItem {
-                    id: "show-images".into(),
-                    label: "Show images".into(),
-                    description: Some("Render images inline in terminal".into()),
-                    current_value: bool_value(config.show_images).into(),
-                    values: Some(bool_values()),
-                    submenu: None,
-                },
-            );
-            items.insert(
-                2,
-                SettingItem {
-                    id: "image-width-cells".into(),
-                    label: "Image width".into(),
-                    description: Some("Preferred inline image width in terminal cells".into()),
-                    current_value: js_number_to_string(config.image_width_cells).into(),
-                    values: Some(vec!["60".into(), "80".into(), "120".into()]),
-                    submenu: None,
-                },
-            );
-        }
-
-        let auto_resize_index = if supports_images { 3 } else { 1 };
-        items.insert(
-            auto_resize_index,
-            SettingItem {
-                id: "auto-resize-images".into(),
-                label: "Auto-resize images".into(),
-                description: Some("Resize large images to 2000x2000 max for better model compatibility".into()),
-                current_value: bool_value(config.auto_resize_images).into(),
-                values: Some(bool_values()),
-                submenu: None,
-            },
-        );
-        insert_after(
-            &mut items,
-            "auto-resize-images",
-            SettingItem {
-                id: "block-images".into(),
-                label: "Block images".into(),
-                description: Some("Prevent images from being sent to LLM providers".into()),
-                current_value: bool_value(config.block_images).into(),
-                values: Some(bool_values()),
-                submenu: None,
-            },
-        );
+        insert_image_settings(&mut items, &config, supports_images);
         insert_after(
             &mut items,
             "block-images",
-            SettingItem {
-                id: "skill-commands".into(),
-                label: "Skill commands".into(),
-                description: Some("Register skills as /skill:name commands".into()),
-                current_value: bool_value(config.enable_skill_commands).into(),
-                values: Some(bool_values()),
-                submenu: None,
-            },
+            boolean_setting(
+                "skill-commands",
+                "Skill commands",
+                "Register skills as /skill:name commands",
+                config.enable_skill_commands,
+            ),
         );
         insert_after(
             &mut items,
             "skill-commands",
-            SettingItem {
-                id: "show-hardware-cursor".into(),
-                label: "Show hardware cursor".into(),
-                description: Some("Show the terminal cursor while still positioning it for IME support".into()),
-                current_value: bool_value(config.show_hardware_cursor).into(),
-                values: Some(bool_values()),
-                submenu: None,
-            },
+            boolean_setting(
+                "show-hardware-cursor",
+                "Show hardware cursor",
+                "Show the terminal cursor while still positioning it for IME support",
+                config.show_hardware_cursor,
+            ),
         );
         insert_after(
             &mut items,
@@ -923,26 +871,22 @@ impl SettingsSelectorComponent {
         insert_after(
             &mut items,
             "autocomplete-max-visible",
-            SettingItem {
-                id: "clear-on-shrink".into(),
-                label: "Clear on shrink".into(),
-                description: Some("Clear empty rows when content shrinks (may cause flicker)".into()),
-                current_value: bool_value(config.clear_on_shrink).into(),
-                values: Some(bool_values()),
-                submenu: None,
-            },
+            boolean_setting(
+                "clear-on-shrink",
+                "Clear on shrink",
+                "Clear empty rows when content shrinks (may cause flicker)",
+                config.clear_on_shrink,
+            ),
         );
         insert_after(
             &mut items,
             "clear-on-shrink",
-            SettingItem {
-                id: "terminal-progress".into(),
-                label: "Terminal progress".into(),
-                description: Some("Show OSC 9;4 progress indicators in the terminal tab bar".into()),
-                current_value: bool_value(config.show_terminal_progress).into(),
-                values: Some(bool_values()),
-                submenu: None,
-            },
+            boolean_setting(
+                "terminal-progress",
+                "Terminal progress",
+                "Show OSC 9;4 progress indicators in the terminal tab bar",
+                config.show_terminal_progress,
+            ),
         );
 
         let settings_list = SettingsList::new(
@@ -1010,155 +954,8 @@ fn base_items(
     let terminal_theme = config.terminal_theme;
     let current_theme = config.current_theme.clone();
     let thinking_levels = config.available_thinking_levels.clone();
-    vec![
-        SettingItem {
-            id: "autocompact".into(),
-            label: "Auto-compact".into(),
-            description: Some("Automatically compact context when it gets too large".into()),
-            current_value: bool_value(config.auto_compact).into(),
-            values: Some(bool_values()),
-            submenu: None,
-        },
-        SettingItem {
-            id: "steering-mode".into(),
-            label: "Steering mode".into(),
-            description: Some(
-                "Enter while streaming queues steering messages. 'one-at-a-time': deliver one, wait for response. 'all': deliver all at once."
-                    .into(),
-            ),
-            current_value: config.steering_mode.as_str().into(),
-            values: Some(vec!["one-at-a-time".into(), "all".into()]),
-            submenu: None,
-        },
-        SettingItem {
-            id: "follow-up-mode".into(),
-            label: "Follow-up mode".into(),
-            description: Some(js_format!(
-                "{} queues follow-up messages until agent stops. 'one-at-a-time': deliver one, wait for response. 'all': deliver all at once.", follow_up_key
-            )),
-            current_value: config.follow_up_mode.as_str().into(),
-            values: Some(vec!["one-at-a-time".into(), "all".into()]),
-            submenu: None,
-        },
-        SettingItem {
-            id: "transport".into(),
-            label: "Transport".into(),
-            description: Some("Preferred transport for providers that support multiple transports".into()),
-            current_value: transport_name(config.transport).into(),
-            values: Some(vec![
-                "sse".into(),
-                "websocket".into(),
-                "websocket-cached".into(),
-                "auto".into(),
-            ]),
-            submenu: None,
-        },
-        SettingItem {
-            id: "http-idle-timeout".into(),
-            label: "HTTP idle timeout".into(),
-            description: Some(
-                "Maximum idle gap while waiting for HTTP headers or body chunks. Disable for local models that pause longer than five minutes."
-                    .into(),
-            ),
-            current_value: format_http_idle_timeout_ms(config.http_idle_timeout_ms).into(),
-            values: Some(
-                HTTP_IDLE_TIMEOUT_CHOICES
-                    .iter()
-                    .map(|(label, _)| (*label).into())
-                    .collect(),
-            ),
-            submenu: None,
-        },
-        SettingItem {
-            id: "hide-thinking".into(),
-            label: "Hide thinking".into(),
-            description: Some("Hide thinking blocks in assistant responses".into()),
-            current_value: bool_value(config.hide_thinking_block).into(),
-            values: Some(bool_values()),
-            submenu: None,
-        },
-        SettingItem {
-            id: "mermaid-rendering".into(),
-            label: "Mermaid diagrams".into(),
-            description: Some("Render Mermaid code blocks as Unicode diagrams".into()),
-            current_value: config.mermaid_rendering_mode.as_str().into(),
-            values: Some(vec!["off".into(), "final".into(), "streaming".into()]),
-            submenu: None,
-        },
-        SettingItem {
-            id: "hide-tool-output".into(),
-            label: "Hide tool output".into(),
-            description: Some(
-                "Hide tool results, Bash commands, and Pyrun code; these tools keep only their name and timing".into(),
-            ),
-            current_value: bool_value(config.hide_tool_output).into(),
-            values: Some(bool_values()),
-            submenu: None,
-        },
-        SettingItem {
-            id: "hide-coordination-messages".into(),
-            label: "Hide coordination messages".into(),
-            description: Some("Hide mailbox notices and broadcasts in chat and queued previews; delivery stays unchanged".into()),
-            current_value: bool_value(config.hide_coordination_messages).into(),
-            values: Some(bool_values()),
-            submenu: None,
-        },
-        SettingItem {
-            id: "collapse-changelog".into(),
-            label: "Collapse changelog".into(),
-            description: Some("Show condensed changelog after updates".into()),
-            current_value: bool_value(config.collapse_changelog).into(),
-            values: Some(bool_values()),
-            submenu: None,
-        },
-        SettingItem {
-            id: "quiet-startup".into(),
-            label: "Quiet startup".into(),
-            description: Some("Disable verbose printing at startup".into()),
-            current_value: bool_value(config.quiet_startup).into(),
-            values: Some(bool_values()),
-            submenu: None,
-        },
-        SettingItem {
-            id: "install-telemetry".into(),
-            label: "Install telemetry".into(),
-            description: Some("Send an anonymous version/update ping after changelog-detected updates".into()),
-            current_value: bool_value(config.enable_install_telemetry).into(),
-            values: Some(bool_values()),
-            submenu: None,
-        },
-        SettingItem {
-            id: "default-project-trust".into(),
-            label: "Default project trust".into(),
-            description: Some(
-                "Fallback behavior when no extension or saved trust decision decides project trust".into(),
-            ),
-            current_value: default_project_trust_label(config.default_project_trust).into(),
-            values: Some(default_project_trust_labels()),
-            submenu: None,
-        },
-        SettingItem {
-            id: "double-escape-action".into(),
-            label: "Double-escape action".into(),
-            description: Some("Action when pressing Escape twice with empty editor".into()),
-            current_value: double_escape_name(config.double_escape_action).into(),
-            values: Some(vec!["tree".into(), "fork".into(), "none".into()]),
-            submenu: None,
-        },
-        SettingItem {
-            id: "tree-filter-mode".into(),
-            label: "Tree filter mode".into(),
-            description: Some("Default filter when opening /tree".into()),
-            current_value: tree_filter_name(config.tree_filter_mode).into(),
-            values: Some(vec![
-                "default".into(),
-                "no-tools".into(),
-                "user-only".into(),
-                "labeled-only".into(),
-                "all".into(),
-            ]),
-            submenu: None,
-        },
+    let mut items = primary_settings(config, follow_up_key);
+    items.extend([
         SettingItem {
             id: "warnings".into(),
             label: "Warnings".into(),
@@ -1238,7 +1035,203 @@ fn base_items(
                 component(submenu)
             })),
         },
+    ]);
+    items
+}
+
+fn primary_settings(config: &SettingsConfig, follow_up_key: &JsString) -> Vec<SettingItem> {
+    let mut items = vec![
+        boolean_setting("autocompact", "Auto-compact", "Automatically compact context when it gets too large", config.auto_compact),
+        SettingItem {
+            id: "steering-mode".into(),
+            label: "Steering mode".into(),
+            description: Some(
+                "Enter while streaming queues steering messages. 'one-at-a-time': deliver one, wait for response. 'all': deliver all at once."
+                    .into(),
+            ),
+            current_value: config.steering_mode.as_str().into(),
+            values: Some(vec!["one-at-a-time".into(), "all".into()]),
+            submenu: None,
+        },
+        SettingItem {
+            id: "follow-up-mode".into(),
+            label: "Follow-up mode".into(),
+            description: Some(js_format!(
+                "{} queues follow-up messages until agent stops. 'one-at-a-time': deliver one, wait for response. 'all': deliver all at once.", follow_up_key
+            )),
+            current_value: config.follow_up_mode.as_str().into(),
+            values: Some(vec!["one-at-a-time".into(), "all".into()]),
+            submenu: None,
+        },
+        SettingItem {
+            id: "transport".into(),
+            label: "Transport".into(),
+            description: Some("Preferred transport for providers that support multiple transports".into()),
+            current_value: transport_name(config.transport).into(),
+            values: Some(vec![
+                "sse".into(),
+                "websocket".into(),
+                "websocket-cached".into(),
+                "auto".into(),
+            ]),
+            submenu: None,
+        },
+        SettingItem {
+            id: "http-idle-timeout".into(),
+            label: "HTTP idle timeout".into(),
+            description: Some(
+                "Maximum idle gap while waiting for HTTP headers or body chunks. Disable for local models that pause longer than five minutes."
+                    .into(),
+            ),
+            current_value: format_http_idle_timeout_ms(config.http_idle_timeout_ms).into(),
+            values: Some(
+                HTTP_IDLE_TIMEOUT_CHOICES
+                    .iter()
+                    .map(|(label, _)| (*label).into())
+                    .collect(),
+            ),
+            submenu: None,
+        },
+    ];
+    items.extend(display_and_navigation_settings(config));
+    items
+}
+
+fn display_and_navigation_settings(config: &SettingsConfig) -> [SettingItem; 10] {
+    [
+        boolean_setting(
+            "hide-thinking",
+            "Hide thinking",
+            "Hide thinking blocks in assistant responses",
+            config.hide_thinking_block,
+        ),
+        SettingItem {
+            id: "mermaid-rendering".into(),
+            label: "Mermaid diagrams".into(),
+            description: Some("Render Mermaid code blocks as Unicode diagrams".into()),
+            current_value: config.mermaid_rendering_mode.as_str().into(),
+            values: Some(vec!["off".into(), "final".into(), "streaming".into()]),
+            submenu: None,
+        },
+        boolean_setting(
+            "hide-tool-output",
+            "Hide tool output",
+            "Hide tool results, Bash commands, and Pyrun code; these tools keep only their name and timing",
+            config.hide_tool_output,
+        ),
+        boolean_setting(
+            "hide-coordination-messages",
+            "Hide coordination messages",
+            "Hide mailbox notices and broadcasts in chat and queued previews; delivery stays unchanged",
+            config.hide_coordination_messages,
+        ),
+        boolean_setting(
+            "collapse-changelog",
+            "Collapse changelog",
+            "Show condensed changelog after updates",
+            config.collapse_changelog,
+        ),
+        boolean_setting(
+            "quiet-startup",
+            "Quiet startup",
+            "Disable verbose printing at startup",
+            config.quiet_startup,
+        ),
+        boolean_setting(
+            "install-telemetry",
+            "Install telemetry",
+            "Send an anonymous version/update ping after changelog-detected updates",
+            config.enable_install_telemetry,
+        ),
+        SettingItem {
+            id: "default-project-trust".into(),
+            label: "Default project trust".into(),
+            description: Some(
+                "Fallback behavior when no extension or saved trust decision decides project trust".into(),
+            ),
+            current_value: default_project_trust_label(config.default_project_trust).into(),
+            values: Some(default_project_trust_labels()),
+            submenu: None,
+        },
+        SettingItem {
+            id: "double-escape-action".into(),
+            label: "Double-escape action".into(),
+            description: Some("Action when pressing Escape twice with empty editor".into()),
+            current_value: double_escape_name(config.double_escape_action).into(),
+            values: Some(vec!["tree".into(), "fork".into(), "none".into()]),
+            submenu: None,
+        },
+        SettingItem {
+            id: "tree-filter-mode".into(),
+            label: "Tree filter mode".into(),
+            description: Some("Default filter when opening /tree".into()),
+            current_value: tree_filter_name(config.tree_filter_mode).into(),
+            values: Some(vec![
+                "default".into(),
+                "no-tools".into(),
+                "user-only".into(),
+                "labeled-only".into(),
+                "all".into(),
+            ]),
+            submenu: None,
+        },
     ]
+}
+
+fn insert_image_settings(items: &mut Vec<SettingItem>, config: &SettingsConfig, supports_images: bool) {
+    if supports_images {
+        items.insert(
+            1,
+            boolean_setting(
+                "show-images",
+                "Show images",
+                "Render images inline in terminal",
+                config.show_images,
+            ),
+        );
+        items.insert(
+            2,
+            SettingItem {
+                id: "image-width-cells".into(),
+                label: "Image width".into(),
+                description: Some("Preferred inline image width in terminal cells".into()),
+                current_value: js_number_to_string(config.image_width_cells).into(),
+                values: Some(vec!["60".into(), "80".into(), "120".into()]),
+                submenu: None,
+            },
+        );
+    }
+    let auto_resize_index = if supports_images { 3 } else { 1 };
+    items.insert(
+        auto_resize_index,
+        boolean_setting(
+            "auto-resize-images",
+            "Auto-resize images",
+            "Resize large images to 2000x2000 max for better model compatibility",
+            config.auto_resize_images,
+        ),
+    );
+    insert_after(
+        items,
+        "auto-resize-images",
+        boolean_setting(
+            "block-images",
+            "Block images",
+            "Prevent images from being sent to LLM providers",
+            config.block_images,
+        ),
+    );
+}
+
+fn boolean_setting(id: &str, label: &str, description: &str, value: bool) -> SettingItem {
+    SettingItem {
+        id: id.into(),
+        label: label.into(),
+        description: Some(description.into()),
+        current_value: bool_value(value).into(),
+        values: Some(bool_values()),
+        submenu: None,
+    }
 }
 
 macro_rules! inherit_container {

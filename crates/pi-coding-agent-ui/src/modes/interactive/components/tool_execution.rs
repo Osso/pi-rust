@@ -718,6 +718,14 @@ impl ToolExecutionComponent {
             self.result_renderer_component = self.create_result_fallback();
         }
 
+        self.refresh_image_children();
+
+        if self.has_renderer_definition() && !has_content && self.image_components.is_empty() {
+            self.hide_component = true;
+        }
+    }
+
+    fn refresh_image_children(&mut self) {
         for image in std::mem::take(&mut self.image_components) {
             self.container.remove_child(&image);
         }
@@ -768,10 +776,6 @@ impl ToolExecutionComponent {
                     self.container.add_child(image_component);
                 }
             }
-        }
-
-        if self.has_renderer_definition() && !has_content && self.image_components.is_empty() {
-            self.hide_component = true;
         }
     }
 

@@ -282,64 +282,7 @@ impl BashExecutionComponent {
             }
             children.push(Rc::clone(&self.loader));
         } else {
-            let elapsed = self.show_elapsed.then(|| self.format_timer()).flatten();
-            let mut status_parts: Vec<JsString> = elapsed
-                .map(|elapsed| {
-                    vec![with_theme(|theme| {
-                        theme.fg(ThemeColor::Muted, &js_format!("(elapsed {})", elapsed))
-                    })]
-                })
-                .unwrap_or_default();
-
-            if hidden_line_count > 0 {
-                if self.expanded {
-                    status_parts.push(js_format!(
-                        "{}{}{}",
-                        with_theme(|theme| theme.fg(ThemeColor::Muted, "(")),
-                        key_hint("app.tools.expand", "to collapse"),
-                        with_theme(|theme| theme.fg(ThemeColor::Muted, ")"))
-                    ));
-                } else {
-                    status_parts.push(js_format!(
-                        "{}{}{}",
-                        with_theme(
-                            |theme| theme.fg(ThemeColor::Muted, &js_format!("... {} more lines (", hidden_line_count))
-                        ),
-                        key_hint("app.tools.expand", "to expand"),
-                        with_theme(|theme| theme.fg(ThemeColor::Muted, ")"))
-                    ));
-                }
-            }
-
-            match self.status {
-                BashStatus::Cancelled => {
-                    status_parts.push(with_theme(|theme| theme.fg(ThemeColor::Warning, "(cancelled)")));
-                }
-                BashStatus::Error => {
-                    status_parts.push(with_theme(|theme| {
-                        theme.fg(
-                            ThemeColor::Error,
-                            js_format!(
-                                "(exit {})",
-                                pi_js_compat::number::js_number_to_string(self.exit_code.unwrap_or_default())
-                            ),
-                        )
-                    }));
-                }
-                _ => {}
-            }
-
-            let was_truncated =
-                self.truncation_result.as_ref().is_some_and(|result| result.truncated) || context_truncation.truncated;
-            if was_truncated && let Some(full_output_path) = &self.full_output_path {
-                status_parts.push(with_theme(|theme| {
-                    theme.fg(
-                        ThemeColor::Warning,
-                        &js_format!("Output truncated. Full output: {}", full_output_path),
-                    )
-                }));
-            }
-
+            let status_parts = self.completed_status_parts(hidden_line_count, context_truncation.truncated);
             if !status_parts.is_empty() {
                 children.push(component(Text::new(
                     js_format!("\n{}", JsString::join(status_parts, "\n")),
@@ -360,6 +303,67 @@ impl BashExecutionComponent {
                 content.add_child(child);
             }
         }
+    }
+
+    fn completed_status_parts(&self, hidden_line_count: usize, context_truncated: bool) -> Vec<JsString> {
+        let elapsed = self.show_elapsed.then(|| self.format_timer()).flatten();
+        let mut status_parts: Vec<JsString> = elapsed
+            .map(|elapsed| {
+                vec![with_theme(|theme| {
+                    theme.fg(ThemeColor::Muted, &js_format!("(elapsed {})", elapsed))
+                })]
+            })
+            .unwrap_or_default();
+
+        if hidden_line_count > 0 {
+            if self.expanded {
+                status_parts.push(js_format!(
+                    "{}{}{}",
+                    with_theme(|theme| theme.fg(ThemeColor::Muted, "(")),
+                    key_hint("app.tools.expand", "to collapse"),
+                    with_theme(|theme| theme.fg(ThemeColor::Muted, ")"))
+                ));
+            } else {
+                status_parts.push(js_format!(
+                    "{}{}{}",
+                    with_theme(
+                        |theme| theme.fg(ThemeColor::Muted, &js_format!("... {} more lines (", hidden_line_count))
+                    ),
+                    key_hint("app.tools.expand", "to expand"),
+                    with_theme(|theme| theme.fg(ThemeColor::Muted, ")"))
+                ));
+            }
+        }
+
+        match self.status {
+            BashStatus::Cancelled => {
+                status_parts.push(with_theme(|theme| theme.fg(ThemeColor::Warning, "(cancelled)")));
+            }
+            BashStatus::Error => {
+                status_parts.push(with_theme(|theme| {
+                    theme.fg(
+                        ThemeColor::Error,
+                        js_format!(
+                            "(exit {})",
+                            pi_js_compat::number::js_number_to_string(self.exit_code.unwrap_or_default())
+                        ),
+                    )
+                }));
+            }
+            _ => {}
+        }
+
+        let was_truncated = self.truncation_result.as_ref().is_some_and(|result| result.truncated) || context_truncated;
+        if was_truncated && let Some(full_output_path) = &self.full_output_path {
+            status_parts.push(with_theme(|theme| {
+                theme.fg(
+                    ThemeColor::Warning,
+                    &js_format!("Output truncated. Full output: {}", full_output_path),
+                )
+            }));
+        }
+
+        status_parts
     }
 
     /// Raw output used to build the `BashExecutionMessage`.
