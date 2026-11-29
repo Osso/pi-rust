@@ -507,6 +507,15 @@ pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError
     .await
     .map_err(|error| error.message)?;
     let session = result.session;
+    run_architect_console(session, control_db_path, cwd, observer).await
+}
+
+async fn run_architect_console(
+    session: crate::core::agent_session::AgentSession,
+    control_db_path: JsString,
+    cwd: JsString,
+    observer: Arc<ArchitectObserver>,
+) -> Result<(), pi_ai::request::CallbackError> {
     let abort_controller = pi_js_compat::abort::AbortController::new();
     let prompt_queue = Arc::new(ArchitectConsolePromptQueue::new());
     let console_server = create_architect_console_server(CreateArchitectConsoleServerInput {

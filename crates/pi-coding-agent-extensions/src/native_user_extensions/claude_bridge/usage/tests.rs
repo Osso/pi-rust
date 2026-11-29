@@ -294,6 +294,33 @@ async fn claude_bridge_usage_http_and_reports_round_trip_with_frozen_typescript(
         source["result"]["requests"]
     );
 
+    assert_usage_capacity_retries(&mut oracle, &source_home, &native_home).await;
+
+    let source = oracle.request(&usage_oracle_request(
+        &source_home,
+        3.0,
+        "report",
+        JsValue::Array(vec![JsValue::object([
+            ("status", JsValue::Number(200.0)),
+            ("body", JsValue::String(WINDOWS.into())),
+        ])]),
+    ));
+    assert_eq!(source["ok"], JsValue::Bool(true), "{source:?}");
+    let response = js_json::parse_lossless(WINDOWS).unwrap();
+    assert_eq!(
+        JsValue::String(render_subscription("a", &response).unwrap()),
+        source["result"]["reports"][0]
+    );
+    assert_eq!(source["result"]["notifications"], JsValue::Array(Vec::new()));
+}
+
+async fn assert_usage_capacity_retries(
+    oracle: &mut super::super::oracle_test_support::Oracle,
+    source_home: &std::path::Path,
+    native_home: &std::path::Path,
+) {
+    use pi_js_compat::js_json::JsValue;
+    use std::path::Path;
     let scripted = JsValue::Array(vec![
         JsValue::object([("status", JsValue::Number(503.0)), ("body", JsValue::default())]),
         JsValue::object([
@@ -306,7 +333,7 @@ async fn claude_bridge_usage_http_and_reports_round_trip_with_frozen_typescript(
             ("body", JsValue::String(WINDOWS.into())),
         ]),
     ]);
-    let source = oracle.request(&usage_oracle_request(&source_home, 2.0, "capacity", scripted));
+    let source = oracle.request(&usage_oracle_request(source_home, 2.0, "capacity", scripted));
     assert_eq!(source["ok"], JsValue::Bool(true), "{source:?}");
     let fetch = Arc::new(FixtureFetch::default());
     fetch
@@ -317,7 +344,7 @@ async fn claude_bridge_usage_http_and_reports_round_trip_with_frozen_typescript(
     let sleeps = Arc::new(Mutex::new(Vec::new()));
     let runtime = runtime(fetch.clone(), sleeps.clone());
     let account = UsageAccount {
-        home: native_home.clone(),
+        home: native_home.to_path_buf(),
         name: "a".into(),
         profile: Some("a".into()),
         config_dir: None,
@@ -345,23 +372,6 @@ async fn claude_bridge_usage_http_and_reports_round_trip_with_frozen_typescript(
         usage_request_wire(&fetch.requests.lock().unwrap()),
         source["result"]["requests"]
     );
-
-    let source = oracle.request(&usage_oracle_request(
-        &source_home,
-        3.0,
-        "report",
-        JsValue::Array(vec![JsValue::object([
-            ("status", JsValue::Number(200.0)),
-            ("body", JsValue::String(WINDOWS.into())),
-        ])]),
-    ));
-    assert_eq!(source["ok"], JsValue::Bool(true), "{source:?}");
-    let response = js_json::parse_lossless(WINDOWS).unwrap();
-    assert_eq!(
-        JsValue::String(render_subscription("a", &response).unwrap()),
-        source["result"]["reports"][0]
-    );
-    assert_eq!(source["result"]["notifications"], JsValue::Array(Vec::new()));
 }
 
 fn usage_oracle_request(

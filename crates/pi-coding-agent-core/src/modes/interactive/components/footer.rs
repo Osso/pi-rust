@@ -181,27 +181,7 @@ impl FooterComponent {
             .and_then(|usage| usage.percent)
             .map_or_else(|| "?".to_owned(), |percent| to_fixed(percent, 1));
 
-        let cwd = self.session_override.as_ref().map_or_else(
-            || self.session.session_manager().get_cwd().to_owned(),
-            |override_| override_.cwd.clone(),
-        );
-        let home = pi_js_compat::process_env::get("HOME")
-            .filter(|home| !home.is_empty())
-            .or_else(|| pi_js_compat::process_env::get("USERPROFILE"));
-        let home = home.map(JsString::from);
-        let mut pwd = format_cwd_for_footer(&cwd, home.as_ref());
-
-        let branch = if self.session_override.is_some() {
-            None
-        } else {
-            self.footer_data.get_git_branch()
-        };
-        if let Some(branch) = branch.filter(|branch| !branch.is_empty()) {
-            pwd = js_format!("{} ({})", pwd, branch);
-        }
-        if let Some(session_name) = session_data.session_name.as_ref().filter(|name| !name.is_empty()) {
-            pwd = js_format!("{} • {}", pwd, session_name);
-        }
+        let pwd = self.render_pwd(&session_data);
 
         let mut stats_left = self.render_stats_left(
             &session_data,
@@ -270,6 +250,32 @@ impl FooterComponent {
             .map(|line| truncate(&line, width, &dim_ellipsis));
         lines.extend(extension_lines);
         Ok(lines)
+    }
+
+    fn render_pwd(&self, session_data: &SessionFooterData) -> JsString {
+        let cwd = self.session_override.as_ref().map_or_else(
+            || self.session.session_manager().get_cwd().to_owned(),
+            |override_| override_.cwd.clone(),
+        );
+        let home = pi_js_compat::process_env::get("HOME")
+            .filter(|home| !home.is_empty())
+            .or_else(|| pi_js_compat::process_env::get("USERPROFILE"));
+        let home = home.map(JsString::from);
+        let mut pwd = format_cwd_for_footer(&cwd, home.as_ref());
+
+        let branch = if self.session_override.is_some() {
+            None
+        } else {
+            self.footer_data.get_git_branch()
+        };
+        if let Some(branch) = branch.filter(|branch| !branch.is_empty()) {
+            pwd = js_format!("{} ({})", pwd, branch);
+        }
+        if let Some(session_name) = session_data.session_name.as_ref().filter(|name| !name.is_empty()) {
+            pwd = js_format!("{} • {}", pwd, session_name);
+        }
+
+        pwd
     }
 
     fn render_stats_left(

@@ -585,19 +585,7 @@ async fn create_runtime(
     })
     .await?;
 
-    let orchestration = options.orchestration.clone();
-    bind_agent_session_mutation_target_resolver(
-        &result.session,
-        Arc::new(move || match &orchestration {
-            Some(orchestration) => {
-                crate::bundled_extensions::agents_core::runtime::resolve_selected_session_mutation_target(
-                    &orchestration.store,
-                    &orchestration.runtime_handles,
-                )
-            }
-            None => Ok(None),
-        }),
-    );
+    bind_main_runtime_mutation_target(&result.session, options.orchestration.clone());
 
     let cli_thinking_override = parsed.thinking.is_some() || cli_thinking_from_model;
     if cli_thinking_override {
@@ -617,6 +605,24 @@ async fn create_runtime(
         diagnostics,
         model_fallback_message,
     })
+}
+
+fn bind_main_runtime_mutation_target(
+    session: &crate::core::agent_session::AgentSession,
+    orchestration: Option<FirstPartyOrchestration>,
+) {
+    bind_agent_session_mutation_target_resolver(
+        session,
+        Arc::new(move || match &orchestration {
+            Some(orchestration) => {
+                crate::bundled_extensions::agents_core::runtime::resolve_selected_session_mutation_target(
+                    &orchestration.store,
+                    &orchestration.runtime_handles,
+                )
+            }
+            None => Ok(None),
+        }),
+    );
 }
 
 async fn load_runtime_services(
@@ -2304,8 +2310,7 @@ async fn prepare_main_session(
     let session_dir = resolve_startup_session_dir(parsed, &startup_settings_manager)?;
     let control_db_path = get_control_db_path(&get_user_state_root().map_err(CallbackError::from)?);
     if parsed.no_supervisor != Some(true) {
-        crate::core::empty_session_cleanup::sweep_abandoned_empty_sessions(&control_db_path)
-            .map_err(CallbackError::from)?;
+        crate::core::empty_session_cleanup::sweep_abandoned_empty_sessions(&control_db_path)?;
     }
     let session_manager = load_main_session(
         parsed,
@@ -2407,7 +2412,7 @@ async fn load_main_session(
             },
         )
         .map_err(CallbackError::from)?;
-    if let Some(issue) = get_missing_session_cwd_issue(&session_manager, cwd).map_err(CallbackError::from)? {
+    if let Some(issue) = get_missing_session_cwd_issue(&session_manager, cwd)? {
         if handoff.is_some() {
             session_manager = reopen_session_with_cwd(&issue, session_dir, &issue.fallback_cwd, control_db_path)
                 .map_err(CallbackError::from)?;
@@ -2423,7 +2428,7 @@ async fn load_main_session(
         }
     }
     if handoff.is_some() {
-        resolve_restart_interrupted_tool_calls(&mut session_manager).map_err(CallbackError::from)?;
+        resolve_restart_interrupted_tool_calls(&mut session_manager)?;
     }
     append_self_restart_notice(&mut session_manager, handoff, std::process::id()).map_err(CallbackError::from)?;
     if let Some(name) = parsed.name.as_deref() {

@@ -7724,22 +7724,8 @@ impl AgentSession {
                 "Wait for the current response to finish before navigating the session tree.",
             ));
         }
-        let (old_leaf_id, target_entry, entries_to_summarize, common_ancestor_id) = {
-            let manager = lock(&self.inner.session_manager);
-            let old_leaf_id = manager.get_leaf_id().cloned();
-            let collected = crate::core::compaction::branch_summarization::collect_entries_for_branch_summary(
-                &manager,
-                old_leaf_id.as_ref(),
-                target_id,
-            );
-            (
-                old_leaf_id,
-                manager.get_entry(target_id).cloned(),
-                collected.entries,
-                collected.common_ancestor_id,
-            )
-        };
-        if old_leaf_id.as_ref() == Some(target_id) {
+        let (mut preparation, target_entry) = self.collect_tree_preparation(target_id, options);
+        if preparation.old_leaf_id.as_ref() == Some(target_id) {
             return Ok(NavigateTreeResult {
                 editor_text: None,
                 cancelled: false,
@@ -7751,23 +7737,13 @@ impl AgentSession {
             return Err(error(pi_js_compat::js_format!("Entry {} not found", target_id)));
         };
 
-        let mut preparation = crate::core::extensions::types::TreePreparation {
-            target_id: target_id.to_owned(),
-            old_leaf_id,
-            common_ancestor_id,
-            entries_to_summarize,
-            user_wants_summary: options.summarize.unwrap_or(false),
-            custom_instructions: options.custom_instructions.clone(),
-            replace_instructions: options.replace_instructions,
-            label: options.label.clone(),
-        };
         let controller_abort = AbortController::new();
         let abort = controller_abort.signal();
         *lock(&self.inner.branch_summary_abort_controller) = Some(controller_abort.clone());
         let runner = self.runner();
         let extension_summary = match self.apply_tree_preparation(&runner, &mut preparation, &abort).await {
             Ok(summary) => summary,
-            Err(cancelled) => return Ok(cancelled),
+            Err(aborted) => return Ok(self.cancel_tree_navigation(aborted)),
         };
 
         let mut summary_text: Option<JsString> = None;
@@ -7777,13 +7753,7 @@ impl AgentSession {
         {
             let result = self.generate_tree_summary(&preparation, &abort).await?;
             if result.aborted == Some(true) {
-                *lock(&self.inner.branch_summary_abort_controller) = None;
-                return Ok(NavigateTreeResult {
-                    editor_text: None,
-                    cancelled: true,
-                    aborted: Some(true),
-                    summary_entry: None,
-                });
+                return Ok(self.cancel_tree_navigation(Some(true)));
             }
             if let Some(summary_error) = result.error {
                 *lock(&self.inner.branch_summary_abort_controller) = None;
@@ -7826,6 +7796,49 @@ impl AgentSession {
         })
     }
 
+    fn collect_tree_preparation(
+        &self,
+        target_id: &JsString,
+        options: NavigateTreeOptions,
+    ) -> (crate::core::extensions::types::TreePreparation, Option<SessionEntry>) {
+        let (old_leaf_id, target_entry, entries_to_summarize, common_ancestor_id) = {
+            let manager = lock(&self.inner.session_manager);
+            let old_leaf_id = manager.get_leaf_id().cloned();
+            let collected = crate::core::compaction::branch_summarization::collect_entries_for_branch_summary(
+                &manager,
+                old_leaf_id.as_ref(),
+                target_id,
+            );
+            (
+                old_leaf_id,
+                manager.get_entry(target_id).cloned(),
+                collected.entries,
+                collected.common_ancestor_id,
+            )
+        };
+        let preparation = crate::core::extensions::types::TreePreparation {
+            target_id: target_id.to_owned(),
+            old_leaf_id,
+            common_ancestor_id,
+            entries_to_summarize,
+            user_wants_summary: options.summarize.unwrap_or(false),
+            custom_instructions: options.custom_instructions.clone(),
+            replace_instructions: options.replace_instructions,
+            label: options.label.clone(),
+        };
+        (preparation, target_entry)
+    }
+
+    fn cancel_tree_navigation(&self, aborted: Option<bool>) -> NavigateTreeResult {
+        *lock(&self.inner.branch_summary_abort_controller) = None;
+        NavigateTreeResult {
+            editor_text: None,
+            cancelled: true,
+            aborted,
+            summary_entry: None,
+        }
+    }
+
     async fn emit_session_tree_event(
         &self,
         runner: &ExtensionRunner,
@@ -7855,7 +7868,7 @@ impl AgentSession {
         runner: &ExtensionRunner,
         preparation: &mut crate::core::extensions::types::TreePreparation,
         abort: &AbortSignal,
-    ) -> Result<Option<crate::core::extensions::types::SessionTreeSummary>, NavigateTreeResult> {
+    ) -> Result<Option<crate::core::extensions::types::SessionTreeSummary>, Option<bool>> {
         let mut extension_summary = None;
         if runner.has_handlers("session_before_tree") {
             let mut event = crate::core::extensions::types::ExtensionEvent::SessionBeforeTree(
@@ -7868,22 +7881,10 @@ impl AgentSession {
                 runner.emit(&mut event).await
             {
                 if result.cancel == Some(true) {
-                    *lock(&self.inner.branch_summary_abort_controller) = None;
-                    return Err(NavigateTreeResult {
-                        editor_text: None,
-                        cancelled: true,
-                        aborted: None,
-                        summary_entry: None,
-                    });
+                    return Err(None);
                 }
                 if abort.aborted() {
-                    *lock(&self.inner.branch_summary_abort_controller) = None;
-                    return Err(NavigateTreeResult {
-                        editor_text: None,
-                        cancelled: true,
-                        aborted: Some(true),
-                        summary_entry: None,
-                    });
+                    return Err(Some(true));
                 }
                 if let Some(summary) = result.summary
                     && preparation.user_wants_summary
