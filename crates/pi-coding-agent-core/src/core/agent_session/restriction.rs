@@ -67,18 +67,18 @@ impl AgentSession {
         let session_id = self.session_id();
         let leaf_id = lock(&self.inner.session_manager).get_leaf_id().cloned();
         let stale = {
-            let cache = lock(&self.inner.codex_restriction_context);
+            let cache = lock(&self.inner.codex_restriction.context);
             cache.session_id.as_ref() != Some(&session_id) || cache.leaf_id != leaf_id
         };
         if stale {
             let context = self.read_stored_codex_restriction_context();
-            *lock(&self.inner.codex_restriction_context) = CodexRestrictionContextCache {
+            *lock(&self.inner.codex_restriction.context) = CodexRestrictionContextCache {
                 context,
                 session_id: Some(session_id),
                 leaf_id,
             };
         }
-        lock(&self.inner.codex_restriction_context).context.clone()
+        lock(&self.inner.codex_restriction.context).context.clone()
     }
 
     pub(super) fn save_codex_restriction_user_request(&self, text: &JsString) -> Result<(), AgentSessionError> {
@@ -90,7 +90,7 @@ impl AgentSession {
         };
         let session_id = self.session_id();
         {
-            let mut cache = lock(&self.inner.codex_restriction_context);
+            let mut cache = lock(&self.inner.codex_restriction.context);
             cache.context = Some(context.clone());
             cache.session_id = Some(session_id);
         }
@@ -101,7 +101,7 @@ impl AgentSession {
                 "requestId":context.request_id,"userRequest":context.user_request,
             })),
         )?;
-        lock(&self.inner.codex_restriction_context).leaf_id = manager.get_leaf_id().cloned();
+        lock(&self.inner.codex_restriction.context).leaf_id = manager.get_leaf_id().cloned();
         Ok(())
     }
 
@@ -155,7 +155,7 @@ impl AgentSession {
     }
 
     pub(super) fn abort_codex_restriction_advice(&self) {
-        let controller = lock(&self.inner.codex_restriction_abort).clone();
+        let controller = lock(&self.inner.codex_restriction.abort).clone();
         if let Some(controller) = controller {
             controller.abort(None);
         }
@@ -193,7 +193,7 @@ impl AgentSession {
         user_request: &JsString,
     ) -> Result<(CodexRestrictionRescopeResult, bool), AgentSessionError> {
         let controller = AbortController::new();
-        *lock(&self.inner.codex_restriction_abort) = Some(controller.clone());
+        *lock(&self.inner.codex_restriction.abort) = Some(controller.clone());
         let cancellation = controller.clone();
         let unregister = self.register_supervisor_review_cancellation(Arc::new(move || {
             cancellation.abort(None);
@@ -215,7 +215,7 @@ impl AgentSession {
         }
         .await;
         unregister();
-        let mut active = lock(&self.inner.codex_restriction_abort);
+        let mut active = lock(&self.inner.codex_restriction.abort);
         if active.as_ref() == Some(&controller) {
             *active = None;
         }
@@ -240,7 +240,7 @@ impl AgentSession {
     }
 
     pub(super) fn cancel_codex_restriction_validation(&self) -> Option<CodexRestrictionValidation> {
-        let pending = lock(&self.inner.codex_restriction_validation).take();
+        let pending = lock(&self.inner.codex_restriction.validation).take();
         if let Some(pending) = pending.as_ref()
             && self.inner.active_tools_revision.load(Ordering::SeqCst) == pending.tool_revision
         {
@@ -262,7 +262,7 @@ impl AgentSession {
             lock(dispatch).recovery_used = ThinkingTimeoutRecovery::Validation;
         }
         let content = format_codex_restriction_validation(&context.user_request, failure, &proposal);
-        *lock(&self.inner.codex_restriction_validation) = Some(CodexRestrictionValidation {
+        *lock(&self.inner.codex_restriction.validation) = Some(CodexRestrictionValidation {
             proposal,
             context,
             failure: failure.clone(),
@@ -280,7 +280,7 @@ impl AgentSession {
         )
         .await?;
         let current = self.read_codex_restriction_identity();
-        lock(&self.inner.codex_restriction_validation)
+        lock(&self.inner.codex_restriction.validation)
             .as_mut()
             .expect("pending validation")
             .snapshot
@@ -334,7 +334,8 @@ impl AgentSession {
                 )
                 .await?;
                 self.inner
-                    .codex_restriction_attempt_active
+                    .codex_restriction
+                    .attempt_active
                     .store(true, Ordering::SeqCst);
                 Ok(true)
             }
@@ -381,7 +382,7 @@ impl AgentSession {
     }
 
     pub(super) fn codex_restriction_retry_after_agent_end(&self) -> Result<Option<bool>, AgentSessionError> {
-        let pending = lock(&self.inner.codex_restriction_validation).clone();
+        let pending = lock(&self.inner.codex_restriction.validation).clone();
         if let Some(pending) = pending {
             let message = lock(&self.inner.last_assistant_message).clone();
             let Some((message, identity)) = message else {
@@ -396,7 +397,8 @@ impl AgentSession {
         }
         Ok(self
             .inner
-            .codex_restriction_attempt_active
+            .codex_restriction
+            .attempt_active
             .load(Ordering::SeqCst)
             .then_some(false))
     }
@@ -411,9 +413,10 @@ impl AgentSession {
             };
             let restriction_attempt = self
                 .inner
-                .codex_restriction_attempt_active
+                .codex_restriction
+                .attempt_active
                 .swap(false, Ordering::SeqCst);
-            if lock(&self.inner.codex_restriction_validation).is_some() {
+            if lock(&self.inner.codex_restriction.validation).is_some() {
                 return if self.finish_codex_restriction_validation(&message, &identity).await? {
                     Ok(Some("normal"))
                 } else {

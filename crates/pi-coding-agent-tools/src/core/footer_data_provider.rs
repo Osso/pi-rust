@@ -662,7 +662,7 @@ impl FooterDataProvider {
     /// keeps its HEAD in its own reftable directory next to HEAD; the main worktree uses the common one.
     fn watch_reftable_paths(&self, common_git_dir: &JsString, head_path: &JsString) {
         let mut directories = vec![node_join(common_git_dir, "reftable")];
-        let worktree_directory = node_join(&node_dirname(head_path), "reftable");
+        let worktree_directory = node_join(node_dirname(head_path), "reftable");
         if !directories.contains(&worktree_directory) {
             directories.push(worktree_directory);
         }

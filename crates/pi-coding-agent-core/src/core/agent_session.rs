@@ -1183,10 +1183,7 @@ struct Inner {
     turn_start_lock: tokio::sync::Mutex<()>,
     working_directory_recovery: Mutex<Option<WorkingDirectoryRecoveryHandlers>>,
     last_assistant_message: Mutex<Option<(AssistantMessage, pi_agent_core::agent::AgentMessageIdentity)>>,
-    codex_restriction_context: Mutex<CodexRestrictionContextCache>,
-    codex_restriction_abort: Mutex<Option<AbortController>>,
-    codex_restriction_validation: Mutex<Option<CodexRestrictionValidation>>,
-    codex_restriction_attempt_active: AtomicBool,
+    codex_restriction: CodexRestrictionState,
     active_tools_revision: AtomicU64,
     supervisor_review_cancellation_handler: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     retry_attempt: AtomicU64,
@@ -1532,31 +1529,42 @@ fn default_session_start_event() -> SessionStartEvent {
     }
 }
 
-fn build_session_inner(
-    config: AgentSessionConfig,
+/// Codex restriction rescope state: cached request context, advice abort, pending validation, retry attempt.
+#[derive(Default)]
+struct CodexRestrictionState {
+    context: Mutex<CodexRestrictionContextCache>,
+    abort: Mutex<Option<AbortController>>,
+    validation: Mutex<Option<CodexRestrictionValidation>>,
+    attempt_active: AtomicBool,
+}
+
+/// Session state resolved by `AgentSession::new` before `Inner` is assembled.
+struct InnerParts {
     base_tools_override: Option<BaseToolDefinitions>,
     tool_detach_registry: Option<Arc<ToolDetachRegistry>>,
     agent_dir: JsString,
     control_db_path: JsString,
     placeholder_runner: ExtensionRunner,
     permission_rule_store: crate::core::rule_store::PermissionRuleStore,
-) -> Result<Arc<Inner>, AgentSessionError> {
+}
+
+fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<Arc<Inner>, AgentSessionError> {
     Ok(Arc::new(Inner {
         agent: config.agent,
         session_manager: config.session_manager,
         settings_manager: config.settings_manager,
         cwd: config.cwd,
-        agent_dir,
-        control_db_path: Some(control_db_path),
+        agent_dir: parts.agent_dir,
+        control_db_path: Some(parts.control_db_path),
         scoped_models: Mutex::new(config.scoped_models),
         resource_loader: config.resource_loader,
         model_registry: config.model_registry,
         custom_tools: config.custom_tools,
         custom_tool_definitions: config.custom_tool_definitions,
-        base_tools_override,
+        base_tools_override: parts.base_tools_override,
         base_tool_definitions: Mutex::new(Vec::new()),
         no_supervisor: config.no_supervisor.unwrap_or(false),
-        tool_detach_registry,
+        tool_detach_registry: parts.tool_detach_registry,
         tool_definitions: Mutex::new(Vec::new()),
         tool_prompt_snippets: Mutex::new(HashMap::new()),
         tool_prompt_guidelines: Mutex::new(HashMap::new()),
@@ -1582,10 +1590,7 @@ fn build_session_inner(
         turn_start_lock: tokio::sync::Mutex::new(()),
         working_directory_recovery: Mutex::new(None),
         last_assistant_message: Mutex::new(None),
-        codex_restriction_context: Mutex::new(CodexRestrictionContextCache::default()),
-        codex_restriction_abort: Mutex::new(None),
-        codex_restriction_validation: Mutex::new(None),
-        codex_restriction_attempt_active: AtomicBool::new(false),
+        codex_restriction: CodexRestrictionState::default(),
         active_tools_revision: AtomicU64::new(0),
         supervisor_review_cancellation_handler: Mutex::new(None),
         retry_attempt: AtomicU64::new(0),
@@ -1600,7 +1605,7 @@ fn build_session_inner(
         bash_abort_controllers: Mutex::new(Vec::new()),
         next_bash_call_id: AtomicU64::new(0),
         disposed: AtomicBool::new(false),
-        extension_runner: Mutex::new(placeholder_runner),
+        extension_runner: Mutex::new(parts.placeholder_runner),
         extension_runner_ref: config.extension_runner_ref,
         session_start_event: config.session_start_event.unwrap_or_else(default_session_start_event),
         extension_ui_context: Mutex::new(None),
@@ -1616,7 +1621,7 @@ fn build_session_inner(
         turn_index: AtomicU64::new(0),
         overflow_recovery_attempted: AtomicBool::new(false),
         length_recovery_attempted: AtomicBool::new(false),
-        permission_rule_store: Arc::new(Mutex::new(permission_rule_store)),
+        permission_rule_store: Arc::new(Mutex::new(parts.permission_rule_store)),
         supervisor_decision_requester: config
             .supervisor_decision_requester
             .unwrap_or_else(default_supervisor_decision_requester),
@@ -1720,12 +1725,14 @@ impl AgentSession {
         .map_err(|error| AgentSessionError::new(error.message().clone()))?;
         let inner = build_session_inner(
             config,
-            base_tools_override,
-            tool_detach_registry,
-            agent_dir,
-            control_db_path,
-            placeholder_runner,
-            permission_rule_store,
+            InnerParts {
+                base_tools_override,
+                tool_detach_registry,
+                agent_dir,
+                control_db_path,
+                placeholder_runner,
+                permission_rule_store,
+            },
         )?;
 
         let session = Self { inner };
@@ -1921,7 +1928,7 @@ impl AgentSession {
                         after_turn().await.map_err(AgentError::from)?;
                     }
                     let loop_detected = weak.upgrade().is_some_and(|inner| {
-                        lock(&inner.codex_restriction_validation).is_some()
+                        lock(&inner.codex_restriction.validation).is_some()
                             || lock(&inner.extension_runner).has_prepared_tool_result_relocation()
                             || inner.duplicate_turn_loop_detected.load(Ordering::SeqCst)
                     });
@@ -3839,7 +3846,7 @@ impl AgentSession {
         }
         self.publish_current_agent_activity(&event)?;
         let session_continuation = match &event {
-            AgentEvent::AgentEnd { .. } if lock(&self.inner.codex_restriction_validation).is_some() => {
+            AgentEvent::AgentEnd { .. } if lock(&self.inner.codex_restriction.validation).is_some() => {
                 Some(crate::core::extensions::types::AgentEndSessionContinuation::CodexRestrictionValidation)
             }
             AgentEvent::AgentEnd { .. } if self.runner().has_prepared_tool_result_relocation() => {
@@ -4833,7 +4840,8 @@ impl AgentSession {
         }
         self.cancel_codex_restriction_validation();
         self.inner
-            .codex_restriction_attempt_active
+            .codex_restriction
+            .attempt_active
             .store(false, Ordering::SeqCst);
         self.clear_thinking_phase_deadline();
         *lock(&self.inner.system_prompt_override) = None;
@@ -5318,7 +5326,7 @@ impl AgentSession {
             ),
             InputEventResult::Continue => (text.clone(), images.to_vec()),
         };
-        let expanded = expand_prompt_template(&self.expand_skill_command(&text), &self.prompt_templates());
+        let expanded = expand_prompt_template(self.expand_skill_command(&text), &self.prompt_templates());
         Ok(Some((expanded, images)))
     }
 
@@ -7568,14 +7576,13 @@ impl AgentSession {
             },
         )
         .await;
-        let result = match result {
+        match result {
             Ok(result) => {
                 self.record_bash_result(command, &result, options.exclude_from_context);
                 Ok(result)
             }
             Err(cause) => Err(error(cause.message)),
-        };
-        result
+        }
     }
 
     /// Records a bash execution result in session history.
