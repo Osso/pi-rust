@@ -276,3 +276,5 @@ No full workspace test suite, live provider, push or deployment was run.
 45e70ef48: `launch_detached_pyrun_runner` reads own cgroup and uses shared user-scope invocation, inheriting process.env. Real fake-systemd-run process receipt verifies PID, argv, bus and inherited extra variable. See [scope proof](detached-runner-scope.md).
 
 Bug hunt 2026-11-28: captured CommandResult values show trimmed stdout/stderr plus a nonzero exit code like frozen formatResultValue (eval-tool.ts:65-92). Proof: `formats_result_values_like_the_tool_output`.
+
+Delta audit 2026-11-29: tool text keeps an existing `Error:` prefix instead of doubling it (1a6c44bad). Proof: `error_results_keep_a_single_error_prefix`.

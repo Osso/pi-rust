@@ -221,7 +221,12 @@ pub fn format_tool_text(params: &PyrunEvalParams, result: &CanonicalPyrunEvalRes
         lines.push(format_console_entry(entry));
     }
     if let Some(error) = &result.error {
-        lines.push(JsString::from("Error: ") + error);
+        // Pyrun evaluation errors already carry the prefix; protocol and Pi-side errors do not.
+        lines.push(if error.starts_with("Error:") {
+            error.clone()
+        } else {
+            JsString::from("Error: ") + error
+        });
     } else if let Some(formatted) = format_result_value(result) {
         lines.push(formatted);
     }

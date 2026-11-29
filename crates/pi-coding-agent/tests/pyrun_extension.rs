@@ -511,6 +511,32 @@ fn formats_the_canonical_tool_result() {
     assert_eq!(formatted.is_error, Some(false));
 }
 
+#[test]
+fn error_results_keep_a_single_error_prefix() {
+    let params = pi_coding_agent::bundled_extensions::pyrun::eval_tool::PyrunEvalParams {
+        code: "boom()".into(),
+        ..Default::default()
+    };
+    for (error, expected) in [
+        ("Error: boom", "boom()\n\nError: boom"),
+        ("socket closed", "boom()\n\nError: socket closed"),
+    ] {
+        let result = CanonicalPyrunEvalResult {
+            result_type: "error".into(),
+            executed: None,
+            console: None,
+            error: Some(error.into()),
+            value: None,
+            approval: None,
+            raw: None,
+        };
+        assert_eq!(
+            pi_coding_agent::bundled_extensions::pyrun::eval_tool::format_tool_text(&params, &result),
+            expected
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Extension boundary
 // ---------------------------------------------------------------------------
