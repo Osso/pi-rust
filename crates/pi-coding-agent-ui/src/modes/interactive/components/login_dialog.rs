@@ -136,22 +136,28 @@ impl LoginDialogComponent {
         }));
 
         {
-            let submit_core = Rc::clone(&core);
-            let escape_core = Rc::clone(&core);
+            // The core owns the input, so its callbacks hold weak references to avoid a leaked cycle.
+            let submit_core = Rc::downgrade(&core);
+            let escape_core = Rc::downgrade(&core);
             if let Some(input_component) = input
                 .borrow_mut()
                 .as_any_mut()
                 .and_then(|any| any.downcast_mut::<Input>())
             {
                 input_component.on_submit = Some(Rc::new(move |value: &JsString| {
-                    let mut core = submit_core.borrow_mut();
+                    let Some(core) = submit_core.upgrade() else {
+                        return;
+                    };
+                    let mut core = core.borrow_mut();
                     if let Some(sender) = core.pending.take() {
                         core.replace_input_with_submitted_text(value);
                         let _ = sender.send(Ok(value.to_owned()));
                     }
                 }));
                 input_component.on_escape = Some(Rc::new(move || {
-                    escape_core.borrow_mut().cancel();
+                    if let Some(core) = escape_core.upgrade() {
+                        core.borrow_mut().cancel();
+                    }
                 }));
             }
         }
@@ -415,5 +421,24 @@ impl Focusable for LoginDialogComponent {
         {
             input.set_focused(focused);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dismissed_dialog_releases_its_input_and_core() {
+        crate::modes::interactive::theme::init_theme(None, false).unwrap();
+        let dialog = LoginDialogComponent::new(Rc::new(|| {}), "anthropic", Rc::new(|_, _| {}), None, None);
+        let input = Rc::downgrade(&dialog.get_input());
+        let core = Rc::downgrade(&dialog.core);
+        drop(dialog);
+        assert!(input.upgrade().is_none(), "input leaked through its callbacks");
+        assert!(
+            core.upgrade().is_none(),
+            "dialog core leaked through the input callbacks"
+        );
     }
 }
