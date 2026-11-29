@@ -80,18 +80,7 @@ pub fn uuid_v4(random: &dyn RandomSource) -> Result<String, CallbackError> {
     random.fill(&mut bytes)?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    Ok(format_uuid(&bytes))
-}
-
-fn format_uuid(bytes: &[u8; 16]) -> String {
-    let mut text = String::with_capacity(36);
-    for (index, byte) in bytes.iter().enumerate() {
-        if matches!(index, 4 | 6 | 8 | 10) {
-            text.push('-');
-        }
-        text.push_str(&format!("{byte:02x}"));
-    }
-    text
+    Ok(crate::utils::random_uuid::format_uuid(&bytes))
 }
 
 /// `randomBytes(length).toString("hex")`.

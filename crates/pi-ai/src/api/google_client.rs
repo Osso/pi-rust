@@ -975,8 +975,8 @@ fn sign_service_account_jwt(client_email: &str, private_key: &str) -> Result<Str
     let header = json!({"alg": "RS256"});
     let signing_input = format!(
         "{}.{}",
-        base64url(header.to_string().as_bytes()),
-        base64url(
+        crate::auth::oauth::pkce::base64url_encode(header.to_string().as_bytes()),
+        crate::auth::oauth::pkce::base64url_encode(
             serde_json::to_string(&Value::Object(claims))
                 .unwrap_or_default()
                 .as_bytes()
@@ -986,7 +986,10 @@ fn sign_service_account_jwt(client_email: &str, private_key: &str) -> Result<Str
         .or_else(|_| rsa::RsaPrivateKey::from_pkcs1_pem(private_key))
         .map_err(|error| GoogleRequestError::new(error.to_string(), None))?;
     let signature = SigningKey::<Sha256>::new(key).sign(signing_input.as_bytes());
-    Ok(format!("{signing_input}.{}", base64url(&signature.to_vec())))
+    Ok(format!(
+        "{signing_input}.{}",
+        crate::auth::oauth::pkce::base64url_encode(&signature.to_vec())
+    ))
 }
 
 /// `JSON.stringify` for JSON-shaped values, including JavaScript number formatting.
@@ -1018,25 +1021,6 @@ pub(crate) fn js_json(value: &Value) -> String {
             format!("{{{}}}", items.join(","))
         }
     }
-}
-
-fn base64url(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let first = chunk[0];
-        let second = chunk.get(1).copied().unwrap_or(0);
-        let third = chunk.get(2).copied().unwrap_or(0);
-        encoded.push(ALPHABET[(first >> 2) as usize] as char);
-        encoded.push(ALPHABET[(((first & 0b11) << 4) | (second >> 4)) as usize] as char);
-        if chunk.len() > 1 {
-            encoded.push(ALPHABET[(((second & 0b1111) << 2) | (third >> 6)) as usize] as char);
-        }
-        if chunk.len() > 2 {
-            encoded.push(ALPHABET[(third & 0b111111) as usize] as char);
-        }
-    }
-    encoded
 }
 
 fn form_encode(value: &str) -> String {

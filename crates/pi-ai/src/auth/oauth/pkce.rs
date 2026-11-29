@@ -28,7 +28,8 @@ fn challenge_for(verifier: &str) -> String {
     base64url_encode(&digest)
 }
 
-fn base64url_encode(bytes: &[u8]) -> String {
+/// Unpadded URL-safe Base64 (`Buffer#toString("base64url")`).
+pub(crate) fn base64url_encode(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
     let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);

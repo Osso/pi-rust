@@ -15,7 +15,8 @@ fn random_uuid_with(fill: impl FnOnce(&mut [u8]) -> Result<(), NativeNodeError>)
     Ok(format_uuid(&bytes))
 }
 
-fn format_uuid(bytes: &[u8; 16]) -> String {
+/// Lowercase hyphenated UUID text (`8-4-4-4-12`).
+pub fn format_uuid(bytes: &[u8; 16]) -> String {
     let hex: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     format!(
         "{}-{}-{}-{}-{}",

@@ -40,20 +40,8 @@ impl UuidV7Generator {
         bytes[10] = (((sequence & 0x3f) << 2) as u8) | (random[10] & 0x03);
         bytes[11..].copy_from_slice(&random[11..]);
 
-        format_uuid(&bytes)
+        pi_ai::utils::random_uuid::format_uuid(&bytes)
     }
-}
-
-fn format_uuid(bytes: &[u8; 16]) -> String {
-    let hex: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        hex[0..4].concat(),
-        hex[4..6].concat(),
-        hex[6..8].concat(),
-        hex[8..10].concat(),
-        hex[10..16].concat()
-    )
 }
 
 static GENERATOR: OnceLock<Mutex<UuidV7Generator>> = OnceLock::new();
