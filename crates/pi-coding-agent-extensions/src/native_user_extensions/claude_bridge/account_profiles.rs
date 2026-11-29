@@ -13,6 +13,22 @@ use std::path::{Path, PathBuf};
 enum ProfileError {
     File(io::Error),
     Message(&'static str),
+    /// The profile's credential file holds no usable login (e.g. cleared by a failed refresh).
+    InvalidCredentials(&'static str),
+}
+
+/// `prepareAccountProfile` failure; `InvalidCredentials` is `InvalidCredentialsError`.
+#[derive(Debug)]
+pub enum PrepareProfileError {
+    InvalidCredentials(CallbackError),
+    Failed(CallbackError),
+}
+impl From<PrepareProfileError> for CallbackError {
+    fn from(error: PrepareProfileError) -> Self {
+        match error {
+            PrepareProfileError::InvalidCredentials(error) | PrepareProfileError::Failed(error) => error,
+        }
+    }
 }
 impl From<io::Error> for ProfileError {
     fn from(error: io::Error) -> Self {
@@ -94,9 +110,9 @@ fn read_credentials(path: &Path) -> Result<(Vec<u8>, JsValue)> {
     // readFileSync(path, "utf8")
     let text = String::from_utf8_lossy(&content);
     let value = js_json::parse_lossless(text.as_ref())
-        .map_err(|_| ProfileError::Message("Invalid credentials: expected a nonempty JSON object"))?;
+        .map_err(|_| ProfileError::InvalidCredentials("Invalid credentials: expected a nonempty JSON object"))?;
     if !matches!(&value,JsValue::Object(fields) if !fields.is_empty()) {
-        return Err(ProfileError::Message(
+        return Err(ProfileError::InvalidCredentials(
             "Invalid credentials: expected a nonempty JSON object",
         ));
     }
@@ -105,7 +121,7 @@ fn read_credentials(path: &Path) -> Result<(Vec<u8>, JsValue)> {
         .and_then(|oauth| oauth.get("accessToken"))
         .and_then(JsValue::as_string);
     if token.is_none_or(|token| token.trim().is_empty()) {
-        return Err(ProfileError::Message(
+        return Err(ProfileError::InvalidCredentials(
             "Invalid credentials: expected a nonempty OAuth access token",
         ));
     }
@@ -320,7 +336,7 @@ fn report<T>(operation: &str, name: &str, result: Result<T>) -> std::result::Res
         ProfileError::Message("migration contention") => {
             CallbackError::new(format!("Credential migration already in progress for profile {name}"))
         }
-        ProfileError::Message(message) => CallbackError::new(message),
+        ProfileError::Message(message) | ProfileError::InvalidCredentials(message) => CallbackError::new(message),
     })
 }
 fn validate_home_name(home: &Path, name: &str) -> std::result::Result<(), CallbackError> {
@@ -332,36 +348,38 @@ fn validate_home_name(home: &Path, name: &str) -> std::result::Result<(), Callba
     }
     Ok(())
 }
-pub fn prepare_profile(home: &Path, name: &str) -> std::result::Result<PathBuf, CallbackError> {
-    validate_home_name(home, name)?;
+pub fn prepare_profile(home: &Path, name: &str) -> std::result::Result<PathBuf, PrepareProfileError> {
+    validate_home_name(home, name).map_err(PrepareProfileError::Failed)?;
     let dir = profile_dir(home, name);
-    report(
-        "read/prepare",
-        name,
-        (|| {
-            for path in [
-                home.join(".config/pi-claude-bridge"),
-                home.join(".config/pi-claude-bridge/profiles"),
-                dir.clone(),
-            ] {
-                restrict_directory(&path)?;
-            }
-            share_config(home, &dir)?;
-            migrate(home, name, &dir)?;
-            read_credentials(&dir.join(".credentials.json"))?;
-            fs::set_permissions(dir.join(".credentials.json"), fs::Permissions::from_mode(0o600))?;
-            super::auth_trace::record(
-                &super::auth_trace::AuthProfile {
-                    home: home.into(),
-                    name: name.into(),
-                },
-                "prepared",
-                Some("isolated"),
-            )
-            .map_err(|_| ProfileError::Message("Cannot write Claude authentication trace"))?;
-            Ok(dir)
-        })(),
-    )
+    let prepared = (|| {
+        for path in [
+            home.join(".config/pi-claude-bridge"),
+            home.join(".config/pi-claude-bridge/profiles"),
+            dir.clone(),
+        ] {
+            restrict_directory(&path)?;
+        }
+        share_config(home, &dir)?;
+        migrate(home, name, &dir)?;
+        read_credentials(&dir.join(".credentials.json"))?;
+        fs::set_permissions(dir.join(".credentials.json"), fs::Permissions::from_mode(0o600))?;
+        super::auth_trace::record(
+            &super::auth_trace::AuthProfile {
+                home: home.into(),
+                name: name.into(),
+            },
+            "prepared",
+            Some("isolated"),
+        )
+        .map_err(|_| ProfileError::Message("Cannot write Claude authentication trace"))?;
+        Ok(dir)
+    })();
+    match prepared {
+        Err(ProfileError::InvalidCredentials(message)) => {
+            Err(PrepareProfileError::InvalidCredentials(CallbackError::new(message)))
+        }
+        prepared => report("read/prepare", name, prepared).map_err(PrepareProfileError::Failed),
+    }
 }
 pub fn read_active_profile(
     home: &Path,

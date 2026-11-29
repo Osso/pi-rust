@@ -1,6 +1,7 @@
 //! Cross-process account selection and dated subscription quota evidence.
 use indexmap::IndexMap;
 use pi_js_compat::callback_error::CallbackError;
+use pi_js_compat::js_json::JsString;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -351,12 +352,29 @@ impl AccountManager {
             true
         })
     }
-    pub fn prepare_selected(&mut self, now: f64) -> Result<(String, PathBuf), CallbackError> {
-        let name = self
-            .select(now)?
-            .ok_or_else(|| CallbackError::new(ACCOUNTS_EXHAUSTED))?;
-        let dir = super::account_profiles::prepare_profile(&self.home, &name)?;
-        Ok((name, dir))
+    /// `prepareProviderAccount`: an account without a usable login is rejected without a reset
+    /// time and the next account is tried; `on_skip` receives the frozen debug line.
+    pub fn prepare_selected(
+        &mut self,
+        now: f64,
+        mut on_skip: impl FnMut(JsString) -> Result<(), CallbackError>,
+    ) -> Result<(String, PathBuf), CallbackError> {
+        let mut name = self.select(now)?;
+        loop {
+            let current = name.ok_or_else(|| CallbackError::new(ACCOUNTS_EXHAUSTED))?;
+            match super::account_profiles::prepare_profile(&self.home, &current) {
+                Ok(dir) => return Ok((current, dir)),
+                Err(super::account_profiles::PrepareProfileError::InvalidCredentials(error)) => {
+                    on_skip(
+                        JsString::from(format!("provider: {current} has no usable credentials ("))
+                            + error.message
+                            + "); using the next account",
+                    )?;
+                    name = self.reject(&current, None, now_seconds()?)?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
 }
 

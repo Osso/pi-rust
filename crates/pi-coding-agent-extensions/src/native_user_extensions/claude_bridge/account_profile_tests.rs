@@ -47,7 +47,7 @@ fn claude_bridge_profile_rejects_credential_symlinks_without_disclosing_secrets(
     )
     .unwrap();
     assert_eq!(
-        prepare_profile(home.path(), "work").unwrap_err().message,
+        pi_js_compat::callback_error::CallbackError::from(prepare_profile(home.path(), "work").unwrap_err()).message,
         "Credentials must be a regular file, not a symlink"
     );
     assert_eq!(std::fs::read_to_string(home.path().join("secret")).unwrap(), NEW);
@@ -70,5 +70,34 @@ fn claude_bridge_usage_credentials_errors_match_source() {
     assert_eq!(
         read_usage_credentials(home.path(), None, None).unwrap_err().message,
         "Invalid or unreadable Claude credentials for current account"
+    );
+}
+
+#[test]
+fn claude_bridge_selection_skips_an_account_whose_login_was_cleared() {
+    let home = tempfile::tempdir().unwrap();
+    let profiles = home.path().join(".config/pi-claude-bridge/profiles");
+    for (name, credentials) in [("cleared", "{}"), ("live", OLD)] {
+        std::fs::create_dir_all(profiles.join(name)).unwrap();
+        std::fs::write(profiles.join(name).join(".credentials.json"), credentials).unwrap();
+    }
+    let mut manager = super::account_state::AccountManager::new(
+        home.path().to_path_buf(),
+        vec!["cleared".to_owned(), "live".to_owned()],
+    )
+    .unwrap();
+    let mut skipped = Vec::new();
+    let (name, dir) = manager
+        .prepare_selected(super::account_state::now_seconds().unwrap(), |line| {
+            skipped.push(line);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!((name.as_str(), dir), ("live", profiles.join("live")));
+    assert_eq!(
+        skipped,
+        [JsString::from(
+            "provider: cleared has no usable credentials (Invalid credentials: expected a nonempty JSON object); using the next account"
+        )]
     );
 }

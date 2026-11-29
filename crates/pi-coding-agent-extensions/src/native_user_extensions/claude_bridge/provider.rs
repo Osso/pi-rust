@@ -758,7 +758,8 @@ impl BridgeProvider {
                         super::account_profiles::prepare_profile(manager.home(), name)?,
                     )
                 } else {
-                    manager.prepare_selected(super::account_state::now_seconds()?)?
+                    let logs = self.logs.as_ref().map_err(|e| e.clone())?;
+                    manager.prepare_selected(super::account_state::now_seconds()?, |line| logs.debug(line))?
                 }),
                 None => None,
             }
