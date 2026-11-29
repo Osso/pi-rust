@@ -89,7 +89,8 @@ fn owned_args(values: &[&str]) -> Vec<JsString> {
 
 fn fixtures() -> Vec<Fixture> {
     let mut fixtures = parsing_and_positional_fixtures();
-    fixtures.extend(aggregate_and_wrapper_fixtures());
+    fixtures.extend(aggregate_replacement_fixtures());
+    fixtures.extend(string_and_wrapper_fixtures());
     fixtures
 }
 
@@ -164,7 +165,7 @@ fn parsing_and_positional_fixtures() -> Vec<Fixture> {
     ]
 }
 
-fn aggregate_and_wrapper_fixtures() -> Vec<Fixture> {
+fn aggregate_replacement_fixtures() -> Vec<Fixture> {
     vec![
         Fixture {
             request_id: 13_052,
@@ -232,6 +233,11 @@ fn aggregate_and_wrapper_fixtures() -> Vec<Fixture> {
             template_content: None,
             omit_format_args: false,
         },
+    ]
+}
+
+fn string_and_wrapper_fixtures() -> Vec<Fixture> {
+    vec![
         Fixture {
             request_id: 13_058,
             name: "unicode combining nul and empty arguments",
