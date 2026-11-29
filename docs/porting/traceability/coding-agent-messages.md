@@ -9,7 +9,6 @@ Frozen `258073c32`, `packages/coding-agent/src/core/messages.ts` (215 lines). Na
 | bashExecutionToText | output/no-output/cancel/exit/truncation branches shared with harness |
 | convertToLlm role conversion | 5 grouped frozen coding-agent conversion cases cover user/assistant/toolResult/custom/bash/branch/compaction, excluded bash, providerNative; user/tool image content remains unchanged before and after assistant responses |
 | User/tool image content | Current pin passes images through before/after successful assistant responses and with no successful response; focused native tests and the current-source differential pass 5/5 |
-| native is_cut_point_message | user/assistant only; native boundary test (not an export of this frozen file) |
 
 Baseline common-pin evidence: 4 native tests (`/tmp/ext-api-suite_core_4-messages.log`) and a 5-case grouped frozen differential (`/tmp/ext-api-messages-frozen2.log`). Current-pin re-audit found that the new source retains images across successful responses; the native-only omission is removed. `cargo test -p pi-coding-agent --test suite_core_4 messages::` passes 5/5, including the current-source differential and both native image-boundary tests.
 

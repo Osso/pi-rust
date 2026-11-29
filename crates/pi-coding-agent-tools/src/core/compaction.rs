@@ -32,10 +32,7 @@ pub use self::utils::{
     compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations, serialize_conversation,
     strip_file_operations, summarization_failure_reason,
 };
-use crate::core::messages::is_cut_point_message;
-use crate::core::session_manager::{
-    KnownSessionEntry, LeafSelection, SessionEntry, build_session_context, session_entry_to_context_messages,
-};
+use crate::core::session_manager::{KnownSessionEntry, LeafSelection, SessionEntry, build_session_context};
 
 /// Details stored in `CompactionEntry.details` for file tracking.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -350,21 +347,28 @@ fn find_cut_point_at_or_before(cut_points: &[usize], index: usize) -> usize {
         .unwrap_or(first_cut_point)
 }
 
+/// `findValidCutPoints`: context messages other than tool results, plus branch summaries and
+/// custom messages (user-role context).
 fn find_valid_cut_points(entries: &[SessionEntry], start_index: usize, end_index: usize) -> Vec<usize> {
-    let mut cut_points = Vec::new();
-    for (index, entry) in entries.iter().enumerate().take(end_index).skip(start_index) {
-        if entry.entry_type() == "compaction" {
-            continue;
-        }
-        if entry.entry_type() == "custom_message"
-            || session_entry_to_context_messages(entry)
+    const CUT_ROLES: [&str; 6] = [
+        "bashExecution",
+        "custom",
+        "branchSummary",
+        "compactionSummary",
+        "user",
+        "assistant",
+    ];
+    (start_index..end_index)
+        .filter(|index| {
+            let entry = &entries[*index];
+            ["branch_summary", "custom_message"]
                 .iter()
-                .any(is_cut_point_message)
-        {
-            cut_points.push(index);
-        }
-    }
-    cut_points
+                .any(|entry_type| entry.entry_type() == *entry_type)
+                || entry
+                    .as_message()
+                    .is_some_and(|entry| CUT_ROLES.iter().any(|role| entry.message.has_role(role)))
+        })
+        .collect()
 }
 
 /// Find the context-visible turn-start entry containing `entry_index`, or `-1`.
@@ -388,13 +392,16 @@ pub struct CutPointResult {
     pub is_split_turn: bool,
 }
 
+/// Extends the cut backwards over non-context entries (settings, labels, ...), stopping at a
+/// compaction or any context-producing entry type.
 fn include_adjacent_metadata(entries: &[SessionEntry], cut_index: usize, start_index: usize) -> usize {
     let mut first_kept_entry_index = cut_index;
     while first_kept_entry_index > start_index {
-        let previous_entry = &entries[first_kept_entry_index - 1];
-        let crosses_compaction_boundary = previous_entry.entry_type() == "compaction";
-        let produces_context = !session_entry_to_context_messages(previous_entry).is_empty();
-        if crosses_compaction_boundary || produces_context {
+        let previous_type = entries[first_kept_entry_index - 1].entry_type();
+        if ["compaction", "message", "branch_summary", "custom_message"]
+            .iter()
+            .any(|entry_type| previous_type == *entry_type)
+        {
             break;
         }
         first_kept_entry_index -= 1;

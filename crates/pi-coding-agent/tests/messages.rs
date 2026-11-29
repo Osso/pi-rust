@@ -1,8 +1,8 @@
 use crate::shared_oracle as oracle;
 
 use pi_agent_core::agent::AgentMessage;
-use pi_ai::types::{AssistantContent, TextContent, UserContent, UserMessage, UserRole};
-use pi_coding_agent::core::messages::{convert_to_llm, is_cut_point_message};
+use pi_ai::types::{AssistantContent, TextContent, UserContent};
+use pi_coding_agent::core::messages::convert_to_llm;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 
@@ -52,49 +52,6 @@ fn coding_agent_message_conversions_match_frozen() {
         let native: Vec<AgentMessage> = js_json::from_value(&JsValue::Array(messages)).unwrap();
         assert_eq!(js_json::to_value(&convert_to_llm(&native).unwrap()).unwrap(), expected);
     }
-}
-
-#[test]
-fn accepts_conversational_boundaries_and_rejects_continuation_messages() {
-    let user = AgentMessage::User(UserMessage {
-        role: UserRole::Tag,
-        content: UserContent::Text(JsString::from("continue")),
-        input_source: None,
-        provider_native: None,
-        timestamp: 1.0,
-    });
-    let assistant = AgentMessage::Assistant(Box::new(pi_ai::types::AssistantMessage::empty(
-        "anthropic-messages",
-        "anthropic",
-        "test-model",
-        1.0,
-    )));
-    let tool_result = AgentMessage::ToolResult(pi_ai::types::ToolResultMessage {
-        role: pi_ai::types::ToolResultRole::Tag,
-        tool_call_id: "tool-1".to_owned(),
-        tool_name: "read".to_owned(),
-        content: vec![pi_ai::types::TextOrImageContent::Text(TextContent::new("result"))],
-        details: None,
-        is_error: false,
-        timestamp: 1.0,
-    });
-    let custom = AgentMessage::Custom(
-        (serde_json::Map::from_iter([
-            ("role".to_owned(), serde_json::json!("custom")),
-            ("customType".to_owned(), serde_json::json!("context")),
-            ("content".to_owned(), serde_json::json!("extension context")),
-            ("display".to_owned(), serde_json::json!(true)),
-            ("timestamp".to_owned(), serde_json::json!(1)),
-        ]))
-        .into_iter()
-        .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
-        .collect::<pi_js_compat::js_json::JsObject>(),
-    );
-
-    assert!(is_cut_point_message(&user));
-    assert!(is_cut_point_message(&assistant));
-    assert!(!is_cut_point_message(&tool_result));
-    assert!(!is_cut_point_message(&custom));
 }
 
 #[test]

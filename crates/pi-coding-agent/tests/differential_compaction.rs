@@ -392,6 +392,29 @@ fn differential_find_cut_point_and_turn_start() {
             "endIndex": 5,
             "keepRecentMessages": 1,
         },
+        {
+            "entries": [
+                message_entry("1", None, user_message("run it")),
+                message_entry("2", Some("1"), assistant_message("ran", usage(0.0, 0.0, 0.0, 0.0))),
+                entry("3", Some("2"), "2026-01-01T00:00:00.000Z", json!({ "type": "label", "targetId": "2", "label": "mark" })),
+                message_entry("4", Some("3"), json!({"role":"bashExecution","command":"ls","output":"a","exitCode":0,"cancelled":false,"truncated":false,"timestamp":4})),
+            ],
+            "startIndex": 0,
+            "endIndex": 4,
+            "keepRecentMessages": 1,
+        },
+        {
+            "entries": [
+                message_entry("1", None, user_message("old")),
+                message_entry("2", Some("1"), assistant_message("old answer", usage(0.0, 0.0, 0.0, 0.0))),
+                entry("3", Some("2"), "2026-01-01T00:00:00.000Z", json!({ "type": "branch_summary", "fromId": "2", "summary": "branch" })),
+                message_entry("4", Some("3"), json!({"role":"bashExecution","command":"!!ls","output":"","exitCode":0,"cancelled":false,"truncated":false,"excludeFromContext":true,"timestamp":4})),
+                message_entry("5", Some("4"), assistant_message("next", usage(0.0, 0.0, 0.0, 0.0))),
+            ],
+            "startIndex": 0,
+            "endIndex": 5,
+            "keepRecentMessages": 2,
+        },
     ]);
 
     for case in cases.as_array().unwrap() {

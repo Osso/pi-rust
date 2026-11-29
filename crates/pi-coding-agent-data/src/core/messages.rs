@@ -57,11 +57,6 @@ fn compaction_summary_role() -> CompactionSummaryRole {
     CompactionSummaryRole::CompactionSummary
 }
 
-/// `isCutPointMessage`: user and assistant messages are conversational boundaries.
-pub fn is_cut_point_message(message: &AgentMessage) -> bool {
-    message.has_role("user") || message.has_role("assistant")
-}
-
 /// `convertToLlm`: maps agent messages onto provider messages.
 pub fn convert_to_llm(messages: &[AgentMessage]) -> Result<Vec<Message>, AgentError> {
     pi_agent_core::harness::messages::convert_to_llm(messages)
