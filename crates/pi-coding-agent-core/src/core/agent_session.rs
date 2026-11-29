@@ -5879,7 +5879,22 @@ impl AgentSession {
         if pi_ai::utils::overflow::is_context_overflow(message, Some(context_window)) {
             return false;
         }
+        // Retrying sooner than the provider requested repeats the same failure.
+        if self.retry_delay_exceeds_cap(message) {
+            return false;
+        }
         pi_ai::utils::retry::is_retryable_assistant_error(message)
+    }
+
+    /// `_retryDelayExceedsCap`: the provider asked to wait longer than the configured retry delay cap.
+    fn retry_delay_exceeds_cap(&self, message: &AssistantMessage) -> bool {
+        let Some(retry_after_ms) = message.retry_after_ms else {
+            return false;
+        };
+        let max_retry_delay_ms = lock(&self.inner.settings_manager)
+            .get_provider_retry_settings()
+            .max_retry_delay_ms;
+        max_retry_delay_ms > 0.0 && retry_after_ms > max_retry_delay_ms
     }
 
     async fn prepare_retry(&self, message: &AssistantMessage) -> Result<bool, AgentSessionError> {
@@ -7085,18 +7100,21 @@ impl AgentSession {
         let context_tokens = if assistant_message.stop_reason == StopReason::Error || direct_context_tokens == 0.0 {
             let messages = self.inner.agent.messages();
             let estimate = crate::core::compaction::estimate_context_tokens(&messages);
-            let Some(last_usage_index) = estimate.last_usage_index else {
-                return Ok(false);
-            };
-            let index = last_usage_index as usize;
-            if let Some(compaction_entry) = &compaction_entry
-                && let Some(AgentMessage::Assistant(usage_message)) = messages.get(index)
-                && let Some(timestamp) = compaction_entry.timestamp().and_then(parse_timestamp_millis)
-                && usage_message.timestamp <= timestamp as f64
-            {
-                return Ok(false);
+            // Without provider usage, estimate.tokens is the pure message-size estimate. Usage from kept
+            // pre-compaction messages reflects the old (larger) context, so estimate the rebuilt context instead.
+            let usage_is_stale = compaction_entry.as_ref().is_some_and(|compaction_entry| {
+                let usage_message = estimate.last_usage_index.and_then(|index| messages.get(index as usize));
+                matches!(
+                    (usage_message, compaction_entry.timestamp().and_then(parse_timestamp_millis)),
+                    (Some(AgentMessage::Assistant(usage_message)), Some(timestamp))
+                        if usage_message.timestamp <= timestamp as f64
+                )
+            });
+            if usage_is_stale {
+                messages.iter().map(crate::core::compaction::estimate_tokens).sum()
+            } else {
+                estimate.tokens
             }
-            estimate.tokens
         } else {
             self.estimate_threshold_context_tokens(identity, direct_context_tokens, settings.threshold_tokens)
         };
@@ -7156,12 +7174,8 @@ impl AgentSession {
                 self.inner.agent.truncate_messages(messages.len() - 1);
             }
         }
-        self.run_auto_compaction(
-            "overflow",
-            should_continue_after_compaction,
-            should_continue_after_compaction,
-        )
-        .await
+        self.run_auto_compaction("overflow", true, should_continue_after_compaction)
+            .await
     }
 
     fn estimate_threshold_context_tokens(

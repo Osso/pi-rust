@@ -796,6 +796,162 @@ async fn auto_retry_waits_at_least_provider_retry_after_ms() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn auto_retry_skips_errors_whose_retry_after_exceeds_the_provider_delay_cap() {
+    let settings = serde_json::from_value(json!({
+        "retry": {
+            "enabled": true,
+            "maxRetries": 3,
+            "baseDelayMs": 10,
+            "maxBackoffMs": 10,
+            "provider": {"maxRetries": 0, "maxRetryDelayMs": 30000}
+        },
+        "compaction": {"enabled": false}
+    }))
+    .unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let retries = Arc::new(std::sync::Mutex::new(0usize));
+    let retries_listener = Arc::clone(&retries);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::AutoRetryStart(_) = event {
+            *retries_listener.lock().unwrap() += 1;
+        }
+    }));
+    let mut rate_limited = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::Error),
+            error_message: Some("429 rate limit exceeded".into()),
+            ..Default::default()
+        },
+    );
+    rate_limited.retry_after_ms = Some(120_000.0);
+    fixture.faux.set_responses(vec![rate_limited.into()]);
+
+    fixture.session.prompt("retry", PromptOptions::default()).await.unwrap();
+
+    assert_eq!(
+        *retries.lock().unwrap(),
+        0,
+        "a retry-after beyond the cap is not auto-retried"
+    );
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 1);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn threshold_compaction_uses_the_content_estimate_when_no_response_has_usage_like_frozen() {
+    let settings = serde_json::from_value(json!({
+        "retry": {"enabled": false},
+        "compaction": {"enabled": true, "reserveTokens": 4000, "keepRecentMessages": 1}
+    }))
+    .unwrap();
+    let fixture = fixture_with_multi_agent(
+        settings,
+        Vec::new(),
+        None,
+        Some(Vec::new()),
+        FixtureOverrides {
+            context_window: Some(8000.0),
+            ..Default::default()
+        },
+    )
+    .await;
+    let reasons = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&reasons);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::CompactionStart(start) = event {
+            sink.lock().unwrap().push(start.reason.clone());
+        }
+    }));
+    let failure = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::StopReason::Error),
+            error_message: Some("internal provider failure".into()),
+            ..Default::default()
+        },
+    );
+    fixture.faux.set_responses(vec![
+        failure.clone().into(),
+        failure.into(),
+        faux_assistant_message("Summary of the earlier requests", Default::default()).into(),
+    ]);
+
+    fixture
+        .session
+        .prompt("first request", PromptOptions::default())
+        .await
+        .unwrap();
+    assert!(reasons.lock().unwrap().is_empty());
+    let long_request = "context ".repeat(2500);
+    fixture
+        .session
+        .prompt(long_request, PromptOptions::default())
+        .await
+        .unwrap();
+
+    assert_eq!(*reasons.lock().unwrap(), ["threshold".to_owned()]);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn pre_prompt_overflow_compaction_reports_will_retry_like_frozen() {
+    let settings = serde_json::from_value(json!({
+        "retry": {"enabled": false},
+        "compaction": {"enabled": true, "keepRecentMessages": 1, "reserveTokens": 100}
+    }))
+    .unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let overflow = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::StopReason::Error),
+            error_message: Some("maximum context length exceeded".into()),
+            ..Default::default()
+        },
+    );
+    let seeded = vec![
+        AgentMessage::User(pi_ai::types::UserMessage {
+            role: pi_ai::types::UserRole::Tag,
+            content: pi_ai::types::UserContent::Text(JsString::from("earlier request")),
+            input_source: None,
+            provider_native: None,
+            timestamp: 1.0,
+        }),
+        AgentMessage::Assistant(Box::new(overflow)),
+    ];
+    for message in &seeded {
+        fixture
+            .session
+            .session_manager()
+            .append_message(message.clone())
+            .unwrap();
+    }
+    fixture.session.agent().set_messages(seeded);
+    let ends = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&ends);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::CompactionEnd(end) = event {
+            sink.lock().unwrap().push((end.reason.clone(), end.will_retry));
+        }
+    }));
+    fixture.faux.set_responses(vec![
+        faux_assistant_message("Summary of the earlier request", Default::default()).into(),
+        faux_assistant_message("Answer", Default::default()).into(),
+    ]);
+
+    fixture
+        .session
+        .prompt("next request", PromptOptions::default())
+        .await
+        .unwrap();
+
+    let ends = ends.lock().unwrap();
+    assert_eq!(ends.first(), Some(&("overflow".to_owned(), true)), "{ends:?}");
+    fixture.session.dispose();
+}
+
+#[tokio::test(start_paused = true)]
 async fn wait_for_idle_spans_retry_backoff_and_queued_continuation() {
     let settings = serde_json::from_value(json!({
         "retry": {
