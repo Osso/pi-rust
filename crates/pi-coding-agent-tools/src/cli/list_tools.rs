@@ -54,7 +54,10 @@ pub fn format_tool_inventory(tools: &[ToolInfo], active_tool_names: &[String]) -
         description: "description".into(),
     };
     let mut lines = vec![js_format!("Available tools ({})", rows.len()), JsString::default()];
-    lines.extend(format_rows(&headers, &rows));
+    lines.extend(super::format_table(
+        headers.cells(),
+        rows.iter().map(ToolInventoryRow::cells),
+    ));
     JsString::join(lines, "\n")
 }
 
@@ -98,30 +101,4 @@ fn truncate_description(description: &JsString) -> JsString {
     }
     let prefix_width = DESCRIPTION_WIDTH - DESCRIPTION_ELLIPSIS.len();
     slice_by_column(&single_line, 0, prefix_width, true).trim_end() + DESCRIPTION_ELLIPSIS
-}
-
-fn format_rows(headers: &ToolInventoryRow, rows: &[ToolInventoryRow]) -> Vec<JsString> {
-    let mut widths = headers.cells().map(visible_width);
-    for row in rows {
-        for (width, cell) in widths.iter_mut().zip(row.cells()) {
-            *width = (*width).max(visible_width(cell));
-        }
-    }
-
-    let rule = widths.map(|width| JsString::from("-".repeat(width)));
-    let mut lines = vec![
-        join_cells(headers.cells(), &widths),
-        join_cells(rule.each_ref(), &widths),
-    ];
-    lines.extend(rows.iter().map(|row| join_cells(row.cells(), &widths).trim_end()));
-    lines.into_iter().map(|line| line.trim_end()).collect()
-}
-
-fn pad(value: &JsString, width: usize) -> JsString {
-    let padding = width - visible_width(value);
-    value.clone() + " ".repeat(padding)
-}
-
-fn join_cells(cells: [&JsString; 4], widths: &[usize; 4]) -> JsString {
-    JsString::join(cells.iter().zip(widths).map(|(cell, width)| pad(cell, *width)), "  ")
 }

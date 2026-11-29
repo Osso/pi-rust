@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use pi_js_compat::collator::locale_compare_utf16;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
-use pi_tui::visible_width;
 
 use crate::core::extensions::ExtensionState;
 use crate::core::extensions::types::Extension;
@@ -62,7 +61,10 @@ pub fn format_extension_inventory(extensions: &[Extension]) -> JsString {
     disambiguate_extension_labels(&mut rows);
 
     let mut lines = vec![js_format!("Loaded extensions ({})", rows.len()), JsString::default()];
-    lines.extend(format_rows(&headers(), &rows));
+    lines.extend(super::format_table(
+        headers().cells(),
+        rows.iter().map(ExtensionInventoryRow::cells),
+    ));
     JsString::join(lines, "\n")
 }
 
@@ -137,30 +139,4 @@ fn headers() -> ExtensionInventoryRow {
         tools: "tools".into(),
         handlers: "handlers".into(),
     }
-}
-
-fn format_rows(headers: &ExtensionInventoryRow, rows: &[ExtensionInventoryRow]) -> Vec<JsString> {
-    let mut widths = headers.cells().map(visible_width);
-    for row in rows {
-        for (width, cell) in widths.iter_mut().zip(row.cells()) {
-            *width = (*width).max(visible_width(cell));
-        }
-    }
-
-    let rule = widths.map(|width| JsString::from("-".repeat(width)));
-    let mut lines = vec![
-        join_cells(headers.cells(), &widths),
-        join_cells(rule.each_ref(), &widths),
-    ];
-    lines.extend(rows.iter().map(|row| join_cells(row.cells(), &widths).trim_end()));
-    lines.into_iter().map(|line| line.trim_end()).collect()
-}
-
-fn pad(value: &JsString, width: usize) -> JsString {
-    let padding = width - visible_width(value);
-    value.clone() + " ".repeat(padding)
-}
-
-fn join_cells(cells: [&JsString; 6], widths: &[usize; 6]) -> JsString {
-    JsString::join(cells.iter().zip(widths).map(|(cell, width)| pad(cell, *width)), "  ")
 }
