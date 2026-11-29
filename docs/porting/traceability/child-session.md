@@ -15,3 +15,5 @@ RED: `/tmp/agents-core-child-session-dispose-red.log` observed only dispose, not
 Mechanical fallout: async disposal propagation in dispatch, registration and spawn commit; raw test fake implements the shutdown contract. Commit rejection still returns the frozen tool result; thrown coordinator/publication/disposal errors propagate rather than being replaced by a synthetic spawn result.
 
 Gap: adversarial entry identities and OS/runtime fault shapes follow the project parity boundary. JS error.stack remains the approved omission.
+
+Delta audit 2026-11-29: the production child prompt queues as a follow-up behind a mailbox-started turn and waits for idle (5bb25e49c). Proof: `child_dispatch_prompt_queues_behind_a_running_turn_and_waits_for_idle`.

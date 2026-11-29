@@ -1980,6 +1980,51 @@ async fn delivered_image_only_queued_messages_leave_the_queue() {
     fixture.session.dispose();
 }
 
+#[tokio::test]
+async fn child_dispatch_prompt_queues_behind_a_running_turn_and_waits_for_idle() {
+    use pi_coding_agent::bundled_extensions::agents_core::session_factories::AgentSessionChildSession;
+    use pi_coding_agent::bundled_extensions::agents_core::shared::ChildAgentSession;
+
+    let fixture = fixture().await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let (stream_gate, stream_entered) = (Arc::clone(&gate), Arc::clone(&entered));
+    fixture.faux.set_responses(vec![
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+            let gate = Arc::clone(&stream_gate);
+            let entered = Arc::clone(&stream_entered);
+            Box::pin(async move {
+                entered.notify_one();
+                gate.notified().await;
+                Ok(visible_retry_completion_response())
+            })
+        })),
+        visible_retry_completion_response().into(),
+    ]);
+    let session = fixture.session.clone();
+    let mailbox_turn = tokio::spawn(async move { session.prompt("mailbox turn", PromptOptions::default()).await });
+    entered.notified().await;
+    let child = AgentSessionChildSession::new(fixture.session.clone());
+    let dispatch = tokio::spawn(child.prompt("dispatch prompt".into(), false));
+    tokio::task::yield_now().await;
+    gate.notify_one();
+    mailbox_turn.await.unwrap().unwrap();
+    dispatch
+        .await
+        .unwrap()
+        .expect("dispatch prompt queues instead of failing");
+
+    assert!(!fixture.session.is_streaming());
+    let users = fixture
+        .session
+        .messages()
+        .iter()
+        .filter(|message| matches!(message, AgentMessage::User(_)))
+        .count();
+    assert_eq!(users, 2);
+    fixture.session.dispose();
+}
+
 #[test]
 fn assistant_message_text_includes_signed_narration_like_frozen() {
     let mut message = faux_assistant_message("Before. ", Default::default());

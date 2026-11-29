@@ -216,17 +216,22 @@ impl ChildAgentSession for AgentSessionChildSession {
         expand_prompt_templates: bool,
     ) -> BoxFuture<'static, Result<(), pi_js_compat::js_json::JsString>> {
         let session = self.session.clone();
+        // The dispatcher reads the child's result when this resolves. The runtime mailbox can start a
+        // turn first (restart recovery delivering pending steering): queue behind it, then wait for idle.
         Box::pin(async move {
             session
                 .prompt(
                     &text,
                     PromptOptions {
                         expand_prompt_templates: Some(expand_prompt_templates),
+                        streaming_behavior: Some(crate::core::agent_session::StreamingBehavior::FollowUp),
                         ..Default::default()
                     },
                 )
                 .await
-                .map_err(|error| error.message().to_owned())
+                .map_err(|error| error.message().to_owned())?;
+            session.agent().wait_for_idle().await;
+            Ok(())
         })
     }
 
