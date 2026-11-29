@@ -169,6 +169,23 @@ pub(super) fn core_field<T: DeserializeOwned>(
     js_json::from_value(value).map_err(|_| boundary_error(field, expected))
 }
 
+/// A string-choice field: missing or unknown strings get the frozen `{invalid}: {value}` error;
+/// wrong-typed values stay a typed-boundary error (recorded gap).
+fn core_choice_field<T: DeserializeOwned>(
+    command: &JsValue,
+    key: &str,
+    field: &str,
+    expected: &str,
+    invalid: &str,
+) -> Result<T, CallbackError> {
+    match command.get(key) {
+        None => Err(CallbackError::new(format!("{invalid}: undefined"))),
+        Some(value @ JsValue::String(text)) => js_json::from_value(value)
+            .map_err(|_| CallbackError::new(pi_js_compat::js_format!("{}: {}", invalid, text))),
+        Some(_) => core_field(command, key, field, expected),
+    }
+}
+
 fn optional_core_field<T: DeserializeOwned>(
     command: &JsValue,
     key: &str,
@@ -264,12 +281,18 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
 fn dispatch_start_prompt(state: &Arc<RpcState>, command: &JsValue) -> Result<(), CallbackError> {
     let message = core_field(command, "message", "prompt.message", "a string")?;
     let images = core_images(command, "prompt.images", false)?;
-    let streaming = optional_core_field(
-        command,
-        "streamingBehavior",
-        "prompt.streamingBehavior",
-        "steer or followUp",
-    )?;
+    let streaming = command
+        .get("streamingBehavior")
+        .map(|_| {
+            core_choice_field(
+                command,
+                "streamingBehavior",
+                "prompt.streamingBehavior",
+                "steer or followUp",
+                "Invalid streamingBehavior",
+            )
+        })
+        .transpose()?;
     start_prompt(
         state,
         command.get("id").cloned(),
@@ -485,11 +508,12 @@ async fn dispatch_model(
             Ok(Some(pi_js_compat::js_json!({"models":models})))
         }
         "set_thinking_level" => {
-            session.set_thinking_level(core_field(
+            session.set_thinking_level(core_choice_field(
                 command,
                 "level",
                 "set_thinking_level.level",
                 "a thinking level",
+                "Invalid thinking level",
             )?)?;
             Ok(None)
         }
@@ -504,17 +528,19 @@ async fn dispatch_model(
 
 fn dispatch_settings(session: &AgentSession, command: &JsValue, tag: &str) -> Result<Option<JsValue>, CallbackError> {
     match tag {
-        "set_steering_mode" => session.set_steering_mode(core_field(
+        "set_steering_mode" => session.set_steering_mode(core_choice_field(
             command,
             "mode",
             "set_steering_mode.mode",
             "all or one-at-a-time",
+            "Invalid steering mode",
         )?),
-        "set_follow_up_mode" => session.set_follow_up_mode(core_field(
+        "set_follow_up_mode" => session.set_follow_up_mode(core_choice_field(
             command,
             "mode",
             "set_follow_up_mode.mode",
             "all or one-at-a-time",
+            "Invalid follow-up mode",
         )?),
         "set_auto_compaction" => session.set_auto_compaction_enabled(core_field(
             command,

@@ -249,3 +249,5 @@ The one-off frozen RPC observation failure (empty source stderr, before import) 
 
 ## Re-pin 293fea626 (RPC lane: 58ecce8b0, 5a1081110, 501de3e46)
 `rpc_mode/input.rs` routes `detach_running_tool` through `rpc_detach`. `RpcUiContext::input` emits `secret` only for `Some(true)`; editor uses the same existing cancellation/value parsing. `rebind_session` wakes wait_agent after forwarding the queued-steering event. New pinned/native RPC process tests cover idle/active detachment and ask_secret.
+
+Delta audit 2026-11-29: missing or unknown string values for set_thinking_level.level, set_steering_mode.mode, set_follow_up_mode.mode and prompt.streamingBehavior return the frozen `Invalid …: <value>` errors (533c6510f, e01e3bb16, d0f4e4054); wrong-typed values stay typed-boundary errors (recorded gap). Proof: `rpc_external_core_boundaries_reject_instead_of_coercing_or_dropping` (TS differential).
