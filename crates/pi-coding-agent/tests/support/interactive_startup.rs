@@ -281,36 +281,13 @@ async fn drive_fixture_import(
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "invoked by startup/import process-boundary parents"]
 async fn startup_capture_child() {
-    use crate::core::extensions::types::{
-        HandlerHandle, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionBeforeSwitchEvent,
-        SessionBeforeSwitchResult,
-    };
     use crate::core::resource_loader::{
         DefaultResourceLoader, DefaultResourceLoaderOptions, InlineExtension, ResourceLoader,
     };
     tokio::task::LocalSet::new().run_until(async {
         let mut request: serde_json::Value = serde_json::from_str(&std::env::var("PI_INTERACTIVE_STARTUP_CASE").unwrap()).unwrap();
         let cwd = request["cwd"].as_str().unwrap();
-        let path = JsString::from(request["skillPath"].as_str().unwrap());
-        let cancel_switch = request["importFailure"].as_str() == Some("hook-cancel");
-        let cancel_retry = request["importFailure"].as_str() == Some("cwd-retry-cancel");
-        let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
-            let path = path.clone();
-            let handler: HandlerHandle<ResourcesDiscoverEvent, ResourcesDiscoverResult> = Arc::new(move |_, _| -> BoxFuture<'static, Result<Option<ResourcesDiscoverResult>, HandlerError>> {
-                let path = path.clone();
-                Box::pin(async move { Ok(Some(ResourcesDiscoverResult { skill_paths: Some(vec![path]), prompt_paths: None, theme_paths: None })) })
-            });
-            api.on_resources_discover(handler).unwrap();
-            if cancel_switch || cancel_retry {
-                let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-                let handler: HandlerHandle<SessionBeforeSwitchEvent, SessionBeforeSwitchResult> = Arc::new(move |_, _| -> BoxFuture<'static, Result<Option<SessionBeforeSwitchResult>, HandlerError>> {
-                    let attempt = attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    Box::pin(async move { Ok((cancel_switch || attempt == 1).then_some(SessionBeforeSwitchResult { cancel: Some(true) })) })
-                });
-                api.on_session_before_switch(handler).unwrap();
-            }
-            Box::pin(async { Ok(()) })
-        });
+        let factory = startup_fixture_factory(&request);
         let settings = SettingsManager::in_memory(pi_js_compat::js_json!({"quietStartup":request["quiet"].as_bool().unwrap()}).as_object().unwrap().clone(), SettingsManagerCreateOptions::default());
         let loader = Arc::new(DefaultResourceLoader::new(DefaultResourceLoaderOptions {
             cwd: cwd.into(), agent_dir: cwd.into(), settings_manager: Some(Arc::new(Mutex::new(SettingsManager::in_memory(settings.get_global_settings(), SettingsManagerCreateOptions::default())))),
@@ -390,4 +367,44 @@ async fn startup_capture_child() {
         println!("STARTUP_RESULT {}", serde_json::json!({"request":request,"output":output}));
         mode.stop().unwrap();
     }).await;
+}
+
+fn startup_fixture_factory(request: &serde_json::Value) -> crate::core::extensions::ExtensionFactory {
+    use crate::core::extensions::types::{
+        HandlerHandle, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionBeforeSwitchEvent,
+        SessionBeforeSwitchResult,
+    };
+    let path = JsString::from(request["skillPath"].as_str().unwrap());
+    let cancel_switch = request["importFailure"].as_str() == Some("hook-cancel");
+    let cancel_retry = request["importFailure"].as_str() == Some("cwd-retry-cancel");
+    let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
+        let path = path.clone();
+        let handler: HandlerHandle<ResourcesDiscoverEvent, ResourcesDiscoverResult> = Arc::new(
+            move |_, _| -> BoxFuture<'static, Result<Option<ResourcesDiscoverResult>, HandlerError>> {
+                let path = path.clone();
+                Box::pin(async move {
+                    Ok(Some(ResourcesDiscoverResult {
+                        skill_paths: Some(vec![path]),
+                        prompt_paths: None,
+                        theme_paths: None,
+                    }))
+                })
+            },
+        );
+        api.on_resources_discover(handler).unwrap();
+        if cancel_switch || cancel_retry {
+            let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let handler: HandlerHandle<SessionBeforeSwitchEvent, SessionBeforeSwitchResult> = Arc::new(
+                move |_, _| -> BoxFuture<'static, Result<Option<SessionBeforeSwitchResult>, HandlerError>> {
+                    let attempt = attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Box::pin(async move {
+                        Ok((cancel_switch || attempt == 1).then_some(SessionBeforeSwitchResult { cancel: Some(true) }))
+                    })
+                },
+            );
+            api.on_session_before_switch(handler).unwrap();
+        }
+        Box::pin(async { Ok(()) })
+    });
+    factory
 }

@@ -174,9 +174,10 @@ async fn native_audit_startup_prompt_steers_into_a_running_turn() {
             ]);
 
             let session = mode.session();
-            let in_flight = tokio::task::spawn_local(async move {
-                session.prompt("Resumed prompt", PromptOptions::default()).await
-            });
+            let in_flight =
+                tokio::task::spawn_local(
+                    async move { session.prompt("Resumed prompt", PromptOptions::default()).await },
+                );
             entered.notified().await;
             mode.prompt_startup_message(&JsString::from("Startup prompt"), None)
                 .await
@@ -352,8 +353,6 @@ async fn native_audit_bash_renders_output_and_honors_interception() {
 #[tokio::test(flavor = "current_thread")]
 async fn native_audit_user_bash_failures_are_reported_without_local_fallback() {
     tokio::task::LocalSet::new().run_until(async {
-        use crate::core::extensions::types::{UserBashEvent, UserBashEventResult};
-
         let runtime = crate::core::extensions::create_extension_runtime();
         let temp = tempfile::tempdir().unwrap();
         let handler_error_file = temp.path().join("handler-error-fallback");
@@ -369,62 +368,7 @@ async fn native_audit_user_bash_failures_are_reported_without_local_fallback() {
         let missing_exit_code_command =
             JsString::from(format!("printf fallback > '{}'", missing_exit_code_file.display()));
 
-        let handler_error_for_factory = handler_error_command.clone();
-        let invalid_result_for_factory = invalid_result_command.clone();
-        let empty_result_for_factory = empty_result_command.clone();
-        let missing_exit_code_for_factory = missing_exit_code_command.clone();
-        let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
-            let handler_error_command = handler_error_for_factory.clone();
-            let invalid_result_command = invalid_result_for_factory.clone();
-            let empty_result_command = empty_result_for_factory.clone();
-            let missing_exit_code_command = missing_exit_code_for_factory.clone();
-            api.on_user_bash(
-                move |event: UserBashEvent,
-                      _context: crate::core::extensions::ExtensionContext|
-                      -> crate::core::extensions::BoxFuture<
-                    'static,
-                    Result<Option<UserBashEventResult>, HandlerError>,
-                > {
-                    let handler_error_command = handler_error_command.clone();
-                    let invalid_result_command = invalid_result_command.clone();
-                    let empty_result_command = empty_result_command.clone();
-                    let missing_exit_code_command = missing_exit_code_command.clone();
-                    Box::pin(async move {
-                        if event.command == handler_error_command {
-                            return Err(HandlerError::new("routing failed"));
-                        }
-                        if event.command == invalid_result_command {
-                            return Ok(Some(UserBashEventResult {
-                                operations: None,
-                                result: Some(pi_js_compat::js_json!({
-                                    "output": "invalid result",
-                                    "exitCode": null,
-                                    "cancelled": false,
-                                    "truncated": false,
-                                })),
-                            }));
-                        }
-                        if event.command == empty_result_command {
-                            return Ok(Some(UserBashEventResult::default()));
-                        }
-                        if event.command == missing_exit_code_command {
-                            return Ok(Some(UserBashEventResult {
-                                operations: None,
-                                result: Some(pi_js_compat::js_json!({
-                                    "output": "handled without exit code",
-                                    "cancelled": false,
-                                    "truncated": false,
-                                    "fullOutputPath": "/tmp/user-bash-result.log",
-                                })),
-                            }));
-                        }
-                        Ok(None)
-                    })
-                },
-            )
-            .unwrap();
-            Box::pin(async { Ok(()) })
-        });
+        let factory = bash_rejection_fixture(&handler_error_command, &invalid_result_command, &empty_result_command, &missing_exit_code_command);
         let extension = crate::core::extensions::load_extension_from_factory(
             factory,
             &"/tmp".into(),
@@ -484,62 +428,140 @@ async fn native_audit_user_bash_failures_are_reported_without_local_fallback() {
     .await;
 }
 
+fn bash_rejection_fixture(
+    handler_error_command: &JsString,
+    invalid_result_command: &JsString,
+    empty_result_command: &JsString,
+    missing_exit_code_command: &JsString,
+) -> crate::core::extensions::ExtensionFactory {
+    use crate::core::extensions::types::{UserBashEvent, UserBashEventResult};
+    let handler_error_for_factory = handler_error_command.clone();
+    let invalid_result_for_factory = invalid_result_command.clone();
+    let empty_result_for_factory = empty_result_command.clone();
+    let missing_exit_code_for_factory = missing_exit_code_command.clone();
+    let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
+        let handler_error_command = handler_error_for_factory.clone();
+        let invalid_result_command = invalid_result_for_factory.clone();
+        let empty_result_command = empty_result_for_factory.clone();
+        let missing_exit_code_command = missing_exit_code_for_factory.clone();
+        api
+            .on_user_bash(
+                move |event: UserBashEvent,
+                      _context: crate::core::extensions::ExtensionContext|
+                      -> crate::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<UserBashEventResult>, HandlerError>,
+                > {
+                    let handler_error_command = handler_error_command.clone();
+                    let invalid_result_command = invalid_result_command.clone();
+                    let empty_result_command = empty_result_command.clone();
+                    let missing_exit_code_command = missing_exit_code_command.clone();
+                    Box::pin(async move {
+                        if event.command == handler_error_command {
+                            return Err(HandlerError::new("routing failed"));
+                        }
+                        if event.command == invalid_result_command {
+                            return Ok(Some(UserBashEventResult {
+                                operations: None,
+                                result: Some(pi_js_compat::js_json!({
+                                    "output": "invalid result",
+                                    "exitCode": null,
+                                    "cancelled": false,
+                                    "truncated": false,
+                                })),
+                            }));
+                        }
+                        if event.command == empty_result_command {
+                            return Ok(Some(UserBashEventResult::default()));
+                        }
+                        if event.command == missing_exit_code_command {
+                            return Ok(Some(UserBashEventResult {
+                                operations: None,
+                                result: Some(pi_js_compat::js_json!({
+                                    "output": "handled without exit code",
+                                    "cancelled": false,
+                                    "truncated": false,
+                                    "fullOutputPath": "/tmp/user-bash-result.log",
+                                })),
+                            }));
+                        }
+                        Ok(None)
+                    })
+                },
+            )
+            .unwrap();
+        Box::pin(async { Ok(()) })
+    });
+    factory
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn native_audit_keybindings_file_errors_show_on_startup_and_reload() {
-    tokio::task::LocalSet::new().run_until(async {
-        let agent_dir = tempfile::tempdir().unwrap();
-        let keybindings_path = agent_dir.path().join("keybindings.json");
-        std::fs::write(&keybindings_path, r#"{ "app.model.select": "ctrl+y", }"#).unwrap();
-        let setup = TestModeSetup {
-            cwd: Some(agent_dir.path().display().to_string()),
-            ..Default::default()
-        };
-        let (mode, _, _, _mode_temp) = build_mode_with_extra_providers(
-            StaticResourceLoader::new(),
-            None,
-            SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
-            Vec::new(),
-            serde_json::Map::new(),
-            false,
-            setup,
-        )
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let agent_dir = tempfile::tempdir().unwrap();
+            let keybindings_path = agent_dir.path().join("keybindings.json");
+            std::fs::write(&keybindings_path, r#"{ "app.model.select": "ctrl+y", }"#).unwrap();
+            let setup = TestModeSetup {
+                cwd: Some(agent_dir.path().display().to_string()),
+                ..Default::default()
+            };
+            let (mode, _, _, _mode_temp) = build_mode_with_extra_providers(
+                StaticResourceLoader::new(),
+                None,
+                SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                Vec::new(),
+                serde_json::Map::new(),
+                false,
+                setup,
+            )
+            .await;
+            assert!(mode.keybindings.get_error().is_some());
+            assert!(
+                !mode
+                    .keybindings
+                    .get_keys("app.model.select")
+                    .contains(&JsString::from("ctrl+y"))
+            );
+            let render_chat = || {
+                let messages: Vec<_> = mode
+                    .chat_container
+                    .borrow_mut()
+                    .render(120)
+                    .into_iter()
+                    .map(|line| pi_tui::utils::strip_terminal_sequences(&line).trim())
+                    .filter(|line| !line.is_empty())
+                    .collect();
+                JsString::join(messages, " ")
+            };
+
+            mode.init().await.unwrap();
+            let startup = render_chat();
+            assert!(startup.contains("keybindings.json error:"), "{startup:?}");
+            assert!(startup.contains("using default keybindings"), "{startup:?}");
+
+            mode.chat_container.borrow_mut().clear();
+            mode.handle_reload_command().await;
+            let reload_error = render_chat();
+            assert!(reload_error.contains("keybindings.json error:"), "{reload_error:?}");
+            assert!(reload_error.contains("using default keybindings"), "{reload_error:?}");
+            assert!(
+                !mode
+                    .keybindings
+                    .get_keys("app.model.select")
+                    .contains(&JsString::from("ctrl+y"))
+            );
+
+            std::fs::write(&keybindings_path, r#"{ "app.model.select": "ctrl+y" }"#).unwrap();
+            mode.chat_container.borrow_mut().clear();
+            mode.handle_reload_command().await;
+            assert_eq!(mode.keybindings.get_error(), None);
+            assert_eq!(mode.keybindings.get_keys("app.model.select"), vec!["ctrl+y"]);
+            let recovered = render_chat();
+            assert!(!recovered.contains("keybindings.json error:"), "{recovered:?}");
+            mode.stop().unwrap();
+        })
         .await;
-        assert!(mode.keybindings.get_error().is_some());
-        assert!(!mode.keybindings.get_keys("app.model.select").contains(&JsString::from("ctrl+y")));
-        let render_chat = || {
-            let messages: Vec<_> = mode
-                .chat_container
-                .borrow_mut()
-                .render(120)
-                .into_iter()
-                .map(|line| pi_tui::utils::strip_terminal_sequences(&line).trim())
-                .filter(|line| !line.is_empty())
-                .collect();
-            JsString::join(messages, " ")
-        };
-
-        mode.init().await.unwrap();
-        let startup = render_chat();
-        assert!(startup.contains("keybindings.json error:"), "{startup:?}");
-        assert!(startup.contains("using default keybindings"), "{startup:?}");
-
-        mode.chat_container.borrow_mut().clear();
-        mode.handle_reload_command().await;
-        let reload_error = render_chat();
-        assert!(reload_error.contains("keybindings.json error:"), "{reload_error:?}");
-        assert!(reload_error.contains("using default keybindings"), "{reload_error:?}");
-        assert!(!mode.keybindings.get_keys("app.model.select").contains(&JsString::from("ctrl+y")));
-
-        std::fs::write(&keybindings_path, r#"{ "app.model.select": "ctrl+y" }"#).unwrap();
-        mode.chat_container.borrow_mut().clear();
-        mode.handle_reload_command().await;
-        assert_eq!(mode.keybindings.get_error(), None);
-        assert_eq!(mode.keybindings.get_keys("app.model.select"), vec!["ctrl+y"]);
-        let recovered = render_chat();
-        assert!(!recovered.contains("keybindings.json error:"), "{recovered:?}");
-        mode.stop().unwrap();
-    })
-    .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -673,18 +695,16 @@ async fn native_audit_compaction_flush_delivers_after_a_rejected_command() {
         .run_until(async {
             let (mode, _, faux, _temp) = build_mode().await;
             faux.set_responses(vec![completed_fixture_response("follow-up answered")]);
-            mode.compaction_queued_messages
-                .borrow_mut()
-                .extend([
-                    CompactionQueuedMessage {
-                        text: "/does-not-exist hello".into(),
-                        mode: "steer",
-                    },
-                    CompactionQueuedMessage {
-                        text: "Review the change".into(),
-                        mode: "followUp",
-                    },
-                ]);
+            mode.compaction_queued_messages.borrow_mut().extend([
+                CompactionQueuedMessage {
+                    text: "/does-not-exist hello".into(),
+                    mode: "steer",
+                },
+                CompactionQueuedMessage {
+                    text: "Review the change".into(),
+                    mode: "followUp",
+                },
+            ]);
 
             mode.flush_compaction_queue(false).await;
             mode.session().agent().wait_for_idle().await;

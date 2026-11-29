@@ -127,22 +127,7 @@ async fn extension_setup_and_replacement_rejections_preserve_frozen_order_state_
     for operation in ["setup", "withSession"] {
         for kind in ["native", "raw"] {
             let calls = Arc::new(Mutex::new(Vec::<String>::new()));
-            let events = calls.clone();
-            let harness = build_harness_with_runtime_observer(
-                false,
-                false,
-                false,
-                Some(Arc::new(move |request| {
-                    if request.session_start_event.as_ref().is_some_and(|event| {
-                        event.reason != pi_coding_agent::core::extensions::types::SessionStartReason::Startup
-                    }) {
-                        events.lock().unwrap().push("create".into());
-                    }
-                })),
-                false,
-                Vec::new(),
-            )
-            .await;
+            let harness = observe_callback_creation(&calls).await;
             let source_root = harness._temp.path().join("source-callback");
             std::fs::create_dir(&source_root).unwrap();
             let request = JsValue::Object(JsObject::from([
@@ -152,16 +137,7 @@ async fn extension_setup_and_replacement_rejections_preserve_frozen_order_state_
                 ("value".into(), value.clone()),
             ]));
             let expected = source.request(&request);
-            let events = calls.clone();
-            harness.runtime.set_before_session_invalidate(Some(Arc::new(move || {
-                events.lock().unwrap().push("teardown".into());
-                Ok(())
-            })));
-            let events = calls.clone();
-            harness.runtime.set_rebind_session(Some(Arc::new(move |_| {
-                events.lock().unwrap().push("rebind".into());
-                Box::pin(async { Ok(()) })
-            })));
+            observe_callback_rebind(&harness, &calls);
             let failure = HandlerError::from(rejection(kind, &value));
             let setup: pi_coding_agent::core::extensions::types::SessionSetupCallback = Arc::new({
                 let events = calls.clone();
@@ -230,28 +206,46 @@ async fn extension_setup_and_replacement_rejections_preserve_frozen_order_state_
     }
 }
 
+fn observe_callback_rebind(harness: &Harness, calls: &Arc<Mutex<Vec<String>>>) {
+    let events = calls.clone();
+    harness.runtime.set_before_session_invalidate(Some(Arc::new(move || {
+        events.lock().unwrap().push("teardown".into());
+        Ok(())
+    })));
+    let events = calls.clone();
+    harness.runtime.set_rebind_session(Some(Arc::new(move |_| {
+        events.lock().unwrap().push("rebind".into());
+        Box::pin(async { Ok(()) })
+    })));
+}
+
+async fn observe_callback_creation(calls: &Arc<Mutex<Vec<String>>>) -> Harness {
+    let events = calls.clone();
+    let harness = build_harness_with_runtime_observer(
+        false,
+        false,
+        false,
+        Some(Arc::new(move |request| {
+            if request.session_start_event.as_ref().is_some_and(|event| {
+                event.reason != pi_coding_agent::core::extensions::types::SessionStartReason::Startup
+            }) {
+                events.lock().unwrap().push("create".into());
+            }
+        })),
+        false,
+        Vec::new(),
+    )
+    .await;
+    harness
+}
+
 #[tokio::test]
 async fn setup_writes_across_await_keep_live_state_and_sync_only_on_success_like_frozen() {
-    use pi_coding_agent::core::extensions::types::{HandlerError, NewSessionOptions as ExtensionNewSessionOptions};
+    use pi_coding_agent::core::extensions::types::NewSessionOptions as ExtensionNewSessionOptions;
     let mut source = oracle::TsOracle::spawn("agent-session-runtime-callback-oracle.mts", "packages/coding-agent/src");
     for operation in ["asyncSetup", "asyncSetupReject"] {
         let calls = Arc::new(Mutex::new(Vec::<String>::new()));
-        let events = calls.clone();
-        let harness = build_harness_with_runtime_observer(
-            false,
-            false,
-            false,
-            Some(Arc::new(move |request| {
-                if request.session_start_event.as_ref().is_some_and(|event| {
-                    event.reason != pi_coding_agent::core::extensions::types::SessionStartReason::Startup
-                }) {
-                    events.lock().unwrap().push("create".into());
-                }
-            })),
-            false,
-            Vec::new(),
-        )
-        .await;
+        let harness = observe_callback_creation(&calls).await;
         let root = harness._temp.path().join("source-async-setup");
         std::fs::create_dir(&root).unwrap();
         let value = JsValue::String("setup rejected after await".into());
@@ -261,51 +255,8 @@ async fn setup_writes_across_await_keep_live_state_and_sync_only_on_success_like
             ("kind".into(), JsValue::String("raw".into())),
             ("value".into(), value.clone()),
         ])));
-        let events = calls.clone();
-        harness.runtime.set_before_session_invalidate(Some(Arc::new(move || {
-            events.lock().unwrap().push("teardown".into());
-            Ok(())
-        })));
-        let events = calls.clone();
-        harness.runtime.set_rebind_session(Some(Arc::new(move |_| {
-            events.lock().unwrap().push("rebind".into());
-            Box::pin(async { Ok(()) })
-        })));
-        let events = calls.clone();
-        let setup: pi_coding_agent::core::extensions::types::SessionSetupCallback = Arc::new(move |manager| {
-            events.lock().unwrap().push("setup".into());
-            manager
-                .lock()
-                .unwrap()
-                .append_custom_message_entry(
-                    &"setup_visible".into(),
-                    pi_agent_core::harness::messages::CustomMessageContent::Text("setup payload".into()),
-                    true,
-                    None,
-                )
-                .unwrap();
-            let events = events.clone();
-            let failure = HandlerError::from(rejection("raw", &value));
-            Box::pin(async move {
-                tokio::task::yield_now().await;
-                events.lock().unwrap().push("afterAwait".into());
-                manager
-                    .lock()
-                    .unwrap()
-                    .append_custom_message_entry(
-                        &"setup_after_await".into(),
-                        pi_agent_core::harness::messages::CustomMessageContent::Text("after await".into()),
-                        true,
-                        None,
-                    )
-                    .unwrap();
-                if operation == "asyncSetupReject" {
-                    Err(failure)
-                } else {
-                    Ok(())
-                }
-            })
-        });
+        observe_callback_rebind(&harness, &calls);
+        let setup = async_setup_callback(operation, value, &calls);
         let events = calls.clone();
         let actions = pi_coding_agent::modes::extension_actions::command_context_actions(
             Arc::new(Mutex::new(harness.runtime.session())),
@@ -365,4 +316,48 @@ async fn setup_writes_across_await_keep_live_state_and_sync_only_on_success_like
         ]));
         assert_eq!(actual, expected, "{operation}");
     }
+}
+
+fn async_setup_callback(
+    operation: &'static str,
+    value: JsValue,
+    calls: &Arc<Mutex<Vec<String>>>,
+) -> pi_coding_agent::core::extensions::types::SessionSetupCallback {
+    use pi_coding_agent::core::extensions::types::HandlerError;
+    let events = calls.clone();
+    let setup: pi_coding_agent::core::extensions::types::SessionSetupCallback = Arc::new(move |manager| {
+        events.lock().unwrap().push("setup".into());
+        manager
+            .lock()
+            .unwrap()
+            .append_custom_message_entry(
+                &"setup_visible".into(),
+                pi_agent_core::harness::messages::CustomMessageContent::Text("setup payload".into()),
+                true,
+                None,
+            )
+            .unwrap();
+        let events = events.clone();
+        let failure = HandlerError::from(rejection("raw", &value));
+        Box::pin(async move {
+            tokio::task::yield_now().await;
+            events.lock().unwrap().push("afterAwait".into());
+            manager
+                .lock()
+                .unwrap()
+                .append_custom_message_entry(
+                    &"setup_after_await".into(),
+                    pi_agent_core::harness::messages::CustomMessageContent::Text("after await".into()),
+                    true,
+                    None,
+                )
+                .unwrap();
+            if operation == "asyncSetupReject" {
+                Err(failure)
+            } else {
+                Ok(())
+            }
+        })
+    });
+    setup
 }

@@ -18,31 +18,7 @@ async fn extension_switch_and_fork_preserve_frozen_options_and_success_ui() {
                 let (mode, _terminal, _faux, temp) = build_mode_with_persisted_session().await;
                 mode.bind_extensions().await.unwrap();
                 let session = mode.session();
-                let entry_id = {
-                    let mut manager = session.session_manager();
-                    let id = manager
-                        .append_message(AgentMessage::User(pi_ai::types::UserMessage {
-                            role: pi_ai::types::UserRole::Tag,
-                            content: pi_ai::types::UserContent::Text(seed.clone()),
-                            input_source: None,
-                            provider_native: None,
-                            timestamp: 0.0,
-                        }))
-                        .unwrap();
-                    manager
-                        .append_message(AgentMessage::Assistant(Box::new(AssistantMessage::empty(
-                            "faux", "faux", "faux-1", 1.0,
-                        ))))
-                        .unwrap();
-                    id
-                };
-                mode.editor().borrow_mut().set_text(&"editor before".into()).unwrap();
-                *mode.pending_compaction_summary_edit_id.borrow_mut() = Some("stale".into());
-                *mode.live_compaction_display.borrow_mut() = Some(LiveCompactionDisplay {
-                    entry_id: "stale".into(),
-                    result: compaction_result(None),
-                    timestamp: "2026-10-24T12:34:56.789Z".into(),
-                });
+                let entry_id = seed_transition_session(&mode, &session, &seed);
                 let source_root = temp.path().join("source-options");
                 std::fs::create_dir(&source_root).unwrap();
                 let mut request = JsObject::from([
@@ -113,33 +89,77 @@ async fn extension_switch_and_fork_preserve_frozen_options_and_success_ui() {
                 .await
                 .expect("UI transition drain");
                 let result = task.await.unwrap().unwrap();
-                let mut actual = JsObject::from([
-                    (
-                        "called".into(),
-                        JsValue::Number(called.load(std::sync::atomic::Ordering::SeqCst) as f64),
-                    ),
-                    ("cancelled".into(), JsValue::Bool(result.cancelled)),
-                    (
-                        "messageCount".into(),
-                        JsValue::Number(mode.session().session_manager().build_session_context().messages.len() as f64),
-                    ),
-                ]);
-                if operation != "switch" {
-                    actual.insert(
-                        "editor".into(),
-                        JsValue::String(mode.editor().borrow().get_text().unwrap()),
-                    );
-                    actual.insert(
-                        "summaryCleared".into(),
-                        JsValue::Bool(mode.pending_compaction_summary_edit_id.borrow().is_none()),
-                    );
-                    actual.insert(
-                        "liveCleared".into(),
-                        JsValue::Bool(mode.live_compaction_display.borrow().is_none()),
-                    );
-                }
-                assert_eq!(JsValue::Object(actual), expected, "{operation}");
+                assert_session_transition(&mode, operation, result.cancelled, &called, expected);
             }
         })
         .await;
+}
+
+fn assert_session_transition(
+    mode: &InteractiveMode,
+    operation: &str,
+    cancelled: bool,
+    called: &std::sync::atomic::AtomicUsize,
+    expected: JsValue,
+) {
+    use pi_js_compat::js_json::{JsObject, JsValue};
+    let mut actual = JsObject::from([
+        (
+            "called".into(),
+            JsValue::Number(called.load(std::sync::atomic::Ordering::SeqCst) as f64),
+        ),
+        ("cancelled".into(), JsValue::Bool(cancelled)),
+        (
+            "messageCount".into(),
+            JsValue::Number(mode.session().session_manager().build_session_context().messages.len() as f64),
+        ),
+    ]);
+    if operation != "switch" {
+        actual.insert(
+            "editor".into(),
+            JsValue::String(mode.editor().borrow().get_text().unwrap()),
+        );
+        actual.insert(
+            "summaryCleared".into(),
+            JsValue::Bool(mode.pending_compaction_summary_edit_id.borrow().is_none()),
+        );
+        actual.insert(
+            "liveCleared".into(),
+            JsValue::Bool(mode.live_compaction_display.borrow().is_none()),
+        );
+    }
+    assert_eq!(JsValue::Object(actual), expected, "{operation}");
+}
+
+fn seed_transition_session(
+    mode: &InteractiveMode,
+    session: &crate::core::agent_session::AgentSession,
+    seed: &JsString,
+) -> JsString {
+    let entry_id = {
+        let mut manager = session.session_manager();
+        let id = manager
+            .append_message(AgentMessage::User(pi_ai::types::UserMessage {
+                role: pi_ai::types::UserRole::Tag,
+                content: pi_ai::types::UserContent::Text(seed.clone()),
+                input_source: None,
+                provider_native: None,
+                timestamp: 0.0,
+            }))
+            .unwrap();
+        manager
+            .append_message(AgentMessage::Assistant(Box::new(AssistantMessage::empty(
+                "faux", "faux", "faux-1", 1.0,
+            ))))
+            .unwrap();
+        id
+    };
+    mode.editor().borrow_mut().set_text(&"editor before".into()).unwrap();
+    *mode.pending_compaction_summary_edit_id.borrow_mut() = Some("stale".into());
+    *mode.live_compaction_display.borrow_mut() = Some(LiveCompactionDisplay {
+        entry_id: "stale".into(),
+        result: compaction_result(None),
+        timestamp: "2026-10-24T12:34:56.789Z".into(),
+    });
+    entry_id
 }
