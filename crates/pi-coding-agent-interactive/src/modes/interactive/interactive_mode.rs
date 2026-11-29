@@ -8169,9 +8169,7 @@ impl InteractiveMode {
                 Some(index) => (command.slice(0, index), command.slice(index + 1, command.len()).trim()),
                 None => (command, JsString::default()),
             };
-            let handled = self.handle_slash_command(&name, &args).await?;
-            if handled {
-                self.clear_editor()?;
+            if self.handle_slash_command(&name, &args).await? {
                 return Ok(());
             }
         }
@@ -8381,6 +8379,15 @@ impl InteractiveMode {
         if !args.is_empty() && !accepts_arguments {
             return Ok(false);
         }
+        // Frozen clears the editor before awaiting these long-running commands, so a draft typed meanwhile
+        // survives; the remaining built-ins clear after they finish.
+        let clears_before = ["scoped-models", "model", "clone", "new", "compact", "reload"]
+            .iter()
+            .any(|command| name == *command)
+            || (name == "login" && !args.is_empty());
+        if clears_before {
+            self.clear_editor()?;
+        }
         match name {
             value if value == "hotkeys" => self.handle_hotkeys_command(),
             value if value == "settings" => {
@@ -8430,6 +8437,7 @@ impl InteractiveMode {
             value if value == "continue" => {
                 if self.session().is_streaming() {
                     self.cancel_streaming_and_submit_queued_messages().await?;
+                    return Ok(true);
                 } else {
                     self.clear_editor()?;
                     if let Err(error) = self.session().continue_run().await {
@@ -8448,6 +8456,9 @@ impl InteractiveMode {
             value if value == "arminsayshi" => self.handle_armin_says_hi(),
             value if value == "dementedelves" => self.handle_demented_delves(),
             _ => return self.handle_extension_or_template_command(name, args).await,
+        }
+        if !clears_before {
+            self.clear_editor()?;
         }
         Ok(true)
     }
@@ -9616,6 +9627,14 @@ impl InteractiveMode {
                 self.render_widgets();
                 self.show_loaded_resources(false, false)
                     .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error));
+                let mut chat = self.chat_container.borrow_mut();
+                chat.add_child(component(Spacer::new(1)));
+                chat.add_child(component(Text::new(
+                    with_theme(|theme| theme.fg(ThemeColor::Accent, "\u{2713} New session started")),
+                    1,
+                    1,
+                )));
+                drop(chat);
                 self.ui.request_render();
             }
             Ok(_) => {}
@@ -11069,9 +11088,9 @@ impl InteractiveMode {
                 Box::pin(async move { applied })
             })
         };
+        // Archived keeps recent ordering; named sessions are not promoted there (frozen interactive-mode.ts:5881).
         let archived_loader: SessionListLoader = {
             let session = session.clone();
-            let apply = Rc::clone(&apply);
             let session_dir = session_dir.clone();
             let control_db_path = control_db_path.clone();
             Rc::new(move |_progress: Option<ProgressCallback>| {
@@ -11086,8 +11105,7 @@ impl InteractiveMode {
                         )
                     })
                     .map_err(|error| error.message().clone());
-                let applied = result.map(|sessions| apply(sessions));
-                Box::pin(async move { applied })
+                Box::pin(async move { result })
             })
         };
         (current_loader, all_loader, archived_loader)
@@ -17857,6 +17875,135 @@ mod ui_tests {
                     "description must stay raw UTF-16"
                 );
                 mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn archived_resume_list_keeps_recent_order_without_promoting_names_like_frozen() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, temp) = build_mode().await;
+                let control_db = js_path(&temp.path().join("archived-control.sqlite"));
+                let dir_path = temp.path().join("archived-sessions");
+                let dir = js_path(&dir_path);
+                for (id, name, modified) in [
+                    ("older-named", Some("Old project"), "2026-01-01T00:00:00.000Z"),
+                    ("newer-unnamed", None, "2026-02-01T00:00:00.000Z"),
+                ] {
+                    let metadata =
+                        pi_js_compat::js_json::from_value(&pi_js_compat::js_json::JsValue::from(serde_json::json!({
+                            "sessionPath": dir_path.join(format!("{id}.jsonl")).to_str().unwrap(),
+                            "id": id,
+                            "cwd": "/work",
+                            "name": name,
+                            "archivedAt": "2026-03-01T00:00:00.000Z",
+                            "createdAt": modified,
+                            "modifiedAt": modified,
+                            "messageCount": 1,
+                            "firstMessage": id,
+                        })))
+                        .unwrap();
+                    crate::core::session_control_db::write_session_metadata(&control_db, &metadata).unwrap();
+                }
+                let (_current, _all, archived) =
+                    InteractiveMode::session_list_loaders(&mode.session(), &"/work".into(), &dir, &Some(control_db));
+                let ids: Vec<_> = archived(None).await.unwrap().into_iter().map(|info| info.id).collect();
+                assert_eq!(ids, [JsString::from("newer-unnamed"), JsString::from("older-named")]);
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn new_command_confirms_the_new_session_like_frozen() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                mode.submit(JsString::from("/new")).await.unwrap();
+                let chat =
+                    crate::utils::ansi::strip_ansi(&JsString::join(mode.chat_container.borrow_mut().render(80), "\n"));
+                assert!(chat.contains("\u{2713} New session started"), "{chat:?}");
+                assert_eq!(mode.editor().borrow().get_text().unwrap(), "");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn compact_keeps_a_draft_typed_while_compaction_runs_like_frozen() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let entered = Arc::new(tokio::sync::Notify::new());
+                let release = Arc::new(tokio::sync::Notify::new());
+                let extension_runtime = crate::core::extensions::create_extension_runtime();
+                let factory: crate::core::extensions::ExtensionFactory = Arc::new({
+                    let entered = entered.clone();
+                    let release = release.clone();
+                    move |api| {
+                        let entered = entered.clone();
+                        let release = release.clone();
+                        api.on_session_compaction_source(
+                            move |_: crate::core::extensions::SessionCompactionSourceEvent,
+                                  _: crate::core::extensions::ExtensionContext|
+                                  -> crate::core::extensions::BoxFuture<
+                                'static,
+                                Result<Option<crate::core::extensions::SessionCompactionSourceResult>, HandlerError>,
+                            > {
+                                let entered = entered.clone();
+                                let release = release.clone();
+                                Box::pin(async move {
+                                    entered.notify_one();
+                                    release.notified().await;
+                                    Ok(None)
+                                })
+                            },
+                        )
+                        .unwrap();
+                        Box::pin(async { Ok(()) })
+                    }
+                });
+                let extension = crate::core::extensions::load_extension_from_factory(
+                    factory,
+                    &"/tmp".into(),
+                    Arc::new(crate::core::event_bus::EventBusController::new()),
+                    extension_runtime.clone(),
+                    &"/tmp/held-compaction".into(),
+                )
+                .await
+                .unwrap();
+                let loader = Arc::new(StaticResourceLoader {
+                    extensions: Some(crate::core::extensions::LoadExtensionsResult {
+                        extensions: vec![extension],
+                        errors: Vec::new(),
+                        runtime: extension_runtime,
+                    }),
+                    ..Default::default()
+                });
+                let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
+
+                mode.editor()
+                    .borrow_mut()
+                    .set_text(&JsString::from("/compact"))
+                    .unwrap();
+                let submit_mode = Rc::clone(&mode);
+                let submission =
+                    tokio::task::spawn_local(async move { submit_mode.submit(JsString::from("/compact")).await });
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("compaction should start");
+                mode.editor()
+                    .borrow_mut()
+                    .set_text(&JsString::from("investigate the next step"))
+                    .unwrap();
+                release.notify_one();
+                tokio::time::timeout(Duration::from_secs(10), submission)
+                    .await
+                    .expect("compaction submit should finish")
+                    .expect("submit task")
+                    .unwrap();
+
+                assert_eq!(mode.editor().borrow().get_text().unwrap(), "investigate the next step");
             })
             .await;
     }
