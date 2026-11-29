@@ -40,6 +40,9 @@ debug = false
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+[workspace.lints.clippy]
+too_many_lines = "warn"
+
 [patch.crates-io]
 # Native ECMAScript legacy canonicalization; see vendor/regress/UPSTREAM.json.
 regress = { path = "crates/pi-js-compat/vendor/regress" }
