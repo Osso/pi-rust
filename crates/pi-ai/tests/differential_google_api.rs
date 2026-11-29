@@ -730,13 +730,9 @@ fn token_response(token: &str) -> ScriptedResponse {
     )
 }
 
-#[tokio::test]
-async fn differential_google_generative_ai() {
-    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
-
-    let text = text_events("Hello");
+async fn compare_genai_basic_and_reasoning_models(oracle: &mut TsOracle, text: &[Value]) {
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(0, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .stream(json!({
                 "apiKey": "test-key", "temperature": 0.2, "maxTokens": 100,
@@ -746,100 +742,102 @@ async fn differential_google_generative_ai() {
                 "systemPrompt": "Be nice",
                 "messages": [{"role": "user", "content": "hello", "timestamp": 1}]
             }))
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(1, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .simple()
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     for (id, reasoning) in [(2, "minimal"), (3, "low"), (4, "medium"), (5, "high")] {
         run_scenario(
-            &mut oracle,
+            oracle,
             Scenario::new(id, "google-generative-ai", gemini_model("gemini-2.5-flash"))
                 .reasoning(reasoning)
-                .responses(vec![sse_events_response(&text)]),
+                .responses(vec![sse_events_response(text)]),
         )
         .await;
     }
 
     for (id, reasoning) in [(6, "minimal"), (7, "high")] {
         run_scenario(
-            &mut oracle,
+            oracle,
             Scenario::new(id, "google-generative-ai", gemini_model("gemini-2.5-flash-lite"))
                 .reasoning(reasoning)
-                .responses(vec![sse_events_response(&text)]),
+                .responses(vec![sse_events_response(text)]),
         )
         .await;
     }
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(8, "google-generative-ai", gemini_model("gemini-2.5-pro"))
             .reasoning("high")
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
+}
 
+async fn compare_genai_thinking_options(oracle: &mut TsOracle, text: &[Value]) {
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(9, "google-generative-ai", gemini_model("gemini-3.1-pro-preview"))
             .reasoning("medium")
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(10, "google-generative-ai", gemini_model("gemini-3.1-pro-preview"))
             .reasoning("minimal")
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(11, "google-generative-ai", gemini_model("gemini-3-flash-preview"))
             .reasoning("low")
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(12, "google-generative-ai", gemini_model("gemma-4-26b-a4b-it"))
             .reasoning("high")
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(13, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .reasoning("low")
             .thinking_budgets(json!({"low": 777}))
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(14, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .extra(json!({"thinking": {"enabled": true, "level": "LOW"}}))
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(15, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .extra(json!({"thinking": {"enabled": true, "budgetTokens": -1}}))
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
@@ -850,14 +848,16 @@ async fn differential_google_generative_ai() {
         (19, "gemma-4-26b-a4b-it"),
     ] {
         run_scenario(
-            &mut oracle,
+            oracle,
             Scenario::new(id, "google-generative-ai", gemini_model(model_id))
                 .extra(json!({"thinking": {"enabled": false}}))
-                .responses(vec![sse_events_response(&text)]),
+                .responses(vec![sse_events_response(text)]),
         )
         .await;
     }
+}
 
+async fn compare_genai_thought_and_tool_streams(oracle: &mut TsOracle, text: &[Value]) -> Vec<Value> {
     let thought_events = vec![
         json!({"responseId": "r1", "candidates": [{"content": {"parts": [
             {"text": "think ", "thought": true, "thoughtSignature": "SIG1"}]}}]}),
@@ -867,7 +867,7 @@ async fn differential_google_generative_ai() {
         json!({"candidates": [{"content": {"parts": [{"text": " end"}]}, "finishReason": "STOP"}]}),
     ];
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(20, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .responses(vec![sse_events_response(&thought_events)]),
     )
@@ -879,7 +879,7 @@ async fn differential_google_generative_ai() {
         {"functionCall": {"name": "bash", "args": {"command": "pwd"}}}
     ]}, "finishReason": "STOP"}]})];
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(21, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .responses(vec![sse_events_response(&tool_events)]),
     )
@@ -893,7 +893,7 @@ async fn differential_google_generative_ai() {
             "finishReason": "STOP"}]}),
     ];
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(22, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .responses(vec![sse_events_response(&duplicate_id_events)]),
     )
@@ -904,23 +904,26 @@ async fn differential_google_generative_ai() {
         "tools": [tool("plain", false), tool("strict", true)]
     });
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(23, "google-generative-ai", gemini_model("gemini-3.1-pro-preview"))
             .context(tool_context.clone())
             .extra(json!({"toolChoice": "auto"}))
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(24, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .context(tool_context.clone())
             .extra(json!({"toolChoice": "none"}))
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
+    thought_events
+}
 
+async fn compare_genai_images_usage_and_stop_reasons(oracle: &mut TsOracle, text: &[Value]) {
     let image_context = json!({
         "messages": [
             {"role": "user", "content": [{"type": "text", "text": "look"},
@@ -940,20 +943,20 @@ async fn differential_google_generative_ai() {
         ]
     });
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(25, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .context(image_context.clone())
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     let mut gemini3_image_context = image_context.clone();
     gemini3_image_context["messages"][1]["model"] = json!("gemini-3-pro-preview");
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(26, "google-generative-ai", gemini_model("gemini-3-pro-preview"))
             .context(gemini3_image_context)
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
@@ -966,7 +969,7 @@ async fn differential_google_generative_ai() {
                 "candidatesTokenCount": 5, "thoughtsTokenCount": 2, "totalTokenCount": 17}}),
     ];
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(27, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .responses(vec![sse_events_response(&usage_events)]),
     )
@@ -975,7 +978,7 @@ async fn differential_google_generative_ai() {
     let length_events = vec![json!({"candidates": [{"content": {"parts": [{"text": "x"}]},
         "finishReason": "MAX_TOKENS"}]})];
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(28, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .responses(vec![sse_events_response(&length_events)]),
     )
@@ -984,7 +987,7 @@ async fn differential_google_generative_ai() {
     for (id, reason) in [(29, "SAFETY"), (30, "MALFORMED_FUNCTION_CALL")] {
         let events = vec![json!({"candidates": [{"finishReason": reason}]})];
         run_scenario(
-            &mut oracle,
+            oracle,
             Scenario::new(id, "google-generative-ai", gemini_model("gemini-2.5-flash"))
                 .responses(vec![sse_events_response(&events)]),
         )
@@ -993,7 +996,7 @@ async fn differential_google_generative_ai() {
 
     let unknown_reason = vec![json!({"candidates": [{"finishReason": "NOVEL"}]})];
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(31, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .responses(vec![sse_events_response(&unknown_reason)]),
     )
@@ -1001,14 +1004,16 @@ async fn differential_google_generative_ai() {
 
     let no_reason = vec![json!({"candidates": [{"content": {"parts": [{"text": "x"}]}}]})];
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(32, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .responses(vec![sse_events_response(&no_reason)]),
     )
     .await;
+}
 
+async fn compare_genai_failures_and_abort(oracle: &mut TsOracle, text: &[Value]) {
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(33, "google-generative-ai", gemini_model("gemini-2.5-flash")).responses(vec![
             ScriptedResponse::json(
                 400,
@@ -1019,7 +1024,7 @@ async fn differential_google_generative_ai() {
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(34, "google-generative-ai", gemini_model("gemini-2.5-flash")).responses(vec![ScriptedResponse {
             status: 500,
             headers: vec![("content-type".to_owned(), "text/plain".to_owned())],
@@ -1030,19 +1035,19 @@ async fn differential_google_generative_ai() {
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(35, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .stream(json!({"apiKey": "test-key", "maxRetries": 1}))
             .responses(vec![
                 ScriptedResponse::json(429, r#"{"error":{"message":"rate limited"}}"#)
                     .with_header("retry-after", "0.001"),
-                sse_events_response(&text),
+                sse_events_response(text),
             ]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(36, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .stream(json!({"apiKey": "test-key", "maxRetries": 2}))
             .responses(vec![ScriptedResponse::throw("TypeError", "fetch failed")]),
@@ -1054,7 +1059,7 @@ async fn differential_google_generative_ai() {
         json!({"candidates": [{"content": {"parts": [{"text": " more"}]}, "finishReason": "STOP"}]}),
     ];
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(37, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .abort_after(1)
             .responses(vec![sse_events_response(&abort_events)]),
@@ -1062,35 +1067,46 @@ async fn differential_google_generative_ai() {
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(38, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .pre_aborted()
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(39, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .responses(vec![sse_response(vec![b"data: {\"candidates\":".to_vec()])]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(40, "google-generative-ai", gemini_model("gemini-2.5-flash"))
             .responses(vec![sse_response(vec![b"data: {oops}\n\n".to_vec()])]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(41, "google-generative-ai", gemini_model("gemini-2.5-flash")).responses(vec![sse_response(
             vec![br#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"quota"}}"#.to_vec()],
         )]),
     )
     .await;
+}
 
+#[tokio::test]
+async fn differential_google_generative_ai() {
+    let mut oracle = TsOracle::spawn("google-api-oracle.ts", "packages/ai/src/api");
+
+    let text = text_events("Hello");
+    compare_genai_basic_and_reasoning_models(&mut oracle, &text).await;
+    compare_genai_thinking_options(&mut oracle, &text).await;
+    let thought_events = compare_genai_thought_and_tool_streams(&mut oracle, &text).await;
+    compare_genai_images_usage_and_stop_reasons(&mut oracle, &text).await;
+    compare_genai_failures_and_abort(&mut oracle, &text).await;
     let crlf_payload = format!(
         "event: ping\r\n\r\ndata: {}\r\n\r\n",
         json!({"candidates": [{"content": {"parts": [{"text": "ok"}]}, "finishReason": "STOP"}]})
@@ -1144,67 +1160,61 @@ async fn supplied_tool_ids_that_look_generated_remain_exact() {
     run_scenario(&mut oracle, scenario).await;
 }
 
-#[tokio::test]
-async fn differential_google_vertex() {
-    let mut oracle = TsOracle::spawn_with_environment(
-        "google-api-oracle.ts",
-        "packages/ai/src/api",
-        &[("NODE_TLS_REJECT_UNAUTHORIZED", "0".into())],
-    );
-
-    let text = text_events("Hello");
-    let service_account = service_account_path();
-    let authorized_user = authorized_user_path();
-
+async fn compare_vertex_endpoints_and_credentials(
+    oracle: &mut TsOracle,
+    text: &[Value],
+    service_account: &str,
+    authorized_user: &str,
+) {
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(100, "google-vertex", vertex_model("gemini-3-flash-preview"))
             .stream(json!({"apiKey": "AIzaSyRealKey"}))
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     let mut custom_model = vertex_model("gemini-3-flash-preview");
     custom_model["baseUrl"] = json!("https://proxy.example.com");
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(101, "google-vertex", custom_model.clone())
             .stream(json!({"apiKey": "AIzaSyRealKey"}))
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     let mut versioned_model = vertex_model("gemini-3-flash-preview");
     versioned_model["baseUrl"] = json!("https://proxy.example.com/v1/projects/test-project/locations/global");
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(102, "google-vertex", versioned_model)
             .stream(json!({"apiKey": "AIzaSyRealKey"}))
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(103, "google-vertex", vertex_model("gemini-3-flash-preview"))
             .stream(json!({
                 "project": "test-project", "location": "us-central1",
                 "env": {"GOOGLE_APPLICATION_CREDENTIALS": service_account}
             }))
             .token_responses(vec![token_response("test-token")])
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(104, "google-vertex", vertex_model("gemini-3-flash-preview"))
             .stream(json!({
                 "project": "test-project", "location": "us-central1",
                 "env": {"GOOGLE_APPLICATION_CREDENTIALS": authorized_user}
             }))
             .token_responses(vec![token_response("user-token")])
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
@@ -1214,57 +1224,59 @@ async fn differential_google_vertex() {
         (107, "europe-west4", "https://europe-west4-aiplatform.googleapis.com"),
     ] {
         run_scenario(
-            &mut oracle,
+            oracle,
             Scenario::new(id, "google-vertex", vertex_model("gemini-2.5-flash"))
                 .stream(json!({
                     "project": "test-project", "location": location,
                     "env": {"GOOGLE_APPLICATION_CREDENTIALS": service_account}
                 }))
                 .token_responses(vec![token_response("test-token")])
-                .responses(vec![sse_events_response(&text)]),
+                .responses(vec![sse_events_response(text)]),
         )
         .await;
         let _ = expected;
     }
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(108, "google-vertex", custom_model)
             .stream(json!({
                 "project": "test-project", "location": "us-central1",
                 "env": {"GOOGLE_APPLICATION_CREDENTIALS": service_account}
             }))
             .token_responses(vec![token_response("test-token")])
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
+}
 
+async fn compare_vertex_authenticated_reasoning(oracle: &mut TsOracle, text: &[Value], service_account: &str) {
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(109, "google-vertex", vertex_model("gemini-3-flash-preview"))
             .stream(json!({
                 "apiKey": "<authenticated>", "project": "test-project", "location": "us-central1",
                 "env": {"GOOGLE_APPLICATION_CREDENTIALS": service_account}
             }))
             .token_responses(vec![token_response("test-token")])
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(110, "google-vertex", vertex_model("gemini-3-flash-preview"))
             .stream(json!({
                 "apiKey": "gcp-vertex-credentials", "project": "test-project", "location": "us-central1",
                 "env": {"GOOGLE_APPLICATION_CREDENTIALS": service_account}
             }))
             .token_responses(vec![token_response("test-token")])
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(111, "google-vertex", vertex_model("gemini-3-flash-preview"))
             .reasoning("high")
             .stream(json!({
@@ -1275,55 +1287,57 @@ async fn differential_google_vertex() {
                 }
             }))
             .token_responses(vec![token_response("test-token")])
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(112, "google-vertex", vertex_model("gemini-3-flash-preview"))
             .reasoning("high")
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(113, "google-vertex", vertex_model("gemini-3-flash-preview"))
             .stream(json!({"apiKey": "AIzaSyRealKey"}))
             .extra(json!({"thinking": {"enabled": false}}))
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(114, "google-vertex", vertex_model("gemini-3.1-pro-preview"))
             .stream(json!({"apiKey": "AIzaSyRealKey"}))
             .extra(json!({"thinking": {"enabled": true, "level": "MEDIUM"}}))
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(115, "google-vertex", vertex_model("gemini-2.5-flash"))
             .stream(json!({"apiKey": "AIzaSyRealKey"}))
             .extra(json!({"thinking": {"enabled": true, "budgetTokens": 1024}}))
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
+}
 
+async fn compare_vertex_tools_images_and_retries(oracle: &mut TsOracle, text: &[Value], service_account: &str) {
     let tool_context = json!({
         "messages": [{"role": "user", "content": "Use a tool.", "timestamp": 1}],
         "tools": [tool("strict", true)]
     });
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(116, "google-vertex", vertex_model("gemini-3.1-pro-preview"))
             .stream(json!({"apiKey": "AIzaSyRealKey"}))
             .context(tool_context)
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
@@ -1342,17 +1356,17 @@ async fn differential_google_vertex() {
         ]
     });
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(117, "google-vertex", vertex_model("gemini-3-flash-preview"))
             .stream(json!({"apiKey": "AIzaSyRealKey"}))
             .context(image_context)
-            .responses(vec![sse_events_response(&text)]),
+            .responses(vec![sse_events_response(text)]),
     )
     .await;
 
     let safety_events = vec![json!({"candidates": [{"finishReason": "SAFETY"}]})];
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(118, "google-vertex", vertex_model("gemini-3-flash-preview"))
             .stream(json!({"apiKey": "AIzaSyRealKey"}))
             .responses(vec![sse_events_response(&safety_events)]),
@@ -1360,18 +1374,18 @@ async fn differential_google_vertex() {
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(119, "google-vertex", vertex_model("gemini-3-flash-preview"))
             .stream(json!({"apiKey": "AIzaSyRealKey", "maxRetries": 1}))
             .responses(vec![
                 ScriptedResponse::json(500, r#"{"error":{"message":"boom"}}"#).with_header("retry-after", "0.001"),
-                sse_events_response(&text),
+                sse_events_response(text),
             ]),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(120, "google-vertex", vertex_model("gemini-3-flash-preview"))
             .stream(json!({
                 "project": "test-project", "location": "us-central1", "maxRetries": 1,
@@ -1380,10 +1394,27 @@ async fn differential_google_vertex() {
             .token_responses(vec![token_response("test-token")])
             .responses(vec![
                 ScriptedResponse::json(500, r#"{"error":{"message":"boom"}}"#).with_header("retry-after", "0.001"),
-                sse_events_response(&text),
+                sse_events_response(text),
             ]),
     )
     .await;
+}
+
+#[tokio::test]
+async fn differential_google_vertex() {
+    let mut oracle = TsOracle::spawn_with_environment(
+        "google-api-oracle.ts",
+        "packages/ai/src/api",
+        &[("NODE_TLS_REJECT_UNAUTHORIZED", "0".into())],
+    );
+
+    let text = text_events("Hello");
+    let service_account = service_account_path();
+    let authorized_user = authorized_user_path();
+
+    compare_vertex_endpoints_and_credentials(&mut oracle, &text, &service_account, &authorized_user).await;
+    compare_vertex_authenticated_reasoning(&mut oracle, &text, &service_account).await;
+    compare_vertex_tools_images_and_retries(&mut oracle, &text, &service_account).await;
 }
 
 #[tokio::test]

@@ -462,6 +462,99 @@ impl StreamCase {
         value
     }
 }
+async fn observe_auth_stream_case(
+    case: StreamCase,
+    model: &Model,
+    response: &pi_ai::types::AssistantMessage,
+) -> JsValue {
+    use indexmap::IndexMap;
+    let models = create_models(Default::default());
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    if !case.missing_provider {
+        let api = if case.missing_api {
+            ProviderApi::Map(IndexMap::new())
+        } else {
+            ProviderApi::Single(Arc::new(CapturingStreams {
+                captured: captured.clone(),
+                response: response.clone(),
+            }))
+        };
+        models.set_provider(create_provider(CreateProviderOptions {
+            id: "dynamic".into(),
+            name: Some("metadata name".into()),
+            base_url: Some("http://metadata.invalid".into()),
+            headers: Some(IndexMap::from([("metadata-only".into(), Some("not injected".into()))])),
+            auth: ProviderAuth::api_key(Arc::new(FixedAuth {
+                result: case.auth,
+                rejection: case.rejection,
+            })),
+            models: vec![model.clone()],
+            refresh_models: None,
+            api,
+        }));
+    }
+    let auth = match models.get_auth(model).await {
+        Ok(value) => js_json!({"ok":true,"value":value}),
+        Err(error) => {
+            js_json!({"ok":false,"error":{"kind":"error","value":error.into_callback().thrown_value().value()}})
+        }
+    };
+    let context = Context {
+        system_prompt: None,
+        messages: vec![],
+        tools: None,
+    };
+    let before = pi_ai::request::now_millis() as f64;
+    let messages = vec![
+        models
+            .stream(model.clone(), context.clone(), case.options.clone())
+            .result()
+            .await
+            .unwrap(),
+        models
+            .complete(model.clone(), context.clone(), case.options.clone())
+            .await
+            .unwrap(),
+        models
+            .stream_simple(
+                model.clone(),
+                context.clone(),
+                pi_ai::request::SimpleStreamOptions {
+                    stream: case.options.clone(),
+                    ..Default::default()
+                },
+            )
+            .result()
+            .await
+            .unwrap(),
+        models
+            .complete_simple(
+                model.clone(),
+                context,
+                pi_ai::request::SimpleStreamOptions {
+                    stream: case.options,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap(),
+    ];
+    let after = pi_ai::request::now_millis() as f64;
+    let messages: Vec<_> = messages
+        .into_iter()
+        .map(|mut message| {
+            if message.stop_reason == pi_ai::types::StopReason::Error {
+                assert!(message.timestamp >= before && message.timestamp <= after);
+            } else {
+                assert_eq!(message.timestamp, 1.0);
+            }
+            message.timestamp = 0.0;
+            message
+        })
+        .collect();
+    js_json!({"name":case.name,"auth":auth,"captured":captured.lock().unwrap().clone(),"messages":messages})
+}
+
 #[tokio::test]
 async fn auth_stream_variants_literal_merges_and_lazy_errors_match_source() {
     use indexmap::IndexMap;
@@ -539,93 +632,7 @@ async fn auth_stream_variants_literal_merges_and_lazy_errors_match_source() {
     assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
     let mut actual = Vec::new();
     for case in cases {
-        let models = create_models(Default::default());
-        let captured = Arc::new(Mutex::new(Vec::new()));
-        if !case.missing_provider {
-            let api = if case.missing_api {
-                ProviderApi::Map(IndexMap::new())
-            } else {
-                ProviderApi::Single(Arc::new(CapturingStreams {
-                    captured: captured.clone(),
-                    response: response.clone(),
-                }))
-            };
-            models.set_provider(create_provider(CreateProviderOptions {
-                id: "dynamic".into(),
-                name: Some("metadata name".into()),
-                base_url: Some("http://metadata.invalid".into()),
-                headers: Some(IndexMap::from([("metadata-only".into(), Some("not injected".into()))])),
-                auth: ProviderAuth::api_key(Arc::new(FixedAuth {
-                    result: case.auth,
-                    rejection: case.rejection,
-                })),
-                models: vec![model.clone()],
-                refresh_models: None,
-                api,
-            }));
-        }
-        let auth = match models.get_auth(&model).await {
-            Ok(value) => js_json!({"ok":true,"value":value}),
-            Err(error) => {
-                js_json!({"ok":false,"error":{"kind":"error","value":error.into_callback().thrown_value().value()}})
-            }
-        };
-        let context = Context {
-            system_prompt: None,
-            messages: vec![],
-            tools: None,
-        };
-        let before = pi_ai::request::now_millis() as f64;
-        let messages = vec![
-            models
-                .stream(model.clone(), context.clone(), case.options.clone())
-                .result()
-                .await
-                .unwrap(),
-            models
-                .complete(model.clone(), context.clone(), case.options.clone())
-                .await
-                .unwrap(),
-            models
-                .stream_simple(
-                    model.clone(),
-                    context.clone(),
-                    pi_ai::request::SimpleStreamOptions {
-                        stream: case.options.clone(),
-                        ..Default::default()
-                    },
-                )
-                .result()
-                .await
-                .unwrap(),
-            models
-                .complete_simple(
-                    model.clone(),
-                    context,
-                    pi_ai::request::SimpleStreamOptions {
-                        stream: case.options,
-                        ..Default::default()
-                    },
-                )
-                .await
-                .unwrap(),
-        ];
-        let after = pi_ai::request::now_millis() as f64;
-        let messages: Vec<_> = messages
-            .into_iter()
-            .map(|mut message| {
-                if message.stop_reason == pi_ai::types::StopReason::Error {
-                    assert!(message.timestamp >= before && message.timestamp <= after);
-                } else {
-                    assert_eq!(message.timestamp, 1.0);
-                }
-                message.timestamp = 0.0;
-                message
-            })
-            .collect();
-        actual.push(
-            js_json!({"name":case.name,"auth":auth,"captured":captured.lock().unwrap().clone(),"messages":messages}),
-        );
+        actual.push(observe_auth_stream_case(case, &model, &response).await);
     }
     assert_eq!(JsValue::Array(actual), expected["output"]);
 }

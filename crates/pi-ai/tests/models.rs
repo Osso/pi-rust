@@ -794,32 +794,33 @@ async fn explicit_request_api_key_and_env_resolve_provider_auth() {
     );
 }
 
+struct HeaderAuth;
+impl ApiKeyAuth for HeaderAuth {
+    fn name(&self) -> JsString {
+        "Test".into()
+    }
+    fn resolve(&self, _input: ApiKeyResolveInput) -> BoxFuture<'static, Result<Option<AuthResult>, AuthError>> {
+        Box::pin(async {
+            Ok(Some(AuthResult {
+                auth: ModelAuth {
+                    api_key: Some(("resolved-key".to_owned()).into()),
+                    headers: Some(IndexMap::from([
+                        ("Authorization".into(), Some("Bearer resolved-key".into())),
+                        ("x-a".into(), Some("auth".into())),
+                        ("x-b".into(), Some("auth".into())),
+                    ])),
+                    base_url: Some(("https://auth.test/v1".to_owned()).into()),
+                },
+                env: None,
+                source: None,
+            }))
+        })
+    }
+}
+
 #[tokio::test]
 async fn merges_auth_options_and_keeps_model_headers_for_the_api_adapter() {
     let calls = Arc::new(Mutex::new(Vec::new()));
-    struct HeaderAuth;
-    impl ApiKeyAuth for HeaderAuth {
-        fn name(&self) -> JsString {
-            "Test".into()
-        }
-        fn resolve(&self, _input: ApiKeyResolveInput) -> BoxFuture<'static, Result<Option<AuthResult>, AuthError>> {
-            Box::pin(async {
-                Ok(Some(AuthResult {
-                    auth: ModelAuth {
-                        api_key: Some(("resolved-key".to_owned()).into()),
-                        headers: Some(IndexMap::from([
-                            ("Authorization".into(), Some("Bearer resolved-key".into())),
-                            ("x-a".into(), Some("auth".into())),
-                            ("x-b".into(), Some("auth".into())),
-                        ])),
-                        base_url: Some(("https://auth.test/v1".to_owned()).into()),
-                    },
-                    env: None,
-                    source: None,
-                }))
-            })
-        }
-    }
     let models = models();
     models.set_provider(provider(
         TestProvider::new("p1", vec![test_model("p1", "m1")])
@@ -1043,63 +1044,65 @@ async fn create_provider_dispatches_on_model_api_and_reports_missing_implementat
     );
 }
 
+struct EnvStreams {
+    options: Arc<Mutex<Option<StreamOptions>>>,
+}
+impl ProviderStreams for EnvStreams {
+    fn stream(
+        &self,
+        model: Model,
+        _context: Context,
+        options: StreamOptions,
+    ) -> Result<AssistantMessageEventStream, CallbackError> {
+        *self.options.lock().unwrap() = Some(options);
+        let (sender, stream) = create_assistant_message_event_stream();
+        let message = done_message(&model, "ok");
+        sender.push(AssistantMessageEvent::Start {
+            partial: message.clone(),
+        });
+        sender.push(AssistantMessageEvent::Done {
+            reason: DoneReason::Stop,
+            message: message.clone(),
+        });
+        sender.end(Some(message));
+        Ok(stream)
+    }
+    fn stream_simple(
+        &self,
+        model: Model,
+        context: Context,
+        options: SimpleStreamOptions,
+    ) -> Result<AssistantMessageEventStream, CallbackError> {
+        self.stream(model, context, options.stream)
+    }
+}
+
+struct EnvAuth;
+impl ApiKeyAuth for EnvAuth {
+    fn name(&self) -> JsString {
+        "Test".into()
+    }
+    fn resolve(&self, _input: ApiKeyResolveInput) -> BoxFuture<'static, Result<Option<AuthResult>, AuthError>> {
+        Box::pin(async {
+            Ok(Some(AuthResult {
+                auth: ModelAuth {
+                    api_key: Some(("provider-key".to_owned()).into()),
+                    headers: None,
+                    base_url: None,
+                },
+                env: Some(IndexMap::from([
+                    ("PROVIDER_ONLY".into(), "provider".into()),
+                    ("SHARED".into(), "provider".into()),
+                ])),
+                source: None,
+            }))
+        })
+    }
+}
+
 #[tokio::test]
 async fn applies_resolved_env_to_stream_options() {
-    struct EnvStreams {
-        options: Arc<Mutex<Option<StreamOptions>>>,
-    }
-    impl ProviderStreams for EnvStreams {
-        fn stream(
-            &self,
-            model: Model,
-            _context: Context,
-            options: StreamOptions,
-        ) -> Result<AssistantMessageEventStream, CallbackError> {
-            *self.options.lock().unwrap() = Some(options);
-            let (sender, stream) = create_assistant_message_event_stream();
-            let message = done_message(&model, "ok");
-            sender.push(AssistantMessageEvent::Start {
-                partial: message.clone(),
-            });
-            sender.push(AssistantMessageEvent::Done {
-                reason: DoneReason::Stop,
-                message: message.clone(),
-            });
-            sender.end(Some(message));
-            Ok(stream)
-        }
-        fn stream_simple(
-            &self,
-            model: Model,
-            context: Context,
-            options: SimpleStreamOptions,
-        ) -> Result<AssistantMessageEventStream, CallbackError> {
-            self.stream(model, context, options.stream)
-        }
-    }
     let captured = Arc::new(Mutex::new(None));
-    struct EnvAuth;
-    impl ApiKeyAuth for EnvAuth {
-        fn name(&self) -> JsString {
-            "Test".into()
-        }
-        fn resolve(&self, _input: ApiKeyResolveInput) -> BoxFuture<'static, Result<Option<AuthResult>, AuthError>> {
-            Box::pin(async {
-                Ok(Some(AuthResult {
-                    auth: ModelAuth {
-                        api_key: Some(("provider-key".to_owned()).into()),
-                        headers: None,
-                        base_url: None,
-                    },
-                    env: Some(IndexMap::from([
-                        ("PROVIDER_ONLY".into(), "provider".into()),
-                        ("SHARED".into(), "provider".into()),
-                    ])),
-                    source: None,
-                }))
-            })
-        }
-    }
     let provider = create_provider(CreateProviderOptions {
         id: "env-provider".to_owned(),
         name: None,

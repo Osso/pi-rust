@@ -48,12 +48,9 @@ fn tool_call(id: &str, name: &str) -> Value {
     json!({"type": "toolCall", "id": id, "name": name, "arguments": {"command": "ls"}})
 }
 
-fn scenarios() -> Vec<(Value, Value, &'static str)> {
-    let anthropic = model("github-copilot", "anthropic-messages", "claude-sonnet-4.6", true);
-    let vision_other = model("openai", "openai-responses", "other", true);
-    let text_only = model("openai", "openai-completions", "text-only", false);
-    let mut scenarios = Vec::new();
+type TransformScenario = (Value, Value, &'static str);
 
+fn append_foreign_tool_scenarios(scenarios: &mut Vec<TransformScenario>, anthropic: &Value) {
     scenarios.push((
         json!([
             user("hello", 1),
@@ -122,6 +119,14 @@ fn scenarios() -> Vec<(Value, Value, &'static str)> {
         anthropic.clone(),
         "anthropic",
     ));
+}
+
+fn append_image_and_thinking_scenarios(
+    scenarios: &mut Vec<TransformScenario>,
+    anthropic: &Value,
+    vision_other: &Value,
+    text_only: &Value,
+) {
     scenarios.push((
         json!([
             user(json!([text("look"), image(), image(), text("done")]), 1),
@@ -197,6 +202,9 @@ fn scenarios() -> Vec<(Value, Value, &'static str)> {
         vision_other.clone(),
         "none",
     ));
+}
+
+fn append_tool_history_scenarios(scenarios: &mut Vec<TransformScenario>, anthropic: Value) {
     scenarios.push((
         json!([
             user("run", 1),
@@ -292,6 +300,17 @@ fn scenarios() -> Vec<(Value, Value, &'static str)> {
         anthropic,
         "none",
     ));
+}
+
+fn scenarios() -> Vec<TransformScenario> {
+    let anthropic = model("github-copilot", "anthropic-messages", "claude-sonnet-4.6", true);
+    let vision_other = model("openai", "openai-responses", "other", true);
+    let text_only = model("openai", "openai-completions", "text-only", false);
+    let mut scenarios = Vec::new();
+
+    append_foreign_tool_scenarios(&mut scenarios, &anthropic);
+    append_image_and_thinking_scenarios(&mut scenarios, &anthropic, &vision_other, &text_only);
+    append_tool_history_scenarios(&mut scenarios, anthropic);
     let signed_text = json!([{"type": "text", "text": "signed", "textSignature": "{\"v\":1,\"id\":\"msg_1\"}"}]);
     scenarios.push((
         json!([

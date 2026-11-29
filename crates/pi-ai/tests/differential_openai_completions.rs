@@ -407,13 +407,7 @@ fn compat(value: Value) -> Value {
     value
 }
 
-#[tokio::test]
-async fn repin_usage_accounting_matches_the_frozen_provider_stream() {
-    let mut oracle = TsOracle::spawn(
-        "openai-responses-oracle.ts",
-        "packages/ai/src/api/openai-completions.ts",
-    );
-
+async fn compare_copilot_usage_accounting(oracle: &mut TsOracle) {
     let copilot = model(
         "github-copilot",
         "gemini-2.5-pro",
@@ -425,16 +419,12 @@ async fn repin_usage_accounting_matches_the_frozen_provider_stream() {
     copilot_events[2]["usage"]["completion_tokens"] = json!(40);
     copilot_events[2]["usage"]["completion_tokens_details"] = Value::Null;
     copilot_events[2]["usage"]["reasoning_tokens"] = json!(30);
-    run_scenario(
-        &mut oracle,
-        Scenario::new(300, copilot.clone(), &copilot_events).simple(),
-    )
-    .await;
+    run_scenario(oracle, Scenario::new(300, copilot.clone(), &copilot_events).simple()).await;
 
     let mut nested_reasoning_events = text_events("OK");
     nested_reasoning_events[2]["usage"]["reasoning_tokens"] = json!(30);
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(304, copilot.clone(), &nested_reasoning_events).simple(),
     )
     .await;
@@ -443,11 +433,20 @@ async fn repin_usage_accounting_matches_the_frozen_provider_stream() {
     zero_nested_reasoning_events[2]["usage"]["completion_tokens_details"]["reasoning_tokens"] = json!(0);
     zero_nested_reasoning_events[2]["usage"]["reasoning_tokens"] = json!(30);
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(305, copilot, &zero_nested_reasoning_events).simple(),
     )
     .await;
+}
 
+#[tokio::test]
+async fn repin_usage_accounting_matches_the_frozen_provider_stream() {
+    let mut oracle = TsOracle::spawn(
+        "openai-responses-oracle.ts",
+        "packages/ai/src/api/openai-completions.ts",
+    );
+
+    compare_copilot_usage_accounting(&mut oracle).await;
     let openrouter = model(
         "openrouter",
         "deepseek/deepseek-r1-0528",
@@ -535,66 +534,54 @@ async fn repin_usage_accounting_matches_the_frozen_provider_stream() {
     .await;
 }
 
-#[tokio::test]
-async fn differential_openai_completions() {
-    let mut oracle = TsOracle::spawn(
-        "openai-responses-oracle.ts",
-        "packages/ai/src/api/openai-completions.ts",
-    );
-    let text = text_events("Hello");
-    let openai = model("openai", "gpt-5", "https://api.openai.com/v1", true);
-
+async fn compare_chat_reasoning_provider_options(oracle: &mut TsOracle, text: &[Value], openai: &Value) {
     run_scenario(
-        &mut oracle,
-        Scenario::new(0, openai.clone(), &text).stream(json!({"sessionId": "session-123", "maxTokens": 100})),
+        oracle,
+        Scenario::new(0, openai.clone(), text).stream(json!({"sessionId": "session-123", "maxTokens": 100})),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
-        Scenario::new(1, openai.clone(), &text).extra(json!({"reasoningEffort": "high"})),
+        oracle,
+        Scenario::new(1, openai.clone(), text).extra(json!({"reasoningEffort": "high"})),
     )
     .await;
 
-    run_scenario(&mut oracle, Scenario::new(2, openai.clone(), &text).reasoning("high")).await;
+    run_scenario(oracle, Scenario::new(2, openai.clone(), text).reasoning("high")).await;
 
     let mut extended_levels = openai.clone();
     extended_levels["thinkingLevelMap"] = json!({"max":"max","ultra":"ultra"});
     run_scenario(
-        &mut oracle,
-        Scenario::new(100, extended_levels.clone(), &text).reasoning("max"),
+        oracle,
+        Scenario::new(100, extended_levels.clone(), text).reasoning("max"),
     )
     .await;
-    run_scenario(
-        &mut oracle,
-        Scenario::new(101, extended_levels, &text).reasoning("ultra"),
-    )
-    .await;
+    run_scenario(oracle, Scenario::new(101, extended_levels, text).reasoning("ultra")).await;
 
     let openrouter = model("openrouter", "openai/gpt-5", "https://openrouter.ai/api/v1", true);
     run_scenario(
-        &mut oracle,
-        Scenario::new(3, openrouter.clone(), &text).extra(json!({"reasoningEffort": "high"})),
+        oracle,
+        Scenario::new(3, openrouter.clone(), text).extra(json!({"reasoningEffort": "high"})),
     )
     .await;
-    run_scenario(&mut oracle, Scenario::new(4, openrouter, &text)).await;
+    run_scenario(oracle, Scenario::new(4, openrouter, text)).await;
 
     let deepseek = model("deepseek", "deepseek-chat", "https://api.deepseek.com", true);
     run_scenario(
-        &mut oracle,
-        Scenario::new(5, deepseek.clone(), &text).extra(json!({"reasoningEffort": "low"})),
+        oracle,
+        Scenario::new(5, deepseek.clone(), text).extra(json!({"reasoningEffort": "low"})),
     )
     .await;
     run_scenario(
-        &mut oracle,
-        Scenario::new(6, deepseek, &text).stream(json!({"maxTokens":123,"sessionId":"session"})),
+        oracle,
+        Scenario::new(6, deepseek, text).stream(json!({"maxTokens":123,"sessionId":"session"})),
     )
     .await;
 
     let together = model("together", "together-1", "https://api.together.xyz/v1", true);
     run_scenario(
-        &mut oracle,
-        Scenario::new(7, together, &text).extra(json!({"reasoningEffort": "medium"})),
+        oracle,
+        Scenario::new(7, together, text).extra(json!({"reasoningEffort": "medium"})),
     )
     .await;
 
@@ -604,8 +591,8 @@ async fn differential_openai_completions() {
             "chatTemplateArgs": {"thinking": {"$var": "thinking.effort", "omitWhenOff": true}}})),
     );
     run_scenario(
-        &mut oracle,
-        Scenario::new(8, baseten, &text).extra(json!({"reasoningEffort": "high"})),
+        oracle,
+        Scenario::new(8, baseten, text).extra(json!({"reasoningEffort": "high"})),
     )
     .await;
 
@@ -617,13 +604,15 @@ async fn differential_openai_completions() {
         ),
     );
     run_scenario(
-        &mut oracle,
-        Scenario::new(40, chat_template, &text)
+        oracle,
+        Scenario::new(40, chat_template, text)
             .extra(json!({"reasoningEffort": "high"}))
             .ordered_body_keys(&["chat_template_kwargs"]),
     )
     .await;
+}
 
+async fn compare_chat_thinking_formats(oracle: &mut TsOracle, text: &[Value]) {
     let zai = with_compat(
         model("zai", "glm-4.6", "https://api.z.ai/api/paas/v4", true),
         compat(json!({"thinkingFormat": "zai", "supportsReasoningEffort": true,
@@ -635,8 +624,8 @@ async fn differential_openai_completions() {
             "parameters": {"type": "object", "properties": {"a": {"type": "string"}}}}]
     });
     run_scenario(
-        &mut oracle,
-        Scenario::new(9, zai, &text)
+        oracle,
+        Scenario::new(9, zai, text)
             .context(zai_context)
             .extra(json!({"reasoningEffort": "high"})),
     )
@@ -647,8 +636,8 @@ async fn differential_openai_completions() {
         compat(json!({"thinkingFormat": "qwen", "supportsReasoningEffort": true})),
     );
     run_scenario(
-        &mut oracle,
-        Scenario::new(10, qwen, &text).extra(json!({"reasoningEffort": "low"})),
+        oracle,
+        Scenario::new(10, qwen, text).extra(json!({"reasoningEffort": "low"})),
     )
     .await;
 
@@ -661,25 +650,25 @@ async fn differential_openai_completions() {
         }})),
     );
     run_scenario(
-        &mut oracle,
-        Scenario::new(11, chat_template.clone(), &text).extra(json!({"reasoningEffort": "medium"})),
+        oracle,
+        Scenario::new(11, chat_template.clone(), text).extra(json!({"reasoningEffort": "medium"})),
     )
     .await;
-    run_scenario(&mut oracle, Scenario::new(12, chat_template, &text)).await;
+    run_scenario(oracle, Scenario::new(12, chat_template, text)).await;
 
     let qwen_template = with_compat(
         model("qwen-token-plan", "qwen3", "https://qwen.example.com/v1", true),
         compat(json!({"thinkingFormat": "qwen-chat-template"})),
     );
-    run_scenario(&mut oracle, Scenario::new(13, qwen_template, &text)).await;
+    run_scenario(oracle, Scenario::new(13, qwen_template, text)).await;
 
     let string_thinking = with_compat(
         model("custom", "string-1", "https://example.com/v1", true),
         compat(json!({"thinkingFormat": "string-thinking"})),
     );
     run_scenario(
-        &mut oracle,
-        Scenario::new(14, string_thinking, &text).extra(json!({"reasoningEffort": "high"})),
+        oracle,
+        Scenario::new(14, string_thinking, text).extra(json!({"reasoningEffort": "high"})),
     )
     .await;
 
@@ -688,11 +677,13 @@ async fn differential_openai_completions() {
         compat(json!({"thinkingFormat": "ant-ling"})),
     );
     run_scenario(
-        &mut oracle,
-        Scenario::new(15, ant_ling, &text).extra(json!({"reasoningEffort": "high"})),
+        oracle,
+        Scenario::new(15, ant_ling, text).extra(json!({"reasoningEffort": "high"})),
     )
     .await;
+}
 
+async fn compare_chat_tools_affinity_and_routing(oracle: &mut TsOracle, text: &[Value], openai: &Value) {
     let tool_events = vec![
         json!({"id": "chatcmpl-2", "model": "gpt-5", "choices": [{"index": 0, "finish_reason": null,
             "delta": {"tool_calls": [{"index": 0, "id": "call_1", "type": "function",
@@ -703,7 +694,7 @@ async fn differential_openai_completions() {
             "delta": {"tool_calls": [{"index": 0, "function": {"arguments": ":\"README.md\"}"}}]}}]}),
         json!({"id": "chatcmpl-2", "model": "gpt-5", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}),
     ];
-    run_scenario(&mut oracle, Scenario::new(16, openai.clone(), &tool_events)).await;
+    run_scenario(oracle, Scenario::new(16, openai.clone(), &tool_events)).await;
 
     let grammar_model = with_compat(
         openai.clone(),
@@ -719,15 +710,11 @@ async fn differential_openai_completions() {
              "constrainedSampling": {"type": "grammar", "variants": {"openai_lark": "start: /[a-z]+/"}}}
         ]
     });
-    run_scenario(
-        &mut oracle,
-        Scenario::new(17, grammar_model, &text).context(grammar_context),
-    )
-    .await;
+    run_scenario(oracle, Scenario::new(17, grammar_model, text).context(grammar_context)).await;
 
     run_scenario(
-        &mut oracle,
-        Scenario::new(18, openai.clone(), &text)
+        oracle,
+        Scenario::new(18, openai.clone(), text)
             .stream(json!({"sessionId": "session-123", "cacheRetention": "long", "samplingParams": {"top_p": 0.9}})),
     )
     .await;
@@ -737,8 +724,8 @@ async fn differential_openai_completions() {
         compat(json!({"sendSessionAffinityHeaders": true, "sessionAffinityFormat": "openai"})),
     );
     run_scenario(
-        &mut oracle,
-        Scenario::new(19, affinity_model, &text).stream(json!({"sessionId": "session-affinity"})),
+        oracle,
+        Scenario::new(19, affinity_model, text).stream(json!({"sessionId": "session-affinity"})),
     )
     .await;
 
@@ -747,8 +734,8 @@ async fn differential_openai_completions() {
         compat(json!({"sendSessionAffinityHeaders": true, "sessionAffinityFormat": "openrouter"})),
     );
     run_scenario(
-        &mut oracle,
-        Scenario::new(20, openrouter_affinity, &text).stream(json!({"sessionId": "session-or"})),
+        oracle,
+        Scenario::new(20, openrouter_affinity, text).stream(json!({"sessionId": "session-or"})),
     )
     .await;
 
@@ -762,21 +749,23 @@ async fn differential_openai_completions() {
             "preferred_max_latency": {"p50": 2, "p90": 3}
         }, "vercelGatewayRouting": {"only": ["anthropic"], "order": ["anthropic"]}})),
     );
-    run_scenario(&mut oracle, Scenario::new(21, routing_model, &text)).await;
+    run_scenario(oracle, Scenario::new(21, routing_model, text)).await;
 
     run_scenario(
-        &mut oracle,
-        Scenario::new(22, openai.clone(), &text).responses(vec![ScriptedResponse::json(
+        oracle,
+        Scenario::new(22, openai.clone(), text).responses(vec![ScriptedResponse::json(
             400,
             r#"{"error":{"message":"bad request","type":"invalid_request_error"}}"#,
         )]),
     )
     .await;
+}
 
-    let retry_chunks = sse_chunks(&text, 11);
+async fn compare_chat_retry_and_history_scenarios(oracle: &mut TsOracle, text: &[Value], openai: &Value) {
+    let retry_chunks = sse_chunks(text, 11);
     run_scenario(
-        &mut oracle,
-        Scenario::new(23, openai.clone(), &text)
+        oracle,
+        Scenario::new(23, openai.clone(), text)
             .stream(json!({"maxRetries": 1}))
             .responses(vec![
                 ScriptedResponse::json(429, r#"{"error":{"message":"rate limited"}}"#)
@@ -786,18 +775,18 @@ async fn differential_openai_completions() {
     )
     .await;
 
-    let abort_chunks = sse_chunks(&text, 5);
+    let abort_chunks = sse_chunks(text, 5);
     run_scenario(
-        &mut oracle,
-        Scenario::new(24, openai.clone(), &text).abort_after(abort_chunks.len().min(3)),
+        oracle,
+        Scenario::new(24, openai.clone(), text).abort_after(abort_chunks.len().min(3)),
     )
     .await;
 
-    let mut malformed = sse_chunks(&text, 9);
+    let mut malformed = sse_chunks(text, 9);
     malformed.insert(1, "data: {not json}\n\n".to_owned());
     run_scenario(
-        &mut oracle,
-        Scenario::new(25, openai.clone(), &text).responses(vec![ScriptedResponse::sse(
+        oracle,
+        Scenario::new(25, openai.clone(), text).responses(vec![ScriptedResponse::sse(
             &malformed.iter().map(String::as_str).collect::<Vec<_>>(),
         )]),
     )
@@ -820,11 +809,7 @@ async fn differential_openai_completions() {
              "isError": false, "timestamp": 3}
         ]
     });
-    run_scenario(
-        &mut oracle,
-        Scenario::new(26, openai.clone(), &text).context(image_context),
-    )
-    .await;
+    run_scenario(oracle, Scenario::new(26, openai.clone(), text).context(image_context)).await;
 
     let kimi_model = with_compat(openai.clone(), compat(json!({"deferredToolsMode": "kimi"})));
     let kimi_context = json!({
@@ -848,8 +833,10 @@ async fn differential_openai_completions() {
              "parameters": {"type": "object", "properties": {"value": {"type": "string"}}}}
         ]
     });
-    run_scenario(&mut oracle, Scenario::new(27, kimi_model, &text).context(kimi_context)).await;
+    run_scenario(oracle, Scenario::new(27, kimi_model, text).context(kimi_context)).await;
+}
 
+async fn compare_chat_encrypted_and_cache_scenarios(oracle: &mut TsOracle, text: &[Value], openai: Value) {
     let encrypted_events = vec![
         json!({"id": "chatcmpl-3", "model": "gpt-5", "choices": [{"index": 0, "finish_reason": null,
             "delta": {"tool_calls": [{"index": 0, "id": "call_enc", "type": "function",
@@ -857,7 +844,7 @@ async fn differential_openai_completions() {
                 "reasoning_details": [{"type": "reasoning.encrypted", "id": "call_enc", "data": "opaque"}]}}]}),
         json!({"id": "chatcmpl-3", "model": "gpt-5", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}),
     ];
-    run_scenario(&mut oracle, Scenario::new(28, openai.clone(), &encrypted_events)).await;
+    run_scenario(oracle, Scenario::new(28, openai.clone(), &encrypted_events)).await;
 
     let cache_model = with_compat(
         model(
@@ -883,16 +870,31 @@ async fn differential_openai_completions() {
             "parameters": {"type": "object", "properties": {"a": {"type": "string"}}}}]
     });
     run_scenario(
-        &mut oracle,
-        Scenario::new(29, cache_model, &text)
+        oracle,
+        Scenario::new(29, cache_model, text)
             .context(cache_context)
             .stream(json!({"cacheRetention": "long"})),
     )
     .await;
 
     let no_developer = with_compat(openai, compat(json!({"supportsDeveloperRole": false})));
-    run_scenario(&mut oracle, Scenario::new(30, no_developer, &text)).await;
+    run_scenario(oracle, Scenario::new(30, no_developer, text)).await;
+}
 
+#[tokio::test]
+async fn differential_openai_completions() {
+    let mut oracle = TsOracle::spawn(
+        "openai-responses-oracle.ts",
+        "packages/ai/src/api/openai-completions.ts",
+    );
+    let text = text_events("Hello");
+    let openai = model("openai", "gpt-5", "https://api.openai.com/v1", true);
+
+    compare_chat_reasoning_provider_options(&mut oracle, &text, &openai).await;
+    compare_chat_thinking_formats(&mut oracle, &text).await;
+    compare_chat_tools_affinity_and_routing(&mut oracle, &text, &openai).await;
+    compare_chat_retry_and_history_scenarios(&mut oracle, &text, &openai).await;
+    compare_chat_encrypted_and_cache_scenarios(&mut oracle, &text, openai).await;
     let budget_model = with_compat(
         model("custom", "budget-1", "https://example.com/v1", true),
         compat(json!({"supportsThinkingTokenBudget": true, "thinkingFormat": "openai",

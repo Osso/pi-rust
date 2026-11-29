@@ -321,24 +321,17 @@ async fn run_scenario(oracle: &mut TsOracle, scenario: Scenario) {
     assert_json_eq(&actual, expected, &format!("azure scenario {}", scenario.id));
 }
 
-#[tokio::test]
-async fn differential_azure_openai_responses() {
-    let mut oracle = TsOracle::spawn(
-        "openai-responses-oracle.ts",
-        "packages/ai/src/api/azure-openai-responses.ts",
-    );
-    let text = text_events("Hello");
-
+async fn compare_azure_endpoint_and_context_options(oracle: &mut TsOracle, text: &[Value]) {
     run_scenario(
-        &mut oracle,
-        Scenario::new(0, model("https://example.openai.azure.com"), &text)
+        oracle,
+        Scenario::new(0, model("https://example.openai.azure.com"), text)
             .stream(json!({"sessionId": "session-123", "maxTokens": 4})),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
-        Scenario::new(1, model("https://ignored.example.com"), &text).extra(json!({
+        oracle,
+        Scenario::new(1, model("https://ignored.example.com"), text).extra(json!({
             "azureBaseUrl": "https://custom.example.com/openai/v1/",
             "azureApiVersion": "2025-04-01-preview",
             "azureDeploymentName": "deployment-a",
@@ -349,8 +342,8 @@ async fn differential_azure_openai_responses() {
     .await;
 
     run_scenario(
-        &mut oracle,
-        Scenario::new(2, model("https://example.openai.azure.com"), &text).stream(json!({
+        oracle,
+        Scenario::new(2, model("https://example.openai.azure.com"), text).stream(json!({
             "env": {
                 "AZURE_OPENAI_BASE_URL": "https://env.openai.azure.com/",
                 "AZURE_OPENAI_API_VERSION": "v1-env",
@@ -371,14 +364,14 @@ async fn differential_azure_openai_responses() {
         ]
     });
     run_scenario(
-        &mut oracle,
-        Scenario::new(3, model("https://example.openai.azure.com"), &text).context(tool_context),
+        oracle,
+        Scenario::new(3, model("https://example.openai.azure.com"), text).context(tool_context),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
-        Scenario::new(4, model("https://example.openai.azure.com"), &text).reasoning("medium"),
+        oracle,
+        Scenario::new(4, model("https://example.openai.azure.com"), text).reasoning("medium"),
     )
     .await;
 
@@ -389,10 +382,21 @@ async fn differential_azure_openai_responses() {
         ]
     });
     run_scenario(
-        &mut oracle,
-        Scenario::new(5, model("https://example.openai.azure.com"), &text).context(image_context),
+        oracle,
+        Scenario::new(5, model("https://example.openai.azure.com"), text).context(image_context),
     )
     .await;
+}
+
+#[tokio::test]
+async fn differential_azure_openai_responses() {
+    let mut oracle = TsOracle::spawn(
+        "openai-responses-oracle.ts",
+        "packages/ai/src/api/azure-openai-responses.ts",
+    );
+    let text = text_events("Hello");
+
+    compare_azure_endpoint_and_context_options(&mut oracle, &text).await;
 
     run_scenario(
         &mut oracle,

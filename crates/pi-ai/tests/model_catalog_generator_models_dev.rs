@@ -3,44 +3,8 @@ use pi_ai::model_catalog_generator::{Generator, HttpResponse};
 use pi_js_compat::{js_json, js_json::stringify_lossless};
 use serde_json::{Value, json};
 
-fn fixture() -> Value {
-    let mut data = json!({});
-    for provider in [
-        "amazon-bedrock",
-        "anthropic",
-        "google",
-        "google-vertex",
-        "openai",
-        "groq",
-        "cerebras",
-        "cloudflare-workers-ai",
-        "cloudflare-ai-gateway",
-        "xai",
-        "zai-coding-plan",
-        "mistral",
-        "huggingface",
-        "fireworks-ai",
-        "nvidia",
-        "together",
-        "baseten",
-        "opencode",
-        "opencode-go",
-        "github-copilot",
-        "minimax",
-        "minimax-cn",
-        "kimi-for-coding",
-        "moonshotai",
-        "moonshotai-cn",
-        "xiaomi",
-        "xiaomi-token-plan-cn",
-        "xiaomi-token-plan-ams",
-        "xiaomi-token-plan-sgp",
-        "alibaba-token-plan",
-        "alibaba-token-plan-cn",
-    ] {
-        data[provider] = json!({"models":{"plain":{"tool_call":true,"name":"Example","reasoning":true,"reasoning_options":[{"type":"effort","values":["low","high"]}],"modalities":{"input":["text","image"],"output":["text"]},"cost":{"input":1.25,"output":2,"cache_write":0.5},"limit":{"context":8192,"output":1024}},"no-tools":{"tool_call":false},"deprecated":{"tool_call":true,"status":"deprecated"}}});
-    }
-    for (provider, ids) in [
+fn provider_specific_model_ids() -> [(&'static str, Vec<&'static str>); 14] {
+    [
         (
             "amazon-bedrock",
             vec![
@@ -135,7 +99,47 @@ fn fixture() -> Value {
                 "qwen3.5-plus",
             ],
         ),
+    ]
+}
+
+fn fixture() -> Value {
+    let mut data = json!({});
+    for provider in [
+        "amazon-bedrock",
+        "anthropic",
+        "google",
+        "google-vertex",
+        "openai",
+        "groq",
+        "cerebras",
+        "cloudflare-workers-ai",
+        "cloudflare-ai-gateway",
+        "xai",
+        "zai-coding-plan",
+        "mistral",
+        "huggingface",
+        "fireworks-ai",
+        "nvidia",
+        "together",
+        "baseten",
+        "opencode",
+        "opencode-go",
+        "github-copilot",
+        "minimax",
+        "minimax-cn",
+        "kimi-for-coding",
+        "moonshotai",
+        "moonshotai-cn",
+        "xiaomi",
+        "xiaomi-token-plan-cn",
+        "xiaomi-token-plan-ams",
+        "xiaomi-token-plan-sgp",
+        "alibaba-token-plan",
+        "alibaba-token-plan-cn",
     ] {
+        data[provider] = json!({"models":{"plain":{"tool_call":true,"name":"Example","reasoning":true,"reasoning_options":[{"type":"effort","values":["low","high"]}],"modalities":{"input":["text","image"],"output":["text"]},"cost":{"input":1.25,"output":2,"cache_write":0.5},"limit":{"context":8192,"output":1024}},"no-tools":{"tool_call":false},"deprecated":{"tool_call":true,"status":"deprecated"}}});
+    }
+    for (provider, ids) in provider_specific_model_ids() {
         for id in ids {
             data[provider]["models"][id] = json!({"tool_call":true,"reasoning":true});
         }

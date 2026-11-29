@@ -410,6 +410,24 @@ fn error_tool_result_image_scenarios() -> Vec<Scenario> {
 
 fn scenarios() -> Vec<Scenario> {
     let mut scenarios = Vec::new();
+    append_text_and_fractional_scenarios(&mut scenarios);
+    append_reasoning_and_tool_streams(&mut scenarios);
+    append_cache_and_reasoning_options(&mut scenarios);
+    append_rich_message_scenario(&mut scenarios);
+    append_bearer_and_endpoint_scenarios(&mut scenarios);
+    append_retry_scenario(&mut scenarios);
+    append_service_unavailable_scenario(&mut scenarios);
+    append_stream_failure_scenarios(&mut scenarios);
+    append_profile_and_skip_auth_scenarios(&mut scenarios);
+    append_utf16_tool_replay_scenario(&mut scenarios);
+    scenarios.push(cache_write_1h_scenario());
+    scenarios.extend(stop_reason_scenarios());
+    scenarios.extend(error_tool_result_image_scenarios());
+
+    scenarios
+}
+
+fn append_text_and_fractional_scenarios(scenarios: &mut Vec<Scenario>) {
     scenarios.push(Scenario {
         name: "fractional-interleaved-scratch",
         model: model(),
@@ -461,7 +479,9 @@ fn scenarios() -> Vec<Scenario> {
         capture_payload: false,
         simple: None,
     });
+}
 
+fn append_reasoning_and_tool_streams(scenarios: &mut Vec<Scenario>) {
     let reasoning_body = vec![
         FrameSpec::event("messageStart", json!({"role": "assistant"})),
         FrameSpec::event(
@@ -522,7 +542,9 @@ fn scenarios() -> Vec<Scenario> {
         capture_payload: false,
         simple: None,
     });
+}
 
+fn append_cache_and_reasoning_options(scenarios: &mut Vec<Scenario>) {
     let mut cache_context = context();
     cache_context.system_prompt = Some(("You are helpful.".to_owned()).into());
     let mut cache_options = options();
@@ -589,7 +611,9 @@ fn scenarios() -> Vec<Scenario> {
             simple: None,
         });
     }
+}
 
+fn rich_message_context() -> Context {
     let mut rich_context = context();
     rich_context.messages = vec![
         Message::User(UserMessage {
@@ -663,6 +687,11 @@ fn scenarios() -> Vec<Scenario> {
         "Look up",
         json!({"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}),
     )]);
+    rich_context
+}
+
+fn append_rich_message_scenario(scenarios: &mut Vec<Scenario>) {
+    let rich_context = rich_message_context();
     let mut rich_options = options();
     rich_options.temperature = Some(0.5);
     rich_options.max_tokens = Some(1234.0);
@@ -687,7 +716,9 @@ fn scenarios() -> Vec<Scenario> {
         capture_payload: false,
         simple: None,
     });
+}
 
+fn append_bearer_and_endpoint_scenarios(scenarios: &mut Vec<Scenario>) {
     let mut bearer_options = options();
     bearer_options.request.api_key = Some(("bedrock-api-key".to_owned()).into());
     scenarios.push(Scenario {
@@ -741,7 +772,9 @@ fn scenarios() -> Vec<Scenario> {
         capture_payload: false,
         simple: None,
     });
+}
 
+fn append_retry_scenario(scenarios: &mut Vec<Scenario>) {
     let error_script = vec![
         ResponseSpec::http(
             429,
@@ -792,7 +825,9 @@ fn scenarios() -> Vec<Scenario> {
         capture_payload: false,
         simple: None,
     });
+}
 
+fn append_service_unavailable_scenario(scenarios: &mut Vec<Scenario>) {
     scenarios.push(Scenario {
         name: "service-unavailable",
         model: model(),
@@ -843,7 +878,9 @@ fn scenarios() -> Vec<Scenario> {
         capture_payload: false,
         simple: None,
     });
+}
 
+fn append_stream_failure_scenarios(scenarios: &mut Vec<Scenario>) {
     scenarios.push(Scenario {
         name: "gateway-plain-error",
         model: model(),
@@ -913,7 +950,9 @@ fn scenarios() -> Vec<Scenario> {
         capture_payload: false,
         simple: None,
     });
+}
 
+fn append_profile_and_skip_auth_scenarios(scenarios: &mut Vec<Scenario>) {
     let credentials_path = std::env::temp_dir().join(format!("pi-bedrock-diff-{}", std::process::id()));
     std::fs::create_dir_all(&credentials_path).expect("temp dir");
     let credentials_file = credentials_path.join("credentials");
@@ -973,7 +1012,9 @@ fn scenarios() -> Vec<Scenario> {
         capture_payload: false,
         simple: None,
     });
+}
 
+fn append_utf16_tool_replay_scenario(scenarios: &mut Vec<Scenario>) {
     let replay_model = model();
     let mut replay = AssistantMessage::empty(&replay_model.api, &replay_model.provider, &replay_model.id, 0.0);
     replay.stop_reason = StopReason::ToolUse;
@@ -999,12 +1040,6 @@ fn scenarios() -> Vec<Scenario> {
         capture_payload: true,
         simple: None,
     });
-
-    scenarios.push(cache_write_1h_scenario());
-    scenarios.extend(stop_reason_scenarios());
-    scenarios.extend(error_tool_result_image_scenarios());
-
-    scenarios
 }
 
 fn scenario_to_oracle_request(id: usize, scenario: &Scenario) -> Value {
@@ -1233,8 +1268,8 @@ fn parse_amz_date(value: &str) -> i64 {
     (days * 86_400 + hour * 3600 + minute * 60 + second) * 1000
 }
 
-fn verify_signature(scenario: &Scenario, oracle_request: &Value) {
-    let bearer_token = scenario
+fn scenario_bearer_token(scenario: &Scenario) -> Option<pi_js_compat::js_json::JsString> {
+    scenario
         .options
         .extra
         .get("bearerToken")
@@ -1267,7 +1302,11 @@ fn verify_signature(scenario: &Scenario, oracle_request: &Value) {
                 .filter(|value| !value.is_empty())
                 .cloned()
                 .map(Into::into)
-        });
+        })
+}
+
+fn verify_signature(scenario: &Scenario, oracle_request: &Value) {
+    let bearer_token = scenario_bearer_token(scenario);
     if let Some(api_key) = bearer_token {
         assert_eq!(
             oracle_request["headers"]["Authorization"].as_str(),

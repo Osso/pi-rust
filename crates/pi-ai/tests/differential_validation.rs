@@ -21,8 +21,26 @@ fn case(name: &str, schema: Value, arguments: Value) -> Value {
     })
 }
 
+fn object_with(properties: Value, required: Value) -> Value {
+    json!({ "t": "object", "properties": properties, "options": { "required": required } })
+}
+
 fn cases() -> Vec<Value> {
-    let object_with = |properties: Value, required: Value| json!({ "t": "object", "properties": properties, "options": { "required": required } });
+    let mut fixtures = typebox_primitive_cases();
+    fixtures.extend(typebox_collection_and_literal_cases());
+    fixtures.extend(typebox_union_and_reference_cases());
+    fixtures.extend(typebox_constraint_and_optional_cases());
+    fixtures.extend(plain_coercion_and_union_cases());
+    fixtures.extend(plain_conditional_and_reference_cases());
+    fixtures.extend(plain_scalar_and_array_constraint_cases());
+    fixtures.extend(plain_object_constraint_cases());
+    fixtures.extend(plain_error_format_and_dependency_cases());
+    fixtures.extend(plain_reference_and_unicode_cases());
+    fixtures.extend(plain_schema_dependency_and_format_cases());
+    fixtures
+}
+
+fn typebox_primitive_cases() -> Vec<Value> {
     vec![
         // -------------------------------------------------------------
         // TypeBox-built schemas: `Value.Convert`
@@ -89,6 +107,11 @@ fn cases() -> Vec<Value> {
             typebox(object_with(json!({ "value": { "t": "string" } }), json!(["value"]))),
             json!({ "value": null }),
         ),
+    ]
+}
+
+fn typebox_collection_and_literal_cases() -> Vec<Value> {
+    vec![
         case(
             "typebox-array-wraps-scalar",
             typebox(object_with(
@@ -145,6 +168,11 @@ fn cases() -> Vec<Value> {
             )),
             json!({ "value": 5 }),
         ),
+    ]
+}
+
+fn typebox_union_and_reference_cases() -> Vec<Value> {
+    vec![
         case(
             "typebox-nullable-union-null",
             typebox(object_with(
@@ -229,6 +257,11 @@ fn cases() -> Vec<Value> {
             })),
             json!({ "v": "1", "next": { "v": "2" } }),
         ),
+    ]
+}
+
+fn typebox_constraint_and_optional_cases() -> Vec<Value> {
+    vec![
         case(
             "typebox-unresolved-ref",
             typebox(object_with(
@@ -299,6 +332,11 @@ fn cases() -> Vec<Value> {
             })),
             json!({ "path": "file.txt", "offset": null, "nullable": null, "metadata": { "enabled": null } }),
         ),
+    ]
+}
+
+fn plain_coercion_and_union_cases() -> Vec<Value> {
+    vec![
         // -------------------------------------------------------------
         // Plain JSON schemas: AJV-compatible coercion + full validation
         // -------------------------------------------------------------
@@ -385,6 +423,11 @@ fn cases() -> Vec<Value> {
             })),
             json!({}),
         ),
+    ]
+}
+
+fn plain_conditional_and_reference_cases() -> Vec<Value> {
+    vec![
         case(
             "plain-not",
             plain(json!({
@@ -457,6 +500,11 @@ fn cases() -> Vec<Value> {
             })),
             json!({ "constant": 4, "choice": "c" }),
         ),
+    ]
+}
+
+fn plain_scalar_and_array_constraint_cases() -> Vec<Value> {
+    vec![
         case(
             "plain-string-constraints",
             plain(json!({
@@ -547,6 +595,11 @@ fn cases() -> Vec<Value> {
             })),
             json!({ "value": [1, "x", true] }),
         ),
+    ]
+}
+
+fn plain_object_constraint_cases() -> Vec<Value> {
+    vec![
         case(
             "plain-object-constraints",
             plain(json!({
@@ -624,6 +677,11 @@ fn cases() -> Vec<Value> {
                 "f": {}, "g": {}, "h": {}, "i": {}, "j": {}
             }),
         ),
+    ]
+}
+
+fn plain_error_format_and_dependency_cases() -> Vec<Value> {
+    vec![
         case(
             "plain-number-formatting",
             plain(json!({
@@ -710,6 +768,11 @@ fn cases() -> Vec<Value> {
             })),
             json!({ "a.b": 1, "c+d": "x", "aXb": "not additional", "extra": "nope" }),
         ),
+    ]
+}
+
+fn plain_reference_and_unicode_cases() -> Vec<Value> {
+    vec![
         case(
             "plain-number-formatting-small",
             plain(json!({
@@ -783,6 +846,11 @@ fn cases() -> Vec<Value> {
             })),
             json!({ "known": "x", "extra": "nope" }),
         ),
+    ]
+}
+
+fn plain_schema_dependency_and_format_cases() -> Vec<Value> {
+    vec![
         case(
             "plain-dependencies-schema",
             plain(json!({
@@ -1009,8 +1077,7 @@ fn tool_call_lookup_matches_the_pinned_typescript_module() {
     }
 }
 
-#[test]
-fn optional_nulls_and_union_order_match_the_frozen_source() {
+fn optional_null_fixtures() -> Vec<Value> {
     let mut fixtures = Vec::new();
     for (name, plain_schema, typebox_schema) in [
         ("string", json!({"type":"string"}), json!({"t":"string"})),
@@ -1062,6 +1129,12 @@ fn optional_nulls_and_union_order_match_the_frozen_source() {
             ));
         }
     }
+    fixtures
+}
+
+#[test]
+fn optional_nulls_and_union_order_match_the_frozen_source() {
+    let mut fixtures = optional_null_fixtures();
     for keyword in ["anyOf", "oneOf"] {
         for (name, arms, input) in [
             (
@@ -1169,12 +1242,8 @@ fn nullable_array_matches_the_current_pinned_source() {
     }
 }
 
-#[test]
-fn lossless_utf16_validation_matches_frozen_typescript() {
-    use pi_ai::utils::validation::{schema_error_lines, validate_arguments};
-    use pi_js_compat::js_json;
-    use pi_js_compat::js_json::{JsString, JsValue, parse_lossless};
-
+fn utf16_string_fixtures() -> Vec<pi_js_compat::js_json::JsValue> {
+    use pi_js_compat::{js_json, js_json::parse_lossless};
     let strings = [
         r#""\ud800""#,
         r#""\udc00""#,
@@ -1212,6 +1281,11 @@ fn lossless_utf16_validation_matches_frozen_typescript() {
             );
         }
     }
+    fixtures
+}
+
+fn append_utf16_schema_fixtures(fixtures: &mut Vec<pi_js_compat::js_json::JsValue>) {
+    use pi_js_compat::{js_json, js_json::parse_lossless};
     for (name, schema, arguments) in [
         (
             "unicode-pattern-property",
@@ -1296,6 +1370,10 @@ fn lossless_utf16_validation_matches_frozen_typescript() {
     ] {
         fixtures.push(js_json!({"name":name,"kind":"plain","schema":parse_lossless(schema).unwrap(),"arguments":parse_lossless(arguments).unwrap()}));
     }
+}
+
+fn append_utf16_typebox_fixtures(fixtures: &mut Vec<pi_js_compat::js_json::JsValue>) {
+    use pi_js_compat::{js_json, js_json::parse_lossless};
     fixtures.push(js_json!({"name":"nonunicode-record-conversion","kind":"typebox",
         "schema":{"t":"object","properties":{"value":{"t":"record","key":{"t":"string","options":{"pattern":"^..$"}},"value":{"t":"number"}}}},
         "arguments":{"value":{"😀":"42"}}}));
@@ -1312,6 +1390,13 @@ fn lossless_utf16_validation_matches_frozen_typescript() {
                 "schema":{"t":"object","properties":{"value":{"t":kind}}},"arguments":{"value":parse_lossless(text).unwrap()}}));
         }
     }
+}
+
+fn append_utf16_format_fixtures(fixtures: &mut Vec<pi_js_compat::js_json::JsValue>) {
+    use pi_js_compat::{
+        js_json,
+        js_json::{JsValue, parse_lossless},
+    };
     for (format, valid, invalid) in [
         ("date", "2024-02-29", "2023-02-29"),
         ("time", "23:59:60Z", "25:00:00Z"),
@@ -1344,6 +1429,18 @@ fn lossless_utf16_validation_matches_frozen_typescript() {
                 "schema":{"type":"object","properties":{"value":{"type":"string","format":format}}},"arguments":{"value":value}}));
         }
     }
+}
+
+#[test]
+fn lossless_utf16_validation_matches_frozen_typescript() {
+    use pi_ai::utils::validation::{schema_error_lines, validate_arguments};
+    use pi_js_compat::js_json;
+    use pi_js_compat::js_json::{JsString, JsValue, parse_lossless};
+
+    let mut fixtures = utf16_string_fixtures();
+    append_utf16_schema_fixtures(&mut fixtures);
+    append_utf16_typebox_fixtures(&mut fixtures);
+    append_utf16_format_fixtures(&mut fixtures);
     let mut oracle = oracle::TsOracle::spawn("validation-oracle.ts", "packages/ai/src/utils/validation.ts");
     let response = oracle.request(&js_json!({"id":1,"operation":"validate_tool_arguments","cases":fixtures}));
     assert_eq!(response["ok"], JsValue::Bool(true), "{response:?}");

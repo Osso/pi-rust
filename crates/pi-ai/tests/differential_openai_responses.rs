@@ -419,34 +419,30 @@ fn model_with_compat(provider: &str, id: &str, compat: Value) -> Value {
     model
 }
 
-#[tokio::test]
-async fn differential_openai_responses_stream() {
-    let mut oracle = TsOracle::spawn("openai-responses-oracle.ts", "packages/ai/src/api/openai-responses.ts");
-
-    let text = text_events("Hello");
+async fn compare_responses_message_and_tool_options(oracle: &mut TsOracle, text: &[Value]) {
     run_scenario(
-        &mut oracle,
-        Scenario::new(0, base_model("openai", "gpt-5.5", true), &text)
+        oracle,
+        Scenario::new(0, base_model("openai", "gpt-5.5", true), text)
             .stream(json!({"sessionId": "session-123", "maxTokens": 5})),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
-        Scenario::new(1, base_model("github-copilot", "gpt-5-mini", true), &text),
+        oracle,
+        Scenario::new(1, base_model("github-copilot", "gpt-5-mini", true), text),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
-        Scenario::new(2, base_model("openai", "gpt-5.5", true), &text)
+        oracle,
+        Scenario::new(2, base_model("openai", "gpt-5.5", true), text)
             .extra(json!({"reasoningEffort": "high", "reasoningSummary": "concise"})),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
-        Scenario::new(3, base_model("openai", "gpt-5.5", true), &text).reasoning("high"),
+        oracle,
+        Scenario::new(3, base_model("openai", "gpt-5.5", true), text).reasoning("high"),
     )
     .await;
 
@@ -461,7 +457,7 @@ async fn differential_openai_responses_stream() {
              "constrainedSampling": {"type": "json_schema", "strict": "prefer"}}
         ]
     });
-    run_scenario(&mut oracle, Scenario::new(4, tool_model, &text).context(tool_context)).await;
+    run_scenario(oracle, Scenario::new(4, tool_model, text).context(tool_context)).await;
 
     let grammar_model = model_with_compat(
         "openai",
@@ -476,11 +472,7 @@ async fn differential_openai_responses_stream() {
              "constrainedSampling": {"type": "grammar", "variants": {"openai_lark": "start: /[a-z]+/"}}}
         ]
     });
-    run_scenario(
-        &mut oracle,
-        Scenario::new(5, grammar_model, &text).context(grammar_context),
-    )
-    .await;
+    run_scenario(oracle, Scenario::new(5, grammar_model, text).context(grammar_context)).await;
 
     let tool_events = vec![
         json!({"type": "response.output_item.added", "output_index": 0,
@@ -495,41 +487,51 @@ async fn differential_openai_responses_stream() {
         json!({"type": "response.completed", "response": {"id": "resp_tool", "status": "completed"}}),
     ];
     run_scenario(
-        &mut oracle,
+        oracle,
         Scenario::new(6, base_model("openai", "gpt-5.5", true), &tool_events),
     )
     .await;
+}
 
+async fn compare_responses_cache_and_service_options(oracle: &mut TsOracle, text: &[Value]) {
     run_scenario(
-        &mut oracle,
-        Scenario::new(7, base_model("openai", "gpt-5.5", true), &text).extra(json!({"serviceTier": "flex"})),
+        oracle,
+        Scenario::new(7, base_model("openai", "gpt-5.5", true), text).extra(json!({"serviceTier": "flex"})),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
-        Scenario::new(8, base_model("openai", "gpt-5.5", true), &text)
+        oracle,
+        Scenario::new(8, base_model("openai", "gpt-5.5", true), text)
             .stream(json!({"sessionId": "session-123", "cacheRetention": "long"})),
     )
     .await;
 
     let explicit_cache_model = model_with_compat("openai", "gpt-5.5", json!({"supportsExplicitPromptCacheMode": true}));
     run_scenario(
-        &mut oracle,
-        Scenario::new(9, explicit_cache_model, &text)
+        oracle,
+        Scenario::new(9, explicit_cache_model, text)
             .stream(json!({"sessionId": "session-123", "cacheRetention": "none"})),
     )
     .await;
 
     run_scenario(
-        &mut oracle,
-        Scenario::new(10, base_model("openrouter", "openai/gpt-5.5", true), &text)
+        oracle,
+        Scenario::new(10, base_model("openrouter", "openai/gpt-5.5", true), text)
             .stream(json!({"sessionId": "session-proxy"})),
     )
     .await;
 
-    run_scenario(&mut oracle, Scenario::new(11, base_model("xai", "grok-4", true), &text)).await;
+    run_scenario(oracle, Scenario::new(11, base_model("xai", "grok-4", true), text)).await;
+}
 
+#[tokio::test]
+async fn differential_openai_responses_stream() {
+    let mut oracle = TsOracle::spawn("openai-responses-oracle.ts", "packages/ai/src/api/openai-responses.ts");
+
+    let text = text_events("Hello");
+    compare_responses_message_and_tool_options(&mut oracle, &text).await;
+    compare_responses_cache_and_service_options(&mut oracle, &text).await;
     run_scenario(
         &mut oracle,
         Scenario::new(12, base_model("openai", "gpt-5.5", true), &text).responses(vec![ScriptedResponse::json(

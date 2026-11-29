@@ -151,6 +151,91 @@ fn api_ids() -> Vec<String> {
         .collect()
 }
 
+fn run_dispatch_case(case: &Value) -> Value {
+    let name = case["name"].as_str().expect("name");
+    let api = case["api"].as_str().expect("api");
+    let provider = case["provider"].as_str().expect("provider");
+    let model_id = case["modelId"].as_str().expect("modelId");
+    let simple = case["simple"].as_bool().unwrap_or(false);
+    let options = &case["options"];
+
+    reset_api_providers();
+    let seen: Seen = Seen::default();
+    register_api_provider(fake_provider(api, Arc::clone(&seen)), None);
+    let request_model = model(api, provider, model_id);
+    let api_key = options["apiKey"].as_str().map(str::to_owned);
+    let env = options["env"].as_object().map(|env| {
+        env.iter()
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    pi_js_compat::js_json::JsString::from(value.as_str().expect("env value")),
+                )
+            })
+            .collect::<ProviderEnv>()
+    });
+    let reasoning = options["reasoning"].as_str().map(|level| match level {
+        "minimal" => ThinkingLevel::Minimal,
+        "low" => ThinkingLevel::Low,
+        "medium" => ThinkingLevel::Medium,
+        "high" => ThinkingLevel::High,
+        "xhigh" => ThinkingLevel::Xhigh,
+        "max" => ThinkingLevel::Max,
+        "ultra" => ThinkingLevel::Ultra,
+        other => panic!("unknown thinking level {other}"),
+    });
+    let request = ProviderRequestOptions {
+        api_key: api_key.map(pi_js_compat::js_json::JsString::from),
+        env,
+        ..ProviderRequestOptions::default()
+    };
+    let message = if simple {
+        runtime()
+            .block_on(pi_ai::compat::complete_simple(
+                request_model,
+                context(),
+                SimpleStreamOptions {
+                    stream: StreamOptions {
+                        request,
+                        ..StreamOptions::default()
+                    },
+                    reasoning,
+                    ..SimpleStreamOptions::default()
+                },
+            ))
+            .expect("completeSimple")
+    } else {
+        runtime()
+            .block_on(complete(
+                request_model,
+                context(),
+                StreamOptions {
+                    request,
+                    ..StreamOptions::default()
+                },
+            ))
+            .expect("complete")
+    };
+    let seen: Vec<Value> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(api_key, reasoning)| {
+            json!({
+                "apiKey": api_key,
+                "reasoning": reasoning.map(|level| serde_json::to_value(level).expect("thinking level")),
+            })
+        })
+        .collect();
+    json!({
+        "name": name,
+        "seen": seen,
+        "content": message.content,
+        "stopReason": serde_json::to_value(message.stop_reason).expect("stop reason"),
+        "errorMessage": message.error_message,
+    })
+}
+
 #[test]
 fn dispatch_injects_env_keys_like_the_pinned_typescript_module() {
     let _guard = serial();
@@ -171,88 +256,7 @@ fn dispatch_injects_env_keys_like_the_pinned_typescript_module() {
 
     let mut results = Vec::new();
     for case in cases.as_array().expect("cases") {
-        let name = case["name"].as_str().expect("name");
-        let api = case["api"].as_str().expect("api");
-        let provider = case["provider"].as_str().expect("provider");
-        let model_id = case["modelId"].as_str().expect("modelId");
-        let simple = case["simple"].as_bool().unwrap_or(false);
-        let options = &case["options"];
-
-        reset_api_providers();
-        let seen: Seen = Seen::default();
-        register_api_provider(fake_provider(api, Arc::clone(&seen)), None);
-        let request_model = model(api, provider, model_id);
-        let api_key = options["apiKey"].as_str().map(str::to_owned);
-        let env = options["env"].as_object().map(|env| {
-            env.iter()
-                .map(|(name, value)| {
-                    (
-                        name.clone(),
-                        pi_js_compat::js_json::JsString::from(value.as_str().expect("env value")),
-                    )
-                })
-                .collect::<ProviderEnv>()
-        });
-        let reasoning = options["reasoning"].as_str().map(|level| match level {
-            "minimal" => ThinkingLevel::Minimal,
-            "low" => ThinkingLevel::Low,
-            "medium" => ThinkingLevel::Medium,
-            "high" => ThinkingLevel::High,
-            "xhigh" => ThinkingLevel::Xhigh,
-            "max" => ThinkingLevel::Max,
-            "ultra" => ThinkingLevel::Ultra,
-            other => panic!("unknown thinking level {other}"),
-        });
-        let request = ProviderRequestOptions {
-            api_key: api_key.map(pi_js_compat::js_json::JsString::from),
-            env,
-            ..ProviderRequestOptions::default()
-        };
-        let message = if simple {
-            runtime()
-                .block_on(pi_ai::compat::complete_simple(
-                    request_model,
-                    context(),
-                    SimpleStreamOptions {
-                        stream: StreamOptions {
-                            request,
-                            ..StreamOptions::default()
-                        },
-                        reasoning,
-                        ..SimpleStreamOptions::default()
-                    },
-                ))
-                .expect("completeSimple")
-        } else {
-            runtime()
-                .block_on(complete(
-                    request_model,
-                    context(),
-                    StreamOptions {
-                        request,
-                        ..StreamOptions::default()
-                    },
-                ))
-                .expect("complete")
-        };
-        let seen: Vec<Value> = seen
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(api_key, reasoning)| {
-                json!({
-                    "apiKey": api_key,
-                    "reasoning": reasoning.map(|level| serde_json::to_value(level).expect("thinking level")),
-                })
-            })
-            .collect();
-        results.push(json!({
-            "name": name,
-            "seen": seen,
-            "content": message.content,
-            "stopReason": serde_json::to_value(message.stop_reason).expect("stop reason"),
-            "errorMessage": message.error_message,
-        }));
+        results.push(run_dispatch_case(case));
     }
     reset_api_providers();
     assert_eq!(expected["output"]["results"], Value::Array(results));

@@ -20,6 +20,51 @@ fn metadata_matches_current_pin_without_old_only_fields() {
     assert_eq!(actual, expected["result"]);
 }
 
+const METADATA_MODEL_IDS: &[&str] = &[
+    "plain",
+    "gpt-5.1",
+    "gpt-5.4",
+    "gpt-5.5",
+    "gpt-5.5-pro",
+    "gpt-5.6-sol",
+    "gpt-6-astra",
+    "claude-opus-4.6",
+    "claude-opus-4.7",
+    "claude-opus-4.8",
+    "claude-sonnet-4.6",
+    "claude-sonnet-5-5",
+    "claude-haiku-5.5",
+    "claude-fable-5",
+    "mythos-5",
+    "deepseek-v4-flash",
+    "gemini-3.7-flash",
+    "google/gemini-2.5-pro",
+    "google/gemini-3.1-pro",
+    "google/gemini-3.5-flash",
+    "google/gemini-3.4-flash",
+    "google/gemini-4-pro",
+    "GOOGLE/GEMINI-3.5-FLASH",
+    "other/gemini-2.5-pro",
+    "GEMINI-3.1-PRO",
+    "gemini-3.१-pro",
+    "gemini-flash-lite-latest",
+    "gemma-4-model",
+    "qwen/qwen3-32b",
+    "kimi-k2.7-code",
+    "kimi-k2.7-code-highspeed",
+    "inception/mercury-2",
+    "z-ai/glm-5.2",
+    "glm-5p2",
+    "glm-5.2",
+    "kimi-k2.6",
+    "grok-build-0.1",
+    "deepseek-ai/DeepSeek-R1",
+    "MiniMaxAI/MiniMax-M2.7",
+    "anthropic/test",
+    "~anthropic/test",
+    "openai/test",
+];
+
 #[test]
 fn frozen_metadata_branch_matrix_preserves_order_and_utf16() {
     let providers = [
@@ -48,50 +93,6 @@ fn frozen_metadata_branch_matrix_preserves_order_and_utf16() {
         "cloudflare-ai-gateway",
         "xai",
     ];
-    let ids = [
-        "plain",
-        "gpt-5.1",
-        "gpt-5.4",
-        "gpt-5.5",
-        "gpt-5.5-pro",
-        "gpt-5.6-sol",
-        "gpt-6-astra",
-        "claude-opus-4.6",
-        "claude-opus-4.7",
-        "claude-opus-4.8",
-        "claude-sonnet-4.6",
-        "claude-sonnet-5-5",
-        "claude-haiku-5.5",
-        "claude-fable-5",
-        "mythos-5",
-        "deepseek-v4-flash",
-        "gemini-3.7-flash",
-        "google/gemini-2.5-pro",
-        "google/gemini-3.1-pro",
-        "google/gemini-3.5-flash",
-        "google/gemini-3.4-flash",
-        "google/gemini-4-pro",
-        "GOOGLE/GEMINI-3.5-FLASH",
-        "other/gemini-2.5-pro",
-        "GEMINI-3.1-PRO",
-        "gemini-3.१-pro",
-        "gemini-flash-lite-latest",
-        "gemma-4-model",
-        "qwen/qwen3-32b",
-        "kimi-k2.7-code",
-        "kimi-k2.7-code-highspeed",
-        "inception/mercury-2",
-        "z-ai/glm-5.2",
-        "glm-5p2",
-        "glm-5.2",
-        "kimi-k2.6",
-        "grok-build-0.1",
-        "deepseek-ai/DeepSeek-R1",
-        "MiniMaxAI/MiniMax-M2.7",
-        "anthropic/test",
-        "~anthropic/test",
-        "openai/test",
-    ];
     let apis = [
         "openai-completions",
         "openai-responses",
@@ -106,7 +107,7 @@ fn frozen_metadata_branch_matrix_preserves_order_and_utf16() {
     for provider in providers {
         let mut models = Vec::new();
         for api in apis {
-            for id in ids {
+            for &id in METADATA_MODEL_IDS {
                 models.push(js_json!({"id":id,"provider":provider,"api":api,"baseUrl":"https://fixture.invalid","reasoning":true,"thinkingLevelMap":{"existing":pi_js_compat::js_json::JsString::from_utf16(vec![0xd800])},"compat":{"sentinel":pi_js_compat::js_json::JsString::from_utf16(vec![0xdc00])},"name":"quote\"slash\\"}));
             }
         }

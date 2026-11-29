@@ -19,6 +19,165 @@ fn response(stop_reason: &str, error_message: Option<&str>, _text: &str) -> Valu
     value
 }
 
+fn append_error_text_variations(messages: &mut Vec<Value>) {
+    for text in [
+        "429",
+        "500",
+        "502",
+        "503",
+        "504",
+        "server error",
+        "internal error",
+        "provider returned error",
+        "network error",
+        "connection error",
+        "connection lost",
+        "time out",
+        "Incomplete response returned",
+        "stream ended before a terminal response event",
+    ] {
+        messages.push(response("error", Some(text), ""));
+        messages.push(response(
+            "error",
+            Some(&format!("prefix {} suffix", text.to_uppercase())),
+            "",
+        ));
+    }
+    for text in [
+        "GoUsageLimitError",
+        "FreeUsageLimitError",
+        "Monthly usage limit reached",
+        "available balance",
+        "insufficient_quota",
+        "out of budget",
+        "quota exceeded",
+        "billing",
+        "Incomplete response returned, reason: max_output_tokens",
+        "Incomplete response returned, reason: content_filter",
+    ] {
+        messages.push(response(
+            "error",
+            Some(&format!("503 {} timeout", text.to_uppercase())),
+            "",
+        ));
+    }
+    for stem in [
+        "rate|limit",
+        "service|unavailable",
+        "server|error",
+        "internal|error",
+        "provider|returned|error",
+        "network|error",
+        "connection|error",
+        "connection|refused",
+        "connection|lost",
+        "upstream|connect",
+        "websocket|closed",
+        "websocket|error",
+    ] {
+        for separator in [
+            "", " ", "-", "_", "X", "é", "😀", "\n", "\r", "\u{2028}", "\u{2029}", "  ",
+        ] {
+            messages.push(response("error", Some(&stem.replace('|', separator)), ""));
+        }
+    }
+}
+
+fn append_websocket_and_daybreak_variations(messages: &mut Vec<Value>, websocket: &str, daybreak: &str) {
+    for text in [websocket, daybreak] {
+        for suffix in ["", "x", "\n", "\r", "\r\n", "\u{2028}", "\u{2029}", "\n\n"] {
+            messages.push(response("error", Some(&format!("{text}{suffix}")), ""));
+        }
+        messages.push(response("error", Some(&format!("prefix {text}")), ""));
+        messages.push(response("error", Some(&text.to_uppercase()), ""));
+    }
+    for text in [
+        "Error: WebSocket connection to 'wss://x' failed: Expected 101 status code",
+        "Error:WebSocket connection to 'wss://x' failed: Expected 101 status code",
+        "Error:  WebSocket connection to 'wss://x' failed: Expected 101 status  code",
+        "WebSocket connection to 'wss://x' failed: Expected 101 statuscode",
+        "WebSocket connection to 'wss://a'b' failed: Expected 101 status code",
+        "providerreturned error",
+        "provider returnederror",
+        "Codex error: Unable to verify Daybreak Blue access. Please try again.\r\nOpenAI request ID: req_1",
+        "Error:\tWebSocket connection to 'wss://x' failed: Expected 101 status\ncode",
+        "WebSocket connection to 'ws://x' failed: Expected 101 status code",
+        "WebSocket connection to 'wss://' failed: Expected 101 status code",
+        "WebSocket connection to 'wss://a b' failed: Expected 101 status code",
+        "WebSocket connection to 'wss://a\u{feff}b' failed: Expected 101 status code",
+        "WebSocket connection to 'wss://a\u{85}b' failed: Expected 101 status code",
+        "WebSocket connection to 'wss://x' failed: Expected 101 status\u{feff}code",
+        "WebSocket connection to 'wss://x' failed: Expected 101 status\u{85}code",
+        "Codex error: Unable to verify Daybreak Blue accessX Please try again.",
+        "Codex error: Unable to verify Daybreak Blue access. Please try againX",
+        "Codex error: Unable to verify Daybreak Blue access. Please try again.\nOpenAI request ID: req_1",
+        "Codex error: Unable to verify Daybreak Blue access. Please try again.\nOpenAI request ID: ",
+        "Codex error: Unable to verify Daybreak Blue access. Please try again.\nOpenAI request ID: req_1\nextra",
+        "ſerver error",
+        "socKet hang up",
+        "503 bılling",
+        "unrecognized",
+        "",
+    ] {
+        messages.push(response("error", Some(text), ""));
+    }
+}
+
+fn append_stop_reason_matrix(messages: &mut Vec<Value>) {
+    for stop in ["stop", "length", "toolUse", "aborted", "error"] {
+        for text in [None, Some(""), Some("503")] {
+            messages.push(response(stop, text, ""));
+        }
+        for api in ["openai-codex-responses", "openai-responses", "OPENAI-CODEX-RESPONSES"] {
+            for text in [None, Some("")] {
+                let mut value = response(stop, text, "");
+                value["api"] = json!(api);
+                messages.push(value);
+            }
+            for text in [
+                "This content was flagged for possible cybersecurity risk.",
+                "This content was flagged for possible cybersecurity risk. 503 request-id",
+                "Codex error: This content was flagged for possible cybersecurity risk. timeout",
+                "this content was flagged for possible cybersecurity risk. 503",
+                "prefix This content was flagged for possible cybersecurity risk. 503",
+                " This content was flagged for possible cybersecurity risk. 503",
+                "Codex error:  This content was flagged for possible cybersecurity risk. 503",
+                "This content was flagged for possible cybersecurity riskX 503",
+            ] {
+                let mut value = response(stop, Some(text), "");
+                value["api"] = json!(api);
+                messages.push(value);
+            }
+        }
+    }
+}
+
+fn append_whitespace_and_request_id_variations(messages: &mut Vec<Value>, websocket: &str, daybreak: &str) {
+    for whitespace in [
+        '\t', '\n', '\u{b}', '\u{c}', '\r', ' ', '\u{a0}', '\u{1680}', '\u{2000}', '\u{200a}', '\u{2028}', '\u{2029}',
+        '\u{202f}', '\u{205f}', '\u{3000}', '\u{feff}', '\u{85}', '\u{180e}', '\u{200b}',
+    ] {
+        for text in [
+            format!("Error:{whitespace}WebSocket connection to 'wss://x' failed: Expected 101 status code"),
+            format!("WebSocket connection to 'wss://x' failed: Expected 101 status{whitespace}code"),
+            format!("WebSocket connection to 'wss://a{whitespace}b' failed: Expected 101 status code"),
+        ] {
+            messages.push(response("error", Some(&text), ""));
+        }
+    }
+    for api in ["openai-codex-responses", "openai-responses", "OPENAI-CODEX-RESPONSES"] {
+        for text in [websocket, daybreak] {
+            let mut value = response("error", Some(text), "");
+            value["api"] = json!(api);
+            messages.push(value);
+        }
+    }
+    for request_id in ["req_1", "req_1\n", "req_1\r", "req_1\r\n", "😀", "req\u{2028}id", " "] {
+        let text = format!("{daybreak}\nOpenAI request ID: {request_id}");
+        messages.push(response("error", Some(&text), ""));
+    }
+}
+
 fn classification_messages() -> Vec<Value> {
     let mut messages: Vec<Value> = [
         "Incomplete response returned, reason: max_output_tokens",
@@ -84,155 +243,12 @@ fn classification_messages() -> Vec<Value> {
     .into_iter()
     .map(|message| response("error", Some(message), ""))
     .collect();
-    for text in [
-        "429",
-        "500",
-        "502",
-        "503",
-        "504",
-        "server error",
-        "internal error",
-        "provider returned error",
-        "network error",
-        "connection error",
-        "connection lost",
-        "time out",
-        "Incomplete response returned",
-        "stream ended before a terminal response event",
-    ] {
-        messages.push(response("error", Some(text), ""));
-        messages.push(response(
-            "error",
-            Some(&format!("prefix {} suffix", text.to_uppercase())),
-            "",
-        ));
-    }
-    for text in [
-        "GoUsageLimitError",
-        "FreeUsageLimitError",
-        "Monthly usage limit reached",
-        "available balance",
-        "insufficient_quota",
-        "out of budget",
-        "quota exceeded",
-        "billing",
-        "Incomplete response returned, reason: max_output_tokens",
-        "Incomplete response returned, reason: content_filter",
-    ] {
-        messages.push(response(
-            "error",
-            Some(&format!("503 {} timeout", text.to_uppercase())),
-            "",
-        ));
-    }
-    for stem in [
-        "rate|limit",
-        "service|unavailable",
-        "server|error",
-        "internal|error",
-        "provider|returned|error",
-        "network|error",
-        "connection|error",
-        "connection|refused",
-        "connection|lost",
-        "upstream|connect",
-        "websocket|closed",
-        "websocket|error",
-    ] {
-        for separator in [
-            "", " ", "-", "_", "X", "é", "😀", "\n", "\r", "\u{2028}", "\u{2029}", "  ",
-        ] {
-            messages.push(response("error", Some(&stem.replace('|', separator)), ""));
-        }
-    }
+    append_error_text_variations(&mut messages);
     let websocket = "WebSocket connection to 'wss://example.com/path' failed: Expected 101 status code";
     let daybreak = "Codex error: Unable to verify Daybreak Blue access. Please try again.";
-    for text in [websocket, daybreak] {
-        for suffix in ["", "x", "\n", "\r", "\r\n", "\u{2028}", "\u{2029}", "\n\n"] {
-            messages.push(response("error", Some(&format!("{text}{suffix}")), ""));
-        }
-        messages.push(response("error", Some(&format!("prefix {text}")), ""));
-        messages.push(response("error", Some(&text.to_uppercase()), ""));
-    }
-    for text in [
-        "Error: WebSocket connection to 'wss://x' failed: Expected 101 status code",
-        "Error:WebSocket connection to 'wss://x' failed: Expected 101 status code",
-        "Error:  WebSocket connection to 'wss://x' failed: Expected 101 status  code",
-        "WebSocket connection to 'wss://x' failed: Expected 101 statuscode",
-        "WebSocket connection to 'wss://a'b' failed: Expected 101 status code",
-        "providerreturned error",
-        "provider returnederror",
-        "Codex error: Unable to verify Daybreak Blue access. Please try again.\r\nOpenAI request ID: req_1",
-        "Error:\tWebSocket connection to 'wss://x' failed: Expected 101 status\ncode",
-        "WebSocket connection to 'ws://x' failed: Expected 101 status code",
-        "WebSocket connection to 'wss://' failed: Expected 101 status code",
-        "WebSocket connection to 'wss://a b' failed: Expected 101 status code",
-        "WebSocket connection to 'wss://a\u{feff}b' failed: Expected 101 status code",
-        "WebSocket connection to 'wss://a\u{85}b' failed: Expected 101 status code",
-        "WebSocket connection to 'wss://x' failed: Expected 101 status\u{feff}code",
-        "WebSocket connection to 'wss://x' failed: Expected 101 status\u{85}code",
-        "Codex error: Unable to verify Daybreak Blue accessX Please try again.",
-        "Codex error: Unable to verify Daybreak Blue access. Please try againX",
-        "Codex error: Unable to verify Daybreak Blue access. Please try again.\nOpenAI request ID: req_1",
-        "Codex error: Unable to verify Daybreak Blue access. Please try again.\nOpenAI request ID: ",
-        "Codex error: Unable to verify Daybreak Blue access. Please try again.\nOpenAI request ID: req_1\nextra",
-        "ſerver error",
-        "socKet hang up",
-        "503 bılling",
-        "unrecognized",
-        "",
-    ] {
-        messages.push(response("error", Some(text), ""));
-    }
-    for stop in ["stop", "length", "toolUse", "aborted", "error"] {
-        for text in [None, Some(""), Some("503")] {
-            messages.push(response(stop, text, ""));
-        }
-        for api in ["openai-codex-responses", "openai-responses", "OPENAI-CODEX-RESPONSES"] {
-            for text in [None, Some("")] {
-                let mut value = response(stop, text, "");
-                value["api"] = json!(api);
-                messages.push(value);
-            }
-            for text in [
-                "This content was flagged for possible cybersecurity risk.",
-                "This content was flagged for possible cybersecurity risk. 503 request-id",
-                "Codex error: This content was flagged for possible cybersecurity risk. timeout",
-                "this content was flagged for possible cybersecurity risk. 503",
-                "prefix This content was flagged for possible cybersecurity risk. 503",
-                " This content was flagged for possible cybersecurity risk. 503",
-                "Codex error:  This content was flagged for possible cybersecurity risk. 503",
-                "This content was flagged for possible cybersecurity riskX 503",
-            ] {
-                let mut value = response(stop, Some(text), "");
-                value["api"] = json!(api);
-                messages.push(value);
-            }
-        }
-    }
-    for whitespace in [
-        '\t', '\n', '\u{b}', '\u{c}', '\r', ' ', '\u{a0}', '\u{1680}', '\u{2000}', '\u{200a}', '\u{2028}', '\u{2029}',
-        '\u{202f}', '\u{205f}', '\u{3000}', '\u{feff}', '\u{85}', '\u{180e}', '\u{200b}',
-    ] {
-        for text in [
-            format!("Error:{whitespace}WebSocket connection to 'wss://x' failed: Expected 101 status code"),
-            format!("WebSocket connection to 'wss://x' failed: Expected 101 status{whitespace}code"),
-            format!("WebSocket connection to 'wss://a{whitespace}b' failed: Expected 101 status code"),
-        ] {
-            messages.push(response("error", Some(&text), ""));
-        }
-    }
-    for api in ["openai-codex-responses", "openai-responses", "OPENAI-CODEX-RESPONSES"] {
-        for text in [websocket, daybreak] {
-            let mut value = response("error", Some(text), "");
-            value["api"] = json!(api);
-            messages.push(value);
-        }
-    }
-    for request_id in ["req_1", "req_1\n", "req_1\r", "req_1\r\n", "😀", "req\u{2028}id", " "] {
-        let text = format!("{daybreak}\nOpenAI request ID: {request_id}");
-        messages.push(response("error", Some(&text), ""));
-    }
+    append_websocket_and_daybreak_variations(&mut messages, websocket, daybreak);
+    append_stop_reason_matrix(&mut messages);
+    append_whitespace_and_request_id_variations(&mut messages, websocket, daybreak);
     eprintln!("{} source classifier requests (both exports)", messages.len());
     messages
 }

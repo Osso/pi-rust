@@ -55,6 +55,53 @@ async fn mistral_one_byte_sse_sanitizes_text_but_preserves_arguments() {
     assert_chat_ingress("mistral-conversations").await;
 }
 
+async fn collect_chat_ingress_events(
+    stream: &mut pi_ai::utils::event_stream::AssistantMessageEventStream,
+    api: &str,
+) -> (Vec<&'static str>, Vec<pi_js_compat::js_json::JsValue>) {
+    let mut order = Vec::new();
+    let mut emitted_types = Vec::new();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while let Some(event) = stream.next().await {
+            let event = event.unwrap();
+            let wire = parse_lossless(serde_json::to_string(&event).unwrap()).unwrap();
+            emitted_types.push(wire.get("type").unwrap().clone());
+            match event {
+                AssistantMessageEvent::TextDelta { delta, .. } => {
+                    assert_eq!(
+                        delta.units(),
+                        if api == "openai-completions" {
+                            &[116, 0xd800][..]
+                        } else {
+                            &[116][..]
+                        },
+                        "{api}"
+                    );
+                    order.push("text");
+                }
+                AssistantMessageEvent::ThinkingDelta { delta, .. } => {
+                    assert_eq!(
+                        delta.units(),
+                        if api == "openai-completions" {
+                            &[104, 0xdfff][..]
+                        } else {
+                            &[104][..]
+                        },
+                        "{api}"
+                    );
+                    order.push("thinking");
+                }
+                AssistantMessageEvent::ToolCallDelta { .. } => order.push("args"),
+                AssistantMessageEvent::Done { .. } => order.push("done"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    (order, emitted_types)
+}
+
 async fn assert_chat_ingress(api: &str) {
     {
         let events = [
@@ -87,46 +134,7 @@ async fn assert_chat_ingress(api: &str) {
                 },
             )
         };
-        let mut order = Vec::new();
-        let mut emitted_types = Vec::new();
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while let Some(event) = stream.next().await {
-                let event = event.unwrap();
-                let wire = parse_lossless(serde_json::to_string(&event).unwrap()).unwrap();
-                emitted_types.push(wire.get("type").unwrap().clone());
-                match event {
-                    AssistantMessageEvent::TextDelta { delta, .. } => {
-                        assert_eq!(
-                            delta.units(),
-                            if api == "openai-completions" {
-                                &[116, 0xd800][..]
-                            } else {
-                                &[116][..]
-                            },
-                            "{api}"
-                        );
-                        order.push("text");
-                    }
-                    AssistantMessageEvent::ThinkingDelta { delta, .. } => {
-                        assert_eq!(
-                            delta.units(),
-                            if api == "openai-completions" {
-                                &[104, 0xdfff][..]
-                            } else {
-                                &[104][..]
-                            },
-                            "{api}"
-                        );
-                        order.push("thinking");
-                    }
-                    AssistantMessageEvent::ToolCallDelta { .. } => order.push("args"),
-                    AssistantMessageEvent::Done { .. } => order.push("done"),
-                    _ => {}
-                }
-            }
-        })
-        .await
-        .unwrap();
+        let (order, emitted_types) = collect_chat_ingress_events(&mut stream, api).await;
         server.join().unwrap();
         let result = stream.result().await.unwrap();
         assert_eq!(

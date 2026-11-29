@@ -283,6 +283,47 @@ pub(crate) fn run() {
 
 type RefreshCase = (Flow, OAuthCredential, Vec<(u16, String)>);
 
+async fn compare_refreshes(oracle: &mut oracle::TsOracle) {
+    let refreshes: Vec<RefreshCase> = vec![
+        (
+            Flow::Anthropic,
+            OAuthCredential::new("old-refresh", "old-access", 0.0),
+            vec![(
+                200,
+                r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}"#.to_owned(),
+            )],
+        ),
+        (
+            Flow::OpenAICodex,
+            OAuthCredential::new("old-refresh", "old-access", 0.0),
+            vec![(
+                200,
+                json!({
+                    "access_token": access_token("account-refresh"),
+                    "refresh_token": "new-refresh",
+                    "expires_in": 3600
+                })
+                .to_string(),
+            )],
+        ),
+    ];
+    for (index, (flow, credential, responses)) in refreshes.iter().enumerate() {
+        let credential_value = credential_json(credential);
+        let expected = oracle_request(
+            oracle,
+            json!({
+                "id": 100 + index,
+                "operation": "refresh",
+                "flow": flow.module(),
+                "credential": credential_value,
+                "responses": responses.iter().map(|(status, body)| json!({"status": status, "body": body})).collect::<Vec<_>>(),
+            }),
+        );
+        let actual = run_refresh(flow, credential.clone(), responses.clone()).await;
+        assert_eq!(actual, expected, "refresh mismatch for {}", flow.module());
+    }
+}
+
 async fn run_async() {
     let mut oracle = oracle::TsOracle::spawn("oauth-flows-oracle.mts", "packages/ai/src");
 
@@ -359,44 +400,7 @@ async fn run_async() {
         }
     }
 
-    let refreshes: Vec<RefreshCase> = vec![
-        (
-            Flow::Anthropic,
-            OAuthCredential::new("old-refresh", "old-access", 0.0),
-            vec![(
-                200,
-                r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}"#.to_owned(),
-            )],
-        ),
-        (
-            Flow::OpenAICodex,
-            OAuthCredential::new("old-refresh", "old-access", 0.0),
-            vec![(
-                200,
-                json!({
-                    "access_token": access_token("account-refresh"),
-                    "refresh_token": "new-refresh",
-                    "expires_in": 3600
-                })
-                .to_string(),
-            )],
-        ),
-    ];
-    for (index, (flow, credential, responses)) in refreshes.iter().enumerate() {
-        let credential_value = credential_json(credential);
-        let expected = oracle_request(
-            &mut oracle,
-            json!({
-                "id": 100 + index,
-                "operation": "refresh",
-                "flow": flow.module(),
-                "credential": credential_value,
-                "responses": responses.iter().map(|(status, body)| json!({"status": status, "body": body})).collect::<Vec<_>>(),
-            }),
-        );
-        let actual = run_refresh(flow, credential.clone(), responses.clone()).await;
-        assert_eq!(actual, expected, "refresh mismatch for {}", flow.module());
-    }
+    compare_refreshes(&mut oracle).await;
 }
 
 fn access_token(account_id: &str) -> String {
