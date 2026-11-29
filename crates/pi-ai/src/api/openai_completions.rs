@@ -1240,11 +1240,13 @@ fn finalize_tool_call_arguments(block: &mut ToolCall) -> Result<(), JsString> {
     Ok(())
 }
 
-fn apply_pending_reasoning_detail(tool_call: &mut ToolCall, pending: &mut BTreeMap<String, String>) {
-    if tool_call.id.is_empty() {
-        return;
-    }
-    if let Some(detail) = pending.remove(&tool_call.id) {
+/// A detail queued before its call arrives is keyed by the delta's id, which can be a later alias of the block.
+fn apply_pending_reasoning_detail(
+    tool_call: &mut ToolCall,
+    tool_call_id: &str,
+    pending: &mut BTreeMap<String, String>,
+) {
+    if let Some(detail) = pending.remove(tool_call_id) {
         tool_call.thought_signature = Some(detail);
     }
 }
@@ -1311,12 +1313,15 @@ fn ensure_tool_call_block(
         by_index.insert(stream_index_key(stream_index), index);
     }
     if !id.is_empty() {
+        if tool_call_block.id.is_empty() {
+            tool_call_block.id = id.to_owned();
+        }
         by_id.insert(id.to_owned(), index);
+        apply_pending_reasoning_detail(tool_call_block, &id, pending);
     }
     if tool_call_block.name.is_empty() && !name.is_empty() {
         tool_call_block.name = name.to_owned();
     }
-    apply_pending_reasoning_detail(tool_call_block, pending);
     (index, created)
 }
 
@@ -1421,32 +1426,7 @@ fn append_chat_text_deltas(
     text_block: &mut Option<usize>,
     thinking_block: &mut Option<usize>,
 ) {
-    if let Some(content) = delta.get("content").and_then(JsValue::as_string)
-        && !content.is_empty()
-    {
-        let index = match *text_block {
-            Some(index) => index,
-            None => {
-                output.content.push(AssistantContent::Text(TextContent::new("")));
-                let index = output.content.len() - 1;
-                *text_block = Some(index);
-                sender.push(AssistantMessageEvent::TextStart {
-                    content_index: index,
-                    partial: output.clone(),
-                });
-                index
-            }
-        };
-        if let AssistantContent::Text(block) = &mut output.content[index] {
-            block.text.push_str(content);
-        }
-        sender.push(AssistantMessageEvent::TextDelta {
-            content_index: index,
-            delta: content.into(),
-            partial: output.clone(),
-        });
-    }
-
+    // Reasoning precedes content: some proxies (e.g. LiteLLM) send both in one delta.
     let reasoning_fields = ["reasoning_content", "reasoning", "reasoning_text"];
     let found_reasoning = reasoning_fields
         .iter()
@@ -1496,6 +1476,32 @@ fn append_chat_text_deltas(
             partial: output.clone(),
         });
     }
+
+    if let Some(content) = delta.get("content").and_then(JsValue::as_string)
+        && !content.is_empty()
+    {
+        let index = match *text_block {
+            Some(index) => index,
+            None => {
+                output.content.push(AssistantContent::Text(TextContent::new("")));
+                let index = output.content.len() - 1;
+                *text_block = Some(index);
+                sender.push(AssistantMessageEvent::TextStart {
+                    content_index: index,
+                    partial: output.clone(),
+                });
+                index
+            }
+        };
+        if let AssistantContent::Text(block) = &mut output.content[index] {
+            block.text.push_str(content);
+        }
+        sender.push(AssistantMessageEvent::TextDelta {
+            content_index: index,
+            delta: content.into(),
+            partial: output.clone(),
+        });
+    }
 }
 
 fn append_chat_tool_deltas(
@@ -1520,13 +1526,6 @@ fn append_chat_tool_deltas(
                     content_index: index,
                     partial: output.clone(),
                 });
-            }
-            if let Some(id) = tool_call.get("id").and_then(ingress_metadata_text).as_deref()
-                && let AssistantContent::ToolCall(block) = &mut output.content[index]
-                && block.id.is_empty()
-            {
-                block.id = id.to_owned();
-                tool_by_id.insert(id.to_owned(), index);
             }
             if let Some(name) = tool_call
                 .get("function")

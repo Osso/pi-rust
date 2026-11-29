@@ -42,3 +42,5 @@ Proof ledger: [AI API re-pin proof](../ai-api-repin-proof.md). Earlier ingress/e
 ## Re-pin delta (e731bb033)
 
 Completion usage now falls back to top-level `reasoning_tokens` when nested reasoning is absent or zero. After catalog cost calculation, OpenRouter usage replaces only `cost.total` when it has valid reported accounting: non-BYOK uses OpenRouter's cost; BYOK adds upstream inference cost or valid prompt/completion components. Other usage fields remain unchanged. `repin_usage_accounting_matches_the_frozen_provider_stream` compares these paths with the pinned source using local fake SSE responses.
+
+Delta audit 2026-11-29: reasoning precedes content within one delta (440148594); a tool call's late or aliased id fills an empty block id and applies the reasoning detail queued under that delta id (9c889b40d, c601d859c). Proof: `completions_reasoning_order_and_late_or_aliased_tool_ids_keep_reasoning_details` (TS differential).

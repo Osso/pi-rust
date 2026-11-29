@@ -1239,3 +1239,36 @@ async fn completions_simple_tool_choice_and_sdk_retry_ignore_old_budget_and_dela
     )
     .await;
 }
+
+#[tokio::test]
+async fn completions_reasoning_order_and_late_or_aliased_tool_ids_keep_reasoning_details() {
+    let mut source = TsOracle::spawn(
+        "openai-responses-oracle.ts",
+        "packages/ai/src/api/openai-completions.ts",
+    );
+    let openai = model("openai", "gpt-5", "https://api.openai.com/v1", true);
+    let chunk = |delta: Value| json!({"id": "chatcmpl-9", "model": "gpt-5", "choices": [{"index": 0, "finish_reason": null, "delta": delta}]});
+    let finish = |reason: &str| json!({"id": "chatcmpl-9", "model": "gpt-5", "choices": [{"index": 0, "delta": {}, "finish_reason": reason}]});
+    let encrypted = |id: &str| json!([{"type": "reasoning.encrypted", "id": id, "data": "opaque"}]);
+    let mixed = vec![
+        chunk(json!({"reasoning_content": "think", "content": "answer"})),
+        finish("stop"),
+    ];
+    let late_id = vec![
+        chunk(json!({"reasoning_details": encrypted("call_late")})),
+        chunk(json!({"tool_calls": [{"index": 0, "type": "function", "function": {"name": "edit", "arguments": ""}}]})),
+        chunk(json!({"tool_calls": [{"index": 0, "id": "call_late", "function": {"arguments": "{}"}}]})),
+        finish("tool_calls"),
+    ];
+    let alias_id = vec![
+        chunk(
+            json!({"tool_calls": [{"index": 0, "id": "call_a", "type": "function", "function": {"name": "edit", "arguments": ""}}]}),
+        ),
+        chunk(json!({"reasoning_details": encrypted("call_b")})),
+        chunk(json!({"tool_calls": [{"index": 0, "id": "call_b", "function": {"arguments": "{}"}}]})),
+        finish("tool_calls"),
+    ];
+    for (scenario_id, events) in [(230, mixed), (231, late_id), (232, alias_id)] {
+        run_scenario(&mut source, Scenario::new(scenario_id, openai.clone(), &events)).await;
+    }
+}
