@@ -1045,46 +1045,9 @@ impl AgentSessionRuntime {
         let previous_session_file = self.session().session_file();
         let is_persisted = self.session().session_manager().is_persisted();
         if is_persisted {
-            let current_session_file = self
-                .session()
-                .session_file()
-                .ok_or_else(|| JsString::from("Persisted session is missing a session file"))?;
-            let session_dir = self.session().session_manager().get_session_dir().to_owned();
-            let cwd = self.cwd().to_owned();
-            let Some(target_leaf_id) = target_leaf_id else {
-                let mut session_manager =
-                    SessionManager::create(&self.cwd(), Some(&session_dir), None).map_err(CallbackError::from)?;
-                session_manager
-                    .new_session(Some(crate::core::session_manager::NewSessionOptions {
-                        id: None,
-                        parent_session: Some(current_session_file),
-                        is_subagent: false,
-                        subagent_name: None,
-                    }))
-                    .map_err(CallbackError::from)?;
-                let cwd = self.cwd().to_owned();
-                self.replace_with_fork(&cwd, session_manager, previous_session_file, with_session)
-                    .await?;
-                return Ok(ForkResult {
-                    cancelled: false,
-                    selected_text,
-                });
-            };
-            let mut session_manager = SessionManager::open(&current_session_file, Some(&session_dir), Some(&cwd))
-                .map_err(CallbackError::from)?;
-            let forked_session_path = session_manager
-                .create_branched_session(&target_leaf_id)
-                .map_err(CallbackError::from)?;
-            if forked_session_path.is_none() {
-                return Err("Failed to create forked session".into());
-            }
-            let cwd = session_manager.get_cwd().to_owned();
-            self.replace_with_fork(&cwd, session_manager, previous_session_file, with_session)
-                .await?;
-            return Ok(ForkResult {
-                cancelled: false,
-                selected_text,
-            });
+            return self
+                .fork_persisted(target_leaf_id, selected_text, previous_session_file, with_session)
+                .await;
         }
 
         let session_manager_handle = self.session().session_manager_handle();
@@ -1114,6 +1077,55 @@ impl AgentSessionRuntime {
         }
         let session_manager = lock(&session_manager_handle).clone();
         self.activate_forked_session(&cwd, session_manager, previous_session_file, with_session)
+            .await?;
+        Ok(ForkResult {
+            cancelled: false,
+            selected_text,
+        })
+    }
+
+    async fn fork_persisted(
+        &self,
+        target_leaf_id: Option<JsString>,
+        selected_text: Option<JsString>,
+        previous_session_file: Option<JsString>,
+        with_session: Option<ReplacedSessionCallback>,
+    ) -> Result<ForkResult, CallbackError> {
+        let current_session_file = self
+            .session()
+            .session_file()
+            .ok_or_else(|| JsString::from("Persisted session is missing a session file"))?;
+        let session_dir = self.session().session_manager().get_session_dir().to_owned();
+        let cwd = self.cwd().to_owned();
+        let Some(target_leaf_id) = target_leaf_id else {
+            let mut session_manager =
+                SessionManager::create(&self.cwd(), Some(&session_dir), None).map_err(CallbackError::from)?;
+            session_manager
+                .new_session(Some(crate::core::session_manager::NewSessionOptions {
+                    id: None,
+                    parent_session: Some(current_session_file),
+                    is_subagent: false,
+                    subagent_name: None,
+                }))
+                .map_err(CallbackError::from)?;
+            let cwd = self.cwd().to_owned();
+            self.replace_with_fork(&cwd, session_manager, previous_session_file, with_session)
+                .await?;
+            return Ok(ForkResult {
+                cancelled: false,
+                selected_text,
+            });
+        };
+        let mut session_manager =
+            SessionManager::open(&current_session_file, Some(&session_dir), Some(&cwd)).map_err(CallbackError::from)?;
+        let forked_session_path = session_manager
+            .create_branched_session(&target_leaf_id)
+            .map_err(CallbackError::from)?;
+        if forked_session_path.is_none() {
+            return Err("Failed to create forked session".into());
+        }
+        let cwd = session_manager.get_cwd().to_owned();
+        self.replace_with_fork(&cwd, session_manager, previous_session_file, with_session)
             .await?;
         Ok(ForkResult {
             cancelled: false,

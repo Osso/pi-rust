@@ -36,41 +36,8 @@ pub fn command_context_actions(session: SharedSession, runtime: SharedRuntime) -
             let session = lock(&wait_for_idle_session).clone();
             Box::pin(async move { session.wait_for_idle().await })
         }),
-        new_session: Arc::new(move |options: Option<NewSessionOptions>| {
-            let runtime = new_session_runtime.clone();
-            Box::pin(async move {
-                let options = options.unwrap_or_default();
-                let result = runtime
-                    .new_session(RuntimeNewSessionOptions {
-                        parent_session: options.parent_session,
-                        setup: options.setup.map(adapt_session_setup),
-                        with_session: options.with_session.map(adapt_with_session),
-                    })
-                    .await
-                    .map_err(HandlerError::from)?;
-                Ok(SessionTransitionResult {
-                    cancelled: result.cancelled,
-                })
-            })
-        }),
-        fork: Arc::new(move |entry_id: JsString, options: Option<ForkOptions>| {
-            let runtime = fork_runtime.clone();
-            Box::pin(async move {
-                let options = options.unwrap_or_default();
-                let position = match options.position {
-                    Some(crate::core::extensions::types::ForkPosition::At) => ForkPosition::At,
-                    Some(crate::core::extensions::types::ForkPosition::Before) | None => ForkPosition::Before,
-                };
-                let with_session = options.with_session.map(adapt_with_session);
-                let result = runtime
-                    .fork(&entry_id, position, with_session)
-                    .await
-                    .map_err(HandlerError::from)?;
-                Ok(SessionTransitionResult {
-                    cancelled: result.cancelled,
-                })
-            })
-        }),
+        new_session: command_new_session_callback(new_session_runtime),
+        fork: command_fork_callback(fork_runtime),
         navigate_tree: Arc::new(move |target_id: JsString, options: Option<NavigateTreeOptions>| {
             let session = Arc::clone(&navigate_tree_session);
             Box::pin(async move {
@@ -131,6 +98,47 @@ pub fn command_context_actions(session: SharedSession, runtime: SharedRuntime) -
             })
         }),
     }
+}
+
+fn command_new_session_callback(runtime: SharedRuntime) -> crate::core::extensions::types::NewSessionCallback {
+    Arc::new(move |options: Option<NewSessionOptions>| {
+        let runtime = runtime.clone();
+        Box::pin(async move {
+            let options = options.unwrap_or_default();
+            let result = runtime
+                .new_session(RuntimeNewSessionOptions {
+                    parent_session: options.parent_session,
+                    setup: options.setup.map(adapt_session_setup),
+                    with_session: options.with_session.map(adapt_with_session),
+                })
+                .await
+                .map_err(HandlerError::from)?;
+            Ok(SessionTransitionResult {
+                cancelled: result.cancelled,
+            })
+        })
+    })
+}
+
+fn command_fork_callback(runtime: SharedRuntime) -> crate::core::extensions::types::ForkCallback {
+    Arc::new(move |entry_id: JsString, options: Option<ForkOptions>| {
+        let runtime = runtime.clone();
+        Box::pin(async move {
+            let options = options.unwrap_or_default();
+            let position = match options.position {
+                Some(crate::core::extensions::types::ForkPosition::At) => ForkPosition::At,
+                Some(crate::core::extensions::types::ForkPosition::Before) | None => ForkPosition::Before,
+            };
+            let with_session = options.with_session.map(adapt_with_session);
+            let result = runtime
+                .fork(&entry_id, position, with_session)
+                .await
+                .map_err(HandlerError::from)?;
+            Ok(SessionTransitionResult {
+                cancelled: result.cancelled,
+            })
+        })
+    })
 }
 
 pub fn adapt_session_setup(setup: crate::core::extensions::types::SessionSetupCallback) -> RuntimeSessionSetupCallback {

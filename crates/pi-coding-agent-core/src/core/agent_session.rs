@@ -364,6 +364,51 @@ struct ToolDefinitionEntry {
     source_info: crate::core::source_info::SourceInfo,
 }
 
+fn collect_extension_tool_entries(
+    runner: &ExtensionRunner,
+    is_allowed: &impl Fn(&str) -> bool,
+) -> Vec<(String, ToolDefinitionEntry)> {
+    runner
+        .get_all_registered_tools()
+        .into_iter()
+        .filter(|tool| is_allowed(&tool.definition.name))
+        .map(|tool| {
+            let name = tool.definition.name.clone();
+            let wrapped = wrap_registered_tool(tool.clone(), runner);
+            let definition = ToolDefinition {
+                name: name.clone(),
+                description: tool.definition.description.clone(),
+                parameters: tool.definition.parameters.clone(),
+                prompt_snippet: tool.definition.prompt_snippet.clone(),
+                prompt_guidelines: tool.definition.prompt_guidelines.clone().unwrap_or_default(),
+                approval_required: tool.definition.approval_required.unwrap_or(true),
+                approval_kind: tool.definition.approval_kind,
+                tool: wrapped,
+            };
+            (
+                name,
+                ToolDefinitionEntry {
+                    definition,
+                    html_definition: tool.definition.clone(),
+                    source_info: tool.source_info.clone(),
+                },
+            )
+        })
+        .collect::<Vec<_>>()
+}
+
+fn merge_tool_definition_entry(
+    registry: &mut Vec<(String, ToolDefinitionEntry)>,
+    name: String,
+    entry: ToolDefinitionEntry,
+) {
+    if let Some(existing) = registry.iter_mut().find(|(tool_name, _)| *tool_name == name) {
+        existing.1 = entry;
+    } else {
+        registry.push((name, entry));
+    }
+}
+
 /// Supervisor decision requester used by the LLM approval reviewer.
 pub type SupervisorDecisionRequester = Arc<
     dyn Fn(
@@ -1203,19 +1248,24 @@ struct Inner {
     multi_agent_active_tools: Mutex<Vec<(String, ActiveTool)>>,
     background_compaction_cache: Mutex<Option<BackgroundCompactionCache>>,
     background_compaction_retry_at_ms: Mutex<f64>,
-    runtime_mailbox_drain_lock: tokio::sync::Mutex<()>,
-    runtime_mailbox_steering_agent_ids: Mutex<Vec<JsString>>,
-    runtime_mailbox_acceptance: Mutex<crate::core::runtime_mailbox_acceptance::RuntimeMailboxAcceptance>,
-    runtime_mailbox_pending_terminal: Mutex<indexmap::IndexMap<JsString, PendingSteeringTerminal>>,
-    runtime_mailbox_pending_terminal_unsubscribe: Mutex<Option<crate::core::multi_agent_store::AgentSubscription>>,
-    runtime_mailbox_poll_token: Mutex<Option<AbortController>>,
-    runtime_mailbox_heartbeat_token: Mutex<Option<AbortController>>,
-    runtime_mailbox_signal_token: Mutex<Option<AbortController>>,
-    runtime_mailbox_control_db_path: Mutex<Option<JsString>>,
-    runtime_mailbox_control_db_release: Mutex<Option<crate::core::session_control_db::RetainedControlDbGuard>>,
+    runtime_mailbox: RuntimeMailboxState,
     session_mutation_target_resolver:
         Mutex<Option<crate::core::extensions::types::ViewedSessionMutationTargetResolver>>,
     shared_channel_drain_in_progress: AtomicBool,
+}
+
+#[derive(Default)]
+struct RuntimeMailboxState {
+    drain_lock: tokio::sync::Mutex<()>,
+    steering_agent_ids: Mutex<Vec<JsString>>,
+    acceptance: Mutex<crate::core::runtime_mailbox_acceptance::RuntimeMailboxAcceptance>,
+    pending_terminal: Mutex<indexmap::IndexMap<JsString, PendingSteeringTerminal>>,
+    pending_terminal_unsubscribe: Mutex<Option<crate::core::multi_agent_store::AgentSubscription>>,
+    poll_token: Mutex<Option<AbortController>>,
+    heartbeat_token: Mutex<Option<AbortController>>,
+    signal_token: Mutex<Option<AbortController>>,
+    control_db_path: Mutex<Option<JsString>>,
+    control_db_release: Mutex<Option<crate::core::session_control_db::RetainedControlDbGuard>>,
 }
 
 #[derive(Clone)]
@@ -1440,6 +1490,167 @@ fn is_subagent_shared_channel_message(message: &crate::core::session_control_db:
     message.sender.agent_id.is_some()
 }
 
+type BaseToolDefinitions = Vec<(String, crate::core::extensions::types::ToolDefinition)>;
+
+fn build_base_tools_override(config: &AgentSessionConfig) -> Option<BaseToolDefinitions> {
+    (!config.base_tools.is_empty()).then(|| {
+        let mut definitions = config
+            .base_tools
+            .iter()
+            .filter(|tool| tool.name() != crate::core::tools::end_turn::NAME)
+            .map(|tool| {
+                (
+                    tool.name().to_owned(),
+                    crate::core::tools::tool_definition_wrapper::create_tool_definition_from_agent_tool(Arc::clone(
+                        tool,
+                    )),
+                )
+            })
+            .collect::<Vec<_>>();
+        definitions.push((
+            crate::core::tools::end_turn::NAME.to_owned(),
+            crate::core::tools::end_turn::create_end_turn_tool_definition(),
+        ));
+        definitions
+    })
+}
+
+fn resolve_session_control_db_path(config: &AgentSessionConfig) -> Result<JsString, AgentSessionError> {
+    {
+        let mut manager = lock(&config.session_manager);
+        let path = config
+            .control_db_path
+            .clone()
+            .or_else(|| manager.get_metadata_control_db_path().cloned())
+            .map(Ok)
+            .unwrap_or_else(|| {
+                crate::config::get_user_state_root()
+                    .map(|root| crate::core::session_control_db::get_control_db_path(&root))
+            })?;
+        manager
+            .set_metadata_control_db_path(Some(&path), Default::default())
+            .map_err(AgentSessionError::from)?;
+        Ok(path)
+    }
+}
+
+fn default_session_start_event() -> SessionStartEvent {
+    SessionStartEvent {
+        reason: crate::core::extensions::types::SessionStartReason::Startup,
+        previous_session_file: None,
+    }
+}
+
+fn build_session_inner(
+    config: AgentSessionConfig,
+    base_tools_override: Option<BaseToolDefinitions>,
+    tool_detach_registry: Option<Arc<ToolDetachRegistry>>,
+    agent_dir: JsString,
+    control_db_path: JsString,
+    placeholder_runner: ExtensionRunner,
+    permission_rule_store: crate::core::rule_store::PermissionRuleStore,
+) -> Result<Arc<Inner>, AgentSessionError> {
+    Ok(Arc::new(Inner {
+        agent: config.agent,
+        session_manager: config.session_manager,
+        settings_manager: config.settings_manager,
+        cwd: config.cwd,
+        agent_dir,
+        control_db_path: Some(control_db_path),
+        scoped_models: Mutex::new(config.scoped_models),
+        resource_loader: config.resource_loader,
+        model_registry: config.model_registry,
+        custom_tools: config.custom_tools,
+        custom_tool_definitions: config.custom_tool_definitions,
+        base_tools_override,
+        base_tool_definitions: Mutex::new(Vec::new()),
+        no_supervisor: config.no_supervisor.unwrap_or(false),
+        tool_detach_registry,
+        tool_definitions: Mutex::new(Vec::new()),
+        tool_prompt_snippets: Mutex::new(HashMap::new()),
+        tool_prompt_guidelines: Mutex::new(HashMap::new()),
+        tool_registry: Mutex::new(HashMap::new()),
+        initial_active_tool_names: config.initial_active_tool_names,
+        permission_prompt_tool: config.permission_prompt_tool,
+        allowed_tool_names: config.allowed_tool_names.map(|names| names.into_iter().collect()),
+        excluded_tool_names: config.excluded_tool_names.map(|names| names.into_iter().collect()),
+        base_system_prompt: Mutex::new(JsString::default()),
+        base_system_prompt_options: Mutex::new(None),
+        system_prompt_override: Mutex::new(None),
+        event_listeners: Mutex::new(Vec::new()),
+        next_listener_id: AtomicU64::new(1),
+        agent_subscription: Mutex::new(None),
+        steering_messages: Mutex::new(Vec::new()),
+        follow_up_messages: Mutex::new(Vec::new()),
+        last_assistant_turn_fingerprint: Mutex::new(None),
+        duplicate_turn_guard_injected: AtomicBool::new(false),
+        duplicate_turn_loop_detected: AtomicBool::new(false),
+        pending_next_turn_messages: Mutex::new(Vec::new()),
+        external_user_input_reservations: AtomicUsize::new(0),
+        resume_continuation_requested: AtomicBool::new(false),
+        turn_start_lock: tokio::sync::Mutex::new(()),
+        working_directory_recovery: Mutex::new(None),
+        last_assistant_message: Mutex::new(None),
+        codex_restriction_context: Mutex::new(CodexRestrictionContextCache::default()),
+        codex_restriction_abort: Mutex::new(None),
+        codex_restriction_validation: Mutex::new(None),
+        codex_restriction_attempt_active: AtomicBool::new(false),
+        active_tools_revision: AtomicU64::new(0),
+        supervisor_review_cancellation_handler: Mutex::new(None),
+        retry_attempt: AtomicU64::new(0),
+        retry_abort_controller: Mutex::new(None),
+        compaction_abort_controller: Mutex::new(None),
+        auto_compaction_abort_controller: Mutex::new(None),
+        compaction_retry: Mutex::new(CompactionRetryState::default()),
+        compaction_summary_materialization_abort_controller: Mutex::new(None),
+        branch_summary_abort_controller: Mutex::new(None),
+        pending_bash_messages: Mutex::new(Vec::new()),
+        bash_abort_controller: Mutex::new(None),
+        disposed: AtomicBool::new(false),
+        extension_runner: Mutex::new(placeholder_runner),
+        extension_runner_ref: config.extension_runner_ref,
+        session_start_event: config.session_start_event.unwrap_or_else(default_session_start_event),
+        extension_ui_context: Mutex::new(None),
+        extension_footer_data: Mutex::new(None),
+        extension_mode: Mutex::new(ExtensionMode::Print),
+        extension_control_db_path: Mutex::new(None),
+        extension_command_context_actions: Mutex::new(None),
+        extension_abort_handler: Mutex::new(None),
+        extension_shutdown_handler: Mutex::new(None),
+        extension_error_listener: Mutex::new(None),
+        extension_error_unsubscriber: Mutex::new(None),
+        turn_index: AtomicU64::new(0),
+        overflow_recovery_attempted: AtomicBool::new(false),
+        length_recovery_attempted: AtomicBool::new(false),
+        permission_rule_store: Arc::new(Mutex::new(permission_rule_store)),
+        supervisor_decision_requester: config
+            .supervisor_decision_requester
+            .unwrap_or_else(default_supervisor_decision_requester),
+        multi_agent_store: config.multi_agent_store,
+        multi_agent_agent_id: config.multi_agent_agent_id,
+        multi_agent_parent_session_id: config.multi_agent_parent_session_id,
+        multi_agent_requires_agent_id: config.multi_agent_requires_agent_id,
+        multi_agent_runtime_role: config.multi_agent_runtime_role,
+        thinking_phase_timeout_ms: config.thinking_phase_timeout_ms.unwrap_or(THINKING_PHASE_TIMEOUT_MS),
+        thinking_timeout_dispatch: Mutex::new(None),
+        thinking_phase_timer: Mutex::new(None),
+        idle_compaction_timer: Mutex::new(None),
+        thinking_phase_timeout_error: Mutex::new(None),
+        disable_runtime_coordination_inbound: AtomicBool::new(
+            config.no_supervisor.unwrap_or(false) || config.disable_runtime_coordination_inbound,
+        ),
+        on_shared_channel_message_delivered: config.on_shared_channel_message_delivered,
+        terminal_outbox_claim_id: pi_ai::utils::random_uuid::random_uuid()?,
+        terminal_outbox_last_cleanup_at: Mutex::new(None),
+        multi_agent_active_tools: Mutex::new(Vec::new()),
+        background_compaction_cache: Mutex::new(None),
+        background_compaction_retry_at_ms: Mutex::new(0.0),
+        runtime_mailbox: RuntimeMailboxState::default(),
+        session_mutation_target_resolver: Mutex::new(None),
+        shared_channel_drain_in_progress: AtomicBool::new(false),
+    }))
+}
+
 /// Core session abstraction shared by all run modes.
 #[derive(Clone)]
 pub struct AgentSession {
@@ -1448,7 +1659,7 @@ pub struct AgentSession {
 
 impl AgentSession {
     /// Builds a session and installs agent hooks, subscriptions, and tools.
-    pub fn new(config: AgentSessionConfig) -> Result<Self, AgentSessionError> {
+    pub fn new(mut config: AgentSessionConfig) -> Result<Self, AgentSessionError> {
         assert_standalone_worker_options(&StandaloneWorkerOptions {
             no_supervisor: config.no_supervisor.unwrap_or(false),
             session_is_persisted: lock(&config.session_manager).is_persisted(),
@@ -1463,26 +1674,7 @@ impl AgentSession {
         validate_multi_agent_runtime_role(config.multi_agent_runtime_role, config.multi_agent_execution_capability)?;
 
         let model_registry = config.model_registry.clone();
-        let base_tools_override = (!config.base_tools.is_empty()).then(|| {
-            let mut definitions = config
-                .base_tools
-                .iter()
-                .filter(|tool| tool.name() != crate::core::tools::end_turn::NAME)
-                .map(|tool| {
-                    (
-                        tool.name().to_owned(),
-                        crate::core::tools::tool_definition_wrapper::create_tool_definition_from_agent_tool(
-                            Arc::clone(tool),
-                        ),
-                    )
-                })
-                .collect::<Vec<_>>();
-            definitions.push((
-                crate::core::tools::end_turn::NAME.to_owned(),
-                crate::core::tools::end_turn::create_end_turn_tool_definition(),
-            ));
-            definitions
-        });
+        let base_tools_override = build_base_tools_override(&config);
         let tool_detach_registry = if no_supervisor {
             None
         } else {
@@ -1494,11 +1686,6 @@ impl AgentSession {
             Some(directory) => directory,
             None => crate::config::get_agent_dir()?,
         };
-        let extension_runner_ref = config.extension_runner_ref.clone();
-        let session_start_event = config.session_start_event.clone().unwrap_or(SessionStartEvent {
-            reason: crate::core::extensions::types::SessionStartReason::Startup,
-            previous_session_file: None,
-        });
         let placeholder_runner = ExtensionRunner::new(
             Vec::new(),
             crate::core::extensions::extension_runtime::create_extension_runtime(),
@@ -1508,24 +1695,9 @@ impl AgentSession {
             Some(Arc::clone(&config.settings_manager)),
         );
 
-        let control_db_path = {
-            let mut manager = lock(&config.session_manager);
-            let path = config
-                .control_db_path
-                .clone()
-                .or_else(|| manager.get_metadata_control_db_path().cloned())
-                .map(Ok)
-                .unwrap_or_else(|| {
-                    crate::config::get_user_state_root()
-                        .map(|root| crate::core::session_control_db::get_control_db_path(&root))
-                })?;
-            manager
-                .set_metadata_control_db_path(Some(&path), Default::default())
-                .map_err(AgentSessionError::from)?;
-            path
-        };
+        let control_db_path = resolve_session_control_db_path(&config)?;
 
-        let permission_prompt_tool = match config.permission_prompt_tool.clone() {
+        config.permission_prompt_tool = match config.permission_prompt_tool.clone() {
             Some(name) => Some(name),
             None => lock(&config.settings_manager)
                 .get_permission_prompt_tool()
@@ -1552,140 +1724,36 @@ impl AgentSession {
             agent_dir.clone(),
         )
         .map_err(|error| AgentSessionError::new(error.message().clone()))?;
-        let supervisor_decision_requester = config
-            .supervisor_decision_requester
-            .clone()
-            .unwrap_or_else(default_supervisor_decision_requester);
-        let multi_agent_store = config.multi_agent_store.clone();
-        let multi_agent_agent_id = config.multi_agent_agent_id.clone();
-        let multi_agent_parent_session_id = config.multi_agent_parent_session_id.clone();
-        let multi_agent_requires_agent_id = config.multi_agent_requires_agent_id;
-        let multi_agent_runtime_role = config.multi_agent_runtime_role;
-        let thinking_phase_timeout_ms = config.thinking_phase_timeout_ms.unwrap_or(THINKING_PHASE_TIMEOUT_MS);
-        let disable_runtime_coordination_inbound = no_supervisor || config.disable_runtime_coordination_inbound;
-        let on_shared_channel_message_delivered = config.on_shared_channel_message_delivered.clone();
-
-        let inner = Arc::new(Inner {
-            agent: config.agent,
-            session_manager: config.session_manager,
-            settings_manager: config.settings_manager,
-            cwd: config.cwd,
-            agent_dir,
-            control_db_path: Some(control_db_path),
-            scoped_models: Mutex::new(config.scoped_models),
-            resource_loader: config.resource_loader,
-            model_registry,
-            custom_tools: config.custom_tools,
-            custom_tool_definitions: config.custom_tool_definitions,
+        let inner = build_session_inner(
+            config,
             base_tools_override,
-            base_tool_definitions: Mutex::new(Vec::new()),
-            no_supervisor,
             tool_detach_registry,
-            tool_definitions: Mutex::new(Vec::new()),
-            tool_prompt_snippets: Mutex::new(HashMap::new()),
-            tool_prompt_guidelines: Mutex::new(HashMap::new()),
-            tool_registry: Mutex::new(HashMap::new()),
-            initial_active_tool_names: config.initial_active_tool_names,
-            permission_prompt_tool,
-            allowed_tool_names: config.allowed_tool_names.map(|names| names.into_iter().collect()),
-            excluded_tool_names: config.excluded_tool_names.map(|names| names.into_iter().collect()),
-            base_system_prompt: Mutex::new(JsString::default()),
-            base_system_prompt_options: Mutex::new(None),
-            system_prompt_override: Mutex::new(None),
-            event_listeners: Mutex::new(Vec::new()),
-            next_listener_id: AtomicU64::new(1),
-            agent_subscription: Mutex::new(None),
-            steering_messages: Mutex::new(Vec::new()),
-            follow_up_messages: Mutex::new(Vec::new()),
-            last_assistant_turn_fingerprint: Mutex::new(None),
-            duplicate_turn_guard_injected: AtomicBool::new(false),
-            duplicate_turn_loop_detected: AtomicBool::new(false),
-            pending_next_turn_messages: Mutex::new(Vec::new()),
-            external_user_input_reservations: AtomicUsize::new(0),
-            resume_continuation_requested: AtomicBool::new(false),
-            turn_start_lock: tokio::sync::Mutex::new(()),
-            working_directory_recovery: Mutex::new(None),
-            last_assistant_message: Mutex::new(None),
-            codex_restriction_context: Mutex::new(CodexRestrictionContextCache::default()),
-            codex_restriction_abort: Mutex::new(None),
-            codex_restriction_validation: Mutex::new(None),
-            codex_restriction_attempt_active: AtomicBool::new(false),
-            active_tools_revision: AtomicU64::new(0),
-            supervisor_review_cancellation_handler: Mutex::new(None),
-            retry_attempt: AtomicU64::new(0),
-            retry_abort_controller: Mutex::new(None),
-            compaction_abort_controller: Mutex::new(None),
-            auto_compaction_abort_controller: Mutex::new(None),
-            compaction_retry: Mutex::new(CompactionRetryState::default()),
-            compaction_summary_materialization_abort_controller: Mutex::new(None),
-            branch_summary_abort_controller: Mutex::new(None),
-            pending_bash_messages: Mutex::new(Vec::new()),
-            bash_abort_controller: Mutex::new(None),
-            disposed: AtomicBool::new(false),
-            extension_runner: Mutex::new(placeholder_runner),
-            extension_runner_ref,
-            session_start_event,
-            extension_ui_context: Mutex::new(None),
-            extension_footer_data: Mutex::new(None),
-            extension_mode: Mutex::new(ExtensionMode::Print),
-            extension_control_db_path: Mutex::new(None),
-            extension_command_context_actions: Mutex::new(None),
-            extension_abort_handler: Mutex::new(None),
-            extension_shutdown_handler: Mutex::new(None),
-            extension_error_listener: Mutex::new(None),
-            extension_error_unsubscriber: Mutex::new(None),
-            turn_index: AtomicU64::new(0),
-            overflow_recovery_attempted: AtomicBool::new(false),
-            length_recovery_attempted: AtomicBool::new(false),
-            permission_rule_store: Arc::new(Mutex::new(permission_rule_store)),
-            supervisor_decision_requester,
-            multi_agent_store,
-            multi_agent_agent_id,
-            multi_agent_parent_session_id,
-            multi_agent_requires_agent_id,
-            multi_agent_runtime_role,
-            thinking_phase_timeout_ms,
-            thinking_timeout_dispatch: Mutex::new(None),
-            thinking_phase_timer: Mutex::new(None),
-            idle_compaction_timer: Mutex::new(None),
-            thinking_phase_timeout_error: Mutex::new(None),
-            disable_runtime_coordination_inbound: AtomicBool::new(disable_runtime_coordination_inbound),
-            on_shared_channel_message_delivered,
-            terminal_outbox_claim_id: pi_ai::utils::random_uuid::random_uuid()?,
-            terminal_outbox_last_cleanup_at: Mutex::new(None),
-            multi_agent_active_tools: Mutex::new(Vec::new()),
-            background_compaction_cache: Mutex::new(None),
-            background_compaction_retry_at_ms: Mutex::new(0.0),
-            runtime_mailbox_drain_lock: tokio::sync::Mutex::new(()),
-            runtime_mailbox_steering_agent_ids: Mutex::new(Vec::new()),
-            runtime_mailbox_acceptance: Mutex::new(Default::default()),
-            runtime_mailbox_pending_terminal: Mutex::new(indexmap::IndexMap::new()),
-            runtime_mailbox_pending_terminal_unsubscribe: Mutex::new(None),
-            runtime_mailbox_poll_token: Mutex::new(None),
-            runtime_mailbox_heartbeat_token: Mutex::new(None),
-            runtime_mailbox_signal_token: Mutex::new(None),
-            runtime_mailbox_control_db_path: Mutex::new(None),
-            runtime_mailbox_control_db_release: Mutex::new(None),
-            session_mutation_target_resolver: Mutex::new(None),
-            shared_channel_drain_in_progress: AtomicBool::new(false),
-        });
+            agent_dir,
+            control_db_path,
+            placeholder_runner,
+            permission_rule_store,
+        )?;
 
         let session = Self { inner };
-        session.install_agent_hooks();
-        session.install_agent_next_turn_refresh();
-        session.install_duplicate_turn_stop();
-        session.subscribe_agent();
-        let default_active_tool_names = match &session.inner.base_tools_override {
+        session.initialize_runtime()?;
+        Ok(session)
+    }
+
+    fn initialize_runtime(&self) -> Result<(), AgentSessionError> {
+        self.install_agent_hooks();
+        self.install_agent_next_turn_refresh();
+        self.install_duplicate_turn_stop();
+        self.subscribe_agent();
+        let default_active_tool_names = match &self.inner.base_tools_override {
             Some(definitions) => definitions.iter().map(|(name, _)| name.clone()).collect(),
             None => crate::core::tools::DEFAULT_ACTIVE_TOOL_NAMES
                 .iter()
                 .map(|name| name.as_str().to_owned())
                 .collect(),
         };
-        session.build_runtime(
+        self.build_runtime(
             Some(
-                session
-                    .inner
+                self.inner
                     .initial_active_tool_names
                     .clone()
                     .unwrap_or(default_active_tool_names),
@@ -1693,9 +1761,9 @@ impl AgentSession {
             None,
             true,
         )?;
-        session.start_runtime_mailbox_signal_wake();
-        session.start_runtime_mailbox_polling();
-        Ok(session)
+        self.start_runtime_mailbox_signal_wake();
+        self.start_runtime_mailbox_polling();
+        Ok(())
     }
 
     fn subscribe_agent(&self) {
@@ -1972,150 +2040,22 @@ impl AgentSession {
             |name: &str| is_allowed_session_tool(name, allowed.as_ref(), excluded.as_ref(), self.inner.no_supervisor);
 
         let runner = self.runner();
-        let base_definitions: Vec<(String, crate::core::extensions::types::ToolDefinition)> =
-            match &self.inner.base_tools_override {
-                Some(overrides) => overrides.clone(),
-                None => lock(&self.inner.base_tool_definitions).clone(),
-            };
-        let mut definition_registry: Vec<(String, ToolDefinitionEntry)> = base_definitions
-            .iter()
-            .filter(|(name, _)| is_allowed(name))
-            .map(|(name, definition)| {
-                let source_info = builtin_source_info(name);
-                let wrapped = wrap_registered_tool(
-                    crate::core::extensions::types::RegisteredTool {
-                        definition: definition.clone(),
-                        source_info: source_info.clone(),
-                    },
-                    &runner,
-                );
-                (
-                    name.clone(),
-                    ToolDefinitionEntry {
-                        html_definition: definition.clone(),
-                        definition: ToolDefinition {
-                            name: definition.name.clone(),
-                            description: definition.description.clone(),
-                            parameters: definition.parameters.clone(),
-                            prompt_snippet: definition.prompt_snippet.clone(),
-                            prompt_guidelines: definition.prompt_guidelines.clone().unwrap_or_default(),
-                            approval_required: definition.approval_required.unwrap_or(true),
-                            approval_kind: definition.approval_kind,
-                            tool: wrapped,
-                        },
-                        source_info,
-                    },
-                )
-            })
-            .collect();
+        let mut definition_registry = self.collect_base_tool_entries(&runner, &is_allowed);
 
-        let extension_tools = {
-            runner
-                .get_all_registered_tools()
-                .into_iter()
-                .filter(|tool| is_allowed(&tool.definition.name))
-                .map(|tool| {
-                    let name = tool.definition.name.clone();
-                    let wrapped = wrap_registered_tool(tool.clone(), &runner);
-                    let definition = ToolDefinition {
-                        name: name.clone(),
-                        description: tool.definition.description.clone(),
-                        parameters: tool.definition.parameters.clone(),
-                        prompt_snippet: tool.definition.prompt_snippet.clone(),
-                        prompt_guidelines: tool.definition.prompt_guidelines.clone().unwrap_or_default(),
-                        approval_required: tool.definition.approval_required.unwrap_or(true),
-                        approval_kind: tool.definition.approval_kind,
-                        tool: wrapped,
-                    };
-                    (
-                        name,
-                        ToolDefinitionEntry {
-                            definition,
-                            html_definition: tool.definition.clone(),
-                            source_info: tool.source_info.clone(),
-                        },
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
+        let extension_tools = collect_extension_tool_entries(&runner, &is_allowed);
         let extension_tool_names = extension_tools.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
         for (name, entry) in extension_tools {
-            if let Some(existing) = definition_registry.iter_mut().find(|(tool_name, _)| *tool_name == name) {
-                existing.1 = entry;
-            } else {
-                definition_registry.push((name, entry));
-            }
+            merge_tool_definition_entry(&mut definition_registry, name, entry);
         }
 
-        let custom_tools = self
-            .inner
-            .custom_tools
-            .iter()
-            .filter(|definition| is_allowed(&definition.name))
-            .map(|definition| ToolDefinitionEntry {
-                html_definition: crate::core::tools::tool_definition_wrapper::create_tool_definition_from_agent_tool(
-                    Arc::clone(&definition.tool),
-                ),
-                definition: definition.clone(),
-                source_info: create_synthetic_source_info(
-                    &JsString::from(format!("<sdk:{}>", definition.name)),
-                    &SyntheticSourceInfoOptions {
-                        source: "sdk".into(),
-                        scope: None,
-                        origin: None,
-                        base_dir: None,
-                    },
-                ),
-            })
-            .collect::<Vec<_>>();
+        let custom_tools = self.collect_sdk_tool_entries(&is_allowed);
         for entry in &custom_tools {
-            if let Some(existing) = definition_registry
-                .iter_mut()
-                .find(|(name, _)| *name == entry.definition.name)
-            {
-                existing.1 = entry.clone();
-            } else {
-                definition_registry.push((entry.definition.name.clone(), entry.clone()));
-            }
+            merge_tool_definition_entry(&mut definition_registry, entry.definition.name.clone(), entry.clone());
         }
 
-        let custom_definition_tools = self
-            .inner
-            .custom_tool_definitions
-            .iter()
-            .filter(|definition| is_allowed(&definition.name))
-            .map(|definition| ToolDefinitionEntry {
-                html_definition: definition.clone(),
-                definition: ToolDefinition {
-                    name: definition.name.clone(),
-                    description: definition.description.clone(),
-                    parameters: definition.parameters.clone(),
-                    prompt_snippet: definition.prompt_snippet.clone(),
-                    prompt_guidelines: definition.prompt_guidelines.clone().unwrap_or_default(),
-                    approval_required: definition.approval_required.unwrap_or(true),
-                    approval_kind: definition.approval_kind,
-                    tool: wrap_definition_tool(definition.clone(), &runner),
-                },
-                source_info: create_synthetic_source_info(
-                    &JsString::from(format!("<sdk:{}>", definition.name)),
-                    &SyntheticSourceInfoOptions {
-                        source: "sdk".into(),
-                        scope: None,
-                        origin: None,
-                        base_dir: None,
-                    },
-                ),
-            })
-            .collect::<Vec<_>>();
+        let custom_definition_tools = self.collect_sdk_definition_entries(&runner, &is_allowed);
         for entry in &custom_definition_tools {
-            if let Some(existing) = definition_registry
-                .iter_mut()
-                .find(|(name, _)| *name == entry.definition.name)
-            {
-                existing.1 = entry.clone();
-            } else {
-                definition_registry.push((entry.definition.name.clone(), entry.clone()));
-            }
+            merge_tool_definition_entry(&mut definition_registry, entry.definition.name.clone(), entry.clone());
         }
 
         let mut snippets = HashMap::new();
@@ -2176,6 +2116,106 @@ impl AgentSession {
         *lock(&self.inner.tool_prompt_guidelines) = guidelines;
         *lock(&self.inner.tool_registry) = tool_registry;
         self.apply_active_tools(&unique)
+    }
+
+    fn collect_base_tool_entries(
+        &self,
+        runner: &ExtensionRunner,
+        is_allowed: &impl Fn(&str) -> bool,
+    ) -> Vec<(String, ToolDefinitionEntry)> {
+        let base_definitions: Vec<(String, crate::core::extensions::types::ToolDefinition)> =
+            match &self.inner.base_tools_override {
+                Some(overrides) => overrides.clone(),
+                None => lock(&self.inner.base_tool_definitions).clone(),
+            };
+        base_definitions
+            .iter()
+            .filter(|(name, _)| is_allowed(name))
+            .map(|(name, definition)| {
+                let source_info = builtin_source_info(name);
+                let wrapped = wrap_registered_tool(
+                    crate::core::extensions::types::RegisteredTool {
+                        definition: definition.clone(),
+                        source_info: source_info.clone(),
+                    },
+                    runner,
+                );
+                (
+                    name.clone(),
+                    ToolDefinitionEntry {
+                        html_definition: definition.clone(),
+                        definition: ToolDefinition {
+                            name: definition.name.clone(),
+                            description: definition.description.clone(),
+                            parameters: definition.parameters.clone(),
+                            prompt_snippet: definition.prompt_snippet.clone(),
+                            prompt_guidelines: definition.prompt_guidelines.clone().unwrap_or_default(),
+                            approval_required: definition.approval_required.unwrap_or(true),
+                            approval_kind: definition.approval_kind,
+                            tool: wrapped,
+                        },
+                        source_info,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn collect_sdk_tool_entries(&self, is_allowed: &impl Fn(&str) -> bool) -> Vec<ToolDefinitionEntry> {
+        self.inner
+            .custom_tools
+            .iter()
+            .filter(|definition| is_allowed(&definition.name))
+            .map(|definition| ToolDefinitionEntry {
+                html_definition: crate::core::tools::tool_definition_wrapper::create_tool_definition_from_agent_tool(
+                    Arc::clone(&definition.tool),
+                ),
+                definition: definition.clone(),
+                source_info: create_synthetic_source_info(
+                    &JsString::from(format!("<sdk:{}>", definition.name)),
+                    &SyntheticSourceInfoOptions {
+                        source: "sdk".into(),
+                        scope: None,
+                        origin: None,
+                        base_dir: None,
+                    },
+                ),
+            })
+            .collect()
+    }
+
+    fn collect_sdk_definition_entries(
+        &self,
+        runner: &ExtensionRunner,
+        is_allowed: &impl Fn(&str) -> bool,
+    ) -> Vec<ToolDefinitionEntry> {
+        self.inner
+            .custom_tool_definitions
+            .iter()
+            .filter(|definition| is_allowed(&definition.name))
+            .map(|definition| ToolDefinitionEntry {
+                html_definition: definition.clone(),
+                definition: ToolDefinition {
+                    name: definition.name.clone(),
+                    description: definition.description.clone(),
+                    parameters: definition.parameters.clone(),
+                    prompt_snippet: definition.prompt_snippet.clone(),
+                    prompt_guidelines: definition.prompt_guidelines.clone().unwrap_or_default(),
+                    approval_required: definition.approval_required.unwrap_or(true),
+                    approval_kind: definition.approval_kind,
+                    tool: wrap_definition_tool(definition.clone(), runner),
+                },
+                source_info: create_synthetic_source_info(
+                    &JsString::from(format!("<sdk:{}>", definition.name)),
+                    &SyntheticSourceInfoOptions {
+                        source: "sdk".into(),
+                        scope: None,
+                        origin: None,
+                        base_dir: None,
+                    },
+                ),
+            })
+            .collect()
     }
 
     fn apply_active_tools(&self, tool_names: &[String]) -> Result<(), AgentSessionError> {
@@ -2598,55 +2638,7 @@ impl AgentSession {
             let event = event.clone();
             let current_user_request = current_user_request.clone();
             Box::pin(async move {
-                let decision_session = session.clone();
-                let decision_event = event.clone();
-                let request_decision: crate::supervisor::approval_reviewer::SupervisorApprovalCall =
-                    Arc::new(move || {
-                        let session = decision_session.clone();
-                        let event = decision_event.clone();
-                        let current_user_request = current_user_request.clone();
-                        Box::pin(async move {
-                            let control_db_path = session.inner.control_db_path.clone().unwrap_or_default();
-                            let kb_dir =
-                                JsString::from(pi_js_compat::process_env::get("PI_KB_DIR").unwrap_or_else(|| {
-                                    crate::supervisor::project_resolver::DEFAULT_SUPERVISOR_KB_DIR.to_owned()
-                                }));
-                            let project_id = crate::supervisor::project_resolver::resolve_supervisor_project_for_cwd(
-                                &session.inner.cwd,
-                                &kb_dir,
-                            )?;
-                            let active_goal = match lock(&session.inner.session_manager).get_session_goal_json() {
-                                Ok(goal) => goal,
-                                Err(error) => {
-                                    // The source throws here, aborting the tool call.
-                                    return Err(error.message().clone());
-                                }
-                            };
-                            let mut payload = JsObject::new();
-                            if let Some(active_goal) = active_goal {
-                                payload.insert("activeGoal".into(), JsValue::String(active_goal));
-                            }
-                            if let Some(current_user_request) = current_user_request {
-                                payload.insert("currentUserRequest".into(), JsValue::String(current_user_request));
-                            }
-                            payload.insert("input".into(), JsValue::Object(event.input.clone()));
-                            payload.insert("preset".into(), JsValue::String(approval_preset.as_str().into()));
-                            payload.insert("toolCallId".into(), JsValue::String(event.tool_call_id.clone().into()));
-                            payload.insert("toolName".into(), JsValue::String(event.tool_name.as_str().into()));
-                            let request = crate::supervisor::client::RequestSupervisorDecisionInput {
-                                control_db_path,
-                                kind: crate::core::session_control_db::SupervisorRequestKind::ApprovalReview,
-                                payload,
-                                project_id,
-                                sender_session_id: session.session_id(),
-                                sender_agent_id: None,
-                                timeout_ms: SUPERVISOR_APPROVAL_TIMEOUT_MS,
-                                signal: None,
-                            };
-                            let requester = Arc::clone(&session.inner.supervisor_decision_requester);
-                            requester(request).await
-                        })
-                    });
+                let request_decision = session.supervisor_approval_call(&event, current_user_request, approval_preset);
                 let human_session = session.clone();
                 let human_event = event.clone();
                 let ask_human: Option<crate::supervisor::approval_reviewer::SupervisorHumanReviewer> =
@@ -2705,6 +2697,62 @@ impl AgentSession {
         })
     }
 
+    fn supervisor_approval_call(
+        &self,
+        event: &ToolCallEvent,
+        current_user_request: Option<JsString>,
+        approval_preset: ApprovalPresetName,
+    ) -> crate::supervisor::approval_reviewer::SupervisorApprovalCall {
+        let decision_session = self.clone();
+        let decision_event = event.clone();
+        Arc::new(move || {
+            let session = decision_session.clone();
+            let event = decision_event.clone();
+            let current_user_request = current_user_request.clone();
+            Box::pin(async move {
+                let control_db_path = session.inner.control_db_path.clone().unwrap_or_default();
+                let kb_dir = JsString::from(
+                    pi_js_compat::process_env::get("PI_KB_DIR")
+                        .unwrap_or_else(|| crate::supervisor::project_resolver::DEFAULT_SUPERVISOR_KB_DIR.to_owned()),
+                );
+                let project_id = crate::supervisor::project_resolver::resolve_supervisor_project_for_cwd(
+                    &session.inner.cwd,
+                    &kb_dir,
+                )?;
+                let active_goal = match lock(&session.inner.session_manager).get_session_goal_json() {
+                    Ok(goal) => goal,
+                    Err(error) => {
+                        // The source throws here, aborting the tool call.
+                        return Err(error.message().clone());
+                    }
+                };
+                let mut payload = JsObject::new();
+                if let Some(active_goal) = active_goal {
+                    payload.insert("activeGoal".into(), JsValue::String(active_goal));
+                }
+                if let Some(current_user_request) = current_user_request {
+                    payload.insert("currentUserRequest".into(), JsValue::String(current_user_request));
+                }
+                payload.insert("input".into(), JsValue::Object(event.input.clone()));
+                payload.insert("preset".into(), JsValue::String(approval_preset.as_str().into()));
+                payload.insert("toolCallId".into(), JsValue::String(event.tool_call_id.clone().into()));
+                payload.insert("toolName".into(), JsValue::String(event.tool_name.as_str().into()));
+                let request = crate::supervisor::client::RequestSupervisorDecisionInput {
+                    control_db_path,
+                    kind: crate::core::session_control_db::SupervisorRequestKind::ApprovalReview,
+                    payload,
+                    project_id,
+                    sender_session_id: session.session_id(),
+                    sender_agent_id: None,
+                    timeout_ms: SUPERVISOR_APPROVAL_TIMEOUT_MS,
+                    signal: None,
+                };
+                let requester = Arc::clone(&session.inner.supervisor_decision_requester);
+                requester(request).await
+            })
+        })
+    }
+
     fn find_tool_definition(&self, name: &str) -> Option<ToolDefinitionEntry> {
         lock(&self.inner.tool_definitions)
             .iter()
@@ -2727,7 +2775,7 @@ impl AgentSession {
         self.inner
             .disable_runtime_coordination_inbound
             .store(true, Ordering::SeqCst);
-        let _mailbox_guard = self.inner.runtime_mailbox_drain_lock.lock().await;
+        let _mailbox_guard = self.inner.runtime_mailbox.drain_lock.lock().await;
         let _turn_start_guard = self.inner.turn_start_lock.lock().await;
         lock(&self.inner.session_manager).stop_persisting();
     }
@@ -2905,7 +2953,7 @@ impl AgentSession {
             Some(path) => path,
             None => return Ok(false),
         };
-        let drain_guard = self.inner.runtime_mailbox_drain_lock.lock().await;
+        let drain_guard = self.inner.runtime_mailbox.drain_lock.lock().await;
         if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
             return Ok(false);
         }
@@ -3119,7 +3167,7 @@ impl AgentSession {
             .collect::<Vec<_>>();
         {
             let mut manager = lock(&self.inner.session_manager);
-            lock(&self.inner.runtime_mailbox_acceptance).accept_messages(
+            lock(&self.inner.runtime_mailbox.acceptance).accept_messages(
                 &mut manager,
                 &control_db_path,
                 &refs,
@@ -3171,7 +3219,7 @@ impl AgentSession {
             return Ok(());
         };
         store.publish_lifecycle_coordinator_snapshot(&agent)?;
-        let mut steering = lock(&self.inner.runtime_mailbox_steering_agent_ids);
+        let mut steering = lock(&self.inner.runtime_mailbox.steering_agent_ids);
         if !steering.iter().any(|tracked| tracked == &agent.id) {
             steering.push(agent.id.clone());
         }
@@ -3183,7 +3231,7 @@ impl AgentSession {
         let Some(store) = self.inner.multi_agent_store.as_ref() else {
             return Ok(());
         };
-        let agent_ids = lock(&self.inner.runtime_mailbox_steering_agent_ids).clone();
+        let agent_ids = lock(&self.inner.runtime_mailbox.steering_agent_ids).clone();
         if agent_ids.is_empty() {
             return Ok(());
         }
@@ -3206,7 +3254,7 @@ impl AgentSession {
                 self.defer_runtime_mailbox_steered_terminal(agent_id, lifecycle, summary.clone());
             }
         }
-        lock(&self.inner.runtime_mailbox_steering_agent_ids).clear();
+        lock(&self.inner.runtime_mailbox.steering_agent_ids).clear();
         Ok(())
     }
 
@@ -3250,9 +3298,9 @@ impl AgentSession {
         let Some(store) = self.inner.multi_agent_store.as_ref() else {
             return;
         };
-        lock(&self.inner.runtime_mailbox_pending_terminal)
+        lock(&self.inner.runtime_mailbox.pending_terminal)
             .insert(agent_id.to_owned(), PendingSteeringTerminal { lifecycle, summary });
-        if lock(&self.inner.runtime_mailbox_pending_terminal_unsubscribe).is_some() {
+        if lock(&self.inner.runtime_mailbox.pending_terminal_unsubscribe).is_some() {
             return;
         }
         let weak = Arc::downgrade(&self.inner);
@@ -3262,14 +3310,14 @@ impl AgentSession {
             }
             Ok(())
         });
-        *lock(&self.inner.runtime_mailbox_pending_terminal_unsubscribe) = Some(subscription);
+        *lock(&self.inner.runtime_mailbox.pending_terminal_unsubscribe) = Some(subscription);
     }
 
     fn retry_runtime_mailbox_steered_terminals(&self) -> Result<(), CallbackError> {
         let Some(store) = self.inner.multi_agent_store.as_ref() else {
             return Ok(());
         };
-        let pending: Vec<(JsString, PendingSteeringTerminal)> = lock(&self.inner.runtime_mailbox_pending_terminal)
+        let pending: Vec<(JsString, PendingSteeringTerminal)> = lock(&self.inner.runtime_mailbox.pending_terminal)
             .iter()
             .map(|(agent_id, pending)| (agent_id.clone(), pending.clone()))
             .collect();
@@ -3281,15 +3329,15 @@ impl AgentSession {
             if has_active_descendants {
                 continue;
             }
-            lock(&self.inner.runtime_mailbox_pending_terminal).shift_remove(&agent_id);
+            lock(&self.inner.runtime_mailbox.pending_terminal).shift_remove(&agent_id);
             if !self.complete_runtime_mailbox_steered_agent(&agent_id, pending.lifecycle, pending.summary.as_ref())? {
-                lock(&self.inner.runtime_mailbox_pending_terminal).insert(agent_id, pending);
+                lock(&self.inner.runtime_mailbox.pending_terminal).insert(agent_id, pending);
             }
         }
-        if !lock(&self.inner.runtime_mailbox_pending_terminal).is_empty() {
+        if !lock(&self.inner.runtime_mailbox.pending_terminal).is_empty() {
             return Ok(());
         }
-        *lock(&self.inner.runtime_mailbox_pending_terminal_unsubscribe) = None;
+        *lock(&self.inner.runtime_mailbox.pending_terminal_unsubscribe) = None;
         Ok(())
     }
 
@@ -3354,20 +3402,20 @@ impl AgentSession {
         let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
             return;
         };
-        if lock(&self.inner.runtime_mailbox_poll_token).is_some()
-            && lock(&self.inner.runtime_mailbox_control_db_path).as_ref() == Some(&control_db_path)
+        if lock(&self.inner.runtime_mailbox.poll_token).is_some()
+            && lock(&self.inner.runtime_mailbox.control_db_path).as_ref() == Some(&control_db_path)
         {
             return;
         }
         self.stop_runtime_mailbox_polling();
         *lock(&self.inner.terminal_outbox_last_cleanup_at) = None;
-        *lock(&self.inner.runtime_mailbox_control_db_path) = Some(control_db_path.clone());
+        *lock(&self.inner.runtime_mailbox.control_db_path) = Some(control_db_path.clone());
         let release = crate::core::session_control_db::retain_control_db_connection(&control_db_path)
             .expect("control db connection must be retainable");
-        *lock(&self.inner.runtime_mailbox_control_db_release) = Some(release);
+        *lock(&self.inner.runtime_mailbox.control_db_release) = Some(release);
         let controller_token = AbortController::new();
         let token = controller_token.signal();
-        *lock(&self.inner.runtime_mailbox_poll_token) = Some(controller_token.clone());
+        *lock(&self.inner.runtime_mailbox.poll_token) = Some(controller_token.clone());
         let weak = Arc::downgrade(&self.inner);
         tokio::spawn(async move {
             let mut interval = tokio::time::interval_at(
@@ -3400,11 +3448,11 @@ impl AgentSession {
     }
 
     fn stop_runtime_mailbox_polling(&self) {
-        if let Some(token) = lock(&self.inner.runtime_mailbox_poll_token).take() {
+        if let Some(token) = lock(&self.inner.runtime_mailbox.poll_token).take() {
             token.abort(None);
         }
-        lock(&self.inner.runtime_mailbox_control_db_release).take();
-        *lock(&self.inner.runtime_mailbox_control_db_path) = None;
+        lock(&self.inner.runtime_mailbox.control_db_release).take();
+        *lock(&self.inner.runtime_mailbox.control_db_path) = None;
     }
 
     fn start_runtime_mailbox_signal_wake(&self) {
@@ -3449,12 +3497,12 @@ impl AgentSession {
     }
 
     fn start_runtime_mailbox_heartbeat(&self) {
-        if lock(&self.inner.runtime_mailbox_heartbeat_token).is_some() {
+        if lock(&self.inner.runtime_mailbox.heartbeat_token).is_some() {
             return;
         }
         let controller_token = AbortController::new();
         let token = controller_token.signal();
-        *lock(&self.inner.runtime_mailbox_heartbeat_token) = Some(controller_token.clone());
+        *lock(&self.inner.runtime_mailbox.heartbeat_token) = Some(controller_token.clone());
         let agent_id = self.inner.multi_agent_agent_id.clone();
         let weak = Arc::downgrade(&self.inner);
         tokio::spawn(async move {
@@ -3479,11 +3527,11 @@ impl AgentSession {
     }
 
     fn stop_runtime_mailbox_signal_wake(&self) {
-        if let Some(token) = lock(&self.inner.runtime_mailbox_heartbeat_token).take() {
+        if let Some(token) = lock(&self.inner.runtime_mailbox.heartbeat_token).take() {
             token.abort(None);
         }
         self.retire_runtime_mailbox_listeners();
-        if let Some(token) = lock(&self.inner.runtime_mailbox_signal_token).take() {
+        if let Some(token) = lock(&self.inner.runtime_mailbox.signal_token).take() {
             token.abort(None);
         }
     }
@@ -3508,7 +3556,7 @@ impl AgentSession {
     fn start_runtime_mailbox_signal_handler(&self) {
         #[cfg(unix)]
         {
-            if lock(&self.inner.runtime_mailbox_signal_token).is_some() {
+            if lock(&self.inner.runtime_mailbox.signal_token).is_some() {
                 return;
             }
             let mut signal = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined2()) {
@@ -3521,7 +3569,7 @@ impl AgentSession {
             crate::core::session_control_db::mark_runtime_mailbox_signal_keepalive_installed();
             let controller_token = AbortController::new();
             let token = controller_token.signal();
-            *lock(&self.inner.runtime_mailbox_signal_token) = Some(controller_token.clone());
+            *lock(&self.inner.runtime_mailbox.signal_token) = Some(controller_token.clone());
             let weak = Arc::downgrade(&self.inner);
             tokio::spawn(async move {
                 loop {
@@ -4528,7 +4576,7 @@ impl AgentSession {
                 if is_internal {
                     Ok(None)
                 } else if let Some(delivery) = mailbox_delivery {
-                    let accepted = lock(&self.inner.runtime_mailbox_acceptance).accept_messages(
+                    let accepted = lock(&self.inner.runtime_mailbox.acceptance).accept_messages(
                         &mut manager,
                         &delivery.control_db_path,
                         &delivery.messages,
@@ -4543,7 +4591,7 @@ impl AgentSession {
                         .and(accepted)
                         .map(|()| None)
                         .map_err(|error| crate::core::session_manager::SessionManagerError::new(error.message()))
-                } else if lock(&self.inner.runtime_mailbox_acceptance).consume_persisted_message(message) {
+                } else if lock(&self.inner.runtime_mailbox.acceptance).consume_persisted_message(message) {
                     Ok(None)
                 } else {
                     manager.append_message(message.clone()).map(Some)
@@ -6470,7 +6518,7 @@ impl AgentSession {
             self.inner.agent.unsubscribe(subscription);
         }
         lock(&self.inner.event_listeners).clear();
-        lock(&self.inner.runtime_mailbox_acceptance).clear();
+        lock(&self.inner.runtime_mailbox.acceptance).clear();
         if let Err(error) = pi_ai::session_resources::cleanup_session_resources(Some(&self.session_id())) {
             crate::utils::uncaught::throw_uncaught("AggregateError", error.to_string());
         }
@@ -7013,38 +7061,7 @@ impl AgentSession {
             return Ok(false);
         }
         if same_model && pi_ai::utils::overflow::is_context_overflow(assistant_message, Some(context_window)) {
-            let should_retry_after_compaction = assistant_message.stop_reason != StopReason::Stop;
-            let should_continue_after_compaction = post_run_check && should_retry_after_compaction;
-            if !should_retry_after_compaction {
-                return self.run_auto_compaction("overflow", false, false).await;
-            }
-            if self.inner.overflow_recovery_attempted.load(Ordering::SeqCst) {
-                self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
-                    event_type: "compaction_end",
-                    reason: "overflow".to_owned(),
-                    result: None,
-                    aborted: false,
-                    will_retry: false,
-                    error_message: Some(
-                        "Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model.".into(),
-                    ),
-                })));
-                return Ok(false);
-            }
-            if post_run_check {
-                self.inner.overflow_recovery_attempted.store(true, Ordering::SeqCst);
-                let messages = self.inner.agent.messages();
-                if matches!(messages.last(), Some(AgentMessage::Assistant(_))) {
-                    self.inner.agent.truncate_messages(messages.len() - 1);
-                }
-            }
-            return self
-                .run_auto_compaction(
-                    "overflow",
-                    should_continue_after_compaction,
-                    should_continue_after_compaction,
-                )
-                .await;
+            return self.recover_context_overflow(assistant_message, post_run_check).await;
         }
 
         let direct_context_tokens = crate::core::compaction::calculate_context_tokens(&assistant_message.usage);
@@ -7090,6 +7107,44 @@ impl AgentSession {
         }
         self.start_background_compaction(context_tokens, context_window).await?;
         Ok(false)
+    }
+
+    async fn recover_context_overflow(
+        &self,
+        assistant_message: &AssistantMessage,
+        post_run_check: bool,
+    ) -> Result<bool, AgentSessionError> {
+        let should_retry_after_compaction = assistant_message.stop_reason != StopReason::Stop;
+        let should_continue_after_compaction = post_run_check && should_retry_after_compaction;
+        if !should_retry_after_compaction {
+            return self.run_auto_compaction("overflow", false, false).await;
+        }
+        if self.inner.overflow_recovery_attempted.load(Ordering::SeqCst) {
+            self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
+                event_type: "compaction_end",
+                reason: "overflow".to_owned(),
+                result: None,
+                aborted: false,
+                will_retry: false,
+                error_message: Some(
+                    "Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model.".into(),
+                ),
+            })));
+            return Ok(false);
+        }
+        if post_run_check {
+            self.inner.overflow_recovery_attempted.store(true, Ordering::SeqCst);
+            let messages = self.inner.agent.messages();
+            if matches!(messages.last(), Some(AgentMessage::Assistant(_))) {
+                self.inner.agent.truncate_messages(messages.len() - 1);
+            }
+        }
+        self.run_auto_compaction(
+            "overflow",
+            should_continue_after_compaction,
+            should_continue_after_compaction,
+        )
+        .await
     }
 
     fn estimate_threshold_context_tokens(
@@ -7151,15 +7206,7 @@ impl AgentSession {
             source_hint,
         }));
         if abort.aborted() {
-            self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
-                event_type: "compaction_end",
-                reason: reason.to_owned(),
-                result: None,
-                aborted: true,
-                will_retry: false,
-                error_message: None,
-            })));
-            self.clear_auto_compaction_controller(&controller_abort);
+            self.cancel_auto_compaction(reason, &controller_abort);
             return Ok(false);
         }
         let started_at = now_millis();
@@ -7170,15 +7217,7 @@ impl AgentSession {
             .await
         {
             CompactionExtensionDecision::Cancel => {
-                self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
-                    event_type: "compaction_end",
-                    reason: reason.to_owned(),
-                    result: None,
-                    aborted: true,
-                    will_retry: false,
-                    error_message: None,
-                })));
-                self.clear_auto_compaction_controller(&controller_abort);
+                self.cancel_auto_compaction(reason, &controller_abort);
                 return Ok(false);
             }
             CompactionExtensionDecision::None => {}
@@ -7200,15 +7239,7 @@ impl AgentSession {
             .await
             {
                 CompactionExtensionDecision::Cancel => {
-                    self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
-                        event_type: "compaction_end",
-                        reason: reason.to_owned(),
-                        result: None,
-                        aborted: true,
-                        will_retry: false,
-                        error_message: None,
-                    })));
-                    self.clear_auto_compaction_controller(&controller_abort);
+                    self.cancel_auto_compaction(reason, &controller_abort);
                     return Ok(false);
                 }
                 CompactionExtensionDecision::None => {}
@@ -7230,27 +7261,61 @@ impl AgentSession {
                     .map(|result| (result, false))
             }
             None => {
-                if !settings.enabled {
-                    Err(error(BUILT_IN_COMPACTION_DISABLED_MESSAGE))
-                } else {
-                    let model = self.inner.agent.model();
-                    let generated = match self.get_compaction_request_auth(&model).await {
-                        Ok(auth) => self.run_local_compaction(&preparation, &auth, None, &abort).await,
-                        Err(error) => Err(error),
-                    };
-                    if abort.aborted() {
-                        Err(error("Compaction cancelled"))
-                    } else {
-                        generated.and_then(|compaction| {
-                            let duration_ms = (now_millis() - started_at) as f64;
-                            self.append_compaction_result(compaction, Some(false), duration_ms)
-                                .map(|result| (result, false))
-                        })
-                    }
-                }
+                self.generate_builtin_auto_compaction(settings.enabled, &preparation, &abort, started_at)
+                    .await
             }
         };
-        let should_continue = match result {
+        let should_continue = self
+            .finish_auto_compaction(
+                result,
+                from_extension,
+                reason,
+                will_retry,
+                continue_after_compaction,
+                &abort,
+            )
+            .await;
+        self.clear_auto_compaction_controller(&controller_abort);
+        Ok(should_continue)
+    }
+
+    async fn generate_builtin_auto_compaction(
+        &self,
+        enabled: bool,
+        preparation: &crate::core::compaction::CompactionPreparation,
+        abort: &AbortSignal,
+        started_at: i64,
+    ) -> Result<(crate::core::compaction::CompactionResult, bool), AgentSessionError> {
+        if !enabled {
+            Err(error(BUILT_IN_COMPACTION_DISABLED_MESSAGE))
+        } else {
+            let model = self.inner.agent.model();
+            let generated = match self.get_compaction_request_auth(&model).await {
+                Ok(auth) => self.run_local_compaction(preparation, &auth, None, abort).await,
+                Err(error) => Err(error),
+            };
+            if abort.aborted() {
+                Err(error("Compaction cancelled"))
+            } else {
+                generated.and_then(|compaction| {
+                    let duration_ms = (now_millis() - started_at) as f64;
+                    self.append_compaction_result(compaction, Some(false), duration_ms)
+                        .map(|result| (result, false))
+                })
+            }
+        }
+    }
+
+    async fn finish_auto_compaction(
+        &self,
+        result: Result<(crate::core::compaction::CompactionResult, bool), AgentSessionError>,
+        from_extension: bool,
+        reason: &str,
+        will_retry: bool,
+        continue_after_compaction: bool,
+        abort: &AbortSignal,
+    ) -> bool {
+        match result {
             Ok((compaction_result, _)) => {
                 self.clear_compaction_failure();
                 self.emit_session_compact_event(&compaction_result.summary, from_extension, reason, will_retry)
@@ -7296,9 +7361,19 @@ impl AgentSession {
                 })));
                 false
             }
-        };
-        self.clear_auto_compaction_controller(&controller_abort);
-        Ok(should_continue)
+        }
+    }
+
+    fn cancel_auto_compaction(&self, reason: &str, controller_abort: &AbortController) {
+        self.emit(AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
+            event_type: "compaction_end",
+            reason: reason.to_owned(),
+            result: None,
+            aborted: true,
+            will_retry: false,
+            error_message: None,
+        })));
+        self.clear_auto_compaction_controller(controller_abort);
     }
 
     pub fn set_auto_compaction_enabled(&self, enabled: bool) {
@@ -7676,101 +7751,31 @@ impl AgentSession {
             return Err(error(pi_js_compat::js_format!("Entry {} not found", target_id)));
         };
 
-        let mut custom_instructions = options.custom_instructions.clone();
-        let mut replace_instructions = options.replace_instructions;
-        let mut label = options.label.clone();
+        let mut preparation = crate::core::extensions::types::TreePreparation {
+            target_id: target_id.to_owned(),
+            old_leaf_id,
+            common_ancestor_id,
+            entries_to_summarize,
+            user_wants_summary: options.summarize.unwrap_or(false),
+            custom_instructions: options.custom_instructions.clone(),
+            replace_instructions: options.replace_instructions,
+            label: options.label.clone(),
+        };
         let controller_abort = AbortController::new();
         let abort = controller_abort.signal();
         *lock(&self.inner.branch_summary_abort_controller) = Some(controller_abort.clone());
-
         let runner = self.runner();
-        let mut extension_summary = None;
-        if runner.has_handlers("session_before_tree") {
-            let mut event = crate::core::extensions::types::ExtensionEvent::SessionBeforeTree(
-                crate::core::extensions::types::SessionBeforeTreeEvent {
-                    preparation: crate::core::extensions::types::TreePreparation {
-                        target_id: target_id.to_owned(),
-                        old_leaf_id: old_leaf_id.clone(),
-                        common_ancestor_id: common_ancestor_id.clone(),
-                        entries_to_summarize: entries_to_summarize.clone(),
-                        user_wants_summary: options.summarize.unwrap_or(false),
-                        custom_instructions: custom_instructions.clone(),
-                        replace_instructions,
-                        label: label.clone(),
-                    },
-                    signal: Some(abort.clone()),
-                },
-            );
-            if let crate::core::extensions::runner::EmitResult::SessionBeforeTree(result) =
-                runner.emit(&mut event).await
-            {
-                if result.cancel == Some(true) {
-                    *lock(&self.inner.branch_summary_abort_controller) = None;
-                    return Ok(NavigateTreeResult {
-                        editor_text: None,
-                        cancelled: true,
-                        aborted: None,
-                        summary_entry: None,
-                    });
-                }
-                if abort.aborted() {
-                    *lock(&self.inner.branch_summary_abort_controller) = None;
-                    return Ok(NavigateTreeResult {
-                        editor_text: None,
-                        cancelled: true,
-                        aborted: Some(true),
-                        summary_entry: None,
-                    });
-                }
-                if let Some(summary) = result.summary
-                    && options.summarize == Some(true)
-                {
-                    extension_summary = Some(summary);
-                }
-                if let Some(instructions) = result.custom_instructions {
-                    custom_instructions = Some(instructions);
-                }
-                if let Some(replace) = result.replace_instructions {
-                    replace_instructions = Some(replace);
-                }
-                if let Some(next_label) = result.label {
-                    label = Some(next_label);
-                }
-            }
-        }
+        let extension_summary = match self.apply_tree_preparation(&runner, &mut preparation, &abort).await {
+            Ok(summary) => summary,
+            Err(cancelled) => return Ok(cancelled),
+        };
 
         let mut summary_text: Option<JsString> = None;
         let mut summary_details = None;
         let mut from_extension = false;
-        if options.summarize == Some(true) && !entries_to_summarize.is_empty() && extension_summary.is_none() {
-            let model = self.inner.agent.model();
-            let auth = self.get_required_request_auth(&model).await.inspect_err(|_| {
-                *lock(&self.inner.branch_summary_abort_controller) = None;
-            })?;
-            let reserve_tokens = lock(&self.inner.settings_manager)
-                .get_branch_summary_settings()
-                .reserve_tokens;
-            let stream_fn = self.inner.agent.stream_fn();
-            let result = crate::core::compaction::branch_summarization::generate_branch_summary(
-                &entries_to_summarize,
-                &crate::core::compaction::branch_summarization::GenerateBranchSummaryOptions {
-                    model: &auth.model,
-                    api_key: auth.api_key.clone(),
-                    headers: auth.headers.clone(),
-                    env: auth.env.clone(),
-                    session_id: Some(self.session_id()),
-                    signal: Some(abort.clone()),
-                    custom_instructions: custom_instructions.as_ref(),
-                    replace_instructions: replace_instructions.unwrap_or(false),
-                    reserve_tokens: Some(reserve_tokens),
-                    stream_fn: Some(&stream_fn),
-                },
-            )
-            .await
-            .map_err(|failure| {
-                *lock(&self.inner.branch_summary_abort_controller) = None;
-                error(failure.message().clone())
-            })?;
+        if preparation.user_wants_summary && !preparation.entries_to_summarize.is_empty() && extension_summary.is_none()
+        {
+            let result = self.generate_tree_summary(&preparation, &abort).await?;
             if result.aborted == Some(true) {
                 *lock(&self.inner.branch_summary_abort_controller) = None;
                 return Ok(NavigateTreeResult {
@@ -7795,6 +7800,154 @@ impl AgentSession {
             from_extension = true;
         }
 
+        let (editor_text, summary_entry, had_summary) = self.apply_tree_navigation(
+            &target_entry,
+            target_id,
+            summary_text,
+            summary_details,
+            from_extension,
+            preparation.label,
+        )?;
+        drop(turn_start_guard);
+        self.emit_session_tree_event(
+            &runner,
+            preparation.old_leaf_id,
+            summary_entry.as_ref(),
+            had_summary,
+            from_extension,
+        )
+        .await;
+        *lock(&self.inner.branch_summary_abort_controller) = None;
+        Ok(NavigateTreeResult {
+            editor_text,
+            cancelled: false,
+            aborted: None,
+            summary_entry,
+        })
+    }
+
+    async fn emit_session_tree_event(
+        &self,
+        runner: &ExtensionRunner,
+        old_leaf_id: Option<JsString>,
+        summary_entry: Option<&SessionEntry>,
+        had_summary: bool,
+        from_extension: bool,
+    ) {
+        let mut event = crate::core::extensions::types::ExtensionEvent::SessionTree(
+            crate::core::extensions::types::SessionTreeEvent {
+                new_leaf_id: lock(&self.inner.session_manager).get_leaf_id().cloned(),
+                old_leaf_id,
+                summary_entry: summary_entry.cloned().and_then(|entry| match entry.known().as_deref() {
+                    Some(crate::core::session_manager::KnownSessionEntry::BranchSummary(summary)) => {
+                        Some(summary.clone())
+                    }
+                    _ => None,
+                }),
+                from_extension: had_summary.then_some(from_extension),
+            },
+        );
+        runner.emit(&mut event).await;
+    }
+
+    async fn apply_tree_preparation(
+        &self,
+        runner: &ExtensionRunner,
+        preparation: &mut crate::core::extensions::types::TreePreparation,
+        abort: &AbortSignal,
+    ) -> Result<Option<crate::core::extensions::types::SessionTreeSummary>, NavigateTreeResult> {
+        let mut extension_summary = None;
+        if runner.has_handlers("session_before_tree") {
+            let mut event = crate::core::extensions::types::ExtensionEvent::SessionBeforeTree(
+                crate::core::extensions::types::SessionBeforeTreeEvent {
+                    preparation: preparation.clone(),
+                    signal: Some(abort.clone()),
+                },
+            );
+            if let crate::core::extensions::runner::EmitResult::SessionBeforeTree(result) =
+                runner.emit(&mut event).await
+            {
+                if result.cancel == Some(true) {
+                    *lock(&self.inner.branch_summary_abort_controller) = None;
+                    return Err(NavigateTreeResult {
+                        editor_text: None,
+                        cancelled: true,
+                        aborted: None,
+                        summary_entry: None,
+                    });
+                }
+                if abort.aborted() {
+                    *lock(&self.inner.branch_summary_abort_controller) = None;
+                    return Err(NavigateTreeResult {
+                        editor_text: None,
+                        cancelled: true,
+                        aborted: Some(true),
+                        summary_entry: None,
+                    });
+                }
+                if let Some(summary) = result.summary
+                    && preparation.user_wants_summary
+                {
+                    extension_summary = Some(summary);
+                }
+                if let Some(instructions) = result.custom_instructions {
+                    preparation.custom_instructions = Some(instructions);
+                }
+                if let Some(replace) = result.replace_instructions {
+                    preparation.replace_instructions = Some(replace);
+                }
+                if let Some(next_label) = result.label {
+                    preparation.label = Some(next_label);
+                }
+            }
+        }
+        Ok(extension_summary)
+    }
+
+    async fn generate_tree_summary(
+        &self,
+        preparation: &crate::core::extensions::types::TreePreparation,
+        abort: &AbortSignal,
+    ) -> Result<crate::core::compaction::branch_summarization::BranchSummaryResult, AgentSessionError> {
+        let model = self.inner.agent.model();
+        let auth = self.get_required_request_auth(&model).await.inspect_err(|_| {
+            *lock(&self.inner.branch_summary_abort_controller) = None;
+        })?;
+        let reserve_tokens = lock(&self.inner.settings_manager)
+            .get_branch_summary_settings()
+            .reserve_tokens;
+        let stream_fn = self.inner.agent.stream_fn();
+        crate::core::compaction::branch_summarization::generate_branch_summary(
+            &preparation.entries_to_summarize,
+            &crate::core::compaction::branch_summarization::GenerateBranchSummaryOptions {
+                model: &auth.model,
+                api_key: auth.api_key.clone(),
+                headers: auth.headers.clone(),
+                env: auth.env.clone(),
+                session_id: Some(self.session_id()),
+                signal: Some(abort.clone()),
+                custom_instructions: preparation.custom_instructions.as_ref(),
+                replace_instructions: preparation.replace_instructions.unwrap_or(false),
+                reserve_tokens: Some(reserve_tokens),
+                stream_fn: Some(&stream_fn),
+            },
+        )
+        .await
+        .map_err(|failure| {
+            *lock(&self.inner.branch_summary_abort_controller) = None;
+            error(failure.message().clone())
+        })
+    }
+
+    fn apply_tree_navigation(
+        &self,
+        target_entry: &SessionEntry,
+        target_id: &JsString,
+        summary_text: Option<JsString>,
+        summary_details: Option<JsValue>,
+        from_extension: bool,
+        label: Option<JsString>,
+    ) -> Result<(Option<JsString>, Option<SessionEntry>, bool), AgentSessionError> {
         let (new_leaf_id, editor_text) = match target_entry.known().as_deref() {
             Some(crate::core::session_manager::KnownSessionEntry::Message(message))
                 if message.message.role() == "user" =>
@@ -7850,28 +8003,7 @@ impl AgentSession {
             .agent
             .set_messages_with_identities(session_context.messages, identities)?;
         self.schedule_idle_compaction();
-        drop(turn_start_guard);
-        let mut event = crate::core::extensions::types::ExtensionEvent::SessionTree(
-            crate::core::extensions::types::SessionTreeEvent {
-                new_leaf_id: lock(&self.inner.session_manager).get_leaf_id().cloned(),
-                old_leaf_id,
-                summary_entry: summary_entry.clone().and_then(|entry| match entry.known().as_deref() {
-                    Some(crate::core::session_manager::KnownSessionEntry::BranchSummary(summary)) => {
-                        Some(summary.clone())
-                    }
-                    _ => None,
-                }),
-                from_extension: had_summary.then_some(from_extension),
-            },
-        );
-        runner.emit(&mut event).await;
-        *lock(&self.inner.branch_summary_abort_controller) = None;
-        Ok(NavigateTreeResult {
-            editor_text,
-            cancelled: false,
-            aborted: None,
-            summary_entry,
-        })
+        Ok((editor_text, summary_entry, had_summary))
     }
 
     pub fn set_working_directory_recovery_handlers(&self, handlers: WorkingDirectoryRecoveryHandlers) {
@@ -8347,127 +8479,88 @@ impl AgentSession {
         session_continuation: Option<crate::core::extensions::types::AgentEndSessionContinuation>,
     ) -> Option<AgentMessage> {
         let runner = self.runner();
-        match event {
+        let increment_turn = matches!(event, AgentEvent::TurnEnd { .. });
+        let mut extension_event = match event {
             AgentEvent::AgentStart => {
                 self.inner.turn_index.store(0, Ordering::SeqCst);
-                let mut extension_event = ExtensionEvent::AgentStart(AgentStartEvent {});
-                runner.emit(&mut extension_event).await;
-                None
+                ExtensionEvent::AgentStart(AgentStartEvent {})
             }
-            AgentEvent::AgentEnd { messages } => {
-                let mut extension_event = ExtensionEvent::AgentEnd(ExtensionAgentEndEvent {
-                    messages: messages.clone(),
-                    session_continuation,
-                });
-                runner.emit(&mut extension_event).await;
-                None
-            }
-            AgentEvent::TurnStart => {
-                let mut extension_event = ExtensionEvent::TurnStart(TurnStartEvent {
-                    turn_index: self.inner.turn_index.load(Ordering::SeqCst) as f64,
-                    timestamp: pi_js_compat::date::js_now_millis() as f64,
-                });
-                runner.emit(&mut extension_event).await;
-                None
-            }
-            AgentEvent::TurnEnd { message, tool_results } => {
-                let mut extension_event = ExtensionEvent::TurnEnd(TurnEndEvent {
-                    turn_index: self.inner.turn_index.load(Ordering::SeqCst) as f64,
-                    message: message.clone(),
-                    tool_results: tool_results.clone(),
-                });
-                runner.emit(&mut extension_event).await;
-                self.inner.turn_index.fetch_add(1, Ordering::SeqCst);
-                None
-            }
-            AgentEvent::MessageStart { message } => {
-                let mut extension_event = ExtensionEvent::MessageStart(MessageStartEvent {
-                    message: message.clone(),
-                });
-                runner.emit(&mut extension_event).await;
-                None
-            }
+            AgentEvent::AgentEnd { messages } => ExtensionEvent::AgentEnd(ExtensionAgentEndEvent {
+                messages: messages.clone(),
+                session_continuation,
+            }),
+            AgentEvent::TurnStart => ExtensionEvent::TurnStart(TurnStartEvent {
+                turn_index: self.inner.turn_index.load(Ordering::SeqCst) as f64,
+                timestamp: pi_js_compat::date::js_now_millis() as f64,
+            }),
+            AgentEvent::TurnEnd { message, tool_results } => ExtensionEvent::TurnEnd(TurnEndEvent {
+                turn_index: self.inner.turn_index.load(Ordering::SeqCst) as f64,
+                message: message.clone(),
+                tool_results: tool_results.clone(),
+            }),
+            AgentEvent::MessageStart { message } => ExtensionEvent::MessageStart(MessageStartEvent {
+                message: message.clone(),
+            }),
             AgentEvent::MessageUpdate {
                 message,
                 assistant_message_event,
-            } => {
-                let mut extension_event = ExtensionEvent::MessageUpdate(Box::new(MessageUpdateEvent {
-                    message: message.clone(),
-                    assistant_message_event: (**assistant_message_event).clone(),
-                }));
-                runner.emit(&mut extension_event).await;
-                None
-            }
+            } => ExtensionEvent::MessageUpdate(Box::new(MessageUpdateEvent {
+                message: message.clone(),
+                assistant_message_event: (**assistant_message_event).clone(),
+            })),
             AgentEvent::MessageEnd { message } => {
                 let replacement = runner
                     .emit_message_end(MessageEndEvent {
                         message: message.clone(),
                     })
                     .await;
-                replacement.map(normalize_message_content)
+                return replacement.map(normalize_message_content);
             }
             AgentEvent::ToolExecutionStart {
                 tool_call_id,
                 tool_name,
                 args,
                 ..
-            } => {
-                let mut extension_event = ExtensionEvent::ToolExecutionStart(ToolExecutionStartEvent {
-                    tool_call_id: tool_call_id.clone(),
-                    tool_name: tool_name.clone(),
-                    args: args.clone(),
-                });
-                runner.emit(&mut extension_event).await;
-                None
-            }
+            } => ExtensionEvent::ToolExecutionStart(ToolExecutionStartEvent {
+                tool_call_id: tool_call_id.clone(),
+                tool_name: tool_name.clone(),
+                args: args.clone(),
+            }),
             AgentEvent::ToolExecutionUpdate {
                 tool_call_id,
                 tool_name,
                 args,
                 partial_result,
-            } => {
-                let mut extension_event = ExtensionEvent::ToolExecutionUpdate(ToolExecutionUpdateEvent {
-                    tool_call_id: tool_call_id.clone(),
-                    tool_name: tool_name.clone(),
-                    args: args.clone(),
-                    partial_result: partial_result.clone(),
-                });
-                runner.emit(&mut extension_event).await;
-                None
-            }
+            } => ExtensionEvent::ToolExecutionUpdate(ToolExecutionUpdateEvent {
+                tool_call_id: tool_call_id.clone(),
+                tool_name: tool_name.clone(),
+                args: args.clone(),
+                partial_result: partial_result.clone(),
+            }),
             AgentEvent::ToolExecutionEnd {
                 tool_call_id,
                 tool_name,
                 result,
                 is_error,
                 ..
-            } => {
-                let mut extension_event = ExtensionEvent::ToolExecutionEnd(ToolExecutionEndEvent {
-                    tool_call_id: tool_call_id.clone(),
-                    tool_name: tool_name.clone(),
-                    result: result.clone(),
-                    is_error: *is_error,
-                });
-                runner.emit(&mut extension_event).await;
-                None
-            }
+            } => ExtensionEvent::ToolExecutionEnd(ToolExecutionEndEvent {
+                tool_call_id: tool_call_id.clone(),
+                tool_name: tool_name.clone(),
+                result: result.clone(),
+                is_error: *is_error,
+            }),
             AgentEvent::ModelRequestStart => {
-                runner
-                    .emit(&mut ExtensionEvent::ModelRequestStart(
-                        crate::core::extensions::types::ModelRequestStartEvent {},
-                    ))
-                    .await;
-                None
+                ExtensionEvent::ModelRequestStart(crate::core::extensions::types::ModelRequestStartEvent {})
             }
             AgentEvent::ModelRequestEnd => {
-                runner
-                    .emit(&mut ExtensionEvent::ModelRequestEnd(
-                        crate::core::extensions::types::ModelRequestEndEvent {},
-                    ))
-                    .await;
-                None
+                ExtensionEvent::ModelRequestEnd(crate::core::extensions::types::ModelRequestEndEvent {})
             }
+        };
+        runner.emit(&mut extension_event).await;
+        if increment_turn {
+            self.inner.turn_index.fetch_add(1, Ordering::SeqCst);
         }
+        None
     }
 
     async fn emit_model_select(&self, next_model: &Model, previous_model: Option<&Model>, source: ModelSelectSource) {
@@ -8716,192 +8809,23 @@ fn send_user_message_from_extension(
 }
 
 fn extension_actions(weak: Weak<Inner>) -> ExtensionActions {
-    let send_weak = weak.clone();
-    let send_message: crate::core::extensions::types::SendMessageHandler = Arc::new(
-        move |message: crate::core::extensions::types::CustomMessagePayload,
-              options: Option<crate::core::extensions::types::SendMessageOptions>| {
-            let Some(inner) = send_weak.upgrade() else {
-                return Ok(());
-            };
-            let session = AgentSession { inner };
-            send_custom_message_from_extension(&session, message, options)
-        },
-    );
-    let send_user_weak = weak.clone();
-    let send_user_message: crate::core::extensions::types::SendUserMessageHandler = Arc::new(
-        move |content: UserMessageContent, options: Option<crate::core::extensions::types::SendUserMessageOptions>| {
-            let Some(inner) = send_user_weak.upgrade() else {
-                return Ok(());
-            };
-            let session = AgentSession { inner };
-            send_user_message_from_extension(&session, content, options)
-        },
-    );
-    let append_weak = weak.clone();
-    let append_entry: crate::core::extensions::types::AppendEntryHandler =
-        Arc::new(move |custom_type: &JsString, data: Option<JsValue>| {
-            let Some(inner) = append_weak.upgrade() else {
-                return Ok(());
-            };
-            let session = AgentSession { inner };
-            let entry_id = session
-                .session_manager()
-                .append_custom_entry(custom_type, data)
-                .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?;
-            let entry = session.session_manager().get_entry(&entry_id).cloned();
-            if let Some(entry) = entry {
-                session.emit(AgentSessionEvent::EntryAppended(EntryAppendedEvent {
-                    event_type: "entry_appended",
-                    entry,
-                }));
-            }
-            Ok(())
-        });
-    let resume_weak = weak.clone();
-    let request_resume_continuation: Arc<dyn Fn() -> Result<(), String> + Send + Sync> = Arc::new(move || {
-        if let Some(inner) = resume_weak.upgrade() {
-            AgentSession { inner }.request_resume_continuation();
-        }
-        Ok(())
-    });
-    let name_weak = weak.clone();
-    let set_session_name: crate::core::extensions::types::SetSessionNameHandler =
-        Arc::new(move |name: &JsString, expected_revision| {
-            let Some(inner) = name_weak.upgrade() else {
-                return Err(crate::core::extensions::types::HandlerError::new(
-                    "Session is no longer available",
-                ));
-            };
-            AgentSession { inner }
-                .set_session_name(Some(name), expected_revision)
-                .map_err(|failure| crate::core::extensions::types::HandlerError::new(failure.message()))
-        });
-    let get_name_weak = weak.clone();
-    let get_session_name: crate::core::extensions::types::GetSessionNameHandler =
-        Arc::new(move || match get_name_weak.upgrade() {
-            Some(inner) => Ok(AgentSession { inner }.session_name()),
-            None => Ok(None),
-        });
-    let label_weak = weak.clone();
-    let set_label: crate::core::extensions::types::SetLabelHandler =
-        Arc::new(move |entry_id: &JsString, label: Option<&JsString>| {
-            let Some(inner) = label_weak.upgrade() else {
-                return Ok(());
-            };
-            AgentSession { inner }
-                .session_manager()
-                .append_label_change(entry_id, label)
-                .map(|_| ())
-                .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))
-        });
-    let active_weak = weak.clone();
-    let get_active_tools: crate::core::extensions::types::GetActiveToolsHandler =
-        Arc::new(move || match active_weak.upgrade() {
-            Some(inner) => Ok(AgentSession { inner }.get_active_tool_names()),
-            None => Ok(Vec::new()),
-        });
-    let all_weak = weak.clone();
-    let get_all_tools: crate::core::extensions::types::GetAllToolsHandler =
-        Arc::new(move || match all_weak.upgrade() {
-            Some(inner) => Ok(lock(&inner.tool_definitions)
-                .iter()
-                .map(|(_, entry)| extension_tool_info(entry))
-                .collect()),
-            None => Ok(Vec::new()),
-        });
-    let set_active_weak = weak.clone();
-    let set_active_tools: crate::core::extensions::types::SetActiveToolsHandler =
-        Arc::new(move |tool_names: &[String]| {
-            if let Some(inner) = set_active_weak.upgrade() {
-                AgentSession { inner }
-                    .set_active_tools_by_name(tool_names)
-                    .map_err(crate::core::extensions::types::HandlerError::from)?;
-            }
-            Ok(())
-        });
-    let call_tool_weak = weak.clone();
-    let call_tool: crate::core::extensions::types::CallToolHandler = Arc::new(
-        move |name: String, params: JsValue, signal: Option<AbortSignal>, tool_call_id: Option<String>| {
-            let Some(inner) = call_tool_weak.upgrade() else {
-                return Box::pin(async {
-                    Err(crate::core::extensions::types::HandlerError::new("Session is disposed"))
-                });
-            };
-            let session = AgentSession { inner };
-            Box::pin(async move { session.call_active_tool(&name, params, signal, tool_call_id).await })
-        },
-    );
-    let command_weak = weak.clone();
-    let call_command: crate::core::extensions::types::CallCommandHandler =
-        Arc::new(move |name: JsString, args: Option<JsString>| {
-            let Some(inner) = command_weak.upgrade() else {
-                return Box::pin(async {
-                    Err(crate::core::extensions::types::HandlerError::new("Session is disposed"))
-                });
-            };
-            let session = AgentSession { inner };
-            Box::pin(async move {
-                let runner = session.runner();
-                let Some(command) = runner.get_prompt_command(&name) else {
-                    return Err(crate::core::extensions::types::HandlerError::new(
-                        pi_js_compat::js_format!("Command not found: {}", name),
-                    ));
-                };
-                let context = session.create_command_context_for(&name);
-                (command.handler)(args.unwrap_or_default(), context)
-                    .await
-                    .map(|()| JsValue::Null)
-            })
-        });
-    let refresh_weak = weak.clone();
-    let refresh_tools: Arc<dyn Fn() -> Result<(), crate::core::extensions::types::HandlerError> + Send + Sync> =
-        Arc::new(move || {
-            if let Some(inner) = refresh_weak.upgrade() {
-                AgentSession { inner }
-                    .refresh_tool_registry(None, false)
-                    .map_err(crate::core::extensions::types::HandlerError::from)?;
-            }
-            Ok(())
-        });
-    let commands_weak = weak.clone();
-    let get_commands: crate::core::extensions::types::GetCommandsHandler =
-        Arc::new(move || match commands_weak.upgrade() {
-            Some(inner) => Ok(AgentSession { inner }.slash_commands()),
-            None => Ok(Vec::new()),
-        });
-    let set_model_weak = weak.clone();
-    let set_model: crate::core::extensions::types::SetModelHandler = Arc::new(move |model: Model| {
-        let Some(inner) = set_model_weak.upgrade() else {
-            return Box::pin(async { Ok(false) });
-        };
-        let session = AgentSession { inner };
-        Box::pin(async move {
-            if !session.model_registry().has_configured_auth(&model)? {
-                return Ok(false);
-            }
-            session
-                .set_model(model)
-                .await
-                .map(|()| true)
-                .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))
-        })
-    });
-    let thinking_weak = weak.clone();
-    let get_thinking_level: crate::core::extensions::types::GetThinkingLevelHandler =
-        Arc::new(move || match thinking_weak.upgrade() {
-            Some(inner) => Ok(AgentSession { inner }.thinking_level()),
-            None => Ok(ThinkingLevel::Off),
-        });
-    let set_thinking_weak = weak.clone();
-    let set_thinking_level: crate::core::extensions::types::SetThinkingLevelHandler =
-        Arc::new(move |level: ThinkingLevel| {
-            if let Some(inner) = set_thinking_weak.upgrade() {
-                AgentSession { inner }
-                    .set_thinking_level(level)
-                    .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?;
-            }
-            Ok(())
-        });
+    let send_message = extension_action_send_message(weak.clone());
+    let send_user_message = extension_action_send_user_message(weak.clone());
+    let append_entry = extension_action_append_entry(weak.clone());
+    let request_resume_continuation = extension_action_request_resume_continuation(weak.clone());
+    let set_session_name = extension_action_set_session_name(weak.clone());
+    let get_session_name = extension_action_get_session_name(weak.clone());
+    let set_label = extension_action_set_label(weak.clone());
+    let get_active_tools = extension_action_get_active_tools(weak.clone());
+    let get_all_tools = extension_action_get_all_tools(weak.clone());
+    let set_active_tools = extension_action_set_active_tools(weak.clone());
+    let call_tool = extension_action_call_tool(weak.clone());
+    let call_command = extension_action_call_command(weak.clone());
+    let refresh_tools = extension_action_refresh_tools(weak.clone());
+    let get_commands = extension_action_get_commands(weak.clone());
+    let set_model = extension_action_set_model(weak.clone());
+    let get_thinking_level = extension_action_get_thinking_level(weak.clone());
+    let set_thinking_level = extension_action_set_thinking_level(weak.clone());
 
     ExtensionActions {
         send_message,
@@ -8922,6 +8846,216 @@ fn extension_actions(weak: Weak<Inner>) -> ExtensionActions {
         get_thinking_level,
         set_thinking_level,
     }
+}
+
+fn extension_action_send_message(weak: Weak<Inner>) -> crate::core::extensions::types::SendMessageHandler {
+    Arc::new(
+        move |message: crate::core::extensions::types::CustomMessagePayload,
+              options: Option<crate::core::extensions::types::SendMessageOptions>| {
+            let Some(inner) = weak.upgrade() else {
+                return Ok(());
+            };
+            let session = AgentSession { inner };
+            send_custom_message_from_extension(&session, message, options)
+        },
+    )
+}
+
+fn extension_action_send_user_message(weak: Weak<Inner>) -> crate::core::extensions::types::SendUserMessageHandler {
+    Arc::new(
+        move |content: UserMessageContent, options: Option<crate::core::extensions::types::SendUserMessageOptions>| {
+            let Some(inner) = weak.upgrade() else {
+                return Ok(());
+            };
+            let session = AgentSession { inner };
+            send_user_message_from_extension(&session, content, options)
+        },
+    )
+}
+
+fn extension_action_append_entry(weak: Weak<Inner>) -> crate::core::extensions::types::AppendEntryHandler {
+    Arc::new(move |custom_type: &JsString, data: Option<JsValue>| {
+        let Some(inner) = weak.upgrade() else {
+            return Ok(());
+        };
+        let session = AgentSession { inner };
+        let entry_id = session
+            .session_manager()
+            .append_custom_entry(custom_type, data)
+            .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?;
+        let entry = session.session_manager().get_entry(&entry_id).cloned();
+        if let Some(entry) = entry {
+            session.emit(AgentSessionEvent::EntryAppended(EntryAppendedEvent {
+                event_type: "entry_appended",
+                entry,
+            }));
+        }
+        Ok(())
+    })
+}
+
+fn extension_action_request_resume_continuation(
+    weak: Weak<Inner>,
+) -> Arc<dyn Fn() -> Result<(), String> + Send + Sync> {
+    Arc::new(move || {
+        if let Some(inner) = weak.upgrade() {
+            AgentSession { inner }.request_resume_continuation();
+        }
+        Ok(())
+    })
+}
+
+fn extension_action_set_session_name(weak: Weak<Inner>) -> crate::core::extensions::types::SetSessionNameHandler {
+    Arc::new(move |name: &JsString, expected_revision| {
+        let Some(inner) = weak.upgrade() else {
+            return Err(crate::core::extensions::types::HandlerError::new(
+                "Session is no longer available",
+            ));
+        };
+        AgentSession { inner }
+            .set_session_name(Some(name), expected_revision)
+            .map_err(|failure| crate::core::extensions::types::HandlerError::new(failure.message()))
+    })
+}
+
+fn extension_action_get_session_name(weak: Weak<Inner>) -> crate::core::extensions::types::GetSessionNameHandler {
+    Arc::new(move || match weak.upgrade() {
+        Some(inner) => Ok(AgentSession { inner }.session_name()),
+        None => Ok(None),
+    })
+}
+
+fn extension_action_set_label(weak: Weak<Inner>) -> crate::core::extensions::types::SetLabelHandler {
+    Arc::new(move |entry_id: &JsString, label: Option<&JsString>| {
+        let Some(inner) = weak.upgrade() else {
+            return Ok(());
+        };
+        AgentSession { inner }
+            .session_manager()
+            .append_label_change(entry_id, label)
+            .map(|_| ())
+            .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))
+    })
+}
+
+fn extension_action_get_active_tools(weak: Weak<Inner>) -> crate::core::extensions::types::GetActiveToolsHandler {
+    Arc::new(move || match weak.upgrade() {
+        Some(inner) => Ok(AgentSession { inner }.get_active_tool_names()),
+        None => Ok(Vec::new()),
+    })
+}
+
+fn extension_action_get_all_tools(weak: Weak<Inner>) -> crate::core::extensions::types::GetAllToolsHandler {
+    Arc::new(move || match weak.upgrade() {
+        Some(inner) => Ok(lock(&inner.tool_definitions)
+            .iter()
+            .map(|(_, entry)| extension_tool_info(entry))
+            .collect()),
+        None => Ok(Vec::new()),
+    })
+}
+
+fn extension_action_set_active_tools(weak: Weak<Inner>) -> crate::core::extensions::types::SetActiveToolsHandler {
+    Arc::new(move |tool_names: &[String]| {
+        if let Some(inner) = weak.upgrade() {
+            AgentSession { inner }
+                .set_active_tools_by_name(tool_names)
+                .map_err(crate::core::extensions::types::HandlerError::from)?;
+        }
+        Ok(())
+    })
+}
+
+fn extension_action_call_tool(weak: Weak<Inner>) -> crate::core::extensions::types::CallToolHandler {
+    Arc::new(
+        move |name: String, params: JsValue, signal: Option<AbortSignal>, tool_call_id: Option<String>| {
+            let Some(inner) = weak.upgrade() else {
+                return Box::pin(async {
+                    Err(crate::core::extensions::types::HandlerError::new("Session is disposed"))
+                });
+            };
+            let session = AgentSession { inner };
+            Box::pin(async move { session.call_active_tool(&name, params, signal, tool_call_id).await })
+        },
+    )
+}
+
+fn extension_action_call_command(weak: Weak<Inner>) -> crate::core::extensions::types::CallCommandHandler {
+    Arc::new(move |name: JsString, args: Option<JsString>| {
+        let Some(inner) = weak.upgrade() else {
+            return Box::pin(async { Err(crate::core::extensions::types::HandlerError::new("Session is disposed")) });
+        };
+        let session = AgentSession { inner };
+        Box::pin(async move {
+            let runner = session.runner();
+            let Some(command) = runner.get_prompt_command(&name) else {
+                return Err(crate::core::extensions::types::HandlerError::new(
+                    pi_js_compat::js_format!("Command not found: {}", name),
+                ));
+            };
+            let context = session.create_command_context_for(&name);
+            (command.handler)(args.unwrap_or_default(), context)
+                .await
+                .map(|()| JsValue::Null)
+        })
+    })
+}
+
+fn extension_action_refresh_tools(
+    weak: Weak<Inner>,
+) -> Arc<dyn Fn() -> Result<(), crate::core::extensions::types::HandlerError> + Send + Sync> {
+    Arc::new(move || {
+        if let Some(inner) = weak.upgrade() {
+            AgentSession { inner }
+                .refresh_tool_registry(None, false)
+                .map_err(crate::core::extensions::types::HandlerError::from)?;
+        }
+        Ok(())
+    })
+}
+
+fn extension_action_get_commands(weak: Weak<Inner>) -> crate::core::extensions::types::GetCommandsHandler {
+    Arc::new(move || match weak.upgrade() {
+        Some(inner) => Ok(AgentSession { inner }.slash_commands()),
+        None => Ok(Vec::new()),
+    })
+}
+
+fn extension_action_set_model(weak: Weak<Inner>) -> crate::core::extensions::types::SetModelHandler {
+    Arc::new(move |model: Model| {
+        let Some(inner) = weak.upgrade() else {
+            return Box::pin(async { Ok(false) });
+        };
+        let session = AgentSession { inner };
+        Box::pin(async move {
+            if !session.model_registry().has_configured_auth(&model)? {
+                return Ok(false);
+            }
+            session
+                .set_model(model)
+                .await
+                .map(|()| true)
+                .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))
+        })
+    })
+}
+
+fn extension_action_get_thinking_level(weak: Weak<Inner>) -> crate::core::extensions::types::GetThinkingLevelHandler {
+    Arc::new(move || match weak.upgrade() {
+        Some(inner) => Ok(AgentSession { inner }.thinking_level()),
+        None => Ok(ThinkingLevel::Off),
+    })
+}
+
+fn extension_action_set_thinking_level(weak: Weak<Inner>) -> crate::core::extensions::types::SetThinkingLevelHandler {
+    Arc::new(move |level: ThinkingLevel| {
+        if let Some(inner) = weak.upgrade() {
+            AgentSession { inner }
+                .set_thinking_level(level)
+                .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?;
+        }
+        Ok(())
+    })
 }
 
 // Frozen agent-session.ts:5432-5438: completion is inside the catch, error callback is not.
@@ -8952,170 +9086,24 @@ fn complete_extension_compaction(
 }
 
 fn extension_context_actions(weak: Weak<Inner>) -> ExtensionContextActions {
-    let model_weak = weak.clone();
-    let get_model: Arc<dyn Fn() -> Option<Model> + Send + Sync> =
-        Arc::new(move || model_weak.upgrade().map(|inner| AgentSession { inner }.model()));
-    let thinking_weak = weak.clone();
-    let get_thinking_level: Option<Arc<dyn Fn() -> ThinkingLevel + Send + Sync>> =
-        Some(Arc::new(move || match thinking_weak.upgrade() {
-            Some(inner) => AgentSession { inner }.thinking_level(),
-            None => ThinkingLevel::Off,
-        }));
-    let set_thinking_weak = weak.clone();
-    let set_thinking_level: Option<SetThinkingLevelHandler> = Some(Arc::new(move |level| {
-        let inner = set_thinking_weak
-            .upgrade()
-            .ok_or_else(|| HandlerError::new("Session is disposed"))?;
-        AgentSession { inner }
-            .set_thinking_level(level)
-            .map_err(|error| HandlerError::new(error.message()))
-    }));
-    let scoped_weak = weak.clone();
-    let get_scoped_models: Option<Arc<dyn Fn() -> Vec<ScopedModel> + Send + Sync>> =
-        Some(Arc::new(move || match scoped_weak.upgrade() {
-            Some(inner) => AgentSession { inner }.scoped_models(),
-            None => Vec::new(),
-        }));
-    let footer_weak = weak.clone();
-    let get_footer_data: Option<Arc<dyn Fn() -> Option<Arc<FooterDataProvider>> + Send + Sync>> =
-        Some(Arc::new(move || match footer_weak.upgrade() {
-            Some(inner) => lock(&inner.extension_footer_data).clone(),
-            None => None,
-        }));
-    let idle_weak = weak.clone();
-    let is_idle: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
-        idle_weak
-            .upgrade()
-            .is_none_or(|inner| !AgentSession { inner }.is_streaming())
-    });
-    let retry_weak = weak.clone();
-    let has_active_retry: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
-        retry_weak
-            .upgrade()
-            .is_some_and(|inner| AgentSession { inner }.has_active_retry())
-    });
-    let trust_weak = weak.clone();
-    let is_project_trusted: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
-        trust_weak
-            .upgrade()
-            .is_some_and(|inner| lock(&inner.settings_manager).is_project_trusted())
-    });
-    let signal_weak = weak.clone();
-    let get_signal: Arc<dyn Fn() -> Option<AbortSignal> + Send + Sync> =
-        Arc::new(move || signal_weak.upgrade().and_then(|inner| inner.agent.signal()));
-    let abort_weak = weak.clone();
-    let abort: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-        let Some(inner) = abort_weak.upgrade() else {
-            return;
-        };
-        let session = AgentSession { inner };
-        if let Some(handler) = lock(&session.inner.extension_abort_handler).clone() {
-            handler();
-            return;
-        }
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                let _ = session.abort().await;
-            });
-        }
-    });
-    let pending_weak = weak.clone();
-    let has_pending_messages: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
-        pending_weak
-            .upgrade()
-            .is_some_and(|inner| AgentSession { inner }.has_pending_messages())
-    });
-    let shutdown_weak = weak.clone();
-    let shutdown: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-        if let Some(inner) = shutdown_weak.upgrade()
-            && let Some(handler) = lock(&inner.extension_shutdown_handler).clone()
-        {
-            handler();
-        }
-    });
-    let restart_weak = weak.clone();
-    let restart: crate::core::extensions::types::RestartHandler = Arc::new(move |options| {
-        let Some(inner) = restart_weak.upgrade() else {
-            return Box::pin(async {
-                Err(crate::core::extensions::types::HandlerError::new(
-                    "Restart is not available in this session mode",
-                ))
-            }) as BoxFuture<'static, Result<(), crate::core::extensions::types::HandlerError>>;
-        };
-        let session = AgentSession { inner };
-        if session.inner.multi_agent_runtime_role == Some(MultiAgentRuntimeRole::Child) {
-            return Box::pin(async {
-                Err(crate::core::extensions::types::HandlerError::new(
-                    "Child agent runtimes cannot restart Pi",
-                ))
-            });
-        }
-        let actions = lock(&session.inner.extension_command_context_actions).clone();
-        Box::pin(async move {
-            match actions {
-                Some(actions) => (actions.restart)(options).await,
-                None => Err(crate::core::extensions::types::HandlerError::new(
-                    "Restart is not available in this session mode",
-                )),
-            }
-        })
-    });
-    let control_weak = weak.clone();
-    let get_control_db_path: Option<Arc<dyn Fn() -> Option<JsString> + Send + Sync>> = Some(Arc::new(move || {
-        control_weak.upgrade().and_then(|inner| {
-            lock(&inner.extension_control_db_path)
-                .clone()
-                .or_else(|| inner.control_db_path.clone())
-        })
-    }));
-    let usage_weak = weak.clone();
-    let get_context_usage: Arc<dyn Fn() -> Option<crate::core::extensions::types::ContextUsage> + Send + Sync> =
-        Arc::new(move || {
-            usage_weak.upgrade().and_then(|inner| {
-                AgentSession { inner }
-                    .get_context_usage()
-                    .map(|usage| crate::core::extensions::types::ContextUsage {
-                        tokens: Some(usage.tokens),
-                        context_window: usage.context_window,
-                        percent: Some(usage.percent),
-                    })
-            })
-        });
-    let compact_weak = weak.clone();
-    let compact: Arc<dyn Fn(Option<crate::core::extensions::types::CompactOptions>) + Send + Sync> =
-        Arc::new(move |options| {
-            let Some(inner) = compact_weak.upgrade() else {
-                return;
-            };
-            let session = AgentSession { inner };
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    let custom = options.as_ref().and_then(|options| options.custom_instructions.clone());
-                    let result = session
-                        .compact(custom.as_ref())
-                        .await
-                        .map_err(pi_js_compat::callback_error::CallbackError::from);
-                    if let Err(error) = complete_extension_compaction(options.as_ref(), result) {
-                        crate::utils::uncaught::throw_callback_uncaught(error);
-                    }
-                });
-            }
-        });
-    let prompt_weak = weak.clone();
-    let get_system_prompt: Arc<dyn Fn() -> JsString + Send + Sync> = Arc::new(move || {
-        prompt_weak
-            .upgrade()
-            .map(|inner| AgentSession { inner }.system_prompt())
-            .unwrap_or_default()
-    });
-    let options_weak = weak.clone();
-    let get_system_prompt_options: Option<Arc<dyn Fn() -> BuildSystemPromptOptions + Send + Sync>> =
-        Some(Arc::new(move || {
-            options_weak
-                .upgrade()
-                .and_then(|inner| lock(&inner.base_system_prompt_options).clone())
-                .unwrap_or_default()
-        }));
+    let get_model = extension_context_get_model(weak.clone());
+    let get_thinking_level = extension_context_get_thinking_level(weak.clone());
+    let set_thinking_level = extension_context_set_thinking_level(weak.clone());
+    let get_scoped_models = extension_context_get_scoped_models(weak.clone());
+    let get_footer_data = extension_context_get_footer_data(weak.clone());
+    let is_idle = extension_context_is_idle(weak.clone());
+    let has_active_retry = extension_context_has_active_retry(weak.clone());
+    let is_project_trusted = extension_context_is_project_trusted(weak.clone());
+    let get_signal = extension_context_get_signal(weak.clone());
+    let abort = extension_context_abort(weak.clone());
+    let has_pending_messages = extension_context_has_pending_messages(weak.clone());
+    let shutdown = extension_context_shutdown(weak.clone());
+    let restart = extension_context_restart(weak.clone());
+    let get_control_db_path = extension_context_get_control_db_path(weak.clone());
+    let get_context_usage = extension_context_get_context_usage(weak.clone());
+    let compact = extension_context_compact(weak.clone());
+    let get_system_prompt = extension_context_get_system_prompt(weak.clone());
+    let get_system_prompt_options = extension_context_get_system_prompt_options(weak.clone());
 
     ExtensionContextActions {
         get_model,
@@ -9173,6 +9161,198 @@ fn extension_context_actions(weak: Weak<Inner>) -> ExtensionContextActions {
         get_system_prompt,
         get_system_prompt_options,
     }
+}
+
+fn extension_context_get_model(weak: Weak<Inner>) -> Arc<dyn Fn() -> Option<Model> + Send + Sync> {
+    Arc::new(move || weak.upgrade().map(|inner| AgentSession { inner }.model()))
+}
+
+fn extension_context_get_thinking_level(weak: Weak<Inner>) -> Option<Arc<dyn Fn() -> ThinkingLevel + Send + Sync>> {
+    Some(Arc::new(move || match weak.upgrade() {
+        Some(inner) => AgentSession { inner }.thinking_level(),
+        None => ThinkingLevel::Off,
+    }))
+}
+
+fn extension_context_set_thinking_level(weak: Weak<Inner>) -> Option<SetThinkingLevelHandler> {
+    Some(Arc::new(move |level| {
+        let inner = weak.upgrade().ok_or_else(|| HandlerError::new("Session is disposed"))?;
+        AgentSession { inner }
+            .set_thinking_level(level)
+            .map_err(|error| HandlerError::new(error.message()))
+    }))
+}
+
+fn extension_context_get_scoped_models(weak: Weak<Inner>) -> Option<Arc<dyn Fn() -> Vec<ScopedModel> + Send + Sync>> {
+    Some(Arc::new(move || match weak.upgrade() {
+        Some(inner) => AgentSession { inner }.scoped_models(),
+        None => Vec::new(),
+    }))
+}
+
+fn extension_context_get_footer_data(
+    weak: Weak<Inner>,
+) -> Option<Arc<dyn Fn() -> Option<Arc<FooterDataProvider>> + Send + Sync>> {
+    Some(Arc::new(move || match weak.upgrade() {
+        Some(inner) => lock(&inner.extension_footer_data).clone(),
+        None => None,
+    }))
+}
+
+fn extension_context_is_idle(weak: Weak<Inner>) -> Arc<dyn Fn() -> bool + Send + Sync> {
+    Arc::new(move || {
+        weak.upgrade()
+            .is_none_or(|inner| !AgentSession { inner }.is_streaming())
+    })
+}
+
+fn extension_context_has_active_retry(weak: Weak<Inner>) -> Arc<dyn Fn() -> bool + Send + Sync> {
+    Arc::new(move || {
+        weak.upgrade()
+            .is_some_and(|inner| AgentSession { inner }.has_active_retry())
+    })
+}
+
+fn extension_context_is_project_trusted(weak: Weak<Inner>) -> Arc<dyn Fn() -> bool + Send + Sync> {
+    Arc::new(move || {
+        weak.upgrade()
+            .is_some_and(|inner| lock(&inner.settings_manager).is_project_trusted())
+    })
+}
+
+fn extension_context_get_signal(weak: Weak<Inner>) -> Arc<dyn Fn() -> Option<AbortSignal> + Send + Sync> {
+    Arc::new(move || weak.upgrade().and_then(|inner| inner.agent.signal()))
+}
+
+fn extension_context_abort(weak: Weak<Inner>) -> Arc<dyn Fn() + Send + Sync> {
+    Arc::new(move || {
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        let session = AgentSession { inner };
+        if let Some(handler) = lock(&session.inner.extension_abort_handler).clone() {
+            handler();
+            return;
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let _ = session.abort().await;
+            });
+        }
+    })
+}
+
+fn extension_context_has_pending_messages(weak: Weak<Inner>) -> Arc<dyn Fn() -> bool + Send + Sync> {
+    Arc::new(move || {
+        weak.upgrade()
+            .is_some_and(|inner| AgentSession { inner }.has_pending_messages())
+    })
+}
+
+fn extension_context_shutdown(weak: Weak<Inner>) -> Arc<dyn Fn() + Send + Sync> {
+    Arc::new(move || {
+        if let Some(inner) = weak.upgrade()
+            && let Some(handler) = lock(&inner.extension_shutdown_handler).clone()
+        {
+            handler();
+        }
+    })
+}
+
+fn extension_context_restart(weak: Weak<Inner>) -> crate::core::extensions::types::RestartHandler {
+    Arc::new(move |options| {
+        let Some(inner) = weak.upgrade() else {
+            return Box::pin(async {
+                Err(crate::core::extensions::types::HandlerError::new(
+                    "Restart is not available in this session mode",
+                ))
+            }) as BoxFuture<'static, Result<(), crate::core::extensions::types::HandlerError>>;
+        };
+        let session = AgentSession { inner };
+        if session.inner.multi_agent_runtime_role == Some(MultiAgentRuntimeRole::Child) {
+            return Box::pin(async {
+                Err(crate::core::extensions::types::HandlerError::new(
+                    "Child agent runtimes cannot restart Pi",
+                ))
+            });
+        }
+        let actions = lock(&session.inner.extension_command_context_actions).clone();
+        Box::pin(async move {
+            match actions {
+                Some(actions) => (actions.restart)(options).await,
+                None => Err(crate::core::extensions::types::HandlerError::new(
+                    "Restart is not available in this session mode",
+                )),
+            }
+        })
+    })
+}
+
+fn extension_context_get_control_db_path(weak: Weak<Inner>) -> Option<Arc<dyn Fn() -> Option<JsString> + Send + Sync>> {
+    Some(Arc::new(move || {
+        weak.upgrade().and_then(|inner| {
+            lock(&inner.extension_control_db_path)
+                .clone()
+                .or_else(|| inner.control_db_path.clone())
+        })
+    }))
+}
+
+fn extension_context_get_context_usage(
+    weak: Weak<Inner>,
+) -> Arc<dyn Fn() -> Option<crate::core::extensions::types::ContextUsage> + Send + Sync> {
+    Arc::new(move || {
+        weak.upgrade().and_then(|inner| {
+            AgentSession { inner }
+                .get_context_usage()
+                .map(|usage| crate::core::extensions::types::ContextUsage {
+                    tokens: Some(usage.tokens),
+                    context_window: usage.context_window,
+                    percent: Some(usage.percent),
+                })
+        })
+    })
+}
+
+fn extension_context_compact(
+    weak: Weak<Inner>,
+) -> Arc<dyn Fn(Option<crate::core::extensions::types::CompactOptions>) + Send + Sync> {
+    Arc::new(move |options| {
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        let session = AgentSession { inner };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let custom = options.as_ref().and_then(|options| options.custom_instructions.clone());
+                let result = session
+                    .compact(custom.as_ref())
+                    .await
+                    .map_err(pi_js_compat::callback_error::CallbackError::from);
+                if let Err(error) = complete_extension_compaction(options.as_ref(), result) {
+                    crate::utils::uncaught::throw_callback_uncaught(error);
+                }
+            });
+        }
+    })
+}
+
+fn extension_context_get_system_prompt(weak: Weak<Inner>) -> Arc<dyn Fn() -> JsString + Send + Sync> {
+    Arc::new(move || {
+        weak.upgrade()
+            .map(|inner| AgentSession { inner }.system_prompt())
+            .unwrap_or_default()
+    })
+}
+
+fn extension_context_get_system_prompt_options(
+    weak: Weak<Inner>,
+) -> Option<Arc<dyn Fn() -> BuildSystemPromptOptions + Send + Sync>> {
+    Some(Arc::new(move || {
+        weak.upgrade()
+            .and_then(|inner| lock(&inner.base_system_prompt_options).clone())
+            .unwrap_or_default()
+    }))
 }
 
 fn extension_provider_actions(weak: Weak<Inner>) -> ProviderActions {

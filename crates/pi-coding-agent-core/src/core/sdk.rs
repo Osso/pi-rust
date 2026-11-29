@@ -172,442 +172,46 @@ fn read_process_cwd() -> Result<JsString, pi_ai::request::CallbackError> {
 }
 
 async fn create_agent_session_internal(
-    options: CreateAgentSessionOptions,
+    mut options: CreateAgentSessionOptions,
 ) -> Result<CreateAgentSessionResult, pi_ai::request::CallbackError> {
-    crate::core::agent_session::assert_standalone_worker_options(
-        &crate::core::agent_session::StandaloneWorkerOptions {
-            no_supervisor: options.no_supervisor.unwrap_or(false),
-            session_is_persisted: options
-                .session_manager
-                .as_ref()
-                .is_some_and(SessionManager::is_persisted),
-            has_multi_agent_store: options.multi_agent_store.is_some(),
-            multi_agent_runtime_role: options.multi_agent_runtime_role,
-            has_execution_capability: options.multi_agent_execution_capability.is_some(),
-            multi_agent_agent_id: options.multi_agent_agent_id.as_ref(),
-            multi_agent_parent_session_id: options.multi_agent_parent_session_id.as_ref(),
-            multi_agent_requires_agent_id: options.multi_agent_requires_agent_id,
-        },
-    )
-    .map_err(|error| error.message().clone())?;
-    let process_cwd = read_process_cwd()?;
-    let cwd_input = options
-        .cwd
-        .clone()
-        .or_else(|| {
-            options
-                .session_manager
-                .as_ref()
-                .map(|manager| manager.get_cwd().to_owned())
-        })
-        .unwrap_or_else(|| process_cwd.clone());
-    let cwd = resolve_path(&cwd_input, &process_cwd, &PathInputOptions::default())
-        .map_err(pi_ai::request::CallbackError::from)?;
-    let agent_dir = match options.agent_dir.as_ref() {
-        Some(dir) => resolve_path(dir, &process_cwd, &PathInputOptions::default())
-            .map_err(pi_ai::request::CallbackError::from)?,
-        None => get_agent_dir().map_err(pi_ai::request::CallbackError::from)?,
-    };
-
-    let auth_path = options.agent_dir.as_ref().map(|_| node_join(&agent_dir, "auth.json"));
-    let models_path = options.agent_dir.as_ref().map(|_| node_join(&agent_dir, "models.json"));
-    let auth_storage = options
-        .auth_storage
-        .map(Ok)
-        .unwrap_or_else(|| AuthStorage::create(auth_path.as_ref()))
-        .map_err(pi_ai::request::CallbackError::from)?;
-    let model_registry = options
-        .model_registry
-        .map(Ok)
-        .unwrap_or_else(|| ModelRegistry::create(auth_storage, models_path))?;
-
-    let settings_manager = match options.settings_manager {
-        Some(manager) => manager,
-        None => Arc::new(Mutex::new(
-            SettingsManager::create(&cwd, Some(&agent_dir), Default::default())
-                .map_err(pi_ai::request::CallbackError::from)?,
-        )),
-    };
-    let session_manager = match options.session_manager {
-        Some(manager) => manager,
-        None if options.no_supervisor == Some(true) => {
-            SessionManager::in_memory(Some(&cwd), None).map_err(pi_ai::request::CallbackError::from)?
-        }
-        None => {
-            let session_dir =
-                get_default_session_dir(&cwd, Some(&agent_dir)).map_err(pi_ai::request::CallbackError::from)?;
-            SessionManager::create(&cwd, Some(&session_dir), None).map_err(pi_ai::request::CallbackError::from)?
-        }
-    };
-    let resource_loader = match options.resource_loader.clone() {
-        Some(loader) => loader,
-        None => {
-            let rules_scope = options.rules_scope.unwrap_or_else(|| {
-                let settings = lock(&settings_manager);
-                rules_scope_for_runtime_role(options.multi_agent_runtime_role, &settings, &session_manager)
-            });
-            let loader = Arc::new(DefaultResourceLoader::new(DefaultResourceLoaderOptions {
-                cwd: cwd.clone(),
-                agent_dir: agent_dir.clone(),
-                settings_manager: Some(Arc::clone(&settings_manager)),
-                extension_factories: options.extension_factories.clone(),
-                rules_scope: Some(rules_scope),
-                ..Default::default()
-            })?);
-            loader.reload().await?;
-            loader
-        }
-    };
+    validate_session_options(&options)?;
+    let ResolvedSessionResources {
+        cwd,
+        agent_dir,
+        model_registry,
+        settings_manager,
+        session_manager,
+        resource_loader,
+    } = load_session_resources(&mut options).await?;
 
     let (existing_session, restored_identities) = session_manager.build_session_context_with_identities();
     let has_existing_session = !existing_session.messages.is_empty();
-    let persisted_settings = session_manager
-        .read_persisted_session_settings()
-        .map_err(pi_ai::request::CallbackError::from)?;
-    lock(&settings_manager).set_session_sandbox_profile(
-        persisted_settings
-            .as_ref()
-            .and_then(|settings| settings.sandbox_profile),
-    );
+    let (model, thinking_level, model_fallback_message) = resolve_session_model(
+        &options,
+        &settings_manager,
+        &session_manager,
+        &model_registry,
+        has_existing_session,
+    )
+    .await?;
 
-    let mut model = options.model.clone();
-    let mut model_fallback_message: Option<JsString> = None;
-
-    let saved_model = persisted_settings
-        .as_ref()
-        .and_then(|settings| settings.model.as_ref())
-        .map(|model| (model.provider.clone(), model.model_id.clone()));
-    if model.is_none()
-        && let Some((saved_provider, saved_model_id)) = saved_model
-    {
-        let restored = model_registry.find(&saved_provider, &saved_model_id);
-        if let Some(restored) = restored
-            && model_registry.has_configured_auth(&restored)?
-        {
-            model = Some(restored);
-        }
-        if model.is_none() {
-            model_fallback_message = Some(pi_js_compat::js_format!(
-                "Could not restore model {}/{}",
-                &saved_provider,
-                &saved_model_id
-            ));
-        }
-    }
-
-    if model.is_none() {
-        let initial_model_options = {
-            let settings = lock(&settings_manager);
-            FindInitialModelOptions {
-                scoped_models: Vec::new(),
-                is_continuing: has_existing_session,
-                default_provider: settings
-                    .get_default_provider()
-                    .map(|value| {
-                        value
-                            .to_utf8()
-                            .map_err(|_| JsString::from("Default provider ID contains unpaired UTF-16 units"))
-                    })
-                    .transpose()?,
-                default_model_id: settings
-                    .get_default_model()
-                    .map(|value| {
-                        value
-                            .to_utf8()
-                            .map_err(|_| JsString::from("Default model ID contains unpaired UTF-16 units"))
-                    })
-                    .transpose()?,
-                default_thinking_level: settings.get_default_thinking_level(),
-                ..Default::default()
-            }
-        };
-        let result = find_initial_model(&initial_model_options, &model_registry).await?;
-        model = result.model;
-        match &model {
-            Some(model) => {
-                if let Some(message) = model_fallback_message.as_mut() {
-                    *message = message.clone() + pi_js_compat::js_format!(". Using {}/{}", &model.provider, &model.id);
-                }
-            }
-            None => {
-                model_fallback_message =
-                    Some(format_no_models_available_message().map_err(pi_ai::request::CallbackError::from)?)
-            }
-        }
-    }
-
-    let default_thinking_level = lock(&settings_manager).get_default_thinking_level();
-    let persisted_thinking_level = persisted_settings
-        .as_ref()
-        .and_then(|settings| settings.thinking_level.as_ref())
-        .and_then(|level| serde_json::from_value::<ThinkingLevel>(serde_json::json!(level)).ok());
-    let mut thinking_level = options
-        .thinking_level
-        .or(persisted_thinking_level)
-        .or(default_thinking_level)
-        .unwrap_or(DEFAULT_THINKING_LEVEL);
-    thinking_level = match &model {
-        Some(model) => thinking_level_from_model(pi_ai::models::clamp_thinking_level(
-            model,
-            model_thinking_level(thinking_level),
-        )),
-        None => ThinkingLevel::Off,
-    };
-
-    let allowed_tool_names = options
-        .tools
-        .clone()
-        .or_else(|| (options.no_tools == Some(NoTools::All)).then(Vec::new));
-    let excluded_tool_names = options.exclude_tools.clone();
-    let excluded_set: Option<std::collections::HashSet<String>> = excluded_tool_names
-        .as_ref()
-        .map(|names| names.iter().cloned().collect());
-    let initial_active_tool_names: Vec<String> = match &options.tools {
-        Some(tools) => tools.clone(),
-        None if options.no_tools.is_some() => Vec::new(),
-        None => DEFAULT_ACTIVE_TOOL_NAMES
-            .iter()
-            .map(|name| name.as_str().to_owned())
-            .collect(),
-    }
-    .into_iter()
-    .filter(|name| !excluded_set.as_ref().is_some_and(|set| set.contains(name)))
-    .collect();
+    let SessionToolSelection {
+        allowed_tool_names,
+        excluded_tool_names,
+        initial_active_tool_names,
+    } = select_session_tools(&options);
 
     let settings = Arc::clone(&settings_manager);
     let session_manager = Arc::new(Mutex::new(session_manager));
-    let session_ref: Arc<Mutex<Option<RetryNotifier>>> = Arc::new(Mutex::new(None));
     let session_id = lock(&session_manager).get_session_id().to_owned();
-
-    let convert_to_llm_with_block_images: ConvertToLlm = {
-        let settings = Arc::clone(&settings);
-        Arc::new(move |messages: Vec<AgentMessage>| {
-            let settings = Arc::clone(&settings);
-            Box::pin(async move {
-                let converted = convert_to_llm(&messages)?;
-                if !lock(&settings).get_block_images() {
-                    return Ok(converted);
-                }
-                Ok(converted.into_iter().map(block_images).collect())
-            })
-        })
-    };
-
-    let extension_runner_ref: Arc<Mutex<Option<ExtensionRunner>>> = Arc::new(Mutex::new(None));
-    let provider_diagnostics = Arc::new(ProviderDiagnosticsLogger::new(&agent_dir, |warning| {
-        eprintln!("{warning}")
-    }));
-    let logical_request_number = Arc::new(AtomicU64::new(0));
-    let last_diagnostic_request: Arc<Mutex<Option<ProviderDiagnosticRequest>>> = Arc::new(Mutex::new(None));
-
-    let stream_model: SdkStreamModel = {
-        let settings = Arc::clone(&settings);
-        let model_registry = model_registry.clone();
-        let cwd = cwd.clone();
-        let session_manager = Arc::clone(&session_manager);
-        let session_ref = Arc::clone(&session_ref);
-        let extension_runner_ref = Arc::clone(&extension_runner_ref);
-        let provider_diagnostics = Arc::clone(&provider_diagnostics);
-        let logical_request_number = Arc::clone(&logical_request_number);
-        let last_diagnostic_request = Arc::clone(&last_diagnostic_request);
-        Arc::new(move |model, context, mut options, member_auth| {
-            let settings = Arc::clone(&settings);
-            let model_registry = model_registry.clone();
-            let cwd = cwd.clone();
-            let session_manager = Arc::clone(&session_manager);
-            let session_ref = Arc::clone(&session_ref);
-            let extension_runner_ref = Arc::clone(&extension_runner_ref);
-            let provider_diagnostics = Arc::clone(&provider_diagnostics);
-            let logical_request_number = Arc::clone(&logical_request_number);
-            let last_diagnostic_request = Arc::clone(&last_diagnostic_request);
-            Box::pin(async move {
-                let auth = match member_auth {
-                    Some(auth) => auth,
-                    None => model_registry.get_api_key_and_headers(&model).await?,
-                };
-                let (api_key, headers, env) = match auth {
-                    ResolvedRequestAuth::Ok { api_key, headers, env } => (api_key, headers, env),
-                    ResolvedRequestAuth::Err { error } => return Err(CallbackError::new(error)),
-                };
-                let diagnostic_context = ProviderDiagnosticContext::for_next_request(
-                    lock(&session_manager).get_session_id().to_owned(),
-                    &logical_request_number,
-                );
-                *lock(&last_diagnostic_request) =
-                    Some(ProviderDiagnosticRequest::new(&model, diagnostic_context.clone()));
-                options.stream.on_diagnostic = Some(wrap_on_diagnostic(
-                    Arc::clone(&provider_diagnostics),
-                    diagnostic_context.clone(),
-                    options.stream.on_diagnostic.take(),
-                ));
-                let env = match (env, options.stream.request.env.take()) {
-                    (None, None) => None,
-                    (auth, request) => Some(
-                        auth.into_iter()
-                            .flatten()
-                            .chain(request.into_iter().flatten())
-                            .collect(),
-                    ),
-                };
-                options.stream.request.api_key = api_key;
-                options.stream.request.env = env;
-                options.stream.request.headers = crate::core::provider_attribution::merge_provider_attribution_headers(
-                    &model,
-                    &lock(&settings),
-                    options.stream.session_id.as_ref(),
-                    &[headers, options.stream.request.headers.take()],
-                );
-                options.stream.cwd = Some(cwd);
-                let provider_retry = lock(&settings).get_provider_retry_settings();
-                let http_idle_timeout_ms = lock(&settings)
-                    .get_http_idle_timeout_ms()
-                    .map_err(|error| CallbackError::new(error.message().clone()))?;
-                let effective_timeout_ms = if http_idle_timeout_ms == 0 {
-                    2_147_483_647
-                } else {
-                    http_idle_timeout_ms
-                };
-                let timeout_ms = options
-                    .stream
-                    .request
-                    .timeout_ms
-                    .or(provider_retry.timeout_ms)
-                    .unwrap_or(effective_timeout_ms as f64);
-                let websocket_connect_timeout_ms = match options.stream.websocket_connect_timeout_ms {
-                    Some(timeout) => Some(timeout),
-                    None => lock(&settings)
-                        .get_websocket_connect_timeout_ms()
-                        .map_err(|error| CallbackError::new(error.message().clone()))?
-                        .map(|timeout| timeout as f64),
-                };
-                options.stream.request.timeout_ms = Some(timeout_ms);
-                options.stream.websocket_connect_timeout_ms = websocket_connect_timeout_ms;
-                options.stream.request.max_retries = options.stream.request.max_retries.or(provider_retry.max_retries);
-                options.stream.request.max_retry_delay_ms = Some(
-                    options
-                        .stream
-                        .request
-                        .max_retry_delay_ms
-                        .unwrap_or(provider_retry.max_retry_delay_ms),
-                );
-                let runner_for_payload = Arc::clone(&extension_runner_ref);
-                options.stream.request.on_payload = Some(Arc::new(
-                    move |payload: pi_js_compat::js_json::JsValue, model: Model| {
-                        let runner = lock(&runner_for_payload).clone();
-                        Box::pin(async move {
-                            match runner {
-                                Some(runner) if runner.has_handlers("before_provider_request") => {
-                                    Ok(Some(runner.emit_before_provider_request(payload, model).await))
-                                }
-                                _ => Ok(None),
-                            }
-                        })
-                    },
-                ));
-                let runner_for_response = Arc::clone(&extension_runner_ref);
-                options.stream.request.on_response = Some(Arc::new(
-                    move |response: pi_ai::types::ProviderResponse, _model: Model| {
-                        let runner = lock(&runner_for_response).clone();
-                        Box::pin(async move {
-                            if let Some(runner) = runner
-                                && runner.has_handlers("after_provider_response")
-                            {
-                                let mut event = ExtensionEvent::AfterProviderResponse(AfterProviderResponseEvent {
-                                    status: response.status as u16,
-                                    headers: response.headers,
-                                });
-                                runner.emit(&mut event).await;
-                            }
-                            Ok(())
-                        })
-                    },
-                ));
-                let session_for_retry = Arc::clone(&session_ref);
-                let session_notifier: RetryNotifier = Arc::new(move |event| {
-                    let notifier = lock(&session_for_retry).clone();
-                    if let Some(notifier) = notifier {
-                        notifier(event);
-                    }
-                });
-                options.stream.on_retry = Some(wrap_on_retry(
-                    Arc::clone(&provider_diagnostics),
-                    diagnostic_context,
-                    options.stream.on_retry.take(),
-                    session_notifier,
-                ));
-                pi_ai::compat::stream_simple(model, context, options)
-            })
-        })
-    };
-
-    let stream_fn: StreamFn = {
-        let stream_model = Arc::clone(&stream_model);
-        let model_registry = model_registry.clone();
-        Arc::new(move |model, context, options| {
-            if model.provider == "pool" {
-                let stream_model = Arc::clone(&stream_model);
-                let member_stream: PoolMemberStream = Arc::new(move |member, context, options, auth| {
-                    let stream_model = Arc::clone(&stream_model);
-                    Box::pin(
-                        async move { stream_model(member, context, options.unwrap_or_default(), Some(auth)).await },
-                    )
-                });
-                let model_registry = model_registry.clone();
-                Box::pin(async move { Ok(model_registry.stream_pool(model, context, Some(options), member_stream)) })
-            } else {
-                let stream_model = Arc::clone(&stream_model);
-                Box::pin(async move {
-                    stream_model(model, context, options, None)
-                        .await
-                        .map_err(AgentError::from)
-                })
-            }
-        })
-    };
-
-    let steering_mode = lock(&settings).get_steering_mode();
-    let follow_up_mode = lock(&settings).get_follow_up_mode();
-    let transport = lock(&settings).get_transport();
-    let thinking_budgets = lock(&settings)
-        .get_thinking_budgets()
-        .and_then(|budgets| serde_json::to_value(budgets).ok())
-        .and_then(|value| serde_json::from_value(value).ok());
-    let max_retry_delay_ms = lock(&settings).get_provider_retry_settings().max_retry_delay_ms;
-    let transform_context: TransformContext = {
-        let extension_runner_ref = Arc::clone(&extension_runner_ref);
-        Arc::new(move |messages, _signal| {
-            let runner = lock(&extension_runner_ref).clone();
-            Box::pin(async move {
-                match runner {
-                    Some(runner) => runner
-                        .emit_context(messages)
-                        .await
-                        .map_err(|error| AgentError::new(error.message)),
-                    None => Ok(messages),
-                }
-            })
-        })
-    };
-    let agent = Agent::new(AgentOptions {
-        initial_state: Some(AgentInitialState {
-            system_prompt: Some(Default::default()),
-            model: model.clone(),
-            thinking_level: Some(thinking_level),
-            tools: Some(Vec::new()),
-            messages: None,
-        }),
-        convert_to_llm: Some(convert_to_llm_with_block_images),
-        stream_fn: Some(stream_fn),
-        session_id: Some(session_id),
-        steering_mode: Some(steering_mode),
-        follow_up_mode: Some(follow_up_mode),
-        transport: Some(transport),
-        thinking_budgets,
-        max_retry_delay_ms: Some(max_retry_delay_ms),
-        transform_context: Some(transform_context),
-        ..Default::default()
-    })
-    .map_err(|error| JsString::from(error.message()))?;
+    let provider_runtime = Arc::new(SdkProviderRuntime::new(
+        Arc::clone(&settings),
+        model_registry.clone(),
+        cwd.clone(),
+        Arc::clone(&session_manager),
+        &agent_dir,
+    ));
+    let agent = build_sdk_agent(&provider_runtime, model, thinking_level, session_id)?;
 
     let mut restored_messages = existing_session.messages.clone();
     if has_existing_session && !restored_messages.is_empty() {
@@ -647,25 +251,11 @@ async fn create_agent_session_internal(
         multi_agent_requires_agent_id: options.multi_agent_requires_agent_id,
         disable_runtime_coordination_inbound: options.disable_runtime_coordination_inbound,
         on_shared_channel_message_delivered: options.on_shared_channel_message_delivered,
-        extension_runner_ref: Some(extension_runner_ref),
+        extension_runner_ref: Some(Arc::clone(&provider_runtime.extension_runner_ref)),
         session_start_event: options.session_start_event,
     })
     .map_err(pi_ai::request::CallbackError::from)?;
-    let session_diagnostics = Arc::clone(&provider_diagnostics);
-    let session_last_diagnostic_request = Arc::clone(&last_diagnostic_request);
-    session.subscribe(Arc::new(move |event| {
-        let AgentSessionEvent::AutoRetryStart(retry) = event else {
-            return;
-        };
-        let Some(request) = lock(&session_last_diagnostic_request).clone() else {
-            return;
-        };
-        session_diagnostics.append_session_retry(&request, retry.attempt, retry.max_attempts, retry.delay_ms);
-    }));
-    let notifier_session = session.clone();
-    *lock(&session_ref) = Some(Arc::new(move |event: pi_ai::types::ProviderRetryEvent| {
-        notifier_session.notify_provider_retry(event);
-    }));
+    provider_runtime.bind_session(&session);
 
     let extensions_result = resource_loader.get_extensions();
     Ok(CreateAgentSessionResult {
@@ -673,6 +263,534 @@ async fn create_agent_session_internal(
         extensions_result,
         model_fallback_message,
     })
+}
+
+fn validate_session_options(options: &CreateAgentSessionOptions) -> Result<(), CallbackError> {
+    crate::core::agent_session::assert_standalone_worker_options(&crate::core::agent_session::StandaloneWorkerOptions {
+        no_supervisor: options.no_supervisor.unwrap_or(false),
+        session_is_persisted: options
+            .session_manager
+            .as_ref()
+            .is_some_and(SessionManager::is_persisted),
+        has_multi_agent_store: options.multi_agent_store.is_some(),
+        multi_agent_runtime_role: options.multi_agent_runtime_role,
+        has_execution_capability: options.multi_agent_execution_capability.is_some(),
+        multi_agent_agent_id: options.multi_agent_agent_id.as_ref(),
+        multi_agent_parent_session_id: options.multi_agent_parent_session_id.as_ref(),
+        multi_agent_requires_agent_id: options.multi_agent_requires_agent_id,
+    })
+    .map_err(|error| CallbackError::new(error.message().clone()))
+}
+
+struct ResolvedSessionResources {
+    cwd: JsString,
+    agent_dir: JsString,
+    model_registry: ModelRegistry,
+    settings_manager: Arc<Mutex<SettingsManager>>,
+    session_manager: SessionManager,
+    resource_loader: Arc<dyn ResourceLoader>,
+}
+
+async fn load_session_resources(
+    options: &mut CreateAgentSessionOptions,
+) -> Result<ResolvedSessionResources, CallbackError> {
+    let process_cwd = read_process_cwd()?;
+    let cwd_input = options
+        .cwd
+        .clone()
+        .or_else(|| {
+            options
+                .session_manager
+                .as_ref()
+                .map(|manager| manager.get_cwd().to_owned())
+        })
+        .unwrap_or_else(|| process_cwd.clone());
+    let cwd = resolve_path(&cwd_input, &process_cwd, &PathInputOptions::default())
+        .map_err(pi_ai::request::CallbackError::from)?;
+    let agent_dir = match options.agent_dir.as_ref() {
+        Some(dir) => resolve_path(dir, &process_cwd, &PathInputOptions::default())
+            .map_err(pi_ai::request::CallbackError::from)?,
+        None => get_agent_dir().map_err(pi_ai::request::CallbackError::from)?,
+    };
+
+    let auth_path = options.agent_dir.as_ref().map(|_| node_join(&agent_dir, "auth.json"));
+    let models_path = options.agent_dir.as_ref().map(|_| node_join(&agent_dir, "models.json"));
+    let auth_storage = options
+        .auth_storage
+        .take()
+        .map(Ok)
+        .unwrap_or_else(|| AuthStorage::create(auth_path.as_ref()))
+        .map_err(pi_ai::request::CallbackError::from)?;
+    let model_registry = options
+        .model_registry
+        .take()
+        .map(Ok)
+        .unwrap_or_else(|| ModelRegistry::create(auth_storage, models_path))?;
+
+    let settings_manager = match options.settings_manager.take() {
+        Some(manager) => manager,
+        None => Arc::new(Mutex::new(
+            SettingsManager::create(&cwd, Some(&agent_dir), Default::default())
+                .map_err(pi_ai::request::CallbackError::from)?,
+        )),
+    };
+    let session_manager = match options.session_manager.take() {
+        Some(manager) => manager,
+        None if options.no_supervisor == Some(true) => {
+            SessionManager::in_memory(Some(&cwd), None).map_err(pi_ai::request::CallbackError::from)?
+        }
+        None => {
+            let session_dir =
+                get_default_session_dir(&cwd, Some(&agent_dir)).map_err(pi_ai::request::CallbackError::from)?;
+            SessionManager::create(&cwd, Some(&session_dir), None).map_err(pi_ai::request::CallbackError::from)?
+        }
+    };
+    let resource_loader = match options.resource_loader.clone() {
+        Some(loader) => loader,
+        None => {
+            let rules_scope = options.rules_scope.unwrap_or_else(|| {
+                let settings = lock(&settings_manager);
+                rules_scope_for_runtime_role(options.multi_agent_runtime_role, &settings, &session_manager)
+            });
+            let loader = Arc::new(DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+                cwd: cwd.clone(),
+                agent_dir: agent_dir.clone(),
+                settings_manager: Some(Arc::clone(&settings_manager)),
+                extension_factories: options.extension_factories.clone(),
+                rules_scope: Some(rules_scope),
+                ..Default::default()
+            })?);
+            loader.reload().await?;
+            loader
+        }
+    };
+
+    Ok(ResolvedSessionResources {
+        cwd,
+        agent_dir,
+        model_registry,
+        settings_manager,
+        session_manager,
+        resource_loader,
+    })
+}
+
+async fn resolve_session_model(
+    options: &CreateAgentSessionOptions,
+    settings_manager: &Mutex<SettingsManager>,
+    session_manager: &SessionManager,
+    model_registry: &ModelRegistry,
+    has_existing_session: bool,
+) -> Result<(Option<Model>, ThinkingLevel, Option<JsString>), CallbackError> {
+    let persisted_settings = session_manager
+        .read_persisted_session_settings()
+        .map_err(pi_ai::request::CallbackError::from)?;
+    lock(settings_manager).set_session_sandbox_profile(
+        persisted_settings
+            .as_ref()
+            .and_then(|settings| settings.sandbox_profile),
+    );
+
+    let mut model = options.model.clone();
+    let mut model_fallback_message: Option<JsString> = None;
+
+    let saved_model = persisted_settings
+        .as_ref()
+        .and_then(|settings| settings.model.as_ref())
+        .map(|model| (model.provider.clone(), model.model_id.clone()));
+    if model.is_none()
+        && let Some((saved_provider, saved_model_id)) = saved_model
+    {
+        let restored = model_registry.find(&saved_provider, &saved_model_id);
+        if let Some(restored) = restored
+            && model_registry.has_configured_auth(&restored)?
+        {
+            model = Some(restored);
+        }
+        if model.is_none() {
+            model_fallback_message = Some(pi_js_compat::js_format!(
+                "Could not restore model {}/{}",
+                &saved_provider,
+                &saved_model_id
+            ));
+        }
+    }
+
+    if model.is_none() {
+        let initial_model_options = {
+            let settings = lock(settings_manager);
+            FindInitialModelOptions {
+                scoped_models: Vec::new(),
+                is_continuing: has_existing_session,
+                default_provider: settings
+                    .get_default_provider()
+                    .map(|value| {
+                        value
+                            .to_utf8()
+                            .map_err(|_| JsString::from("Default provider ID contains unpaired UTF-16 units"))
+                    })
+                    .transpose()?,
+                default_model_id: settings
+                    .get_default_model()
+                    .map(|value| {
+                        value
+                            .to_utf8()
+                            .map_err(|_| JsString::from("Default model ID contains unpaired UTF-16 units"))
+                    })
+                    .transpose()?,
+                default_thinking_level: settings.get_default_thinking_level(),
+                ..Default::default()
+            }
+        };
+        let result = find_initial_model(&initial_model_options, model_registry).await?;
+        model = result.model;
+        match &model {
+            Some(model) => {
+                if let Some(message) = model_fallback_message.as_mut() {
+                    *message = message.clone() + pi_js_compat::js_format!(". Using {}/{}", &model.provider, &model.id);
+                }
+            }
+            None => {
+                model_fallback_message =
+                    Some(format_no_models_available_message().map_err(pi_ai::request::CallbackError::from)?)
+            }
+        }
+    }
+
+    let default_thinking_level = lock(settings_manager).get_default_thinking_level();
+    let persisted_thinking_level = persisted_settings
+        .as_ref()
+        .and_then(|settings| settings.thinking_level.as_ref())
+        .and_then(|level| serde_json::from_value::<ThinkingLevel>(serde_json::json!(level)).ok());
+    let mut thinking_level = options
+        .thinking_level
+        .or(persisted_thinking_level)
+        .or(default_thinking_level)
+        .unwrap_or(DEFAULT_THINKING_LEVEL);
+    thinking_level = match &model {
+        Some(model) => thinking_level_from_model(pi_ai::models::clamp_thinking_level(
+            model,
+            model_thinking_level(thinking_level),
+        )),
+        None => ThinkingLevel::Off,
+    };
+
+    Ok((model, thinking_level, model_fallback_message))
+}
+
+struct SessionToolSelection {
+    allowed_tool_names: Option<Vec<String>>,
+    excluded_tool_names: Option<Vec<String>>,
+    initial_active_tool_names: Vec<String>,
+}
+
+fn select_session_tools(options: &CreateAgentSessionOptions) -> SessionToolSelection {
+    let allowed_tool_names = options
+        .tools
+        .clone()
+        .or_else(|| (options.no_tools == Some(NoTools::All)).then(Vec::new));
+    let excluded_tool_names = options.exclude_tools.clone();
+    let excluded_set: Option<std::collections::HashSet<String>> = excluded_tool_names
+        .as_ref()
+        .map(|names| names.iter().cloned().collect());
+    let initial_active_tool_names: Vec<String> = match &options.tools {
+        Some(tools) => tools.clone(),
+        None if options.no_tools.is_some() => Vec::new(),
+        None => DEFAULT_ACTIVE_TOOL_NAMES
+            .iter()
+            .map(|name| name.as_str().to_owned())
+            .collect(),
+    }
+    .into_iter()
+    .filter(|name| !excluded_set.as_ref().is_some_and(|set| set.contains(name)))
+    .collect();
+
+    SessionToolSelection {
+        allowed_tool_names,
+        excluded_tool_names,
+        initial_active_tool_names,
+    }
+}
+
+struct SdkProviderRuntime {
+    settings: Arc<Mutex<SettingsManager>>,
+    model_registry: ModelRegistry,
+    cwd: JsString,
+    session_manager: Arc<Mutex<SessionManager>>,
+    session_ref: Arc<Mutex<Option<RetryNotifier>>>,
+    extension_runner_ref: Arc<Mutex<Option<ExtensionRunner>>>,
+    provider_diagnostics: Arc<ProviderDiagnosticsLogger>,
+    logical_request_number: AtomicU64,
+    last_diagnostic_request: Arc<Mutex<Option<ProviderDiagnosticRequest>>>,
+}
+
+impl SdkProviderRuntime {
+    fn new(
+        settings: Arc<Mutex<SettingsManager>>,
+        model_registry: ModelRegistry,
+        cwd: JsString,
+        session_manager: Arc<Mutex<SessionManager>>,
+        agent_dir: &JsString,
+    ) -> Self {
+        Self {
+            settings,
+            model_registry,
+            cwd,
+            session_manager,
+            session_ref: Arc::new(Mutex::new(None)),
+            extension_runner_ref: Arc::new(Mutex::new(None)),
+            provider_diagnostics: Arc::new(ProviderDiagnosticsLogger::new(agent_dir, |warning| {
+                eprintln!("{warning}")
+            })),
+            logical_request_number: AtomicU64::new(0),
+            last_diagnostic_request: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    async fn stream_model(
+        &self,
+        model: Model,
+        context: Context,
+        mut options: SimpleStreamOptions,
+        member_auth: Option<ResolvedRequestAuth>,
+    ) -> Result<AssistantMessageEventStream, CallbackError> {
+        let auth = match member_auth {
+            Some(auth) => auth,
+            None => self.model_registry.get_api_key_and_headers(&model).await?,
+        };
+        let (api_key, headers, env) = match auth {
+            ResolvedRequestAuth::Ok { api_key, headers, env } => (api_key, headers, env),
+            ResolvedRequestAuth::Err { error } => return Err(CallbackError::new(error)),
+        };
+        let diagnostic_context = ProviderDiagnosticContext::for_next_request(
+            lock(&self.session_manager).get_session_id().to_owned(),
+            &self.logical_request_number,
+        );
+        *lock(&self.last_diagnostic_request) = Some(ProviderDiagnosticRequest::new(&model, diagnostic_context.clone()));
+        options.stream.on_diagnostic = Some(wrap_on_diagnostic(
+            Arc::clone(&self.provider_diagnostics),
+            diagnostic_context.clone(),
+            options.stream.on_diagnostic.take(),
+        ));
+        let env = match (env, options.stream.request.env.take()) {
+            (None, None) => None,
+            (auth, request) => Some(
+                auth.into_iter()
+                    .flatten()
+                    .chain(request.into_iter().flatten())
+                    .collect(),
+            ),
+        };
+        options.stream.request.api_key = api_key;
+        options.stream.request.env = env;
+        options.stream.request.headers = crate::core::provider_attribution::merge_provider_attribution_headers(
+            &model,
+            &lock(&self.settings),
+            options.stream.session_id.as_ref(),
+            &[headers, options.stream.request.headers.take()],
+        );
+        options.stream.cwd = Some(self.cwd.clone());
+        self.apply_request_timeouts(&mut options)?;
+        self.bind_provider_events(&mut options);
+        let session_for_retry = Arc::clone(&self.session_ref);
+        let session_notifier: RetryNotifier = Arc::new(move |event| {
+            let notifier = lock(&session_for_retry).clone();
+            if let Some(notifier) = notifier {
+                notifier(event);
+            }
+        });
+        options.stream.on_retry = Some(wrap_on_retry(
+            Arc::clone(&self.provider_diagnostics),
+            diagnostic_context,
+            options.stream.on_retry.take(),
+            session_notifier,
+        ));
+        pi_ai::compat::stream_simple(model, context, options)
+    }
+
+    fn apply_request_timeouts(&self, options: &mut SimpleStreamOptions) -> Result<(), CallbackError> {
+        let provider_retry = lock(&self.settings).get_provider_retry_settings();
+        let http_idle_timeout_ms = lock(&self.settings)
+            .get_http_idle_timeout_ms()
+            .map_err(|error| CallbackError::new(error.message().clone()))?;
+        let effective_timeout_ms = if http_idle_timeout_ms == 0 {
+            2_147_483_647
+        } else {
+            http_idle_timeout_ms
+        };
+        let timeout_ms = options
+            .stream
+            .request
+            .timeout_ms
+            .or(provider_retry.timeout_ms)
+            .unwrap_or(effective_timeout_ms as f64);
+        let websocket_connect_timeout_ms = match options.stream.websocket_connect_timeout_ms {
+            Some(timeout) => Some(timeout),
+            None => lock(&self.settings)
+                .get_websocket_connect_timeout_ms()
+                .map_err(|error| CallbackError::new(error.message().clone()))?
+                .map(|timeout| timeout as f64),
+        };
+        options.stream.request.timeout_ms = Some(timeout_ms);
+        options.stream.websocket_connect_timeout_ms = websocket_connect_timeout_ms;
+        options.stream.request.max_retries = options.stream.request.max_retries.or(provider_retry.max_retries);
+        options.stream.request.max_retry_delay_ms = Some(
+            options
+                .stream
+                .request
+                .max_retry_delay_ms
+                .unwrap_or(provider_retry.max_retry_delay_ms),
+        );
+        Ok(())
+    }
+
+    fn bind_provider_events(&self, options: &mut SimpleStreamOptions) {
+        let runner_for_payload = Arc::clone(&self.extension_runner_ref);
+        options.stream.request.on_payload = Some(Arc::new(
+            move |payload: pi_js_compat::js_json::JsValue, model: Model| {
+                let runner = lock(&runner_for_payload).clone();
+                Box::pin(async move {
+                    match runner {
+                        Some(runner) if runner.has_handlers("before_provider_request") => {
+                            Ok(Some(runner.emit_before_provider_request(payload, model).await))
+                        }
+                        _ => Ok(None),
+                    }
+                })
+            },
+        ));
+        let runner_for_response = Arc::clone(&self.extension_runner_ref);
+        options.stream.request.on_response = Some(Arc::new(
+            move |response: pi_ai::types::ProviderResponse, _model: Model| {
+                let runner = lock(&runner_for_response).clone();
+                Box::pin(async move {
+                    if let Some(runner) = runner
+                        && runner.has_handlers("after_provider_response")
+                    {
+                        let mut event = ExtensionEvent::AfterProviderResponse(AfterProviderResponseEvent {
+                            status: response.status as u16,
+                            headers: response.headers,
+                        });
+                        runner.emit(&mut event).await;
+                    }
+                    Ok(())
+                })
+            },
+        ));
+    }
+
+    fn stream_fn(self: &Arc<Self>) -> StreamFn {
+        let runtime = Arc::clone(self);
+        let stream_model: SdkStreamModel = Arc::new(move |model, context, options, auth| {
+            let runtime = Arc::clone(&runtime);
+            Box::pin(async move { runtime.stream_model(model, context, options, auth).await })
+        });
+        let model_registry = self.model_registry.clone();
+        Arc::new(move |model, context, options| {
+            if model.provider == "pool" {
+                let stream_model = Arc::clone(&stream_model);
+                let member_stream: PoolMemberStream = Arc::new(move |member, context, options, auth| {
+                    let stream_model = Arc::clone(&stream_model);
+                    Box::pin(
+                        async move { stream_model(member, context, options.unwrap_or_default(), Some(auth)).await },
+                    )
+                });
+                let model_registry = model_registry.clone();
+                Box::pin(async move { Ok(model_registry.stream_pool(model, context, Some(options), member_stream)) })
+            } else {
+                let stream_model = Arc::clone(&stream_model);
+                Box::pin(async move {
+                    stream_model(model, context, options, None)
+                        .await
+                        .map_err(AgentError::from)
+                })
+            }
+        })
+    }
+
+    fn bind_session(&self, session: &AgentSession) {
+        let session_diagnostics = Arc::clone(&self.provider_diagnostics);
+        let session_last_diagnostic_request = Arc::clone(&self.last_diagnostic_request);
+        session.subscribe(Arc::new(move |event| {
+            let AgentSessionEvent::AutoRetryStart(retry) = event else {
+                return;
+            };
+            let Some(request) = lock(&session_last_diagnostic_request).clone() else {
+                return;
+            };
+            session_diagnostics.append_session_retry(&request, retry.attempt, retry.max_attempts, retry.delay_ms);
+        }));
+        let notifier_session = session.clone();
+        *lock(&self.session_ref) = Some(Arc::new(move |event: pi_ai::types::ProviderRetryEvent| {
+            notifier_session.notify_provider_retry(event);
+        }));
+    }
+}
+
+fn build_sdk_agent(
+    runtime: &Arc<SdkProviderRuntime>,
+    model: Option<Model>,
+    thinking_level: ThinkingLevel,
+    session_id: JsString,
+) -> Result<Agent, CallbackError> {
+    let convert_to_llm_with_block_images: ConvertToLlm = {
+        let settings = Arc::clone(&runtime.settings);
+        Arc::new(move |messages: Vec<AgentMessage>| {
+            let settings = Arc::clone(&settings);
+            Box::pin(async move {
+                let converted = convert_to_llm(&messages)?;
+                if !lock(&settings).get_block_images() {
+                    return Ok(converted);
+                }
+                Ok(converted.into_iter().map(block_images).collect())
+            })
+        })
+    };
+
+    let stream_fn = runtime.stream_fn();
+    let steering_mode = lock(&runtime.settings).get_steering_mode();
+    let follow_up_mode = lock(&runtime.settings).get_follow_up_mode();
+    let transport = lock(&runtime.settings).get_transport();
+    let thinking_budgets = lock(&runtime.settings)
+        .get_thinking_budgets()
+        .and_then(|budgets| serde_json::to_value(budgets).ok())
+        .and_then(|value| serde_json::from_value(value).ok());
+    let max_retry_delay_ms = lock(&runtime.settings).get_provider_retry_settings().max_retry_delay_ms;
+    let transform_context: TransformContext = {
+        let extension_runner_ref = Arc::clone(&runtime.extension_runner_ref);
+        Arc::new(move |messages, _signal| {
+            let runner = lock(&extension_runner_ref).clone();
+            Box::pin(async move {
+                match runner {
+                    Some(runner) => runner
+                        .emit_context(messages)
+                        .await
+                        .map_err(|error| AgentError::new(error.message)),
+                    None => Ok(messages),
+                }
+            })
+        })
+    };
+    Agent::new(AgentOptions {
+        initial_state: Some(AgentInitialState {
+            system_prompt: Some(Default::default()),
+            model,
+            thinking_level: Some(thinking_level),
+            tools: Some(Vec::new()),
+            messages: None,
+        }),
+        convert_to_llm: Some(convert_to_llm_with_block_images),
+        stream_fn: Some(stream_fn),
+        session_id: Some(session_id),
+        steering_mode: Some(steering_mode),
+        follow_up_mode: Some(follow_up_mode),
+        transport: Some(transport),
+        thinking_budgets,
+        max_retry_delay_ms: Some(max_retry_delay_ms),
+        transform_context: Some(transform_context),
+        ..Default::default()
+    })
+    .map_err(|error| CallbackError::new(JsString::from(error.message())))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
