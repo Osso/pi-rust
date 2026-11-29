@@ -65,9 +65,9 @@ pub fn socket_path() -> Result<PathBuf, ServerWireError> {
     let runtime_directory = pi_js_compat::process_env::get_native("XDG_RUNTIME_DIR")
         .filter(|directory| !directory.is_empty())
         .ok_or(ServerWireError::RuntimeDirectoryRequired)?;
-    Ok(PathBuf::from(encode_node_utf8(&runtime_directory))
-        .join("pi")
-        .join("server.sock"))
+    // `path.join` normalizes the runtime directory (`..`, repeated separators).
+    let socket = crate::utils::paths::node_join(crate::utils::paths::node_join(runtime_directory, "pi"), "server.sock");
+    Ok(PathBuf::from(encode_node_utf8(&socket)))
 }
 
 /// Returns the message carried by a native error.

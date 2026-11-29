@@ -98,6 +98,28 @@ fn server_host_and_socket_paths_match_the_pinned_typescript_helpers() {
 }
 
 #[test]
+fn server_socket_path_normalizes_the_runtime_directory_like_path_join() {
+    let _environment_guard = ENVIRONMENT_LOCK.lock().expect("environment test lock");
+    let runtime_dir = "/run/user/1000/../1000//pi-test/.";
+    let mut source = oracle::TsOracle::spawn("server-wire-oracle.ts", "packages/coding-agent/src/cli/server-wire.ts");
+    let frozen: serde_json::Value = source.request(&json!({
+        "id": 9,
+        "operation": "socket-path",
+        "runtimeDirectory": runtime_dir,
+    }));
+    let previous_runtime = pi_js_compat::process_env::get_native("XDG_RUNTIME_DIR");
+    pi_js_compat::process_env::set("XDG_RUNTIME_DIR", runtime_dir);
+    let actual = socket_path().expect("runtime path is configured");
+    restore_environment("XDG_RUNTIME_DIR", previous_runtime);
+
+    assert_eq!(actual, PathBuf::from("/run/user/1000/pi-test/pi/server.sock"));
+    assert_eq!(
+        actual,
+        PathBuf::from(frozen["socketPath"].as_str().expect("frozen socket path"))
+    );
+}
+
+#[test]
 fn server_socket_path_rejects_missing_and_empty_runtime_directories() {
     let _environment_guard = ENVIRONMENT_LOCK.lock().expect("environment test lock");
     let mut source = oracle::TsOracle::spawn("server-wire-oracle.ts", "packages/coding-agent/src/cli/server-wire.ts");

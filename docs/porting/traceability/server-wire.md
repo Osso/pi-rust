@@ -16,3 +16,5 @@ Re-pin `eee8af1b5` moves `defaultHubCommand` from the daemon to the wire module.
 No new dependency was added. The TS source remains read-only.
 
 - 42e8ca4cd: `FrameDecoder` uses the shared linear LF splitter and emits valid records before an oversized tail fails. Completed frames are trimmed for blank detection, measured after CR stripping; incomplete frames use the pending decoded byte count. `server_protocol` retains source/native reciprocal framing, adds U+2028/U+2029 and the native 40 MB/64 KiB chunk case, and checks a valid frame preceding the oversized tail.
+
+Bug hunt 2026-11-29: `socket_path` uses `node_join` like frozen `path.join` (normalizes `..`, `//`, `.`). Proof: `server_socket_path_normalizes_the_runtime_directory_like_path_join`.
