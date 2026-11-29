@@ -498,46 +498,7 @@ fn steering_mutation_refusals_match_source_and_preserve_state() {
     request.from_agent_id = "forged-sender".to_owned();
     assert_refusal_matches_source(&mut fixture, &request, "mutation_mismatch");
 
-    let wrong_owner_sender = RuntimeMailboxAddress {
-        session_id: "wrong-owner".into(),
-        agent_id: None,
-    };
-    register_source_listener(
-        &mut fixture.source,
-        &fixture.source_path,
-        &wrong_owner_sender,
-        Some(SESSION_PATH),
-    );
-    register_native_listener(&fixture.native_path, &wrong_owner_sender, Some(SESSION_PATH));
-    let mut request = default_request(&fixture);
-    request.owner.session_id = "wrong-owner".into();
-    assert_refusal_matches_source(&mut fixture, &request, "mutation_mismatch");
-
-    execute_both(
-        &mut fixture,
-        "UPDATE runtime_mailbox_listeners SET session_path = '/untrusted-session.jsonl' WHERE recipient_session_id = 'steering-supervisor' AND recipient_agent_id_key = ''",
-    );
-    let request = default_request(&fixture);
-    assert_refusal_matches_source(&mut fixture, &request, "mutation_mismatch");
-    register_source_listener(&mut fixture.source, &fixture.source_path, &sender, Some(SESSION_PATH));
-    register_native_listener(&fixture.native_path, &sender, Some(SESSION_PATH));
-
-    let sql = format!(
-        "UPDATE runtime_mailbox_listeners SET pid = {wrong_pid} WHERE recipient_session_id = '{OWNER_SESSION}' AND recipient_agent_id_key = ''"
-    );
-    execute_both(&mut fixture, &sql);
-    assert_refusal_matches_source(&mut fixture, &request, "mutation_mismatch");
-    register_source_listener(&mut fixture.source, &fixture.source_path, &sender, Some(SESSION_PATH));
-    register_native_listener(&fixture.native_path, &sender, Some(SESSION_PATH));
-
-    execute_both(
-        &mut fixture,
-        "UPDATE runtime_mailbox_listeners SET runtime_instance_id = 'not-this-runtime' WHERE recipient_session_id = 'steering-supervisor' AND recipient_agent_id_key = ''",
-    );
-    assert_refusal_matches_source(&mut fixture, &request, "mutation_mismatch");
-    register_source_listener(&mut fixture.source, &fixture.source_path, &sender, Some(SESSION_PATH));
-    register_native_listener(&fixture.native_path, &sender, Some(SESSION_PATH));
-
+    assert_sender_identity_refusals(&mut fixture, &sender, wrong_pid);
     let wrong_recipient_agent = RuntimeMailboxAddress {
         session_id: AGENT_SESSION.into(),
         agent_id: Some("other-child".into()),
@@ -591,6 +552,48 @@ fn steering_mutation_refusals_match_source_and_preserve_state() {
         "DELETE FROM runtime_mailbox_listeners WHERE recipient_session_id = 'steering-supervisor' AND recipient_agent_id_key = ''",
     );
     assert_refusal_matches_source(&mut fixture, &request, "mutation_mismatch");
+}
+
+fn assert_sender_identity_refusals(fixture: &mut Fixture, sender: &RuntimeMailboxAddress, wrong_pid: u32) {
+    let wrong_owner_sender = RuntimeMailboxAddress {
+        session_id: "wrong-owner".into(),
+        agent_id: None,
+    };
+    register_source_listener(
+        &mut fixture.source,
+        &fixture.source_path,
+        &wrong_owner_sender,
+        Some(SESSION_PATH),
+    );
+    register_native_listener(&fixture.native_path, &wrong_owner_sender, Some(SESSION_PATH));
+    let mut request = default_request(fixture);
+    request.owner.session_id = "wrong-owner".into();
+    assert_refusal_matches_source(fixture, &request, "mutation_mismatch");
+
+    execute_both(
+        fixture,
+        "UPDATE runtime_mailbox_listeners SET session_path = '/untrusted-session.jsonl' WHERE recipient_session_id = 'steering-supervisor' AND recipient_agent_id_key = ''",
+    );
+    let request = default_request(fixture);
+    assert_refusal_matches_source(fixture, &request, "mutation_mismatch");
+    register_source_listener(&mut fixture.source, &fixture.source_path, sender, Some(SESSION_PATH));
+    register_native_listener(&fixture.native_path, sender, Some(SESSION_PATH));
+
+    let sql = format!(
+        "UPDATE runtime_mailbox_listeners SET pid = {wrong_pid} WHERE recipient_session_id = '{OWNER_SESSION}' AND recipient_agent_id_key = ''"
+    );
+    execute_both(fixture, &sql);
+    assert_refusal_matches_source(fixture, &request, "mutation_mismatch");
+    register_source_listener(&mut fixture.source, &fixture.source_path, sender, Some(SESSION_PATH));
+    register_native_listener(&fixture.native_path, sender, Some(SESSION_PATH));
+
+    execute_both(
+        fixture,
+        "UPDATE runtime_mailbox_listeners SET runtime_instance_id = 'not-this-runtime' WHERE recipient_session_id = 'steering-supervisor' AND recipient_agent_id_key = ''",
+    );
+    assert_refusal_matches_source(fixture, &request, "mutation_mismatch");
+    register_source_listener(&mut fixture.source, &fixture.source_path, sender, Some(SESSION_PATH));
+    register_native_listener(&fixture.native_path, sender, Some(SESSION_PATH));
 }
 
 fn install_update_probe(fixture: &mut Fixture, ignored_attempts: i64) {

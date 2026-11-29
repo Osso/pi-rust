@@ -440,14 +440,18 @@ fn attached_runtime_does_not_replace_a_different_live_owner() {
     assert_eq!(held_source, Ok(json!({"ok": false, "error": "ownership_held"})));
     assert_eq!(held_native, held_source);
 
+    assert_attached_owner_and_revision(&mut source, source_path, &native_path);
+}
+
+fn assert_attached_owner_and_revision(source: &mut oracle::TsOracle, source_path: &str, native_path: &JsString) {
     let source_agent = source_call(
-        &mut source,
+        source,
         "readMultiAgentAgent",
         json!([source_path, SESSION_PATH, "child"]),
     )
     .unwrap();
     let native_agent = JsValue::from(json!(
-        read_multi_agent_agent(&native_path, SESSION_PATH, JsString::from("child"))
+        read_multi_agent_agent(native_path, SESSION_PATH, JsString::from("child"))
             .unwrap()
             .unwrap()
     ));
@@ -455,13 +459,13 @@ fn attached_runtime_does_not_replace_a_different_live_owner() {
     assert_eq!(native_agent["revision"], JsValue::from(json!(2)));
 
     let source_ownership = source_call(
-        &mut source,
+        source,
         "readMultiAgentRuntimeOwnership",
         json!([source_path, SESSION_PATH, "child"]),
     )
     .unwrap();
     let native_ownership = JsValue::from(json!(
-        read_multi_agent_runtime_ownership(&native_path, SESSION_PATH, &JsString::from("child")).unwrap()
+        read_multi_agent_runtime_ownership(native_path, SESSION_PATH, &JsString::from("child")).unwrap()
     ));
     assert_eq!(native_ownership, JsValue::from(source_ownership));
     assert_eq!(native_ownership["owner"]["sessionId"], JsValue::from(json!("owner-a")));

@@ -171,6 +171,14 @@ fn attached_parent_contact_and_explore_marker_roundtrip_both_ways() {
         .find(|message| message.from_agent_id == "source-empty")
         .unwrap();
     assert_eq!(source_empty_contact.to_agent_id, "");
+    assert_native_parent_contacts(&native, &mut control_db_source, &session);
+}
+
+fn assert_native_parent_contacts(
+    native: &MultiAgentStore,
+    control_db_source: &mut oracle::TsOracle,
+    session: &Session,
+) {
     let native_contact = native
         .contact_parent(
             &"native-written".into(),
@@ -200,7 +208,7 @@ fn attached_parent_contact_and_explore_marker_roundtrip_both_ways() {
     };
     assert_eq!(message.to_agent_id, "");
     let state = call(
-        &mut control_db_source,
+        control_db_source,
         "readMultiAgentState",
         json!([session.db, session.path]),
     );
@@ -508,57 +516,66 @@ async fn main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways() 
         )
         .unwrap(),
     );
-    let source_message = &source_send["result"]["details"]["message"];
-    let loaded_messages = native_store.list_mailbox_messages().unwrap();
-    assert_eq!(loaded_messages.len(), 1);
-    assert_eq!(
-        loaded_messages[0].id.to_utf8().unwrap(),
-        source_message["id"].as_str().unwrap()
+    assert_frozen_child_mailbox(
+        source_send,
+        &native_store,
+        db_path,
+        parent_session_path_text,
+        &parent_session_id,
+        &child_session_id,
     );
-    assert_eq!(loaded_messages[0].from_agent_id.to_utf8().unwrap(), "child");
-    assert_eq!(loaded_messages[0].to_agent_id.to_utf8().unwrap(), "main");
-    assert_eq!(
-        loaded_messages[0].body.as_ref().unwrap().to_utf8().unwrap(),
-        "frozen child to parent"
+    let native_send = send_and_assert_native_child(&native_store, &context);
+    let native_message = &native_send.details.as_ref().unwrap()["message"];
+    assert_native_child_mailbox(
+        &mut source,
+        db_path,
+        parent_session_path_text,
+        &parent_session_id,
+        &child_session_id,
+        &now,
+        native_message,
     );
-    let source_raw = source_send["stored"][0]["data"].as_str().unwrap();
+    let nested_source = source.request(&json!({
+        "id":3,
+        "op":"nestedSend",
+        "db":db_path,
+        "sessionPath":parent_session_path_text,
+        "parentSessionId":parent_session_id.to_utf8().unwrap(),
+        "senderSessionId":child_session_id.to_utf8().unwrap(),
+        "now":now,
+        "body":"nested to parent"
+    }));
+    assert_eq!(nested_source["ok"], true, "{nested_source}");
+    *current_agent_id.lock().unwrap() = "nested".to_owned();
+    let nested_native = send_agent_message(
+        &native_store,
+        &SendAgentMessageParams {
+            message: "nested to parent".into(),
+            to_agent_id: "main".into(),
+            ..Default::default()
+        },
+        Some(&context),
+        None,
+    )
+    .unwrap();
     assert_eq!(
-        read_raw_mailbox_rows(db_path, parent_session_path_text)[0].1,
-        source_raw
+        mailbox_tool_text(&nested_native),
+        nested_source["output"]["result"]["content"][0]["text"]
     );
+    assert_eq!(native_store.list_mailbox_messages().unwrap().len(), 2);
+    assert_eq!(
+        pi_coding_agent::core::session_control_db::list_runtime_mailbox_messages(db_path)
+            .unwrap()
+            .len(),
+        2
+    );
+    drop(runner);
+}
 
-    let source_runtime = &source_send["runtimeMessages"];
-    assert_eq!(source_runtime.as_array().unwrap().len(), 1);
-    assert_eq!(source_runtime[0]["recipient"]["agentId"], Value::Null);
-    assert_eq!(
-        source_runtime[0]["recipient"]["sessionId"],
-        parent_session_id.to_utf8().unwrap()
-    );
-    assert_eq!(source_runtime[0]["sender"]["agentId"], "child");
-    assert_eq!(
-        source_runtime[0]["sender"]["sessionId"],
-        child_session_id.to_utf8().unwrap()
-    );
-    assert_eq!(source_runtime[0]["storeRef"]["messageId"], source_message["id"]);
-    assert_eq!(
-        source_runtime[0]["storeRef"]["sessionPath"].as_str().unwrap(),
-        parent_session_path_text.as_str()
-    );
-    let native_runtime = pi_coding_agent::core::session_control_db::list_runtime_mailbox_messages(db_path).unwrap();
-    assert_eq!(native_runtime.len(), 1);
-    assert!(native_runtime[0].recipient.agent_id.is_none());
-    assert_eq!(native_runtime[0].recipient.session_id, parent_session_id);
-    assert_eq!(
-        native_runtime[0].sender.agent_id.as_ref().unwrap().to_utf8().unwrap(),
-        "child"
-    );
-    assert_eq!(native_runtime[0].sender.session_id, child_session_id);
-    assert_eq!(native_runtime[0].store_ref.message_id, loaded_messages[0].id);
-    assert_eq!(
-        native_runtime[0].store_ref.session_path.to_utf8().unwrap(),
-        parent_session_path_text.as_str()
-    );
-
+fn send_and_assert_native_child(
+    native_store: &MultiAgentStore,
+    context: &pi_coding_agent::core::extensions::ExtensionContext,
+) -> pi_agent_core::agent::types::AgentToolResult {
     let params = SendAgentMessageParams {
         file_refs: None,
         message: "native child to parent".into(),
@@ -567,7 +584,7 @@ async fn main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways() 
         to_session_id: None,
         to_host: None,
     };
-    let native_send = send_agent_message(&native_store, &params, Some(&context), None).unwrap();
+    let native_send = send_agent_message(native_store, &params, Some(context), None).unwrap();
     assert_eq!(mailbox_tool_text(&native_send), "Sent message to main.");
     let native_message = &native_send.details.as_ref().unwrap()["message"];
     assert_eq!(
@@ -587,6 +604,18 @@ async fn main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways() 
         "native child to parent"
     );
 
+    native_send
+}
+
+fn assert_native_child_mailbox(
+    source: &mut oracle::TsOracle,
+    db_path: &str,
+    parent_session_path_text: &str,
+    parent_session_id: &pi_js_compat::js_json::JsString,
+    child_session_id: &pi_js_compat::js_json::JsString,
+    now: &str,
+    native_message: &pi_js_compat::js_json::JsValue,
+) {
     let source_read = source.request(&json!({
         "id":2,
         "op":"read",
@@ -623,40 +652,64 @@ async fn main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways() 
     let raw_rows = read_raw_mailbox_rows(db_path, parent_session_path_text);
     assert_eq!(raw_rows.len(), 2);
     assert_eq!(source_read["stored"][1]["data"].as_str().unwrap(), raw_rows[1].1);
+}
 
-    let nested_source = source.request(&json!({
-        "id":3,
-        "op":"nestedSend",
-        "db":db_path,
-        "sessionPath":parent_session_path_text,
-        "parentSessionId":parent_session_id.to_utf8().unwrap(),
-        "senderSessionId":child_session_id.to_utf8().unwrap(),
-        "now":now,
-        "body":"nested to parent"
-    }));
-    assert_eq!(nested_source["ok"], true, "{nested_source}");
-    *current_agent_id.lock().unwrap() = "nested".to_owned();
-    let nested_native = send_agent_message(
-        &native_store,
-        &SendAgentMessageParams {
-            message: "nested to parent".into(),
-            to_agent_id: "main".into(),
-            ..Default::default()
-        },
-        Some(&context),
-        None,
-    )
-    .unwrap();
+fn assert_frozen_child_mailbox(
+    source_send: &Value,
+    native_store: &MultiAgentStore,
+    db_path: &str,
+    parent_session_path_text: &str,
+    parent_session_id: &pi_js_compat::js_json::JsString,
+    child_session_id: &pi_js_compat::js_json::JsString,
+) {
+    let source_message = &source_send["result"]["details"]["message"];
+    let loaded_messages = native_store.list_mailbox_messages().unwrap();
+    assert_eq!(loaded_messages.len(), 1);
     assert_eq!(
-        mailbox_tool_text(&nested_native),
-        nested_source["output"]["result"]["content"][0]["text"]
+        loaded_messages[0].id.to_utf8().unwrap(),
+        source_message["id"].as_str().unwrap()
     );
-    assert_eq!(native_store.list_mailbox_messages().unwrap().len(), 2);
+    assert_eq!(loaded_messages[0].from_agent_id.to_utf8().unwrap(), "child");
+    assert_eq!(loaded_messages[0].to_agent_id.to_utf8().unwrap(), "main");
     assert_eq!(
-        pi_coding_agent::core::session_control_db::list_runtime_mailbox_messages(db_path)
-            .unwrap()
-            .len(),
-        2
+        loaded_messages[0].body.as_ref().unwrap().to_utf8().unwrap(),
+        "frozen child to parent"
     );
-    drop(runner);
+    let source_raw = source_send["stored"][0]["data"].as_str().unwrap();
+    assert_eq!(
+        read_raw_mailbox_rows(db_path, parent_session_path_text)[0].1,
+        source_raw
+    );
+
+    let source_runtime = &source_send["runtimeMessages"];
+    assert_eq!(source_runtime.as_array().unwrap().len(), 1);
+    assert_eq!(source_runtime[0]["recipient"]["agentId"], Value::Null);
+    assert_eq!(
+        source_runtime[0]["recipient"]["sessionId"],
+        parent_session_id.to_utf8().unwrap()
+    );
+    assert_eq!(source_runtime[0]["sender"]["agentId"], "child");
+    assert_eq!(
+        source_runtime[0]["sender"]["sessionId"],
+        child_session_id.to_utf8().unwrap()
+    );
+    assert_eq!(source_runtime[0]["storeRef"]["messageId"], source_message["id"]);
+    assert_eq!(
+        source_runtime[0]["storeRef"]["sessionPath"].as_str().unwrap(),
+        parent_session_path_text
+    );
+    let native_runtime = pi_coding_agent::core::session_control_db::list_runtime_mailbox_messages(db_path).unwrap();
+    assert_eq!(native_runtime.len(), 1);
+    assert!(native_runtime[0].recipient.agent_id.is_none());
+    assert_eq!(native_runtime[0].recipient.session_id, *parent_session_id);
+    assert_eq!(
+        native_runtime[0].sender.agent_id.as_ref().unwrap().to_utf8().unwrap(),
+        "child"
+    );
+    assert_eq!(native_runtime[0].sender.session_id, *child_session_id);
+    assert_eq!(native_runtime[0].store_ref.message_id, loaded_messages[0].id);
+    assert_eq!(
+        native_runtime[0].store_ref.session_path.to_utf8().unwrap(),
+        parent_session_path_text
+    );
 }

@@ -780,32 +780,7 @@ fn detached_cancellation_wire_and_repeated_suppression_match_source() {
         assert!(source_outbox_rows(&mut source, &source_path, &agent_id).is_empty());
         assert!(native_outbox_rows(&native_path, &agent_id).is_empty());
 
-        let message = serde_json::from_str::<Value>(source_messages[0]["data"].as_str().unwrap()).unwrap();
-        let message_id = format!("detached-cancel:{agent_id}:2");
-        assert_eq!(message["id"], message_id);
-        assert_eq!(message["createdAt"], fixture_time(1));
-        assert_eq!(message["fromAgentId"], "main");
-        assert_eq!(message["recipientAgentId"], agent_id);
-        assert_eq!(message["recipientSessionId"], owner.session_id.to_utf8().unwrap());
-        assert_eq!(message["senderAgentId"], Value::Null);
-        assert_eq!(message["senderSessionId"], owner.session_id.to_utf8().unwrap());
-        assert_eq!(message["status"], "pending");
-        assert_eq!(message["toAgentId"], agent_id);
-        let body = serde_json::from_str::<Value>(message["body"].as_str().unwrap()).unwrap();
-        assert_eq!(body["command"], "cancel");
-        assert_eq!(body["identity"]["jobId"], agent_id);
-        assert_eq!(body["identity"]["outputLabel"], "Bash output");
-        assert_eq!(body["identity"]["owner"], serde_json::to_value(&owner).unwrap());
-        assert_eq!(
-            body["identity"]["processIdentity"],
-            serde_json::to_value(&identity).unwrap()
-        );
-        if let Some(reason) = reason {
-            assert_eq!(body["reason"], reason);
-        } else {
-            assert!(body.get("reason").is_none());
-        }
-
+        assert_detached_cancel_wire(&source_messages, &agent_id, &owner, &identity, reason);
         let no_second_mutation = lifecycle_mutation(
             "cancelling",
             fixture_time(2),
@@ -838,79 +813,115 @@ fn detached_cancellation_wire_and_repeated_suppression_match_source() {
         );
         assert_eq!(native_mailbox_rows(&native_path, &agent_id), source_messages);
 
-        let suppression_mutation = lifecycle_mutation(
-            "cancelling",
-            fixture_time(2),
-            Some(CancellationSpec {
-                output_label: "Bash output",
-                reason: None,
-                suppress_terminal_notification: Some(true),
-            }),
-        );
-        let suppressed_source = source_lifecycle(
+        assert_repeated_cancellation_suppression(
             &mut source,
             &source_path,
-            &agent_id,
-            &identity,
-            &owner,
-            &suppression_mutation,
-        );
-        let suppressed_native = native_lifecycle(&native_path, &agent_id, &identity, &owner, &suppression_mutation);
-        assert_eq!(suppressed_source, suppressed_native);
-        assert_eq!(suppressed_source.as_ref().unwrap()["agent"]["revision"], 3);
-        assert_eq!(
-            suppressed_source.as_ref().unwrap()["agent"]["updatedAt"],
-            fixture_time(2)
-        );
-        assert_eq!(
-            suppressed_source.as_ref().unwrap()["agent"]["suppressTerminalNotification"],
-            true
-        );
-        let suppressed_data = source_agent_data(&mut source, &source_path, &agent_id);
-        assert_eq!(suppressed_data, native_agent_data(&native_path, &agent_id));
-        assert_eq!(
-            source_mailbox_rows(&mut source, &source_path, &agent_id),
-            source_messages
-        );
-        assert_eq!(native_mailbox_rows(&native_path, &agent_id), source_messages);
-
-        let repeated_suppression_mutation = lifecycle_mutation(
-            "cancelling",
-            fixture_time(3),
-            Some(CancellationSpec {
-                output_label: "Bash output",
-                reason: None,
-                suppress_terminal_notification: Some(true),
-            }),
-        );
-        let repeated_suppression_source = source_lifecycle(
-            &mut source,
-            &source_path,
-            &agent_id,
-            &identity,
-            &owner,
-            &repeated_suppression_mutation,
-        );
-        let repeated_suppression_native = native_lifecycle(
             &native_path,
             &agent_id,
             &identity,
             &owner,
-            &repeated_suppression_mutation,
+            &source_messages,
         );
-        assert_eq!(repeated_suppression_source, repeated_suppression_native);
-        assert_eq!(repeated_suppression_source.as_ref().unwrap()["agent"]["revision"], 3);
-        assert_eq!(
-            repeated_suppression_source.as_ref().unwrap()["agent"]["updatedAt"],
-            fixture_time(2)
-        );
-        assert_eq!(source_agent_data(&mut source, &source_path, &agent_id), suppressed_data);
-        assert_eq!(native_agent_data(&native_path, &agent_id), suppressed_data);
-        assert_eq!(
-            source_mailbox_rows(&mut source, &source_path, &agent_id),
-            source_messages
-        );
-        assert_eq!(native_mailbox_rows(&native_path, &agent_id), source_messages);
+    }
+}
+
+fn assert_repeated_cancellation_suppression(
+    source: &mut oracle::TsOracle,
+    source_path: &str,
+    native_path: &JsString,
+    agent_id: &str,
+    identity: &ProcessIdentity,
+    owner: &MultiAgentRuntimeOwnerIdentity,
+    source_messages: &[Value],
+) {
+    let suppression_mutation = lifecycle_mutation(
+        "cancelling",
+        fixture_time(2),
+        Some(CancellationSpec {
+            output_label: "Bash output",
+            reason: None,
+            suppress_terminal_notification: Some(true),
+        }),
+    );
+    let suppressed_source = source_lifecycle(source, source_path, agent_id, identity, owner, &suppression_mutation);
+    let suppressed_native = native_lifecycle(native_path, agent_id, identity, owner, &suppression_mutation);
+    assert_eq!(suppressed_source, suppressed_native);
+    assert_eq!(suppressed_source.as_ref().unwrap()["agent"]["revision"], 3);
+    assert_eq!(
+        suppressed_source.as_ref().unwrap()["agent"]["updatedAt"],
+        fixture_time(2)
+    );
+    assert_eq!(
+        suppressed_source.as_ref().unwrap()["agent"]["suppressTerminalNotification"],
+        true
+    );
+    let suppressed_data = source_agent_data(source, source_path, agent_id);
+    assert_eq!(suppressed_data, native_agent_data(native_path, agent_id));
+    assert_eq!(source_mailbox_rows(source, source_path, agent_id), source_messages);
+    assert_eq!(native_mailbox_rows(native_path, agent_id), source_messages);
+
+    let repeated_suppression_mutation = lifecycle_mutation(
+        "cancelling",
+        fixture_time(3),
+        Some(CancellationSpec {
+            output_label: "Bash output",
+            reason: None,
+            suppress_terminal_notification: Some(true),
+        }),
+    );
+    let repeated_suppression_source = source_lifecycle(
+        source,
+        source_path,
+        agent_id,
+        identity,
+        owner,
+        &repeated_suppression_mutation,
+    );
+    let repeated_suppression_native =
+        native_lifecycle(native_path, agent_id, identity, owner, &repeated_suppression_mutation);
+    assert_eq!(repeated_suppression_source, repeated_suppression_native);
+    assert_eq!(repeated_suppression_source.as_ref().unwrap()["agent"]["revision"], 3);
+    assert_eq!(
+        repeated_suppression_source.as_ref().unwrap()["agent"]["updatedAt"],
+        fixture_time(2)
+    );
+    assert_eq!(source_agent_data(source, source_path, agent_id), suppressed_data);
+    assert_eq!(native_agent_data(native_path, agent_id), suppressed_data);
+    assert_eq!(source_mailbox_rows(source, source_path, agent_id), source_messages);
+    assert_eq!(native_mailbox_rows(native_path, agent_id), source_messages);
+}
+
+fn assert_detached_cancel_wire(
+    source_messages: &[Value],
+    agent_id: &str,
+    owner: &MultiAgentRuntimeOwnerIdentity,
+    identity: &ProcessIdentity,
+    reason: Option<&str>,
+) {
+    let message = serde_json::from_str::<Value>(source_messages[0]["data"].as_str().unwrap()).unwrap();
+    let message_id = format!("detached-cancel:{agent_id}:2");
+    assert_eq!(message["id"], message_id);
+    assert_eq!(message["createdAt"], fixture_time(1));
+    assert_eq!(message["fromAgentId"], "main");
+    assert_eq!(message["recipientAgentId"], agent_id);
+    assert_eq!(message["recipientSessionId"], owner.session_id.to_utf8().unwrap());
+    assert_eq!(message["senderAgentId"], Value::Null);
+    assert_eq!(message["senderSessionId"], owner.session_id.to_utf8().unwrap());
+    assert_eq!(message["status"], "pending");
+    assert_eq!(message["toAgentId"], agent_id);
+    let body = serde_json::from_str::<Value>(message["body"].as_str().unwrap()).unwrap();
+    assert_eq!(body["command"], "cancel");
+    assert_eq!(body["identity"]["jobId"], agent_id);
+    assert_eq!(body["identity"]["outputLabel"], "Bash output");
+    assert_eq!(body["identity"]["owner"], serde_json::to_value(owner).unwrap());
+    assert_eq!(
+        body["identity"]["processIdentity"],
+        serde_json::to_value(identity).unwrap()
+    );
+    if let Some(reason) = reason {
+        assert_eq!(body["reason"], reason);
+    } else {
+        assert!(body.get("reason").is_none());
     }
 }
 
@@ -1043,13 +1054,7 @@ fn terminal_details_and_replay_match_source() {
 
     let agent_bytes = source_agent_data(&mut source, &source_path, agent_id);
     assert_eq!(agent_bytes, native_agent_data(&native_path, agent_id));
-    let stored = serde_json::from_str::<Value>(&agent_bytes).unwrap();
-    assert_eq!(stored["lifecycle"], "failed");
-    assert_eq!(stored["revision"], 2);
-    assert_eq!(stored["updatedAt"], fixture_time(1));
-    assert!(stored.get("currentActivity").is_none());
-    assert_eq!(stored["error"], error);
-    assert_eq!(stored["result"], result);
+    assert_stored_terminal_details(&agent_bytes, &error, &result);
     assert_agent_cross_reads(&mut source, &source_path, &native_path, &native_path_text, agent_id);
 
     let expected = expected_outbox(agent_id, 2, "failed", fixture_time(1));
@@ -1115,6 +1120,16 @@ fn terminal_details_and_replay_match_source() {
     assert_eq!(no_details_native, no_details_source);
     assert_eq!(source_agent_data(&mut source, &source_path, agent_id), agent_bytes);
     assert_eq!(native_agent_data(&native_path, agent_id), agent_bytes);
+}
+
+fn assert_stored_terminal_details(agent_bytes: &str, error: &Value, result: &Value) {
+    let stored = serde_json::from_str::<Value>(agent_bytes).unwrap();
+    assert_eq!(stored["lifecycle"], "failed");
+    assert_eq!(stored["revision"], 2);
+    assert_eq!(stored["updatedAt"], fixture_time(1));
+    assert!(stored.get("currentActivity").is_none());
+    assert_eq!(stored["error"], *error);
+    assert_eq!(stored["result"], *result);
 }
 
 #[test]
@@ -1193,41 +1208,43 @@ fn terminal_missing_owner_and_descendant_refusals_preserve_state() {
     assert!(source_outbox_rows(&mut source, &source_path, agent_id).is_empty());
     assert!(native_outbox_rows(&native_path, agent_id).is_empty());
 
+    assert_terminal_descendant_refusal(&mut source, &source_path, &native_path, &identity, &owner);
+}
+
+fn assert_terminal_descendant_refusal(
+    source: &mut oracle::TsOracle,
+    source_path: &str,
+    native_path: &JsString,
+    identity: &ProcessIdentity,
+    owner: &MultiAgentRuntimeOwnerIdentity,
+) {
     for (agent_id, parent_id) in [
         ("descendant-root", "main"),
         ("descendant-middle", "descendant-root"),
         ("descendant-leaf", "descendant-middle"),
     ] {
-        seed_pair(
-            &mut source,
-            &source_path,
-            &native_path,
-            agent_id,
-            parent_id,
-            &identity,
-            &owner,
-        );
+        seed_pair(source, source_path, native_path, agent_id, parent_id, identity, owner);
     }
-    let root_before_source = source_agent_rows(&mut source, &source_path, "descendant-root");
-    let root_before_native = native_agent_rows(&native_path, "descendant-root");
+    let root_before_source = source_agent_rows(source, source_path, "descendant-root");
+    let root_before_native = native_agent_rows(native_path, "descendant-root");
     let descendant_mutation = terminal_mutation("failed", "failed", fixture_time(1), None);
     let descendant_source = source_terminal(
-        &mut source,
-        &source_path,
+        source,
+        source_path,
         "descendant-root",
-        &identity,
-        &owner,
+        identity,
+        owner,
         &descendant_mutation,
     );
-    let descendant_native = native_terminal(&native_path, "descendant-root", &identity, &owner, &descendant_mutation);
+    let descendant_native = native_terminal(native_path, "descendant-root", identity, owner, &descendant_mutation);
     let descendant_error = Ok(json!({"ok": false, "error": "invalid_transition"}));
     assert_eq!(descendant_source, descendant_error);
     assert_eq!(descendant_native, descendant_source);
     assert_eq!(
-        source_agent_rows(&mut source, &source_path, "descendant-root"),
+        source_agent_rows(source, source_path, "descendant-root"),
         root_before_source
     );
-    assert_eq!(native_agent_rows(&native_path, "descendant-root"), root_before_native);
-    assert!(source_outbox_rows(&mut source, &source_path, "descendant-root").is_empty());
-    assert!(native_outbox_rows(&native_path, "descendant-root").is_empty());
+    assert_eq!(native_agent_rows(native_path, "descendant-root"), root_before_native);
+    assert!(source_outbox_rows(source, source_path, "descendant-root").is_empty());
+    assert!(native_outbox_rows(native_path, "descendant-root").is_empty());
 }

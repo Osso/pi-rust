@@ -382,6 +382,12 @@ fn answers_and_revisions_match_source_and_queue_mail() {
         object_wire(&js_json::to_value(&native_messages).unwrap()),
         source_messages
     );
+    assert_answer_and_revision_mail(&native_messages);
+}
+
+fn assert_answer_and_revision_mail(
+    native_messages: &[pi_coding_agent::core::session_control_db::RuntimeMailboxMessage],
+) {
     for request_id in ["source-open", "native-open"] {
         let route = route(
             if request_id.starts_with("source") {
@@ -397,7 +403,7 @@ fn answers_and_revisions_match_source_and_queue_mail() {
             pi_coding_agent::core::supervisor_mail::supervisor_route_key(&route).to_utf8_lossy()
         );
         assert_eq!(
-            message_for(&native_messages, &message_id).kind,
+            message_for(native_messages, &message_id).kind,
             pi_coding_agent::core::session_control_db::RuntimeMailboxMessageKind::Reply
         );
     }

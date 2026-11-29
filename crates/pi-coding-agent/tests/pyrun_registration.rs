@@ -67,6 +67,11 @@ async fn pyrun_registration_checks_command_without_parsing_args_and_routes_bridg
             assert_eq!(error.message, "Detached Pyrun bridge requires the control database");
         }
     }
+    assert_nonpersisted_store_runs_foreground(cwd).await;
+    process_env::clear();
+}
+
+async fn assert_nonpersisted_store_runs_foreground(cwd: &str) {
     // The runner consumes the one request line, then exits without answering, so the
     // evaluation deterministically fails on runner exit instead of racing an EPIPE.
     process_env::set("PI_PYRUN_RUNNER_COMMAND", "/usr/bin/head");
@@ -114,7 +119,6 @@ async fn pyrun_registration_checks_command_without_parsing_args_and_routes_bridg
         "non-persisted stores must stay foreground: {:?}",
         error.message
     );
-    process_env::clear();
 }
 
 #[tokio::test]

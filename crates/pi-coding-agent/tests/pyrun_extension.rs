@@ -789,34 +789,7 @@ async fn dispatches_builtin_pi_requests() {
         vec![("read".into(), json!({"path": "x"}))]
     );
 
-    let result = dispatcher(
-        PiRequest {
-            method: "commands.run".into(),
-            params: json!({"name": "goal", "args": "status"}),
-        },
-        ctx.clone(),
-        None,
-        None,
-    )
-    .await
-    .unwrap()
-    .expect("handled");
-    assert_eq!(result, json!({"name": "goal", "args": "status"}));
-
-    let result = dispatcher(
-        PiRequest {
-            method: "commands.list".into(),
-            params: json!({}),
-        },
-        ctx.clone(),
-        None,
-        None,
-    )
-    .await
-    .unwrap()
-    .expect("handled");
-    assert_eq!(result[0]["name"], json!("goal"));
-
+    assert_builtin_command_dispatch(&dispatcher, &ctx).await;
     let result = dispatcher(
         PiRequest {
             method: "compact".into(),
@@ -877,6 +850,39 @@ async fn dispatches_builtin_pi_requests() {
     .await
     .unwrap_err();
     assert_eq!(error.to_string(), "Pi capability is unavailable: unknown.method");
+}
+
+async fn assert_builtin_command_dispatch(
+    dispatcher: &pi_coding_agent::bundled_extensions::pyrun::eval_tool::PyrunPiRequestDispatcher,
+    ctx: &pi_coding_agent::core::extensions::ExtensionContext,
+) {
+    let result = dispatcher(
+        PiRequest {
+            method: "commands.run".into(),
+            params: json!({"name": "goal", "args": "status"}),
+        },
+        ctx.clone(),
+        None,
+        None,
+    )
+    .await
+    .unwrap()
+    .expect("handled");
+    assert_eq!(result, json!({"name": "goal", "args": "status"}));
+
+    let result = dispatcher(
+        PiRequest {
+            method: "commands.list".into(),
+            params: json!({}),
+        },
+        ctx.clone(),
+        None,
+        None,
+    )
+    .await
+    .unwrap()
+    .expect("handled");
+    assert_eq!(result[0]["name"], json!("goal"));
 }
 
 #[test]

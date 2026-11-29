@@ -250,31 +250,7 @@ fn bootstrap_owned_row_error_matches_source_and_preserves_agent_and_owner() {
         JsValue::from(source_owner_before.clone())
     );
 
-    let replacement = agent_data(agent_id, "Must not replace process-owned agent");
-    let source_error = source_call(
-        &mut source,
-        "bootstrapMultiAgentAgent",
-        json!([source_path, SESSION_PATH, agent_id, replacement.clone()]),
-    )
-    .unwrap_err();
-    let native_error = bootstrap_multi_agent_agent(
-        &native_path,
-        SESSION_PATH,
-        &JsString::from(agent_id),
-        &JsValue::from(replacement),
-    )
-    .unwrap_err()
-    .message()
-    .to_utf8()
-    .unwrap();
-    let expected = format!("Generic agent upsert cannot mutate process-owned lifecycle row {SESSION_PATH}#{agent_id}");
-    assert_eq!(source_error, expected);
-    assert_eq!(native_error, source_error);
-
-    assert_eq!(
-        source_agent_data(&mut source, source_path, agent_id),
-        native_agent_data(&native_path, agent_id)
-    );
+    assert_owned_bootstrap_rejected(&mut source, source_path, &native_path, agent_id);
     let source_agent_after = source_call(
         &mut source,
         "readMultiAgentAgent",
@@ -291,4 +267,37 @@ fn bootstrap_owned_row_error_matches_source_and_preserves_agent_and_owner() {
     assert_eq!(source_owner_after, source_owner_before);
     assert_eq!(native_agent(&native_path, agent_id), native_agent_before);
     assert_eq!(native_ownership(&native_path, agent_id), native_owner_before);
+}
+
+fn assert_owned_bootstrap_rejected(
+    source: &mut oracle::TsOracle,
+    source_path: &str,
+    native_path: &JsString,
+    agent_id: &str,
+) {
+    let replacement = agent_data(agent_id, "Must not replace process-owned agent");
+    let source_error = source_call(
+        source,
+        "bootstrapMultiAgentAgent",
+        json!([source_path, SESSION_PATH, agent_id, replacement.clone()]),
+    )
+    .unwrap_err();
+    let native_error = bootstrap_multi_agent_agent(
+        native_path,
+        SESSION_PATH,
+        &JsString::from(agent_id),
+        &JsValue::from(replacement),
+    )
+    .unwrap_err()
+    .message()
+    .to_utf8()
+    .unwrap();
+    let expected = format!("Generic agent upsert cannot mutate process-owned lifecycle row {SESSION_PATH}#{agent_id}");
+    assert_eq!(source_error, expected);
+    assert_eq!(native_error, source_error);
+
+    assert_eq!(
+        source_agent_data(source, source_path, agent_id),
+        native_agent_data(native_path, agent_id)
+    );
 }
