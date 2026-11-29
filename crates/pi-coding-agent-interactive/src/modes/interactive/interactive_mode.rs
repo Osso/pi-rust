@@ -15044,25 +15044,7 @@ mod ui_tests {
                 let (submitted, queued) = tokio::sync::oneshot::channel();
                 let runtime = mode.runtime.clone();
                 let target = js_path(&temp.path().join("worker"));
-                let worker = std::thread::spawn(move || {
-                    tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .unwrap()
-                        .block_on(async move {
-                            let mut relocation = Box::pin(runtime.relocate(&target, None));
-                            let mut submitted = Some(submitted);
-                            std::future::poll_fn(move |context| {
-                                let result = relocation.as_mut().poll(context);
-                                if let Some(submitted) = submitted.take() {
-                                    submitted.send(()).unwrap();
-                                }
-                                result
-                            })
-                            .await
-                            .unwrap();
-                        });
-                });
+                let worker = spawn_relocation_worker(runtime, target, submitted);
                 queued.await.unwrap();
                 let owner = tokio::task::spawn_local({
                     let runtime = mode.runtime.clone();
@@ -15092,6 +15074,32 @@ mod ui_tests {
                 assert!(mode.session().cwd().ends_with("/owner"));
             })
             .await;
+    }
+
+    fn spawn_relocation_worker(
+        runtime: AgentSessionRuntime,
+        target: JsString,
+        submitted: tokio::sync::oneshot::Sender<()>,
+    ) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async move {
+                    let mut relocation = Box::pin(runtime.relocate(&target, None));
+                    let mut submitted = Some(submitted);
+                    std::future::poll_fn(move |context| {
+                        let result = relocation.as_mut().poll(context);
+                        if let Some(submitted) = submitted.take() {
+                            submitted.send(()).unwrap();
+                        }
+                        result
+                    })
+                    .await
+                    .unwrap();
+                });
+        })
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -15193,23 +15201,7 @@ mod ui_tests {
         runtime_diagnostics: Vec<AgentSessionRuntimeDiagnostic>,
     }
 
-    async fn build_mode_with_extra_providers(
-        loader: Arc<dyn crate::core::resource_loader::ResourceLoader>,
-        initial_active_tool_names: Option<Vec<String>>,
-        settings: SettingsManager,
-        extra_providers: Vec<Arc<dyn pi_ai::models::Provider>>,
-        extra_credentials: serde_json::Map<String, Value>,
-        persist_session: bool,
-        setup: TestModeSetup,
-    ) -> (
-        Rc<InteractiveMode>,
-        Rc<RefCell<CaptureTerminal>>,
-        Arc<pi_ai::providers::faux::FauxProviderHandle>,
-        tempfile::TempDir,
-    ) {
-        init_dark_theme();
-        let temp = tempfile::tempdir().expect("temp dir");
-        let cwd = setup.cwd.clone().unwrap_or_else(|| temp.path().display().to_string());
+    fn fixture_faux_provider() -> Arc<pi_ai::providers::faux::FauxProviderHandle> {
         let faux = Arc::new(faux_provider(RegisterFauxProviderOptions {
             provider: Some("faux".to_owned()),
             api: Some("faux".to_owned()),
@@ -15242,6 +15234,132 @@ mod ui_tests {
             )
             .into(),
         ]);
+        faux
+    }
+
+    fn fixture_agent(faux: &pi_ai::providers::faux::FauxProviderHandle, session_manager: &SessionManager) -> Agent {
+        let model = faux.get_model(None).expect("faux model");
+        let stream_provider = Arc::clone(&faux.provider);
+        let messages = session_manager.build_session_context().messages;
+        Agent::new(AgentOptions {
+            initial_state: Some(AgentInitialState {
+                model: Some(model),
+                system_prompt: Some(JsString::default()),
+                thinking_level: Some(ThinkingLevel::Off),
+                tools: Some(Vec::new()),
+                messages: Some(messages),
+            }),
+            stream_fn: Some(Arc::new(
+                move |model: Model, context: Context, options: SimpleStreamOptions| {
+                    let stream = stream_provider.stream_simple(model, context, options);
+                    Box::pin(async move { stream.map_err(pi_agent_core::AgentError::from) })
+                },
+            )),
+            ..Default::default()
+        })
+        .expect("agent")
+    }
+
+    fn fixture_runtime_factory(
+        loader: &Arc<dyn crate::core::resource_loader::ResourceLoader>,
+        initial_active_tool_names: Option<Vec<String>>,
+        settings: SettingsManager,
+        model_registry: &ModelRegistry,
+        faux: &Arc<pi_ai::providers::faux::FauxProviderHandle>,
+        setup: &TestModeSetup,
+    ) -> crate::core::agent_session_runtime::CreateAgentSessionRuntimeFactory {
+        let model_registry = model_registry.clone();
+        let faux = faux.clone();
+        let loader = Arc::clone(loader);
+        let settings = Arc::new(Mutex::new(settings));
+        let observer = setup.runtime_request_observer.clone();
+        let failure = setup.runtime_factory_failure.clone();
+        let runtime_diagnostics = setup.runtime_diagnostics.clone();
+        Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
+            if let Some(observer) = &observer {
+                observer(&request);
+            }
+            let model_registry = model_registry.clone();
+            let faux = faux.clone();
+            let loader = Arc::clone(&loader);
+            let settings = Arc::clone(&settings);
+            let initial_active_tool_names = initial_active_tool_names.clone();
+            let failure = failure.clone();
+            let runtime_diagnostics = runtime_diagnostics.clone();
+            Box::pin(async move {
+                if let Some(failure) = failure.as_ref().and_then(|failure| failure.lock().unwrap().clone()) {
+                    return Err(failure);
+                }
+                let agent = fixture_agent(&faux, &request.session_manager);
+                let settings_manager = Arc::clone(&settings);
+                let session = AgentSession::new(AgentSessionConfig {
+                    agent,
+                    session_manager: Arc::new(Mutex::new(request.session_manager)),
+                    settings_manager: Arc::clone(&settings_manager),
+                    cwd: request.cwd.clone(),
+                    scoped_models: Vec::new(),
+                    resource_loader: Arc::clone(&loader),
+                    model_registry: model_registry.clone(),
+                    initial_active_tool_names,
+                    allowed_tool_names: None,
+                    excluded_tool_names: None,
+                    permission_prompt_tool: None,
+                    agent_dir: Some(request.agent_dir.clone()),
+                    control_db_path: Some(js_format!("{}/control.sqlite", request.agent_dir)),
+                    base_tools: Vec::new(),
+                    custom_tools: Vec::new(),
+                    custom_tool_definitions: Vec::new(),
+                    multi_agent_runtime_role: None,
+                    multi_agent_execution_capability: None,
+                    thinking_phase_timeout_ms: None,
+                    no_supervisor: None,
+                    supervisor_decision_requester: None,
+                    multi_agent_store: None,
+                    multi_agent_agent_id: None,
+                    multi_agent_parent_session_id: None,
+                    multi_agent_requires_agent_id: false,
+                    disable_runtime_coordination_inbound: false,
+                    on_shared_channel_message_delivered: None,
+                    extension_runner_ref: None,
+                    session_start_event: request.session_start_event,
+                })
+                .map_err(|error| error.to_string())?;
+                Ok(CreateAgentSessionRuntimeResult {
+                    session,
+                    services: AgentSessionServices {
+                        cwd: request.cwd,
+                        agent_dir: request.agent_dir,
+                        auth_storage: model_registry.auth_storage().clone(),
+                        model_registry,
+                        settings_manager,
+                        resource_loader: loader,
+                        diagnostics: runtime_diagnostics.clone(),
+                    },
+                    diagnostics: runtime_diagnostics,
+                    model_fallback_message: None,
+                })
+            }) as pi_ai::request::BoxFuture<'static, Result<CreateAgentSessionRuntimeResult, CallbackError>>
+        }) as crate::core::agent_session_runtime::CreateAgentSessionRuntimeFactory
+    }
+
+    async fn build_mode_with_extra_providers(
+        loader: Arc<dyn crate::core::resource_loader::ResourceLoader>,
+        initial_active_tool_names: Option<Vec<String>>,
+        settings: SettingsManager,
+        extra_providers: Vec<Arc<dyn pi_ai::models::Provider>>,
+        extra_credentials: serde_json::Map<String, Value>,
+        persist_session: bool,
+        setup: TestModeSetup,
+    ) -> (
+        Rc<InteractiveMode>,
+        Rc<RefCell<CaptureTerminal>>,
+        Arc<pi_ai::providers::faux::FauxProviderHandle>,
+        tempfile::TempDir,
+    ) {
+        init_dark_theme();
+        let temp = tempfile::tempdir().expect("temp dir");
+        let cwd = setup.cwd.clone().unwrap_or_else(|| temp.path().display().to_string());
+        let faux = fixture_faux_provider();
         let mut credentials = extra_credentials;
         credentials.insert(
             "faux".to_owned(),
@@ -15256,100 +15374,14 @@ mod ui_tests {
             scripted_registry::register_scripted_provider(&model_registry, provider);
         }
 
-        let factory = {
-            let model_registry = model_registry.clone();
-            let faux = faux.clone();
-            let loader = Arc::clone(&loader);
-            let settings = Arc::new(Mutex::new(settings));
-            let observer = setup.runtime_request_observer.clone();
-            let failure = setup.runtime_factory_failure.clone();
-            let runtime_diagnostics = setup.runtime_diagnostics.clone();
-            Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
-                if let Some(observer) = &observer {
-                    observer(&request);
-                }
-                let model_registry = model_registry.clone();
-                let faux = faux.clone();
-                let loader = Arc::clone(&loader);
-                let settings = Arc::clone(&settings);
-                let initial_active_tool_names = initial_active_tool_names.clone();
-                let failure = failure.clone();
-                let runtime_diagnostics = runtime_diagnostics.clone();
-                Box::pin(async move {
-                    if let Some(failure) = failure.as_ref().and_then(|failure| failure.lock().unwrap().clone()) {
-                        return Err(failure);
-                    }
-                    let model = faux.get_model(None).expect("faux model");
-                    let stream_provider = Arc::clone(&faux.provider);
-                    let messages = request.session_manager.build_session_context().messages;
-                    let agent = Agent::new(AgentOptions {
-                        initial_state: Some(AgentInitialState {
-                            model: Some(model),
-                            system_prompt: Some(JsString::default()),
-                            thinking_level: Some(ThinkingLevel::Off),
-                            tools: Some(Vec::new()),
-                            messages: Some(messages),
-                        }),
-                        stream_fn: Some(Arc::new(
-                            move |model: Model, context: Context, options: SimpleStreamOptions| {
-                                let stream = stream_provider.stream_simple(model, context, options);
-                                Box::pin(async move { stream.map_err(pi_agent_core::AgentError::from) })
-                            },
-                        )),
-                        ..Default::default()
-                    })
-                    .expect("agent");
-                    let settings_manager = Arc::clone(&settings);
-                    let session = AgentSession::new(AgentSessionConfig {
-                        agent,
-                        session_manager: Arc::new(Mutex::new(request.session_manager)),
-                        settings_manager: Arc::clone(&settings_manager),
-                        cwd: request.cwd.clone(),
-                        scoped_models: Vec::new(),
-                        resource_loader: Arc::clone(&loader),
-                        model_registry: model_registry.clone(),
-                        initial_active_tool_names,
-                        allowed_tool_names: None,
-                        excluded_tool_names: None,
-                        permission_prompt_tool: None,
-                        agent_dir: Some(request.agent_dir.clone()),
-                        control_db_path: Some(js_format!("{}/control.sqlite", request.agent_dir)),
-                        base_tools: Vec::new(),
-                        custom_tools: Vec::new(),
-                        custom_tool_definitions: Vec::new(),
-                        multi_agent_runtime_role: None,
-                        multi_agent_execution_capability: None,
-                        thinking_phase_timeout_ms: None,
-                        no_supervisor: None,
-                        supervisor_decision_requester: None,
-                        multi_agent_store: None,
-                        multi_agent_agent_id: None,
-                        multi_agent_parent_session_id: None,
-                        multi_agent_requires_agent_id: false,
-                        disable_runtime_coordination_inbound: false,
-                        on_shared_channel_message_delivered: None,
-                        extension_runner_ref: None,
-                        session_start_event: request.session_start_event,
-                    })
-                    .map_err(|error| error.to_string())?;
-                    Ok(CreateAgentSessionRuntimeResult {
-                        session,
-                        services: AgentSessionServices {
-                            cwd: request.cwd,
-                            agent_dir: request.agent_dir,
-                            auth_storage: model_registry.auth_storage().clone(),
-                            model_registry,
-                            settings_manager,
-                            resource_loader: loader,
-                            diagnostics: runtime_diagnostics.clone(),
-                        },
-                        diagnostics: runtime_diagnostics,
-                        model_fallback_message: None,
-                    })
-                })
-                    as pi_ai::request::BoxFuture<'static, Result<CreateAgentSessionRuntimeResult, CallbackError>>
-            }) as crate::core::agent_session_runtime::CreateAgentSessionRuntimeFactory
-        };
+        let factory = fixture_runtime_factory(
+            &loader,
+            initial_active_tool_names,
+            settings,
+            &model_registry,
+            &faux,
+            &setup,
+        );
         let session_manager = if persist_session {
             let session_dir = Path::new(&cwd).join("sessions").display().to_string();
             SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(&session_dir)), None)
@@ -16764,61 +16796,7 @@ mod ui_tests {
     async fn autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                let extension_runtime = crate::core::extensions::create_extension_runtime();
-                let mut extensions = Vec::new();
-                for (index, name) in ["model", "model", "alpha", "alpha"].into_iter().enumerate() {
-                    let name = name.to_owned();
-                    let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
-                        api.register_command(name.clone(), None, None, Arc::new(|_, _| Box::pin(async { Ok(()) })))
-                            .unwrap();
-                        Box::pin(async { Ok(()) })
-                    });
-                    extensions.push(
-                        crate::core::extensions::load_extension_from_factory(
-                            factory,
-                            &"/tmp".into(),
-                            Arc::new(crate::core::event_bus::EventBusController::new()),
-                            extension_runtime.clone(),
-                            &JsString::from(format!("/tmp/autocomplete-shadow-{index}")),
-                        )
-                        .await
-                        .unwrap(),
-                    );
-                }
-                let prompts = ["model", "alpha", "solo", "reload"]
-                    .into_iter()
-                    .map(|name| {
-                        let file_path = JsString::from(format!("/virtual/prompts/{name}.md"));
-                        crate::core::prompt_templates::PromptTemplate {
-                            name: name.into(),
-                            description: JsString::from(format!("{name} template")),
-                            argument_hint: None,
-                            content: "template".into(),
-                            source_info: crate::core::source_info::create_synthetic_source_info(
-                                &file_path,
-                                &crate::core::source_info::SyntheticSourceInfoOptions {
-                                    source: "test".into(),
-                                    scope: None,
-                                    origin: None,
-                                    base_dir: None,
-                                },
-                            ),
-                            file_path,
-                        }
-                    })
-                    .collect();
-                let loader = Arc::new(StaticResourceLoader {
-                    prompts: crate::core::resource_loader::LoadedPrompts {
-                        prompts,
-                        diagnostics: Vec::new(),
-                    },
-                    extensions: Some(crate::core::extensions::LoadExtensionsResult {
-                        extensions,
-                        errors: Vec::new(),
-                        runtime: extension_runtime,
-                    }),
-                    ..Default::default()
-                });
+                let loader = autocomplete_shadow_loader().await;
                 let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
                 mode.settings_mut(|settings| settings.set_quiet_startup(true));
                 let _events = start(&mode).await;
@@ -16882,6 +16860,65 @@ mod ui_tests {
             .await;
     }
 
+    async fn autocomplete_shadow_loader() -> Arc<StaticResourceLoader> {
+        let extension_runtime = crate::core::extensions::create_extension_runtime();
+        let mut extensions = Vec::new();
+        for (index, name) in ["model", "model", "alpha", "alpha"].into_iter().enumerate() {
+            let name = name.to_owned();
+            let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
+                api.register_command(name.clone(), None, None, Arc::new(|_, _| Box::pin(async { Ok(()) })))
+                    .unwrap();
+                Box::pin(async { Ok(()) })
+            });
+            extensions.push(
+                crate::core::extensions::load_extension_from_factory(
+                    factory,
+                    &"/tmp".into(),
+                    Arc::new(crate::core::event_bus::EventBusController::new()),
+                    extension_runtime.clone(),
+                    &JsString::from(format!("/tmp/autocomplete-shadow-{index}")),
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        let prompts = ["model", "alpha", "solo", "reload"]
+            .into_iter()
+            .map(|name| {
+                let file_path = JsString::from(format!("/virtual/prompts/{name}.md"));
+                crate::core::prompt_templates::PromptTemplate {
+                    name: name.into(),
+                    description: JsString::from(format!("{name} template")),
+                    argument_hint: None,
+                    content: "template".into(),
+                    source_info: crate::core::source_info::create_synthetic_source_info(
+                        &file_path,
+                        &crate::core::source_info::SyntheticSourceInfoOptions {
+                            source: "test".into(),
+                            scope: None,
+                            origin: None,
+                            base_dir: None,
+                        },
+                    ),
+                    file_path,
+                }
+            })
+            .collect();
+        let loader = Arc::new(StaticResourceLoader {
+            prompts: crate::core::resource_loader::LoadedPrompts {
+                prompts,
+                diagnostics: Vec::new(),
+            },
+            extensions: Some(crate::core::extensions::LoadExtensionsResult {
+                extensions,
+                errors: Vec::new(),
+                runtime: extension_runtime,
+            }),
+            ..Default::default()
+        });
+        loader
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn model_argument_completions_promote_the_exact_provider_reference() {
         tokio::task::LocalSet::new()
@@ -16918,39 +16955,7 @@ mod ui_tests {
             .run_until(async {
                 let temp = tempfile::tempdir().unwrap();
                 let models_path = temp.path().join("models.json");
-                let models_config = |disabled: &[&str]| {
-                    serde_json::json!({
-                        "providers": {
-                            "faux": {
-                                "api": "openai-completions",
-                                "baseUrl": "https://fixture.invalid/v1",
-                                "apiKey": "fixture-key",
-                                "disabledModels": disabled,
-                                "models": [
-                                    {
-                                        "id": "faux-1",
-                                        "name": "Faux Model",
-                                        "reasoning": true,
-                                        "input": ["text"],
-                                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-                                        "contextWindow": 4096,
-                                        "maxTokens": 1024
-                                    },
-                                    {
-                                        "id": "faux-2",
-                                        "name": "Blocked Model",
-                                        "reasoning": false,
-                                        "input": ["text"],
-                                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-                                        "contextWindow": 4096,
-                                        "maxTokens": 1024
-                                    }
-                                ]
-                            }
-                        }
-                    })
-                };
-                std::fs::write(&models_path, models_config(&[]).to_string()).unwrap();
+                std::fs::write(&models_path, model_completion_fixture_config(&[]).to_string()).unwrap();
                 let registry = ModelRegistry::create(
                     AuthStorage::in_memory([] as [(&str, Value); 0]),
                     Some(models_path.display().to_string().into()),
@@ -16958,7 +16963,7 @@ mod ui_tests {
                 .unwrap();
                 let blocked_model = registry.find("faux", "faux-2").unwrap();
                 let enabled_model = registry.find("faux", "faux-1").unwrap();
-                std::fs::write(&models_path, models_config(&["faux-2"]).to_string()).unwrap();
+                std::fs::write(&models_path, model_completion_fixture_config(&["faux-2"]).to_string()).unwrap();
                 registry.refresh().unwrap();
 
                 let setup = TestModeSetup {
@@ -16976,25 +16981,6 @@ mod ui_tests {
                 )
                 .await;
                 let provider = mode.create_base_autocomplete_provider();
-                let read_completions = |provider: Rc<dyn AutocompleteProvider>| async move {
-                    let line = JsString::from("/model faux/");
-                    provider
-                        .get_suggestions(
-                            vec![line.clone()],
-                            0,
-                            line.len(),
-                            pi_tui::autocomplete::AutocompleteOptions {
-                                signal: Default::default(),
-                                force: true,
-                            },
-                        )
-                        .await
-                        .unwrap()
-                        .items
-                        .into_iter()
-                        .map(|item| item.label.to_utf8().unwrap())
-                        .collect::<Vec<_>>()
-                };
 
                 let available_candidates = mode.get_model_candidates().unwrap();
                 assert_eq!(
@@ -17004,7 +16990,7 @@ mod ui_tests {
                         .collect::<Vec<_>>(),
                     ["faux-1"]
                 );
-                assert_eq!(read_completions(provider.clone()).await, ["faux-1"]);
+                assert_eq!(read_model_fixture_completions(provider.clone()).await, ["faux-1"]);
 
                 let mut stale_name_model = enabled_model.clone();
                 stale_name_model.name = "Stale scoped value".into();
@@ -17032,7 +17018,7 @@ mod ui_tests {
                     .collect::<Vec<_>>();
                 assert_eq!(scoped_ids, ["faux-1"]);
                 assert_eq!(scoped_candidates[0].name, "Faux Model");
-                assert_eq!(read_completions(provider).await, ["faux-1"]);
+                assert_eq!(read_model_fixture_completions(provider).await, ["faux-1"]);
                 assert!(
                     crate::core::model_resolver::find_exact_model_reference_match(
                         &JsString::from("faux/faux-2"),
@@ -17050,6 +17036,59 @@ mod ui_tests {
                 mode.stop().unwrap();
             })
             .await;
+    }
+
+    fn model_completion_fixture_config(disabled: &[&str]) -> Value {
+        serde_json::json!({
+            "providers": {
+                "faux": {
+                    "api": "openai-completions",
+                    "baseUrl": "https://fixture.invalid/v1",
+                    "apiKey": "fixture-key",
+                    "disabledModels": disabled,
+                    "models": [
+                        {
+                            "id": "faux-1",
+                            "name": "Faux Model",
+                            "reasoning": true,
+                            "input": ["text"],
+                            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                            "contextWindow": 4096,
+                            "maxTokens": 1024
+                        },
+                        {
+                            "id": "faux-2",
+                            "name": "Blocked Model",
+                            "reasoning": false,
+                            "input": ["text"],
+                            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                            "contextWindow": 4096,
+                            "maxTokens": 1024
+                        }
+                    ]
+                }
+            }
+        })
+    }
+
+    async fn read_model_fixture_completions(provider: Rc<dyn AutocompleteProvider>) -> Vec<String> {
+        let line = JsString::from("/model faux/");
+        provider
+            .get_suggestions(
+                vec![line.clone()],
+                0,
+                line.len(),
+                pi_tui::autocomplete::AutocompleteOptions {
+                    signal: Default::default(),
+                    force: true,
+                },
+            )
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|item| item.label.to_utf8().unwrap())
+            .collect::<Vec<_>>()
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -17375,34 +17414,7 @@ mod ui_tests {
     async fn tmpdir_clipboard_and_share_consumers_match_frozen_mutable_environment() {
         const CHILD: &str = "PI_TMPDIR_CONSUMER_CHILD";
         let Some(operation) = std::env::var(CHILD).ok() else {
-            let mut failures = Vec::new();
-            for operation in ["powershell", "image", "image-text", "share"] {
-                let sandbox = tempfile::tempdir().unwrap();
-                let before = sandbox.path().join("before");
-                let after = sandbox.path().join("after-😀");
-                let bin = sandbox.path().join("bin");
-                for path in [&before, &after, &bin] {
-                    std::fs::create_dir(path).unwrap();
-                }
-                let fixture = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"))
-                    .join("tests/fixtures/tmpdir_consumers.py");
-                for program in ["wl-paste", "xclip", "wslpath", "gh"] {
-                    let path = bin.join(program);
-                    std::fs::copy(&fixture, &path).unwrap();
-                    use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
-                }
-                let output=std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact","modes::interactive::interactive_mode::ui_tests::tmpdir_clipboard_and_share_consumers_match_frozen_mutable_environment","--nocapture"])
-                    .env(CHILD,operation).env("PATH",std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap()).env("PI_TMPDIR_PROBE_OPERATION",operation).env("PI_TMPDIR_PROBE_REPORT",sandbox.path().join("report.json")).env("PI_TMPDIR_PROBE_AFTER",&after).env("PI_TMPDIR_PROBE_BIN",&bin).env("TMPDIR",before).env_remove("TMP").env_remove("TEMP").output().unwrap();
-                if !output.status.success() {
-                    failures.push(format!(
-                        "{operation}:stdout {} stderr {}",
-                        String::from_utf8_lossy(&output.stdout),
-                        String::from_utf8_lossy(&output.stderr)
-                    ));
-                }
-            }
-            assert!(failures.is_empty(), "{}", failures.join("\n"));
+            assert_tmpdir_consumer_children(CHILD);
             return;
         };
         tokio::task::LocalSet::new()
@@ -17441,76 +17453,8 @@ mod ui_tests {
                     }
                     let expected = source.request(&serde_json::json!({"operation":operation,"env":environment}));
                     assert_eq!(expected["ok"], true, "{expected}");
-                    let path = if operation == "powershell" {
-                        let environment = crate::utils::clipboard_image::ClipboardEnvironment::from_process();
-                        let result = crate::utils::clipboard_image::read_clipboard_image(&environment, None)
-                            .await
-                            .unwrap();
-                        assert!(result.is_none());
-                        let observed: serde_json::Value =
-                            serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
-                        JsString::from(observed["path"].as_str().unwrap())
-                    } else {
-                        let (mode, _terminal, _faux, _temp) = if operation == "share" {
-                            build_mode_with_persisted_session().await
-                        } else {
-                            build_mode().await
-                        };
-                        let _events = start(&mode).await;
-                        if operation == "image-text" {
-                            mode.editor()
-                                .borrow_mut()
-                                .set_text(&JsString::from("original"))
-                                .unwrap();
-                            mode.handle_clipboard_paste().await;
-                            assert_eq!(expected["output"]["unchanged"], true);
-                            assert_eq!(
-                                mode.editor().borrow().get_text().unwrap(),
-                                "original",
-                                "frozen image-only paste ignores text clipboard"
-                            );
-                            mode.stop().unwrap();
-                            continue;
-                        }
-                        let path = if operation == "image" {
-                            mode.handle_clipboard_paste().await;
-                            let path = mode.editor().borrow().get_text().unwrap();
-                            assert_eq!(
-                                std::fs::read(encode_node_utf8(&path)).unwrap(),
-                                b"clipboard-image-bytes"
-                            );
-                            path
-                        } else {
-                            mode.session()
-                                .session_manager()
-                                .append_message(AgentMessage::User(pi_ai::types::UserMessage {
-                                    role: pi_ai::types::UserRole::Tag,
-                                    content: pi_ai::types::UserContent::Text("share fixture".into()),
-                                    input_source: None,
-                                    provider_native: None,
-                                    timestamp: 0.0,
-                                }))
-                                .unwrap();
-                            mode.session()
-                                .session_manager()
-                                .append_message(AgentMessage::Assistant(Box::new(AssistantMessage::empty(
-                                    "faux", "faux", "faux-1", 1.0,
-                                ))))
-                                .unwrap();
-                            mode.handle_share_command_with_program(&JsString::from(bin.join("gh").to_str().unwrap()))
-                                .await;
-                            let bytes = std::fs::read(&report).unwrap_or_else(|error| {
-                                panic!(
-                                    "share fixture did not reach gist call: {error}; frame {:?}",
-                                    mode.view.chat_container.borrow_mut().render(200)
-                                )
-                            });
-                            let observed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-                            assert_eq!(observed["exists"], true);
-                            JsString::from(observed["path"].as_str().unwrap())
-                        };
-                        mode.stop().unwrap();
-                        path
+                    let Some(path) = observe_tmpdir_consumer_path(&operation, &bin, &report, &expected).await else {
+                        continue;
                     };
                     let actual = crate::utils::paths::node_dirname(&path);
                     let expected = JsString::from(expected["output"]["root"].as_str().unwrap());
@@ -17529,9 +17473,119 @@ mod ui_tests {
             .await;
     }
 
+    fn assert_tmpdir_consumer_children(child_env: &str) {
+        let mut failures = Vec::new();
+        for operation in ["powershell", "image", "image-text", "share"] {
+            let sandbox = tempfile::tempdir().unwrap();
+            let before = sandbox.path().join("before");
+            let after = sandbox.path().join("after-😀");
+            let bin = sandbox.path().join("bin");
+            for path in [&before, &after, &bin] {
+                std::fs::create_dir(path).unwrap();
+            }
+            let fixture = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"))
+                .join("tests/fixtures/tmpdir_consumers.py");
+            for program in ["wl-paste", "xclip", "wslpath", "gh"] {
+                let path = bin.join(program);
+                std::fs::copy(&fixture, &path).unwrap();
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let output=std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact","modes::interactive::interactive_mode::ui_tests::tmpdir_clipboard_and_share_consumers_match_frozen_mutable_environment","--nocapture"])
+                .env(child_env,operation).env("PATH",std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap()).env("PI_TMPDIR_PROBE_OPERATION",operation).env("PI_TMPDIR_PROBE_REPORT",sandbox.path().join("report.json")).env("PI_TMPDIR_PROBE_AFTER",&after).env("PI_TMPDIR_PROBE_BIN",&bin).env("TMPDIR",before).env_remove("TMP").env_remove("TEMP").output().unwrap();
+            if !output.status.success() {
+                failures.push(format!(
+                    "{operation}:stdout {} stderr {}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    async fn observe_tmpdir_consumer_path(
+        operation: &str,
+        bin: &Path,
+        report: &Path,
+        expected: &serde_json::Value,
+    ) -> Option<JsString> {
+        let path = if operation == "powershell" {
+            let environment = crate::utils::clipboard_image::ClipboardEnvironment::from_process();
+            let result = crate::utils::clipboard_image::read_clipboard_image(&environment, None)
+                .await
+                .unwrap();
+            assert!(result.is_none());
+            let observed: serde_json::Value = serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
+            JsString::from(observed["path"].as_str().unwrap())
+        } else {
+            let (mode, _terminal, _faux, _temp) = if operation == "share" {
+                build_mode_with_persisted_session().await
+            } else {
+                build_mode().await
+            };
+            let _events = start(&mode).await;
+            if operation == "image-text" {
+                mode.editor()
+                    .borrow_mut()
+                    .set_text(&JsString::from("original"))
+                    .unwrap();
+                mode.handle_clipboard_paste().await;
+                assert_eq!(expected["output"]["unchanged"], true);
+                assert_eq!(
+                    mode.editor().borrow().get_text().unwrap(),
+                    "original",
+                    "frozen image-only paste ignores text clipboard"
+                );
+                mode.stop().unwrap();
+                return None;
+            }
+            let path = if operation == "image" {
+                mode.handle_clipboard_paste().await;
+                let path = mode.editor().borrow().get_text().unwrap();
+                assert_eq!(
+                    std::fs::read(encode_node_utf8(&path)).unwrap(),
+                    b"clipboard-image-bytes"
+                );
+                path
+            } else {
+                mode.session()
+                    .session_manager()
+                    .append_message(AgentMessage::User(pi_ai::types::UserMessage {
+                        role: pi_ai::types::UserRole::Tag,
+                        content: pi_ai::types::UserContent::Text("share fixture".into()),
+                        input_source: None,
+                        provider_native: None,
+                        timestamp: 0.0,
+                    }))
+                    .unwrap();
+                mode.session()
+                    .session_manager()
+                    .append_message(AgentMessage::Assistant(Box::new(AssistantMessage::empty(
+                        "faux", "faux", "faux-1", 1.0,
+                    ))))
+                    .unwrap();
+                mode.handle_share_command_with_program(&JsString::from(bin.join("gh").to_str().unwrap()))
+                    .await;
+                let bytes = std::fs::read(report).unwrap_or_else(|error| {
+                    panic!(
+                        "share fixture did not reach gist call: {error}; frame {:?}",
+                        mode.view.chat_container.borrow_mut().render(200)
+                    )
+                });
+                let observed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(observed["exists"], true);
+                JsString::from(observed["path"].as_str().unwrap())
+            };
+            mode.stop().unwrap();
+            path
+        };
+        Some(path)
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn loaded_diagnostic_sections_match_frozen_skill_prompt_extension_theme_order() {
-        use pi_js_compat::js_json::{JsObject, JsValue, to_value};
+        use pi_js_compat::js_json::{JsValue, to_value};
         tokio::task::LocalSet::new()
             .run_until(async {
                 let diagnostic = |message: JsString, path: &str| ResourceDiagnostic {
@@ -17584,38 +17638,9 @@ mod ui_tests {
                 let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
                 mode.settings_mut(|settings| settings.set_quiet_startup(true));
                 let _events = start(&mode).await;
-                let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS
-                    .iter()
-                    .map(|name| ((*name).into(), crate::modes::interactive::theme::ColorValue::Index(0.0)))
-                    .collect();
-                crate::modes::interactive::theme::set_theme_instance(Arc::new(
-                    Theme::new(
-                        &colors,
-                        &[],
-                        crate::modes::interactive::theme::ColorMode::Color256,
-                        None,
-                        None,
-                    )
-                    .unwrap(),
-                ));
-                let commands = mode
-                    .session()
-                    .extension_runner()
-                    .get_registered_commands()
-                    .into_iter()
-                    .map(|command| {
-                        JsValue::Object(JsObject::from([
-                            ("name".into(), JsValue::String(command.name)),
-                            ("invocationName".into(), JsValue::String(command.invocation_name)),
-                            ("sourceInfo".into(), to_value(&command.source_info).unwrap()),
-                        ]))
-                    })
-                    .collect();
-                let mut request = JsValue::from(
-                    serde_json::json!({"width":160,"colors":crate::modes::interactive::theme::REQUIRED_COLORS}),
-                );
+                init_zero_index_theme();
+                let mut request = registered_command_oracle_request(&mode);
                 let fields = request.as_object_mut().unwrap();
-                fields.insert("commands".into(), JsValue::Array(commands));
                 fields.insert("skillDiagnostics".into(), to_value(&skill_diagnostics).unwrap());
                 fields.insert("promptDiagnostics".into(), to_value(&prompt_diagnostics).unwrap());
                 fields.insert("themeDiagnostics".into(), to_value(&theme_diagnostics).unwrap());
@@ -17648,9 +17673,50 @@ mod ui_tests {
             .await;
     }
 
+    fn init_zero_index_theme() {
+        let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS
+            .iter()
+            .map(|name| ((*name).into(), crate::modes::interactive::theme::ColorValue::Index(0.0)))
+            .collect();
+        crate::modes::interactive::theme::set_theme_instance(Arc::new(
+            Theme::new(
+                &colors,
+                &[],
+                crate::modes::interactive::theme::ColorMode::Color256,
+                None,
+                None,
+            )
+            .unwrap(),
+        ));
+    }
+
+    fn registered_command_oracle_request(mode: &InteractiveMode) -> JsValue {
+        use pi_js_compat::js_json::{JsObject, JsValue, to_value};
+        let commands = mode
+            .session()
+            .extension_runner()
+            .get_registered_commands()
+            .into_iter()
+            .map(|command| {
+                JsValue::Object(JsObject::from([
+                    ("name".into(), JsValue::String(command.name)),
+                    ("invocationName".into(), JsValue::String(command.invocation_name)),
+                    ("sourceInfo".into(), to_value(&command.source_info).unwrap()),
+                ]))
+            })
+            .collect();
+        let mut request =
+            JsValue::from(serde_json::json!({"width":160,"colors":crate::modes::interactive::theme::REQUIRED_COLORS}));
+        request
+            .as_object_mut()
+            .unwrap()
+            .insert("commands".into(), JsValue::Array(commands));
+        request
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn rank5_builtin_conflicts_render_frozen_registered_command_diagnostics() {
-        use pi_js_compat::js_json::{JsObject, JsValue, to_value};
+        use pi_js_compat::js_json::JsValue;
         tokio::task::LocalSet::new()
             .run_until(async {
                 let mut source = crate::test_oracle::TsOracle::spawn(
@@ -17700,40 +17766,8 @@ mod ui_tests {
                     let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
                     mode.settings_mut(|settings| settings.set_quiet_startup(true));
                     let _events = start(&mode).await;
-                    let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS
-                        .iter()
-                        .map(|name| ((*name).into(), crate::modes::interactive::theme::ColorValue::Index(0.0)))
-                        .collect();
-                    crate::modes::interactive::theme::set_theme_instance(Arc::new(
-                        Theme::new(
-                            &colors,
-                            &[],
-                            crate::modes::interactive::theme::ColorMode::Color256,
-                            None,
-                            None,
-                        )
-                        .unwrap(),
-                    ));
-                    let commands = mode
-                        .session()
-                        .extension_runner()
-                        .get_registered_commands()
-                        .into_iter()
-                        .map(|command| {
-                            JsValue::Object(JsObject::from([
-                                ("name".into(), JsValue::String(command.name)),
-                                ("invocationName".into(), JsValue::String(command.invocation_name)),
-                                ("sourceInfo".into(), to_value(&command.source_info).unwrap()),
-                            ]))
-                        })
-                        .collect();
-                    let mut request = JsValue::from(
-                        serde_json::json!({"width":160,"colors":crate::modes::interactive::theme::REQUIRED_COLORS}),
-                    );
-                    request
-                        .as_object_mut()
-                        .unwrap()
-                        .insert("commands".into(), JsValue::Array(commands));
+                    init_zero_index_theme();
+                    let request = registered_command_oracle_request(&mode);
                     let expected = source.request(&request);
                     assert_eq!(
                         expected.get("ok").and_then(JsValue::as_bool),
@@ -17857,20 +17891,7 @@ mod ui_tests {
                 });
                 let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
                 let _events = start(&mode).await;
-                let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS
-                    .iter()
-                    .map(|name| ((*name).into(), crate::modes::interactive::theme::ColorValue::Index(0.0)))
-                    .collect();
-                crate::modes::interactive::theme::set_theme_instance(Arc::new(
-                    Theme::new(
-                        &colors,
-                        &[],
-                        crate::modes::interactive::theme::ColorMode::Color256,
-                        None,
-                        None,
-                    )
-                    .unwrap(),
-                ));
+                init_zero_index_theme();
                 let mut request = JsValue::from(
                     serde_json::json!({"width":100,"colors":crate::modes::interactive::theme::REQUIRED_COLORS}),
                 );
@@ -20267,68 +20288,7 @@ mod ui_tests {
     async fn concurrent_share_commands_keep_exports_separate() {
         const CHILD: &str = "PI_CONCURRENT_SHARE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            let sandbox = tempfile::tempdir().unwrap();
-            let gh = sandbox.path().join("gh");
-            let uploads = sandbox.path().join("uploads.jsonl");
-            std::fs::write(
-                &gh,
-                "#!/usr/bin/env python3\nimport base64, json, os, sys, time\nif sys.argv[1:3] == ['auth', 'status']:\n    raise SystemExit(0)\ntime.sleep(0.3)\npath = sys.argv[4]\ntry:\n    with open(path, encoding='utf-8') as source:\n        html = source.read()\n    encoded = html.split('<script id=\\\"session-data\\\" type=\\\"application/json\\\">', 1)[1].split('</script>', 1)[0]\n    data = base64.b64decode(encoded).decode('utf-8')\n    record = {'path': path, 'length': len(html), 'markers': [marker for marker in ('share-session-a', 'share-session-b') if marker in data]}\nexcept OSError as error:\n    record = {'path': path, 'error': str(error)}\nwith open(os.environ['PI_SHARE_UPLOADS'], 'a', encoding='utf-8') as output:\n    output.write(json.dumps(record) + '\\n')\nprint('https://gist.github.com/alice/id')\n",
-            )
-            .unwrap();
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
-            let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "modes::interactive::interactive_mode::ui_tests::concurrent_share_commands_keep_exports_separate",
-                    "--nocapture",
-                ])
-                .env(CHILD, "1")
-                .env("TMPDIR", sandbox.path())
-                .env("PI_SHARE_GH", &gh)
-                .env("PI_SHARE_UPLOADS", &uploads)
-                .output()
-                .unwrap();
-            assert!(
-                child.status.success(),
-                "child stdout: {}\\nchild stderr: {}",
-                String::from_utf8_lossy(&child.stdout),
-                String::from_utf8_lossy(&child.stderr)
-            );
-            let uploaded: Vec<serde_json::Value> = std::fs::read_to_string(&uploads)
-                .unwrap()
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
-            let mut paths: Vec<_> = uploaded
-                .iter()
-                .map(|record| record["path"].as_str().unwrap().to_owned())
-                .collect();
-            paths.sort();
-            assert_eq!(paths.len(), 2, "{uploaded:?}");
-            assert_ne!(paths[0], paths[1], "each share uses its own export path: {uploaded:?}");
-            assert!(
-                uploaded.iter().all(|record| {
-                    record["length"].as_u64().is_some_and(|length| length > 0) && record.get("error").is_none()
-                }),
-                "{uploaded:?}"
-            );
-            let mut markers: Vec<Vec<String>> = uploaded
-                .iter()
-                .map(|record| serde_json::from_value(record["markers"].clone()).unwrap())
-                .collect();
-            markers.sort();
-            assert_eq!(
-                markers,
-                vec![vec!["share-session-a".to_owned()], vec!["share-session-b".to_owned()]],
-                "each gist must read its own session export: {uploaded:?}"
-            );
-            let mut leftovers: Vec<_> = std::fs::read_dir(sandbox.path())
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                .collect();
-            leftovers.sort();
-            assert_eq!(leftovers, ["gh", "uploads.jsonl"]);
+            assert_concurrent_share_parent(CHILD);
             return;
         }
 
@@ -20378,6 +20338,72 @@ mod ui_tests {
                 second.stop().unwrap();
             })
             .await;
+    }
+
+    #[cfg(unix)]
+    fn assert_concurrent_share_parent(child_env: &str) {
+        let sandbox = tempfile::tempdir().unwrap();
+        let gh = sandbox.path().join("gh");
+        let uploads = sandbox.path().join("uploads.jsonl");
+        std::fs::write(
+            &gh,
+            "#!/usr/bin/env python3\nimport base64, json, os, sys, time\nif sys.argv[1:3] == ['auth', 'status']:\n    raise SystemExit(0)\ntime.sleep(0.3)\npath = sys.argv[4]\ntry:\n    with open(path, encoding='utf-8') as source:\n        html = source.read()\n    encoded = html.split('<script id=\\\"session-data\\\" type=\\\"application/json\\\">', 1)[1].split('</script>', 1)[0]\n    data = base64.b64decode(encoded).decode('utf-8')\n    record = {'path': path, 'length': len(html), 'markers': [marker for marker in ('share-session-a', 'share-session-b') if marker in data]}\nexcept OSError as error:\n    record = {'path': path, 'error': str(error)}\nwith open(os.environ['PI_SHARE_UPLOADS'], 'a', encoding='utf-8') as output:\n    output.write(json.dumps(record) + '\\n')\nprint('https://gist.github.com/alice/id')\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "modes::interactive::interactive_mode::ui_tests::concurrent_share_commands_keep_exports_separate",
+                "--nocapture",
+            ])
+            .env(child_env, "1")
+            .env("TMPDIR", sandbox.path())
+            .env("PI_SHARE_GH", &gh)
+            .env("PI_SHARE_UPLOADS", &uploads)
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "child stdout: {}\\nchild stderr: {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        let uploaded: Vec<serde_json::Value> = std::fs::read_to_string(&uploads)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let mut paths: Vec<_> = uploaded
+            .iter()
+            .map(|record| record["path"].as_str().unwrap().to_owned())
+            .collect();
+        paths.sort();
+        assert_eq!(paths.len(), 2, "{uploaded:?}");
+        assert_ne!(paths[0], paths[1], "each share uses its own export path: {uploaded:?}");
+        assert!(
+            uploaded.iter().all(|record| {
+                record["length"].as_u64().is_some_and(|length| length > 0) && record.get("error").is_none()
+            }),
+            "{uploaded:?}"
+        );
+        let mut markers: Vec<Vec<String>> = uploaded
+            .iter()
+            .map(|record| serde_json::from_value(record["markers"].clone()).unwrap())
+            .collect();
+        markers.sort();
+        assert_eq!(
+            markers,
+            vec![vec!["share-session-a".to_owned()], vec!["share-session-b".to_owned()]],
+            "each gist must read its own session export: {uploaded:?}"
+        );
+        let mut leftovers: Vec<_> = std::fs::read_dir(sandbox.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        leftovers.sort();
+        assert_eq!(leftovers, ["gh", "uploads.jsonl"]);
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -21176,35 +21202,7 @@ mod ui_tests {
             .run_until(async {
                 let (mode, _terminal, _faux, _temp) = build_mode().await;
                 let _events = start(&mode).await;
-                let local_source = compaction_source(
-                    crate::core::compaction::CompactionSourceType::Local,
-                    "anthropic",
-                    "claude-sonnet-4-5",
-                );
-                mode.handle_event(AgentSessionEvent::CompactionStart(
-                    crate::core::agent_session::CompactionStartEvent {
-                        event_type: "compaction_start",
-                        reason: "manual".to_owned(),
-                        source_hint: Some(local_source.clone()),
-                    },
-                ))
-                .await;
-                mode.handle_event(AgentSessionEvent::CompactionEnd(Box::new(
-                    crate::core::agent_session::CompactionEndEvent {
-                        event_type: "compaction_end",
-                        reason: "manual".to_owned(),
-                        result: Some(compaction_result(Some(local_source.clone()))),
-                        aborted: false,
-                        will_retry: false,
-                        error_message: None,
-                    },
-                )))
-                .await;
-                let chat = chat_text(&mode);
-                assert!(
-                    chat.contains("Compaction completed (anthropic/claude-sonnet-4-5)"),
-                    "{chat:?}"
-                );
+                assert_successful_compaction_source(&mode).await;
 
                 mode.handle_event(AgentSessionEvent::CompactionStart(
                     crate::core::agent_session::CompactionStartEvent {
@@ -21281,6 +21279,38 @@ mod ui_tests {
                 );
             })
             .await;
+    }
+
+    async fn assert_successful_compaction_source(mode: &InteractiveMode) {
+        let local_source = compaction_source(
+            crate::core::compaction::CompactionSourceType::Local,
+            "anthropic",
+            "claude-sonnet-4-5",
+        );
+        mode.handle_event(AgentSessionEvent::CompactionStart(
+            crate::core::agent_session::CompactionStartEvent {
+                event_type: "compaction_start",
+                reason: "manual".to_owned(),
+                source_hint: Some(local_source.clone()),
+            },
+        ))
+        .await;
+        mode.handle_event(AgentSessionEvent::CompactionEnd(Box::new(
+            crate::core::agent_session::CompactionEndEvent {
+                event_type: "compaction_end",
+                reason: "manual".to_owned(),
+                result: Some(compaction_result(Some(local_source.clone()))),
+                aborted: false,
+                will_retry: false,
+                error_message: None,
+            },
+        )))
+        .await;
+        let chat = chat_text(mode);
+        assert!(
+            chat.contains("Compaction completed (anthropic/claude-sonnet-4-5)"),
+            "{chat:?}"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -22097,117 +22127,136 @@ mod ui_tests {
                 let _events = start(&mode).await;
                 for overlay in [false, true] {
                     for (early, reject) in [(false, false), (false, true), (true, false), (true, true)] {
-                        mode.editor().borrow_mut().set_text(&JsString::from("before")).unwrap();
-                        let editor = mode.ui.get_focused_component().unwrap();
-                        let (release, pending) = tokio::sync::oneshot::channel::<Result<(), JsString>>();
-                        let pending = Arc::new(std::sync::Mutex::new(Some(pending)));
-                        let handles = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-                        let counted = handles.clone();
-                        let disposed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-                        let counted_disposal = disposed.clone();
-                        let ui = mode.ui_context();
-                        let mut result = Some(ui.custom(
-                            Arc::new(move |context, done| {
-                                let pending = pending.lock().unwrap().take().unwrap();
-                                let disposed = counted_disposal.clone();
-                                if early {
-                                    done.call(Some(pi_js_compat::js_json!("early")));
-                                }
-                                Ok(Box::pin(async move {
-                                    pending.await.unwrap()?;
-                                    let component: Box<dyn ExtensionUiComponent> = Box::new(AsyncEditorForm {
-                                        form: LocalEditorForm {
-                                            editor: RefCell::new(pi_tui::components::editor::Editor::new(
-                                                Rc::new(context.tui),
-                                                crate::modes::interactive::theme::get_editor_theme(),
-                                                pi_tui::components::editor::EditorOptions::default(),
-                                            )),
-                                            done,
-                                        },
-                                        disposed,
-                                    });
-                                    Ok(component)
-                                }))
-                            }),
-                            Some(ExtensionUiCustomOptions {
-                                overlay: Some(overlay),
-                                on_handle: Some(Arc::new(move |_| {
-                                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                                })),
-                                ..Default::default()
-                            }),
-                        ));
-                        mode.handle_ui_requests().await;
-                        tokio::task::yield_now().await;
-                        assert!(!mode.ui.has_overlay_entries(), "pending factory must not mount");
-                        assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-                        ui.set_editor_text(&JsString::from("during")).unwrap();
-                        mode.handle_ui_requests().await;
-                        terminal.borrow_mut().writes.clear();
-                        mode.ui.request_render_force();
-                        mode.ui.render_now().unwrap();
-                        assert!(
-                            JsString::join(&terminal.borrow().writes, "").contains("during"),
-                            "pending factory leaves editor visible"
-                        );
-                        let early_result = if early {
-                            Some(result.take().unwrap().await)
-                        } else {
-                            None
-                        };
-                        release
-                            .send(if reject {
-                                Err(JsString::from("async failure"))
-                            } else {
-                                Ok(())
-                            })
-                            .unwrap();
-                        tokio::task::yield_now().await;
-                        tokio::task::yield_now().await;
-                        if early {
-                            assert_eq!(early_result.unwrap().unwrap(), Some(pi_js_compat::js_json!("early")));
-                            assert!(!mode.ui.has_overlay_entries());
-                            assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-                            assert_eq!(
-                                mode.editor().borrow().get_text().unwrap(),
-                                "during",
-                                "late settlement must not restore twice"
-                            );
-                        } else if reject {
-                            assert_eq!(result.take().unwrap().await, Err(CallbackError::new("async failure")));
-                            assert!(!mode.ui.has_overlay_entries());
-                            assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-                            assert_eq!(
-                                mode.editor().borrow().get_text().unwrap(),
-                                if overlay { "during" } else { "before" }
-                            );
-                        } else {
-                            assert_eq!(mode.ui.has_overlay_entries(), overlay);
-                            assert!(!Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-                            terminal.borrow_mut().writes.clear();
-                            mode.ui.render_now().unwrap();
-                            terminal.borrow_mut().send_input("\r");
-                            mode.ui.process_events();
-                            assert_eq!(result.take().unwrap().await.unwrap(), Some(pi_js_compat::js_json!("")));
-                            assert_eq!(
-                                mode.editor().borrow().get_text().unwrap(),
-                                if overlay { "during" } else { "before" }
-                            );
-                        }
-                        assert_eq!(
-                            disposed.load(std::sync::atomic::Ordering::SeqCst),
-                            usize::from(!early && !reject),
-                            "unmounted components must not receive dispose"
-                        );
-                        assert_eq!(
-                            handles.load(std::sync::atomic::Ordering::SeqCst),
-                            usize::from(overlay && !early && !reject)
-                        );
-                        assert!(!mode.ui.has_overlay_entries());
+                        assert_async_factory_settlement(&mode, &terminal, overlay, early, reject).await;
                     }
                 }
             })
             .await;
+    }
+
+    async fn assert_async_factory_settlement(
+        mode: &InteractiveMode,
+        terminal: &RefCell<CaptureTerminal>,
+        overlay: bool,
+        early: bool,
+        reject: bool,
+    ) {
+        mode.editor().borrow_mut().set_text(&JsString::from("before")).unwrap();
+        let editor = mode.ui.get_focused_component().unwrap();
+        let (release, pending) = tokio::sync::oneshot::channel::<Result<(), JsString>>();
+        let pending = Arc::new(std::sync::Mutex::new(Some(pending)));
+        let handles = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = handles.clone();
+        let disposed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted_disposal = disposed.clone();
+        let ui = mode.ui_context();
+        let mut result = Some(ui.custom(
+            Arc::new(move |context, done| {
+                let pending = pending.lock().unwrap().take().unwrap();
+                let disposed = counted_disposal.clone();
+                if early {
+                    done.call(Some(pi_js_compat::js_json!("early")));
+                }
+                Ok(Box::pin(async move {
+                    pending.await.unwrap()?;
+                    let component: Box<dyn ExtensionUiComponent> = Box::new(AsyncEditorForm {
+                        form: LocalEditorForm {
+                            editor: RefCell::new(pi_tui::components::editor::Editor::new(
+                                Rc::new(context.tui),
+                                crate::modes::interactive::theme::get_editor_theme(),
+                                pi_tui::components::editor::EditorOptions::default(),
+                            )),
+                            done,
+                        },
+                        disposed,
+                    });
+                    Ok(component)
+                }))
+            }),
+            Some(ExtensionUiCustomOptions {
+                overlay: Some(overlay),
+                on_handle: Some(Arc::new(move |_| {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                })),
+                ..Default::default()
+            }),
+        ));
+        assert_pending_factory_keeps_editor(mode, terminal, &editor, ui.as_ref()).await;
+        let early_result = if early {
+            Some(result.take().unwrap().await)
+        } else {
+            None
+        };
+        release
+            .send(if reject {
+                Err(JsString::from("async failure"))
+            } else {
+                Ok(())
+            })
+            .unwrap();
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        if early {
+            assert_eq!(early_result.unwrap().unwrap(), Some(pi_js_compat::js_json!("early")));
+            assert!(!mode.ui.has_overlay_entries());
+            assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+            assert_eq!(
+                mode.editor().borrow().get_text().unwrap(),
+                "during",
+                "late settlement must not restore twice"
+            );
+        } else if reject {
+            assert_eq!(result.take().unwrap().await, Err(CallbackError::new("async failure")));
+            assert!(!mode.ui.has_overlay_entries());
+            assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+            assert_eq!(
+                mode.editor().borrow().get_text().unwrap(),
+                if overlay { "during" } else { "before" }
+            );
+        } else {
+            assert_eq!(mode.ui.has_overlay_entries(), overlay);
+            assert!(!Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+            terminal.borrow_mut().writes.clear();
+            mode.ui.render_now().unwrap();
+            terminal.borrow_mut().send_input("\r");
+            mode.ui.process_events();
+            assert_eq!(result.take().unwrap().await.unwrap(), Some(pi_js_compat::js_json!("")));
+            assert_eq!(
+                mode.editor().borrow().get_text().unwrap(),
+                if overlay { "during" } else { "before" }
+            );
+        }
+        assert_eq!(
+            disposed.load(std::sync::atomic::Ordering::SeqCst),
+            usize::from(!early && !reject),
+            "unmounted components must not receive dispose"
+        );
+        assert_eq!(
+            handles.load(std::sync::atomic::Ordering::SeqCst),
+            usize::from(overlay && !early && !reject)
+        );
+        assert!(!mode.ui.has_overlay_entries());
+    }
+
+    async fn assert_pending_factory_keeps_editor(
+        mode: &InteractiveMode,
+        terminal: &RefCell<CaptureTerminal>,
+        editor: &ComponentRef,
+        ui: &dyn ExtensionUiContext,
+    ) {
+        mode.handle_ui_requests().await;
+        tokio::task::yield_now().await;
+        assert!(!mode.ui.has_overlay_entries(), "pending factory must not mount");
+        assert!(Rc::ptr_eq(editor, &mode.ui.get_focused_component().unwrap()));
+        ui.set_editor_text(&JsString::from("during")).unwrap();
+        mode.handle_ui_requests().await;
+        terminal.borrow_mut().writes.clear();
+        mode.ui.request_render_force();
+        mode.ui.render_now().unwrap();
+        assert!(
+            JsString::join(&terminal.borrow().writes, "").contains("during"),
+            "pending factory leaves editor visible"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
