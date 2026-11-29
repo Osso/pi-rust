@@ -525,10 +525,7 @@ fn image_render_cases() -> [(
             caps(Some(ImageProtocol::Kitty), true, true),
             cell_size(10, 10),
             image_size(20, 20),
-            ImageRenderOptions {
-                max_width_cells: Some(2.0),
-                ..Default::default()
-            },
+            render_width(2.0),
         ),
         (
             caps(Some(ImageProtocol::Kitty), true, true),
@@ -580,28 +577,19 @@ fn image_render_cases() -> [(
             caps(Some(ImageProtocol::Kitty), true, true),
             cell_size(13, 19),
             image_size(1105, 323),
-            ImageRenderOptions {
-                max_width_cells: Some(30.0),
-                ..Default::default()
-            },
+            render_width(30.0),
         ),
         (
             caps(Some(ImageProtocol::Kitty), true, true),
             cell_size(9, 18),
             image_size(615, 86),
-            ImageRenderOptions {
-                max_width_cells: Some(60.0),
-                ..Default::default()
-            },
+            render_width(60.0),
         ),
         (
             caps(Some(ImageProtocol::Kitty), true, true),
             cell_size(15, 28),
             image_size(615, 86),
-            ImageRenderOptions {
-                max_width_cells: Some(60.0),
-                ..Default::default()
-            },
+            render_width(60.0),
         ),
         (
             caps(Some(ImageProtocol::Kitty), true, true),
@@ -617,12 +605,16 @@ fn image_render_cases() -> [(
             caps(Some(ImageProtocol::Iterm2), true, true),
             cell_size(9, 18),
             image_size(615, 86),
-            ImageRenderOptions {
-                max_width_cells: Some(60.0),
-                ..Default::default()
-            },
+            render_width(60.0),
         ),
     ]
+}
+
+fn render_width(max_width_cells: f64) -> ImageRenderOptions {
+    ImageRenderOptions {
+        max_width_cells: Some(max_width_cells),
+        ..Default::default()
+    }
 }
 
 fn assert_image_fallback(oracle: &mut oracle::TsOracle) {
