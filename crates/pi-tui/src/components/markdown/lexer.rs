@@ -833,7 +833,6 @@ impl Lexer {
         while !source.is_empty() {
             let mut end_early = false;
             let mut raw = JsString::default();
-            let mut item_contents = JsString::default();
 
             if is_match(&self.rules.hr, &source) {
                 break;
@@ -850,21 +849,7 @@ impl Lexer {
             let next_line = source.split('\n').next().unwrap_or_default().clone();
             let blank_line = trim(&line).is_empty();
 
-            let mut indent: isize;
-            if blank_line {
-                indent = cap1.len() as isize + 1;
-            } else {
-                let search = line
-                    .units()
-                    .iter()
-                    .position(|ch| *ch != 32)
-                    .map(|i| i as isize)
-                    .unwrap_or(-1);
-                indent = if search > 4 { 1 } else { search };
-                let content_start = usize::try_from(indent).unwrap_or(0);
-                item_contents = slice_utf16(&line, content_start as isize, None).clone();
-                indent += cap1.len() as isize;
-            }
+            let (indent, mut item_contents) = Self::first_list_item_line(&line, cap1.len(), blank_line);
 
             if blank_line && is_match(&self.rules.blank_line, &next_line) {
                 raw.push_str(&next_line);
@@ -920,6 +905,22 @@ impl Lexer {
             loose,
             items,
         })
+    }
+
+    fn first_list_item_line(line: &JsString, bullet_width: usize, blank_line: bool) -> (isize, JsString) {
+        if blank_line {
+            return (bullet_width as isize + 1, JsString::default());
+        }
+        let search = line
+            .units()
+            .iter()
+            .position(|ch| *ch != 32)
+            .map(|i| i as isize)
+            .unwrap_or(-1);
+        let indent = if search > 4 { 1 } else { search };
+        let content_start = usize::try_from(indent).unwrap_or(0);
+        let item_contents = slice_utf16(line, content_start as isize, None).clone();
+        (indent + bullet_width as isize, item_contents)
     }
 
     fn extend_list_item(
