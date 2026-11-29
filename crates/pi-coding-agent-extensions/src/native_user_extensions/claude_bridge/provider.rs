@@ -57,6 +57,41 @@ struct QueryState {
     pending_tool_failures: HashMap<JsString, PendingToolFailure>,
 }
 
+fn record_query_completion(state: &mut QueryState, actor: &QueryActor, key: &JsString, stream_was_detached: bool) {
+    if stream_was_detached && actor.decoder.output.stop_reason == StopReason::Error && !state.quota_retry.contains(key)
+    {
+        let tool_call_ids = actor
+            .tool_ids
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if !tool_call_ids.is_empty() {
+            let error_message = actor
+                .decoder
+                .output
+                .error_message
+                .clone()
+                .unwrap_or_else(|| "Claude query failed while a tool was running".into());
+            state.pending_tool_failures.insert(
+                key.clone(),
+                PendingToolFailure {
+                    tool_call_ids,
+                    error_message,
+                },
+            );
+        }
+    }
+    {
+        let mut observation = actor
+            .observations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        observation.active = false;
+        observation.prompt_stream = false;
+        observation.pending_tool_calls = 0;
+    }
+}
+
 fn emit_deferred_tool_failure(sender: Sender, model: &Model, error_message: JsString) {
     let mut decoder = StreamDecoder::new(model);
     decoder.output.stop_reason = StopReason::Error;
@@ -168,22 +203,7 @@ impl BridgeProvider {
         mut context: Context,
         options: Option<SimpleStreamOptions>,
     ) -> Result<AssistantMessageEventStream, CallbackError> {
-        let ui = self
-            .ui
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        let mode = *self.mode.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let (Some(ui), Some(mode), Some(notice)) = (
-            ui,
-            mode,
-            self.startup_notice
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .as_mut(),
-        ) {
-            notice.show(mode, ui.as_ref())?;
-        }
+        self.show_startup_notice()?;
         if options
             .as_ref()
             .is_some_and(|options| options.stream.cache_retention == Some(pi_ai::types::CacheRetention::None))
@@ -238,27 +258,7 @@ impl BridgeProvider {
                 .map_err(|e| e.clone())?
                 .debug_extract_results(&context)?;
         }
-        let stale_ids = state
-            .queries
-            .iter()
-            .filter_map(|(id, q)| (q.stale && q.session == session_key).then_some(*id))
-            .collect::<Vec<_>>();
-        let rewritten = !stale_ids.is_empty();
-        if rewritten {
-            self.logs.as_ref().map_err(|e| e.clone())?.debug(
-                "provider: history rewritten under a parked query — discarded it, rebuilding from current history",
-            )?;
-        }
-        for id in stale_ids {
-            if let Some(query) = state.queries.remove(&id) {
-                query.stop.abort(Some(
-                    JsValue::String("Context was compacted; this query was discarded.".into()).into(),
-                ));
-                let _closed = query.sender.send(QueryCommand::Shutdown {
-                    reason: "Context was compacted; this query was discarded.".into(),
-                });
-            }
-        }
+        let rewritten = self.discard_rewritten_queries(&mut state, &session_key)?;
         let owner = state.queries.values().find(|query| {
             query.session == session_key
                 && query
@@ -282,7 +282,65 @@ impl BridgeProvider {
                 .map_err(|_| CallbackError::new("Claude query ended before tool result delivery"))?;
             return Ok(stream);
         }
-        state.pending_tool_failures.remove(&session_key);
+        let is_reentrant = self.prepare_fresh_query(&mut state, &session_key, &results, &mut context, rewritten)?;
+        self.spawn_query(state, model, context, options, sender, is_reentrant)?;
+        Ok(stream)
+    }
+
+    fn show_startup_notice(&self) -> Result<(), CallbackError> {
+        let ui = self
+            .ui
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let mode = *self.mode.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let (Some(ui), Some(mode), Some(notice)) = (
+            ui,
+            mode,
+            self.startup_notice
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_mut(),
+        ) {
+            notice.show(mode, ui.as_ref())?;
+        }
+        Ok(())
+    }
+
+    fn discard_rewritten_queries(&self, state: &mut QueryState, session_key: &JsString) -> Result<bool, CallbackError> {
+        let stale_ids = state
+            .queries
+            .iter()
+            .filter_map(|(id, q)| (q.stale && q.session == *session_key).then_some(*id))
+            .collect::<Vec<_>>();
+        let rewritten = !stale_ids.is_empty();
+        if rewritten {
+            self.logs.as_ref().map_err(|e| e.clone())?.debug(
+                "provider: history rewritten under a parked query — discarded it, rebuilding from current history",
+            )?;
+        }
+        for id in stale_ids {
+            if let Some(query) = state.queries.remove(&id) {
+                query.stop.abort(Some(
+                    JsValue::String("Context was compacted; this query was discarded.".into()).into(),
+                ));
+                let _closed = query.sender.send(QueryCommand::Shutdown {
+                    reason: "Context was compacted; this query was discarded.".into(),
+                });
+            }
+        }
+        Ok(rewritten)
+    }
+
+    fn prepare_fresh_query(
+        &self,
+        state: &mut QueryState,
+        session_key: &JsString,
+        results: &HashSet<String>,
+        context: &mut Context,
+        rewritten: bool,
+    ) -> Result<bool, CallbackError> {
+        state.pending_tool_failures.remove(session_key);
         let continuing_from_tool_results =
             matches!(context.messages.last(), Some(pi_ai::types::Message::ToolResult(_)));
         let is_reentrant = state.primary_query.is_some_and(|id| state.queries.contains_key(&id));
@@ -304,10 +362,10 @@ impl BridgeProvider {
             is_reentrant,
             state.queries.len()
         ))?;
-        let quota_retry = state.quota_retry.remove(&session_key);
+        let quota_retry = state.quota_retry.remove(session_key);
         if !rewritten && !quota_retry && !continuing_from_tool_results {
             self.logs.as_ref().map_err(|e| e.clone())?.diag_empty_prompt(
-                &context,
+                context,
                 is_reentrant,
                 state.queries.len(),
                 self.sessions
@@ -315,11 +373,11 @@ impl BridgeProvider {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .as_ref()
                     .map_err(|e| e.clone())?
-                    .debug_shared_session(&session_key),
+                    .debug_shared_session(session_key),
             )?;
         }
         let should_continue_after_rewrite = if rewritten || quota_retry {
-            super::prompt::extract(&context)?.is_empty()
+            super::prompt::extract(context)?.is_empty()
         } else {
             false
         };
@@ -338,6 +396,18 @@ impl BridgeProvider {
                     timestamp: super::account_state::now_seconds()? * 1000.0,
                 }));
         }
+        Ok(is_reentrant)
+    }
+
+    fn spawn_query(
+        &self,
+        mut state: std::sync::MutexGuard<'_, QueryState>,
+        model: Model,
+        context: Context,
+        options: SimpleStreamOptions,
+        sender: Sender,
+        is_reentrant: bool,
+    ) -> Result<(), CallbackError> {
         let cwd = options
             .stream
             .cwd
@@ -348,6 +418,7 @@ impl BridgeProvider {
             cwd.to_utf8()
                 .map_err(|_| CallbackError::new("Invalid Claude working directory"))?,
         );
+        let session_key = options.stream.session_id.clone().unwrap_or_else(|| "(none)".into());
         state.next_id += 1;
         let id = state.next_id;
         if !is_reentrant {
@@ -424,43 +495,10 @@ impl BridgeProvider {
 
                 Ok(()) => actor.finish(),
             };
-            if stream_was_detached
-                && actor.decoder.output.stop_reason == StopReason::Error
-                && !state.quota_retry.contains(&key)
-            {
-                let tool_call_ids = actor
-                    .tool_ids
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone();
-                if !tool_call_ids.is_empty() {
-                    let error_message = actor
-                        .decoder
-                        .output
-                        .error_message
-                        .clone()
-                        .unwrap_or_else(|| "Claude query failed while a tool was running".into());
-                    state.pending_tool_failures.insert(
-                        key.clone(),
-                        PendingToolFailure {
-                            tool_call_ids,
-                            error_message,
-                        },
-                    );
-                }
-            }
-            {
-                let mut observation = actor
-                    .observations
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                observation.active = false;
-                observation.prompt_stream = false;
-                observation.pending_tool_calls = 0;
-            }
+            record_query_completion(&mut state, &actor, &key, stream_was_detached);
             settled.send_replace(true);
         });
-        Ok(stream)
+        Ok(())
     }
 
     pub(super) fn report_leaks(&self, label: &str) -> Result<(), CallbackError> {

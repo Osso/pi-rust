@@ -358,16 +358,7 @@ async fn run_summary(
             prompt.len()
         ))?;
         let attempt = consume(&launch, &prompt, &signal, model, terminal_logged).await;
-        if let Some(profile) = launch.cli_debug.as_ref().and_then(|d| d.profile.as_ref()) {
-            let error = match &attempt {
-                Ok(attempt) => attempt.error.as_ref(),
-                Err(error) => Some(&error.message),
-            };
-            if let Some(error) = error {
-                super::auth_trace::record_failure(profile, error)?;
-            }
-            super::auth_trace::record(profile, "settled", Some("isolated"))?;
-        }
+        trace_summary_attempt(&launch, &attempt)?;
         let attempt = attempt?;
         if let (Some(error), Some(reset), Some(name)) = (&attempt.error, attempt.quota, &launch.account_profile) {
             let next = {
@@ -410,32 +401,57 @@ async fn run_summary(
             launch.executable = executable.clone();
             continue;
         }
-        if let Some(error) = attempt.error {
-            *terminal_logged = true;
-            bridge
-                .logs
-                .as_ref()
-                .map_err(|e| e.clone())?
-                .debug(pi_js_compat::js_format!("compact summary: error {}", error))?;
-            return Err(SummaryFailure {
-                error: Box::new(CallbackError::new(error)),
-                retry_after_ms: attempt.retry_after_ms,
-            });
+        return finish_summary_attempt(bridge, attempt, terminal_logged);
+    }
+}
+
+fn trace_summary_attempt(
+    launch: &LaunchOptions,
+    attempt: &Result<Attempt, CallbackError>,
+) -> Result<(), CallbackError> {
+    if let Some(profile) = launch.cli_debug.as_ref().and_then(|d| d.profile.as_ref()) {
+        let error = match attempt {
+            Ok(attempt) => attempt.error.as_ref(),
+            Err(error) => Some(&error.message),
+        };
+        if let Some(error) = error {
+            super::auth_trace::record_failure(profile, error)?;
         }
-        if attempt.text.trim().is_empty() {
-            *terminal_logged = true;
-            bridge
-                .logs
-                .as_ref()
-                .map_err(|e| e.clone())?
-                .debug("compact summary: error Claude Code summary returned empty text")?;
-            return Err(CallbackError::new("Claude Code summary returned empty text").into());
-        }
+        super::auth_trace::record(profile, "settled", Some("isolated"))?;
+    }
+    Ok(())
+}
+
+fn finish_summary_attempt(
+    bridge: &BridgeProvider,
+    attempt: Attempt,
+    terminal_logged: &mut bool,
+) -> Result<JsString, SummaryFailure> {
+    if let Some(error) = attempt.error {
+        *terminal_logged = true;
         bridge
             .logs
             .as_ref()
             .map_err(|e| e.clone())?
-            .debug(format!("compact summary: done textLen={}", attempt.text.len()))?;
-        return Ok(attempt.text);
+            .debug(pi_js_compat::js_format!("compact summary: error {}", error))?;
+        return Err(SummaryFailure {
+            error: Box::new(CallbackError::new(error)),
+            retry_after_ms: attempt.retry_after_ms,
+        });
     }
+    if attempt.text.trim().is_empty() {
+        *terminal_logged = true;
+        bridge
+            .logs
+            .as_ref()
+            .map_err(|e| e.clone())?
+            .debug("compact summary: error Claude Code summary returned empty text")?;
+        return Err(CallbackError::new("Claude Code summary returned empty text").into());
+    }
+    bridge
+        .logs
+        .as_ref()
+        .map_err(|e| e.clone())?
+        .debug(format!("compact summary: done textLen={}", attempt.text.len()))?;
+    Ok(attempt.text)
 }

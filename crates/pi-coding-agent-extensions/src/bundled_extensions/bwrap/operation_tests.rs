@@ -142,25 +142,7 @@ fn registered_user_skill_is_read_only_and_uses_its_real_path() {
         real_skill_path.to_str().unwrap(),
     );
     assert_eq!(wire.to_utf8().unwrap(), expected_wire);
-    let payload = js_json::parse_lossless(wire).unwrap();
-    let source_lock = js_json::parse_lossless(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/porting/source-lock.json"
-    )))
-    .unwrap();
-    let source_root = source_lock["worktree"].as_string().unwrap().to_utf8().unwrap();
-    let source_worker = Path::new(&source_root).join("packages/coding-agent/extensions/bwrap/src/fs-worker.cjs");
-    let node = Command::new("node")
-        .arg(source_worker)
-        .arg("readText")
-        .arg(wire.to_utf8().unwrap())
-        .current_dir(workspace.to_utf8().unwrap())
-        .output()
-        .unwrap();
-    assert!(node.status.success());
-    let node_result = js_json::parse_lossless(std::str::from_utf8(&node.stdout).unwrap()).unwrap();
-    let rust_result = crate::bundled_extensions::bwrap::worker::run_operation_json("readText", &payload).unwrap();
-    assert_eq!(rust_result, node_result);
+    let payload = assert_skill_read_matches_frozen(wire, &workspace);
     let real_skill_path = JsString::from(real_skill_path.to_str().unwrap());
     assert_eq!(payload["path"].as_string(), Some(&real_skill_path));
     assert_eq!(payload["readOnlySkill"].as_string(), Some(&real_skill_path));
@@ -205,6 +187,29 @@ fn registered_user_skill_is_read_only_and_uses_its_real_path() {
         std::fs::read_to_string(real_skill_path.to_utf8().unwrap()).unwrap(),
         "registered skill content"
     );
+}
+
+fn assert_skill_read_matches_frozen(wire: &JsString, workspace: &JsString) -> Value {
+    let payload = js_json::parse_lossless(wire).unwrap();
+    let source_lock = js_json::parse_lossless(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/porting/source-lock.json"
+    )))
+    .unwrap();
+    let source_root = source_lock["worktree"].as_string().unwrap().to_utf8().unwrap();
+    let source_worker = Path::new(&source_root).join("packages/coding-agent/extensions/bwrap/src/fs-worker.cjs");
+    let node = Command::new("node")
+        .arg(source_worker)
+        .arg("readText")
+        .arg(wire.to_utf8().unwrap())
+        .current_dir(workspace.to_utf8().unwrap())
+        .output()
+        .unwrap();
+    assert!(node.status.success());
+    let node_result = js_json::parse_lossless(std::str::from_utf8(&node.stdout).unwrap()).unwrap();
+    let rust_result = crate::bundled_extensions::bwrap::worker::run_operation_json("readText", &payload).unwrap();
+    assert_eq!(rust_result, node_result);
+    payload
 }
 
 #[test]

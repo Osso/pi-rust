@@ -126,6 +126,41 @@ fn activate_with_paths(
         })),
         ..Default::default()
     };
+    register_owned_bridge_provider(pi, &ownership, &bridge, provider_config)?;
+    lifecycle::register(pi, bridge.clone())?;
+    usage::register(pi, bridge.clone())?;
+    pi.on_agent_end(
+        move |event: crate::core::extensions::types::AgentEndEvent,
+              ctx: crate::core::extensions::types::ExtensionContext|
+              -> crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let bridge = bridge.clone();
+            Box::pin(async move {
+                let messages = pi_agent_core::harness::messages::convert_to_llm(&event.messages)
+                    .map_err(|e| HandlerError::new(e.message().clone()))?;
+                bridge
+                    .end_turn(
+                        &ctx.session_manager()?.get_session_id(),
+                        pi_ai::types::Context {
+                            system_prompt: None,
+                            messages,
+                            tools: None,
+                        },
+                    )
+                    .await?;
+                Ok(None)
+            })
+        },
+    )
+    .map_err(HandlerError::new)?;
+    Ok(())
+}
+
+fn register_owned_bridge_provider(
+    pi: &ExtensionApi,
+    ownership: &ownership::Ownership,
+    bridge: &provider::BridgeProvider,
+    provider_config: ProviderConfig,
+) -> Result<(), HandlerError> {
     if ownership.claim(&bridge.identity) {
         pi.register_provider("claude-bridge", provider_config)
             .map_err(HandlerError::from)?;
@@ -166,31 +201,6 @@ fn activate_with_paths(
         )
         .map_err(HandlerError::new)?;
     }
-    lifecycle::register(pi, bridge.clone())?;
-    usage::register(pi, bridge.clone())?;
-    pi.on_agent_end(
-        move |event: crate::core::extensions::types::AgentEndEvent,
-              ctx: crate::core::extensions::types::ExtensionContext|
-              -> crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let bridge = bridge.clone();
-            Box::pin(async move {
-                let messages = pi_agent_core::harness::messages::convert_to_llm(&event.messages)
-                    .map_err(|e| HandlerError::new(e.message().clone()))?;
-                bridge
-                    .end_turn(
-                        &ctx.session_manager()?.get_session_id(),
-                        pi_ai::types::Context {
-                            system_prompt: None,
-                            messages,
-                            tools: None,
-                        },
-                    )
-                    .await?;
-                Ok(None)
-            })
-        },
-    )
-    .map_err(HandlerError::new)?;
     Ok(())
 }
 

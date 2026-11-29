@@ -60,6 +60,13 @@ pub struct SmallExtensionsOptions {
 /// Registers the small first-party extensions under their source ids, in the
 /// order `main.ts` lists them in `createFirstPartyExtensionFactories`.
 pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &SmallExtensionsOptions) {
+    register_approval_and_claude_extensions(registry);
+    register_codex_extensions(registry, options);
+    register_interface_extensions(registry, options);
+    register_session_extensions(registry, options);
+}
+
+fn register_approval_and_claude_extensions(registry: &mut ExtensionRegistry) {
     registry.register(
         "<first-party:approval-controls>",
         Arc::new(|pi| {
@@ -103,6 +110,9 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
             Box::pin(async move { result })
         }),
     );
+}
+
+fn register_codex_extensions(registry: &mut ExtensionRegistry, options: &SmallExtensionsOptions) {
     registry.register(
         "<first-party:codex-daybreak>",
         Arc::new(|pi| {
@@ -149,6 +159,9 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
             Box::pin(async move { result })
         }),
     );
+}
+
+fn register_interface_extensions(registry: &mut ExtensionRegistry, options: &SmallExtensionsOptions) {
     registry.register("<first-party:debug>", {
         let get_debug_repl = Arc::clone(&options.get_debug_repl);
         Arc::new(move |pi| {
@@ -201,6 +214,9 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
             Box::pin(async move { result })
         }),
     );
+}
+
+fn register_session_extensions(registry: &mut ExtensionRegistry, options: &SmallExtensionsOptions) {
     let supervisor_due_tasks = supervisor_session::due_tasks::DueTaskOptions {
         fetch: options.fetch.clone().unwrap_or_else(pi_ai::http::default_fetch),
         ..Default::default()

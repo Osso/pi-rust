@@ -145,6 +145,10 @@ fn claude_bridge_mcp_wire_round_trips_with_frozen_typescript() {
     ]));
     assert_same_wire(&parsed_call["result"], &call_result);
 
+    assert_mcp_wire_errors(&mut oracle, &init_rpc);
+}
+
+fn assert_mcp_wire_errors(oracle: &mut Oracle, init_rpc: &JsValue) {
     for (id, schema, expected) in [
         (
             9.0,

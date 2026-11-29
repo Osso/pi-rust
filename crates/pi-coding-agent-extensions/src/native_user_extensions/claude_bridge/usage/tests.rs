@@ -263,43 +263,8 @@ async fn claude_bridge_usage_http_and_reports_round_trip_with_frozen_typescript(
         "claude-bridge-usage-oracle.ts",
         "packages/coding-agent/extensions/claude-bridge/src",
     );
-    let request = |id: f64, op: &str, responses: JsValue| {
-        JsValue::object([
-            ("id", JsValue::Number(id)),
-            ("op", JsValue::String(op.into())),
-            ("home", JsValue::String(source_home.to_str().unwrap().into())),
-            ("name", JsValue::String("a".into())),
-            ("profile", JsValue::String("a".into())),
-            ("modelId", JsValue::String("claude-opus-5-5".into())),
-            ("args", JsValue::default()),
-            ("responses", responses),
-            ("now", JsValue::Number(0.0)),
-        ])
-    };
-    let wire = |requests: &[HttpRequest]| {
-        JsValue::Array(
-            requests
-                .iter()
-                .map(|request| {
-                    JsValue::object([
-                        ("url", JsValue::String(request.url.as_str().into())),
-                        (
-                            "headers",
-                            JsValue::Object(
-                                request
-                                    .headers
-                                    .iter()
-                                    .map(|(name, value)| (name.as_str().into(), JsValue::String(value.as_str().into())))
-                                    .collect(),
-                            ),
-                        ),
-                    ])
-                })
-                .collect(),
-        )
-    };
-
-    let source = oracle.request(&request(
+    let source = oracle.request(&usage_oracle_request(
+        &source_home,
         1.0,
         "all",
         JsValue::Array(vec![JsValue::object([
@@ -324,7 +289,10 @@ async fn claude_bridge_usage_http_and_reports_round_trip_with_frozen_typescript(
         runtime: runtime(fetch.clone(), Arc::new(Mutex::new(Vec::new()))),
     };
     assert_eq!(service.all().await.unwrap(), source["result"]["result"]);
-    assert_eq!(wire(&fetch.requests.lock().unwrap()), source["result"]["requests"]);
+    assert_eq!(
+        usage_request_wire(&fetch.requests.lock().unwrap()),
+        source["result"]["requests"]
+    );
 
     let scripted = JsValue::Array(vec![
         JsValue::object([("status", JsValue::Number(503.0)), ("body", JsValue::default())]),
@@ -338,7 +306,7 @@ async fn claude_bridge_usage_http_and_reports_round_trip_with_frozen_typescript(
             ("body", JsValue::String(WINDOWS.into())),
         ]),
     ]);
-    let source = oracle.request(&request(2.0, "capacity", scripted));
+    let source = oracle.request(&usage_oracle_request(&source_home, 2.0, "capacity", scripted));
     assert_eq!(source["ok"], JsValue::Bool(true), "{source:?}");
     let fetch = Arc::new(FixtureFetch::default());
     fetch
@@ -373,9 +341,13 @@ async fn claude_bridge_usage_http_and_reports_round_trip_with_frozen_typescript(
             .map(|value| value.as_f64().unwrap())
             .collect::<Vec<_>>()
     );
-    assert_eq!(wire(&fetch.requests.lock().unwrap()), source["result"]["requests"]);
+    assert_eq!(
+        usage_request_wire(&fetch.requests.lock().unwrap()),
+        source["result"]["requests"]
+    );
 
-    let source = oracle.request(&request(
+    let source = oracle.request(&usage_oracle_request(
+        &source_home,
         3.0,
         "report",
         JsValue::Array(vec![JsValue::object([
@@ -390,6 +362,50 @@ async fn claude_bridge_usage_http_and_reports_round_trip_with_frozen_typescript(
         source["result"]["reports"][0]
     );
     assert_eq!(source["result"]["notifications"], JsValue::Array(Vec::new()));
+}
+
+fn usage_oracle_request(
+    source_home: &std::path::Path,
+    id: f64,
+    op: &str,
+    responses: pi_js_compat::js_json::JsValue,
+) -> pi_js_compat::js_json::JsValue {
+    use pi_js_compat::js_json::JsValue;
+    JsValue::object([
+        ("id", JsValue::Number(id)),
+        ("op", JsValue::String(op.into())),
+        ("home", JsValue::String(source_home.to_str().unwrap().into())),
+        ("name", JsValue::String("a".into())),
+        ("profile", JsValue::String("a".into())),
+        ("modelId", JsValue::String("claude-opus-5-5".into())),
+        ("args", JsValue::default()),
+        ("responses", responses),
+        ("now", JsValue::Number(0.0)),
+    ])
+}
+
+fn usage_request_wire(requests: &[HttpRequest]) -> pi_js_compat::js_json::JsValue {
+    use pi_js_compat::js_json::JsValue;
+    JsValue::Array(
+        requests
+            .iter()
+            .map(|request| {
+                JsValue::object([
+                    ("url", JsValue::String(request.url.as_str().into())),
+                    (
+                        "headers",
+                        JsValue::Object(
+                            request
+                                .headers
+                                .iter()
+                                .map(|(name, value)| (name.as_str().into(), JsValue::String(value.as_str().into())))
+                                .collect(),
+                        ),
+                    ),
+                ])
+            })
+            .collect(),
+    )
 }
 
 #[test]

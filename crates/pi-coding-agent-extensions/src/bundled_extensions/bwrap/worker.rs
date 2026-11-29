@@ -480,72 +480,8 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
             entries.sort();
             Ok(json!({"entries": entries}))
         }
-        "find" => {
-            let cwd = resolve_workspace_path(
-                payload_string(payload, "cwd").as_ref(),
-                workspace,
-                false,
-                read_only_skill.as_ref(),
-            )?;
-            let pattern = payload_string(payload, "pattern").unwrap_or_default();
-            let limit = payload_usize(payload, "limit");
-            let mut results = Vec::new();
-            for file_path in read_files_recursively(&cwd, workspace)? {
-                let relative = file_path
-                    .strip_prefix(&cwd)
-                    .map(|path| path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
-                    .unwrap_or_else(|_| file_path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"));
-                if matches_glob(&relative, &pattern)? {
-                    results.push(relative);
-                }
-            }
-            if let Some(limit) = limit {
-                results.truncate(limit);
-            }
-            Ok(json!({"results": results}))
-        }
-        "grep" => {
-            let root_path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
-            let root_is_directory = std::fs::metadata(&root_path)
-                .map_err(|error| error.to_string())?
-                .is_dir();
-            let files = if root_is_directory {
-                read_files_recursively(&root_path, workspace)?
-            } else {
-                vec![root_path.clone()]
-            };
-            let context = payload.get("context").and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as usize;
-            let limit = payload
-                .get("limit")
-                .and_then(Value::as_f64)
-                .filter(|limit| *limit != 0.0)
-                .map(|limit| limit.max(1.0) as usize)
-                .unwrap_or(100);
-            let options = GrepOptions {
-                context,
-                glob: payload_string(payload, "glob"),
-                ignore_case: payload.get("ignoreCase").and_then(Value::as_bool).unwrap_or(false),
-                limit,
-                literal: payload.get("literal").and_then(Value::as_bool).unwrap_or(false),
-                pattern: payload_string(payload, "pattern").unwrap_or_default(),
-                root_is_directory,
-                root_path,
-            };
-            let matcher = compile_matcher(&options).map_err(|error| JsString::from("SyntaxError: ") + error)?;
-            let (count, lines_truncated, text_parts) = collect_grep_results(&files, &options, &matcher, 0, 0)?;
-            if count == 0 {
-                return Ok(json!({"text": "No matches found"}));
-            }
-            let mut details = pi_js_compat::js_json::JsObject::new();
-            if count >= options.limit {
-                details.insert("matchLimitReached".into(), json!(options.limit));
-            }
-            if lines_truncated {
-                details.insert("linesTruncated".into(), json!(true));
-            }
-            let text = text_parts.join("\n");
-            Ok(json!({"text": text, "details": Value::Object(details)}))
-        }
+        "find" => run_worker_find(payload, workspace, read_only_skill.as_ref()),
+        "grep" => run_worker_grep(payload, workspace, path_value.as_ref(), read_only_skill.as_ref()),
         "readText" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
             // readFile(filePath, "utf8")
@@ -555,6 +491,79 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
         }
         other => Err(format!("unknown op: {other}").into()),
     }
+}
+
+fn run_worker_find(payload: &Value, workspace: &Path, read_only_skill: Option<&JsString>) -> Result<Value, JsString> {
+    let cwd = resolve_workspace_path(
+        payload_string(payload, "cwd").as_ref(),
+        workspace,
+        false,
+        read_only_skill,
+    )?;
+    let pattern = payload_string(payload, "pattern").unwrap_or_default();
+    let limit = payload_usize(payload, "limit");
+    let mut results = Vec::new();
+    for file_path in read_files_recursively(&cwd, workspace)? {
+        let relative = file_path
+            .strip_prefix(&cwd)
+            .map(|path| path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
+            .unwrap_or_else(|_| file_path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"));
+        if matches_glob(&relative, &pattern)? {
+            results.push(relative);
+        }
+    }
+    if let Some(limit) = limit {
+        results.truncate(limit);
+    }
+    Ok(json!({"results": results}))
+}
+
+fn run_worker_grep(
+    payload: &Value,
+    workspace: &Path,
+    path_value: Option<&JsString>,
+    read_only_skill: Option<&JsString>,
+) -> Result<Value, JsString> {
+    let root_path = resolve_workspace_path(path_value, workspace, false, read_only_skill)?;
+    let root_is_directory = std::fs::metadata(&root_path)
+        .map_err(|error| error.to_string())?
+        .is_dir();
+    let files = if root_is_directory {
+        read_files_recursively(&root_path, workspace)?
+    } else {
+        vec![root_path.clone()]
+    };
+    let context = payload.get("context").and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as usize;
+    let limit = payload
+        .get("limit")
+        .and_then(Value::as_f64)
+        .filter(|limit| *limit != 0.0)
+        .map(|limit| limit.max(1.0) as usize)
+        .unwrap_or(100);
+    let options = GrepOptions {
+        context,
+        glob: payload_string(payload, "glob"),
+        ignore_case: payload.get("ignoreCase").and_then(Value::as_bool).unwrap_or(false),
+        limit,
+        literal: payload.get("literal").and_then(Value::as_bool).unwrap_or(false),
+        pattern: payload_string(payload, "pattern").unwrap_or_default(),
+        root_is_directory,
+        root_path,
+    };
+    let matcher = compile_matcher(&options).map_err(|error| JsString::from("SyntaxError: ") + error)?;
+    let (count, lines_truncated, text_parts) = collect_grep_results(&files, &options, &matcher, 0, 0)?;
+    if count == 0 {
+        return Ok(json!({"text": "No matches found"}));
+    }
+    let mut details = pi_js_compat::js_json::JsObject::new();
+    if count >= options.limit {
+        details.insert("matchLimitReached".into(), json!(options.limit));
+    }
+    if lines_truncated {
+        details.insert("linesTruncated".into(), json!(true));
+    }
+    let text = text_parts.join("\n");
+    Ok(json!({"text": text, "details": Value::Object(details)}))
 }
 
 /// `main()` of the worker. Returns the process exit code.

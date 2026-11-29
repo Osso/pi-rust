@@ -128,77 +128,86 @@ async fn claude_bridge_sdk_launch_matches_offline_sdk_captures() {
         if mode == "debug" {
             launch.cli_debug.as_mut().unwrap().debug_file = Some(dir.path().join("debug.log"));
         }
-        let mut actual = capture(&launch).await;
-        if mode == "debug" {
-            let argv = actual
-                .as_object_mut()
-                .unwrap()
-                .get_mut("argv")
-                .unwrap()
-                .as_array_mut()
-                .unwrap();
-            let index = argv
-                .iter()
-                .position(|v| v.as_string().is_some_and(|s| s == "--debug-file"))
-                .unwrap();
-            assert_eq!(
-                argv[index + 1].as_string().unwrap(),
-                dir.path().join("debug.log").to_str().unwrap()
-            );
-            argv[index + 1] = JsValue::String("<debug-file>".into());
-        }
-        let mut expected = js_json::parse_lossless(golden).unwrap();
-        expected
-            .as_object_mut()
-            .unwrap()
-            .insert("cwd".into(), JsValue::String(dir.path().to_str().unwrap().into()));
-        let init = actual.as_object_mut().unwrap().get_mut("initialize").unwrap();
-        init.as_object_mut()
-            .unwrap()
-            .insert("request_id".into(), JsValue::String("<request-id>".into()));
-        // SDK inherits all ambient variables, changes these entries, and removes NODE_OPTIONS/DEBUG.
-        let mut env: serde_json::Map<String, serde_json::Value> =
-            std::env::vars().map(|(k, v)| (k, v.into())).collect();
-        if env.get("CLAUDE_CODE_ENTRYPOINT").is_none_or(|v| v == "") {
-            env.insert("CLAUDE_CODE_ENTRYPOINT".into(), "sdk-ts".into());
-        }
-        if env.get("CLAUDE_AGENT_SDK_VERSION").is_none_or(|v| v == "") {
-            env.insert("CLAUDE_AGENT_SDK_VERSION".into(), "0.3.293".into());
-        }
-        if !env
-            .keys()
-            .any(|key| key.eq_ignore_ascii_case("CLAUDE_CODE_SDK_READS_SESSION_STATE"))
-        {
-            env.insert("CLAUDE_CODE_SDK_READS_SESSION_STATE".into(), "1".into());
-        }
-        // Bridge activation sets this on process.env (index.ts:2891), so every child inherits it.
-        env.insert("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(), "1".into());
-        env.insert("ENABLE_CLAUDEAI_MCP_SERVERS".into(), "0".into());
-        env.insert("DISABLE_AUTO_COMPACT".into(), "1".into());
-        env.insert(
-            "CLAUDE_CONFIG_DIR".into(),
-            launch.claude_dir.as_ref().unwrap().to_str().unwrap().into(),
-        );
-        env.remove("NODE_OPTIONS");
-        env.remove("DEBUG");
-        if std::env::var("DEBUG_CLAUDE_AGENT_SDK")
-            .is_ok_and(|v| ["1", "true", "yes", "on"].contains(&v.trim().to_lowercase().as_str()))
-        {
-            env.insert("DEBUG".into(), "1".into());
-        }
-        expected
-            .as_object_mut()
-            .unwrap()
-            .insert("env".into(), js_json::to_value(&env).unwrap());
-        // Compare the full environment separately, without including secrets in a failure diff.
-        assert!(
-            actual.get("env") == expected.get("env"),
-            "{mode}: child environment differs from SDK"
-        );
-        actual.as_object_mut().unwrap().shift_remove("env");
-        expected.as_object_mut().unwrap().shift_remove("env");
-        assert_eq!(actual, expected, "{mode}");
+        let actual = capture(&launch).await;
+        assert_sdk_launch_capture(mode, golden, dir.path(), &launch, actual);
     }
+}
+
+fn assert_sdk_launch_capture(
+    mode: &str,
+    golden: &str,
+    cwd: &std::path::Path,
+    launch: &process::LaunchOptions,
+    mut actual: JsValue,
+) {
+    if mode == "debug" {
+        let argv = actual
+            .as_object_mut()
+            .unwrap()
+            .get_mut("argv")
+            .unwrap()
+            .as_array_mut()
+            .unwrap();
+        let index = argv
+            .iter()
+            .position(|v| v.as_string().is_some_and(|s| s == "--debug-file"))
+            .unwrap();
+        assert_eq!(
+            argv[index + 1].as_string().unwrap(),
+            cwd.join("debug.log").to_str().unwrap()
+        );
+        argv[index + 1] = JsValue::String("<debug-file>".into());
+    }
+    let mut expected = js_json::parse_lossless(golden).unwrap();
+    expected
+        .as_object_mut()
+        .unwrap()
+        .insert("cwd".into(), JsValue::String(cwd.to_str().unwrap().into()));
+    let init = actual.as_object_mut().unwrap().get_mut("initialize").unwrap();
+    init.as_object_mut()
+        .unwrap()
+        .insert("request_id".into(), JsValue::String("<request-id>".into()));
+    // SDK inherits all ambient variables, changes these entries, and removes NODE_OPTIONS/DEBUG.
+    let mut env: serde_json::Map<String, serde_json::Value> = std::env::vars().map(|(k, v)| (k, v.into())).collect();
+    if env.get("CLAUDE_CODE_ENTRYPOINT").is_none_or(|v| v == "") {
+        env.insert("CLAUDE_CODE_ENTRYPOINT".into(), "sdk-ts".into());
+    }
+    if env.get("CLAUDE_AGENT_SDK_VERSION").is_none_or(|v| v == "") {
+        env.insert("CLAUDE_AGENT_SDK_VERSION".into(), "0.3.293".into());
+    }
+    if !env
+        .keys()
+        .any(|key| key.eq_ignore_ascii_case("CLAUDE_CODE_SDK_READS_SESSION_STATE"))
+    {
+        env.insert("CLAUDE_CODE_SDK_READS_SESSION_STATE".into(), "1".into());
+    }
+    // Bridge activation sets this on process.env (index.ts:2891), so every child inherits it.
+    env.insert("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(), "1".into());
+    env.insert("ENABLE_CLAUDEAI_MCP_SERVERS".into(), "0".into());
+    env.insert("DISABLE_AUTO_COMPACT".into(), "1".into());
+    env.insert(
+        "CLAUDE_CONFIG_DIR".into(),
+        launch.claude_dir.as_ref().unwrap().to_str().unwrap().into(),
+    );
+    env.remove("NODE_OPTIONS");
+    env.remove("DEBUG");
+    if std::env::var("DEBUG_CLAUDE_AGENT_SDK")
+        .is_ok_and(|v| ["1", "true", "yes", "on"].contains(&v.trim().to_lowercase().as_str()))
+    {
+        env.insert("DEBUG".into(), "1".into());
+    }
+    expected
+        .as_object_mut()
+        .unwrap()
+        .insert("env".into(), js_json::to_value(&env).unwrap());
+    // Compare the full environment separately, without including secrets in a failure diff.
+    assert!(
+        actual.get("env") == expected.get("env"),
+        "{mode}: child environment differs from SDK"
+    );
+    actual.as_object_mut().unwrap().shift_remove("env");
+    expected.as_object_mut().unwrap().shift_remove("env");
+    assert_eq!(actual, expected, "{mode}");
 }
 
 #[tokio::test]

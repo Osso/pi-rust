@@ -597,32 +597,7 @@ impl PyrunRunnerClient {
             });
         }
 
-        let resolved = resolve_pyrun_runner_options(None)?;
-        let command = self.options.command.clone().unwrap_or(resolved.command);
-        let args = self.options.args.clone().unwrap_or(resolved.args);
-        let detached = should_detach(&self.options);
-        let mut process_command = Command::new(js_json::encode_node_utf8(&command));
-        process_command
-            .args(args.iter().map(js_json::encode_node_utf8))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if let Some(cwd) = &self.options.cwd {
-            process_command.current_dir(js_json::encode_node_utf8(cwd));
-        }
-        if detached {
-            process_command.process_group(0);
-        }
-        process_command.env_clear();
-        if self.options.inherit_env != Some(false) {
-            process_command.envs(pi_js_compat::process_env::vars());
-        }
-        if let Some(env) = &self.options.env {
-            for (name, value) in env {
-                process_command.env(js_json::encode_node_utf8(name), js_json::encode_node_utf8(value));
-            }
-        }
-        let mut child = process_command.spawn().map_err(|error| spawn_error(&command, &error))?;
+        let (mut child, detached) = self.spawn_runner_process()?;
         let stdin = child
             .stdin
             .take()
@@ -688,49 +663,94 @@ impl PyrunRunnerClient {
                 buffer.push_str(&line);
             }
         });
-        let state = Arc::clone(&self.state);
-        let stderr_for_exit = Arc::clone(&stderr_buffer);
-        tokio::spawn(async move {
-            let status = child.wait().await;
-            if detached && let Some(pid) = pid {
-                terminate_process(Some(pid), true, None);
-            }
-            let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if state
-                .process
-                .as_ref()
-                .is_some_and(|process| process.generation == generation)
-            {
-                state.process = None;
-            }
-            if !state.pending.iter().any(|request| request.generation == generation) {
-                return;
-            }
-            let stderr = stderr_for_exit
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .trim()
-                .to_owned();
-            let reason = match status {
-                Ok(status) => match exit_signal(&status) {
-                    Some(signal) => format!("signal {}", signal_name(signal)),
-                    None => format!("exit code {}", status.code().unwrap_or(-1)),
-                },
-                Err(error) => format!("exit code unknown ({error})"),
-            };
-            let suffix = if stderr.is_empty() {
-                JsString::default()
-            } else {
-                js_format!("\n{}", stderr)
-            };
-            reject_generation_locked(
-                &mut state,
-                generation,
-                PyrunRunnerError::new(js_format!("Pyrun runner exited with {}{}", reason, suffix)),
-            );
-        });
+        spawn_runner_exit_observer(
+            Arc::clone(&self.state),
+            Arc::clone(&stderr_buffer),
+            child,
+            detached,
+            pid,
+            generation,
+        );
         Ok(process)
     }
+    fn spawn_runner_process(&self) -> Result<(tokio::process::Child, bool), PyrunRunnerError> {
+        let resolved = resolve_pyrun_runner_options(None)?;
+        let command = self.options.command.clone().unwrap_or(resolved.command);
+        let args = self.options.args.clone().unwrap_or(resolved.args);
+        let detached = should_detach(&self.options);
+        let mut process_command = Command::new(js_json::encode_node_utf8(&command));
+        process_command
+            .args(args.iter().map(js_json::encode_node_utf8))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(cwd) = &self.options.cwd {
+            process_command.current_dir(js_json::encode_node_utf8(cwd));
+        }
+        if detached {
+            process_command.process_group(0);
+        }
+        process_command.env_clear();
+        if self.options.inherit_env != Some(false) {
+            process_command.envs(pi_js_compat::process_env::vars());
+        }
+        if let Some(env) = &self.options.env {
+            for (name, value) in env {
+                process_command.env(js_json::encode_node_utf8(name), js_json::encode_node_utf8(value));
+            }
+        }
+        let child = process_command.spawn().map_err(|error| spawn_error(&command, &error))?;
+        Ok((child, detached))
+    }
+}
+
+fn spawn_runner_exit_observer(
+    state: Arc<Mutex<RunnerState>>,
+    stderr_for_exit: Arc<Mutex<JsString>>,
+    mut child: tokio::process::Child,
+    detached: bool,
+    pid: Option<u32>,
+    generation: u64,
+) {
+    tokio::spawn(async move {
+        let status = child.wait().await;
+        if detached && let Some(pid) = pid {
+            terminate_process(Some(pid), true, None);
+        }
+        let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state
+            .process
+            .as_ref()
+            .is_some_and(|process| process.generation == generation)
+        {
+            state.process = None;
+        }
+        if !state.pending.iter().any(|request| request.generation == generation) {
+            return;
+        }
+        let stderr = stderr_for_exit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .trim()
+            .to_owned();
+        let reason = match status {
+            Ok(status) => match exit_signal(&status) {
+                Some(signal) => format!("signal {}", signal_name(signal)),
+                None => format!("exit code {}", status.code().unwrap_or(-1)),
+            },
+            Err(error) => format!("exit code unknown ({error})"),
+        };
+        let suffix = if stderr.is_empty() {
+            JsString::default()
+        } else {
+            js_format!("\n{}", stderr)
+        };
+        reject_generation_locked(
+            &mut state,
+            generation,
+            PyrunRunnerError::new(js_format!("Pyrun runner exited with {}{}", reason, suffix)),
+        );
+    });
 }
 
 fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {

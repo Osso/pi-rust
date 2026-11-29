@@ -390,6 +390,18 @@ impl SessionStore {
             }
             return Ok(None);
         }
+        self.rebuild_session(key, context, prior, cwd, model)
+    }
+
+    fn rebuild_session(
+        &mut self,
+        key: &JsString,
+        context: &Context,
+        prior: &[Message],
+        cwd: &Path,
+        model: &str,
+    ) -> Result<Option<String>, CallbackError> {
+        let mirror = self.mirrors.get(key);
         let old_id = match mirror {
             Some(mirror) => Some(mirror.id.clone()),
             None => self.read_recorded_session(key, cwd)?,
@@ -410,63 +422,7 @@ impl SessionStore {
             Some(m) => m.id.clone(),
             None => session_records::new_id()?,
         };
-        let tool_names = convert::custom_tool_name_map(context.tools.as_deref().unwrap_or_default());
-        let report = convert::convert_messages_report(prior, &tool_names)?;
-        if let Some(logs) = &self.verification_logs {
-            logs.debug_conversion(prior.len(), &report)?;
-        }
-        let converted = super::repair::repair_tool_pairing(&report.messages);
-        if converted.len() != report.messages.len()
-            && let Some(logs) = &self.verification_logs
-        {
-            logs.debug(format!(
-                "convertAndImportMessages: repairToolPairing {} → {} msgs",
-                report.messages.len(),
-                converted.len()
-            ))?;
-        }
-        let (mut prefix, covered) = native_prefix::native_prefix(&native, &converted)?;
-        if !native.is_empty()
-            && let Some(logs) = &self.verification_logs
-        {
-            logs.debug(format!(
-                "convertAndImportMessages: kept {} of {} CC records, covering {}/{} msgs",
-                prefix.len(),
-                native.len(),
-                covered,
-                converted.len()
-            ))?;
-        }
-        let (attachments, skipped) = native_prefix::tail_attachments(&native, &prefix, &converted, covered)?;
-        if !skipped.is_empty()
-            && let Some(logs) = &self.verification_logs
-        {
-            logs.debug(pi_js_compat::js_format!(
-                "convertAndImportMessages: dropped {} carried attachment(s): {}",
-                skipped.len(),
-                JsString::join(skipped, "; ")
-            ))?;
-        }
-        if !attachments.is_empty()
-            && let Some(logs) = &self.verification_logs
-        {
-            logs.debug(format!(
-                "convertAndImportMessages: carrying {} attachment(s) across the rebuild",
-                attachments.values().map(Vec::len).sum::<usize>()
-            ))?;
-        }
-        for record in &mut prefix {
-            if let JsValue::Object(fields) = record {
-                fields.insert("sessionId".into(), JsValue::String(id.as_str().into()));
-            }
-        }
-        let mut writer = RecordWriter::new(&id, cwd, model, prefix)?;
-        for (index, message) in converted[covered..].iter().enumerate() {
-            writer.import_message(message)?;
-            for attachment in attachments.get(&index).into_iter().flatten() {
-                writer.attachment(attachment.clone())?;
-            }
-        }
+        let writer = self.import_session_records(context, prior, &native, &id, cwd, model)?;
         let path = session_records::session_path(&self.claude_dir, cwd, &id)?;
         if path.exists() {
             remove_session_transcript(&path)?;
@@ -512,6 +468,75 @@ impl SessionStore {
         }
         self.record(key, id.clone(), prior.len(), cwd)?;
         Ok(Some(id))
+    }
+
+    fn import_session_records(
+        &self,
+        context: &Context,
+        prior: &[Message],
+        native: &[JsValue],
+        id: &str,
+        cwd: &Path,
+        model: &str,
+    ) -> Result<RecordWriter, CallbackError> {
+        let tool_names = convert::custom_tool_name_map(context.tools.as_deref().unwrap_or_default());
+        let report = convert::convert_messages_report(prior, &tool_names)?;
+        if let Some(logs) = &self.verification_logs {
+            logs.debug_conversion(prior.len(), &report)?;
+        }
+        let converted = super::repair::repair_tool_pairing(&report.messages);
+        if converted.len() != report.messages.len()
+            && let Some(logs) = &self.verification_logs
+        {
+            logs.debug(format!(
+                "convertAndImportMessages: repairToolPairing {} → {} msgs",
+                report.messages.len(),
+                converted.len()
+            ))?;
+        }
+        let (mut prefix, covered) = native_prefix::native_prefix(native, &converted)?;
+        if !native.is_empty()
+            && let Some(logs) = &self.verification_logs
+        {
+            logs.debug(format!(
+                "convertAndImportMessages: kept {} of {} CC records, covering {}/{} msgs",
+                prefix.len(),
+                native.len(),
+                covered,
+                converted.len()
+            ))?;
+        }
+        let (attachments, skipped) = native_prefix::tail_attachments(native, &prefix, &converted, covered)?;
+        if !skipped.is_empty()
+            && let Some(logs) = &self.verification_logs
+        {
+            logs.debug(pi_js_compat::js_format!(
+                "convertAndImportMessages: dropped {} carried attachment(s): {}",
+                skipped.len(),
+                JsString::join(skipped, "; ")
+            ))?;
+        }
+        if !attachments.is_empty()
+            && let Some(logs) = &self.verification_logs
+        {
+            logs.debug(format!(
+                "convertAndImportMessages: carrying {} attachment(s) across the rebuild",
+                attachments.values().map(Vec::len).sum::<usize>()
+            ))?;
+        }
+        for record in &mut prefix {
+            if let JsValue::Object(fields) = record {
+                fields.insert("sessionId".into(), JsValue::String(id.into()));
+            }
+        }
+        let mut writer = RecordWriter::new(id, cwd, model, prefix)?;
+        for (index, message) in converted[covered..].iter().enumerate() {
+            writer.import_message(message)?;
+            for attachment in attachments.get(&index).into_iter().flatten() {
+                writer.attachment(attachment.clone())?;
+            }
+        }
+        Ok(writer)
     }
 }
 
