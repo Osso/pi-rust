@@ -84,3 +84,5 @@ The no-model fallback warning stays: the frozen CLI prints it (differential `pro
 
 Delta audit 2026-11-29: an explicit startup thinking level (--thinking or a model suffix) is written to session metadata even when unchanged (88cd3c867). Proof: `cli_model_thinking_suffix_is_saved_to_the_session`.
 Verifier follow-up: the save requires a session model (frozen `created.session.model &&`); `AgentSession::has_model` treats the agent `unknown` placeholder as no model. Proof: `cli_thinking_without_a_model_is_not_saved_to_the_session`.
+
+Bug hunt 2026-11-29: string flags `--fork`, `--session`, `--export`, `--api-key` and `--permission-prompt-tool` use JS truthiness (an empty value is absent), and `--name` uses JS `trim`. Proof: `empty_session_and_fork_values_are_absent_like_js_truthiness`.

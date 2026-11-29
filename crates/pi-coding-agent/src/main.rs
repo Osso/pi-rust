@@ -868,7 +868,7 @@ async fn resolve_runtime_session_options(
     };
     diagnostics.extend(option_diagnostics);
 
-    if let Some(api_key) = parsed.api_key.as_deref() {
+    if let Some(api_key) = non_empty(&parsed.api_key) {
         match session_options.model.as_ref() {
             None => diagnostics.push(AgentSessionRuntimeDiagnostic {
                 diagnostic_type: "error".to_owned(),
@@ -1154,6 +1154,11 @@ pub fn session_belongs_to_project(session_cwd: &JsString, cwd: &JsString) -> boo
     session_git_directory.is_some() && session_git_directory == current_git_directory
 }
 
+/// JS truthiness of an optional string flag: an empty value counts as absent.
+fn non_empty(value: &Option<String>) -> Option<&str> {
+    value.as_deref().filter(|value| !value.is_empty())
+}
+
 fn find_session_match<'a>(sessions: &'a [SessionInfo], session_arg: &JsString) -> Option<&'a SessionInfo> {
     sessions
         .iter()
@@ -1228,9 +1233,13 @@ pub fn resolve_session_path(
 
 /// `validateForkFlags` error text (`None` when the flags do not conflict).
 pub fn fork_flag_conflict(parsed: &Args) -> Option<String> {
-    parsed.fork.as_ref()?;
+    non_empty(&parsed.fork)?;
     let conflicting_flags = [
-        parsed.session.as_ref().map(|_| "--session"),
+        parsed
+            .session
+            .as_ref()
+            .filter(|session| !session.is_empty())
+            .map(|_| "--session"),
         parsed
             .continue_session
             .is_some_and(|value| value)
@@ -1250,7 +1259,11 @@ pub fn fork_flag_conflict(parsed: &Args) -> Option<String> {
 pub fn session_id_flag_conflict(parsed: &Args) -> Option<String> {
     parsed.session_id.as_ref()?;
     let conflicting_flags = [
-        parsed.session.as_ref().map(|_| "--session"),
+        parsed
+            .session
+            .as_ref()
+            .filter(|session| !session.is_empty())
+            .map(|_| "--session"),
         parsed
             .continue_session
             .is_some_and(|value| value)
@@ -1516,7 +1529,7 @@ pub async fn create_session_manager(
         return SessionManager::in_memory(Some(cwd), options).map_err(|error| report_session_error(&error));
     }
 
-    if let Some(fork) = parsed.fork.as_deref().map(JsString::from) {
+    if let Some(fork) = non_empty(&parsed.fork).map(JsString::from) {
         if let Some(session_id) = &session_id
             && let Ok(Some(ResolvedSession::Local(_))) =
                 find_local_session_by_exact_id(session_id, cwd, session_dir, control_db_path)
@@ -1541,7 +1554,7 @@ pub async fn create_session_manager(
         };
     }
 
-    if let Some(session) = parsed.session.clone() {
+    if let Some(session) = parsed.session.clone().filter(|session| !session.is_empty()) {
         let resolved = resolve_session_path(&session, cwd, session_dir, control_db_path).map_err(|error| {
             console_error(Chalk::stderr().red(js_format!("Error: {}", error)));
             MainExit(1)
@@ -1700,8 +1713,8 @@ pub fn build_session_options(
     if let Some(exclude_tools) = &parsed.exclude_tools {
         options.exclude_tools = Some(exclude_tools.clone());
     }
-    if let Some(permission_prompt_tool) = &parsed.permission_prompt_tool {
-        options.permission_prompt_tool = Some(permission_prompt_tool.clone());
+    if let Some(permission_prompt_tool) = non_empty(&parsed.permission_prompt_tool) {
+        options.permission_prompt_tool = Some(permission_prompt_tool.to_owned());
     }
 
     Ok(SessionOptionsBuild {
@@ -2245,7 +2258,7 @@ async fn handle_parsed_main_commands(
         return Ok(Some(0));
     }
 
-    if let Some(export_path) = parsed.export.as_deref() {
+    if let Some(export_path) = non_empty(&parsed.export) {
         let output_path = parsed.messages.first().cloned();
         let options = output_path.map(ExportOptions::from_output_path);
         let result = export_from_file(&export_path.into(), options)
@@ -2447,7 +2460,7 @@ async fn load_main_session(
     }
     append_self_restart_notice(&mut session_manager, handoff, std::process::id()).map_err(CallbackError::from)?;
     if let Some(name) = parsed.name.as_deref() {
-        let name = name.trim();
+        let name = pi_js_compat::string::js_trim(name);
         if name.is_empty() {
             console_error(Chalk::stderr().red("Error: --name requires a non-empty value"));
             return Err(MainExit(1).into());

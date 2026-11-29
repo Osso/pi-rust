@@ -511,6 +511,41 @@ async fn session_argument_opens_other_project_without_fork_or_prompt() {
 }
 
 #[tokio::test]
+async fn empty_session_and_fork_values_are_absent_like_js_truthiness() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let sessions = JsString::from(root.path().join("sessions").to_str().unwrap());
+    let cwd = JsString::from(project.to_str().unwrap());
+    let existing = create_session(&cwd.to_utf8().unwrap(), &sessions.to_utf8().unwrap(), "existing");
+    let settings = SettingsManager::in_memory(Default::default(), Default::default());
+
+    for flag in ["--session", "--fork"] {
+        let parsed = parse_args(&args(&[flag, ""]));
+        let opened = create_session_manager(&parsed, &cwd, Some(&sessions), &settings, None)
+            .await
+            .unwrap();
+        assert_ne!(
+            opened.get_session_id(),
+            existing.get_session_id(),
+            "{flag} \"\" opens no existing session"
+        );
+        assert!(
+            opened.get_entries().is_empty(),
+            "{flag} \"\" creates an empty session, not a fork"
+        );
+    }
+    assert_eq!(
+        fork_flag_conflict(&parse_args(&args(&["--fork", "", "--continue"]))),
+        None
+    );
+    assert_eq!(
+        fork_flag_conflict(&parse_args(&args(&["--fork", "abc", "--session", ""]))),
+        None
+    );
+}
+
+#[tokio::test]
 async fn session_argument_for_new_file_uses_resolved_startup_cwd() {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().join("feature");
