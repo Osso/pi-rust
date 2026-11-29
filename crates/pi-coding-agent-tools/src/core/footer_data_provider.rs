@@ -315,8 +315,7 @@ struct FooterState {
     disposed: AtomicBool,
     session_override: Mutex<Option<FooterSessionOverride>>,
     head_watcher: Mutex<Option<FooterWatchHandle>>,
-    reftable_watcher: Mutex<Option<FooterWatchHandle>>,
-    reftable_tables_list_watcher: Mutex<Option<FooterWatchHandle>>,
+    reftable_watchers: Mutex<Vec<FooterWatchHandle>>,
     poll_timer: Mutex<Option<JoinHandle<()>>>,
     git: Arc<dyn GitBranchRunner>,
     watch: FooterWatchFactory,
@@ -417,8 +416,7 @@ impl FooterDataProvider {
             disposed: AtomicBool::new(false),
             session_override: Mutex::new(None),
             head_watcher: Mutex::new(None),
-            reftable_watcher: Mutex::new(None),
-            reftable_tables_list_watcher: Mutex::new(None),
+            reftable_watchers: Mutex::new(Vec::new()),
             poll_timer: Mutex::new(None),
             git,
             watch,
@@ -588,8 +586,7 @@ impl FooterDataProvider {
         if let Some(timer) = lock(&self.state.poll_timer).take() {
             timer.abort();
         }
-        drop(lock(&self.state.reftable_watcher).take());
-        drop(lock(&self.state.reftable_tables_list_watcher).take());
+        drop(std::mem::take(&mut *lock(&self.state.reftable_watchers)));
         if let Some(timer) = lock(&self.state.git_watcher_retry_timer).take() {
             timer.abort();
         }
@@ -626,7 +623,7 @@ impl FooterDataProvider {
         if lock(&self.state.head_watcher).is_none() && !poll_git_head {
             return;
         }
-        self.watch_reftable_paths(&paths.common_git_dir);
+        self.watch_reftable_paths(&paths.common_git_dir, &paths.head_path);
     }
 
     fn watcher_error_handler(&self) -> FooterWatchFailure {
@@ -661,20 +658,29 @@ impl FooterDataProvider {
         )
     }
 
-    fn watch_reftable_paths(&self, common_git_dir: &JsString) {
-        let directory = node_join(common_git_dir, "reftable");
-        if !Path::new(&encode_node_utf8(&directory)).exists() {
-            return;
+    /// Branch switches in reftable repos update the reftable directory instead of HEAD. A linked worktree
+    /// keeps its HEAD in its own reftable directory next to HEAD; the main worktree uses the common one.
+    fn watch_reftable_paths(&self, common_git_dir: &JsString, head_path: &JsString) {
+        let mut directories = vec![node_join(common_git_dir, "reftable")];
+        let worktree_directory = node_join(&node_dirname(head_path), "reftable");
+        if !directories.contains(&worktree_directory) {
+            directories.push(worktree_directory);
         }
-        let watcher = self.watch_refresh_path(&directory);
-        *lock(&self.state.reftable_watcher) = watcher;
-        if lock(&self.state.reftable_watcher).is_none() {
-            return;
-        }
-        let tables = node_join(&directory, "tables.list");
-        if Path::new(&encode_node_utf8(&tables)).exists() {
-            let watcher = self.watch_refresh_path(&tables);
-            *lock(&self.state.reftable_tables_list_watcher) = watcher;
+        for directory in directories {
+            if !Path::new(&encode_node_utf8(&directory)).exists() {
+                continue;
+            }
+            let tables = node_join(&directory, "tables.list");
+            let mut watch_paths = vec![directory];
+            if Path::new(&encode_node_utf8(&tables)).exists() {
+                watch_paths.push(tables);
+            }
+            for path in watch_paths {
+                let Some(watcher) = self.watch_refresh_path(&path) else {
+                    return;
+                };
+                lock(&self.state.reftable_watchers).push(watcher);
+            }
         }
     }
 

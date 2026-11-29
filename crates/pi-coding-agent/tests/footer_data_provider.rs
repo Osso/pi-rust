@@ -283,6 +283,27 @@ async fn does_not_notify_listeners_when_reftable_updates_keep_the_same_branch() 
 }
 
 #[tokio::test]
+async fn refreshes_when_a_linked_worktrees_own_reftable_changes() {
+    let temp = temp_dir("worktree-own-reftable");
+    let fixture = create_reftable_worktree(&temp);
+    let own_reftable = temp.join("repo/.git/worktrees/src/reftable");
+    fs::create_dir_all(&own_reftable).unwrap();
+    fs::write(own_reftable.join("tables.list"), "0\n").unwrap();
+    let git = StubGit::new(Some("main"));
+    let provider = FooterDataProvider::with_git_runner(
+        JsString::from(fixture.worktree_dir.to_str().expect("fixture path must be UTF-8")),
+        git.clone(),
+    );
+    assert_eq!(provider.get_git_branch().as_ref(), Some(&JsString::from("main")));
+
+    git.set_branch(Some("feature"));
+    fs::write(own_reftable.join("tables.list"), "1\n").unwrap();
+    wait_for(|| provider.get_git_branch().as_ref() == Some(&JsString::from("feature"))).await;
+    provider.dispose();
+    fs::remove_dir_all(temp).unwrap();
+}
+
+#[tokio::test]
 async fn debounces_rapid_reftable_updates_into_a_single_async_refresh() {
     let temp = temp_dir("debounce");
     let fixture = create_reftable_worktree(&temp);
