@@ -354,10 +354,8 @@ fn differential_token_validation_precedes_disabled_flag() {
     assert_eq!(json!(actual), expected);
 }
 
-#[test]
-fn differential_find_cut_point_and_turn_start() {
-    let mut oracle = Oracle::new();
-    let cases = json!([
+fn find_cut_point_cases() -> Value {
+    json!([
         { "entries": linear_entries(), "startIndex": 0, "endIndex": 12, "keepRecentMessages": 3 },
         { "entries": linear_entries(), "startIndex": 0, "endIndex": 12, "keepRecentMessages": 10 },
         {
@@ -415,8 +413,13 @@ fn differential_find_cut_point_and_turn_start() {
             "endIndex": 5,
             "keepRecentMessages": 2,
         },
-    ]);
+    ])
+}
 
+#[test]
+fn differential_find_cut_point_and_turn_start() {
+    let mut oracle = Oracle::new();
+    let cases = find_cut_point_cases();
     for case in cases.as_array().unwrap() {
         let expected = oracle.request(
             COMPACTION,
