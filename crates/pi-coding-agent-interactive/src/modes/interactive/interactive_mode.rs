@@ -8367,10 +8367,11 @@ impl InteractiveMode {
         let Some(command) = text.strip_prefix('/') else {
             return false;
         };
+        // `/^\/(\S*)/`: the name ends at the first whitespace, so `/ name` has an empty name.
         let name = command
             .units()
             .split(|unit| pi_js_compat::string::is_js_whitespace_unit(*unit))
-            .find(|part| !part.is_empty())
+            .next()
             .map(|part| JsString::from_utf16(part.to_vec()))
             .unwrap_or_default();
         self.session().extension_runner().get_command(name).is_some()
@@ -23752,6 +23753,18 @@ mod ui_tests {
         )
         .await;
         (mode, terminal, temp, outcome, calls)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn extension_command_name_ends_at_the_first_whitespace_like_frozen() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _temp, _outcome, _calls) = build_mode_with_restart_extension().await;
+                assert!(mode.is_extension_command(&"/restart-test".into()));
+                assert!(mode.is_extension_command(&"/restart-test\targ".into()));
+                assert!(!mode.is_extension_command(&"/ restart-test".into()));
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
