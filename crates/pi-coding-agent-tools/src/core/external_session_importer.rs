@@ -191,10 +191,14 @@ fn list_jsonl_files(root: &JsString) -> Result<Vec<JsString>, SessionManagerErro
     let mut pending = vec![root.clone()];
     while let Some(dir) = pending.pop() {
         let encoded_dir = encode_node_utf8(&dir);
-        let entries = fs::read_dir(&encoded_dir)
-            .map_err(|error| SessionManagerError::new(node_fs_error(&error, "scandir", &dir)))?;
+        let scan_error = |error| SessionManagerError::new(node_fs_error(&error, "scandir", &dir));
+        let mut entries = fs::read_dir(&encoded_dir)
+            .map_err(scan_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(scan_error)?;
+        // libuv scandir sorts raw names before Node decodes them, so the first matching alias is stable.
+        entries.sort_by_key(fs::DirEntry::file_name);
         for entry in entries {
-            let entry = entry.map_err(|error| SessionManagerError::new(node_fs_error(&error, "scandir", &dir)))?;
             let file_type = entry
                 .file_type()
                 .map_err(|error| SessionManagerError::new(node_fs_error(&error, "scandir", &dir)))?;

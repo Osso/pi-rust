@@ -68,6 +68,30 @@ fn claude_import_preserves_lone_surrogates_in_cwd_and_text() {
 }
 
 #[test]
+fn ambiguous_alias_prefix_selects_the_first_source_in_sorted_directory_order_like_node() {
+    let home = TempDir::new().expect("home");
+    let sessions = TempDir::new().expect("sessions");
+    for suffix in ["h", "g", "f", "e", "d", "c", "b", "a"] {
+        let id = format!("abc-{suffix}");
+        let record = json!({
+            "sessionId": id,
+            "message": {"role": "user", "content": format!("prompt {suffix}")},
+        });
+        write_source(
+            home.path(),
+            &format!(".claude/projects/p/{id}.jsonl"),
+            &[&record.to_string()],
+        );
+    }
+
+    let imported = import_external_session_alias(&"claude/abc".into(), &options(&home, &sessions))
+        .expect("import")
+        .expect("found");
+
+    assert_eq!(imported.id, "claude-abc-a");
+}
+
+#[test]
 fn claude_import_omits_sidechain_records() {
     let home = TempDir::new().expect("home");
     let sessions = TempDir::new().expect("sessions");

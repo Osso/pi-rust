@@ -52,3 +52,5 @@ VERIFIED (source diff): Claude JSONL records with `isSidechain === true` are exc
 Importer read/scandir/mkdir/open error helpers receive original native path/dir;
 only the concrete FS operation uses its encoded argument. A missing raw-name
 import file fixture checks error text retains original units. VERIFIED: `missing_import_file_error_keeps_original_raw_path` passes 1/1.
+
+Bug hunt 2026-11-28: listJsonlFiles visits entries in libuv scandir (sorted raw name) order, so an ambiguous alias prefix selects the same source as frozen. Proof: `ambiguous_alias_prefix_selects_the_first_source_in_sorted_directory_order_like_node`.
