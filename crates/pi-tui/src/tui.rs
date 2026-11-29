@@ -2892,7 +2892,7 @@ fn commit_deleted_lines(
                 height,
             );
             full_render(base, state, new_lines, cursor_pos, width, height, true);
-            true
+            return true;
         }
         let mut buffer = JsString::from("\x1b[?2026h");
         buffer.push_str(delete_changed_kitty_images(
@@ -2920,7 +2920,7 @@ fn commit_deleted_lines(
                 height,
             );
             full_render(base, state, new_lines, cursor_pos, width, height, true);
-            true
+            return true;
         }
         let clear_start_offset = usize::from(!new_lines.is_empty());
         if extra_lines > 0 && clear_start_offset > 0 {
