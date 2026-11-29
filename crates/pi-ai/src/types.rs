@@ -109,6 +109,23 @@ pub enum ModelThinkingLevel {
     Ultra,
 }
 
+impl ModelThinkingLevel {
+    /// Parses a lowercase level name; unknown names are `None`.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "off" => Some(Self::Off),
+            "minimal" => Some(Self::Minimal),
+            "low" => Some(Self::Low),
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            "xhigh" => Some(Self::Xhigh),
+            "max" => Some(Self::Max),
+            "ultra" => Some(Self::Ultra),
+            _ => None,
+        }
+    }
+}
+
 mod thinking_level_map;
 pub use thinking_level_map::ThinkingLevelMap;
 

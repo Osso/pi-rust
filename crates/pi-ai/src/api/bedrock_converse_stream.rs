@@ -39,7 +39,7 @@ use crate::utils::event_stream::{
 use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::headers::provider_headers_to_record;
 use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
-use crate::utils::provider_env::get_provider_env_value;
+use crate::utils::provider_env::{get_provider_env_value, resolve_cache_retention};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::base64;
 use pi_js_compat::date::date_parse;
@@ -454,16 +454,6 @@ async fn apply_on_payload(on_payload: &OnPayload, payload: JsValue, model: &Mode
         Ok(None) => Ok(payload),
         Err(error) => Err(BedrockError::other(error.message)),
     }
-}
-
-fn resolve_cache_retention(cache_retention: Option<CacheRetention>, env: Option<&ProviderEnv>) -> CacheRetention {
-    if let Some(cache_retention) = cache_retention {
-        return cache_retention;
-    }
-    if get_provider_env_value("PI_CACHE_RETENTION", env).is_some_and(|value| value == "long") {
-        return CacheRetention::Long;
-    }
-    CacheRetention::Short
 }
 
 fn build_command_input(

@@ -20,9 +20,7 @@ use crate::api::openai_sdk::{
 };
 use crate::api::simple_options::{build_base_options, model_thinking_level, model_thinking_level_name};
 use crate::models::clamp_thinking_level;
-use crate::request::{
-    BoxFuture, CallbackError, ProviderRequestOptions, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis,
-};
+use crate::request::{BoxFuture, CallbackError, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis};
 use crate::types::{AssistantMessage, Context, ErrorReason, Model, ModelThinkingLevel, ProviderResponse, StopReason};
 use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_message_event_stream};
 use crate::utils::headers::headers_to_record;
@@ -163,34 +161,6 @@ fn resolve_azure_config(
     Ok((normalize_azure_base_url(&resolved_base_url)?, api_version))
 }
 
-fn thinking_level_from_str(value: &str) -> Option<ModelThinkingLevel> {
-    match value {
-        "off" => Some(ModelThinkingLevel::Off),
-        "minimal" => Some(ModelThinkingLevel::Minimal),
-        "low" => Some(ModelThinkingLevel::Low),
-        "medium" => Some(ModelThinkingLevel::Medium),
-        "high" => Some(ModelThinkingLevel::High),
-        "xhigh" => Some(ModelThinkingLevel::Xhigh),
-        "max" => Some(ModelThinkingLevel::Max),
-        "ultra" => Some(ModelThinkingLevel::Ultra),
-        _ => None,
-    }
-}
-
-// Frozen281: selected native string ?? requested effort, without scalar projection.
-fn mapped_effort(model: &Model, effort: &str) -> JsString {
-    thinking_level_from_str(effort)
-        .and_then(|level| {
-            model
-                .thinking_level_map
-                .as_ref()
-                .and_then(|map| map.get(&level))
-                .cloned()
-                .flatten()
-        })
-        .unwrap_or_else(|| effort.into())
-}
-
 // Frozen288-290: explicit null disables; absent off defaults to "none".
 fn off_effort(model: &Model) -> Option<JsString> {
     let Some(map) = model.thinking_level_map.as_ref() else {
@@ -250,7 +220,7 @@ pub fn build_params(
             let effort = options
                 .reasoning_effort
                 .as_deref()
-                .map(|effort| mapped_effort(model, effort))
+                .map(|effort| crate::api::openai_responses_shared::mapped_effort(model, effort))
                 .unwrap_or_else(|| "medium".into());
             let summary = options.reasoning_summary.clone().unwrap_or_else(|| "auto".into());
             params.insert(
@@ -343,18 +313,6 @@ impl Failure {
     }
 }
 
-fn retry_options(options: &ProviderRequestOptions) -> ProviderRetryOptions {
-    ProviderRetryOptions {
-        max_retries: options
-            .max_retries
-            .filter(|retries| *retries > 0.0)
-            .map(|retries| retries as usize)
-            .unwrap_or(0),
-        max_retry_delay_ms: Some(0.0),
-        signal: options.signal.clone(),
-    }
-}
-
 async fn run_stream(
     model: &Model,
     context: &Context,
@@ -395,7 +353,7 @@ async fn run_stream(
             let signal = signal.clone();
             async move { client.create_response_stream(params, signal).await }
         },
-        retry_options(&stream_options.request),
+        ProviderRetryOptions::from_request(&stream_options.request),
     )
     .await
     .map_err(|error| Failure::Request(Box::new(error)))?;

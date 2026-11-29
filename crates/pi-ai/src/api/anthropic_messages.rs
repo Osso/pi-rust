@@ -37,7 +37,7 @@ use crate::utils::event_stream::{
 use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::headers::headers_to_record;
 use crate::utils::json_parse::{parse_json_with_repair, parse_streaming_json, parse_tool_call_arguments};
-use crate::utils::provider_env::get_provider_env_value;
+use crate::utils::provider_env::resolve_cache_retention;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
 use crate::utils::retry_after::{get_error_retry_after_ms, get_retry_after_ms_from_text};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
@@ -189,19 +189,6 @@ fn from_claude_code_name(name: &str, tools: Option<&[Tool]>) -> String {
         .flatten()
         .find(|tool| tool.name.to_ascii_lowercase() == lower)
         .map_or_else(|| name.to_owned(), |tool| tool.name.clone())
-}
-
-fn resolve_cache_retention(
-    cache_retention: Option<CacheRetention>,
-    env: Option<&crate::types::ProviderEnv>,
-) -> CacheRetention {
-    if let Some(cache_retention) = cache_retention {
-        return cache_retention;
-    }
-    if get_provider_env_value("PI_CACHE_RETENTION", env).is_some_and(|value| value == "long") {
-        return CacheRetention::Long;
-    }
-    CacheRetention::Short
 }
 
 fn get_cache_control(

@@ -91,6 +91,21 @@ pub struct ProviderRetryOptions {
     pub signal: Option<AbortSignal>,
 }
 
+impl ProviderRetryOptions {
+    /// SDK request options: positive `maxRetries` (default 0), no retry delay, the request signal.
+    pub(crate) fn from_request(options: &crate::request::ProviderRequestOptions) -> Self {
+        Self {
+            max_retries: options
+                .max_retries
+                .filter(|retries| *retries > 0.0)
+                .map(|retries| retries as usize)
+                .unwrap_or(0),
+            max_retry_delay_ms: Some(0.0),
+            signal: options.signal.clone(),
+        }
+    }
+}
+
 /// Reproduces the OpenAI/Anthropic SDK retry policy with an abortable sleep.
 pub async fn retry_provider_request<T, E, F, Fut>(
     mut request: F,

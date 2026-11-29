@@ -26,3 +26,17 @@ pub fn resolve_provider_env_value(
         .cloned();
     scoped.or_else(|| process_env(name).filter(|value| !value.is_empty()).map(JsString::from))
 }
+
+/// Explicit cache retention, else `PI_CACHE_RETENTION=long`, else short.
+pub(crate) fn resolve_cache_retention(
+    cache_retention: Option<crate::types::CacheRetention>,
+    env: Option<&ProviderEnv>,
+) -> crate::types::CacheRetention {
+    if let Some(cache_retention) = cache_retention {
+        return cache_retention;
+    }
+    if get_provider_env_value("PI_CACHE_RETENTION", env).is_some_and(|value| value == "long") {
+        return crate::types::CacheRetention::Long;
+    }
+    crate::types::CacheRetention::Short
+}

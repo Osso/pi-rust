@@ -18,16 +18,14 @@ use crate::api::openai_responses_shared::{
 use crate::api::openai_sdk::{SdkClient, SdkClientConfig, SdkError, format_request_error, format_sdk_error};
 use crate::api::simple_options::{build_base_options, model_thinking_level, model_thinking_level_name};
 use crate::models::clamp_thinking_level;
-use crate::request::{
-    BoxFuture, CallbackError, ProviderRequestOptions, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis,
-};
+use crate::request::{BoxFuture, CallbackError, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis};
 use crate::types::{
     AssistantMessage, CacheRetention, CompatFields, Context, ErrorReason, Model, ModelCompat, ModelThinkingLevel,
-    ProviderEnv, ProviderHeaders, ProviderResponse, Usage,
+    ProviderHeaders, ProviderResponse, Usage,
 };
 use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_message_event_stream};
 use crate::utils::headers::headers_to_record;
-use crate::utils::provider_env::get_provider_env_value;
+use crate::utils::provider_env::resolve_cache_retention;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
 use crate::utils::retry_after::{get_error_retry_after_ms, get_retry_after_ms_from_text};
 use pi_js_compat::number::js_number_value;
@@ -98,46 +96,8 @@ fn get_client_api_key(
     Err(format!("No API key for provider: {provider}"))
 }
 
-fn resolve_cache_retention(cache_retention: Option<CacheRetention>, env: Option<&ProviderEnv>) -> CacheRetention {
-    if let Some(cache_retention) = cache_retention {
-        return cache_retention;
-    }
-    if get_provider_env_value("PI_CACHE_RETENTION", env).is_some_and(|value| value == "long") {
-        return CacheRetention::Long;
-    }
-    CacheRetention::Short
-}
-
 fn get_prompt_cache_retention(compat: &ResolvedCompat, cache_retention: CacheRetention) -> Option<&'static str> {
     (cache_retention == CacheRetention::Long && compat.supports_long_cache_retention).then_some("24h")
-}
-
-fn thinking_level_from_str(value: &str) -> Option<ModelThinkingLevel> {
-    match value {
-        "off" => Some(ModelThinkingLevel::Off),
-        "minimal" => Some(ModelThinkingLevel::Minimal),
-        "low" => Some(ModelThinkingLevel::Low),
-        "medium" => Some(ModelThinkingLevel::Medium),
-        "high" => Some(ModelThinkingLevel::High),
-        "xhigh" => Some(ModelThinkingLevel::Xhigh),
-        "max" => Some(ModelThinkingLevel::Max),
-        "ultra" => Some(ModelThinkingLevel::Ultra),
-        _ => None,
-    }
-}
-
-// Frozen253: selected native string ?? requested effort, without scalar projection.
-fn mapped_effort(model: &Model, effort: &str) -> JsString {
-    thinking_level_from_str(effort)
-        .and_then(|level| {
-            model
-                .thinking_level_map
-                .as_ref()
-                .and_then(|map| map.get(&level))
-                .cloned()
-                .flatten()
-        })
-        .unwrap_or_else(|| effort.into())
 }
 
 // Frozen260-262: explicit null disables; absent off defaults to "none".
@@ -214,7 +174,7 @@ pub fn build_params(
             let effort = options
                 .reasoning_effort
                 .as_deref()
-                .map(|effort| mapped_effort(model, effort))
+                .map(|effort| crate::api::openai_responses_shared::mapped_effort(model, effort))
                 .unwrap_or_else(|| "medium".into());
             let summary = options.reasoning_summary.clone().unwrap_or_else(|| "auto".into());
             params.insert(
@@ -355,18 +315,6 @@ impl Failure {
     }
 }
 
-fn retry_options(options: &ProviderRequestOptions) -> ProviderRetryOptions {
-    ProviderRetryOptions {
-        max_retries: options
-            .max_retries
-            .filter(|retries| *retries > 0.0)
-            .map(|retries| retries as usize)
-            .unwrap_or(0),
-        max_retry_delay_ms: Some(0.0),
-        signal: options.signal.clone(),
-    }
-}
-
 async fn run_stream(
     model: &Model,
     context: &Context,
@@ -409,7 +357,7 @@ async fn run_stream(
             let signal = signal.clone();
             async move { client.create_response_stream(params, signal).await }
         },
-        retry_options(&stream_options.request),
+        ProviderRetryOptions::from_request(&stream_options.request),
     )
     .await
     .map_err(|error| Failure::Request(Box::new(error)))?;

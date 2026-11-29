@@ -17,13 +17,11 @@ use crate::api::openai_sdk::{SdkClient, SdkClientConfig, SdkError, format_reques
 use crate::api::simple_options::{build_base_options, model_thinking_level, model_thinking_level_name};
 use crate::api::transform_messages::transform_messages_with;
 use crate::models::{calculate_cost, clamp_thinking_level};
-use crate::request::{
-    BoxFuture, CallbackError, ProviderRequestOptions, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis,
-};
+use crate::request::{BoxFuture, CallbackError, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis};
 use crate::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, CacheControlFormat, CacheRetention, CompatFields,
     Context, DoneReason, ErrorReason, ImageContent, MaxTokensField, Message, Model, ModelCompat, ModelThinkingLevel,
-    OpenAICompletionsCompat, ProviderEnv, ProviderHeaders, ProviderResponse, StopReason, TextContent, ThinkingBudgets,
+    OpenAICompletionsCompat, ProviderHeaders, ProviderResponse, StopReason, TextContent, ThinkingBudgets,
     ThinkingContent, ThinkingFormat, Tool, ToolCall, Usage, UsageCost, spread_compat_properties,
 };
 use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_message_event_stream};
@@ -31,7 +29,7 @@ use crate::utils::hash::{sanitize_and_truncate_tool_call_id, truncate_with_hash}
 use crate::utils::headers::headers_to_record;
 use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
 use crate::utils::openrouter_cost::apply_openrouter_reported_cost;
-use crate::utils::provider_env::get_provider_env_value;
+use crate::utils::provider_env::resolve_cache_retention;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::number::js_number_value;
@@ -80,16 +78,6 @@ pub struct ResolvedOpenAICompletionsCompat {
     pub cache_control_format: Option<CacheControlFormat>,
     pub send_session_affinity_headers: bool,
     pub supports_long_cache_retention: bool,
-}
-
-fn resolve_cache_retention(cache_retention: Option<CacheRetention>, env: Option<&ProviderEnv>) -> CacheRetention {
-    if let Some(cache_retention) = cache_retention {
-        return cache_retention;
-    }
-    if get_provider_env_value("PI_CACHE_RETENTION", env).is_some_and(|value| value == "long") {
-        return CacheRetention::Long;
-    }
-    CacheRetention::Short
 }
 
 fn detect_compat(model: &Model) -> ResolvedOpenAICompletionsCompat {
@@ -790,20 +778,6 @@ fn add_cache_control_to_text_content(message: &mut JsValue, cache_control: &Cach
 // Params
 // =============================================================================
 
-fn thinking_level_from_str(value: &str) -> Option<ModelThinkingLevel> {
-    match value {
-        "off" => Some(ModelThinkingLevel::Off),
-        "minimal" => Some(ModelThinkingLevel::Minimal),
-        "low" => Some(ModelThinkingLevel::Low),
-        "medium" => Some(ModelThinkingLevel::Medium),
-        "high" => Some(ModelThinkingLevel::High),
-        "xhigh" => Some(ModelThinkingLevel::Xhigh),
-        "max" => Some(ModelThinkingLevel::Max),
-        "ultra" => Some(ModelThinkingLevel::Ultra),
-        _ => None,
-    }
-}
-
 // Frozen607/729: lookup preserves missing, explicit null and native string units.
 fn map_value(model: &Model, level: ModelThinkingLevel) -> Option<Option<JsString>> {
     model
@@ -816,7 +790,7 @@ fn map_value(model: &Model, level: ModelThinkingLevel) -> Option<Option<JsString
 /// `map[level] ?? fallback` for a requested effort string.
 fn nullish_effort(model: &Model, effort: &str) -> JsString {
     // Frozen633/640/657/662/668 uses ??, not truthiness.
-    thinking_level_from_str(effort)
+    ModelThinkingLevel::parse(effort)
         .and_then(|level| map_value(model, level))
         .flatten()
         .unwrap_or_else(|| effort.into())
@@ -841,7 +815,7 @@ fn insert_nullish_reasoning_effort(
 /// `map[level]` where a missing key falls back to the requested effort and an
 /// explicit `null` stays `None`.
 fn strict_effort(model: &Model, effort: &str) -> Option<JsString> {
-    match thinking_level_from_str(effort).and_then(|level| map_value(model, level)) {
+    match ModelThinkingLevel::parse(effort).and_then(|level| map_value(model, level)) {
         None => Some(effort.into()),
         Some(value) => value,
     }
@@ -1041,7 +1015,7 @@ fn insert_chat_effort_params(
         }
     } else if compat.thinking_format == ThinkingFormat::AntLing && model.reasoning && effort.is_some() {
         if let Some(mapped) = effort
-            .and_then(thinking_level_from_str)
+            .and_then(ModelThinkingLevel::parse)
             .and_then(|level| map_value(model, level))
             .flatten()
         {
@@ -1687,18 +1661,6 @@ fn done_reason(stop_reason: StopReason) -> Option<DoneReason> {
 // Stream entry points
 // =============================================================================
 
-fn retry_options(options: &ProviderRequestOptions) -> ProviderRetryOptions {
-    ProviderRetryOptions {
-        max_retries: options
-            .max_retries
-            .filter(|retries| *retries > 0.0)
-            .map(|retries| retries as usize)
-            .unwrap_or(0),
-        max_retry_delay_ms: Some(0.0),
-        signal: options.signal.clone(),
-    }
-}
-
 async fn run_stream(
     model: &Model,
     context: &Context,
@@ -1740,7 +1702,7 @@ async fn run_stream(
             let signal = signal.clone();
             async move { client.create_chat_completion_stream(params, signal).await }
         },
-        retry_options(&stream_options.request),
+        ProviderRetryOptions::from_request(&stream_options.request),
     )
     .await
     .map_err(|error| CompletionsFailure::Request(Box::new(error)))?;

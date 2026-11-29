@@ -1700,6 +1700,20 @@ pub fn cancelled(signal: Option<&AbortSignal>) -> bool {
     signal.is_some_and(AbortSignal::aborted)
 }
 
+/// Selected native effort string from the model's thinking-level map, else the requested effort.
+pub(crate) fn mapped_effort(model: &crate::types::Model, effort: &str) -> pi_js_compat::js_json::JsString {
+    crate::types::ModelThinkingLevel::parse(effort)
+        .and_then(|level| {
+            model
+                .thinking_level_map
+                .as_ref()
+                .and_then(|map| map.get(&level))
+                .cloned()
+                .flatten()
+        })
+        .unwrap_or_else(|| effort.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
