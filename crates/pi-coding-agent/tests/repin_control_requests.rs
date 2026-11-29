@@ -400,59 +400,7 @@ fn supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways() 
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     let deadline =
         pi_coding_agent::utils::iso_time::format_iso_millis(pi_js_compat::date::js_now_millis() as i64 + 3_600_000);
-    let route_wire = r#"{"sessionId":"asker-rust","agentId":null,"requestId":"route-rust","host":"asker-host","future":{"counter":3}}"#;
-    let route_value = js_json::parse_lossless(route_wire).unwrap();
-    let route: SupervisorReplyRoute = js_json::from_value(&route_value).unwrap();
-    let native_id = post_supervisor_request(
-        path,
-        &PostSupervisorRequestInput {
-            sender_session_id: route.session_id.clone(),
-            project_id: "project".into(),
-            kind: SupervisorRequestKind::Question,
-            payload: js_json::parse_lossless(r#"{"questions":[{"question":"Which runner?"}]}"#)
-                .unwrap()
-                .as_object()
-                .unwrap()
-                .clone(),
-            reply_to: Some(route_value.clone()),
-            deadline_at: deadline.clone(),
-        },
-    )
-    .unwrap();
-    let native_row = read_supervisor_request(path, native_id).unwrap().unwrap();
-    assert_eq!(native_row.reply_to, Some(route_value.clone()));
-    let peer_wire = call(&mut source, "readSupervisorRequest", json!([path, native_id]));
-    assert_eq!(peer_wire["replyTo"], js_json::parse_lossless(route_wire).unwrap());
-    let native_public = js_json::stringify_lossless(&js_json::to_value(&native_row).unwrap());
-    let peer_public = source.request(&json!({"id":7,"steps":[
-        {"op":"callWire","args":["readSupervisorRequest",js_json::stringify_lossless(&json!([path,native_id]))]}
-    ]}));
-    assert_eq!(peer_public["output"][0]["value"].as_string().unwrap(), &native_public);
-    let raw_route = source.request(&json!({"id":8,"steps":[
-        {"op":"fixtureSql","args":[path,"SELECT reply_to_json FROM supervisor_requests WHERE id = ?",[native_id]]}
-    ]}));
-    assert_eq!(raw_route["output"][0]["value"][0]["reply_to_json"], json!(route_wire));
-    assert_eq!(
-        call(
-            &mut source,
-            "cancelSupervisorRequest",
-            json!([
-                path,
-                js_json::parse_lossless(route_wire).unwrap(),
-                "cancelled by source"
-            ]),
-        ),
-        json!(true)
-    );
-    assert_eq!(
-        read_supervisor_request(path, native_id).unwrap().unwrap().status,
-        SupervisorRequestStatus::Cancelled
-    );
-    assert_eq!(
-        call(&mut source, "readSupervisorRequest", json!([path, native_id]))["response"],
-        json!({"kind":"error","reason":"cancelled by source"})
-    );
-
+    assert_native_route_cancelled_by_source(&mut source, path, &deadline);
     let source_route_wire = r#"{"sessionId":"asker-source","agentId":null,"requestId":"route-source","host":"peer-host","future":{"marker":"keep"}}"#;
     let source_route = js_json::parse_lossless(source_route_wire).unwrap();
     let source_id = call(
@@ -521,9 +469,24 @@ fn supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways() 
     assert_eq!(source_cancelled["status"], json!("cancelled"));
     assert_eq!(source_cancelled["response"], local_answer);
 
+    assert_completed_route_refuses_cancellation(&mut source, path, &deadline);
+    for response in [
+        r#"{"kind":"answer","answers":{"Which format?":{"answer":"JSONL","reason":"The protocol uses JSONL."}}}"#,
+        r#"{"kind":"escalate","reason":"The user must choose."}"#,
+    ] {
+        let response = js_json::parse_lossless(response).unwrap();
+        let typed: SupervisorResponse = js_json::from_value(&response).unwrap();
+        assert_eq!(
+            js_json::stringify_lossless(&js_json::to_value(&typed).unwrap()),
+            js_json::stringify_lossless(&response)
+        );
+    }
+}
+
+fn assert_completed_route_refuses_cancellation(source: &mut oracle::TsOracle, path: &str, deadline: &str) {
     let completed_route = json!({"sessionId":"asker-completed","agentId":null,"requestId":"completed-question"});
     let completed_id = call(
-        &mut source,
+        source,
         "postSupervisorRequest",
         json!([path, {
             "senderSessionId":"asker-completed",
@@ -556,24 +519,67 @@ fn supervisor_question_routes_and_cancellation_match_frozen_storage_both_ways() 
         read_supervisor_request(path, completed_id).unwrap().unwrap().status,
         SupervisorRequestStatus::Completed
     );
-    let source_completed = call(&mut source, "readSupervisorRequest", json!([path, completed_id]));
+    let source_completed = call(source, "readSupervisorRequest", json!([path, completed_id]));
     assert_eq!(source_completed["status"], json!("completed"));
     assert_eq!(
         source_completed["response"].to_serde().unwrap(),
         answer.to_serde().unwrap()
     );
+}
 
-    for response in [
-        r#"{"kind":"answer","answers":{"Which format?":{"answer":"JSONL","reason":"The protocol uses JSONL."}}}"#,
-        r#"{"kind":"escalate","reason":"The user must choose."}"#,
-    ] {
-        let response = js_json::parse_lossless(response).unwrap();
-        let typed: SupervisorResponse = js_json::from_value(&response).unwrap();
-        assert_eq!(
-            js_json::stringify_lossless(&js_json::to_value(&typed).unwrap()),
-            js_json::stringify_lossless(&response)
-        );
-    }
+fn assert_native_route_cancelled_by_source(source: &mut oracle::TsOracle, path: &str, deadline: &str) {
+    let route_wire = r#"{"sessionId":"asker-rust","agentId":null,"requestId":"route-rust","host":"asker-host","future":{"counter":3}}"#;
+    let route_value = js_json::parse_lossless(route_wire).unwrap();
+    let route: SupervisorReplyRoute = js_json::from_value(&route_value).unwrap();
+    let native_id = post_supervisor_request(
+        path,
+        &PostSupervisorRequestInput {
+            sender_session_id: route.session_id.clone(),
+            project_id: "project".into(),
+            kind: SupervisorRequestKind::Question,
+            payload: js_json::parse_lossless(r#"{"questions":[{"question":"Which runner?"}]}"#)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .clone(),
+            reply_to: Some(route_value.clone()),
+            deadline_at: deadline.to_owned(),
+        },
+    )
+    .unwrap();
+    let native_row = read_supervisor_request(path, native_id).unwrap().unwrap();
+    assert_eq!(native_row.reply_to, Some(route_value.clone()));
+    let peer_wire = call(source, "readSupervisorRequest", json!([path, native_id]));
+    assert_eq!(peer_wire["replyTo"], js_json::parse_lossless(route_wire).unwrap());
+    let native_public = js_json::stringify_lossless(&js_json::to_value(&native_row).unwrap());
+    let peer_public = source.request(&json!({"id":7,"steps":[
+        {"op":"callWire","args":["readSupervisorRequest",js_json::stringify_lossless(&json!([path,native_id]))]}
+    ]}));
+    assert_eq!(peer_public["output"][0]["value"].as_string().unwrap(), &native_public);
+    let raw_route = source.request(&json!({"id":8,"steps":[
+        {"op":"fixtureSql","args":[path,"SELECT reply_to_json FROM supervisor_requests WHERE id = ?",[native_id]]}
+    ]}));
+    assert_eq!(raw_route["output"][0]["value"][0]["reply_to_json"], json!(route_wire));
+    assert_eq!(
+        call(
+            source,
+            "cancelSupervisorRequest",
+            json!([
+                path,
+                js_json::parse_lossless(route_wire).unwrap(),
+                "cancelled by source"
+            ]),
+        ),
+        json!(true)
+    );
+    assert_eq!(
+        read_supervisor_request(path, native_id).unwrap().unwrap().status,
+        SupervisorRequestStatus::Cancelled
+    );
+    assert_eq!(
+        call(source, "readSupervisorRequest", json!([path, native_id]))["response"],
+        json!({"kind":"error","reason":"cancelled by source"})
+    );
 }
 
 #[test]
@@ -582,100 +588,8 @@ fn question_listing_and_user_answers_match_frozen_source_both_ways() {
     let path = temporary.path().join("control.sqlite").display().to_string();
     assert!(read_supervisor_request(&path, -1).unwrap().is_none());
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
-    let deadline = "2099-01-01T00:00:00.000Z";
-    let payload = json!({"questions":[{"question":"Which runner?"}]});
-
-    let source_escalated_id = call(
-        &mut source,
-        "postSupervisorRequest",
-        json!([path, {
-            "senderSessionId":"source-asker",
-            "projectId":"project",
-            "kind":"question",
-            "payload":payload.clone(),
-            "deadlineAt":deadline
-        }]),
-    )
-    .as_f64()
-    .unwrap() as i64;
-    assert_eq!(
-        call(
-            &mut source,
-            "claimNextSupervisorRequest",
-            json!([path, "source-escalated-claim"])
-        )["id"],
-        json!(source_escalated_id)
-    );
-    call(
-        &mut source,
-        "completeSupervisorRequest",
-        json!([path,source_escalated_id,"source-escalated-claim",{"kind":"escalate","reason":"The user must choose."}]),
-    );
-
-    let native_escalated_id = post_supervisor_request(
-        &path,
-        &PostSupervisorRequestInput {
-            sender_session_id: "native-asker".into(),
-            project_id: "project".into(),
-            kind: SupervisorRequestKind::Question,
-            payload: payload.as_object().unwrap().clone(),
-            reply_to: None,
-            deadline_at: deadline.into(),
-        },
-    )
-    .unwrap();
-    let native_claim = claim_next_supervisor_request(&path, &"native-escalated-claim".into())
-        .unwrap()
-        .unwrap();
-    assert_eq!(native_claim.id, native_escalated_id);
-    complete_supervisor_request(
-        &path,
-        native_escalated_id,
-        &"native-escalated-claim".into(),
-        &json!({"kind":"escalate","reason":"The user must choose."}),
-    )
-    .unwrap();
-
-    let source_escalated_again_id = call(
-        &mut source,
-        "postSupervisorRequest",
-        json!([path, {
-            "senderSessionId":"source-asker-2",
-            "projectId":"project",
-            "kind":"question",
-            "payload":payload.clone(),
-            "deadlineAt":deadline
-        }]),
-    )
-    .as_f64()
-    .unwrap() as i64;
-    assert_eq!(
-        call(
-            &mut source,
-            "claimNextSupervisorRequest",
-            json!([path, "source-escalated-claim-2"])
-        )["id"],
-        json!(source_escalated_again_id)
-    );
-    call(
-        &mut source,
-        "completeSupervisorRequest",
-        json!([path,source_escalated_again_id,"source-escalated-claim-2",{"kind":"escalate","reason":"The user must choose."}]),
-    );
-    let source_pending_id = call(
-        &mut source,
-        "postSupervisorRequest",
-        json!([path, {
-            "senderSessionId":"source-asker-3",
-            "projectId":"project",
-            "kind":"question",
-            "payload":payload,
-            "deadlineAt":deadline
-        }]),
-    )
-    .as_f64()
-    .unwrap() as i64;
-
+    let (source_escalated_id, native_escalated_id, source_escalated_again_id, source_pending_id) =
+        seed_question_listing(&mut source, &path);
     let source_answers = json!({"Which runner?":"vitest"});
     let source_answered = call(
         &mut source,
@@ -706,6 +620,108 @@ fn question_listing_and_user_answers_match_frozen_source_both_ways() {
     assert_eq!(rows[2]["status"], json!("completed"));
     assert_eq!(rows[3]["id"], json!(source_escalated_id));
     assert_eq!(rows[3]["status"], json!("completed"));
+}
+
+fn seed_question_listing(source: &mut oracle::TsOracle, path: &str) -> (i64, i64, i64, i64) {
+    let deadline = "2099-01-01T00:00:00.000Z";
+    let payload = json!({"questions":[{"question":"Which runner?"}]});
+
+    let source_escalated_id = call(
+        source,
+        "postSupervisorRequest",
+        json!([path, {
+            "senderSessionId":"source-asker",
+            "projectId":"project",
+            "kind":"question",
+            "payload":payload.clone(),
+            "deadlineAt":deadline
+        }]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    assert_eq!(
+        call(
+            source,
+            "claimNextSupervisorRequest",
+            json!([path, "source-escalated-claim"])
+        )["id"],
+        json!(source_escalated_id)
+    );
+    call(
+        source,
+        "completeSupervisorRequest",
+        json!([path,source_escalated_id,"source-escalated-claim",{"kind":"escalate","reason":"The user must choose."}]),
+    );
+
+    let native_escalated_id = post_supervisor_request(
+        path,
+        &PostSupervisorRequestInput {
+            sender_session_id: "native-asker".into(),
+            project_id: "project".into(),
+            kind: SupervisorRequestKind::Question,
+            payload: payload.as_object().unwrap().clone(),
+            reply_to: None,
+            deadline_at: deadline.into(),
+        },
+    )
+    .unwrap();
+    let native_claim = claim_next_supervisor_request(path, &"native-escalated-claim".into())
+        .unwrap()
+        .unwrap();
+    assert_eq!(native_claim.id, native_escalated_id);
+    complete_supervisor_request(
+        path,
+        native_escalated_id,
+        &"native-escalated-claim".into(),
+        &json!({"kind":"escalate","reason":"The user must choose."}),
+    )
+    .unwrap();
+
+    let source_escalated_again_id = call(
+        source,
+        "postSupervisorRequest",
+        json!([path, {
+            "senderSessionId":"source-asker-2",
+            "projectId":"project",
+            "kind":"question",
+            "payload":payload.clone(),
+            "deadlineAt":deadline
+        }]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    assert_eq!(
+        call(
+            source,
+            "claimNextSupervisorRequest",
+            json!([path, "source-escalated-claim-2"])
+        )["id"],
+        json!(source_escalated_again_id)
+    );
+    call(
+        source,
+        "completeSupervisorRequest",
+        json!([path,source_escalated_again_id,"source-escalated-claim-2",{"kind":"escalate","reason":"The user must choose."}]),
+    );
+    let source_pending_id = call(
+        source,
+        "postSupervisorRequest",
+        json!([path, {
+            "senderSessionId":"source-asker-3",
+            "projectId":"project",
+            "kind":"question",
+            "payload":payload,
+            "deadlineAt":deadline
+        }]),
+    )
+    .as_f64()
+    .unwrap() as i64;
+    (
+        source_escalated_id,
+        native_escalated_id,
+        source_escalated_again_id,
+        source_pending_id,
+    )
 }
 
 #[test]

@@ -58,64 +58,11 @@ pub async fn compare(factory: ExtensionFactory, request: Value) -> JsValue {
             "approvalRequired":d.approval_required,"approvalKind":d.approval_kind})
         })
         .collect::<Vec<_>>();
-    let mut renders = Vec::new();
-    for item in request["renders"].as_array().unwrap() {
-        let tool = runner.get_tool_definition(item["tool"].as_str().unwrap()).unwrap();
-        let options = ToolRenderResultOptions {
-            expanded: item["expanded"].as_bool().unwrap_or(false),
-            is_partial: item["isPartial"].as_bool().unwrap_or(false),
-        };
-        let context = ToolRenderContext {
-            args: JsValue::from(item["args"].clone()),
-            tool_call_id: "fixture-call".into(),
-            invalidate: Arc::new(|| {}),
-            last_component: None,
-            call_component: None,
-            state: Default::default(),
-            cwd: cwd.into(),
-            execution_started: true,
-            args_complete: true,
-            is_partial: options.is_partial,
-            expanded: options.expanded,
-            show_images: false,
-            is_error: item["isError"].as_bool().unwrap_or(false),
-        };
-        let component = if let Some(result) = item.get("result") {
-            let result = serde_json::from_value(result.clone()).unwrap();
-            (tool.render_result.as_ref().unwrap())(&result, &options, &theme, &context).unwrap()
-        } else {
-            (tool.render_call.as_ref().unwrap())(&JsValue::from(item["args"].clone()), &theme, &context).unwrap()
-        };
-        renders.push(
-            request["widths"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|width| component.borrow_mut().render(width.as_u64().unwrap() as usize))
-                .collect::<Vec<_>>(),
-        );
-    }
+    let renders = render_builtin_cases(&request, &runner, &theme, cwd);
     for (name, text) in request["initial"].as_object().unwrap() {
         std::fs::write(std::path::Path::new(cwd).join(name), text.as_str().unwrap()).unwrap();
     }
-    let mut executions = Vec::new();
-    for item in request["executions"].as_array().unwrap() {
-        let tool = runner.get_tool_definition(item["tool"].as_str().unwrap()).unwrap();
-        executions.push(
-            match (tool.execute)(
-                "fixture-call".into(),
-                JsValue::from(item["params"].clone()),
-                None,
-                None,
-                Some(runner.create_context()),
-            )
-            .await
-            {
-                Ok(result) => json!({"value":result}),
-                Err(error) => json!({"error":error.message}),
-            },
-        );
-    }
+    let executions = execute_builtin_cases(&request, &runner).await;
     let files = request["files"]
         .as_array()
         .unwrap()
@@ -145,4 +92,72 @@ pub async fn compare(factory: ExtensionFactory, request: Value) -> JsValue {
     }
     assert_eq!(actual, expected, "complete renderer/runtime transcript");
     actual
+}
+
+async fn execute_builtin_cases(request: &Value, runner: &ExtensionRunner) -> Vec<JsValue> {
+    let mut executions = Vec::new();
+    for item in request["executions"].as_array().unwrap() {
+        let tool = runner.get_tool_definition(item["tool"].as_str().unwrap()).unwrap();
+        executions.push(
+            match (tool.execute)(
+                "fixture-call".into(),
+                JsValue::from(item["params"].clone()),
+                None,
+                None,
+                Some(runner.create_context()),
+            )
+            .await
+            {
+                Ok(result) => json!({"value":result}),
+                Err(error) => json!({"error":error.message}),
+            },
+        );
+    }
+    executions
+}
+
+fn render_builtin_cases(
+    request: &Value,
+    runner: &ExtensionRunner,
+    theme: &Theme,
+    cwd: &str,
+) -> Vec<Vec<Vec<JsString>>> {
+    let mut renders = Vec::new();
+    for item in request["renders"].as_array().unwrap() {
+        let tool = runner.get_tool_definition(item["tool"].as_str().unwrap()).unwrap();
+        let options = ToolRenderResultOptions {
+            expanded: item["expanded"].as_bool().unwrap_or(false),
+            is_partial: item["isPartial"].as_bool().unwrap_or(false),
+        };
+        let context = ToolRenderContext {
+            args: JsValue::from(item["args"].clone()),
+            tool_call_id: "fixture-call".into(),
+            invalidate: Arc::new(|| {}),
+            last_component: None,
+            call_component: None,
+            state: Default::default(),
+            cwd: cwd.into(),
+            execution_started: true,
+            args_complete: true,
+            is_partial: options.is_partial,
+            expanded: options.expanded,
+            show_images: false,
+            is_error: item["isError"].as_bool().unwrap_or(false),
+        };
+        let component = if let Some(result) = item.get("result") {
+            let result = serde_json::from_value(result.clone()).unwrap();
+            (tool.render_result.as_ref().unwrap())(&result, &options, theme, &context).unwrap()
+        } else {
+            (tool.render_call.as_ref().unwrap())(&JsValue::from(item["args"].clone()), theme, &context).unwrap()
+        };
+        renders.push(
+            request["widths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|width| component.borrow_mut().render(width.as_u64().unwrap() as usize))
+                .collect::<Vec<_>>(),
+        );
+    }
+    renders
 }

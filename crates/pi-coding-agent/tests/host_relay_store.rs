@@ -115,40 +115,7 @@ fn ts_store_rust_sequence_ts_ack_and_lossless_inbound_replay() {
             .unwrap()
             .is_some()
     );
-    import_relay_mailbox(
-        &JsString::from(&b),
-        &JsString::from("origin"),
-        &first,
-        &JsString::from("peer"),
-    )
-    .unwrap();
-    let ts_in = call(&mut ts, "db", "listRuntimeMailboxMessages", json!([b]));
-    assert!(ts_in.contains(r"\ud800"), "{ts_in}");
-    let row = with_control_db(&JsString::from(&b), |db| {
-        Ok(db.query_row("SELECT data FROM multi_agent_mailbox_messages", [], |r| {
-            r.get::<_, String>(0)
-        })?)
-    })
-    .unwrap();
-    assert!(row.contains(r"\udc00"));
-    assert!(!row.contains("recipientHost"));
-    assert!(!row.contains("relaySeq"));
-    assert!(row.contains(r#""senderHost":"origin""#));
-    wire_call(
-        &mut ts,
-        "store",
-        "ackRelayMailbox",
-        &format!("[{},{}]", json!(a), RelayFrame::Mailbox(first.clone()).to_wire()),
-    );
-    mark_runtime_mailbox_message_delivered(&b, 1).unwrap();
-    import_relay_mailbox(
-        &JsString::from(&b),
-        &JsString::from("origin"),
-        &first,
-        &JsString::from("peer"),
-    )
-    .unwrap();
-    assert!(list_runtime_mailbox_messages(&b).unwrap().is_empty());
+    assert_first_inbound_replay(&mut ts, &a, &b, &first);
     let second = next_relay_mailbox(&JsString::from(&a), &JsString::from("peer"), None)
         .unwrap()
         .unwrap();
@@ -180,6 +147,43 @@ fn ts_store_rust_sequence_ts_ack_and_lossless_inbound_replay() {
     assert_eq!(third.seq, 3);
     assert_eq!(third.message_id, "three");
     assert_eq!(counter(&a, "relay-out:peer"), 3);
+}
+
+fn assert_first_inbound_replay(ts: &mut oracle::TsOracle, a: &str, b: &str, first: &RelayMailbox) {
+    import_relay_mailbox(
+        &JsString::from(b),
+        &JsString::from("origin"),
+        first,
+        &JsString::from("peer"),
+    )
+    .unwrap();
+    let ts_in = call(ts, "db", "listRuntimeMailboxMessages", json!([b]));
+    assert!(ts_in.contains(r"\ud800"), "{ts_in}");
+    let row = with_control_db(&JsString::from(b), |db| {
+        Ok(db.query_row("SELECT data FROM multi_agent_mailbox_messages", [], |r| {
+            r.get::<_, String>(0)
+        })?)
+    })
+    .unwrap();
+    assert!(row.contains(r"\udc00"));
+    assert!(!row.contains("recipientHost"));
+    assert!(!row.contains("relaySeq"));
+    assert!(row.contains(r#""senderHost":"origin""#));
+    wire_call(
+        ts,
+        "store",
+        "ackRelayMailbox",
+        &format!("[{},{}]", json!(a), RelayFrame::Mailbox(first.clone()).to_wire()),
+    );
+    mark_runtime_mailbox_message_delivered(b, 1).unwrap();
+    import_relay_mailbox(
+        &JsString::from(b),
+        &JsString::from("origin"),
+        first,
+        &JsString::from("peer"),
+    )
+    .unwrap();
+    assert!(list_runtime_mailbox_messages(b).unwrap().is_empty());
 }
 #[test]
 fn custom_kind_survives_frozen_queue_native_import_and_frozen_read() {
@@ -591,103 +595,10 @@ fn expired_inspection_advances_cursor_without_reply_and_fresh_inspection_is_answ
     let (_frozen_dir, frozen_path) = temp();
     let (_native_dir, native_path) = temp();
     let mut ts = oracle::TsOracle::spawn("host-relay-oracle.ts", "packages/coding-agent/src");
-    let expired = relay_mailbox(
-        "expired-message",
-        json!({
-            "id":"expired-message",
-            "status":"pending",
-            "createdAt":"2000-01-01T00:00:00.000Z",
-            "recipientHost":"fixture-local",
-            "recipientSessionId":"receiver",
-            "recipientAgentId":null,
-            "senderSessionId":"sender",
-            "senderAgentId":null,
-            "relaySeq":1
-        }),
-    );
-    frozen_import(&mut ts, &frozen_path, "origin", "fixture-local", &expired);
-    import_relay_mailbox(
-        &JsString::from(&native_path),
-        &JsString::from("origin"),
-        &expired,
-        &JsString::from("fixture-local"),
-    )
-    .unwrap();
-    assert_eq!(frozen_counter(&mut ts, &frozen_path, "relay-in:origin"), 1);
-    assert_eq!(counter(&native_path, "relay-in:origin"), 1);
-    assert_eq!(
-        call(&mut ts, "db", "listRuntimeMailboxMessages", json!([frozen_path])),
-        "[]"
-    );
-    assert!(list_runtime_mailbox_messages(&native_path).unwrap().is_empty());
-    assert!(matches!(frozen_next(&mut ts, &frozen_path, "origin"), JsValue::Null));
-    assert!(
-        next_relay_mailbox(&JsString::from(&native_path), &JsString::from("origin"), None)
-            .unwrap()
-            .is_none()
-    );
-
+    assert_expired_mail_is_not_delivered(&mut ts, &frozen_path, &native_path);
     let (_frozen_inspect_dir, frozen_inspect_path) = temp();
     let (_native_inspect_dir, native_inspect_path) = temp();
-    let body = json!({
-        "type":"supervisor_inspect",
-        "replyTo":{"sessionId":"supervisor-session","agentId":null,"requestId":"inspection-1"}
-    })
-    .to_string();
-    let inspection_id = "supervisor_inspect:supervisor-session:main:inspection-1";
-    let inspection = relay_mailbox(
-        inspection_id,
-        json!({
-            "id":inspection_id,
-            "kind":"message",
-            "status":"pending",
-            "fromAgentId":"main",
-            "toAgentId":"main",
-            "body":body,
-            "createdAt":"2000-01-01T00:00:00.000Z",
-            "recipientHost":"fixture-local",
-            "recipientSessionId":"worker-session",
-            "recipientAgentId":null,
-            "senderSessionId":"supervisor-session",
-            "senderAgentId":null,
-            "relaySeq":1
-        }),
-    );
-    frozen_import(&mut ts, &frozen_inspect_path, "origin", "fixture-local", &inspection);
-    import_relay_mailbox(
-        &JsString::from(&native_inspect_path),
-        &JsString::from("origin"),
-        &inspection,
-        &JsString::from("fixture-local"),
-    )
-    .unwrap();
-    assert_eq!(frozen_counter(&mut ts, &frozen_inspect_path, "relay-in:origin"), 1);
-    assert_eq!(counter(&native_inspect_path, "relay-in:origin"), 1);
-    assert_eq!(
-        call(
-            &mut ts,
-            "db",
-            "listRuntimeMailboxMessagesForSession",
-            json!([frozen_inspect_path, "/fixture/source"])
-        ),
-        "[]"
-    );
-    assert!(
-        list_runtime_mailbox_messages_for_session(&native_inspect_path, "/fixture/source")
-            .unwrap()
-            .is_empty()
-    );
-
-    assert!(matches!(
-        frozen_next(&mut ts, &frozen_inspect_path, "origin"),
-        JsValue::Null
-    ));
-    assert!(
-        next_relay_mailbox(&JsString::from(&native_inspect_path), &JsString::from("origin"), None)
-            .unwrap()
-            .is_none()
-    );
-
+    assert_expired_inspection_has_no_reply(&mut ts, &frozen_inspect_path, &native_inspect_path);
     let fresh_id = "supervisor_inspect:supervisor-session:main:inspection-2";
     let fresh_body = json!({
         "type":"supervisor_inspect",
@@ -760,6 +671,103 @@ fn expired_inspection_advances_cursor_without_reply_and_fresh_inspection_is_answ
             .as_str()
             .unwrap()
             .starts_with("No session worker-session on host ")
+    );
+}
+
+fn assert_expired_inspection_has_no_reply(
+    ts: &mut oracle::TsOracle,
+    frozen_inspect_path: &str,
+    native_inspect_path: &str,
+) {
+    let body = json!({
+        "type":"supervisor_inspect",
+        "replyTo":{"sessionId":"supervisor-session","agentId":null,"requestId":"inspection-1"}
+    })
+    .to_string();
+    let inspection_id = "supervisor_inspect:supervisor-session:main:inspection-1";
+    let inspection = relay_mailbox(
+        inspection_id,
+        json!({
+            "id":inspection_id,
+            "kind":"message",
+            "status":"pending",
+            "fromAgentId":"main",
+            "toAgentId":"main",
+            "body":body,
+            "createdAt":"2000-01-01T00:00:00.000Z",
+            "recipientHost":"fixture-local",
+            "recipientSessionId":"worker-session",
+            "recipientAgentId":null,
+            "senderSessionId":"supervisor-session",
+            "senderAgentId":null,
+            "relaySeq":1
+        }),
+    );
+    frozen_import(ts, frozen_inspect_path, "origin", "fixture-local", &inspection);
+    import_relay_mailbox(
+        &JsString::from(native_inspect_path),
+        &JsString::from("origin"),
+        &inspection,
+        &JsString::from("fixture-local"),
+    )
+    .unwrap();
+    assert_eq!(frozen_counter(ts, frozen_inspect_path, "relay-in:origin"), 1);
+    assert_eq!(counter(native_inspect_path, "relay-in:origin"), 1);
+    assert_eq!(
+        call(
+            ts,
+            "db",
+            "listRuntimeMailboxMessagesForSession",
+            json!([frozen_inspect_path, "/fixture/source"])
+        ),
+        "[]"
+    );
+    assert!(
+        list_runtime_mailbox_messages_for_session(native_inspect_path, "/fixture/source")
+            .unwrap()
+            .is_empty()
+    );
+
+    assert!(matches!(frozen_next(ts, frozen_inspect_path, "origin"), JsValue::Null));
+    assert!(
+        next_relay_mailbox(&JsString::from(native_inspect_path), &JsString::from("origin"), None)
+            .unwrap()
+            .is_none()
+    );
+}
+
+fn assert_expired_mail_is_not_delivered(ts: &mut oracle::TsOracle, frozen_path: &str, native_path: &str) {
+    let expired = relay_mailbox(
+        "expired-message",
+        json!({
+            "id":"expired-message",
+            "status":"pending",
+            "createdAt":"2000-01-01T00:00:00.000Z",
+            "recipientHost":"fixture-local",
+            "recipientSessionId":"receiver",
+            "recipientAgentId":null,
+            "senderSessionId":"sender",
+            "senderAgentId":null,
+            "relaySeq":1
+        }),
+    );
+    frozen_import(ts, frozen_path, "origin", "fixture-local", &expired);
+    import_relay_mailbox(
+        &JsString::from(native_path),
+        &JsString::from("origin"),
+        &expired,
+        &JsString::from("fixture-local"),
+    )
+    .unwrap();
+    assert_eq!(frozen_counter(ts, frozen_path, "relay-in:origin"), 1);
+    assert_eq!(counter(native_path, "relay-in:origin"), 1);
+    assert_eq!(call(ts, "db", "listRuntimeMailboxMessages", json!([frozen_path])), "[]");
+    assert!(list_runtime_mailbox_messages(native_path).unwrap().is_empty());
+    assert!(matches!(frozen_next(ts, frozen_path, "origin"), JsValue::Null));
+    assert!(
+        next_relay_mailbox(&JsString::from(native_path), &JsString::from("origin"), None)
+            .unwrap()
+            .is_none()
     );
 }
 
@@ -966,6 +974,14 @@ fn remote_user_question_answer_updates_store_once_without_runtime_mail() {
         .unwrap();
     assert_eq!(replayed.answer, Some("The store now records the answer.".into()));
 
+    assert_unmatched_question_answers_are_not_delivered(&mut ts, &frozen_path, &native_path);
+}
+
+fn assert_unmatched_question_answers_are_not_delivered(
+    ts: &mut oracle::TsOracle,
+    frozen_path: &str,
+    native_path: &str,
+) {
     let unknown_id = "user_question_answer:origin:expired-question";
     let mut unknown_answer = relay_mailbox(
         unknown_id,
@@ -986,21 +1002,18 @@ fn remote_user_question_answer_updates_store_once_without_runtime_mail() {
         }),
     );
     unknown_answer.seq = 2;
-    frozen_import(&mut ts, &frozen_path, "origin", "fixture-local", &unknown_answer);
+    frozen_import(ts, frozen_path, "origin", "fixture-local", &unknown_answer);
     import_relay_mailbox(
-        &JsString::from(&native_path),
+        &JsString::from(native_path),
         &JsString::from("origin"),
         &unknown_answer,
         &JsString::from("fixture-local"),
     )
     .unwrap();
-    assert_eq!(frozen_counter(&mut ts, &frozen_path, "relay-in:origin"), 2);
-    assert_eq!(counter(&native_path, "relay-in:origin"), 2);
-    assert_eq!(
-        call(&mut ts, "db", "listRuntimeMailboxMessages", json!([frozen_path])),
-        "[]"
-    );
-    assert!(list_runtime_mailbox_messages(&native_path).unwrap().is_empty());
+    assert_eq!(frozen_counter(ts, frozen_path, "relay-in:origin"), 2);
+    assert_eq!(counter(native_path, "relay-in:origin"), 2);
+    assert_eq!(call(ts, "db", "listRuntimeMailboxMessages", json!([frozen_path])), "[]");
+    assert!(list_runtime_mailbox_messages(native_path).unwrap().is_empty());
 
     let fractional_id = "user_question_answer:origin:fractional-question";
     let mut fractional_answer = relay_mailbox(
@@ -1022,21 +1035,18 @@ fn remote_user_question_answer_updates_store_once_without_runtime_mail() {
         }),
     );
     fractional_answer.seq = 3;
-    frozen_import(&mut ts, &frozen_path, "origin", "fixture-local", &fractional_answer);
+    frozen_import(ts, frozen_path, "origin", "fixture-local", &fractional_answer);
     import_relay_mailbox(
-        &JsString::from(&native_path),
+        &JsString::from(native_path),
         &JsString::from("origin"),
         &fractional_answer,
         &JsString::from("fixture-local"),
     )
     .unwrap();
-    assert_eq!(frozen_counter(&mut ts, &frozen_path, "relay-in:origin"), 3);
-    assert_eq!(counter(&native_path, "relay-in:origin"), 3);
-    assert_eq!(
-        call(&mut ts, "db", "listRuntimeMailboxMessages", json!([frozen_path])),
-        "[]"
-    );
-    assert!(list_runtime_mailbox_messages(&native_path).unwrap().is_empty());
+    assert_eq!(frozen_counter(ts, frozen_path, "relay-in:origin"), 3);
+    assert_eq!(counter(native_path, "relay-in:origin"), 3);
+    assert_eq!(call(ts, "db", "listRuntimeMailboxMessages", json!([frozen_path])), "[]");
+    assert!(list_runtime_mailbox_messages(native_path).unwrap().is_empty());
 }
 
 #[test]

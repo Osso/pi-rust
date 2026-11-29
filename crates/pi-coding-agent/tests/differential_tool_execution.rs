@@ -273,6 +273,33 @@ fn steps() -> Vec<Value> {
 #[test]
 fn whole_tool_render_sequences_match_frozen() {
     let _state = TEST_STATE.blocking_lock();
+    let mut cases = tool_definition_cases();
+    append_named_tool_cases(&mut cases);
+    let mut oracle = oracle::TsOracle::spawn("tool-execution-oracle.mts", "packages/coding-agent/src");
+    let mut failures = Vec::new();
+    for (index, case) in cases.iter().enumerate() {
+        let expected = oracle.request(case);
+        assert_eq!(expected["ok"], true, "oracle: {expected}");
+        let actual = native(case);
+        if actual != expected["output"] {
+            let step = actual
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(expected["output"].as_array().unwrap())
+                .position(|(actual, expected)| actual != expected)
+                .unwrap();
+            eprintln!(
+                "case {index} shell {} step {step}: native {} / source {}",
+                case["definition"], actual[step], expected["output"][step]
+            );
+            failures.push(index);
+        }
+    }
+    assert!(failures.is_empty(), "tool cases mismatched: {failures:?}");
+}
+
+fn tool_definition_cases() -> Vec<Value> {
     let mut cases = Vec::new();
     for shell in ["none", "default", "self"] {
         for call in [false, true] {
@@ -334,6 +361,10 @@ fn whole_tool_render_sequences_match_frozen() {
             cases.push(case);
         }
     }
+    cases
+}
+
+fn append_named_tool_cases(cases: &mut Vec<Value>) {
     let final_newline = format!(
         "{}\n",
         (0..100)
@@ -424,29 +455,6 @@ fn whole_tool_render_sequences_match_frozen() {
     let osc52 = "\x1b]52;c;ZXZpbA==\x07";
     let controlled_name = format!("evil{osc52}_tool");
     cases.push(named_case(&controlled_name, "{}", json!({}), Vec::new()));
-
-    let mut oracle = oracle::TsOracle::spawn("tool-execution-oracle.mts", "packages/coding-agent/src");
-    let mut failures = Vec::new();
-    for (index, case) in cases.iter().enumerate() {
-        let expected = oracle.request(case);
-        assert_eq!(expected["ok"], true, "oracle: {expected}");
-        let actual = native(case);
-        if actual != expected["output"] {
-            let step = actual
-                .as_array()
-                .unwrap()
-                .iter()
-                .zip(expected["output"].as_array().unwrap())
-                .position(|(actual, expected)| actual != expected)
-                .unwrap();
-            eprintln!(
-                "case {index} shell {} step {step}: native {} / source {}",
-                case["definition"], actual[step], expected["output"][step]
-            );
-            failures.push(index);
-        }
-    }
-    assert!(failures.is_empty(), "tool cases mismatched: {failures:?}");
 }
 
 #[test]
@@ -527,37 +535,7 @@ async fn image_native(request: &Value) -> Value {
     ));
     let events = Arc::new(Mutex::new(Vec::<String>::new()));
     let requests = Arc::new(Mutex::new(Vec::<usize>::new()));
-    let mut config = base_request(Vec::new());
-    config["definition"] = request["shell"].clone();
-    let unused = Arc::new(Mutex::new(Vec::new()));
-    let mut definition = definition(&config, unused).unwrap();
-    let calls = events.clone();
-    definition.render_call = Some(Arc::new(move |_, _, _| {
-        calls.lock().unwrap().push("call".into());
-        Ok(Rc::new(RefCell::new(Text::new("call", 0, 0))))
-    }));
-    let results = events.clone();
-    definition.render_result = Some(Arc::new(move |_, _, _, _| {
-        results.lock().unwrap().push("result".into());
-        Ok(Rc::new(RefCell::new(Text::new("result", 0, 0))))
-    }));
-    let requested = requests.clone();
-    let observed = events.clone();
-    let mut component = Some(ToolExecutionComponent::new(
-        "unknown_tool",
-        "call-id",
-        parse_lossless("{}").unwrap(),
-        ToolExecutionOptions {
-            hide_output: request["hide"].as_bool(),
-            show_images: request["options"]["showImages"].as_bool(),
-            image_width_cells: request["options"]["imageWidthCells"].as_f64(),
-        },
-        Some(definition),
-        Arc::new(move || {
-            requested.lock().unwrap().push(observed.lock().unwrap().len());
-        }),
-        "/repo",
-    ));
+    let mut component = Some(new_image_component(request, &events, &requests));
     let gif = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aTl0AAAAASUVORK5CYII=";
     let image_result = |data: &str, mime: &str| {
@@ -621,6 +599,44 @@ async fn image_native(request: &Value) -> Value {
         output.push(snapshot(&mut component, "cached"));
     }
     json!(output)
+}
+
+fn new_image_component(
+    request: &Value,
+    events: &Arc<Mutex<Vec<String>>>,
+    requests: &Arc<Mutex<Vec<usize>>>,
+) -> Rc<RefCell<ToolExecutionComponent>> {
+    let mut config = base_request(Vec::new());
+    config["definition"] = request["shell"].clone();
+    let unused = Arc::new(Mutex::new(Vec::new()));
+    let mut definition = definition(&config, unused).unwrap();
+    let calls = events.clone();
+    definition.render_call = Some(Arc::new(move |_, _, _| {
+        calls.lock().unwrap().push("call".into());
+        Ok(Rc::new(RefCell::new(Text::new("call", 0, 0))))
+    }));
+    let results = events.clone();
+    definition.render_result = Some(Arc::new(move |_, _, _, _| {
+        results.lock().unwrap().push("result".into());
+        Ok(Rc::new(RefCell::new(Text::new("result", 0, 0))))
+    }));
+    let requested = requests.clone();
+    let observed = events.clone();
+    ToolExecutionComponent::new(
+        "unknown_tool",
+        "call-id",
+        parse_lossless("{}").unwrap(),
+        ToolExecutionOptions {
+            hide_output: request["hide"].as_bool(),
+            show_images: request["options"]["showImages"].as_bool(),
+            image_width_cells: request["options"]["imageWidthCells"].as_f64(),
+        },
+        Some(definition),
+        Arc::new(move || {
+            requested.lock().unwrap().push(observed.lock().unwrap().len());
+        }),
+        "/repo",
+    )
 }
 
 #[tokio::test(flavor = "current_thread")]

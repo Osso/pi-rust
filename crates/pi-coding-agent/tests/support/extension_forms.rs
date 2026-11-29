@@ -1,3 +1,7 @@
+#[path = "extension_fixture_colors.rs"]
+mod fixture_colors;
+use fixture_colors::fixture_color_values;
+
 use crate::shared_extensions as extensions;
 use crate::shared_oracle as oracle;
 use crate::shared_tool_context as tool_context;
@@ -5,12 +9,12 @@ use crate::shared_tui_virtual_terminal as virtual_terminal;
 use futures_util::FutureExt;
 use pi_coding_agent::core::extensions::*;
 use pi_coding_agent::core::keybindings::KeybindingsManager;
-use pi_coding_agent::modes::interactive::theme::{ColorMode, ColorValue, REQUIRED_COLORS, Theme};
+use pi_coding_agent::modes::interactive::theme::{ColorMode, Theme};
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use pi_tui::components::editor::EditorFixedCell;
 use pi_tui::tui::{FixedCell, TuiRenderer};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
     rc::Rc,
     sync::{Arc, Mutex},
@@ -133,31 +137,7 @@ pub async fn compare(
     register: fn(&ExtensionApi) -> Result<(), HandlerError>,
     mut request: Value,
 ) -> JsValue {
-    let colors: Vec<_> = REQUIRED_COLORS
-        .iter()
-        .enumerate()
-        .map(|(i, k)| {
-            (
-                JsString::from(*k),
-                ColorValue::Text(JsString::from(format!(
-                    "#{:02x}{:02x}{:02x}",
-                    (16 + 7 * i) % 256,
-                    (32 + 11 * i) % 256,
-                    (48 + 13 * i) % 256
-                ))),
-            )
-        })
-        .collect();
-    request["colors"] = json!(
-        REQUIRED_COLORS
-            .iter()
-            .enumerate()
-            .map(|(i, k)| (
-                k.to_string(),
-                json!([(16 + 7 * i) % 256, (32 + 11 * i) % 256, (48 + 13 * i) % 256])
-            ))
-            .collect::<Map<_, _>>()
-    );
+    let colors = fixture_color_values(&mut request);
     if let Some(expected_error) = request.get("sourceError") {
         let mut oracle = oracle::TsOracle::spawn(
             "example-forms-oracle.ts",
@@ -169,19 +149,7 @@ pub async fn compare(
         return JsValue::from(response);
     }
     let theme = Arc::new(Theme::new(&colors, &colors, ColorMode::Truecolor, None, None).unwrap());
-    let runtime = create_extension_runtime();
-    let extension = load_extension_from_factory(
-        Arc::new(move |api| {
-            let result = register(api);
-            Box::pin(async move { result })
-        }),
-        &JsString::from("/fixture"),
-        extensions::event_bus(),
-        runtime,
-        &JsString::from(name),
-    )
-    .await
-    .unwrap();
+    let extension = load_form_extension(name, register).await;
     let tool = extension.read().tools.get(name).unwrap().definition.clone();
     let ui = Arc::new(Ui {
         theme: theme.clone(),
@@ -238,19 +206,7 @@ pub async fn compare(
             .borrow_mut()
             .render(request["callWidth"].as_u64().unwrap_or(80) as usize)
     };
-    let fallback = [
-        json!([]),
-        json!([{"type":"image","data":"AA==","mimeType":"image/png"}]),
-        json!([{"type":"text","text":"fallback"}]),
-    ]
-    .into_iter()
-    .map(|content| {
-        let mut result = pi_agent_core::AgentToolResult::text("");
-        result.details = None;
-        result.content = serde_json::from_value(content).unwrap();
-        render_tool_result(&result)
-    })
-    .collect::<Vec<_>>();
+    let fallback = render_form_fallbacks(render_tool_result);
     let extra_results = request["renderCases"]
         .as_array()
         .into_iter()
@@ -266,6 +222,40 @@ pub async fn compare(
     assert_eq!(expected["ok"].as_bool(), Some(true), "{expected:?}");
     assert_equal(&actual, &expected["output"], name);
     actual
+}
+
+fn render_form_fallbacks(
+    render_tool_result: impl Fn(&pi_agent_core::AgentToolResult) -> Vec<JsString>,
+) -> Vec<Vec<JsString>> {
+    [
+        json!([]),
+        json!([{"type":"image","data":"AA==","mimeType":"image/png"}]),
+        json!([{"type":"text","text":"fallback"}]),
+    ]
+    .into_iter()
+    .map(|content| {
+        let mut result = pi_agent_core::AgentToolResult::text("");
+        result.details = None;
+        result.content = serde_json::from_value(content).unwrap();
+        render_tool_result(&result)
+    })
+    .collect::<Vec<_>>()
+}
+
+async fn load_form_extension(name: &str, register: fn(&ExtensionApi) -> Result<(), HandlerError>) -> Extension {
+    let runtime = create_extension_runtime();
+    load_extension_from_factory(
+        Arc::new(move |api| {
+            let result = register(api);
+            Box::pin(async move { result })
+        }),
+        &JsString::from("/fixture"),
+        extensions::event_bus(),
+        runtime,
+        &JsString::from(name),
+    )
+    .await
+    .unwrap()
 }
 fn assert_equal(actual: &JsValue, expected: &JsValue, path: &str) {
     match (actual, expected) {

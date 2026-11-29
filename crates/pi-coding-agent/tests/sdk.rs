@@ -935,88 +935,9 @@ async fn pool_members_use_the_sdk_auth_headers_and_session_path() {
     const API: &str = "sdk-pool-fixture-api";
     let temp = tempfile::tempdir().unwrap();
     let cwd = JsString::from(temp.path().to_str().unwrap());
-    let models_path = temp.path().join("models.json");
-    std::fs::write(
-        &models_path,
-        json!({
-            "providers": {
-                "pool-first": {
-                    "api": API,
-                    "baseUrl": "https://first.example.test/v1",
-                    "headers": {"x-member": "first-header"},
-                    "models": [{"id": "first-model"}]
-                },
-                "pool-second": {
-                    "api": API,
-                    "baseUrl": "https://second.example.test/v1",
-                    "headers": {"x-member": "second-header"},
-                    "models": [{"id": "second-model"}]
-                }
-            },
-            "pools": {"flash": ["pool-first/first-model", "pool-second/second-model"]}
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let auth_storage = AuthStorage::in_memory(serde_json::Map::from_iter([
-        (
-            "pool-first".to_owned(),
-            json!({"type":"api_key","key":"first-key","env":{"MEMBER":"first","SHARED":"member"}}),
-        ),
-        (
-            "pool-second".to_owned(),
-            json!({"type":"api_key","key":"second-key","env":{"MEMBER":"second","SHARED":"member"}}),
-        ),
-    ]));
-    let registry = ModelRegistry::create(auth_storage, Some(models_path.to_str().unwrap().into())).unwrap();
-    type CapturedPoolRequest = (
-        String,
-        Option<JsString>,
-        Option<ProviderHeaders>,
-        Option<ProviderEnv>,
-        Option<JsString>,
-    );
+    let registry = create_header_pool_registry(temp.path(), API);
     let captured: Arc<Mutex<Vec<CapturedPoolRequest>>> = Arc::new(Mutex::new(Vec::new()));
-    let capture_calls = Arc::clone(&captured);
-    registry
-        .register_provider(
-            "sdk-pool-capture",
-            ProviderConfigInput {
-                api: Some(API.to_owned()),
-                stream_simple: Some(Arc::new(move |model, _context, options| {
-                    let options = options.unwrap_or_default();
-                    capture_calls.lock().unwrap().push((
-                        model.provider.clone(),
-                        options.stream.request.api_key.clone(),
-                        options.stream.request.headers.clone(),
-                        options.stream.request.env.clone(),
-                        options.stream.session_id.clone(),
-                    ));
-                    let mut message =
-                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
-                    let (sender, stream) = create_assistant_message_event_stream();
-                    sender.push(AssistantMessageEvent::Start {
-                        partial: message.clone(),
-                    });
-                    if model.provider == "pool-first" {
-                        message.stop_reason = StopReason::Error;
-                        message.error_message = Some("insufficient_quota".into());
-                        sender.push(AssistantMessageEvent::Error {
-                            reason: ErrorReason::Error,
-                            error: message,
-                        });
-                    } else {
-                        sender.push(AssistantMessageEvent::Done {
-                            reason: DoneReason::Stop,
-                            message,
-                        });
-                    }
-                    Ok(stream)
-                })),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    register_header_pool_capture(&registry, API, &captured);
     let pool = registry.find("pool", "flash").unwrap();
     let session_manager = SessionManager::in_memory(Some(&cwd), None).unwrap();
     let session = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
@@ -1084,6 +1005,94 @@ async fn pool_members_use_the_sdk_auth_headers_and_session_path() {
     session.dispose();
 }
 
+fn register_header_pool_capture(registry: &ModelRegistry, api: &str, captured: &Arc<Mutex<Vec<CapturedPoolRequest>>>) {
+    let capture_calls = Arc::clone(captured);
+    registry
+        .register_provider(
+            "sdk-pool-capture",
+            ProviderConfigInput {
+                api: Some(api.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, options| {
+                    let options = options.unwrap_or_default();
+                    capture_calls.lock().unwrap().push((
+                        model.provider.clone(),
+                        options.stream.request.api_key.clone(),
+                        options.stream.request.headers.clone(),
+                        options.stream.request.env.clone(),
+                        options.stream.session_id.clone(),
+                    ));
+                    let mut message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    sender.push(AssistantMessageEvent::Start {
+                        partial: message.clone(),
+                    });
+                    if model.provider == "pool-first" {
+                        message.stop_reason = StopReason::Error;
+                        message.error_message = Some("insufficient_quota".into());
+                        sender.push(AssistantMessageEvent::Error {
+                            reason: ErrorReason::Error,
+                            error: message,
+                        });
+                    } else {
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+type CapturedPoolRequest = (
+    String,
+    Option<JsString>,
+    Option<ProviderHeaders>,
+    Option<ProviderEnv>,
+    Option<JsString>,
+);
+
+fn create_header_pool_registry(directory: &std::path::Path, api: &str) -> ModelRegistry {
+    let models_path = directory.join("models.json");
+    std::fs::write(
+        &models_path,
+        json!({
+            "providers": {
+                "pool-first": {
+                    "api": api,
+                    "baseUrl": "https://first.example.test/v1",
+                    "headers": {"x-member": "first-header"},
+                    "models": [{"id": "first-model"}]
+                },
+                "pool-second": {
+                    "api": api,
+                    "baseUrl": "https://second.example.test/v1",
+                    "headers": {"x-member": "second-header"},
+                    "models": [{"id": "second-model"}]
+                }
+            },
+            "pools": {"flash": ["pool-first/first-model", "pool-second/second-model"]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let auth_storage = AuthStorage::in_memory(serde_json::Map::from_iter([
+        (
+            "pool-first".to_owned(),
+            json!({"type":"api_key","key":"first-key","env":{"MEMBER":"first","SHARED":"member"}}),
+        ),
+        (
+            "pool-second".to_owned(),
+            json!({"type":"api_key","key":"second-key","env":{"MEMBER":"second","SHARED":"member"}}),
+        ),
+    ]));
+    ModelRegistry::create(auth_storage, Some(models_path.to_str().unwrap().into())).unwrap()
+}
+
 #[tokio::test]
 async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
     use pi_coding_agent::core::settings_manager::SettingsManager;
@@ -1118,41 +1127,7 @@ async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
     ]));
     let registry = ModelRegistry::create(auth_storage, Some(models_path.to_str().unwrap().into())).unwrap();
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let capture_calls = Arc::clone(&calls);
-    registry
-        .register_provider(
-            "sdk-pool-retry-cap-fixture",
-            ProviderConfigInput {
-                api: Some(API.to_owned()),
-                stream_simple: Some(Arc::new(move |model, _context, _options| {
-                    capture_calls.lock().unwrap().push(model.provider.clone());
-                    let (sender, stream) = create_assistant_message_event_stream();
-                    if model.provider == "pool-first" {
-                        let mut message =
-                            AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
-                        message.stop_reason = StopReason::Error;
-                        message.error_message = Some("429 rate limit reached".into());
-                        message.retry_after_ms = Some(40.0);
-                        sender.push(AssistantMessageEvent::Error {
-                            reason: ErrorReason::Error,
-                            error: message,
-                        });
-                    } else {
-                        let mut message = faux_assistant_message("ok", FauxAssistantMessageOptions::default());
-                        message.api = model.api.clone();
-                        message.provider = model.provider.clone();
-                        message.model = model.id.clone();
-                        sender.push(AssistantMessageEvent::Done {
-                            reason: DoneReason::Stop,
-                            message,
-                        });
-                    }
-                    Ok(stream)
-                })),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    register_retry_cap_pool(&registry, API, &calls);
     let pool = registry.find("pool", "retry-cap").unwrap();
     let settings = SettingsManager::in_memory(
         serde_json::from_value(json!({"retry":{"provider":{"maxRetryDelayMs":20}}})).unwrap(),
@@ -1206,6 +1181,44 @@ async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
     );
     drop(calls_after_cooldown);
     session.dispose();
+}
+
+fn register_retry_cap_pool(registry: &ModelRegistry, api: &str, calls: &Arc<Mutex<Vec<String>>>) {
+    let capture_calls = Arc::clone(calls);
+    registry
+        .register_provider(
+            "sdk-pool-retry-cap-fixture",
+            ProviderConfigInput {
+                api: Some(api.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    capture_calls.lock().unwrap().push(model.provider.clone());
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    if model.provider == "pool-first" {
+                        let mut message =
+                            AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                        message.stop_reason = StopReason::Error;
+                        message.error_message = Some("429 rate limit reached".into());
+                        message.retry_after_ms = Some(40.0);
+                        sender.push(AssistantMessageEvent::Error {
+                            reason: ErrorReason::Error,
+                            error: message,
+                        });
+                    } else {
+                        let mut message = faux_assistant_message("ok", FauxAssistantMessageOptions::default());
+                        message.api = model.api.clone();
+                        message.provider = model.provider.clone();
+                        message.model = model.id.clone();
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
 }
 
 #[tokio::test]
@@ -1584,11 +1597,7 @@ async fn create_agent_session_wires_extension_provider_hooks() {
 
 #[tokio::test]
 async fn custom_provider_response_preserves_header_order_through_sdk_and_json() {
-    use pi_coding_agent::core::extensions::{
-        AfterProviderResponseEvent, BeforeProviderRequestEvent, BoxFuture, ExtensionContext, HandlerError,
-        LoadExtensionsResult,
-    };
-    use pi_coding_agent::core::model_registry::ProviderConfigInput;
+    use pi_coding_agent::core::extensions::LoadExtensionsResult;
 
     let temp = tempfile::tempdir().unwrap();
     let faux = faux();
@@ -1600,99 +1609,14 @@ async fn custom_provider_response_preserves_header_order_through_sdk_and_json() 
     let before_request_models = Arc::new(Mutex::new(Vec::<String>::new()));
     let extension_runtime = extensions_support::runtime();
     let extension_cwd = temp.path().display().to_string();
-    let extension = {
-        let observed = observed.clone();
-        let before_request_models = Arc::clone(&before_request_models);
-        let model = model.clone();
-        extensions_support::extension(
-            &extension_runtime,
-            &extension_cwd,
-            "<inline:ordered-custom>",
-            move |api| {
-                let before_request_models = Arc::clone(&before_request_models);
-                api.on_before_provider_request(move |event: BeforeProviderRequestEvent, _context: ExtensionContext| {
-                    let before_request_models = Arc::clone(&before_request_models);
-                    Box::pin(async move {
-                        before_request_models
-                            .lock()
-                            .unwrap()
-                            .push(format!("{}:{}", event.model.provider, event.model.id));
-                        Ok(Some(event.payload))
-                    }) as BoxFuture<'static, Result<Option<JsValue>, HandlerError>>
-                })
-                .unwrap();
-                api.register_provider(
-                    "ordered-custom",
-                    ProviderConfigInput {
-                        // Frozen model-registry.ts:887–889 requires provider baseUrl,
-                        // even when every model already carries its own baseUrl.
-                        base_url: Some(model.base_url.clone()),
-                        api: Some(model.api.clone()),
-                        api_key: Some(JsString::from("private-fixture-key")),
-                        models: Some(vec![model.into()]),
-                        stream_simple: Some(Arc::new(|model, _context, options| {
-                            let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
-                            tokio::spawn(async move {
-                                let options = options.expect("SDK stream options");
-                                let on_payload =
-                                    options.stream.request.on_payload.as_ref().expect("SDK on_payload hook");
-                                on_payload(JsValue::from(json!({"fixture": true})), model.clone())
-                                    .await
-                                    .expect("before provider request hook");
-                                let response = pi_ai::types::ProviderResponse {
-                                    status: 201.0,
-                                    headers: [
-                                        ("z-first".to_owned(), "last alphabetically".to_owned()),
-                                        ("a-second".to_owned(), "first alphabetically".to_owned()),
-                                    ]
-                                    .into_iter()
-                                    .collect(),
-                                };
-                                let on_response = options
-                                    .stream
-                                    .request
-                                    .on_response
-                                    .as_ref()
-                                    .expect("SDK on_response hook");
-                                on_response(response, model).await.unwrap();
-                                let message = faux_assistant_message("ordered", FauxAssistantMessageOptions::default());
-                                sender.push(pi_ai::types::AssistantMessageEvent::Done {
-                                    reason: pi_ai::types::DoneReason::Stop,
-                                    message: message.clone(),
-                                });
-                                sender.end(Some(message));
-                            });
-                            Ok(stream)
-                        })),
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-                api.on_after_provider_response(move |event: AfterProviderResponseEvent, _context: ExtensionContext| {
-                    let observed = observed.clone();
-                    Box::pin(async move {
-                        observed
-                            .lock()
-                            .unwrap()
-                            .push(serde_json::to_string(&event.headers).unwrap());
-                        // The generic event is also the RPC/JSON emission boundary.
-                        let wire = serde_json::to_string(
-                            &pi_coding_agent::core::extensions::ExtensionEvent::AfterProviderResponse(event),
-                        )
-                        .unwrap();
-                        observed.lock().unwrap().push(wire);
-                        Ok(None)
-                    })
-                        as pi_coding_agent::core::extensions::BoxFuture<
-                            'static,
-                            Result<Option<()>, pi_coding_agent::core::extensions::HandlerError>,
-                        >
-                })
-                .unwrap();
-            },
-        )
-        .await
-    };
+    let extension = ordered_header_extension(
+        &extension_runtime,
+        &extension_cwd,
+        &model,
+        &observed,
+        &before_request_models,
+    )
+    .await;
     let loader = Arc::new(StaticResourceLoader {
         extensions: Some(LoadExtensionsResult {
             extensions: vec![extension],
@@ -1743,6 +1667,108 @@ async fn custom_provider_response_preserves_header_order_through_sdk_and_json() 
         r#"{"z-first":"last alphabetically","a-second":"first alphabetically"}"#
     );
     assert!(observed[1].contains(&format!(r#""headers":{}"#, observed[0])));
+}
+
+async fn ordered_header_extension(
+    extension_runtime: &pi_coding_agent::core::extensions::ExtensionRuntime,
+    extension_cwd: &str,
+    model: &Model,
+    observed: &Arc<Mutex<Vec<String>>>,
+    before_request_models: &Arc<Mutex<Vec<String>>>,
+) -> pi_coding_agent::core::extensions::Extension {
+    use pi_coding_agent::core::extensions::{
+        AfterProviderResponseEvent, BeforeProviderRequestEvent, BoxFuture, ExtensionContext, HandlerError,
+    };
+    let observed = observed.clone();
+    let before_request_models = Arc::clone(before_request_models);
+    let model = model.clone();
+    extensions_support::extension(
+        extension_runtime,
+        extension_cwd,
+        "<inline:ordered-custom>",
+        move |api| {
+            let before_request_models = Arc::clone(&before_request_models);
+            api.on_before_provider_request(move |event: BeforeProviderRequestEvent, _context: ExtensionContext| {
+                let before_request_models = Arc::clone(&before_request_models);
+                Box::pin(async move {
+                    before_request_models
+                        .lock()
+                        .unwrap()
+                        .push(format!("{}:{}", event.model.provider, event.model.id));
+                    Ok(Some(event.payload))
+                }) as BoxFuture<'static, Result<Option<JsValue>, HandlerError>>
+            })
+            .unwrap();
+            api.register_provider(
+                "ordered-custom",
+                ProviderConfigInput {
+                    // Frozen model-registry.ts:887–889 requires provider baseUrl,
+                    // even when every model already carries its own baseUrl.
+                    base_url: Some(model.base_url.clone()),
+                    api: Some(model.api.clone()),
+                    api_key: Some(JsString::from("private-fixture-key")),
+                    models: Some(vec![model.into()]),
+                    stream_simple: Some(Arc::new(|model, _context, options| {
+                        let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
+                        tokio::spawn(async move {
+                            let options = options.expect("SDK stream options");
+                            let on_payload = options.stream.request.on_payload.as_ref().expect("SDK on_payload hook");
+                            on_payload(JsValue::from(json!({"fixture": true})), model.clone())
+                                .await
+                                .expect("before provider request hook");
+                            let response = pi_ai::types::ProviderResponse {
+                                status: 201.0,
+                                headers: [
+                                    ("z-first".to_owned(), "last alphabetically".to_owned()),
+                                    ("a-second".to_owned(), "first alphabetically".to_owned()),
+                                ]
+                                .into_iter()
+                                .collect(),
+                            };
+                            let on_response = options
+                                .stream
+                                .request
+                                .on_response
+                                .as_ref()
+                                .expect("SDK on_response hook");
+                            on_response(response, model).await.unwrap();
+                            let message = faux_assistant_message("ordered", FauxAssistantMessageOptions::default());
+                            sender.push(pi_ai::types::AssistantMessageEvent::Done {
+                                reason: pi_ai::types::DoneReason::Stop,
+                                message: message.clone(),
+                            });
+                            sender.end(Some(message));
+                        });
+                        Ok(stream)
+                    })),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            api.on_after_provider_response(move |event: AfterProviderResponseEvent, _context: ExtensionContext| {
+                let observed = observed.clone();
+                Box::pin(async move {
+                    observed
+                        .lock()
+                        .unwrap()
+                        .push(serde_json::to_string(&event.headers).unwrap());
+                    // The generic event is also the RPC/JSON emission boundary.
+                    let wire = serde_json::to_string(
+                        &pi_coding_agent::core::extensions::ExtensionEvent::AfterProviderResponse(event),
+                    )
+                    .unwrap();
+                    observed.lock().unwrap().push(wire);
+                    Ok(None)
+                })
+                    as pi_coding_agent::core::extensions::BoxFuture<
+                        'static,
+                        Result<Option<()>, pi_coding_agent::core::extensions::HandlerError>,
+                    >
+            })
+            .unwrap();
+        },
+    )
+    .await
 }
 
 use crate::shared_scripted_registry as scripted_registry;

@@ -396,43 +396,47 @@ fn failed_child_creation_matches_source_and_persists_terminal_outbox() {
     );
     assert_eq!(native_outbox_rows(&native_path, "failed-child"), expected_outbox);
 
+    assert_failed_child_refusals(&mut source, source_path, &native_path);
+}
+
+fn assert_failed_child_refusals(source: &mut oracle::TsOracle, source_path: &str, native_path: &JsString) {
     let missing_parent = agent_data("orphan-failed-child", "absent-parent", "failed", 1);
-    let missing_source = source_failed_child(&mut source, source_path, &missing_parent);
-    let missing_native = native_failed_child(&native_path, &missing_parent);
+    let missing_source = source_failed_child(source, source_path, &missing_parent);
+    let missing_native = native_failed_child(native_path, &missing_parent);
     let missing_result = json!({"ok": false, "error": "parent_not_found"});
     assert_eq!(missing_source, Ok(missing_result.clone()));
     assert_eq!(missing_native, missing_source);
-    assert_child_absent(&mut source, source_path, &native_path, "orphan-failed-child");
+    assert_child_absent(source, source_path, native_path, "orphan-failed-child");
 
     let invalid_revision = agent_data("invalid-failed-child", "parent", "failed", 2);
-    let source_error = source_failed_child(&mut source, source_path, &invalid_revision).unwrap_err();
-    let native_error = native_failed_child(&native_path, &invalid_revision).unwrap_err();
+    let source_error = source_failed_child(source, source_path, &invalid_revision).unwrap_err();
+    let native_error = native_failed_child(native_path, &invalid_revision).unwrap_err();
     assert_eq!(source_error, "Failed child creation requires failed revision 1");
     assert_eq!(native_error, source_error);
-    assert_child_absent(&mut source, source_path, &native_path, "invalid-failed-child");
+    assert_child_absent(source, source_path, native_path, "invalid-failed-child");
 
     let invalid_lifecycle = agent_data("invalid-failed-lifecycle", "parent", "completed", 1);
-    let source_error = source_failed_child(&mut source, source_path, &invalid_lifecycle).unwrap_err();
-    let native_error = native_failed_child(&native_path, &invalid_lifecycle).unwrap_err();
+    let source_error = source_failed_child(source, source_path, &invalid_lifecycle).unwrap_err();
+    let native_error = native_failed_child(native_path, &invalid_lifecycle).unwrap_err();
     assert_eq!(source_error, "Failed child creation requires failed revision 1");
     assert_eq!(native_error, source_error);
-    assert_child_absent(&mut source, source_path, &native_path, "invalid-failed-lifecycle");
+    assert_child_absent(source, source_path, native_path, "invalid-failed-lifecycle");
 
     let no_parent = agent_data("no-parent-failed-child", "", "failed", 1);
-    let source_result = source_failed_child(&mut source, source_path, &no_parent);
-    let native_result = native_failed_child(&native_path, &no_parent);
+    let source_result = source_failed_child(source, source_path, &no_parent);
+    let native_result = native_failed_child(native_path, &no_parent);
     let missing_result = json!({"ok": false, "error": "parent_not_found"});
     assert_eq!(source_result, Ok(missing_result.clone()));
     assert_eq!(native_result, source_result);
-    assert_child_absent(&mut source, source_path, &native_path, "no-parent-failed-child");
+    assert_child_absent(source, source_path, native_path, "no-parent-failed-child");
 
-    seed_parent(&mut source, source_path, &native_path, "completed");
+    seed_parent(source, source_path, native_path, "completed");
     let terminal_parent_child = agent_data("terminal-parent-child", "parent", "failed", 1);
-    let terminal_source = source_failed_child(&mut source, source_path, &terminal_parent_child);
-    let terminal_native = native_failed_child(&native_path, &terminal_parent_child);
+    let terminal_source = source_failed_child(source, source_path, &terminal_parent_child);
+    let terminal_native = native_failed_child(native_path, &terminal_parent_child);
     assert_eq!(terminal_source, Ok(missing_result.clone()));
     assert_eq!(terminal_native, terminal_source);
-    assert_child_absent(&mut source, source_path, &native_path, "terminal-parent-child");
+    assert_child_absent(source, source_path, native_path, "terminal-parent-child");
 }
 
 #[test]
@@ -455,68 +459,7 @@ fn running_child_creation_matches_source_and_persists_ownership() {
     let native_result = native_running_child(&native_path, "running-child", &agent, &identity, &owner);
     assert_eq!(source_result.as_ref().unwrap()["ok"], true);
     assert_eq!(native_result, source_result);
-    assert_eq!(
-        source_agent_data(&mut source, source_path, "running-child"),
-        native_agent_data(&native_path, "running-child"),
-        "running-child JSON bytes must match"
-    );
-    assert_eq!(
-        source_call(
-            &mut source,
-            "readMultiAgentAgent",
-            json!([source_path, SESSION_PATH, "running-child"]),
-        )
-        .unwrap(),
-        native_agent(&JsString::from(source_path), "running-child")
-    );
-    assert_eq!(
-        source_call(
-            &mut source,
-            "readMultiAgentAgent",
-            json!([native_path, SESSION_PATH, "running-child"]),
-        )
-        .unwrap(),
-        native_agent(&native_path, "running-child"),
-        "frozen TypeScript must read the Rust-written row"
-    );
-    assert_eq!(
-        source_call(
-            &mut source,
-            "readMultiAgentRuntimeOwnership",
-            json!([source_path, SESSION_PATH, "running-child"]),
-        )
-        .unwrap(),
-        native_ownership(&JsString::from(source_path), "running-child")
-    );
-    assert_eq!(
-        source_call(
-            &mut source,
-            "readMultiAgentRuntimeOwnership",
-            json!([native_path, SESSION_PATH, "running-child"]),
-        )
-        .unwrap(),
-        native_ownership(&native_path, "running-child"),
-        "frozen TypeScript must read Rust-written ownership"
-    );
-    let source_owner = source_owner_rows(&mut source, source_path, "running-child");
-    let native_owner = native_owner_rows(&native_path, "running-child");
-    assert_eq!(source_owner.len(), 1);
-    assert_eq!(
-        native_owner, source_owner,
-        "persisted process-identity bytes must match"
-    );
-    assert_eq!(
-        source_owner_rows(&mut source, &native_path_text, "running-child"),
-        native_owner_rows(&native_path, "running-child"),
-        "frozen TypeScript must read Rust-written ownership bytes"
-    );
-    assert_eq!(
-        native_owner_rows(&JsString::from(source_path), "running-child"),
-        source_owner,
-        "Rust must read frozen-source ownership bytes"
-    );
-    assert!(source_outbox_rows(&mut source, source_path, "running-child").is_empty());
-    assert!(native_outbox_rows(&native_path, "running-child").is_empty());
+    assert_running_child_cross_reads(&mut source, source_path, &native_path, &native_path_text);
 
     let agent_before_duplicate = source_agent_data(&mut source, source_path, "running-child");
     let owner_before_duplicate = source_owner_rows(&mut source, source_path, "running-child");
@@ -536,95 +479,161 @@ fn running_child_creation_matches_source_and_persists_ownership() {
     );
     assert_eq!(native_owner_rows(&native_path, "running-child"), owner_before_duplicate);
 
+    assert_running_child_refusals(&mut source, source_path, &native_path, &identity, &owner);
+}
+
+fn assert_running_child_refusals(
+    source: &mut oracle::TsOracle,
+    source_path: &str,
+    native_path: &JsString,
+    identity: &ProcessIdentity,
+    owner: &MultiAgentRuntimeOwnerIdentity,
+) {
     let missing_parent = agent_data("orphan-running-child", "absent-parent", "running", 1);
     let missing_source = source_running_child(
-        &mut source,
+        source,
         source_path,
         "orphan-running-child",
         &missing_parent,
-        &identity,
-        &owner,
+        identity,
+        owner,
     );
-    let missing_native = native_running_child(&native_path, "orphan-running-child", &missing_parent, &identity, &owner);
+    let missing_native = native_running_child(native_path, "orphan-running-child", &missing_parent, identity, owner);
     let missing_result = json!({"ok": false, "error": "parent_not_found"});
     assert_eq!(missing_source, Ok(missing_result.clone()));
     assert_eq!(missing_native, missing_source);
-    assert_child_absent(&mut source, source_path, &native_path, "orphan-running-child");
+    assert_child_absent(source, source_path, native_path, "orphan-running-child");
 
     let invalid_revision = agent_data("invalid-running-child", "parent", "running", 2);
     let source_error = source_running_child(
-        &mut source,
+        source,
         source_path,
         "invalid-running-child",
         &invalid_revision,
-        &identity,
-        &owner,
-    )
-    .unwrap_err();
-    let native_error = native_running_child(
-        &native_path,
-        "invalid-running-child",
-        &invalid_revision,
-        &identity,
-        &owner,
-    )
-    .unwrap_err();
-    assert_eq!(source_error, "Child runtime ownership requires running revision 1");
-    assert_eq!(native_error, source_error);
-    assert_child_absent(&mut source, source_path, &native_path, "invalid-running-child");
-
-    let invalid_lifecycle = agent_data("invalid-running-lifecycle", "parent", "waiting_for_input", 1);
-    let source_error = source_running_child(
-        &mut source,
-        source_path,
-        "invalid-running-lifecycle",
-        &invalid_lifecycle,
-        &identity,
-        &owner,
-    )
-    .unwrap_err();
-    let native_error = native_running_child(
-        &native_path,
-        "invalid-running-lifecycle",
-        &invalid_lifecycle,
-        &identity,
-        &owner,
-    )
-    .unwrap_err();
-    assert_eq!(source_error, "Child runtime ownership requires running revision 1");
-    assert_eq!(native_error, source_error);
-    assert_child_absent(&mut source, source_path, &native_path, "invalid-running-lifecycle");
-
-    let no_parent = agent_data("no-parent-running-child", "", "running", 1);
-    let source_result = source_running_child(
-        &mut source,
-        source_path,
-        "no-parent-running-child",
-        &no_parent,
-        &identity,
-        &owner,
-    );
-    let native_result = native_running_child(&native_path, "no-parent-running-child", &no_parent, &identity, &owner);
-    assert_eq!(source_result, Ok(missing_result));
-    assert_eq!(native_result, source_result);
-    assert_child_absent(&mut source, source_path, &native_path, "no-parent-running-child");
-
-    let mismatched_id = agent_data("payload-id", "parent", "running", 1);
-    let source_error = source_running_child(
-        &mut source,
-        source_path,
-        "identity-id",
-        &mismatched_id,
-        &identity,
-        &owner,
+        identity,
+        owner,
     )
     .unwrap_err();
     let native_error =
-        native_running_child(&native_path, "identity-id", &mismatched_id, &identity, &owner).unwrap_err();
+        native_running_child(native_path, "invalid-running-child", &invalid_revision, identity, owner).unwrap_err();
+    assert_eq!(source_error, "Child runtime ownership requires running revision 1");
+    assert_eq!(native_error, source_error);
+    assert_child_absent(source, source_path, native_path, "invalid-running-child");
+
+    let invalid_lifecycle = agent_data("invalid-running-lifecycle", "parent", "waiting_for_input", 1);
+    let source_error = source_running_child(
+        source,
+        source_path,
+        "invalid-running-lifecycle",
+        &invalid_lifecycle,
+        identity,
+        owner,
+    )
+    .unwrap_err();
+    let native_error = native_running_child(
+        native_path,
+        "invalid-running-lifecycle",
+        &invalid_lifecycle,
+        identity,
+        owner,
+    )
+    .unwrap_err();
+    assert_eq!(source_error, "Child runtime ownership requires running revision 1");
+    assert_eq!(native_error, source_error);
+    assert_child_absent(source, source_path, native_path, "invalid-running-lifecycle");
+
+    let no_parent = agent_data("no-parent-running-child", "", "running", 1);
+    let source_result = source_running_child(
+        source,
+        source_path,
+        "no-parent-running-child",
+        &no_parent,
+        identity,
+        owner,
+    );
+    let native_result = native_running_child(native_path, "no-parent-running-child", &no_parent, identity, owner);
+    assert_eq!(source_result, Ok(missing_result));
+    assert_eq!(native_result, source_result);
+    assert_child_absent(source, source_path, native_path, "no-parent-running-child");
+
+    let mismatched_id = agent_data("payload-id", "parent", "running", 1);
+    let source_error =
+        source_running_child(source, source_path, "identity-id", &mismatched_id, identity, owner).unwrap_err();
+    let native_error = native_running_child(native_path, "identity-id", &mismatched_id, identity, owner).unwrap_err();
     assert_eq!(
         source_error,
         "Child agent payload ID does not match runtime ownership identity"
     );
     assert_eq!(native_error, source_error);
-    assert_child_absent(&mut source, source_path, &native_path, "identity-id");
+    assert_child_absent(source, source_path, native_path, "identity-id");
+}
+
+fn assert_running_child_cross_reads(
+    source: &mut oracle::TsOracle,
+    source_path: &str,
+    native_path: &JsString,
+    native_path_text: &str,
+) {
+    assert_eq!(
+        source_agent_data(source, source_path, "running-child"),
+        native_agent_data(native_path, "running-child"),
+        "running-child JSON bytes must match"
+    );
+    assert_eq!(
+        source_call(
+            source,
+            "readMultiAgentAgent",
+            json!([source_path, SESSION_PATH, "running-child"]),
+        )
+        .unwrap(),
+        native_agent(&JsString::from(source_path), "running-child")
+    );
+    assert_eq!(
+        source_call(
+            source,
+            "readMultiAgentAgent",
+            json!([native_path, SESSION_PATH, "running-child"]),
+        )
+        .unwrap(),
+        native_agent(native_path, "running-child"),
+        "frozen TypeScript must read the Rust-written row"
+    );
+    assert_eq!(
+        source_call(
+            source,
+            "readMultiAgentRuntimeOwnership",
+            json!([source_path, SESSION_PATH, "running-child"]),
+        )
+        .unwrap(),
+        native_ownership(&JsString::from(source_path), "running-child")
+    );
+    assert_eq!(
+        source_call(
+            source,
+            "readMultiAgentRuntimeOwnership",
+            json!([native_path, SESSION_PATH, "running-child"]),
+        )
+        .unwrap(),
+        native_ownership(native_path, "running-child"),
+        "frozen TypeScript must read Rust-written ownership"
+    );
+    let source_owner = source_owner_rows(source, source_path, "running-child");
+    let native_owner = native_owner_rows(native_path, "running-child");
+    assert_eq!(source_owner.len(), 1);
+    assert_eq!(
+        native_owner, source_owner,
+        "persisted process-identity bytes must match"
+    );
+    assert_eq!(
+        source_owner_rows(source, native_path_text, "running-child"),
+        native_owner_rows(native_path, "running-child"),
+        "frozen TypeScript must read Rust-written ownership bytes"
+    );
+    assert_eq!(
+        native_owner_rows(&JsString::from(source_path), "running-child"),
+        source_owner,
+        "Rust must read frozen-source ownership bytes"
+    );
+    assert!(source_outbox_rows(source, source_path, "running-child").is_empty());
+    assert!(native_outbox_rows(native_path, "running-child").is_empty());
 }

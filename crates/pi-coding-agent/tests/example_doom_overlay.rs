@@ -210,15 +210,7 @@ impl ExtensionUiContext for Ui {
         ui_thread::run(move || {
             Box::pin(async move {
                 if index {
-                    let options = options.unwrap();
-                    let overlay = options.overlay_options.unwrap()();
-                    trace.lock().unwrap().push(json!(["custom",{"overlay":options.overlay,"overlayOptions":{
-                    "width":match overlay.width.unwrap(){pi_tui::tui::SizeValue::Percent(s)=>json!(format!("{s}%")),_=>panic!("expected percent")},
-                    "maxHeight":match overlay.max_height.unwrap(){pi_tui::tui::SizeValue::Percent(s)=>json!(format!("{s}%")),_=>panic!("expected percent")},
-                    "anchor":"center","margin":{"top":1}
-                }}]));
-                    assert_eq!(overlay.anchor, Some(pi_tui::tui::OverlayAnchor::Center));
-                    assert_eq!(overlay.margin.unwrap().top, Some(1));
+                    record_overlay_options(options, &trace);
                 }
                 if let Some(error) = current["customError"].as_str() {
                     return Err(JsString::from(error));
@@ -260,64 +252,84 @@ impl ExtensionUiContext for Ui {
                 host.add_child(input.clone());
                 host.set_focus(Some(input));
                 tokio::task::yield_now().await;
-                let steps = current["steps"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_else(|| vec![json!({"input":"q"})]);
-                for step in steps {
-                    if let Some(width) = step["render"].as_u64() {
-                        let frame = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            component.render(width as usize)
-                        })) {
-                            Ok(frame) => json!(frame),
-                            Err(error) => {
-                                json!({"error":pi_coding_agent::utils::uncaught::format_uncaught(error.as_ref())})
-                            }
-                        };
-                        trace.lock().unwrap().push(json!(["render", width, frame]));
-                    }
-                    if let Some(data) = step["input"].as_str() {
-                        let data = step["units"]
-                            .as_array()
-                            .map(|u| {
-                                String::from_utf16_lossy(
-                                    &u.iter().map(|u| u.as_u64().unwrap() as u16).collect::<Vec<_>>(),
-                                )
-                            })
-                            .unwrap_or_else(|| data.to_owned());
-                        terminal
-                            .borrow_mut()
-                            .events
-                            .push(pi_tui::terminal::TerminalEvent::Input(JsString::from(data)));
-                        if let Err(error) =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| host.process_events()))
-                        {
-                            trace.lock().unwrap().push(json!([
-                                "uncaught",
-                                pi_coding_agent::utils::uncaught::format_uncaught(error.as_ref())
-                            ]));
-                        }
-                    }
-                    if let Some(ms) = step["ms"].as_u64() {
-                        tokio::time::advance(Duration::from_millis(ms)).await;
-                        tokio::task::yield_now().await;
-                    }
-                    if step["invalidate"] == true {
-                        component.invalidate();
-                    }
-                    if step["dispose"] == true {
-                        component.dispose();
-                    }
-                }
+                drive_doom_overlay_steps(&current, component.as_ref(), &terminal, &host, &trace).await;
                 component.dispose();
                 tokio::time::advance(Duration::from_secs(2)).await;
                 tokio::task::yield_now().await;
                 let result = value.lock().unwrap().clone();
                 Ok(result)
             })
-        }).map(|result| result.map_err(pi_js_compat::callback_error::CallbackError::from)).boxed()
+        })
+        .map(|result| result.map_err(pi_js_compat::callback_error::CallbackError::from))
+        .boxed()
     }
 }
+async fn drive_doom_overlay_steps(
+    current: &Value,
+    component: &dyn ExtensionUiComponent,
+    terminal: &RefCell<Terminal>,
+    host: &pi_tui::tui::TuiRenderer,
+    trace: &Trace,
+) {
+    let steps = current["steps"]
+        .as_array()
+        .cloned()
+        .unwrap_or_else(|| vec![json!({"input":"q"})]);
+    for step in steps {
+        if let Some(width) = step["render"].as_u64() {
+            record_render_frame(component, width, trace);
+        }
+        if let Some(data) = step["input"].as_str() {
+            let data = step["units"]
+                .as_array()
+                .map(|u| String::from_utf16_lossy(&u.iter().map(|u| u.as_u64().unwrap() as u16).collect::<Vec<_>>()))
+                .unwrap_or_else(|| data.to_owned());
+            terminal
+                .borrow_mut()
+                .events
+                .push(pi_tui::terminal::TerminalEvent::Input(JsString::from(data)));
+            if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| host.process_events())) {
+                trace.lock().unwrap().push(json!([
+                    "uncaught",
+                    pi_coding_agent::utils::uncaught::format_uncaught(error.as_ref())
+                ]));
+            }
+        }
+        if let Some(ms) = step["ms"].as_u64() {
+            tokio::time::advance(Duration::from_millis(ms)).await;
+            tokio::task::yield_now().await;
+        }
+        if step["invalidate"] == true {
+            component.invalidate();
+        }
+        if step["dispose"] == true {
+            component.dispose();
+        }
+    }
+}
+
+fn record_render_frame(component: &dyn ExtensionUiComponent, width: u64, trace: &Trace) {
+    let frame = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| component.render(width as usize))) {
+        Ok(frame) => json!(frame),
+        Err(error) => {
+            json!({"error":pi_coding_agent::utils::uncaught::format_uncaught(error.as_ref())})
+        }
+    };
+    trace.lock().unwrap().push(json!(["render", width, frame]));
+}
+
+fn record_overlay_options(options: Option<ExtensionUiCustomOptions>, trace: &Trace) {
+    let options = options.unwrap();
+    let overlay = options.overlay_options.unwrap()();
+    trace.lock().unwrap().push(json!(["custom",{"overlay":options.overlay,"overlayOptions":{
+                    "width":match overlay.width.unwrap(){pi_tui::tui::SizeValue::Percent(s)=>json!(format!("{s}%")),_=>panic!("expected percent")},
+                    "maxHeight":match overlay.max_height.unwrap(){pi_tui::tui::SizeValue::Percent(s)=>json!(format!("{s}%")),_=>panic!("expected percent")},
+                    "anchor":"center","margin":{"top":1}
+                }}]));
+    assert_eq!(overlay.anchor, Some(pi_tui::tui::OverlayAnchor::Center));
+    assert_eq!(overlay.margin.unwrap().top, Some(1));
+}
+
 fn engine(path: &JsString, trace: Trace, current: Arc<Mutex<Value>>) -> example::doom_engine::DoomEngine {
     let mut engine = example::doom_engine::DoomEngine::new(pi_js_compat::js_json::encode_node_utf8(path).into());
     engine
@@ -349,7 +361,75 @@ async fn compare(mut request: Value) {
     let trace: Trace = Arc::default();
     let current = Arc::new(Mutex::new(request.clone()));
     let index = request["kind"] == "index";
-    let factory: ExtensionFactory = if index {
+    let factory = doom_fixture_factory(index, &request, &wad, &trace, &current);
+    let runtime = support::runtime();
+    let mut registry = ExtensionRegistry::new();
+    registry.register("<doom-fixture>", factory);
+    let extension = load_extension_from_factory(
+        registry.get(&JsString::from("<doom-fixture>")).unwrap().clone(),
+        &JsString::from(temp.path().to_str().unwrap()),
+        support::event_bus(),
+        runtime.clone(),
+        &JsString::from("<doom-fixture>"),
+    )
+    .await
+    .unwrap();
+    let name = if index { "doom-overlay" } else { "fixture" };
+    let command = extension.read().commands[name].clone();
+    if index {
+        trace
+            .lock()
+            .unwrap()
+            .push(json!(["command", command.name, command.description]));
+    }
+    let models = support::model_registry().await;
+    let mut runner = support::runner_for(vec![extension], temp.path().to_str().unwrap(), runtime, models);
+    support::bind(&mut runner);
+    let ui = Arc::new(Ui {
+        trace: trace.clone(),
+        current: current.clone(),
+        index,
+    });
+    let commands = if index {
+        request["commands"].as_array().unwrap().clone()
+    } else {
+        vec![request.clone()]
+    };
+    for item in commands {
+        *current.lock().unwrap() = item.clone();
+        let mode = match item["mode"].as_str().unwrap_or("tui") {
+            "tui" => ExtensionMode::Tui,
+            "rpc" => ExtensionMode::Rpc,
+            "json" => ExtensionMode::Json,
+            _ => ExtensionMode::Print,
+        };
+        runner.set_ui_context(Some(ui.clone()), mode);
+        (command.handler)(
+            JsString::from(item["args"].as_str().unwrap_or("").to_owned()),
+            runner.create_command_context(),
+        )
+        .await
+        .unwrap();
+    }
+    let mut ts = oracle::TsOracle::spawn(
+        "example-doom-overlay-oracle.ts",
+        &format!(
+            "packages/coding-agent/examples/extensions/doom-overlay/{}",
+            if index { "index.ts" } else { "doom-component.ts" }
+        ),
+    );
+    let expected = ts.request(&request);
+    assert_eq!(json!(trace.lock().unwrap().clone()), expected, "request {request}");
+}
+
+fn doom_fixture_factory(
+    index: bool,
+    request: &Value,
+    wad: &std::path::Path,
+    trace: &Trace,
+    current: &Arc<Mutex<Value>>,
+) -> ExtensionFactory {
+    if index {
         let trace = trace.clone();
         let current = current.clone();
         Arc::new(move |api| {
@@ -419,65 +499,7 @@ async fn compare(mut request: Value) {
             );
             Box::pin(async move { result.map_err(HandlerError::new) })
         })
-    };
-    let runtime = support::runtime();
-    let mut registry = ExtensionRegistry::new();
-    registry.register("<doom-fixture>", factory);
-    let extension = load_extension_from_factory(
-        registry.get(&JsString::from("<doom-fixture>")).unwrap().clone(),
-        &JsString::from(temp.path().to_str().unwrap()),
-        support::event_bus(),
-        runtime.clone(),
-        &JsString::from("<doom-fixture>"),
-    )
-    .await
-    .unwrap();
-    let name = if index { "doom-overlay" } else { "fixture" };
-    let command = extension.read().commands[name].clone();
-    if index {
-        trace
-            .lock()
-            .unwrap()
-            .push(json!(["command", command.name, command.description]));
     }
-    let models = support::model_registry().await;
-    let mut runner = support::runner_for(vec![extension], temp.path().to_str().unwrap(), runtime, models);
-    support::bind(&mut runner);
-    let ui = Arc::new(Ui {
-        trace: trace.clone(),
-        current: current.clone(),
-        index,
-    });
-    let commands = if index {
-        request["commands"].as_array().unwrap().clone()
-    } else {
-        vec![request.clone()]
-    };
-    for item in commands {
-        *current.lock().unwrap() = item.clone();
-        let mode = match item["mode"].as_str().unwrap_or("tui") {
-            "tui" => ExtensionMode::Tui,
-            "rpc" => ExtensionMode::Rpc,
-            "json" => ExtensionMode::Json,
-            _ => ExtensionMode::Print,
-        };
-        runner.set_ui_context(Some(ui.clone()), mode);
-        (command.handler)(
-            JsString::from(item["args"].as_str().unwrap_or("").to_owned()),
-            runner.create_command_context(),
-        )
-        .await
-        .unwrap();
-    }
-    let mut ts = oracle::TsOracle::spawn(
-        "example-doom-overlay-oracle.ts",
-        &format!(
-            "packages/coding-agent/examples/extensions/doom-overlay/{}",
-            if index { "index.ts" } else { "doom-component.ts" }
-        ),
-    );
-    let expected = ts.request(&request);
-    assert_eq!(json!(trace.lock().unwrap().clone()), expected, "request {request}");
 }
 
 #[tokio::test]

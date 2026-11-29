@@ -135,29 +135,8 @@ async fn run_restart(request: &JsValue) -> JsValue {
     let exit_op = operation.clone();
     let returned_code = fixture_exit_code(request).unwrap_or(0.0);
     let record_number = request.get("resultCode").is_some();
+    let base_dependencies = restart_fixture_dependencies(request);
     let dependencies = SelfRestartDependencies {
-        argv: Some(
-            request
-                .get("argv")
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_string().unwrap().clone())
-                .collect(),
-        ),
-        argv0: Some(string_field(request, "argv0")),
-        exec_argv: Some(
-            request
-                .get("execArgv")
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_string().unwrap().clone())
-                .collect(),
-        ),
-        manager_environment: Some(Arc::new(RestartEnvironment::new)),
         execve,
         spawn_self_restart: Some(Arc::new(move |input, dependencies| {
             spawn_calls.lock().unwrap().push(object([
@@ -194,7 +173,7 @@ async fn run_restart(request: &JsValue) -> JsValue {
                 Ok(())
             }
         })),
-        ..Default::default()
+        ..base_dependencies
     };
     let result = restart_current_process(restart_request(request), &dependencies).await;
     let mut wire = object([("calls", JsValue::Array(calls.lock().unwrap().clone()))]);
@@ -202,6 +181,34 @@ async fn run_restart(request: &JsValue) -> JsValue {
         wire.as_object_mut().unwrap().insert("error".into(), error_wire(&error));
     }
     wire
+}
+
+fn restart_fixture_dependencies(request: &JsValue) -> SelfRestartDependencies {
+    SelfRestartDependencies {
+        argv: Some(
+            request
+                .get("argv")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_string().unwrap().clone())
+                .collect(),
+        ),
+        argv0: Some(string_field(request, "argv0")),
+        exec_argv: Some(
+            request
+                .get("execArgv")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_string().unwrap().clone())
+                .collect(),
+        ),
+        manager_environment: Some(Arc::new(RestartEnvironment::new)),
+        ..Default::default()
+    }
 }
 
 fn fixture_request(operation: &str, kind: &str, variant: u8) -> JsValue {
@@ -335,32 +342,11 @@ async fn run_helper(request: &JsValue) -> JsValue {
             })
         },
     );
+    let base_dependencies = restart_fixture_dependencies(request);
     let dependencies = SelfRestartDependencies {
-        argv: Some(
-            request
-                .get("argv")
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|value| value.as_string().unwrap().clone())
-                .collect(),
-        ),
-        argv0: Some(string_field(request, "argv0")),
-        exec_argv: Some(
-            request
-                .get("execArgv")
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|value| value.as_string().unwrap().clone())
-                .collect(),
-        ),
-        manager_environment: Some(Arc::new(RestartEnvironment::new)),
         spawn: Some(spawn),
         wait_for_exit: operation.starts_with("helper-nowait").then_some(false),
-        ..Default::default()
+        ..base_dependencies
     };
     let result = spawn_self_restart(&restart_request(request), &dependencies).await;
     let mut wire = object([("calls", JsValue::Array(calls.lock().unwrap().clone()))]);
@@ -733,6 +719,10 @@ fn environment_order_boundary_matches_actual_frozen_builder_in_both_directions()
         Some("z")
     );
 
+    assert_native_handoff_consumed_by_source(&rust_environment);
+}
+
+fn assert_native_handoff_consumed_by_source(rust_environment: &RestartEnvironment) {
     let mut state_source = oracle::TsOracle::spawn("self-restart-state-oracle.mts", "packages/coding-agent/src");
     let mut rust_environment_map: BTreeMap<String, String> = rust_environment
         .iter()

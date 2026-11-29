@@ -57,64 +57,7 @@ async fn all_seven_tools_render_and_execute_like_pinned_extension() {
         Some(ColorMode::Truecolor),
     )
     .unwrap();
-    let mut calls = Vec::new();
-    let mut actual = Vec::new();
-    for name in ["read", "bash", "write", "edit", "find", "grep", "ls"] {
-        for args in [
-            json!({}),
-            json!({"path":"fixture.txt","pattern":"needle","command":"echo hi","timeout":2.0,"offset":2.0,"limit":3.0,"content":"one\ntwo","glob":"*.txt"}),
-            json!({"path":"","pattern":"","command":"","timeout":0,"offset":0,"limit":0,"content":""}),
-            json!({"path":"fixture.txt","offset":2}),
-            json!({"path":"fixture.txt","limit":0}),
-            json!({"path":format!("{}/suffix",std::env::var("HOME").unwrap()),"offset":1,"limit":0}),
-            json!({"path":"λ🦀","content":"x","glob":""}),
-        ] {
-            for expanded in [false, true] {
-                for content in [
-                    json!([]),
-                    json!([{"type":"text","text":""}]),
-                    json!([{"type":"text","text":"  one\ntwo\n "}]),
-                    json!([{"type":"text","text":"Error: failure"},{"type":"text","text":"ignored"}]),
-                ] {
-                    let result = json!({"content":content});
-                    let context = ToolRenderContext {
-                        args: JsValue::from(args.clone()),
-                        tool_call_id: "fixture".into(),
-                        invalidate: Arc::new(|| {}),
-                        last_component: None,
-                        call_component: None,
-                        state: ToolRenderState::new(),
-                        cwd: cwd.into(),
-                        execution_started: false,
-                        args_complete: true,
-                        is_partial: false,
-                        expanded,
-                        show_images: false,
-                        is_error: false,
-                    };
-                    let tool = runner.get_tool_definition(name).unwrap();
-                    let call = tool.render_call.as_ref().unwrap()(&JsValue::from(args.clone()), &theme, &context)
-                        .unwrap()
-                        .borrow_mut()
-                        .render(1000);
-                    let rendered = tool.render_result.as_ref().unwrap()(
-                        &serde_json::from_value(result.clone()).unwrap(),
-                        &ToolRenderResultOptions {
-                            expanded,
-                            is_partial: false,
-                        },
-                        &theme,
-                        &context,
-                    )
-                    .unwrap()
-                    .borrow_mut()
-                    .render(1000);
-                    actual.push(json!({"call":call,"result":rendered}));
-                    calls.push(json!({"name":name,"args":args,"expanded":expanded,"result":result}));
-                }
-            }
-        }
-    }
+    let (calls, actual) = render_tool_cases(&runner, cwd, &theme);
     let executions = json!([
         {"name":"read","args":{"path":"fixture.txt"}},
         {"name":"write","args":{"path":"out.txt","content":"written\n"}},
@@ -168,4 +111,70 @@ async fn all_seven_tools_render_and_execute_like_pinned_extension() {
         "changed\n"
     );
     let _: Value = expected;
+}
+
+fn render_tool_cases(
+    runner: &ExtensionRunner,
+    cwd: &str,
+    theme: &pi_coding_agent::modes::interactive::theme::Theme,
+) -> (Vec<Value>, Vec<Value>) {
+    let mut calls = Vec::new();
+    let mut actual = Vec::new();
+    for name in ["read", "bash", "write", "edit", "find", "grep", "ls"] {
+        for args in [
+            json!({}),
+            json!({"path":"fixture.txt","pattern":"needle","command":"echo hi","timeout":2.0,"offset":2.0,"limit":3.0,"content":"one\ntwo","glob":"*.txt"}),
+            json!({"path":"","pattern":"","command":"","timeout":0,"offset":0,"limit":0,"content":""}),
+            json!({"path":"fixture.txt","offset":2}),
+            json!({"path":"fixture.txt","limit":0}),
+            json!({"path":format!("{}/suffix",std::env::var("HOME").unwrap()),"offset":1,"limit":0}),
+            json!({"path":"λ🦀","content":"x","glob":""}),
+        ] {
+            for expanded in [false, true] {
+                for content in [
+                    json!([]),
+                    json!([{"type":"text","text":""}]),
+                    json!([{"type":"text","text":"  one\ntwo\n "}]),
+                    json!([{"type":"text","text":"Error: failure"},{"type":"text","text":"ignored"}]),
+                ] {
+                    let result = json!({"content":content});
+                    let context = ToolRenderContext {
+                        args: JsValue::from(args.clone()),
+                        tool_call_id: "fixture".into(),
+                        invalidate: Arc::new(|| {}),
+                        last_component: None,
+                        call_component: None,
+                        state: ToolRenderState::new(),
+                        cwd: cwd.into(),
+                        execution_started: false,
+                        args_complete: true,
+                        is_partial: false,
+                        expanded,
+                        show_images: false,
+                        is_error: false,
+                    };
+                    let tool = runner.get_tool_definition(name).unwrap();
+                    let call = tool.render_call.as_ref().unwrap()(&JsValue::from(args.clone()), theme, &context)
+                        .unwrap()
+                        .borrow_mut()
+                        .render(1000);
+                    let rendered = tool.render_result.as_ref().unwrap()(
+                        &serde_json::from_value(result.clone()).unwrap(),
+                        &ToolRenderResultOptions {
+                            expanded,
+                            is_partial: false,
+                        },
+                        theme,
+                        &context,
+                    )
+                    .unwrap()
+                    .borrow_mut()
+                    .render(1000);
+                    actual.push(json!({"call":call,"result":rendered}));
+                    calls.push(json!({"name":name,"args":args,"expanded":expanded,"result":result}));
+                }
+            }
+        }
+    }
+    (calls, actual)
 }

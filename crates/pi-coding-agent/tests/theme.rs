@@ -72,6 +72,13 @@ fn theme_detection_probe() {
     if !env_probe::in_probe() {
         return;
     }
+    theme_detection_cases::assert_environment_background();
+    theme_detection_cases::assert_terminal_queries();
+    theme_detection_cases::assert_auto_theme_settings();
+}
+
+mod theme_detection_cases {
+    use super::JsString;
     use std::collections::BTreeMap;
     use std::time::Duration;
 
@@ -108,38 +115,6 @@ fn theme_detection_probe() {
         }
     }
 
-    assert_eq!(
-        detect_terminal_background_from_env(&env(&[("COLORFGBG", "0;15")])),
-        detection(
-            TerminalTheme::Light,
-            ThemeDetectionSource::ColorFgBg,
-            "background color index 15",
-            true
-        )
-    );
-    assert_eq!(
-        detect_terminal_background_from_env(&env(&[("COLORFGBG", "15;0")])),
-        detection(
-            TerminalTheme::Dark,
-            ThemeDetectionSource::ColorFgBg,
-            "background color index 0",
-            true
-        )
-    );
-    assert_eq!(
-        detect_terminal_background_from_env(&env(&[("COLORFGBG", "0;7;15")])).theme,
-        TerminalTheme::Light
-    );
-    assert_eq!(
-        detect_terminal_background_from_env(&env(&[])),
-        detection(
-            TerminalTheme::Dark,
-            ThemeDetectionSource::Fallback,
-            "no terminal background hint found",
-            false
-        )
-    );
-
     struct Query {
         color: Option<RgbColor>,
         error: bool,
@@ -166,122 +141,161 @@ fn theme_detection_probe() {
         }
     }
 
-    let queried = Query {
-        color: Some(RgbColor {
-            r: 250.0,
-            g: 250.0,
-            b: 250.0,
-        }),
-        error: false,
-        color_scheme: None,
-        queried_timeout: std::cell::Cell::new(0),
-    };
-    let result = detect_terminal_background_theme(&queried, Duration::from_millis(250), &env(&[("COLORFGBG", "15;0")]));
-    assert_eq!(queried.queried_timeout.get(), 250);
-    assert_eq!(
-        result,
-        detection(
-            TerminalTheme::Light,
-            ThemeDetectionSource::TerminalBackground,
-            "OSC 11 background rgb(250, 250, 250)",
-            true
-        )
-    );
+    pub(super) fn assert_environment_background() {
+        assert_eq!(
+            detect_terminal_background_from_env(&env(&[("COLORFGBG", "0;15")])),
+            detection(
+                TerminalTheme::Light,
+                ThemeDetectionSource::ColorFgBg,
+                "background color index 15",
+                true
+            )
+        );
+        assert_eq!(
+            detect_terminal_background_from_env(&env(&[("COLORFGBG", "15;0")])),
+            detection(
+                TerminalTheme::Dark,
+                ThemeDetectionSource::ColorFgBg,
+                "background color index 0",
+                true
+            )
+        );
+        assert_eq!(
+            detect_terminal_background_from_env(&env(&[("COLORFGBG", "0;7;15")])).theme,
+            TerminalTheme::Light
+        );
+        assert_eq!(
+            detect_terminal_background_from_env(&env(&[])),
+            detection(
+                TerminalTheme::Dark,
+                ThemeDetectionSource::Fallback,
+                "no terminal background hint found",
+                false
+            )
+        );
+    }
 
-    let no_color = Query {
-        color: None,
-        error: false,
-        color_scheme: None,
-        queried_timeout: std::cell::Cell::new(0),
-    };
-    assert_eq!(
-        detect_terminal_background_theme(&no_color, Duration::from_millis(250), &env(&[("COLORFGBG", "15;0")])),
-        detection(
-            TerminalTheme::Dark,
-            ThemeDetectionSource::ColorFgBg,
-            "background color index 0",
-            true
-        )
-    );
+    pub(super) fn assert_terminal_queries() {
+        let queried = Query {
+            color: Some(RgbColor {
+                r: 250.0,
+                g: 250.0,
+                b: 250.0,
+            }),
+            error: false,
+            color_scheme: None,
+            queried_timeout: std::cell::Cell::new(0),
+        };
+        let result =
+            detect_terminal_background_theme(&queried, Duration::from_millis(250), &env(&[("COLORFGBG", "15;0")]));
+        assert_eq!(queried.queried_timeout.get(), 250);
+        assert_eq!(
+            result,
+            detection(
+                TerminalTheme::Light,
+                ThemeDetectionSource::TerminalBackground,
+                "OSC 11 background rgb(250, 250, 250)",
+                true
+            )
+        );
 
-    let failing = Query {
-        color: None,
-        error: true,
-        color_scheme: None,
-        queried_timeout: std::cell::Cell::new(0),
-    };
-    assert_eq!(
-        detect_terminal_background_theme(&failing, Duration::from_millis(250), &env(&[("COLORFGBG", "0;15")])),
-        detection(
-            TerminalTheme::Light,
-            ThemeDetectionSource::ColorFgBg,
-            "background color index 15",
-            true
-        )
-    );
+        let no_color = Query {
+            color: None,
+            error: false,
+            color_scheme: None,
+            queried_timeout: std::cell::Cell::new(0),
+        };
+        assert_eq!(
+            detect_terminal_background_theme(&no_color, Duration::from_millis(250), &env(&[("COLORFGBG", "15;0")])),
+            detection(
+                TerminalTheme::Dark,
+                ThemeDetectionSource::ColorFgBg,
+                "background color index 0",
+                true
+            )
+        );
 
-    let scheme_dark = Query {
-        color: None,
-        error: false,
-        color_scheme: Some(Ok(Some(TerminalTheme::Dark))),
-        queried_timeout: std::cell::Cell::new(0),
-    };
-    assert_eq!(
-        detect_terminal_theme_for_auto(&scheme_dark, Duration::from_millis(100), &env(&[("COLORFGBG", "0;15")])),
-        TerminalTheme::Dark
-    );
+        let failing = Query {
+            color: None,
+            error: true,
+            color_scheme: None,
+            queried_timeout: std::cell::Cell::new(0),
+        };
+        assert_eq!(
+            detect_terminal_background_theme(&failing, Duration::from_millis(250), &env(&[("COLORFGBG", "0;15")])),
+            detection(
+                TerminalTheme::Light,
+                ThemeDetectionSource::ColorFgBg,
+                "background color index 15",
+                true
+            )
+        );
 
-    let scheme_failing = Query {
-        color: Some(RgbColor {
-            r: 250.0,
-            g: 250.0,
-            b: 250.0,
-        }),
-        error: false,
-        color_scheme: Some(Err(ThemeQueryError("color-scheme query failed".to_owned()))),
-        queried_timeout: std::cell::Cell::new(0),
-    };
-    assert_eq!(
-        detect_terminal_theme_for_auto(&scheme_failing, Duration::from_millis(100), &env(&[])),
-        TerminalTheme::Light
-    );
+        let scheme_dark = Query {
+            color: None,
+            error: false,
+            color_scheme: Some(Ok(Some(TerminalTheme::Dark))),
+            queried_timeout: std::cell::Cell::new(0),
+        };
+        assert_eq!(
+            detect_terminal_theme_for_auto(&scheme_dark, Duration::from_millis(100), &env(&[("COLORFGBG", "0;15")])),
+            TerminalTheme::Dark
+        );
 
-    assert_eq!(
-        get_theme_for_rgb_color(RgbColor { r: 8.0, g: 8.0, b: 8.0 }),
-        TerminalTheme::Dark
-    );
-    assert_eq!(
-        get_theme_for_rgb_color(RgbColor {
-            r: 250.0,
-            g: 250.0,
-            b: 250.0
-        }),
-        TerminalTheme::Light
-    );
+        let scheme_failing = Query {
+            color: Some(RgbColor {
+                r: 250.0,
+                g: 250.0,
+                b: 250.0,
+            }),
+            error: false,
+            color_scheme: Some(Err(ThemeQueryError("color-scheme query failed".to_owned()))),
+            queried_timeout: std::cell::Cell::new(0),
+        };
+        assert_eq!(
+            detect_terminal_theme_for_auto(&scheme_failing, Duration::from_millis(100), &env(&[])),
+            TerminalTheme::Light
+        );
+    }
 
-    assert_eq!(
-        parse_auto_theme_setting(Some(&JsString::from("light/dark"))),
-        Some(pi_coding_agent::modes::interactive::theme::AutoThemeSetting {
-            light_theme: JsString::from("light"),
-            dark_theme: JsString::from("dark"),
-        })
-    );
-    assert_eq!(
-        resolve_theme_setting(Some(&JsString::from("dark")), TerminalTheme::Light).as_ref(),
-        Some(&JsString::from("dark"))
-    );
-    assert_eq!(
-        resolve_theme_setting(Some(&JsString::from("light/dark")), TerminalTheme::Light).as_ref(),
-        Some(&JsString::from("light"))
-    );
-    assert_eq!(
-        resolve_theme_setting(Some(&JsString::from("light/dark")), TerminalTheme::Dark).as_ref(),
-        Some(&JsString::from("dark"))
-    );
-    assert_eq!(
-        resolve_theme_setting(Some(&JsString::from("light/dark/extra")), TerminalTheme::Dark),
-        None
-    );
+    pub(super) fn assert_auto_theme_settings() {
+        assert_eq!(
+            get_theme_for_rgb_color(RgbColor { r: 8.0, g: 8.0, b: 8.0 }),
+            TerminalTheme::Dark
+        );
+        assert_eq!(
+            get_theme_for_rgb_color(RgbColor {
+                r: 250.0,
+                g: 250.0,
+                b: 250.0
+            }),
+            TerminalTheme::Light
+        );
+
+        assert_eq!(
+            parse_auto_theme_setting(Some(&JsString::from("light/dark"))),
+            Some(pi_coding_agent::modes::interactive::theme::AutoThemeSetting {
+                light_theme: JsString::from("light"),
+                dark_theme: JsString::from("dark"),
+            })
+        );
+        assert_eq!(
+            resolve_theme_setting(Some(&JsString::from("dark")), TerminalTheme::Light).as_ref(),
+            Some(&JsString::from("dark"))
+        );
+        assert_eq!(
+            resolve_theme_setting(Some(&JsString::from("light/dark")), TerminalTheme::Light).as_ref(),
+            Some(&JsString::from("light"))
+        );
+        assert_eq!(
+            resolve_theme_setting(Some(&JsString::from("light/dark")), TerminalTheme::Dark).as_ref(),
+            Some(&JsString::from("dark"))
+        );
+        assert_eq!(
+            resolve_theme_setting(Some(&JsString::from("light/dark/extra")), TerminalTheme::Dark),
+            None
+        );
+    }
 }
 
 #[test]
@@ -609,38 +623,7 @@ fn theme_validation_probe() {
         (directory, path)
     };
 
-    let (_directory, path) = write("{\"name\":\"x\"}");
-    let error = load_theme_from_path(
-        &JsString::from(path.to_str().expect("fixture path must be UTF-8")),
-        None,
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.starts_with("Invalid theme \""));
-    assert!(error.ends_with("\n\nOther errors:\n  - /: must have required properties colors"));
-    assert!(!error.contains("Missing required color tokens"));
-
-    let (_directory, path) = write("{\"name\":\"x\",\"colors\":{}}");
-    let error = load_theme_from_path(
-        &JsString::from(path.to_str().expect("fixture path must be UTF-8")),
-        None,
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("Missing required color tokens:\n  - accent\n"));
-    assert!(!error.contains("Other errors"));
-
-    let (_directory, path) = write("[]");
-    assert!(
-        load_theme_from_path(
-            &JsString::from(path.to_str().expect("fixture path must be UTF-8")),
-            None
-        )
-        .unwrap_err()
-        .to_string()
-        .contains("/: must be object")
-    );
-
+    assert_theme_schema_errors(write);
     let dark: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(
             std::env::var("PI_PACKAGE_DIR")
@@ -705,6 +688,41 @@ fn theme_validation_probe() {
         .unwrap_err()
         .to_string(),
         "Variable reference not found: doesnotexist"
+    );
+}
+
+fn assert_theme_schema_errors(write: impl Fn(&str) -> (tempfile::TempDir, PathBuf)) {
+    use pi_coding_agent::modes::interactive::theme::load_theme_from_path;
+    let (_directory, path) = write("{\"name\":\"x\"}");
+    let error = load_theme_from_path(
+        &JsString::from(path.to_str().expect("fixture path must be UTF-8")),
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.starts_with("Invalid theme \""));
+    assert!(error.ends_with("\n\nOther errors:\n  - /: must have required properties colors"));
+    assert!(!error.contains("Missing required color tokens"));
+
+    let (_directory, path) = write("{\"name\":\"x\",\"colors\":{}}");
+    let error = load_theme_from_path(
+        &JsString::from(path.to_str().expect("fixture path must be UTF-8")),
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("Missing required color tokens:\n  - accent\n"));
+    assert!(!error.contains("Other errors"));
+
+    let (_directory, path) = write("[]");
+    assert!(
+        load_theme_from_path(
+            &JsString::from(path.to_str().expect("fixture path must be UTF-8")),
+            None
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("/: must be object")
     );
 }
 

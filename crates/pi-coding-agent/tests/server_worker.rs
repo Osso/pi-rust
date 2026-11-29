@@ -45,26 +45,8 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
     let expected: Value = source.request(&json!({"id": 1, "operation": "parse"}));
 
     let sent = Arc::new(Mutex::new(Vec::<JsValue>::new()));
-    let make_client = |mode, buffering, sent: Arc<Mutex<Vec<JsValue>>>| {
-        let sink = Arc::clone(&sent);
-        let mut attachments = IndexMap::new();
-        attachments.insert(
-            JsString::from("session-1"),
-            Attachment {
-                mode,
-                buffering,
-                events: Vec::new(),
-            },
-        );
-        Arc::new(Mutex::new(Client {
-            send: Arc::new(move |frame| sink.lock().expect("sent frames lock").push(frame)),
-            attachments: Mutex::new(attachments),
-            subscriptions: Mutex::new(IndexSet::new()),
-            hub_client: None,
-        }))
-    };
-    let buffered_client = make_client(AttachmentMode::Observe, true, Arc::clone(&sent));
-    let live_client = make_client(AttachmentMode::Control, false, Arc::clone(&sent));
+    let buffered_client = worker_test_client(AttachmentMode::Observe, true, Arc::clone(&sent));
+    let live_client = worker_test_client(AttachmentMode::Control, false, Arc::clone(&sent));
     let mut pending = IndexMap::new();
     let (response_tx, response_rx) = oneshot::channel::<JsValue>();
     pending.insert(JsString::from("server-1"), response_tx);
@@ -121,23 +103,7 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
     parse_worker_line(&mut worker, r#"{"type":"extension_ui_dismiss","id":"dialog-1"}"#);
     parse_worker_line(&mut worker, "{bad frame");
 
-    let buffered_events = buffered_client
-        .lock()
-        .expect("buffered client lock")
-        .attachments
-        .lock()
-        .expect("attachments lock")
-        .get("session-1")
-        .expect("session attachment")
-        .events
-        .iter()
-        .map(|packet| {
-            json!({
-                "sequence": packet.sequence,
-                "event": wire(&packet.event),
-            })
-        })
-        .collect::<Vec<_>>();
+    let buffered_events = buffered_worker_events(&buffered_client);
     let actual = json!({
         "responses": [wire(&response)],
         "pendingSize": worker.pending.len(),
@@ -164,6 +130,49 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
         )
         .expect("expected packet is valid JSON"))
     );
+}
+
+fn buffered_worker_events(buffered_client: &pi_coding_agent::cli::server_command::SharedClient) -> Vec<Value> {
+    buffered_client
+        .lock()
+        .expect("buffered client lock")
+        .attachments
+        .lock()
+        .expect("attachments lock")
+        .get("session-1")
+        .expect("session attachment")
+        .events
+        .iter()
+        .map(|packet| {
+            json!({
+                "sequence": packet.sequence,
+                "event": wire(&packet.event),
+            })
+        })
+        .collect::<Vec<_>>()
+}
+
+fn worker_test_client(
+    mode: AttachmentMode,
+    buffering: bool,
+    sent: Arc<Mutex<Vec<JsValue>>>,
+) -> pi_coding_agent::cli::server_command::SharedClient {
+    let sink = Arc::clone(&sent);
+    let mut attachments = IndexMap::new();
+    attachments.insert(
+        JsString::from("session-1"),
+        Attachment {
+            mode,
+            buffering,
+            events: Vec::new(),
+        },
+    );
+    Arc::new(Mutex::new(Client {
+        send: Arc::new(move |frame| sink.lock().expect("sent frames lock").push(frame)),
+        attachments: Mutex::new(attachments),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+    }))
 }
 
 struct EnvironmentGuard(Vec<(String, Option<String>)>);
@@ -350,46 +359,7 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
     ];
     let _environment = EnvironmentGuard::new(&env_values);
     let control_db_path = get_control_db_path(JsString::from(state_dir.path().display().to_string()));
-    write_metadata(
-        &control_db_path,
-        "s-resumable",
-        "/sessions/resumable.jsonl",
-        "first prompt",
-        3,
-        "2026-01-03T00:00:00.000Z",
-    );
-    write_metadata(
-        &control_db_path,
-        "s-owned",
-        "/sessions/owned.jsonl",
-        "",
-        0,
-        "2026-01-04T00:00:00.000Z",
-    );
-    write_metadata(
-        &control_db_path,
-        "s-supervisor",
-        "/sessions/supervisor.jsonl",
-        "supervisor prompt",
-        2,
-        "2026-01-02T00:00:00.000Z",
-    );
-    write_metadata(
-        &control_db_path,
-        "supervisor",
-        "/agent/supervisor-sessions/resident.jsonl",
-        "resident prompt",
-        4,
-        "2026-01-01T00:00:00.000Z",
-    );
-    write_metadata(
-        &control_db_path,
-        "s-empty",
-        "/sessions/empty.jsonl",
-        "",
-        0,
-        "2025-12-31T00:00:00.000Z",
-    );
+    seed_summary_metadata(&control_db_path);
 
     let source_env = env_values
         .iter()
@@ -461,5 +431,48 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
         !actual_summaries
             .iter()
             .any(|summary| summary["sessionId"] == "supervisor" || summary["sessionId"] == "s-empty")
+    );
+}
+
+fn seed_summary_metadata(control_db_path: &JsString) {
+    write_metadata(
+        control_db_path,
+        "s-resumable",
+        "/sessions/resumable.jsonl",
+        "first prompt",
+        3,
+        "2026-01-03T00:00:00.000Z",
+    );
+    write_metadata(
+        control_db_path,
+        "s-owned",
+        "/sessions/owned.jsonl",
+        "",
+        0,
+        "2026-01-04T00:00:00.000Z",
+    );
+    write_metadata(
+        control_db_path,
+        "s-supervisor",
+        "/sessions/supervisor.jsonl",
+        "supervisor prompt",
+        2,
+        "2026-01-02T00:00:00.000Z",
+    );
+    write_metadata(
+        control_db_path,
+        "supervisor",
+        "/agent/supervisor-sessions/resident.jsonl",
+        "resident prompt",
+        4,
+        "2026-01-01T00:00:00.000Z",
+    );
+    write_metadata(
+        control_db_path,
+        "s-empty",
+        "/sessions/empty.jsonl",
+        "",
+        0,
+        "2025-12-31T00:00:00.000Z",
     );
 }

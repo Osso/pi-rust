@@ -150,7 +150,33 @@ async fn instruction_veto_matches_current_typescript_contract() {
     let accepted = "The current evidence shows an unresolved completion gap.";
     let generic = "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text.";
     let reviewable = || goal_response(rejected);
-    let mut cases = vec![
+    let mut cases = reviewed_goal_cases(accepted, &reviewable);
+    cases.extend(feedback_and_non_review_cases(generic, rejected, &reviewable));
+    for reason in [
+        "REJECT_IMPLEMENTATION_PRESCRIPTION",
+        "REJECT_SEQUENCING_INSTRUCTION",
+        "REJECT_AGENT_OR_TOOL_DIRECTION",
+        "REJECT_PLAN_OVERRIDE",
+    ] {
+        cases.push(VetoCase {
+            kind: SupervisorRequestKind::GoalCompletionReview,
+            kind_name: "goal_completion_review",
+            raw_response: reviewable(),
+            decision: Some(reason),
+            review_error: None,
+            feedback_error: false,
+            abort_during_review: false,
+            aborted: false,
+            no_feedback_method: false,
+        });
+    }
+    for case in cases {
+        compare_case(case).await;
+    }
+}
+
+fn reviewed_goal_cases(accepted: &str, reviewable: &impl Fn() -> JsValue) -> Vec<VetoCase> {
+    vec![
         VetoCase {
             kind: SupervisorRequestKind::GoalIdleReview,
             kind_name: "goal_idle_review",
@@ -217,6 +243,11 @@ async fn instruction_veto_matches_current_typescript_contract() {
             aborted: true,
             no_feedback_method: false,
         },
+    ]
+}
+
+fn feedback_and_non_review_cases(generic: &str, rejected: &str, reviewable: &impl Fn() -> JsValue) -> Vec<VetoCase> {
+    vec![
         VetoCase {
             kind: SupervisorRequestKind::GoalIdleReview,
             kind_name: "goal_idle_review",
@@ -261,28 +292,7 @@ async fn instruction_veto_matches_current_typescript_contract() {
             aborted: false,
             no_feedback_method: true,
         },
-    ];
-    for reason in [
-        "REJECT_IMPLEMENTATION_PRESCRIPTION",
-        "REJECT_SEQUENCING_INSTRUCTION",
-        "REJECT_AGENT_OR_TOOL_DIRECTION",
-        "REJECT_PLAN_OVERRIDE",
-    ] {
-        cases.push(VetoCase {
-            kind: SupervisorRequestKind::GoalCompletionReview,
-            kind_name: "goal_completion_review",
-            raw_response: reviewable(),
-            decision: Some(reason),
-            review_error: None,
-            feedback_error: false,
-            abort_during_review: false,
-            aborted: false,
-            no_feedback_method: false,
-        });
-    }
-    for case in cases {
-        compare_case(case).await;
-    }
+    ]
 }
 
 async fn compare_completion_case(

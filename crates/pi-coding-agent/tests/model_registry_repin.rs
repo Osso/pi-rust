@@ -10,6 +10,14 @@ fn empty_auth() -> AuthStorage {
 }
 
 fn configuration_cases() -> Vec<(&'static str, &'static str)> {
+    [
+        base_and_override_configuration_cases(),
+        thinking_compat_and_invalid_configuration_cases(),
+    ]
+    .concat()
+}
+
+fn base_and_override_configuration_cases() -> Vec<(&'static str, &'static str)> {
     vec![
         ("empty", r#"{"providers":{}}"#),
         ("null-root", "null"),
@@ -58,6 +66,11 @@ fn configuration_cases() -> Vec<(&'static str, &'static str)> {
             "responses-openrouter-routing",
             r#"{"providers":{"local":{"api":"openai-responses","baseUrl":"https://fixture.invalid","models":[{"id":"responses","compat":{"supportsDeveloperRole":true,"openRouterRouting":{"order":["fixture"],"max_price":{"prompt":1}}}}]}}}"#,
         ),
+    ]
+}
+
+fn thinking_compat_and_invalid_configuration_cases() -> Vec<(&'static str, &'static str)> {
+    vec![
         (
             "thinking-map-unknown-custom",
             r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","models":[{"id":"unknown-thinking","thinkingLevelMap":{"unknownBefore":{"human":"\ud800"},"high":"high","unknownAfter":[1]}}]}}}"#,
@@ -175,45 +188,7 @@ async fn disabled_model_globs_filter_catalogs_like_frozen() {
     );
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("models.json");
-    let config = json!({
-        "providers": {
-            "fixture-google": {
-                "api": "openai-completions",
-                "baseUrl": "https://fixture.invalid",
-                "apiKey": "fixture-key",
-                "disabledModels": ["gemini-2.*", "gemini-3-*", "gemini-3.[0-8]-*", "!literal", "#literal"],
-                "models": [
-                    {"id": "gemini-2.5-pro"},
-                    {"id": "gemini-3-pro-preview"},
-                    {"id": "gemini-3.8-pro"},
-                    {"id": "x-gemini-3.8-pro-preview"},
-                    {"id": "gemini-4-neon"},
-                    {"id": "!literal"},
-                    {"id": "#literal"}
-                ]
-            },
-            "fixture-openrouter": {
-                "api": "openai-completions",
-                "baseUrl": "https://fixture.invalid",
-                "apiKey": "fixture-key",
-                "disabledModels": ["google/gemini-3.[0-8]-*"],
-                "models": [{"id": "google/gemini-3.8-pro"}]
-            },
-            "other-gateway": {
-                "api": "openai-completions",
-                "baseUrl": "https://fixture.invalid",
-                "apiKey": "fixture-key",
-                "models": [{"id": "gemini-3.8-pro"}]
-            },
-            "literal-models": {
-                "api": "openai-completions",
-                "baseUrl": "https://fixture.invalid",
-                "apiKey": "fixture-key",
-                "disabledModels": ["gemini-3.8-pro"],
-                "models": [{"id": "gemini-3.8-pro:high"}]
-            }
-        }
-    });
+    let config = disabled_models_config();
     std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
     let providers = [
         "fixture-google",
@@ -289,6 +264,48 @@ async fn disabled_model_globs_filter_catalogs_like_frozen() {
     .map(|id| registry.has_disabled_model_id(id));
     let actual = js_json!({"error":registry.get_error(),"all":all,"available":available,"disabled":disabled,"found":found,"disabledAuth":disabled_auth,"disabledIds":disabled_ids});
     assert_eq!(actual, expected["output"]);
+}
+
+fn disabled_models_config() -> Value {
+    json!({
+        "providers": {
+            "fixture-google": {
+                "api": "openai-completions",
+                "baseUrl": "https://fixture.invalid",
+                "apiKey": "fixture-key",
+                "disabledModels": ["gemini-2.*", "gemini-3-*", "gemini-3.[0-8]-*", "!literal", "#literal"],
+                "models": [
+                    {"id": "gemini-2.5-pro"},
+                    {"id": "gemini-3-pro-preview"},
+                    {"id": "gemini-3.8-pro"},
+                    {"id": "x-gemini-3.8-pro-preview"},
+                    {"id": "gemini-4-neon"},
+                    {"id": "!literal"},
+                    {"id": "#literal"}
+                ]
+            },
+            "fixture-openrouter": {
+                "api": "openai-completions",
+                "baseUrl": "https://fixture.invalid",
+                "apiKey": "fixture-key",
+                "disabledModels": ["google/gemini-3.[0-8]-*"],
+                "models": [{"id": "google/gemini-3.8-pro"}]
+            },
+            "other-gateway": {
+                "api": "openai-completions",
+                "baseUrl": "https://fixture.invalid",
+                "apiKey": "fixture-key",
+                "models": [{"id": "gemini-3.8-pro"}]
+            },
+            "literal-models": {
+                "api": "openai-completions",
+                "baseUrl": "https://fixture.invalid",
+                "apiKey": "fixture-key",
+                "disabledModels": ["gemini-3.8-pro"],
+                "models": [{"id": "gemini-3.8-pro:high"}]
+            }
+        }
+    })
 }
 
 #[tokio::test]

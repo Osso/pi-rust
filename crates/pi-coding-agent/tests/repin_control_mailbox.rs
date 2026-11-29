@@ -233,80 +233,15 @@ fn lifecycle_thread_id_roundtrips_both_ways_and_stays_pending_on_coordination_ta
     let native_ordinary_id =
         enqueue_stored_runtime_mailbox_message(&native_db, &js_json::from_value(&ordinary).unwrap()).unwrap();
 
-    let source_written_notice = call(
+    assert_waiting_notice_classification(
         &mut ts,
-        "readRuntimeMailboxMessage",
-        json!([source_db.clone(), source_waiting_id]),
+        &source_db,
+        &native_db,
+        source_waiting_id,
+        native_waiting_id,
+        &thread_id,
     );
-    let rust_read_notice = read_runtime_mailbox_message(&source_db, source_waiting_id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        source_written_notice["threadId"],
-        js_json::to_value(&thread_id).unwrap()
-    );
-    assert_eq!(rust_read_notice.thread_id.as_ref(), Some(&thread_id));
-    assert!(!is_runtime_coordination_mailbox_message(&rust_read_notice));
-    assert_eq!(
-        call(
-            &mut ts,
-            "isRuntimeCoordinationMailboxMessage",
-            json!([source_written_notice.clone()]),
-        ),
-        json!(false)
-    );
-
-    let native_written_notice = read_runtime_mailbox_message(&native_db, native_waiting_id)
-        .unwrap()
-        .unwrap();
-    let ts_read_notice = call(
-        &mut ts,
-        "readRuntimeMailboxMessage",
-        json!([native_db.clone(), native_waiting_id]),
-    );
-    assert_eq!(native_written_notice.thread_id.as_ref(), Some(&thread_id));
-    assert_eq!(ts_read_notice["threadId"], js_json::to_value(&thread_id).unwrap());
-    assert!(!is_runtime_coordination_mailbox_message(&native_written_notice));
-    assert_eq!(
-        call(&mut ts, "isRuntimeCoordinationMailboxMessage", json!([ts_read_notice])),
-        json!(false)
-    );
-
-    let source_ordinary = call(
-        &mut ts,
-        "readRuntimeMailboxMessage",
-        json!([source_db.clone(), source_ordinary_id]),
-    );
-    let rust_read_ordinary = read_runtime_mailbox_message(&source_db, source_ordinary_id)
-        .unwrap()
-        .unwrap();
-    let native_ordinary = read_runtime_mailbox_message(&native_db, native_ordinary_id)
-        .unwrap()
-        .unwrap();
-    let ts_read_ordinary = call(
-        &mut ts,
-        "readRuntimeMailboxMessage",
-        json!([native_db.clone(), native_ordinary_id]),
-    );
-    assert!(source_ordinary.get("threadId").is_none());
-    assert!(ts_read_ordinary.get("threadId").is_none());
-    assert!(rust_read_ordinary.thread_id.is_none());
-    assert!(native_ordinary.thread_id.is_none());
-    assert!(is_runtime_coordination_mailbox_message(&rust_read_ordinary));
-    assert!(is_runtime_coordination_mailbox_message(&native_ordinary));
-    assert_eq!(
-        call(&mut ts, "isRuntimeCoordinationMailboxMessage", json!([source_ordinary]),),
-        json!(true)
-    );
-    assert_eq!(
-        call(
-            &mut ts,
-            "isRuntimeCoordinationMailboxMessage",
-            json!([ts_read_ordinary]),
-        ),
-        json!(true)
-    );
-
+    assert_ordinary_mail_classification(&mut ts, &source_db, &native_db, source_ordinary_id, native_ordinary_id);
     step(&mut ts, "registerSelf", json!([source_db.clone(), address(), null]));
     register_runtime_mailbox_listener(&native_db, &address(), std::process::id(), None, Default::default()).unwrap();
     let source_taken = step(&mut ts, "takeCoordination", json!([source_db.clone(), address(), 10]));
@@ -346,6 +281,74 @@ fn lifecycle_thread_id_roundtrips_both_ways_and_stays_pending_on_coordination_ta
         .unwrap();
     assert_eq!(native_notice.status, RuntimeMailboxMessageStatus::Pending);
     assert_eq!(native_ordinary.status, RuntimeMailboxMessageStatus::Claimed);
+}
+
+fn assert_waiting_notice_classification(
+    ts: &mut oracle::TsOracle,
+    source_db: &str,
+    native_db: &str,
+    source_waiting_id: i64,
+    native_waiting_id: i64,
+    thread_id: &JsString,
+) {
+    let source_written_notice = call(ts, "readRuntimeMailboxMessage", json!([source_db, source_waiting_id]));
+    let rust_read_notice = read_runtime_mailbox_message(source_db, source_waiting_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(source_written_notice["threadId"], js_json::to_value(thread_id).unwrap());
+    assert_eq!(rust_read_notice.thread_id.as_ref(), Some(thread_id));
+    assert!(!is_runtime_coordination_mailbox_message(&rust_read_notice));
+    assert_eq!(
+        call(
+            ts,
+            "isRuntimeCoordinationMailboxMessage",
+            json!([source_written_notice.clone()]),
+        ),
+        json!(false)
+    );
+
+    let native_written_notice = read_runtime_mailbox_message(native_db, native_waiting_id)
+        .unwrap()
+        .unwrap();
+    let ts_read_notice = call(ts, "readRuntimeMailboxMessage", json!([native_db, native_waiting_id]));
+    assert_eq!(native_written_notice.thread_id.as_ref(), Some(thread_id));
+    assert_eq!(ts_read_notice["threadId"], js_json::to_value(thread_id).unwrap());
+    assert!(!is_runtime_coordination_mailbox_message(&native_written_notice));
+    assert_eq!(
+        call(ts, "isRuntimeCoordinationMailboxMessage", json!([ts_read_notice])),
+        json!(false)
+    );
+}
+
+fn assert_ordinary_mail_classification(
+    ts: &mut oracle::TsOracle,
+    source_db: &str,
+    native_db: &str,
+    source_ordinary_id: i64,
+    native_ordinary_id: i64,
+) {
+    let source_ordinary = call(ts, "readRuntimeMailboxMessage", json!([source_db, source_ordinary_id]));
+    let rust_read_ordinary = read_runtime_mailbox_message(source_db, source_ordinary_id)
+        .unwrap()
+        .unwrap();
+    let native_ordinary = read_runtime_mailbox_message(native_db, native_ordinary_id)
+        .unwrap()
+        .unwrap();
+    let ts_read_ordinary = call(ts, "readRuntimeMailboxMessage", json!([native_db, native_ordinary_id]));
+    assert!(source_ordinary.get("threadId").is_none());
+    assert!(ts_read_ordinary.get("threadId").is_none());
+    assert!(rust_read_ordinary.thread_id.is_none());
+    assert!(native_ordinary.thread_id.is_none());
+    assert!(is_runtime_coordination_mailbox_message(&rust_read_ordinary));
+    assert!(is_runtime_coordination_mailbox_message(&native_ordinary));
+    assert_eq!(
+        call(ts, "isRuntimeCoordinationMailboxMessage", json!([source_ordinary]),),
+        json!(true)
+    );
+    assert_eq!(
+        call(ts, "isRuntimeCoordinationMailboxMessage", json!([ts_read_ordinary]),),
+        json!(true)
+    );
 }
 #[test]
 fn store_ref_message_id_filters_terminal_lifecycle_notices() {

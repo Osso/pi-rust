@@ -14,21 +14,7 @@ use std::sync::{Arc, Mutex};
 async fn goal_scheduling_repeats_timed_out_wait_until_deadline() {
     let directory = tempfile::tempdir().unwrap();
     let cwd = directory.path().to_str().unwrap();
-    let runtime = support::runtime();
-    let api = Arc::new(Mutex::new(None::<ExtensionApi>));
-    let capture = api.clone();
-    let extension = support::extension(&runtime, cwd, "scheduler", move |api| {
-        *capture.lock().unwrap() = Some(api.clone());
-    })
-    .await;
-    let mut runner = ExtensionRunner::new(
-        vec![extension],
-        runtime,
-        cwd,
-        support::session_manager(cwd),
-        support::model_registry().await,
-        None,
-    );
+    let (mut runner, api) = scheduler_runner(cwd, "scheduler").await;
     let (release, pending_wait) = tokio::sync::oneshot::channel::<()>();
     let pending_wait = Arc::new(Mutex::new(Some(pending_wait)));
     let wait_calls = Arc::new(AtomicUsize::new(0));
@@ -98,9 +84,7 @@ async fn goal_scheduling_repeats_timed_out_wait_until_deadline() {
         )
         .await
         .unwrap();
-    for _ in 0..8 {
-        tokio::task::yield_now().await;
-    }
+    yield_scheduler(8).await;
     assert_eq!(
         wait_calls.load(Ordering::SeqCst),
         2,
@@ -109,25 +93,46 @@ async fn goal_scheduling_repeats_timed_out_wait_until_deadline() {
     assert!(!events.lock().unwrap().contains(&"review".to_owned()));
 
     tokio::time::advance(std::time::Duration::from_secs(50 * 60)).await;
-    for _ in 0..8 {
-        tokio::task::yield_now().await;
-    }
+    yield_scheduler(8).await;
     assert!(!events.lock().unwrap().contains(&"review".to_owned()));
 
     tokio::time::advance(std::time::Duration::from_secs(5 * 60)).await;
-    for _ in 0..8 {
-        tokio::task::yield_now().await;
-    }
+    yield_scheduler(8).await;
     assert!(events.lock().unwrap().ends_with(&["review".into(), "apply".into()]));
     release.send(()).unwrap();
-    for _ in 0..8 {
-        tokio::task::yield_now().await;
-    }
+    yield_scheduler(8).await;
     assert_eq!(
         events.lock().unwrap().iter().filter(|event| *event == "review").count(),
         1
     );
     scheduler.clear_all();
+}
+
+async fn yield_scheduler(turns: usize) {
+    for _ in 0..turns {
+        tokio::task::yield_now().await;
+    }
+}
+
+type CapturedApi = Arc<Mutex<Option<ExtensionApi>>>;
+
+async fn scheduler_runner(cwd: &str, name: &str) -> (ExtensionRunner, CapturedApi) {
+    let runtime = support::runtime();
+    let api = Arc::new(Mutex::new(None::<ExtensionApi>));
+    let capture = api.clone();
+    let extension = support::extension(&runtime, cwd, name, move |api| {
+        *capture.lock().unwrap() = Some(api.clone());
+    })
+    .await;
+    let runner = ExtensionRunner::new(
+        vec![extension],
+        runtime,
+        cwd,
+        support::session_manager(cwd),
+        support::model_registry().await,
+        None,
+    );
+    (runner, api)
 }
 
 #[tokio::test(start_paused = true)]
@@ -219,21 +224,7 @@ async fn goal_scheduling_agent_wake_defers_review_until_turn_is_idle() {
 async fn goal_scheduling_review_timeout_wins_over_a_live_agent_wait() {
     let directory = tempfile::tempdir().unwrap();
     let cwd = directory.path().to_str().unwrap();
-    let runtime = support::runtime();
-    let api = Arc::new(Mutex::new(None::<ExtensionApi>));
-    let capture = api.clone();
-    let extension = support::extension(&runtime, cwd, "scheduler", move |api| {
-        *capture.lock().unwrap() = Some(api.clone());
-    })
-    .await;
-    let mut runner = ExtensionRunner::new(
-        vec![extension],
-        runtime,
-        cwd,
-        support::session_manager(cwd),
-        support::model_registry().await,
-        None,
-    );
+    let (mut runner, api) = scheduler_runner(cwd, "scheduler").await;
     let (release, wait_result) = tokio::sync::oneshot::channel::<()>();
     let wait_result = Arc::new(Mutex::new(Some(wait_result)));
     let events = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -275,29 +266,12 @@ async fn goal_scheduling_review_timeout_wins_over_a_live_agent_wait() {
         is_same_running_goal: Arc::new(|_, _: ()| Ok(true)),
         report_error: Arc::new(move |error, _| errors.lock().unwrap().push(format!("error:{:?}", error.message))),
     });
-    let waiting = events.clone();
-    let scheduled = events.clone();
-    let waking = events.clone();
     scheduler
         .wait_for_agents_or_schedule_review(
             runner.create_context(),
             (),
             Vec::new(),
-            GoalWaitCallbacks {
-                on_agent_wait: Arc::new(move |review_at| {
-                    assert!(pi_js_compat::date::date_parse_millis(review_at).is_some());
-                    waiting.lock().unwrap().push("waiting".into());
-                    Ok(())
-                }),
-                on_agent_wake: Arc::new(move || {
-                    waking.lock().unwrap().push("wake".into());
-                    Ok(())
-                }),
-                on_review_scheduled: Arc::new(move |_| {
-                    scheduled.lock().unwrap().push("scheduled".into());
-                    Ok(())
-                }),
-            },
+            deadline_wait_callbacks(&events),
         )
         .await
         .unwrap();
@@ -331,6 +305,32 @@ async fn goal_scheduling_review_timeout_wins_over_a_live_agent_wait() {
         1,
         "timeout and wake claim the same epoch"
     );
+    assert_review_timeout_matches_frozen(&events);
+    scheduler.clear_all();
+}
+
+fn deadline_wait_callbacks(events: &Arc<Mutex<Vec<String>>>) -> GoalWaitCallbacks {
+    let waiting = events.clone();
+    let scheduled = events.clone();
+    let waking = events.clone();
+    GoalWaitCallbacks {
+        on_agent_wait: Arc::new(move |review_at| {
+            assert!(pi_js_compat::date::date_parse_millis(review_at).is_some());
+            waiting.lock().unwrap().push("waiting".into());
+            Ok(())
+        }),
+        on_agent_wake: Arc::new(move || {
+            waking.lock().unwrap().push("wake".into());
+            Ok(())
+        }),
+        on_review_scheduled: Arc::new(move |_| {
+            scheduled.lock().unwrap().push("scheduled".into());
+            Ok(())
+        }),
+    }
+}
+
+fn assert_review_timeout_matches_frozen(events: &Mutex<Vec<String>>) {
     let mut ts = oracle::TsOracle::spawn(
         "goal-scheduling-oracle.ts",
         "packages/coding-agent/extensions/goal/src/goal-scheduling.ts",
@@ -345,7 +345,6 @@ async fn goal_scheduling_review_timeout_wins_over_a_live_agent_wait() {
         json!("status append failed"),
         "reportError thrown inside the detached wait catch is process-uncaught in frozen"
     );
-    scheduler.clear_all();
 }
 
 #[tokio::test]
@@ -357,21 +356,7 @@ async fn goal_scheduling_wait_wake_error_and_clear_match_frozen() {
     for variant in ["none", "list-error", "wait-error", "wake", "changed", "clear"] {
         let directory = tempfile::tempdir().unwrap();
         let cwd = directory.path().to_str().unwrap();
-        let runtime = support::runtime();
-        let api = Arc::new(Mutex::new(None::<ExtensionApi>));
-        let capture = api.clone();
-        let extension = support::extension(&runtime, cwd, "scheduler", move |api| {
-            *capture.lock().unwrap() = Some(api.clone());
-        })
-        .await;
-        let mut runner = ExtensionRunner::new(
-            vec![extension],
-            runtime,
-            cwd,
-            support::session_manager(cwd),
-            support::model_registry().await,
-            None,
-        );
+        let (mut runner, api) = scheduler_runner(cwd, "scheduler").await;
         let events = Arc::new(Mutex::new(Vec::new()));
         let (release, wait) = tokio::sync::oneshot::channel::<()>();
         let wait = Arc::new(Mutex::new(Some(wait)));
@@ -466,10 +451,7 @@ async fn goal_scheduling_wait_wake_error_and_clear_match_frozen() {
 
 #[tokio::test(start_paused = true)]
 async fn goal_completion_scheduling_decision_matrix_matches_frozen() {
-    use pi_coding_agent::bundled_extensions::goal::{
-        completion_scheduling::{CompletionSchedulingOptions, create_completion_wait_scheduler},
-        goal_types::{GoalSupervisorResponse, ReviewedGoalResponse},
-    };
+    use pi_coding_agent::bundled_extensions::goal::completion_scheduling::create_completion_wait_scheduler;
     let decisions = json!([
         {"kind":"complete","reason":"ok","displayId":"group"},
         {"kind":"continue","reason":"more","instructions":"check logs","displayId":"group"},
@@ -485,21 +467,7 @@ async fn goal_completion_scheduling_decision_matrix_matches_frozen() {
     for decision in decisions.as_array().unwrap() {
         let directory = tempfile::tempdir().unwrap();
         let cwd = directory.path().to_str().unwrap();
-        let runtime = support::runtime();
-        let api = Arc::new(Mutex::new(None::<ExtensionApi>));
-        let capture = api.clone();
-        let extension = support::extension(&runtime, cwd, "completion", move |api| {
-            *capture.lock().unwrap() = Some(api.clone())
-        })
-        .await;
-        let mut runner = ExtensionRunner::new(
-            vec![extension],
-            runtime,
-            cwd,
-            support::session_manager(cwd),
-            support::model_registry().await,
-            None,
-        );
+        let (mut runner, api) = scheduler_runner(cwd, "completion").await;
         let events = Arc::new(Mutex::new(Vec::new()));
         let tools = events.clone();
         let mut actions = support::actions();
@@ -515,52 +483,7 @@ async fn goal_completion_scheduling_decision_matrix_matches_frozen() {
             })
         });
         runner.bind_core(actions, support::context_actions(), None).unwrap();
-        let review = events.clone();
-        let consume = events.clone();
-        let complete = events.clone();
-        let continued = events.clone();
-        let status = events.clone();
-        let clear = events.clone();
-        let error = events.clone();
-        let response: GoalSupervisorResponse = pi_js_compat::js_json::from_value(decision).unwrap();
-        let scheduler = create_completion_wait_scheduler(CompletionSchedulingOptions {
-            pi: api.lock().unwrap().take().unwrap(),
-            review_goal: Arc::new(move |input| {
-                review
-                    .lock()
-                    .unwrap()
-                    .push(json!(["review", pi_js_compat::js_json::JsValue::Object(input.payload)]));
-                let decision = response.clone();
-                Box::pin(async move {
-                    Ok(ReviewedGoalResponse {
-                        decision,
-                        evidence_count: 3,
-                    })
-                })
-            }),
-            consume_review_evidence: Arc::new(move |_, _, count| {
-                consume.lock().unwrap().push(json!(["consume", count]));
-                Ok(())
-            }),
-            is_same_goal: Arc::new(|_, _| Ok(true)),
-            on_complete: Arc::new(move |_, _| {
-                complete.lock().unwrap().push(json!("complete"));
-                Ok(())
-            }),
-            on_continue: Arc::new(move |_, instructions, id| {
-                continued.lock().unwrap().push(json!(["continue", instructions, id]));
-                Ok(())
-            }),
-            on_status: Arc::new(move |_, message, at, id| {
-                status
-                    .lock()
-                    .unwrap()
-                    .push(json!(["status", message, at.is_some(), id]));
-                Ok(())
-            }),
-            on_clear_status: Arc::new(move |_| clear.lock().unwrap().push(json!("clear"))),
-            on_error: Arc::new(move |err, _| error.lock().unwrap().push(json!(["error", err.message]))),
-        });
+        let scheduler = create_completion_wait_scheduler(completion_options(&api, &events, decision));
         let ctx = runner.create_context();
         let guard = scheduler.create_review_guard(&ctx).unwrap();
         events.lock().unwrap().push(json!(["guard", guard().unwrap()]));
@@ -594,6 +517,63 @@ async fn goal_completion_scheduling_decision_matrix_matches_frozen() {
     }
 }
 
+fn completion_options(
+    api: &CapturedApi,
+    events: &Arc<Mutex<Vec<pi_js_compat::js_json::JsValue>>>,
+    decision: &pi_js_compat::js_json::JsValue,
+) -> pi_coding_agent::bundled_extensions::goal::completion_scheduling::CompletionSchedulingOptions {
+    use pi_coding_agent::bundled_extensions::goal::{
+        completion_scheduling::CompletionSchedulingOptions,
+        goal_types::{GoalSupervisorResponse, ReviewedGoalResponse},
+    };
+    let review = events.clone();
+    let consume = events.clone();
+    let complete = events.clone();
+    let continued = events.clone();
+    let status = events.clone();
+    let clear = events.clone();
+    let error = events.clone();
+    let response: GoalSupervisorResponse = pi_js_compat::js_json::from_value(decision).unwrap();
+    CompletionSchedulingOptions {
+        pi: api.lock().unwrap().take().unwrap(),
+        review_goal: Arc::new(move |input| {
+            review
+                .lock()
+                .unwrap()
+                .push(json!(["review", pi_js_compat::js_json::JsValue::Object(input.payload)]));
+            let decision = response.clone();
+            Box::pin(async move {
+                Ok(ReviewedGoalResponse {
+                    decision,
+                    evidence_count: 3,
+                })
+            })
+        }),
+        consume_review_evidence: Arc::new(move |_, _, count| {
+            consume.lock().unwrap().push(json!(["consume", count]));
+            Ok(())
+        }),
+        is_same_goal: Arc::new(|_, _| Ok(true)),
+        on_complete: Arc::new(move |_, _| {
+            complete.lock().unwrap().push(json!("complete"));
+            Ok(())
+        }),
+        on_continue: Arc::new(move |_, instructions, id| {
+            continued.lock().unwrap().push(json!(["continue", instructions, id]));
+            Ok(())
+        }),
+        on_status: Arc::new(move |_, message, at, id| {
+            status
+                .lock()
+                .unwrap()
+                .push(json!(["status", message, at.is_some(), id]));
+            Ok(())
+        }),
+        on_clear_status: Arc::new(move |_| clear.lock().unwrap().push(json!("clear"))),
+        on_error: Arc::new(move |err, _| error.lock().unwrap().push(json!(["error", err.message]))),
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn goal_agent_end_cancellation_and_deferred_paths_match_frozen() {
     use pi_coding_agent::bundled_extensions::goal::{
@@ -609,21 +589,7 @@ async fn goal_agent_end_cancellation_and_deferred_paths_match_frozen() {
     for variant in ["none", "normal", "changed", "cancel", "defer-review", "defer-decision"] {
         let directory = tempfile::tempdir().unwrap();
         let cwd = directory.path().to_str().unwrap();
-        let runtime = support::runtime();
-        let api = Arc::new(Mutex::new(None::<ExtensionApi>));
-        let capture = api.clone();
-        let extension = support::extension(&runtime, cwd, "agent-end", move |api| {
-            *capture.lock().unwrap() = Some(api.clone())
-        })
-        .await;
-        let mut runner = ExtensionRunner::new(
-            vec![extension],
-            runtime,
-            cwd,
-            support::session_manager(cwd),
-            support::model_registry().await,
-            None,
-        );
+        let (mut runner, api) = scheduler_runner(cwd, "agent-end").await;
         let pending = Arc::new(AtomicBool::new(variant == "defer-review"));
         let idle = Arc::new(AtomicBool::new(false));
         let mut context = support::context_actions();
@@ -639,26 +605,7 @@ async fn goal_agent_end_cancellation_and_deferred_paths_match_frozen() {
             applied.lock().unwrap().push("apply");
             Box::pin(async { Ok(()) })
         });
-        let review = events.clone();
-        let errors = events.clone();
-        let scheduler = create_goal_scheduler(GoalSchedulingOptions {
-            pi: api.clone(),
-            review_goal: Arc::new(move |_, _: Goal, _, _| {
-                review.lock().unwrap().push("review");
-                Box::pin(async {
-                    Ok(ReviewedGoalResponse {
-                        decision: GoalSupervisorResponse::Complete {
-                            display_id: None,
-                            reason: "ok".into(),
-                        },
-                        evidence_count: 0,
-                    })
-                })
-            }),
-            apply_decision: apply.clone(),
-            is_same_running_goal: Arc::new(|_, _| Ok(true)),
-            report_error: Arc::new(move |_, _| errors.lock().unwrap().push("error")),
-        });
+        let scheduler = agent_end_scheduler(&api, &apply, &events);
         let ctx = runner.create_context();
         let cancel = scheduler.clone();
         let review = events.clone();
@@ -718,4 +665,35 @@ async fn goal_agent_end_cancellation_and_deferred_paths_match_frozen() {
         assert_eq!(json!(events.lock().unwrap().clone()), expected["output"], "{variant}");
         scheduler.clear_all();
     }
+}
+
+fn agent_end_scheduler(
+    api: &ExtensionApi,
+    apply: &pi_coding_agent::bundled_extensions::goal::goal_agent_end_scheduling::ApplyIdleDecision,
+    events: &Arc<Mutex<Vec<&'static str>>>,
+) -> pi_coding_agent::bundled_extensions::goal::goal_scheduling::GoalScheduler<
+    pi_coding_agent::bundled_extensions::goal::goal_types::Goal,
+    pi_coding_agent::bundled_extensions::goal::goal_types::ReviewedGoalResponse,
+> {
+    use pi_coding_agent::bundled_extensions::goal::goal_types::{Goal, GoalSupervisorResponse, ReviewedGoalResponse};
+    let review = events.clone();
+    let errors = events.clone();
+    create_goal_scheduler(GoalSchedulingOptions {
+        pi: api.clone(),
+        review_goal: Arc::new(move |_, _: Goal, _, _| {
+            review.lock().unwrap().push("review");
+            Box::pin(async {
+                Ok(ReviewedGoalResponse {
+                    decision: GoalSupervisorResponse::Complete {
+                        display_id: None,
+                        reason: "ok".into(),
+                    },
+                    evidence_count: 0,
+                })
+            })
+        }),
+        apply_decision: apply.clone(),
+        is_same_running_goal: Arc::new(|_, _| Ok(true)),
+        report_error: Arc::new(move |_, _| errors.lock().unwrap().push("error")),
+    })
 }

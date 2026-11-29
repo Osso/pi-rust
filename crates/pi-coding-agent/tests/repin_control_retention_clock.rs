@@ -36,33 +36,7 @@ fn exact_creation_boundary_and_invalid_birth_match_frozen_sqlite_cleanup() {
     let boundary = utils::iso_time::format_iso_millis(base);
     let fresh = utils::iso_time::format_iso_millis(base + 1);
     let now = base + retention_contract::MAILBOX_MESSAGE_RETENTION_MS;
-    for db in [&rust, &reference] {
-        for id in ["boundary", "fresh", "missing", "null", "number", "invalid"] {
-            let birth = if id == "fresh" { &fresh } else { &boundary };
-            call(
-                &mut ts,
-                "enqueueStoredRuntimeMailboxMessage",
-                json!([db,{"recipient":{"sessionId":"to","agentId":null},"sender":{"sessionId":"from","agentId":null},"kind":"message","storeRef":{"sessionPath":"/fixture/s","messageId":id},"message":{"id":id,"fromAgentId":"main","toAgentId":"main","kind":"message","status":"pending","createdAt":birth,"body":id}}]),
-            );
-        }
-        for body in ["boundary", "fresh"] {
-            call(
-                &mut ts,
-                "postSharedChannelMessage",
-                json!([db,{"sender":{"sessionId":"fixture","agentId":null},"body":body}]),
-            );
-        }
-        step(
-            &mut ts,
-            "fixtureExec",
-            json!([
-                db,
-                format!(
-                    "UPDATE multi_agent_mailbox_messages SET data=json_remove(data,'$.createdAt') WHERE message_id='missing'; UPDATE multi_agent_mailbox_messages SET data=json_set(data,'$.createdAt',NULL) WHERE message_id='null'; UPDATE multi_agent_mailbox_messages SET data=json_set(data,'$.createdAt',42) WHERE message_id='number'; UPDATE multi_agent_mailbox_messages SET data=json_set(data,'$.createdAt','not-a-date') WHERE message_id='invalid'; UPDATE shared_channel_messages SET created_at=CASE body WHEN 'fresh' THEN '{fresh}' ELSE '{boundary}' END;"
-                )
-            ]),
-        );
-    }
+    seed_expiring_rows(&mut ts, &rust, &reference, &boundary, &fresh);
     let db = rusqlite::Connection::open(&rust).unwrap();
     retention_contract::cleanup_expired_messages_at(&db, now).unwrap();
     let rust_ids: Vec<String> = db
@@ -128,6 +102,36 @@ fn exact_creation_boundary_and_invalid_birth_match_frozen_sqlite_cleanup() {
     let cutoff = retention_contract::mailbox_cutoff_ms();
     let after = pi_js_compat::date::js_now_millis() as i64;
     assert!((before - 86_400_000..=after - 86_400_000).contains(&cutoff));
+}
+
+fn seed_expiring_rows(ts: &mut oracle::TsOracle, rust: &str, reference: &str, boundary: &str, fresh: &str) {
+    for db in [rust, reference] {
+        for id in ["boundary", "fresh", "missing", "null", "number", "invalid"] {
+            let birth = if id == "fresh" { fresh } else { boundary };
+            call(
+                ts,
+                "enqueueStoredRuntimeMailboxMessage",
+                json!([db,{"recipient":{"sessionId":"to","agentId":null},"sender":{"sessionId":"from","agentId":null},"kind":"message","storeRef":{"sessionPath":"/fixture/s","messageId":id},"message":{"id":id,"fromAgentId":"main","toAgentId":"main","kind":"message","status":"pending","createdAt":birth,"body":id}}]),
+            );
+        }
+        for body in ["boundary", "fresh"] {
+            call(
+                ts,
+                "postSharedChannelMessage",
+                json!([db,{"sender":{"sessionId":"fixture","agentId":null},"body":body}]),
+            );
+        }
+        step(
+            ts,
+            "fixtureExec",
+            json!([
+                db,
+                format!(
+                    "UPDATE multi_agent_mailbox_messages SET data=json_remove(data,'$.createdAt') WHERE message_id='missing'; UPDATE multi_agent_mailbox_messages SET data=json_set(data,'$.createdAt',NULL) WHERE message_id='null'; UPDATE multi_agent_mailbox_messages SET data=json_set(data,'$.createdAt',42) WHERE message_id='number'; UPDATE multi_agent_mailbox_messages SET data=json_set(data,'$.createdAt','not-a-date') WHERE message_id='invalid'; UPDATE shared_channel_messages SET created_at=CASE body WHEN 'fresh' THEN '{fresh}' ELSE '{boundary}' END;"
+                )
+            ]),
+        );
+    }
 }
 
 // Shared support is compiled once per integration target.

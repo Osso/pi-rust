@@ -100,39 +100,7 @@ fn released_terminal_agents_delete_only_eligible_keys_and_all_owned_rows() {
     let native_db = JsString::from(native_path);
     let mut source = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     let now = pi_coding_agent::utils::iso_time::now_iso_string();
-    let fixtures = [
-        (MAIN_SESSION, "released", "main", "completed"),
-        (MAIN_SESSION, "parent-kept", "main", "completed"),
-        (MAIN_SESSION, "active-child", "parent-kept", "running"),
-        (MAIN_SESSION, "outbox-kept", "main", "failed"),
-        (MAIN_SESSION, "still-running", "main", "running"),
-    ];
-    let mut steps = Vec::new();
-    for (session_path, id, parent_id, lifecycle) in fixtures {
-        let data = agent(id, parent_id, lifecycle, &now);
-        steps.push(bootstrap_step(source_path, session_path, id, data.clone()));
-        steps.push(bootstrap_step(native_path, session_path, id, data));
-    }
-    let insert_owner =
-        "INSERT INTO multi_agent_runtime_owners (session_path, agent_id) VALUES (?, ?) RETURNING agent_id";
-    let insert_outbox = "INSERT INTO multi_agent_terminal_outbox (session_path, agent_id, terminal_revision, event_kind, status, delivered_at, updated_at) VALUES (?, ?, 1, 'terminal', ?, ?, ?) RETURNING agent_id";
-    for db_path in [source_path, native_path] {
-        steps.push(fixture_sql_step(
-            db_path,
-            insert_owner,
-            json!([MAIN_SESSION, "released"]),
-        ));
-        steps.push(fixture_sql_step(
-            db_path,
-            insert_outbox,
-            json!([MAIN_SESSION, "released", "delivered", now, now]),
-        ));
-        steps.push(fixture_sql_step(
-            db_path,
-            insert_outbox,
-            json!([MAIN_SESSION, "outbox-kept", "pending", null, now]),
-        ));
-    }
+    let mut steps = released_agent_seed_steps(source_path, native_path, &now);
     let keys = json!([
         {"sessionPath": MAIN_SESSION, "agentId": "released"},
         {"sessionPath": MAIN_SESSION, "agentId": "released"},
@@ -208,6 +176,43 @@ fn released_terminal_agents_delete_only_eligible_keys_and_all_owned_rows() {
         native_ids,
         ["parent-kept", "active-child", "outbox-kept", "still-running"]
     );
+}
+
+fn released_agent_seed_steps(source_path: &str, native_path: &str, now: &str) -> Vec<Value> {
+    let fixtures = [
+        (MAIN_SESSION, "released", "main", "completed"),
+        (MAIN_SESSION, "parent-kept", "main", "completed"),
+        (MAIN_SESSION, "active-child", "parent-kept", "running"),
+        (MAIN_SESSION, "outbox-kept", "main", "failed"),
+        (MAIN_SESSION, "still-running", "main", "running"),
+    ];
+    let mut steps = Vec::new();
+    for (session_path, id, parent_id, lifecycle) in fixtures {
+        let data = agent(id, parent_id, lifecycle, now);
+        steps.push(bootstrap_step(source_path, session_path, id, data.clone()));
+        steps.push(bootstrap_step(native_path, session_path, id, data));
+    }
+    let insert_owner =
+        "INSERT INTO multi_agent_runtime_owners (session_path, agent_id) VALUES (?, ?) RETURNING agent_id";
+    let insert_outbox = "INSERT INTO multi_agent_terminal_outbox (session_path, agent_id, terminal_revision, event_kind, status, delivered_at, updated_at) VALUES (?, ?, 1, 'terminal', ?, ?, ?) RETURNING agent_id";
+    for db_path in [source_path, native_path] {
+        steps.push(fixture_sql_step(
+            db_path,
+            insert_owner,
+            json!([MAIN_SESSION, "released"]),
+        ));
+        steps.push(fixture_sql_step(
+            db_path,
+            insert_outbox,
+            json!([MAIN_SESSION, "released", "delivered", now, now]),
+        ));
+        steps.push(fixture_sql_step(
+            db_path,
+            insert_outbox,
+            json!([MAIN_SESSION, "outbox-kept", "pending", null, now]),
+        ));
+    }
+    steps
 }
 
 #[test]

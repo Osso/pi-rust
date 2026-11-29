@@ -416,39 +416,7 @@ async fn wad_search_order_and_download_failures_match_pinned_without_network() {
             std::fs::create_dir_all(dir).unwrap();
         }
         std::fs::create_dir_all(home.join(".doom")).unwrap();
-        let mut custom = None;
-        let paths = match case {
-            "custom" => {
-                custom = Some("./other/../chosen.wad");
-                vec![cwd.join("chosen.wad"), bundled.join("doom1.wad")]
-            }
-            "custom-missing" => {
-                custom = Some("missing.wad");
-                vec![bundled.join("doom1.wad")]
-            }
-            "tilde" => {
-                custom = Some("~/chosen.wad");
-                vec![home.join("chosen.wad")]
-            }
-            "tilde-user" => {
-                custom = Some("~user.wad");
-                vec![root.join("homeuser.wad")]
-            }
-            "bundled" | "empty" => {
-                if case == "empty" {
-                    custom = Some("");
-                }
-                vec![bundled.join("doom1.wad"), cwd.join("doom1.wad")]
-            }
-            "cwd-lower" => vec![cwd.join("doom1.wad"), cwd.join("DOOM1.WAD")],
-            "cwd-upper" => vec![cwd.join("DOOM1.WAD"), home.join("doom1.wad")],
-            "home" => vec![home.join("doom1.wad"), home.join(".doom/doom1.wad")],
-            "dotdoom" => vec![home.join(".doom/doom1.wad")],
-            _ => vec![],
-        };
-        for path in paths {
-            std::fs::write(path, b"existing").unwrap();
-        }
+        let custom = seed_wad_search_case(case, root, &cwd, &home, &bundled);
         let finder = wad_finder::WadFinder::new(&bundled, &cwd, Some(home.to_str().unwrap()));
         let found = finder.find_wad_file(custom);
         let search = ts.request(&json!({"kind":"wad-find","bundled":bundled,"cwd":cwd,"home":home,"custom":custom}));
@@ -495,6 +463,49 @@ async fn wad_search_order_and_download_failures_match_pinned_without_network() {
             "ensure {case}"
         );
     }
+}
+
+fn seed_wad_search_case(
+    case: &str,
+    root: &std::path::Path,
+    cwd: &std::path::Path,
+    home: &std::path::Path,
+    bundled: &std::path::Path,
+) -> Option<&'static str> {
+    let mut custom = None;
+    let paths = match case {
+        "custom" => {
+            custom = Some("./other/../chosen.wad");
+            vec![cwd.join("chosen.wad"), bundled.join("doom1.wad")]
+        }
+        "custom-missing" => {
+            custom = Some("missing.wad");
+            vec![bundled.join("doom1.wad")]
+        }
+        "tilde" => {
+            custom = Some("~/chosen.wad");
+            vec![home.join("chosen.wad")]
+        }
+        "tilde-user" => {
+            custom = Some("~user.wad");
+            vec![root.join("homeuser.wad")]
+        }
+        "bundled" | "empty" => {
+            if case == "empty" {
+                custom = Some("");
+            }
+            vec![bundled.join("doom1.wad"), cwd.join("doom1.wad")]
+        }
+        "cwd-lower" => vec![cwd.join("doom1.wad"), cwd.join("DOOM1.WAD")],
+        "cwd-upper" => vec![cwd.join("DOOM1.WAD"), home.join("doom1.wad")],
+        "home" => vec![home.join("doom1.wad"), home.join(".doom/doom1.wad")],
+        "dotdoom" => vec![home.join(".doom/doom1.wad")],
+        _ => vec![],
+    };
+    for path in paths {
+        std::fs::write(path, b"existing").unwrap();
+    }
+    custom
 }
 
 // Shared support is compiled once per integration target.

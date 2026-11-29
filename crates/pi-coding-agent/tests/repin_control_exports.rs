@@ -132,18 +132,8 @@ fn live_agent_ids_track_owned_peer_process_lifetime() {
 #[test]
 fn runtime_mailbox_listener_reads_lists_and_retirement_match_frozen_both_ways() {
     let t = tempfile::tempdir().unwrap();
-    let source_db = t
-        .path()
-        .join("source.sqlite")
-        .to_str()
-        .expect("utf-8 test path")
-        .to_owned();
-    let native_db = t
-        .path()
-        .join("native.sqlite")
-        .to_str()
-        .expect("utf-8 test path")
-        .to_owned();
+    let source_db = fixture_db_path(&t, "source.sqlite");
+    let native_db = fixture_db_path(&t, "native.sqlite");
     let recipient = RuntimeMailboxAddress {
         session_id: "listener-session".into(),
         agent_id: None,
@@ -198,19 +188,7 @@ fn runtime_mailbox_listener_reads_lists_and_retirement_match_frozen_both_ways() 
             .unwrap()
             .is_empty()
     );
-    let source_health = call(
-        &mut ts,
-        "readSessionHealth",
-        json!([source_db.clone(), recipient.session_id.clone()]),
-    );
-    let rust_health = read_session_health(&source_db, &recipient.session_id).unwrap().unwrap();
-    assert_eq!(source_health["checkStatus"], json!("dead"));
-    assert_eq!(source_health["pid"], json!(null));
-    assert_eq!(rust_health.pid, None);
-    assert_eq!(
-        rust_health.check_status,
-        pi_coding_agent::core::session_health::SessionCheckStatus::Dead
-    );
+    assert_retired_listener_health(&mut ts, &source_db, &recipient);
 
     register_runtime_mailbox_listener(
         &native_db,
@@ -243,12 +221,12 @@ fn runtime_mailbox_listener_reads_lists_and_retirement_match_frozen_both_ways() 
     );
     assert!(read_runtime_mailbox_listener(&native_db, &recipient).unwrap().is_none());
     assert!(list_runtime_mailbox_listeners(&native_db).unwrap().is_empty());
-    let source_health = call(
-        &mut ts,
-        "readSessionHealth",
-        json!([native_db.clone(), recipient.session_id.clone()]),
-    );
-    let rust_health = read_session_health(&native_db, &recipient.session_id).unwrap().unwrap();
+    assert_retired_listener_health(&mut ts, &native_db, &recipient);
+}
+
+fn assert_retired_listener_health(ts: &mut oracle::TsOracle, db: &str, recipient: &RuntimeMailboxAddress) {
+    let source_health = call(ts, "readSessionHealth", json!([db, recipient.session_id.clone()]));
+    let rust_health = read_session_health(db, &recipient.session_id).unwrap().unwrap();
     assert_eq!(source_health["checkStatus"], json!("dead"));
     assert_eq!(source_health["pid"], json!(null));
     assert_eq!(rust_health.pid, None);
@@ -257,27 +235,16 @@ fn runtime_mailbox_listener_reads_lists_and_retirement_match_frozen_both_ways() 
         pi_coding_agent::core::session_health::SessionCheckStatus::Dead
     );
 }
+fn fixture_db_path(temp: &tempfile::TempDir, filename: &str) -> String {
+    temp.path().join(filename).to_str().expect("utf-8 test path").to_owned()
+}
+
 #[test]
 fn runtime_coordination_exports_use_the_exact_asserted_main_listener() {
     let temp = tempfile::tempdir().unwrap();
-    let shared_db = temp
-        .path()
-        .join("shared.sqlite")
-        .to_str()
-        .expect("utf-8 test path")
-        .to_owned();
-    let source_unasserted_db = temp
-        .path()
-        .join("source-unasserted.sqlite")
-        .to_str()
-        .expect("utf-8 test path")
-        .to_owned();
-    let native_unasserted_db = temp
-        .path()
-        .join("native-unasserted.sqlite")
-        .to_str()
-        .expect("utf-8 test path")
-        .to_owned();
+    let shared_db = fixture_db_path(&temp, "shared.sqlite");
+    let source_unasserted_db = fixture_db_path(&temp, "source-unasserted.sqlite");
+    let native_unasserted_db = fixture_db_path(&temp, "native-unasserted.sqlite");
     let mut ts = oracle::TsOracle::spawn("control-db-oracle.mts", "packages/coding-agent/src");
     let source_runtime_id = call(&mut ts, "getRuntimeProcessInstanceId", json!([]))
         .as_string()
@@ -361,8 +328,24 @@ fn runtime_coordination_exports_use_the_exact_asserted_main_listener() {
         call(&mut ts, "listRuntimeMailboxListeners", json!([shared_db.clone()]))
     );
 
-    call(
+    assert_unasserted_listeners_are_unresolved(
         &mut ts,
+        source_unasserted_db,
+        native_unasserted_db,
+        source_identity.pid,
+        native_pid,
+    );
+}
+
+fn assert_unasserted_listeners_are_unresolved(
+    ts: &mut oracle::TsOracle,
+    source_unasserted_db: String,
+    native_unasserted_db: String,
+    source_pid: u32,
+    native_pid: u32,
+) {
+    call(
+        ts,
         "assertMainSessionRuntimeAvailable",
         json!([source_unasserted_db.clone(), "source-unasserted"]),
     );
@@ -374,24 +357,24 @@ fn runtime_coordination_exports_use_the_exact_asserted_main_listener() {
     );
     assert!(
         call(
-            &mut ts,
+            ts,
             "resolveOwnMainRuntimeCoordinationRecipient",
             json!([source_unasserted_db.clone()]),
         )
         .is_null()
     );
     call(
-        &mut ts,
+        ts,
         "registerRuntimeMailboxListener",
         json!([
             source_unasserted_db.clone(),
             {"sessionId":"source-unasserted","agentId":null},
-            source_identity.pid
+            source_pid
         ]),
     );
     assert!(
         call(
-            &mut ts,
+            ts,
             "resolveOwnMainRuntimeCoordinationRecipient",
             json!([source_unasserted_db]),
         )
@@ -417,7 +400,7 @@ fn runtime_coordination_exports_use_the_exact_asserted_main_listener() {
     );
     assert!(
         call(
-            &mut ts,
+            ts,
             "resolveOwnMainRuntimeCoordinationRecipient",
             json!([native_unasserted_db]),
         )

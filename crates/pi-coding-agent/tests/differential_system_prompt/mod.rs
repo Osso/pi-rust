@@ -71,6 +71,12 @@ fn cases() -> Vec<BuildSystemPromptOptions> {
         cwd: cwd.to_owned().into(),
         ..BuildSystemPromptOptions::default()
     };
+    let mut cases = tool_and_rule_cases(&base);
+    cases.extend(skill_and_custom_prompt_cases(&base));
+    cases
+}
+
+fn tool_and_rule_cases(base: &impl Fn(&str) -> BuildSystemPromptOptions) -> Vec<BuildSystemPromptOptions> {
     let mut cases = Vec::new();
 
     cases.push(BuildSystemPromptOptions {
@@ -162,6 +168,11 @@ fn cases() -> Vec<BuildSystemPromptOptions> {
         ..base("/repo/project")
     });
 
+    cases
+}
+
+fn skill_and_custom_prompt_cases(base: &impl Fn(&str) -> BuildSystemPromptOptions) -> Vec<BuildSystemPromptOptions> {
+    let mut cases = Vec::new();
     let skills = vec![
         skill("visible-skill", "A visible skill.", "/path/visible/SKILL.md", false),
         skill("hidden-skill", "A hidden skill.", "/path/hidden/SKILL.md", true),

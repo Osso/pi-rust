@@ -107,45 +107,15 @@ fn fixture(root: &str, role: &str, case: &str) -> Value {
         | "self-live-symlink"
         | "dead"
         | "nonpi" => {
-            let path = match case {
-                "self-existing" | "self-agent-dir-symlink" | "self-agent" | "dead" | "nonpi" => older,
-                "self-missing" => format!("{dir}/missing_{role}.jsonl"),
-                "self-unmatched" => format!("{dir}/unmatched.jsonl"),
-                "self-directory" => format!("{dir}/z_{role}.jsonl"),
-                "self-trailing-slash" => format!("{older}/"),
-                "self-live-symlink" => format!("{dir}/zz_{role}.jsonl"),
-                "self-relative" => {
-                    let cwd = std::env::current_dir().unwrap();
-                    encode_node_utf8(
-                        &pi_coding_agent::utils::paths::relative_path(
-                            cwd.display().to_string(),
-                            format!("{dir}/./sub/../100_{role}.jsonl"),
-                        )
-                        .expect("relative path"),
-                    )
-                }
-                "self-outside" => format!("{dir}/child/nested.jsonl"),
-                "self-extension" => format!("{dir}/100_{role}.JSONL"),
-                "self-symlink-dir" => {
-                    f["entries"].as_array_mut().unwrap().push(json!({"path": format!("{root}/alias"), "kind": "symlink", "target": format!("{root}/agent/{role}-sessions")}));
-                    format!("{root}/alias/100_{role}.jsonl")
-                }
-                _ => String::new(),
-            };
-            f["listener"] = json!({"path": path, "process": if case == "dead" { "dead" } else if case == "nonpi" { "nonpi" } else { "self" }});
-            if case == "self-agent" {
-                f["listener"]["agentId"] = json!("child");
-            }
-            if case == "no-path" {
-                f["listener"].as_object_mut().unwrap().remove("path");
-            }
-            if case == "self-missing" {
-                f["metadata"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"sessionPath": path, "id": role}));
-            }
+            apply_listener_fixture(&mut f, root, role, &dir, older, case);
         }
+        _ => apply_filesystem_error_fixture(&mut f, root, &dir, case),
+    }
+    f
+}
+
+fn apply_filesystem_error_fixture(f: &mut Value, root: &str, dir: &str, case: &str) {
+    match case {
         "unlink-error" => f["mode"] = json!(0o555),
         "mkdir-error" => {
             f["entries"] = json!([{"path": dir}]);
@@ -174,7 +144,47 @@ fn fixture(root: &str, role: &str, case: &str) -> Value {
         }
         _ => {}
     }
-    f
+}
+
+fn apply_listener_fixture(f: &mut Value, root: &str, role: &str, dir: &str, older: String, case: &str) {
+    let path = match case {
+        "self-existing" | "self-agent-dir-symlink" | "self-agent" | "dead" | "nonpi" => older,
+        "self-missing" => format!("{dir}/missing_{role}.jsonl"),
+        "self-unmatched" => format!("{dir}/unmatched.jsonl"),
+        "self-directory" => format!("{dir}/z_{role}.jsonl"),
+        "self-trailing-slash" => format!("{older}/"),
+        "self-live-symlink" => format!("{dir}/zz_{role}.jsonl"),
+        "self-relative" => {
+            let cwd = std::env::current_dir().unwrap();
+            encode_node_utf8(
+                &pi_coding_agent::utils::paths::relative_path(
+                    cwd.display().to_string(),
+                    format!("{dir}/./sub/../100_{role}.jsonl"),
+                )
+                .expect("relative path"),
+            )
+        }
+        "self-outside" => format!("{dir}/child/nested.jsonl"),
+        "self-extension" => format!("{dir}/100_{role}.JSONL"),
+        "self-symlink-dir" => {
+            f["entries"].as_array_mut().unwrap().push(json!({"path": format!("{root}/alias"), "kind": "symlink", "target": format!("{root}/agent/{role}-sessions")}));
+            format!("{root}/alias/100_{role}.jsonl")
+        }
+        _ => String::new(),
+    };
+    f["listener"] = json!({"path": path, "process": if case == "dead" { "dead" } else if case == "nonpi" { "nonpi" } else { "self" }});
+    if case == "self-agent" {
+        f["listener"]["agentId"] = json!("child");
+    }
+    if case == "no-path" {
+        f["listener"].as_object_mut().unwrap().remove("path");
+    }
+    if case == "self-missing" {
+        f["metadata"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"sessionPath": path, "id": role}));
+    }
 }
 
 fn seed_native(f: &Value) {

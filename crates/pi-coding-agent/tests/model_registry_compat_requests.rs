@@ -186,17 +186,7 @@ async fn schema_accepted_compat_values_reach_the_exact_frozen_provider_request()
     let directory = tempfile::tempdir().unwrap();
     let mut failures = Vec::new();
     for (name, raw) in compatibility_request_cases() {
-        let api = if name.starts_with("responses-") {
-            "openai-responses"
-        } else if name.starts_with("azure-") {
-            "azure-openai-responses"
-        } else if name.starts_with("mistral-") {
-            "mistral-conversations"
-        } else if name.starts_with("anthropic-") {
-            "anthropic-messages"
-        } else {
-            "openai-completions"
-        };
+        let api = compat_api_for_name(name);
         let model_id = if api == "mistral-conversations" {
             "mistral-small-latest"
         } else {
@@ -236,22 +226,7 @@ async fn schema_accepted_compat_values_reach_the_exact_frozen_provider_request()
         } else {
             js_json!([{"role":"user","content":"Hello","timestamp":1}])
         };
-        let stream_options = if name.contains("thinking-map") {
-            serde_json::json!({"reasoningEffort":"high","sessionId":"registry-fixture"})
-        } else if name == "old-session-format" || name.starts_with("responses-") {
-            serde_json::json!({"sessionId":"registry-fixture"})
-        } else if matches!(
-            name,
-            "old-chat-template-args" | "old-token-budget" | "kwargs-raw" | "kwargs-string" | "thinking-map-wire-unit"
-        ) {
-            serde_json::json!({"reasoningEffort":"high"})
-        } else if name.starts_with("anthropic-adaptive-") {
-            serde_json::json!({"thinkingEnabled":true})
-        } else if name.starts_with("anthropic-temp-") {
-            serde_json::json!({"temperature":0.25})
-        } else {
-            serde_json::json!({})
-        };
+        let stream_options = compat_stream_options(name);
         let mut definition = js_json!({"id":model_id,"reasoning":reasoning,"compat":compat});
         if name.contains("thinking-map") {
             definition["thinkingLevelMap"] = if name.ends_with("-empty") {
@@ -280,78 +255,7 @@ async fn schema_accepted_compat_values_reach_the_exact_frozen_provider_request()
                 JsValue::Number(11.0)
             );
         }
-        let registry = ModelRegistry::create(
-            AuthStorage::in_memory(Vec::<(String, Value)>::new()),
-            Some(path.to_str().unwrap().into()),
-        )
-        .unwrap();
-        let capture = Arc::new(RequestCapture {
-            requests: Mutex::new(Vec::new()),
-            response,
-            status: 200,
-        });
-        let actual = if let Some(model) = registry.find("local", model_id) {
-            let ResolvedRequestAuth::Ok { api_key, headers, env } =
-                registry.get_api_key_and_headers(&model).await.unwrap()
-            else {
-                panic!("fixture auth must resolve");
-            };
-            let mut context_value = js_json!({"systemPrompt":"fixture system","messages":messages});
-            if let Some(tools) = &tools {
-                context_value["tools"] = tools.clone();
-            }
-            let context = js_json::from_value(&context_value).unwrap();
-            let options = StreamOptions {
-                request: ProviderRequestOptions {
-                    api_key,
-                    fetch: Some(capture.clone()),
-                    headers,
-                    env,
-                    ..Default::default()
-                },
-                max_tokens: Some(11.0),
-                temperature: stream_options.get("temperature").and_then(Value::as_f64),
-                session_id: stream_options.get("sessionId").and_then(Value::as_str).map(Into::into),
-                extra: stream_options.as_object().unwrap().clone(),
-                ..Default::default()
-            };
-            let mut stream = match api {
-                "openai-responses" => pi_ai::api::openai_responses::stream(model, context, options),
-                "azure-openai-responses" => pi_ai::api::azure_openai_responses::stream(model, context, options),
-                "anthropic-messages" if name.starts_with("anthropic-thinking-map-") => {
-                    pi_ai::api::anthropic_messages::stream_simple(
-                        model,
-                        context,
-                        SimpleStreamOptions {
-                            stream: options,
-                            reasoning: Some(pi_ai::types::ThinkingLevel::High),
-                            ..Default::default()
-                        },
-                    )
-                    .expect("simple acquisition")
-                }
-                "anthropic-messages" => pi_ai::api::anthropic_messages::stream(model, context, options),
-                "mistral-conversations" => pi_ai::api::mistral_conversations::stream_simple(
-                    model,
-                    context,
-                    SimpleStreamOptions {
-                        stream: options,
-                        reasoning: Some(pi_ai::types::ThinkingLevel::High),
-                        ..Default::default()
-                    },
-                )
-                .expect("simple acquisition"),
-                "openai-completions" => pi_ai::api::openai_completions::stream(model, context, options),
-                _ => unreachable!("fixture API must be named explicitly"),
-            };
-            while let Some(event) = stream.next().await {
-                event.unwrap();
-            }
-            let result = stream.result().await.unwrap();
-            js_json!({"error":registry.get_error(),"requests":capture.requests.lock().unwrap().clone(),"errorMessage":result.error_message,"stopReason":result.stop_reason})
-        } else {
-            js_json!({"error":registry.get_error(),"requests":[],"modelMissing":true})
-        };
+        let actual = capture_compat_request(name, &path, model_id, response, &messages, &tools, &stream_options).await;
         if actual != expected["output"] {
             eprintln!("compat consumer mismatch {name}");
             failures.push(js_json!({"case":name,"actual":actual,"expected":expected["output"]}));
@@ -365,6 +269,122 @@ async fn schema_accepted_compat_values_reach_the_exact_frozen_provider_request()
         failures.len(),
         log.display()
     );
+}
+
+fn compat_stream_options(name: &str) -> Value {
+    if name.contains("thinking-map") {
+        serde_json::json!({"reasoningEffort":"high","sessionId":"registry-fixture"})
+    } else if name == "old-session-format" || name.starts_with("responses-") {
+        serde_json::json!({"sessionId":"registry-fixture"})
+    } else if matches!(
+        name,
+        "old-chat-template-args" | "old-token-budget" | "kwargs-raw" | "kwargs-string" | "thinking-map-wire-unit"
+    ) {
+        serde_json::json!({"reasoningEffort":"high"})
+    } else if name.starts_with("anthropic-adaptive-") {
+        serde_json::json!({"thinkingEnabled":true})
+    } else if name.starts_with("anthropic-temp-") {
+        serde_json::json!({"temperature":0.25})
+    } else {
+        serde_json::json!({})
+    }
+}
+
+async fn capture_compat_request(
+    name: &str,
+    path: &std::path::Path,
+    model_id: &str,
+    response: String,
+    messages: &JsValue,
+    tools: &Option<JsValue>,
+    stream_options: &Value,
+) -> JsValue {
+    let api = compat_api_for_name(name);
+    let registry = ModelRegistry::create(
+        AuthStorage::in_memory(Vec::<(String, Value)>::new()),
+        Some(path.to_str().unwrap().into()),
+    )
+    .unwrap();
+    let capture = Arc::new(RequestCapture {
+        requests: Mutex::new(Vec::new()),
+        response,
+        status: 200,
+    });
+    if let Some(model) = registry.find("local", model_id) {
+        let ResolvedRequestAuth::Ok { api_key, headers, env } = registry.get_api_key_and_headers(&model).await.unwrap()
+        else {
+            panic!("fixture auth must resolve");
+        };
+        let mut context_value = js_json!({"systemPrompt":"fixture system","messages":messages});
+        if let Some(tools) = tools {
+            context_value["tools"] = tools.clone();
+        }
+        let context = js_json::from_value(&context_value).unwrap();
+        let options = StreamOptions {
+            request: ProviderRequestOptions {
+                api_key,
+                fetch: Some(capture.clone()),
+                headers,
+                env,
+                ..Default::default()
+            },
+            max_tokens: Some(11.0),
+            temperature: stream_options.get("temperature").and_then(Value::as_f64),
+            session_id: stream_options.get("sessionId").and_then(Value::as_str).map(Into::into),
+            extra: stream_options.as_object().unwrap().clone(),
+            ..Default::default()
+        };
+        let mut stream = match api {
+            "openai-responses" => pi_ai::api::openai_responses::stream(model, context, options),
+            "azure-openai-responses" => pi_ai::api::azure_openai_responses::stream(model, context, options),
+            "anthropic-messages" if name.starts_with("anthropic-thinking-map-") => {
+                pi_ai::api::anthropic_messages::stream_simple(
+                    model,
+                    context,
+                    SimpleStreamOptions {
+                        stream: options,
+                        reasoning: Some(pi_ai::types::ThinkingLevel::High),
+                        ..Default::default()
+                    },
+                )
+                .expect("simple acquisition")
+            }
+            "anthropic-messages" => pi_ai::api::anthropic_messages::stream(model, context, options),
+            "mistral-conversations" => pi_ai::api::mistral_conversations::stream_simple(
+                model,
+                context,
+                SimpleStreamOptions {
+                    stream: options,
+                    reasoning: Some(pi_ai::types::ThinkingLevel::High),
+                    ..Default::default()
+                },
+            )
+            .expect("simple acquisition"),
+            "openai-completions" => pi_ai::api::openai_completions::stream(model, context, options),
+            _ => unreachable!("fixture API must be named explicitly"),
+        };
+        while let Some(event) = stream.next().await {
+            event.unwrap();
+        }
+        let result = stream.result().await.unwrap();
+        js_json!({"error":registry.get_error(),"requests":capture.requests.lock().unwrap().clone(),"errorMessage":result.error_message,"stopReason":result.stop_reason})
+    } else {
+        js_json!({"error":registry.get_error(),"requests":[],"modelMissing":true})
+    }
+}
+
+fn compat_api_for_name(name: &str) -> &'static str {
+    if name.starts_with("responses-") {
+        "openai-responses"
+    } else if name.starts_with("azure-") {
+        "azure-openai-responses"
+    } else if name.starts_with("mistral-") {
+        "mistral-conversations"
+    } else if name.starts_with("anthropic-") {
+        "anthropic-messages"
+    } else {
+        "openai-completions"
+    }
 }
 
 async fn capture_bedrock_models_request(definition: JsValue, reasoning: Option<&str>) -> JsValue {

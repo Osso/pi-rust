@@ -274,18 +274,20 @@ fn question_revisions_replace_only_answered_or_cancelled_rows() {
         source_wire(&mut ts, "readSupervisorRequest", json!([path, native_id]))
     );
 
-    let cancelled_id = post_native_question(&path, "cancelled-revision");
+    assert_cancelled_and_pending_revision_cases(&mut ts, &path);
+}
+
+fn assert_cancelled_and_pending_revision_cases(ts: &mut oracle::TsOracle, path: &str) {
+    let cancelled_id = post_native_question(path, "cancelled-revision");
     complete_native_question(
-        &path,
+        path,
         cancelled_id,
         "cancelled-revision-claim",
         json!({"kind":"escalate","reason":"Choose later."}),
     );
-    assert!(
-        cancel_supervisor_request_by_route(&path, &route("cancelled-revision"), &"withdrawn".into(), None).unwrap()
-    );
+    assert!(cancel_supervisor_request_by_route(path, &route("cancelled-revision"), &"withdrawn".into(), None).unwrap());
     let cancelled_revision = revise_question_answer(
-        &path,
+        path,
         cancelled_id,
         &js_object(&json!({"Which test runner should this project use?":"vitest"})),
     )
@@ -294,20 +296,20 @@ fn question_revisions_replace_only_answered_or_cancelled_rows() {
     assert_eq!(cancelled_revision.status, SupervisorRequestStatus::Cancelled);
     assert_eq!(
         native_wire(&cancelled_revision),
-        source_wire(&mut ts, "readSupervisorRequest", json!([path, cancelled_id]))
+        source_wire(ts, "readSupervisorRequest", json!([path, cancelled_id]))
     );
 
-    let source_cancelled_id = post_source_question(&mut ts, &path, "source-cancelled-revision");
+    let source_cancelled_id = post_source_question(ts, path, "source-cancelled-revision");
     complete_source_question(
-        &mut ts,
-        &path,
+        ts,
+        path,
         source_cancelled_id,
         "source-cancelled-claim",
         json!({"kind":"escalate","reason":"Choose later."}),
     );
     assert_eq!(
         source_call(
-            &mut ts,
+            ts,
             "cancelSupervisorRequest",
             json!([path, {
                 "sessionId":"asker",
@@ -317,17 +319,17 @@ fn question_revisions_replace_only_answered_or_cancelled_rows() {
         ),
         json!(true)
     );
-    let source_cancelled = read_supervisor_request(&path, source_cancelled_id).unwrap().unwrap();
+    let source_cancelled = read_supervisor_request(path, source_cancelled_id).unwrap().unwrap();
     assert_eq!(source_cancelled.status, SupervisorRequestStatus::Cancelled);
     assert_eq!(
         native_wire(&source_cancelled),
-        source_wire(&mut ts, "readSupervisorRequest", json!([path, source_cancelled_id]))
+        source_wire(ts, "readSupervisorRequest", json!([path, source_cancelled_id]))
     );
 
-    let pending_id = post_native_question(&path, "pending-revision");
+    let pending_id = post_native_question(path, "pending-revision");
     assert!(
         revise_question_answer(
-            &path,
+            path,
             pending_id,
             &js_object(&json!({"Which test runner should this project use?":"vitest"})),
         )
@@ -336,7 +338,7 @@ fn question_revisions_replace_only_answered_or_cancelled_rows() {
     );
     assert_eq!(
         source_call(
-            &mut ts,
+            ts,
             "reviseQuestionAnswer",
             json!([path, pending_id, {"Which test runner should this project use?":"vitest"}])
         ),

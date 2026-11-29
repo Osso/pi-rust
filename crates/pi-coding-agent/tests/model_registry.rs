@@ -440,55 +440,7 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
     )
     .await;
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let captured = Arc::clone(&calls);
-    registry
-        .register_provider(
-            "pool-rotation-fixture",
-            ProviderConfigInput {
-                api: Some(API.to_owned()),
-                stream_simple: Some(Arc::new(move |model, _context, options| {
-                    captured.lock().unwrap().push((
-                        model.provider.clone(),
-                        options
-                            .as_ref()
-                            .and_then(|options| options.stream.request.api_key.clone()),
-                    ));
-                    let mut message =
-                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
-                    let (sender, stream) = create_assistant_message_event_stream();
-                    sender.push(AssistantMessageEvent::Start {
-                        partial: message.clone(),
-                    });
-                    match model.provider.as_str() {
-                        "pool-first" => {
-                            message.stop_reason = StopReason::Error;
-                            message.error_message = Some("insufficient_quota".into());
-                            sender.push(AssistantMessageEvent::Error {
-                                reason: ErrorReason::Error,
-                                error: message,
-                            });
-                        }
-                        "pool-second" => {
-                            message.stop_reason = StopReason::Error;
-                            message.error_message = Some("rate limit exceeded".into());
-                            message.retry_after_ms = Some(2_000.0);
-                            sender.push(AssistantMessageEvent::Error {
-                                reason: ErrorReason::Error,
-                                error: message,
-                            });
-                        }
-                        _ => sender.push(AssistantMessageEvent::Done {
-                            reason: DoneReason::Stop,
-                            message,
-                        }),
-                    }
-                    Ok(stream)
-                })),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
+    register_pool_rotation_provider(&registry, API, &calls);
     let pool = registry.find("pool", "flash").unwrap();
     let mut options = SimpleStreamOptions::default();
     options.stream.request.api_key = Some("pool-key-must-not-leak".into());
@@ -545,6 +497,59 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
         ]
     );
     fs::remove_dir_all(dir).unwrap();
+}
+
+type PoolProviderCalls = Arc<Mutex<Vec<(String, Option<JsString>)>>>;
+
+fn register_pool_rotation_provider(registry: &ModelRegistry, api: &str, calls: &PoolProviderCalls) {
+    let captured = Arc::clone(calls);
+    registry
+        .register_provider(
+            "pool-rotation-fixture",
+            ProviderConfigInput {
+                api: Some(api.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, options| {
+                    captured.lock().unwrap().push((
+                        model.provider.clone(),
+                        options
+                            .as_ref()
+                            .and_then(|options| options.stream.request.api_key.clone()),
+                    ));
+                    let mut message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    sender.push(AssistantMessageEvent::Start {
+                        partial: message.clone(),
+                    });
+                    match model.provider.as_str() {
+                        "pool-first" => {
+                            message.stop_reason = StopReason::Error;
+                            message.error_message = Some("insufficient_quota".into());
+                            sender.push(AssistantMessageEvent::Error {
+                                reason: ErrorReason::Error,
+                                error: message,
+                            });
+                        }
+                        "pool-second" => {
+                            message.stop_reason = StopReason::Error;
+                            message.error_message = Some("rate limit exceeded".into());
+                            message.retry_after_ms = Some(2_000.0);
+                            sender.push(AssistantMessageEvent::Error {
+                                reason: ErrorReason::Error,
+                                error: message,
+                            });
+                        }
+                        _ => sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        }),
+                    }
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
 }
 
 #[tokio::test]

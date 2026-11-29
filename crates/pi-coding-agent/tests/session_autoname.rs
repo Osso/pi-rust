@@ -53,17 +53,7 @@ async fn run_case(case: &Value) -> Value {
     let writes = Arc::new(Mutex::new(Vec::<JsString>::new()));
     let fail = Arc::new(Mutex::new(false));
     if case["copiedRevision"].as_bool() == Some(true) {
-        lock_session_manager(&manager)
-            .append_message(AgentMessage::ToolResult(ToolResultMessage {
-                role: ToolResultRole::Tag,
-                tool_call_id: "parent-call".into(),
-                tool_name: "set_session_name".into(),
-                content: vec![TextOrImageContent::Text(TextContent::new("Parent title"))],
-                details: Some(json!({"name": "Parent Title", "revision": 1})),
-                is_error: false,
-                timestamp: pi_js_compat::date::js_now_millis(),
-            }))
-            .expect("copied parent tool result");
+        append_copied_parent_result(&manager);
     }
     let definition = extension
         .read()
@@ -114,6 +104,20 @@ async fn run_case(case: &Value) -> Value {
     let writes = writes.lock().unwrap().clone();
     reminders.push(prompt_reminder(&harness).await);
     json!({"metadata": metadata, "results": results, "writes": writes, "currentName": current_name, "hasNameState": has_name_state, "reminders": reminders})
+}
+
+fn append_copied_parent_result(manager: &pi_coding_agent::core::session_manager::SharedSessionManager) {
+    lock_session_manager(manager)
+        .append_message(AgentMessage::ToolResult(ToolResultMessage {
+            role: ToolResultRole::Tag,
+            tool_call_id: "parent-call".into(),
+            tool_name: "set_session_name".into(),
+            content: vec![TextOrImageContent::Text(TextContent::new("Parent title"))],
+            details: Some(json!({"name": "Parent Title", "revision": 1})),
+            is_error: false,
+            timestamp: pi_js_compat::date::js_now_millis(),
+        }))
+        .expect("copied parent tool result");
 }
 
 async fn prompt_reminder(harness: &Harness) -> Value {

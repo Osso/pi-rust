@@ -152,7 +152,6 @@ fn write_metadata(db: &str, path: &std::path::Path, parent: Option<&std::path::P
 
 #[test]
 fn frozen_tree_deletion_batches_long_paths_and_cleans_partial_metadata() {
-    use pi_coding_agent::core::session_control_db::list_session_metadata;
     let temp = tempfile::tempdir().unwrap();
     let bin = temp.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
@@ -225,28 +224,11 @@ fn frozen_tree_deletion_batches_long_paths_and_cleans_partial_metadata() {
         }
         let expected = oracle.request(&json!({"id":scenario,"op":"delete","path":root,"db":db}));
         assert_eq!(expected["ok"], true, "{expected}");
-        let expected_rows: Vec<_> = list_session_metadata(&db)
-            .unwrap()
-            .iter()
-            .map(|r| r.session_path.clone())
-            .collect();
+        let expected_rows = metadata_paths(&db);
         populate();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "delete_worker"])
-            .env("DELETE_FIXTURE", &root)
-            .env("DELETE_DB", &db)
-            .env("PATH", &bin)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let actual: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(format!("{}.result", root.display())).unwrap()).unwrap();
+        let actual = run_delete_worker(&root, &db, &bin);
         assert_eq!(actual, expected["output"], "{scenario}");
-        let actual_rows: Vec<_> = list_session_metadata(&db)
-            .unwrap()
-            .iter()
-            .map(|r| r.session_path.clone())
-            .collect();
+        let actual_rows = metadata_paths(&db);
         assert_eq!(actual_rows, expected_rows, "{scenario}");
         assert!(unrelated.exists());
         assert!(!removed.exists());
@@ -264,6 +246,26 @@ fn frozen_tree_deletion_batches_long_paths_and_cleans_partial_metadata() {
             assert_eq!(actual_rows, vec![unrelated.display().to_string()]);
         }
     }
+}
+
+fn metadata_paths(db: &str) -> Vec<JsString> {
+    pi_coding_agent::core::session_control_db::list_session_metadata(db)
+        .unwrap()
+        .iter()
+        .map(|r| r.session_path.clone())
+        .collect()
+}
+
+fn run_delete_worker(root: &std::path::Path, db: &str, bin: &std::path::Path) -> serde_json::Value {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "delete_worker"])
+        .env("DELETE_FIXTURE", root)
+        .env("DELETE_DB", db)
+        .env("PATH", bin)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&std::fs::read(format!("{}.result", root.display())).unwrap()).unwrap()
 }
 
 #[test]
@@ -350,16 +352,7 @@ fn deleted_session_cleanup_removes_running_agents_across_runtimes() {
             .is_some()
     );
 
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "delete_worker"])
-        .env("DELETE_FIXTURE", &root)
-        .env("DELETE_DB", &db)
-        .env("PATH", &bin)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let native: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(format!("{}.result", root.display())).unwrap()).unwrap();
+    let native = run_delete_worker(&root, &db, &bin);
     assert_eq!(native["ok"], true);
     assert_eq!(native["method"], "trash");
     assert!(call_control_db(&mut control_oracle, "readMultiAgentState", json!([db, root_path])).is_null());

@@ -683,14 +683,7 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
         let fixture = RealDaemonFixture::new();
         let provider = MockProvider::start(&fixture).await;
         if let Some(host) = supervisor_host {
-            let path = fixture.path("agent/settings.json");
-            let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            let mut supervisor = json!({"sessionId":"fixture-supervisor"});
-            if !matches!(host, "local" | "local-review") {
-                supervisor["host"] = json!(host);
-            }
-            settings["supervisor"] = supervisor;
-            std::fs::write(path, settings.to_string()).unwrap();
+            configure_supervisor_fixture(&fixture, host);
         }
         let (mut server, mut client) = fixture.start().await;
         let session = start_controlled_session(&fixture, &mut client).await;
@@ -775,6 +768,18 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
         drop(inbox);
         fixture.stop(&mut server).await;
     }
+}
+
+fn configure_supervisor_fixture(fixture: &RealDaemonFixture, host: &str) {
+    use serde_json::json;
+    let path = fixture.path("agent/settings.json");
+    let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut supervisor = json!({"sessionId":"fixture-supervisor"});
+    if !matches!(host, "local" | "local-review") {
+        supervisor["host"] = json!(host);
+    }
+    settings["supervisor"] = supervisor;
+    std::fs::write(path, settings.to_string()).unwrap();
 }
 
 async fn assert_one_escalated_inbox_entry(
@@ -1252,22 +1257,7 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
         .spawn()
         .expect("server process starts");
     wait_for_socket(&mut server, &socket_path).await;
-    assert_eq!(
-        std::fs::metadata(socket_path.parent().expect("socket directory"))
-            .expect("socket directory metadata")
-            .permissions()
-            .mode()
-            & 0o777,
-        0o700
-    );
-    assert_eq!(
-        std::fs::metadata(&socket_path)
-            .expect("socket metadata")
-            .permissions()
-            .mode()
-            & 0o777,
-        0o600
-    );
+    assert_private_daemon_socket(&socket_path);
 
     let mut socket = UnixStream::connect(&socket_path)
         .await
@@ -1283,26 +1273,7 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
     assert_eq!(stringify_lossless(&actual_frame), stringify_lossless(&expected_frame));
     drop(socket_reader);
 
-    let no_hub_hello = parse_lossless(
-        r#"{"type":"link_hello","version":1,"hostId":"spoke-host","serverInstanceId":"spoke-instance"}"#,
-    )
-    .expect("link hello is valid JSON");
-    let stream = UnixStream::connect(&socket_path)
-        .await
-        .expect("daemon accepts another client");
-    let mut link_client = tokio::io::BufReader::new(stream);
-    link_client
-        .get_mut()
-        .write_all(format!("{}\n", stringify_lossless(&no_hub_hello)).as_bytes())
-        .await
-        .expect("link hello writes to the daemon");
-    let rejected = read_socket_frame(&mut link_client).await;
-    assert_eq!(
-        stringify_lossless(&rejected),
-        r#"{"type":"link_hello_rejected","error":{"code":"not_hub","message":"This server is not the hub"}}"#
-    );
-    drop(link_client);
-
+    assert_non_hub_rejects_link(&socket_path).await;
     for connector_mode in ["--stdio", "--link"] {
         let mut connector = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
             .args(["server", connector_mode])
@@ -1337,6 +1308,47 @@ async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
     }
 
     stop_server(&mut server, &socket_path).await;
+}
+
+fn assert_private_daemon_socket(socket_path: &std::path::Path) {
+    assert_eq!(
+        std::fs::metadata(socket_path.parent().expect("socket directory"))
+            .expect("socket directory metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        std::fs::metadata(socket_path)
+            .expect("socket metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+}
+
+async fn assert_non_hub_rejects_link(socket_path: &std::path::Path) {
+    let no_hub_hello = parse_lossless(
+        r#"{"type":"link_hello","version":1,"hostId":"spoke-host","serverInstanceId":"spoke-instance"}"#,
+    )
+    .expect("link hello is valid JSON");
+    let stream = UnixStream::connect(socket_path)
+        .await
+        .expect("daemon accepts another client");
+    let mut link_client = tokio::io::BufReader::new(stream);
+    link_client
+        .get_mut()
+        .write_all(format!("{}\n", stringify_lossless(&no_hub_hello)).as_bytes())
+        .await
+        .expect("link hello writes to the daemon");
+    let rejected = read_socket_frame(&mut link_client).await;
+    assert_eq!(
+        stringify_lossless(&rejected),
+        r#"{"type":"link_hello_rejected","error":{"code":"not_hub","message":"This server is not the hub"}}"#
+    );
+    drop(link_client);
 }
 
 #[tokio::test]
@@ -1501,22 +1513,7 @@ async fn hub_acknowledges_one_link_and_rejects_a_live_duplicate_host() {
         .expect("hub server starts");
     wait_for_socket(&mut server, &socket_path).await;
 
-    let dashboard_stream = UnixStream::connect(&socket_path)
-        .await
-        .expect("hub accepts a dashboard client");
-    let mut dashboard = tokio::io::BufReader::new(dashboard_stream);
-    for (id, kind) in [("machines", "list_machines"), ("sessions", "list_sessions")] {
-        let request =
-            parse_lossless(format!(r#"{{"id":"{id}","type":"{kind}"}}"#)).expect("hub list request is valid JSON");
-        dashboard
-            .get_mut()
-            .write_all(format!("{}\n", stringify_lossless(&request)).as_bytes())
-            .await
-            .expect("hub list request writes");
-        let response = read_socket_frame(&mut dashboard).await;
-        assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
-    }
-
+    let mut dashboard = subscribe_hub_dashboard(&socket_path).await;
     let hello = parse_lossless(
         r#"{"type":"link_hello","version":1,"hostId":"spoke-host","serverInstanceId":"spoke-instance"}"#,
     )
@@ -1576,63 +1573,58 @@ async fn hub_acknowledges_one_link_and_rejects_a_live_duplicate_host() {
         Some(&"spoke-host".into())
     );
 
-    let stream = UnixStream::connect(&socket_path)
-        .await
-        .expect("hub accepts a second socket");
-    let mut duplicate = tokio::io::BufReader::new(stream);
-    duplicate
-        .get_mut()
-        .write_all(format!("{}\n", stringify_lossless(&hello)).as_bytes())
-        .await
-        .expect("duplicate link hello writes");
-    let rejected = read_socket_frame(&mut duplicate).await;
-    assert_eq!(
-        stringify_lossless(&rejected),
-        r#"{"type":"link_hello_rejected","error":{"code":"duplicate_host","message":"A live link already exists for spoke-host"}}"#
-    );
-    drop(duplicate);
+    assert_link_rejection(&socket_path, &hello, "hub accepts a second socket", "duplicate link hello writes", r#"{"type":"link_hello_rejected","error":{"code":"duplicate_host","message":"A live link already exists for spoke-host"}}"#).await;
 
     let invalid = parse_lossless(
         r#"{"type":"link_hello","version":2,"hostId":"other-host","serverInstanceId":"other-instance"}"#,
     )
     .expect("invalid-version link hello is valid JSON");
-    let stream = UnixStream::connect(&socket_path)
-        .await
-        .expect("hub accepts an invalid link request");
-    let mut invalid_client = tokio::io::BufReader::new(stream);
-    invalid_client
-        .get_mut()
-        .write_all(format!("{}\n", stringify_lossless(&invalid)).as_bytes())
-        .await
-        .expect("invalid link hello writes");
-    let rejected = read_socket_frame(&mut invalid_client).await;
-    assert_eq!(
-        stringify_lossless(&rejected),
-        r#"{"type":"link_hello_rejected","error":{"code":"invalid_link_hello","message":"version 1, hostId, and serverInstanceId are required"}}"#
-    );
-    drop(invalid_client);
+    assert_link_rejection(&socket_path, &invalid, "hub accepts an invalid link request", "invalid link hello writes", r#"{"type":"link_hello_rejected","error":{"code":"invalid_link_hello","message":"version 1, hostId, and serverInstanceId are required"}}"#).await;
 
     let self_link = parse_lossless(format!(
         r#"{{"type":"link_hello","version":1,"hostId":"{host_id}","serverInstanceId":"self-instance"}}"#
     ))
     .expect("self-link hello is valid JSON");
-    let stream = UnixStream::connect(&socket_path)
-        .await
-        .expect("hub accepts a self-link request");
-    let mut self_client = tokio::io::BufReader::new(stream);
-    self_client
-        .get_mut()
-        .write_all(format!("{}\n", stringify_lossless(&self_link)).as_bytes())
-        .await
-        .expect("self-link hello writes");
-    let rejected = read_socket_frame(&mut self_client).await;
-    assert_eq!(
-        stringify_lossless(&rejected),
-        r#"{"type":"link_hello_rejected","error":{"code":"invalid_link_hello","message":"A spoke cannot use the hub's host ID"}}"#
-    );
-    drop(self_client);
+    assert_link_rejection(&socket_path, &self_link, "hub accepts a self-link request", "self-link hello writes", r#"{"type":"link_hello_rejected","error":{"code":"invalid_link_hello","message":"A spoke cannot use the hub's host ID"}}"#).await;
     drop(first);
     stop_server(&mut server, &socket_path).await;
+}
+
+async fn subscribe_hub_dashboard(socket_path: &std::path::Path) -> tokio::io::BufReader<UnixStream> {
+    let dashboard_stream = UnixStream::connect(socket_path)
+        .await
+        .expect("hub accepts a dashboard client");
+    let mut dashboard = tokio::io::BufReader::new(dashboard_stream);
+    for (id, kind) in [("machines", "list_machines"), ("sessions", "list_sessions")] {
+        let request =
+            parse_lossless(format!(r#"{{"id":"{id}","type":"{kind}"}}"#)).expect("hub list request is valid JSON");
+        dashboard
+            .get_mut()
+            .write_all(format!("{}\n", stringify_lossless(&request)).as_bytes())
+            .await
+            .expect("hub list request writes");
+        let response = read_socket_frame(&mut dashboard).await;
+        assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
+    }
+    dashboard
+}
+
+async fn assert_link_rejection(
+    socket_path: &std::path::Path,
+    hello: &JsValue,
+    connect_message: &str,
+    write_message: &str,
+    expected: &str,
+) {
+    let stream = UnixStream::connect(socket_path).await.expect(connect_message);
+    let mut client = tokio::io::BufReader::new(stream);
+    client
+        .get_mut()
+        .write_all(format!("{}\n", stringify_lossless(hello)).as_bytes())
+        .await
+        .expect(write_message);
+    let rejected = read_socket_frame(&mut client).await;
+    assert_eq!(stringify_lossless(&rejected), expected);
 }
 
 #[tokio::test]

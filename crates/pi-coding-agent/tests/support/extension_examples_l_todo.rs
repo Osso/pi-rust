@@ -1,3 +1,7 @@
+#[path = "extension_fixture_files.rs"]
+mod fixture_files;
+use fixture_files::{install_case_keybindings, read_reset_files, record_model_calls, restore_reset_files};
+
 use crate::shared_extensions as fixture;
 use crate::shared_oracle as oracle;
 use crate::shared_ui_thread as ui_thread;
@@ -121,33 +125,8 @@ impl ExtensionUiContext for Ui {
 }
 
 pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) -> Value {
-    let reset_files: Vec<_> = request["resetFiles"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|path| {
-            let path = std::path::PathBuf::from(path.as_str().unwrap());
-            let bytes = match std::fs::read(&path) {
-                Ok(bytes) => Some(bytes),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => panic!("fixture read: {error}"),
-            };
-            (path, bytes)
-        })
-        .collect();
-    let keys = request["keybindings"]
-        .as_object()
-        .map(|bindings| {
-            bindings
-                .iter()
-                .map(|(id, keys)| (JsString::from(id), serde_json::from_value(keys.clone()).unwrap()))
-                .collect()
-        })
-        .unwrap_or_default();
-    pi_tui::keybindings::set_keybindings(pi_tui::keybindings::KeybindingsManager::new(
-        pi_tui::keybindings::tui_keybindings(),
-        keys,
-    ));
+    let reset_files = read_reset_files(&request);
+    install_case_keybindings(&request);
     let cwd = request["cwd"].as_str().unwrap_or("/fixture");
     let runtime = create_extension_runtime();
     let mut registry = ExtensionRegistry::new();
@@ -186,6 +165,241 @@ pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) 
         None,
     );
     let effects = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let actions = todo_fixture_actions(&request, &core_session, &effects);
+    let mut context = fixture::context_actions();
+    if request["hasModel"].as_bool().unwrap_or(true) {
+        context.get_model = Arc::new(move || model.clone().flatten());
+    }
+    runner.bind_core(actions, context, None).unwrap();
+    let errors = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured_errors = errors.clone();
+    let _subscription = runner.on_error(Arc::new(move |error| {
+        captured_errors.lock().unwrap().push(json!([error.event, error.error]));
+    }));
+    let ui = Arc::new(Ui::default());
+    let cases = drive_todo_cases(&mut runner, &ui, &core_session, &request).await;
+    let mut actual = json!({"metadata":metadata,"cases":cases,"errors":errors.lock().unwrap().clone()});
+    if request.get("allTools").is_some() {
+        actual["effects"] = json!(effects.lock().unwrap().clone());
+    }
+    record_model_calls(&mut actual, &mut request, &model_calls);
+    restore_reset_files(reset_files);
+    let mut oracle = oracle::TsOracle::spawn_with_environment(
+        "extension-examples-l-todo-oracle.ts",
+        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
+        &oracle_environment(&request),
+    );
+    let expected = oracle.request(&request);
+    assert_eq!(actual, expected, "example {name}");
+    actual
+}
+
+async fn drive_todo_cases(
+    runner: &mut ExtensionRunner,
+    ui: &Arc<Ui>,
+    core_session: &pi_coding_agent::core::session_manager::SharedSessionManager,
+    request: &Value,
+) -> Vec<Value> {
+    let mut cases = Vec::new();
+    for case in request["cases"].as_array().unwrap() {
+        ui.calls.lock().unwrap().clear();
+        *ui.item.lock().unwrap() = case.clone();
+        *ui.selected.lock().unwrap() = case["selected"].as_str().map(str::to_owned);
+        runner.set_ui_context(
+            if case["hasUI"].as_bool().unwrap_or(true) {
+                Some(ui.clone())
+            } else {
+                None
+            },
+            serde_json::from_value(case.get("mode").cloned().unwrap_or(json!("tui"))).unwrap(),
+        );
+        let mut result = match case["event"].as_str().unwrap() {
+            "append_custom" | "append" | "branch" | "entries" => todo_session_case(core_session, case),
+            "render_call" | "render_result" => todo_render_case(runner, case),
+            "session_start" | "event" | "command" | "tool_call" | "input" | "tool_metadata" | "execute" => {
+                todo_runner_case(runner, case).await
+            }
+            other => panic!("unknown fixture event: {other}"),
+        };
+        if request["captureOutputFiles"] == true {
+            capture_artifact(&mut result);
+        }
+        cases.push(json!({"result":result,"ui":ui.calls.lock().unwrap().clone()}));
+    }
+    cases
+}
+
+fn todo_session_case(
+    core_session: &pi_coding_agent::core::session_manager::SharedSessionManager,
+    case: &Value,
+) -> Value {
+    match case["event"].as_str().unwrap() {
+        "append_custom" => {
+            core_session
+                .clone()
+                .lock()
+                .unwrap()
+                .append_custom_entry(
+                    &JsString::from(case["kind"].as_str().unwrap()),
+                    case.get("data").cloned().map(JsValue::from),
+                )
+                .unwrap();
+            Value::Null
+        }
+        "append" => {
+            core_session
+                .clone()
+                .lock()
+                .unwrap()
+                .append_message(serde_json::from_value(case["message"].clone()).unwrap())
+                .unwrap();
+            Value::Null
+        }
+        "branch" => {
+            let manager = core_session.clone();
+            let mut manager = manager.lock().unwrap();
+            let id = manager.get_entries()[case["index"].as_u64().unwrap() as usize]
+                .id()
+                .unwrap()
+                .to_owned();
+            manager.branch(&id).unwrap();
+            Value::Null
+        }
+        "entries" => {
+            let entries = core_session.clone().lock().unwrap().get_entries();
+            json!(
+                entries
+                    .iter()
+                    .map(|e| {
+                        let mut v = serde_json::to_value(e).unwrap();
+                        for k in ["id", "parentId", "timestamp"] {
+                            v.as_object_mut().unwrap().remove(k);
+                        }
+                        v
+                    })
+                    .collect::<Vec<_>>()
+            )
+        }
+        other => unreachable!("unexpected fixture event: {other}"),
+    }
+}
+
+fn todo_render_case(runner: &ExtensionRunner, case: &Value) -> Value {
+    match case["event"].as_str().unwrap() {
+        "render_call" => {
+            let tool = runner.get_tool_definition(case["toolName"].as_str().unwrap()).unwrap();
+            let component = (tool.render_call.as_ref().unwrap())(
+                &JsValue::from(case["params"].clone()),
+                &fixture_theme(),
+                &render_context(case),
+            )
+            .unwrap();
+            let lines = component
+                .borrow_mut()
+                .render(case["width"].as_u64().unwrap_or(40) as usize);
+            json!(lines)
+        }
+        "render_result" => {
+            let tool = runner.get_tool_definition(case["toolName"].as_str().unwrap()).unwrap();
+            let result = serde_json::from_value(case["result"].clone()).unwrap();
+            let opts = ToolRenderResultOptions {
+                expanded: case["expanded"].as_bool().unwrap_or(false),
+                is_partial: case["isPartial"].as_bool().unwrap_or(false),
+            };
+            let component =
+                (tool.render_result.as_ref().unwrap())(&result, &opts, &fixture_theme(), &render_context(case))
+                    .unwrap();
+            let lines = component
+                .borrow_mut()
+                .render(case["width"].as_u64().unwrap_or(40) as usize);
+            json!(lines)
+        }
+        other => unreachable!("unexpected fixture event: {other}"),
+    }
+}
+
+async fn todo_runner_case(runner: &ExtensionRunner, case: &Value) -> Value {
+    match case["event"].as_str().unwrap() {
+        "session_start" => {
+            runner
+                .emit(&mut ExtensionEvent::SessionStart(SessionStartEvent {
+                    reason: SessionStartReason::Startup,
+                    previous_session_file: None,
+                }))
+                .await;
+            Value::Null
+        }
+        "event" => {
+            let mut event = serde_json::from_value(case["value"].clone()).unwrap();
+            if let ExtensionEvent::Compaction(compaction) = &mut event {
+                let controller_signal = pi_js_compat::abort::AbortController::new();
+                let signal = controller_signal.signal();
+                if case["aborted"] == true {
+                    controller_signal.abort(None);
+                }
+                compaction.signal = Some(signal);
+            }
+            let result = runner.emit(&mut event).await;
+            json!(result.compaction())
+        }
+        "command" => {
+            let command = runner.get_command(case["name"].as_str().unwrap()).unwrap();
+            match (command.handler)(
+                case["args"].as_str().unwrap_or("").into(),
+                runner.create_command_context(),
+            )
+            .await
+            {
+                Ok(()) => Value::Null,
+                Err(error) => json!({"error":error.message}),
+            }
+        }
+        "tool_call" => {
+            let mut event=serde_json::from_value::<ToolCallEvent>(json!({"toolName":case["toolName"],"toolCallId":"fixture-call","input":case["input"],"bypassPermissions":false})).unwrap();
+            json!(runner.emit_tool_call(&mut event).await.unwrap())
+        }
+        "input" => json!(
+            runner
+                .emit_input(
+                    &JsString::from(case["text"].as_str().unwrap()),
+                    serde_json::from_value(case["images"].clone()).unwrap(),
+                    serde_json::from_value(case["source"].clone()).unwrap(),
+                    serde_json::from_value(case["streamingBehavior"].clone()).unwrap()
+                )
+                .await
+        ),
+        "tool_metadata" => {
+            let tool = runner
+                .get_tool_definition(case["toolName"].as_str().unwrap_or("bash"))
+                .unwrap();
+            json!({"name":tool.name,"label":tool.label,"description":tool.description,"parameters":tool.parameters,"promptSnippet":tool.prompt_snippet,"promptGuidelines":tool.prompt_guidelines})
+        }
+        "execute" => {
+            let tool = runner
+                .get_tool_definition(case["toolName"].as_str().unwrap_or("bash"))
+                .unwrap();
+            match (tool.execute)(
+                "fixture-call".into(),
+                JsValue::from(case["params"].clone()),
+                None,
+                None,
+                Some(runner.create_context()),
+            )
+            .await
+            {
+                Ok(result) => json!({"value":result}),
+                Err(error) => json!({"error":error.message}),
+            }
+        }
+        other => unreachable!("unexpected fixture event: {other}"),
+    }
+}
+
+fn todo_fixture_actions(
+    request: &Value,
+    core_session: &pi_coding_agent::core::session_manager::SharedSessionManager,
+    effects: &Arc<Mutex<Vec<Value>>>,
+) -> ExtensionActions {
     let mut actions = fixture::actions();
     if let Some(tools) = request["allTools"].as_array() {
         let infos:Vec<ToolInfo>=tools.iter().map(|name|serde_json::from_value(json!({"name":name,"description":"fixture tool","parameters":{},"sourceInfo":{"path":"/fixture","source":"fixture","scope":"temporary","origin":"top-level"}})).unwrap()).collect();
@@ -209,215 +423,7 @@ pub async fn compare(name: &str, factory: ExtensionFactory, mut request: Value) 
             Ok(())
         });
     }
-    let mut context = fixture::context_actions();
-    if request["hasModel"].as_bool().unwrap_or(true) {
-        context.get_model = Arc::new(move || model.clone().flatten());
-    }
-    runner.bind_core(actions, context, None).unwrap();
-    let errors = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let captured_errors = errors.clone();
-    let _subscription = runner.on_error(Arc::new(move |error| {
-        captured_errors.lock().unwrap().push(json!([error.event, error.error]));
-    }));
-    let ui = Arc::new(Ui::default());
-    let mut cases = Vec::new();
-    for case in request["cases"].as_array().unwrap() {
-        ui.calls.lock().unwrap().clear();
-        *ui.item.lock().unwrap() = case.clone();
-        *ui.selected.lock().unwrap() = case["selected"].as_str().map(str::to_owned);
-        runner.set_ui_context(
-            if case["hasUI"].as_bool().unwrap_or(true) {
-                Some(ui.clone())
-            } else {
-                None
-            },
-            serde_json::from_value(case.get("mode").cloned().unwrap_or(json!("tui"))).unwrap(),
-        );
-        let mut result = match case["event"].as_str().unwrap() {
-            "session_start" => {
-                runner
-                    .emit(&mut ExtensionEvent::SessionStart(SessionStartEvent {
-                        reason: SessionStartReason::Startup,
-                        previous_session_file: None,
-                    }))
-                    .await;
-                Value::Null
-            }
-            "append_custom" => {
-                core_session
-                    .clone()
-                    .lock()
-                    .unwrap()
-                    .append_custom_entry(
-                        &JsString::from(case["kind"].as_str().unwrap()),
-                        case.get("data").cloned().map(JsValue::from),
-                    )
-                    .unwrap();
-                Value::Null
-            }
-            "append" => {
-                core_session
-                    .clone()
-                    .lock()
-                    .unwrap()
-                    .append_message(serde_json::from_value(case["message"].clone()).unwrap())
-                    .unwrap();
-                Value::Null
-            }
-            "branch" => {
-                let manager = core_session.clone();
-                let mut manager = manager.lock().unwrap();
-                let id = manager.get_entries()[case["index"].as_u64().unwrap() as usize]
-                    .id()
-                    .unwrap()
-                    .to_owned();
-                manager.branch(&id).unwrap();
-                Value::Null
-            }
-            "entries" => {
-                let entries = core_session.clone().lock().unwrap().get_entries();
-                json!(
-                    entries
-                        .iter()
-                        .map(|e| {
-                            let mut v = serde_json::to_value(e).unwrap();
-                            for k in ["id", "parentId", "timestamp"] {
-                                v.as_object_mut().unwrap().remove(k);
-                            }
-                            v
-                        })
-                        .collect::<Vec<_>>()
-                )
-            }
-            "event" => {
-                let mut event = serde_json::from_value(case["value"].clone()).unwrap();
-                if let ExtensionEvent::Compaction(compaction) = &mut event {
-                    let controller_signal = pi_js_compat::abort::AbortController::new();
-                    let signal = controller_signal.signal();
-                    if case["aborted"] == true {
-                        controller_signal.abort(None);
-                    }
-                    compaction.signal = Some(signal);
-                }
-                let result = runner.emit(&mut event).await;
-                json!(result.compaction())
-            }
-            "render_call" => {
-                let tool = runner.get_tool_definition(case["toolName"].as_str().unwrap()).unwrap();
-                let component = (tool.render_call.as_ref().unwrap())(
-                    &JsValue::from(case["params"].clone()),
-                    &fixture_theme(),
-                    &render_context(case),
-                )
-                .unwrap();
-                let lines = component
-                    .borrow_mut()
-                    .render(case["width"].as_u64().unwrap_or(40) as usize);
-                json!(lines)
-            }
-            "render_result" => {
-                let tool = runner.get_tool_definition(case["toolName"].as_str().unwrap()).unwrap();
-                let result = serde_json::from_value(case["result"].clone()).unwrap();
-                let opts = ToolRenderResultOptions {
-                    expanded: case["expanded"].as_bool().unwrap_or(false),
-                    is_partial: case["isPartial"].as_bool().unwrap_or(false),
-                };
-                let component =
-                    (tool.render_result.as_ref().unwrap())(&result, &opts, &fixture_theme(), &render_context(case))
-                        .unwrap();
-                let lines = component
-                    .borrow_mut()
-                    .render(case["width"].as_u64().unwrap_or(40) as usize);
-                json!(lines)
-            }
-            "command" => {
-                let command = runner.get_command(case["name"].as_str().unwrap()).unwrap();
-                match (command.handler)(
-                    case["args"].as_str().unwrap_or("").into(),
-                    runner.create_command_context(),
-                )
-                .await
-                {
-                    Ok(()) => Value::Null,
-                    Err(error) => json!({"error":error.message}),
-                }
-            }
-            "tool_call" => {
-                let mut event=serde_json::from_value::<ToolCallEvent>(json!({"toolName":case["toolName"],"toolCallId":"fixture-call","input":case["input"],"bypassPermissions":false})).unwrap();
-                json!(runner.emit_tool_call(&mut event).await.unwrap())
-            }
-            "input" => json!(
-                runner
-                    .emit_input(
-                        &JsString::from(case["text"].as_str().unwrap()),
-                        serde_json::from_value(case["images"].clone()).unwrap(),
-                        serde_json::from_value(case["source"].clone()).unwrap(),
-                        serde_json::from_value(case["streamingBehavior"].clone()).unwrap()
-                    )
-                    .await
-            ),
-            "tool_metadata" => {
-                let tool = runner
-                    .get_tool_definition(case["toolName"].as_str().unwrap_or("bash"))
-                    .unwrap();
-                json!({"name":tool.name,"label":tool.label,"description":tool.description,"parameters":tool.parameters,"promptSnippet":tool.prompt_snippet,"promptGuidelines":tool.prompt_guidelines})
-            }
-            "execute" => {
-                let tool = runner
-                    .get_tool_definition(case["toolName"].as_str().unwrap_or("bash"))
-                    .unwrap();
-                match (tool.execute)(
-                    "fixture-call".into(),
-                    JsValue::from(case["params"].clone()),
-                    None,
-                    None,
-                    Some(runner.create_context()),
-                )
-                .await
-                {
-                    Ok(result) => json!({"value":result}),
-                    Err(error) => json!({"error":error.message}),
-                }
-            }
-            other => panic!("unknown fixture event: {other}"),
-        };
-        if request["captureOutputFiles"] == true {
-            capture_artifact(&mut result);
-        }
-        cases.push(json!({"result":result,"ui":ui.calls.lock().unwrap().clone()}));
-    }
-    let mut actual = json!({"metadata":metadata,"cases":cases,"errors":errors.lock().unwrap().clone()});
-    if request.get("allTools").is_some() {
-        actual["effects"] = json!(effects.lock().unwrap().clone());
-    }
-    if request["modelFixture"].is_object() {
-        let calls = model_calls.lock().unwrap().clone();
-        if let Some(timestamp) = calls
-            .first()
-            .and_then(|call| call["context"]["messages"][0]["timestamp"].as_i64())
-        {
-            request["nowMillis"] = json!(timestamp);
-        }
-        actual["modelCalls"] = json!(calls);
-    }
-    for (path, bytes) in reset_files {
-        match bytes {
-            Some(bytes) => std::fs::write(path, bytes).unwrap(),
-            None => {
-                if path.exists() {
-                    std::fs::remove_file(path).unwrap();
-                }
-            }
-        }
-    }
-    let mut oracle = oracle::TsOracle::spawn_with_environment(
-        "extension-examples-l-todo-oracle.ts",
-        &format!("packages/coding-agent/examples/extensions/{name}.ts"),
-        &oracle_environment(&request),
-    );
-    let expected = oracle.request(&request);
-    assert_eq!(actual, expected, "example {name}");
-    actual
+    actions
 }
 
 fn oracle_environment(request: &Value) -> Vec<(&'static str, std::ffi::OsString)> {

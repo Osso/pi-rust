@@ -1875,34 +1875,6 @@ fn assert_reciprocal_state(mut actual: Value, mut expected: Value, imported: &[V
         }
         replacements.push((source["id"].clone(), native["id"].clone()));
     }
-    fn normalize_record(value: &mut Value, imported: &[&Value], clocks: &[Value]) {
-        match value {
-            Value::Object(object) => {
-                let generated = object.get("id").is_some_and(|id| !imported.contains(&id));
-                if generated && object.contains_key("timestamp") {
-                    object.insert("timestamp".into(), json!("<generated-clock>"));
-                }
-                if object.get("labelTimestamp").is_some_and(|value| clocks.contains(value)) {
-                    object.insert("labelTimestamp".into(), json!("<generated-clock>"));
-                }
-                let projected_summary = object
-                    .get("role")
-                    .is_some_and(|role| role == "compactionSummary" || role == "branchSummary" || role == "custom");
-                if projected_summary && object.get("timestamp").is_some_and(|value| clocks.contains(value)) {
-                    object.insert("timestamp".into(), json!("<generated-clock>"));
-                }
-                for value in object.values_mut() {
-                    normalize_record(value, imported, clocks);
-                }
-            }
-            Value::Array(array) => {
-                for value in array {
-                    normalize_record(value, imported, clocks);
-                }
-            }
-            _ => {}
-        }
-    }
     let native_path = actual["path"].as_str().unwrap().to_owned();
     let source_path = expected["path"].as_str().unwrap().to_owned();
     // Paths generated from timestamp/id must use the corresponding header fields.
@@ -1914,25 +1886,6 @@ fn assert_reciprocal_state(mut actual: Value, mut expected: Value, imported: &[V
         }
     }
     replacements.push((json!(source_path), json!(native_path)));
-    fn replace(value: &mut Value, pairs: &[(Value, Value)]) {
-        if let Some((_, target)) = pairs.iter().find(|(source, _)| value == source) {
-            *value = target.clone();
-            return;
-        }
-        match value {
-            Value::Object(object) => {
-                for value in object.values_mut() {
-                    replace(value, pairs);
-                }
-            }
-            Value::Array(array) => {
-                for value in array {
-                    replace(value, pairs);
-                }
-            }
-            _ => {}
-        }
-    }
     // Compare actual wire strings, substituting only generated fields in place;
     // no sort, re-serialization, or broad output canonicalization is used.
     let mut source_bytes = expected["bytes"].as_str().unwrap().to_owned();
@@ -1963,10 +1916,59 @@ fn assert_reciprocal_state(mut actual: Value, mut expected: Value, imported: &[V
                 ]
             })
             .collect::<Vec<_>>();
-        normalize_record(state, &imported_ids, &clocks);
+        normalize_generated_clocks(state, &imported_ids, &clocks);
     }
-    replace(&mut expected, &replacements);
+    replace_generated_values(&mut expected, &replacements);
     assert_values(&actual, &expected, "state");
+}
+
+fn normalize_generated_clocks(value: &mut Value, imported: &[&Value], clocks: &[Value]) {
+    match value {
+        Value::Object(object) => {
+            let generated = object.get("id").is_some_and(|id| !imported.contains(&id));
+            if generated && object.contains_key("timestamp") {
+                object.insert("timestamp".into(), json!("<generated-clock>"));
+            }
+            if object.get("labelTimestamp").is_some_and(|value| clocks.contains(value)) {
+                object.insert("labelTimestamp".into(), json!("<generated-clock>"));
+            }
+            let projected_summary = object
+                .get("role")
+                .is_some_and(|role| role == "compactionSummary" || role == "branchSummary" || role == "custom");
+            if projected_summary && object.get("timestamp").is_some_and(|value| clocks.contains(value)) {
+                object.insert("timestamp".into(), json!("<generated-clock>"));
+            }
+            for value in object.values_mut() {
+                normalize_generated_clocks(value, imported, clocks);
+            }
+        }
+        Value::Array(array) => {
+            for value in array {
+                normalize_generated_clocks(value, imported, clocks);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn replace_generated_values(value: &mut Value, pairs: &[(Value, Value)]) {
+    if let Some((_, target)) = pairs.iter().find(|(source, _)| value == source) {
+        *value = target.clone();
+        return;
+    }
+    match value {
+        Value::Object(object) => {
+            for value in object.values_mut() {
+                replace_generated_values(value, pairs);
+            }
+        }
+        Value::Array(array) => {
+            for value in array {
+                replace_generated_values(value, pairs);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn assert_values(actual: &Value, expected: &Value, path: &str) {
@@ -1989,7 +1991,6 @@ fn assert_values(actual: &Value, expected: &Value, path: &str) {
 
 #[test]
 fn reciprocal_lifecycle_preserves_all_entry_bytes_tree_labels_and_context() {
-    use pi_coding_agent::core::session_manager::{CompactionAppendOptions, NewSessionOptions};
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_str().unwrap();
     let mut ts = source();
@@ -2018,6 +2019,114 @@ fn reciprocal_lifecycle_preserves_all_entry_bytes_tree_labels_and_context() {
     let expected = call(&mut ts, json!({"id":2,"mode":"open","path":path,"commands":commands}));
     fs::write(&path, &initial).unwrap();
     let mut manager = SessionManager::open(&path.as_str().into(), None, None).unwrap();
+    let kept = append_lifecycle_fixture(&mut manager, root);
+    assert_reciprocal_state(snapshot(&manager), expected["state"].clone(), &imported);
+    // Both implementations read each other's physical bytes, not an in-memory projection.
+    let native_bytes = fs::read(&path).unwrap();
+    let read_back = call(&mut ts, json!({"id":3,"mode":"open","path":path}));
+    let reopened = SessionManager::open(&path.as_str().into(), None, None).unwrap();
+    assert_eq!(snapshot(&reopened), read_back["state"]);
+    assert_eq!(fs::read(&path).unwrap(), native_bytes);
+
+    let extracted = call(
+        &mut ts,
+        json!({"id":6,"mode":"open","path":path,"commands":[{"op":"extract","target":reopened.get_leaf_id()}]}),
+    );
+    let mut extracted_native = SessionManager::open(&path.as_str().into(), None, None).unwrap();
+    extracted_native
+        .create_branched_session(reopened.get_leaf_id().unwrap())
+        .unwrap();
+    let extracted_imports = reopened
+        .get_entries()
+        .iter()
+        .map(|entry| serde_json::to_value(entry).unwrap())
+        .collect::<Vec<_>>();
+    assert_reciprocal_state(
+        snapshot(&extracted_native),
+        extracted["state"].clone(),
+        &extracted_imports,
+    );
+    let read = call(
+        &mut ts,
+        json!({"id":7,"mode":"open","path":extracted_native.get_session_file()}),
+    );
+    assert_eq!(
+        snapshot(&SessionManager::open(extracted_native.get_session_file().unwrap(), None, None).unwrap()),
+        read["state"]
+    );
+
+    assert_reciprocal_forks(&mut ts, &path, dir, &kept, &reopened);
+}
+
+fn assert_reciprocal_forks(
+    ts: &mut oracle::TsOracle,
+    path: &str,
+    dir: &str,
+    kept: &JsString,
+    reopened: &SessionManager,
+) {
+    use pi_coding_agent::core::session_manager::NewSessionOptions;
+    // Full, empty, and selected forks are read by the other implementation.
+    for (selection, source_selection) in [
+        (None, Value::Null),
+        (
+            Some(pi_coding_agent::core::session_manager::ForkEntrySelection::None),
+            Value::Null,
+        ),
+        (
+            Some(pi_coding_agent::core::session_manager::ForkEntrySelection::From(
+                kept.clone(),
+            )),
+            json!(kept),
+        ),
+    ] {
+        let options = Some(NewSessionOptions {
+            id: Some("forked".into()),
+            ..Default::default()
+        });
+        let native =
+            SessionManager::fork_from(&path.into(), &dir.into(), Some(&dir.into()), options, selection.clone())
+                .unwrap();
+        let native_state = snapshot(&native);
+        let native_file = native.get_session_file().unwrap().to_utf8().unwrap();
+        let native_bytes = fs::read(&native_file).unwrap();
+        fs::remove_file(&native_file).unwrap();
+        let mut request = json!({"id":4,"mode":"fork","path":path,"cwd":dir,"dir":dir,"sessionId":"forked"});
+        if selection.is_some() {
+            request["from"] = source_selection;
+        }
+        let peer = call(ts, request);
+        let mut imported = reopened
+            .get_entries()
+            .iter()
+            .map(|entry| serde_json::to_value(entry).unwrap())
+            .collect::<Vec<_>>();
+        // A fixed supplied session id still has an independently allocated clock.
+        imported.push(json!({"id":"forked"}));
+        let mut actual = native_state;
+        let mut expected = peer["state"].clone();
+        actual["header"]["timestamp"] = expected["header"]["timestamp"].clone();
+        let native_stamp = native.get_header().unwrap().timestamp().to_utf8().unwrap();
+        let source_stamp = expected["header"]["timestamp"].as_str().unwrap();
+        actual["bytes"] = json!(actual["bytes"].as_str().unwrap().replace(&native_stamp, source_stamp));
+        actual["path"] = expected["path"].clone();
+        assert_reciprocal_state(actual, expected.take(), &imported);
+        fs::write(&native_file, &native_bytes).unwrap();
+        let read = call(ts, json!({"id":5,"mode":"open","path":native.get_session_file()}));
+        assert_eq!(
+            snapshot(&SessionManager::open(native.get_session_file().unwrap(), None, None).unwrap()),
+            read["state"]
+        );
+        fs::remove_file(&native_file).unwrap();
+        let peer_file = peer["state"]["path"].as_str().unwrap();
+        if peer_file != native_file {
+            fs::remove_file(peer_file).unwrap();
+        }
+    }
+}
+
+fn append_lifecycle_fixture(manager: &mut SessionManager, root: &str) -> JsString {
+    use pi_coding_agent::core::session_manager::CompactionAppendOptions;
     manager.append_thinking_level_change(&"high".into()).unwrap();
     manager
         .append_model_change(&"anthropic".into(), &"fixture".into())
@@ -2061,101 +2170,5 @@ fn reciprocal_lifecycle_preserves_all_entry_bytes_tree_labels_and_context() {
     manager.append_label_change(&kept, Some(&"keep".into())).unwrap();
     manager.append_label_change(&root.into(), None).unwrap();
     manager.append_message(assistant("After compaction")).unwrap();
-    assert_reciprocal_state(snapshot(&manager), expected["state"].clone(), &imported);
-    // Both implementations read each other's physical bytes, not an in-memory projection.
-    let native_bytes = fs::read(&path).unwrap();
-    let read_back = call(&mut ts, json!({"id":3,"mode":"open","path":path}));
-    let reopened = SessionManager::open(&path.as_str().into(), None, None).unwrap();
-    assert_eq!(snapshot(&reopened), read_back["state"]);
-    assert_eq!(fs::read(&path).unwrap(), native_bytes);
-
-    let extracted = call(
-        &mut ts,
-        json!({"id":6,"mode":"open","path":path,"commands":[{"op":"extract","target":reopened.get_leaf_id()}]}),
-    );
-    let mut extracted_native = SessionManager::open(&path.as_str().into(), None, None).unwrap();
-    extracted_native
-        .create_branched_session(reopened.get_leaf_id().unwrap())
-        .unwrap();
-    let extracted_imports = reopened
-        .get_entries()
-        .iter()
-        .map(|entry| serde_json::to_value(entry).unwrap())
-        .collect::<Vec<_>>();
-    assert_reciprocal_state(
-        snapshot(&extracted_native),
-        extracted["state"].clone(),
-        &extracted_imports,
-    );
-    let read = call(
-        &mut ts,
-        json!({"id":7,"mode":"open","path":extracted_native.get_session_file()}),
-    );
-    assert_eq!(
-        snapshot(&SessionManager::open(extracted_native.get_session_file().unwrap(), None, None).unwrap()),
-        read["state"]
-    );
-
-    // Full, empty, and selected forks are read by the other implementation.
-    for (selection, source_selection) in [
-        (None, Value::Null),
-        (
-            Some(pi_coding_agent::core::session_manager::ForkEntrySelection::None),
-            Value::Null,
-        ),
-        (
-            Some(pi_coding_agent::core::session_manager::ForkEntrySelection::From(
-                kept.clone(),
-            )),
-            json!(kept),
-        ),
-    ] {
-        let options = Some(NewSessionOptions {
-            id: Some("forked".into()),
-            ..Default::default()
-        });
-        let native = SessionManager::fork_from(
-            &path.as_str().into(),
-            &dir.into(),
-            Some(&dir.into()),
-            options,
-            selection.clone(),
-        )
-        .unwrap();
-        let native_state = snapshot(&native);
-        let native_file = native.get_session_file().unwrap().to_utf8().unwrap();
-        let native_bytes = fs::read(&native_file).unwrap();
-        fs::remove_file(&native_file).unwrap();
-        let mut request = json!({"id":4,"mode":"fork","path":path,"cwd":dir,"dir":dir,"sessionId":"forked"});
-        if selection.is_some() {
-            request["from"] = source_selection;
-        }
-        let peer = call(&mut ts, request);
-        let mut imported = reopened
-            .get_entries()
-            .iter()
-            .map(|entry| serde_json::to_value(entry).unwrap())
-            .collect::<Vec<_>>();
-        // A fixed supplied session id still has an independently allocated clock.
-        imported.push(json!({"id":"forked"}));
-        let mut actual = native_state;
-        let mut expected = peer["state"].clone();
-        actual["header"]["timestamp"] = expected["header"]["timestamp"].clone();
-        let native_stamp = native.get_header().unwrap().timestamp().to_utf8().unwrap();
-        let source_stamp = expected["header"]["timestamp"].as_str().unwrap();
-        actual["bytes"] = json!(actual["bytes"].as_str().unwrap().replace(&native_stamp, source_stamp));
-        actual["path"] = expected["path"].clone();
-        assert_reciprocal_state(actual, expected.take(), &imported);
-        fs::write(&native_file, &native_bytes).unwrap();
-        let read = call(&mut ts, json!({"id":5,"mode":"open","path":native.get_session_file()}));
-        assert_eq!(
-            snapshot(&SessionManager::open(native.get_session_file().unwrap(), None, None).unwrap()),
-            read["state"]
-        );
-        fs::remove_file(&native_file).unwrap();
-        let peer_file = peer["state"]["path"].as_str().unwrap();
-        if peer_file != native_file {
-            fs::remove_file(peer_file).unwrap();
-        }
-    }
+    kept
 }

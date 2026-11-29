@@ -760,28 +760,7 @@ async fn mixed_child(hub_engine: Engine, spoke_engine: Engine) {
     let (spoke, mut spoke_client) = spoke_machine.start_daemon().await;
     wait_online(&mut hub_client, "spoke-id").await;
     let parent = Session::start(&mut hub_client, json!(hub_machine.path("work")), false).await;
-    // Model-turn Pyrun calls have distinct prepareExecution agent IDs; the cache must ignore them.
-    parent
-        .rpc_data(&mut hub_client, json!({"type":"prompt","message":"Count remotely"}))
-        .await;
-    let mut request = parent_model.next().await;
-    for count in [1, 2] {
-        request.respond(None,"pyrun_eval",json!({"host":"spoke-id","cwd":spoke_machine.path("work"),"session_id":"model-context","code":"ctx['n'] = ctx.get('n', 0) + 1; print('count=' + str(ctx['n']))"})).await;
-        request = parent_model.next().await;
-        assert!(
-            request.body["messages"].to_string().contains(&format!("count={count}")),
-            "{}",
-            request.body
-        );
-    }
-    request
-        .respond(
-            Some("Remote count complete."),
-            "end_turn",
-            json!({"reason":"count complete"}),
-        )
-        .await;
-    parent.wait_idle(&mut hub_client).await;
+    assert_remote_pyrun_cache(&parent, &mut hub_client, &spoke_machine, &mut parent_model).await;
     abort_remote_pyrun(&parent, &mut hub_client, &spoke_machine, &mut parent_model).await;
 
     let assignment = "Count the three fixture files.";
@@ -851,6 +830,17 @@ async fn mixed_child(hub_engine: Engine, spoke_engine: Engine) {
             json!({"reason":"Completion received"}),
         )
         .await;
+    assert_remote_assignment_persisted_once(&mut spoke_client, &transcript).await;
+    parent.wait_idle(&mut hub_client).await;
+    cancel_remote_child(&parent, &mut hub_client, &spoke_machine, &mut child_model).await;
+    parent.stop(&mut hub_client).await;
+    drop(hub_client);
+    drop(spoke_client);
+    spoke.stop().await;
+    hub.stop().await;
+}
+
+async fn assert_remote_assignment_persisted_once(spoke_client: &mut Client, transcript: &Value) {
     let remote_session_id = transcript["sessionId"].as_str().unwrap();
     tokio::time::timeout(TIMEOUT, async {
         loop {
@@ -883,13 +873,36 @@ async fn mixed_child(hub_engine: Engine, spoke_engine: Engine) {
     })
     .await
     .expect("completed worker stopped");
-    parent.wait_idle(&mut hub_client).await;
-    cancel_remote_child(&parent, &mut hub_client, &spoke_machine, &mut child_model).await;
-    parent.stop(&mut hub_client).await;
-    drop(hub_client);
-    drop(spoke_client);
-    spoke.stop().await;
-    hub.stop().await;
+}
+
+async fn assert_remote_pyrun_cache(
+    parent: &Session,
+    hub_client: &mut Client,
+    spoke_machine: &Machine,
+    parent_model: &mut Model,
+) {
+    // Model-turn Pyrun calls have distinct prepareExecution agent IDs; the cache must ignore them.
+    parent
+        .rpc_data(hub_client, json!({"type":"prompt","message":"Count remotely"}))
+        .await;
+    let mut request = parent_model.next().await;
+    for count in [1, 2] {
+        request.respond(None,"pyrun_eval",json!({"host":"spoke-id","cwd":spoke_machine.path("work"),"session_id":"model-context","code":"ctx['n'] = ctx.get('n', 0) + 1; print('count=' + str(ctx['n']))"})).await;
+        request = parent_model.next().await;
+        assert!(
+            request.body["messages"].to_string().contains(&format!("count={count}")),
+            "{}",
+            request.body
+        );
+    }
+    request
+        .respond(
+            Some("Remote count complete."),
+            "end_turn",
+            json!({"reason":"count complete"}),
+        )
+        .await;
+    parent.wait_idle(hub_client).await;
 }
 
 async fn abort_remote_pyrun(parent: &Session, client: &mut Client, spoke: &Machine, model: &mut Model) {

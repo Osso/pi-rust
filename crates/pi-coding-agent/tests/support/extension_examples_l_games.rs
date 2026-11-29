@@ -303,19 +303,7 @@ pub async fn compare(name: &str, factory: ExtensionFactory, request: Value) -> V
             .await
             .unwrap();
     }
-    let entries: Vec<_> = manager
-        .lock()
-        .unwrap()
-        .get_entries()
-        .iter()
-        .map(|e| {
-            let mut v = serde_json::to_value(e).unwrap();
-            for k in ["id", "parentId", "timestamp"] {
-                v.as_object_mut().unwrap().remove(k);
-            }
-            v
-        })
-        .collect();
+    let entries = game_persisted_entries(&manager);
     let actual = json!({"metadata":metadata,"trace":trace.lock().unwrap().clone(),"entries":entries});
     let mut oracle = oracle::TsOracle::spawn(
         "extension-examples-l-games-oracle.ts",
@@ -336,4 +324,20 @@ pub async fn compare(name: &str, factory: ExtensionFactory, request: Value) -> V
     }
     assert_eq!(actual, expected, "{name} stored state/metadata");
     actual
+}
+
+fn game_persisted_entries(manager: &pi_coding_agent::core::session_manager::SharedSessionManager) -> Vec<Value> {
+    manager
+        .lock()
+        .unwrap()
+        .get_entries()
+        .iter()
+        .map(|e| {
+            let mut v = serde_json::to_value(e).unwrap();
+            for k in ["id", "parentId", "timestamp"] {
+                v.as_object_mut().unwrap().remove(k);
+            }
+            v
+        })
+        .collect()
 }

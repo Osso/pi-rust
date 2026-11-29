@@ -186,30 +186,7 @@ fn terminal_agent_retention_matches_the_frozen_control_db_opener() {
         expected_agent_ids(&call(&mut ts, "readMultiAgentState", json!([rust_db, SESSION_PATH]))),
         expected
     );
-    assert_eq!(
-        count_rows(
-            &JsString::from(rust_db.as_str()),
-            "multi_agent_runtime_owners",
-            "expired_completed"
-        ),
-        0
-    );
-    assert_eq!(
-        count_rows(
-            &JsString::from(rust_db.as_str()),
-            "multi_agent_terminal_outbox",
-            "expired_completed"
-        ),
-        0
-    );
-    assert_eq!(
-        count_rows(
-            &JsString::from(rust_db.as_str()),
-            "multi_agent_terminal_outbox",
-            "old_undelivered_outbox"
-        ),
-        1
-    );
+    assert_expired_owners_and_outbox(&rust_db);
 
     let (_ts_directory, ts_db) = temp();
     call(&mut ts, "readMultiAgentState", json!([ts_db, SESSION_PATH]));
@@ -218,25 +195,21 @@ fn terminal_agent_retention_matches_the_frozen_control_db_opener() {
     let ts_ids = expected_agent_ids(&call(&mut ts, "readMultiAgentState", json!([ts_db, SESSION_PATH])));
     assert_eq!(ts_ids, expected);
     assert_eq!(native_agent_ids(&ts_db), expected);
+    assert_expired_owners_and_outbox(&ts_db);
+}
+
+fn assert_expired_owners_and_outbox(db: &str) {
     assert_eq!(
-        count_rows(
-            &JsString::from(ts_db.as_str()),
-            "multi_agent_runtime_owners",
-            "expired_completed"
-        ),
+        count_rows(&JsString::from(db), "multi_agent_runtime_owners", "expired_completed"),
+        0
+    );
+    assert_eq!(
+        count_rows(&JsString::from(db), "multi_agent_terminal_outbox", "expired_completed"),
         0
     );
     assert_eq!(
         count_rows(
-            &JsString::from(ts_db.as_str()),
-            "multi_agent_terminal_outbox",
-            "expired_completed"
-        ),
-        0
-    );
-    assert_eq!(
-        count_rows(
-            &JsString::from(ts_db.as_str()),
+            &JsString::from(db),
             "multi_agent_terminal_outbox",
             "old_undelivered_outbox"
         ),

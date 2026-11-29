@@ -104,7 +104,43 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
     ];
     let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let _environment = EnvironmentGuard::new(&native_env);
-    let requests = [
+    let mut requests = question_and_session_error_requests(native_state.path());
+    requests.extend(attachment_and_rpc_error_requests(&non_directory_cwd));
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    for request in requests {
+        let expected = source_request(&mut source, &request);
+        let setup = match request.get("worker") {
+            Some(worker) if worker.get("answeredDirectQuestion").and_then(Value::as_bool) == Some(true) => {
+                Some(WorkerSetup::DirectQuestionAnswered)
+            }
+            Some(worker) if worker.get("controlConflict").and_then(Value::as_bool) == Some(true) => {
+                Some(WorkerSetup::ControlConflict)
+            }
+            Some(worker) if worker.get("sessionPath").is_some() => Some(WorkerSetup::ManagedRunning),
+            Some(worker) if worker.get("directQuestion").and_then(Value::as_bool) == Some(true) => {
+                Some(WorkerSetup::DirectQuestion)
+            }
+            Some(worker) if worker.get("attachmentMode").and_then(Value::as_str) == Some("observe") => {
+                Some(WorkerSetup::Observer)
+            }
+            Some(worker) if worker.get("attachmentMode").and_then(Value::as_str) == Some("control") => {
+                Some(WorkerSetup::Control)
+            }
+            Some(_) => Some(WorkerSetup::ManagedRunning),
+            None => None,
+        };
+        let actual = run_command(request["frame"].clone(), setup).await;
+        let expected = expected.get("result").expect("oracle result");
+        assert_eq!(actual, stringify_lossless(expected), "frozen request: {request}");
+    }
+}
+
+fn question_and_session_error_requests(native_state: &std::path::Path) -> Vec<Value> {
+    vec![
         json!({"id":1,"frame":{"id":"u-1","type":"mystery"}}),
         json!({"id":2,"frame":{"id":7,"type":"hello","version":2}}),
         json!({
@@ -137,7 +173,7 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
         json!({"id":10,"frame":{"id":"start-1","type":"start_session"}}),
         json!({
             "id":11,
-            "frame":{"id":"start-2","type":"start_session","cwd":format!("{}/missing", native_state.path().display())}
+            "frame":{"id":"start-2","type":"start_session","cwd":format!("{}/missing", native_state.display())}
         }),
         json!({"id":12,"frame":{"id":"start-3","type":"start_session","cwd":"/tmp","resumeSessionId":7}}),
         json!({
@@ -157,6 +193,11 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
             "frame":{"id":"delete-2","type":"delete_session","sessionId":"s1"},
             "worker":{"sessionId":"s1","runtimeInstanceId":"runtime-1","sessionPath":"/tmp/server-managed-session.jsonl"}
         }),
+    ]
+}
+
+fn attachment_and_rpc_error_requests(non_directory_cwd: &std::path::Path) -> Vec<Value> {
+    vec![
         json!({
             "id":18,
             "frame":{"id":"attach-1","type":"attach_session","sessionId":"s1","mode":"invalid"},
@@ -219,38 +260,7 @@ async fn dispatch_and_question_errors_match_the_frozen_command_handler() {
             "frame":{"id":"attach-ended","type":"attach_session","sessionId":"saved-ended","mode":"observe"}
         }),
         json!({"id":30,"frame":{"id":"machines-local","type":"list_machines"}}),
-    ];
-    let mut source = oracle::TsOracle::spawn_with_environment(
-        "server-command-oracle.ts",
-        "packages/coding-agent/src/cli/server-command.ts",
-        &source_env,
-    );
-    for request in requests {
-        let expected = source_request(&mut source, &request);
-        let setup = match request.get("worker") {
-            Some(worker) if worker.get("answeredDirectQuestion").and_then(Value::as_bool) == Some(true) => {
-                Some(WorkerSetup::DirectQuestionAnswered)
-            }
-            Some(worker) if worker.get("controlConflict").and_then(Value::as_bool) == Some(true) => {
-                Some(WorkerSetup::ControlConflict)
-            }
-            Some(worker) if worker.get("sessionPath").is_some() => Some(WorkerSetup::ManagedRunning),
-            Some(worker) if worker.get("directQuestion").and_then(Value::as_bool) == Some(true) => {
-                Some(WorkerSetup::DirectQuestion)
-            }
-            Some(worker) if worker.get("attachmentMode").and_then(Value::as_str) == Some("observe") => {
-                Some(WorkerSetup::Observer)
-            }
-            Some(worker) if worker.get("attachmentMode").and_then(Value::as_str) == Some("control") => {
-                Some(WorkerSetup::Control)
-            }
-            Some(_) => Some(WorkerSetup::ManagedRunning),
-            None => None,
-        };
-        let actual = run_command(request["frame"].clone(), setup).await;
-        let expected = expected.get("result").expect("oracle result");
-        assert_eq!(actual, stringify_lossless(expected), "frozen request: {request}");
-    }
+    ]
 }
 
 #[tokio::test]
@@ -369,6 +379,68 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
         .expect("start line-capturing worker");
     let stdin = child.stdin.take().expect("worker stdin");
     let stdout = child.stdout.take().expect("worker stdout");
+    let (worker, client, responses) = line_capture_worker(stdin, &session_id, &runtime_id);
+    let workers = Arc::new(Mutex::new(IndexMap::from([(session_id.clone(), Arc::clone(&worker))])));
+    let published = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&published);
+    let state = ServerState {
+        workers: Arc::clone(&workers),
+        server_instance_id: "server-instance".into(),
+        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
+        publish_updates: Arc::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }),
+        hub: Mutex::new(None),
+    };
+    let JsValue::Object(frame) = frame else {
+        unreachable!();
+    };
+    handle_command(frame, Arc::clone(&client), &state).await;
+    let response = responses
+        .lock()
+        .expect("response lock")
+        .first()
+        .cloned()
+        .expect("native response");
+    assert_eq!(stringify_lossless(&response), stringify_lossless(expected_response));
+    assert!(worker.lock().unwrap().direct_questions.is_empty());
+    assert_eq!(expected_result["pendingQuestions"], JsValue::Array(vec![]));
+    assert_eq!(published.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(expected_result["publishCount"], JsValue::Number(1.0));
+
+    let mut stdout = BufReader::new(stdout);
+    assert_worker_ui_response_line(&mut stdout, &expected_write).await;
+    worker.lock().expect("worker lock").stdin.take();
+    drop(state);
+    drop(workers);
+    drop(worker);
+    drop(client);
+    let status = tokio::time::timeout(Duration::from_secs(2), child.wait())
+        .await
+        .expect("line-capturing worker exits")
+        .expect("line-capturing worker is readable");
+    assert!(status.success());
+}
+
+async fn assert_worker_ui_response_line(stdout: &mut BufReader<tokio::process::ChildStdout>, expected_write: &str) {
+    let mut written_line = String::new();
+    let bytes = tokio::time::timeout(Duration::from_secs(2), stdout.read_line(&mut written_line))
+        .await
+        .expect("fake worker receives extension UI response")
+        .expect("fake worker line is readable");
+    assert_ne!(bytes, 0, "fake worker stdout stays open");
+    assert_eq!(written_line, expected_write);
+}
+
+fn line_capture_worker(
+    stdin: tokio::process::ChildStdin,
+    session_id: &JsString,
+    runtime_id: &JsString,
+) -> (
+    pi_coding_agent::cli::server_command::SharedWorker,
+    pi_coding_agent::cli::server_command::SharedClient,
+    Arc<Mutex<Vec<JsValue>>>,
+) {
     let worker = Arc::new(Mutex::new(Worker {
         child: None,
         stdin: Some(Arc::new(AsyncMutex::new(stdin))),
@@ -410,53 +482,7 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
         );
     }
     responses.lock().unwrap().clear();
-    let workers = Arc::new(Mutex::new(IndexMap::from([(session_id.clone(), Arc::clone(&worker))])));
-    let published = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let count = Arc::clone(&published);
-    let state = ServerState {
-        workers: Arc::clone(&workers),
-        server_instance_id: "server-instance".into(),
-        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
-        publish_updates: Arc::new(move || {
-            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }),
-        hub: Mutex::new(None),
-    };
-    let JsValue::Object(frame) = frame else {
-        unreachable!();
-    };
-    handle_command(frame, Arc::clone(&client), &state).await;
-    let response = responses
-        .lock()
-        .expect("response lock")
-        .first()
-        .cloned()
-        .expect("native response");
-    assert_eq!(stringify_lossless(&response), stringify_lossless(expected_response));
-    assert!(worker.lock().unwrap().direct_questions.is_empty());
-    assert_eq!(expected_result["pendingQuestions"], JsValue::Array(vec![]));
-    assert_eq!(published.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(expected_result["publishCount"], JsValue::Number(1.0));
-
-    let mut stdout = BufReader::new(stdout);
-    let mut written_line = String::new();
-    let bytes = tokio::time::timeout(Duration::from_secs(2), stdout.read_line(&mut written_line))
-        .await
-        .expect("fake worker receives extension UI response")
-        .expect("fake worker line is readable");
-    assert_ne!(bytes, 0, "fake worker stdout stays open");
-    assert_eq!(written_line, expected_write);
-
-    worker.lock().expect("worker lock").stdin.take();
-    drop(state);
-    drop(workers);
-    drop(worker);
-    drop(client);
-    let status = tokio::time::timeout(Duration::from_secs(2), child.wait())
-        .await
-        .expect("line-capturing worker exits")
-        .expect("line-capturing worker is readable");
-    assert!(status.success());
+    (worker, client, responses)
 }
 
 #[tokio::test]
@@ -633,36 +659,7 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
         "server-command-oracle.ts",
         "packages/coding-agent/src/cli/server-command.ts",
     );
-    let command_expected = source_request(
-        &mut command_source,
-        &json!({
-            "id":1,
-            "frame":source_frame,
-            "hub":{"hostId":"hub-host","onlineHost":"spoke-host","hasClient":true,"captureForwarding":true,"sessions":[]}
-        }),
-    );
-    let command_result = command_expected.get("result").expect("command oracle result");
-    let source_forwarded = command_result
-        .get("forwarded")
-        .and_then(JsValue::as_array)
-        .and_then(|frames| frames.first())
-        .expect("source command forwards the remote frame");
-    let source_frame_value =
-        parse_lossless(json!({"id":"sessions","type":"list_sessions","hostId":"spoke-host"}).to_string())
-            .expect("source frame parses");
-    assert_eq!(
-        stringify_lossless(source_forwarded),
-        stringify_lossless(&source_frame_value)
-    );
-    assert_eq!(
-        command_result
-            .get("subscriptions")
-            .and_then(JsValue::as_array)
-            .and_then(|subscriptions| subscriptions.first())
-            .and_then(JsValue::as_string),
-        Some(&JsString::from("sessions"))
-    );
-
+    assert_frozen_remote_forwarding(&mut command_source, &source_frame);
     let mut hub_source = oracle::TsOracle::spawn("server-hub-oracle.ts", "packages/coding-agent/src/cli/server-hub.ts");
     let hub_request =
         parse_lossless(json!({"id":1,"operation":"listResponses"}).to_string()).expect("hub oracle request parses");
@@ -745,9 +742,50 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
         .lock()
         .expect("subscriptions lock")
         .clear();
+    assert_offline_dispatch(&mut command_source, &client, &state, &output).await;
+}
+
+fn assert_frozen_remote_forwarding(command_source: &mut oracle::TsOracle, source_frame: &Value) {
+    let command_expected = source_request(
+        command_source,
+        &json!({
+            "id":1,
+            "frame":source_frame,
+            "hub":{"hostId":"hub-host","onlineHost":"spoke-host","hasClient":true,"captureForwarding":true,"sessions":[]}
+        }),
+    );
+    let command_result = command_expected.get("result").expect("command oracle result");
+    let source_forwarded = command_result
+        .get("forwarded")
+        .and_then(JsValue::as_array)
+        .and_then(|frames| frames.first())
+        .expect("source command forwards the remote frame");
+    let source_frame_value =
+        parse_lossless(json!({"id":"sessions","type":"list_sessions","hostId":"spoke-host"}).to_string())
+            .expect("source frame parses");
+    assert_eq!(
+        stringify_lossless(source_forwarded),
+        stringify_lossless(&source_frame_value)
+    );
+    assert_eq!(
+        command_result
+            .get("subscriptions")
+            .and_then(JsValue::as_array)
+            .and_then(|subscriptions| subscriptions.first())
+            .and_then(JsValue::as_string),
+        Some(&JsString::from("sessions"))
+    );
+}
+
+async fn assert_offline_dispatch(
+    command_source: &mut oracle::TsOracle,
+    client: &pi_coding_agent::cli::server_command::SharedClient,
+    state: &ServerState,
+    output: &Mutex<Vec<JsValue>>,
+) {
     let offline_frame = json!({"id":"questions","type":"list_questions","hostId":"spoke-host"});
     let offline_expected = source_request(
-        &mut command_source,
+        command_source,
         &json!({
             "id":2,
             "frame":offline_frame,
@@ -770,7 +808,7 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
     let JsValue::Object(frame) = frame else {
         panic!("frame is an object")
     };
-    handle_command(frame, Arc::clone(&client), &state).await;
+    handle_command(frame, Arc::clone(client), state).await;
     let response = output
         .lock()
         .expect("client output lock")
@@ -842,27 +880,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         }),
     );
 
-    let JsValue::Object(remote_session) = parse_lossless(remote_session_value.to_string()).expect("remote row parses")
-    else {
-        panic!("remote session is an object");
-    };
-    let mut hub = ServerHub::new("hub-host".into());
-    let link = hub
-        .register("spoke-host".into(), "spoke-instance".into(), Arc::new(|_| {}))
-        .expect("register spoke");
-    hub.accept(
-        &link,
-        &JsValue::object([
-            ("type", JsValue::String("response".into())),
-            ("id", JsValue::String("hub-1".into())),
-            ("success", JsValue::Bool(true)),
-            (
-                "data",
-                JsValue::object([("sessions", JsValue::Array(vec![JsValue::Object(remote_session)]))]),
-            ),
-        ]),
-    );
-
+    let hub = cached_spoke_hub(&remote_session_value);
     let output = Arc::new(Mutex::new(Vec::<JsValue>::new()));
     let output_sink = Arc::clone(&output);
     let client = Arc::new(Mutex::new(Client {
@@ -883,18 +901,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
     };
     handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
 
-    let actual = stringify_lossless(&JsValue::object([
-        (
-            "responses",
-            JsValue::Array(output.lock().expect("client output lock").clone()),
-        ),
-        ("writes", JsValue::Array(Vec::new())),
-    ]));
-    let expected = stringify_lossless(expected.get("result").expect("oracle result"));
-    let expected = expected.replace(
-        &source_state.path().display().to_string(),
-        &native_state.path().display().to_string(),
-    );
+    let (actual, expected) = list_session_wires(&output, &expected, source_state.path(), native_state.path());
     assert_eq!(actual, expected);
     assert!(
         client
@@ -906,13 +913,34 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
             .contains(&pi_coding_agent::cli::server_command::Subscription::Sessions)
     );
 
+    assert_filtered_session_lists(
+        &mut source,
+        &client,
+        &state,
+        &output,
+        source_state.path(),
+        native_state.path(),
+        remote_session_value,
+    )
+    .await;
+}
+
+async fn assert_filtered_session_lists(
+    source: &mut oracle::TsOracle,
+    client: &pi_coding_agent::cli::server_command::SharedClient,
+    state: &ServerState,
+    output: &Mutex<Vec<JsValue>>,
+    source_state: &std::path::Path,
+    native_state: &std::path::Path,
+    remote_session_value: Value,
+) {
     let local_host_frame = json!({
         "id":"list-local-host",
         "type":"list_sessions",
         "hostId":"hub-host"
     });
     let expected = source_request(
-        &mut source,
+        source,
         &json!({
             "id":2,
             "frame":local_host_frame.clone(),
@@ -920,19 +948,8 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         }),
     );
     output.lock().expect("output lock").clear();
-    handle_command(parse_frame(local_host_frame), Arc::clone(&client), &state).await;
-    let actual = stringify_lossless(&JsValue::object([
-        (
-            "responses",
-            JsValue::Array(output.lock().expect("client output lock").clone()),
-        ),
-        ("writes", JsValue::Array(Vec::new())),
-    ]));
-    let expected = stringify_lossless(expected.get("result").expect("oracle result"));
-    let expected = expected.replace(
-        &source_state.path().display().to_string(),
-        &native_state.path().display().to_string(),
-    );
+    handle_command(parse_frame(local_host_frame), Arc::clone(client), state).await;
+    let (actual, expected) = list_session_wires(output, &expected, source_state, native_state);
     assert_eq!(actual, expected, "local hostId excludes cached spoke sessions");
 
     let include_ended_frame = json!({
@@ -941,7 +958,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         "includeEnded":false
     });
     let expected = source_request(
-        &mut source,
+        source,
         &json!({
             "id":3,
             "frame":include_ended_frame.clone(),
@@ -949,7 +966,44 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         }),
     );
     output.lock().expect("output lock").clear();
-    handle_command(parse_frame(include_ended_frame), Arc::clone(&client), &state).await;
+    handle_command(parse_frame(include_ended_frame), Arc::clone(client), state).await;
+    let (actual, expected) = list_session_wires(output, &expected, source_state, native_state);
+    assert_eq!(
+        actual, expected,
+        "includeEnded=false filters ended local and spoke sessions"
+    );
+}
+
+fn cached_spoke_hub(remote_session_value: &Value) -> ServerHub {
+    let JsValue::Object(remote_session) = parse_lossless(remote_session_value.to_string()).expect("remote row parses")
+    else {
+        panic!("remote session is an object");
+    };
+    let mut hub = ServerHub::new("hub-host".into());
+    let link = hub
+        .register("spoke-host".into(), "spoke-instance".into(), Arc::new(|_| {}))
+        .expect("register spoke");
+    hub.accept(
+        &link,
+        &JsValue::object([
+            ("type", JsValue::String("response".into())),
+            ("id", JsValue::String("hub-1".into())),
+            ("success", JsValue::Bool(true)),
+            (
+                "data",
+                JsValue::object([("sessions", JsValue::Array(vec![JsValue::Object(remote_session)]))]),
+            ),
+        ]),
+    );
+    hub
+}
+
+fn list_session_wires(
+    output: &Mutex<Vec<JsValue>>,
+    expected: &JsValue,
+    source_state: &std::path::Path,
+    native_state: &std::path::Path,
+) -> (String, String) {
     let actual = stringify_lossless(&JsValue::object([
         (
             "responses",
@@ -958,14 +1012,8 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         ("writes", JsValue::Array(Vec::new())),
     ]));
     let expected = stringify_lossless(expected.get("result").expect("oracle result"));
-    let expected = expected.replace(
-        &source_state.path().display().to_string(),
-        &native_state.path().display().to_string(),
-    );
-    assert_eq!(
-        actual, expected,
-        "includeEnded=false filters ended local and spoke sessions"
-    );
+    let expected = expected.replace(&source_state.display().to_string(), &native_state.display().to_string());
+    (actual, expected)
 }
 
 #[tokio::test]
@@ -1319,67 +1367,85 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         if frame["type"] == "list_sessions" {
             continue;
         }
-        let (id, source_path, native_path) = match frame["type"].as_str().unwrap() {
-            "rename_session" => (
-                "rename-session",
-                source_state.path().join("sessions/rename-session.jsonl"),
-                native_state.path().join("sessions/rename-session.jsonl"),
-            ),
-            "archive_session" => (
-                "archive-session",
-                source_state.path().join("sessions/archive-session.jsonl.zst"),
-                native_state.path().join("sessions/archive-session.jsonl.zst"),
-            ),
-            _ => (
-                "delete-session",
-                source_state.path().join("sessions/delete-session.jsonl"),
-                native_state.path().join("sessions/delete-session.jsonl"),
-            ),
-        };
-        let frozen_metadata = source_request(
+        assert_admin_metadata(
             &mut metadata_source,
-            &json!({
-                "id":id,
-                "op":"metadata",
-                "db":source_db.to_utf8_lossy(),
-                "path":source_path.display().to_string()
-            }),
+            &frame,
+            source_state.path(),
+            native_state.path(),
+            &source_db,
+            &native_db,
         );
-        let frozen_metadata = frozen_metadata.get("output").expect("metadata oracle output");
-        let native_metadata = read_session_metadata(&native_db, JsString::from(native_path.display().to_string()))
-            .expect("read native metadata");
-        if frame["type"] == "delete_session" {
-            assert!(matches!(frozen_metadata, JsValue::Null));
-            assert!(native_metadata.is_none());
-        } else {
-            let native_metadata = native_metadata.expect("native metadata row");
-            assert_eq!(
-                native_metadata.name.as_ref(),
-                frozen_metadata.get("name").and_then(JsValue::as_string),
-                "persisted name for {id}"
-            );
-            assert_eq!(
-                native_metadata.is_archived,
-                frozen_metadata.get("isArchived").and_then(JsValue::as_bool),
-                "archive flag for {id}"
-            );
-            let frozen_path = frozen_metadata
-                .get("sessionPath")
-                .and_then(JsValue::as_string)
-                .expect("persisted path")
-                .to_utf8_lossy();
-            let native_path = native_metadata.session_path.to_utf8_lossy();
-            let frozen_relative = std::path::Path::new(&frozen_path)
-                .strip_prefix(source_state.path())
-                .expect("source path is under its state root");
-            let native_relative = std::path::Path::new(&native_path)
-                .strip_prefix(native_state.path())
-                .expect("native path is under its state root");
-            assert_eq!(frozen_relative, native_relative, "persisted path for {id}");
-        }
     }
     assert!(!native_state.path().join("sessions/delete-session.jsonl").exists());
     assert!(native_state.path().join("sessions/archive-session.jsonl.zst").exists());
+}
+
+fn assert_admin_metadata(
+    metadata_source: &mut oracle::TsOracle,
+    frame: &Value,
+    source_state: &std::path::Path,
+    native_state: &std::path::Path,
+    source_db: &JsString,
+    native_db: &JsString,
+) {
+    let (id, source_path, native_path) = match frame["type"].as_str().unwrap() {
+        "rename_session" => (
+            "rename-session",
+            source_state.join("sessions/rename-session.jsonl"),
+            native_state.join("sessions/rename-session.jsonl"),
+        ),
+        "archive_session" => (
+            "archive-session",
+            source_state.join("sessions/archive-session.jsonl.zst"),
+            native_state.join("sessions/archive-session.jsonl.zst"),
+        ),
+        _ => (
+            "delete-session",
+            source_state.join("sessions/delete-session.jsonl"),
+            native_state.join("sessions/delete-session.jsonl"),
+        ),
+    };
+    let frozen_metadata = source_request(
+        metadata_source,
+        &json!({
+            "id":id,
+            "op":"metadata",
+            "db":source_db.to_utf8_lossy(),
+            "path":source_path.display().to_string()
+        }),
+    );
+    let frozen_metadata = frozen_metadata.get("output").expect("metadata oracle output");
+    let native_metadata = read_session_metadata(native_db, JsString::from(native_path.display().to_string()))
+        .expect("read native metadata");
+    if frame["type"] == "delete_session" {
+        assert!(matches!(frozen_metadata, JsValue::Null));
+        assert!(native_metadata.is_none());
+    } else {
+        let native_metadata = native_metadata.expect("native metadata row");
+        assert_eq!(
+            native_metadata.name.as_ref(),
+            frozen_metadata.get("name").and_then(JsValue::as_string),
+            "persisted name for {id}"
+        );
+        assert_eq!(
+            native_metadata.is_archived,
+            frozen_metadata.get("isArchived").and_then(JsValue::as_bool),
+            "archive flag for {id}"
+        );
+        let frozen_path = frozen_metadata
+            .get("sessionPath")
+            .and_then(JsValue::as_string)
+            .expect("persisted path")
+            .to_utf8_lossy();
+        let native_path = native_metadata.session_path.to_utf8_lossy();
+        let frozen_relative = std::path::Path::new(&frozen_path)
+            .strip_prefix(source_state)
+            .expect("source path is under its state root");
+        let native_relative = std::path::Path::new(&native_path)
+            .strip_prefix(native_state)
+            .expect("native path is under its state root");
+        assert_eq!(frozen_relative, native_relative, "persisted path for {id}");
+    }
 }
 
 #[tokio::test]

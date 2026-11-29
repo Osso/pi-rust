@@ -56,62 +56,8 @@ async fn live_compaction_display_and_edits_match_frozen_frames() {
                 let loader = load_live_compaction_fixture(cancel_navigation).await;
                 let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
                 mode.bind_extensions().await.unwrap();
-                let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS
-                    .iter()
-                    .map(|name| ((*name).into(), crate::modes::interactive::theme::ColorValue::Index(0.0)))
-                    .collect();
-                crate::modes::interactive::theme::set_theme_instance(Arc::new(
-                    Theme::new(
-                        &colors,
-                        &colors,
-                        crate::modes::interactive::theme::ColorMode::Color256,
-                        None,
-                        None,
-                    )
-                    .unwrap(),
-                ));
-                mode.tool_output_expanded.set(expanded);
-                let (first_id, entry_id) = {
-                    let session = mode.session();
-                    let mut manager = session.session_manager();
-                    let first = manager
-                        .append_message(AgentMessage::User(pi_ai::types::UserMessage {
-                            role: pi_ai::types::UserRole::Tag,
-                            content: pi_ai::types::UserContent::Text("kept user".into()),
-                            input_source: None,
-                            provider_native: None,
-                            timestamp: 0.0,
-                        }))
-                        .unwrap();
-                    let entry_id = persisted.then(|| {
-                        manager
-                            .append_compaction(
-                                &"persisted summary".into(),
-                                &first,
-                                999.0,
-                                crate::core::session_manager::CompactionAppendOptions {
-                                    duration_ms: Some(31.0),
-                                    ..Default::default()
-                                },
-                            )
-                            .unwrap()
-                    });
-                    (first, entry_id)
-                };
-                let mut result = compaction_result(None);
-                result.summary = JsString::from_utf16(vec![0x6c, 0x69, 0x76, 0x65, 0xd800]);
-                result.duration_ms = Some(1250.0);
-                result.estimated_tokens_after = Some(53.0);
-                result.kept_from_previous_context_tokens = Some(21.0);
-                result.compacted_result_tokens = Some(32.0);
-                let edits: Vec<JsString> = if persisted {
-                    vec![
-                        JsString::from_utf16(vec![0x65, 0x64, 0x69, 0x74, 0xdc00]),
-                        "second edit".into(),
-                    ]
-                } else {
-                    Vec::new()
-                };
+                let (first_id, entry_id) = seed_compaction_display(&mode, expanded, persisted);
+                let (result, edits) = edited_compaction_fixture(persisted);
                 let request = JsValue::Object(JsObject::from([
                     ("cwd".into(), JsValue::String(mode.cwd())),
                     (
@@ -183,55 +129,132 @@ async fn live_compaction_display_and_edits_match_frozen_frames() {
                         .map(|v| v.as_u64().unwrap() as u16)
                         .collect::<Vec<_>>()
                 );
-                if editor_occupied {
-                    mode.editor().borrow_mut().set_text(&"occupied editor".into()).unwrap();
-                }
-                let (respond, response) = tokio::sync::oneshot::channel();
-                mode.handle_ui_request_inner(UiRequest::RuntimeNavigateTree {
-                    entry_id: first_id,
-                    options: None,
-                    respond,
-                })
-                .await
-                .unwrap();
-                let response = response.await.unwrap().unwrap();
-                let actual = JsValue::Object(JsObject::from([
-                    ("cancelled".into(), JsValue::Bool(response.cancelled)),
-                    ("frames".into(), frame(&mode)),
-                    (
-                        "editor".into(),
-                        js_json::to_value(mode.editor().borrow().get_text().unwrap().units()).unwrap(),
-                    ),
-                    (
-                        "liveCleared".into(),
-                        JsValue::Bool(mode.live_compaction_display.borrow().is_none()),
-                    ),
-                    (
-                        "pendingCleared".into(),
-                        JsValue::Bool(mode.pending_compaction_summary_edit_id.borrow().is_none()),
-                    ),
-                ]));
-                assert_eq!(
-                    actual,
-                    expected.get("navigation").unwrap().clone(),
-                    "navigation persisted={persisted},expanded={expanded}"
-                );
-                mode.render_current_session_state();
-                let reset = JsValue::Object(JsObject::from([
-                    ("frames".into(), frame(&mode)),
-                    (
-                        "liveCleared".into(),
-                        JsValue::Bool(mode.live_compaction_display.borrow().is_none()),
-                    ),
-                    (
-                        "pendingCleared".into(),
-                        JsValue::Bool(mode.pending_compaction_summary_edit_id.borrow().is_none()),
-                    ),
-                ]));
-                assert_eq!(reset, expected.get("reset").unwrap().clone());
+                assert_compaction_navigation(&mode, editor_occupied, first_id, &expected, frame, persisted, expanded)
+                    .await;
             }
         })
         .await;
+}
+
+fn edited_compaction_fixture(persisted: bool) -> (crate::core::compaction::CompactionResult, Vec<JsString>) {
+    let mut result = compaction_result(None);
+    result.summary = JsString::from_utf16(vec![0x6c, 0x69, 0x76, 0x65, 0xd800]);
+    result.duration_ms = Some(1250.0);
+    result.estimated_tokens_after = Some(53.0);
+    result.kept_from_previous_context_tokens = Some(21.0);
+    result.compacted_result_tokens = Some(32.0);
+    let edits: Vec<JsString> = if persisted {
+        vec![
+            JsString::from_utf16(vec![0x65, 0x64, 0x69, 0x74, 0xdc00]),
+            "second edit".into(),
+        ]
+    } else {
+        Vec::new()
+    };
+    (result, edits)
+}
+
+async fn assert_compaction_navigation(
+    mode: &InteractiveMode,
+    editor_occupied: bool,
+    first_id: JsString,
+    expected: &JsValue,
+    frame: impl Fn(&InteractiveMode) -> JsValue,
+    persisted: bool,
+    expanded: bool,
+) {
+    if editor_occupied {
+        mode.editor().borrow_mut().set_text(&"occupied editor".into()).unwrap();
+    }
+    let (respond, response) = tokio::sync::oneshot::channel();
+    mode.handle_ui_request_inner(UiRequest::RuntimeNavigateTree {
+        entry_id: first_id,
+        options: None,
+        respond,
+    })
+    .await
+    .unwrap();
+    let response = response.await.unwrap().unwrap();
+    let actual = JsValue::Object(JsObject::from([
+        ("cancelled".into(), JsValue::Bool(response.cancelled)),
+        ("frames".into(), frame(mode)),
+        (
+            "editor".into(),
+            js_json::to_value(mode.editor().borrow().get_text().unwrap().units()).unwrap(),
+        ),
+        (
+            "liveCleared".into(),
+            JsValue::Bool(mode.live_compaction_display.borrow().is_none()),
+        ),
+        (
+            "pendingCleared".into(),
+            JsValue::Bool(mode.pending_compaction_summary_edit_id.borrow().is_none()),
+        ),
+    ]));
+    assert_eq!(
+        actual,
+        expected.get("navigation").unwrap().clone(),
+        "navigation persisted={persisted},expanded={expanded}"
+    );
+    mode.render_current_session_state();
+    let reset = JsValue::Object(JsObject::from([
+        ("frames".into(), frame(mode)),
+        (
+            "liveCleared".into(),
+            JsValue::Bool(mode.live_compaction_display.borrow().is_none()),
+        ),
+        (
+            "pendingCleared".into(),
+            JsValue::Bool(mode.pending_compaction_summary_edit_id.borrow().is_none()),
+        ),
+    ]));
+    assert_eq!(reset, expected.get("reset").unwrap().clone());
+}
+
+fn seed_compaction_display(mode: &InteractiveMode, expanded: bool, persisted: bool) -> (JsString, Option<JsString>) {
+    let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS
+        .iter()
+        .map(|name| ((*name).into(), crate::modes::interactive::theme::ColorValue::Index(0.0)))
+        .collect();
+    crate::modes::interactive::theme::set_theme_instance(Arc::new(
+        Theme::new(
+            &colors,
+            &colors,
+            crate::modes::interactive::theme::ColorMode::Color256,
+            None,
+            None,
+        )
+        .unwrap(),
+    ));
+    mode.tool_output_expanded.set(expanded);
+    let (first_id, entry_id) = {
+        let session = mode.session();
+        let mut manager = session.session_manager();
+        let first = manager
+            .append_message(AgentMessage::User(pi_ai::types::UserMessage {
+                role: pi_ai::types::UserRole::Tag,
+                content: pi_ai::types::UserContent::Text("kept user".into()),
+                input_source: None,
+                provider_native: None,
+                timestamp: 0.0,
+            }))
+            .unwrap();
+        let entry_id = persisted.then(|| {
+            manager
+                .append_compaction(
+                    &"persisted summary".into(),
+                    &first,
+                    999.0,
+                    crate::core::session_manager::CompactionAppendOptions {
+                        duration_ms: Some(31.0),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+        });
+        (first, entry_id)
+    };
+    (first_id, entry_id)
 }
 
 // Frozen :2091-2112 rejects the extension command promise when editor callbacks throw.

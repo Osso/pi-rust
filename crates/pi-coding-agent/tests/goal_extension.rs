@@ -260,13 +260,43 @@ async fn harness_with_session(
         pi_coding_agent::core::extensions::types::ExtensionMode::Tui,
     );
 
-    let records_for_actions = Arc::clone(&records);
+    let actions = recording_goal_actions(&records, &session, &active_agents, &listed_agents, &list_agents_error);
+    let mut context_actions = context_actions();
+    let idle_for_context = Arc::clone(&idle);
+    context_actions.is_idle = Arc::new(move || idle_for_context.load(Ordering::SeqCst));
+    let pending_for_context = Arc::clone(&pending);
+    context_actions.has_pending_messages = Arc::new(move || pending_for_context.load(Ordering::SeqCst));
+    runner.bind_core(actions, context_actions, None).unwrap();
+
+    Harness {
+        runner,
+        session,
+        records,
+        review_payloads,
+        review_decision,
+        idle,
+        pending,
+        active_agents,
+        listed_agents,
+        list_agents_error,
+        cwd,
+    }
+}
+
+fn recording_goal_actions(
+    records: &Arc<Mutex<Records>>,
+    session: &SharedSessionManager,
+    active_agents: &Arc<Mutex<f64>>,
+    listed_agents: &Arc<Mutex<Vec<Value>>>,
+    list_agents_error: &Arc<Mutex<Option<String>>>,
+) -> ExtensionActions {
+    let records_for_actions = Arc::clone(records);
     let mut actions = actions();
     actions.send_message = Arc::new(move |message, _| {
         records_for_actions.lock().unwrap().messages.push(message);
         Ok(())
     });
-    let records_for_user = Arc::clone(&records);
+    let records_for_user = Arc::clone(records);
     actions.send_user_message = Arc::new(move |content, options| {
         let mut records = records_for_user.lock().unwrap();
         records.user_messages.push(content);
@@ -275,8 +305,8 @@ async fn harness_with_session(
             .push(options.and_then(|options| options.deliver_as));
         Ok(())
     });
-    let records_for_entries = Arc::clone(&records);
-    let session_for_entries = Arc::clone(&session);
+    let records_for_entries = Arc::clone(records);
+    let session_for_entries = Arc::clone(session);
     actions.append_entry = Arc::new(move |custom_type, data| {
         records_for_entries
             .lock()
@@ -288,10 +318,10 @@ async fn harness_with_session(
             .map_err(|error| HandlerError::new(error.message().clone()))?;
         Ok(())
     });
-    let records_for_tools = Arc::clone(&records);
-    let active_agents_for_tools = Arc::clone(&active_agents);
-    let listed_agents_for_tools = Arc::clone(&listed_agents);
-    let list_agents_error_for_tools = Arc::clone(&list_agents_error);
+    let records_for_tools = Arc::clone(records);
+    let active_agents_for_tools = Arc::clone(active_agents);
+    let listed_agents_for_tools = Arc::clone(listed_agents);
+    let list_agents_error_for_tools = Arc::clone(list_agents_error);
     actions.call_tool = Arc::new(move |name, params, _signal, _id| {
         records_for_tools
             .lock()
@@ -326,26 +356,7 @@ async fn harness_with_session(
             })
         })
     });
-    let mut context_actions = context_actions();
-    let idle_for_context = Arc::clone(&idle);
-    context_actions.is_idle = Arc::new(move || idle_for_context.load(Ordering::SeqCst));
-    let pending_for_context = Arc::clone(&pending);
-    context_actions.has_pending_messages = Arc::new(move || pending_for_context.load(Ordering::SeqCst));
-    runner.bind_core(actions, context_actions, None).unwrap();
-
-    Harness {
-        runner,
-        session,
-        records,
-        review_payloads,
-        review_decision,
-        idle,
-        pending,
-        active_agents,
-        listed_agents,
-        list_agents_error,
-        cwd,
-    }
+    actions
 }
 
 fn assistant_message(text: &str, stop_reason: &str) -> pi_agent_core::agent::AgentMessage {
