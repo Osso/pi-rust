@@ -596,8 +596,7 @@ async fn create_runtime(
     }
 
     let model_fallback_message = result.model_fallback_message;
-    let no_models_message = format_no_models_available_message().map_err(CallbackError::from)?;
-    if let Some(diagnostic) = model_fallback_diagnostic(model_fallback_message.as_ref(), &no_models_message) {
+    if let Some(diagnostic) = model_fallback_diagnostic(model_fallback_message.as_ref()) {
         diagnostics.push(diagnostic);
     }
     Ok(CreateAgentSessionRuntimeResult {
@@ -1020,16 +1019,10 @@ pub fn report_diagnostics(diagnostics: &[AgentSessionRuntimeDiagnostic]) {
     write_diagnostics_to_stderr(diagnostics);
 }
 
-/// Frozen pushes the fallback warning only when the session has a model; the SDK reports a missing
-/// model exactly as the no-models guidance, which startup prints as an error instead.
-fn model_fallback_diagnostic(
-    fallback_message: Option<&JsString>,
-    no_models_message: &JsString,
-) -> Option<AgentSessionRuntimeDiagnostic> {
-    let message = fallback_message.filter(|message| *message != no_models_message)?;
+fn model_fallback_diagnostic(fallback_message: Option<&JsString>) -> Option<AgentSessionRuntimeDiagnostic> {
     Some(AgentSessionRuntimeDiagnostic {
         diagnostic_type: "warning".to_owned(),
-        message: message.clone(),
+        message: fallback_message?.clone(),
     })
 }
 
@@ -2910,10 +2903,16 @@ mod main_pin_behavior_tests {
     fn fallback_messages_are_reported_and_no_model_guidance_is_filtered_for_interactive() {
         let no_models_message = format_no_models_available_message().unwrap();
         let fallback_message = JsString::from("Could not restore model old/provider. Using new/provider");
-        assert!(model_fallback_diagnostic(None, &no_models_message).is_none());
-        assert!(model_fallback_diagnostic(Some(&no_models_message), &no_models_message).is_none());
+        assert!(model_fallback_diagnostic(None).is_none());
         assert_eq!(
-            model_fallback_diagnostic(Some(&fallback_message), &no_models_message),
+            model_fallback_diagnostic(Some(&no_models_message)),
+            Some(AgentSessionRuntimeDiagnostic {
+                diagnostic_type: "warning".to_owned(),
+                message: no_models_message.clone(),
+            })
+        );
+        assert_eq!(
+            model_fallback_diagnostic(Some(&fallback_message)),
             Some(AgentSessionRuntimeDiagnostic {
                 diagnostic_type: "warning".to_owned(),
                 message: fallback_message.clone(),

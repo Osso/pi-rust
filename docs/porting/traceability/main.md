@@ -78,4 +78,6 @@ Debug REPL remains the existing approved gap; Windows-only branches and adversar
 
 - Re-pin 20f811c34 / 88c17d82f removes session autostart and both standalone relay handlers. `removed_relay_commands_fail_before_starting_a_session` checks both commands, exact stderr, status 1, no stdout or session directory.
 
-Bug hunt 2026-11-28: empty `--session-dir`/`PI_CODING_AGENT_SESSION_DIR` fall through to settings.sessionDir (frozen main.ts:1027-1031 truthiness); the model fallback warning is skipped when no model exists (main.ts:1221-1225). Proof: `empty_session_dir_flag_and_env_fall_through_to_the_configured_directory_like_frozen`, `fallback_messages_are_reported_and_no_model_guidance_is_filtered_for_interactive`.
+Bug hunt 2026-11-28: empty `--session-dir`/`PI_CODING_AGENT_SESSION_DIR` fall through to settings.sessionDir (frozen main.ts:1027-1031 truthiness). Proof: `empty_session_dir_flag_and_env_fall_through_to_the_configured_directory_like_frozen`.
+
+The no-model fallback warning stays: the frozen CLI prints it (differential `provider_without_model_error_matches_pinned_cli`); a bug-hunt claim to the contrary was refuted 2026-11-28.
