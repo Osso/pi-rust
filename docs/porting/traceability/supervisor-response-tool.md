@@ -13,3 +13,5 @@ VERIFIED: `suite_core_2 supervisor_response` passes 6/6, including current-pin m
 | Advisory execution returns the original nonblank answer; other cases return the standard acknowledgement; details preserve params and terminate the turn | `supervisor_response_text`, `create_supervisor_response_tool` | Current-pin execution differential. |
 | Tool call shows the kind and nonblank text fields; for question answers it shows only answer values | `format_supervisor_response`, `render_call` | Focused output assertions. |
 | Tool result is blank because the call already shows the decision | `render_result` | Focused renderer assertion. |
+
+Bug hunt 2026-11-28: the visible decision trims each text field and omits an empty kind like frozen formatSupervisorResponse (response-tool.ts:44-54). Proof: `supervisor_response_rendering_trims_text_fields_and_skips_an_empty_kind_like_frozen`.

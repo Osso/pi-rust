@@ -79,8 +79,8 @@ pub fn supervisor_response_text(params: &JsValue) -> JsString {
 fn response_fields(params: &JsValue) -> Vec<JsString> {
     ["answer", "reason", "instructions", "objective"]
         .into_iter()
-        .filter_map(|field| params.get(field).and_then(JsValue::as_string).cloned())
-        .filter(|value| !value.trim().is_empty())
+        .filter_map(|field| params.get(field).and_then(JsValue::as_string).map(JsString::trim))
+        .filter(|value| !value.is_empty())
         .collect()
 }
 
@@ -101,6 +101,7 @@ pub fn format_supervisor_response(params: &JsValue, theme: &Theme) -> JsString {
     let header = params
         .get("kind")
         .and_then(JsValue::as_string)
+        .filter(|kind| !kind.is_empty())
         .map(|kind| js_format!("{} {}", title, theme.fg(ThemeColor::Accent, kind)))
         .unwrap_or(title);
     let answers = response_answers(params);

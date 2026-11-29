@@ -174,6 +174,18 @@ fn visible_response(params: &Value, theme: &Theme) -> String {
 }
 
 #[test]
+fn supervisor_response_rendering_trims_text_fields_and_skips_an_empty_kind_like_frozen() {
+    let theme = dark_theme();
+    let advisory = json!({"kind":"advisory","answer":"\n  Use the existing API.\n","reason":" \t"});
+    assert_eq!(
+        visible_response(&advisory, &theme),
+        "supervisor_response advisory\nUse the existing API."
+    );
+    let no_kind = json!({"kind":"","objective":"  Ship it  "});
+    assert_eq!(visible_response(&no_kind, &theme), "supervisor_response\nShip it");
+}
+
+#[test]
 fn supervisor_response_rendering_shows_the_decision_and_hides_answer_reasons() {
     let theme = dark_theme();
     let continue_args = json!({
