@@ -1,5 +1,6 @@
 //! Agent listing and viewer (`extensions/agents-core/src/viewer.ts`).
 
+use crate::core::multi_agent_store::lifecycle_name;
 use pi_agent_core::AgentToolResult;
 use pi_js_compat::{
     js_format, js_json as json,
@@ -68,18 +69,6 @@ fn format_agent_list_content(agents: &[AgentSnapshot]) -> JsString {
 
 fn quote(value: impl Into<JsString>) -> String {
     js_json::stringify_lossless(&Value::String(value.into()))
-}
-
-fn lifecycle_name(lifecycle: AgentLifecycle) -> &'static str {
-    match lifecycle {
-        AgentLifecycle::Running => "running",
-        AgentLifecycle::WaitingForInput => "waiting_for_input",
-        AgentLifecycle::SteeringPending => "steering_pending",
-        AgentLifecycle::Cancelling => "cancelling",
-        AgentLifecycle::Completed => "completed",
-        AgentLifecycle::Failed => "failed",
-        AgentLifecycle::Aborted => "aborted",
-    }
 }
 
 pub fn agent_viewer(

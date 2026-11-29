@@ -1,5 +1,6 @@
 //! Multi-agent persistence: lifecycle mutations, runtime ownership, outbox, counters.
 
+use crate::core::multi_agent_store::lifecycle_name;
 use std::collections::HashSet;
 
 use indexmap::IndexSet;
@@ -1505,10 +1506,6 @@ pub(crate) fn can_persist_lifecycle_transition_str(current: &str, requested: &st
         .iter()
         .find(|(lifecycle, _)| *lifecycle == current)
         .is_some_and(|(_, allowed)| allowed.contains(&requested))
-}
-
-fn lifecycle_name(lifecycle: AgentLifecycle) -> &'static str {
-    crate::core::multi_agent_store::lifecycle_name(lifecycle)
 }
 
 pub(crate) fn is_recoverable_runtime_lifecycle(lifecycle: &AgentLifecycle) -> bool {

@@ -1,5 +1,6 @@
 //! Ported from `packages/coding-agent/src/modes/interactive/components/agent-switcher.ts`.
 
+use crate::core::multi_agent_store::lifecycle_name;
 use std::rc::Rc;
 
 use pi_js_compat::{js_format, js_json::JsString};
@@ -19,18 +20,6 @@ const MAX_VISIBLE_AGENTS: usize = 10;
 struct AgentSwitcherRow {
     agent: AgentSnapshot,
     tree_prefix: JsString,
-}
-
-fn lifecycle_name(lifecycle: AgentLifecycle) -> &'static str {
-    match lifecycle {
-        AgentLifecycle::Running => "running",
-        AgentLifecycle::WaitingForInput => "waiting_for_input",
-        AgentLifecycle::SteeringPending => "steering_pending",
-        AgentLifecycle::Cancelling => "cancelling",
-        AgentLifecycle::Completed => "completed",
-        AgentLifecycle::Failed => "failed",
-        AgentLifecycle::Aborted => "aborted",
-    }
 }
 
 fn format_lifecycle(lifecycle: AgentLifecycle) -> JsString {

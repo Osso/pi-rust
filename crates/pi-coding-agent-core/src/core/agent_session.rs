@@ -4,6 +4,7 @@
 //! `docs/porting/traceability/agent-session.md`.
 
 mod restriction;
+use crate::core::multi_agent_store::lifecycle_name;
 use restriction::{CodexRestrictionContextCache, CodexRestrictionValidation};
 
 use std::collections::{HashMap, HashSet};
@@ -863,18 +864,6 @@ fn is_terminal_multi_agent_lifecycle(lifecycle: AgentLifecycle) -> bool {
         lifecycle,
         AgentLifecycle::Completed | AgentLifecycle::Failed | AgentLifecycle::Aborted
     )
-}
-
-fn lifecycle_name(lifecycle: AgentLifecycle) -> &'static str {
-    match lifecycle {
-        AgentLifecycle::Running => "running",
-        AgentLifecycle::WaitingForInput => "waiting_for_input",
-        AgentLifecycle::SteeringPending => "steering_pending",
-        AgentLifecycle::Cancelling => "cancelling",
-        AgentLifecycle::Completed => "completed",
-        AgentLifecycle::Failed => "failed",
-        AgentLifecycle::Aborted => "aborted",
-    }
 }
 
 fn last_runtime_mailbox_assistant(messages: &[AgentMessage]) -> Option<&AssistantMessage> {

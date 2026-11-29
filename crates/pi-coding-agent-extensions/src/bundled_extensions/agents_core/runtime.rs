@@ -1,6 +1,7 @@
 //! Multi-agent extension options and runtime handles
 //! (`extensions/agents-core/src/runtime.ts`).
 
+use crate::core::multi_agent_store::lifecycle_name;
 use pi_js_compat::js_format;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -222,19 +223,6 @@ pub fn format_agent_status(agent: &AgentSnapshot) -> JsString {
         return status + ": " + error;
     }
     status + "."
-}
-
-fn lifecycle_name(lifecycle: crate::core::multi_agent_store::AgentLifecycle) -> &'static str {
-    use crate::core::multi_agent_store::AgentLifecycle;
-    match lifecycle {
-        AgentLifecycle::Running => "running",
-        AgentLifecycle::WaitingForInput => "waiting_for_input",
-        AgentLifecycle::SteeringPending => "steering_pending",
-        AgentLifecycle::Cancelling => "cancelling",
-        AgentLifecycle::Completed => "completed",
-        AgentLifecycle::Failed => "failed",
-        AgentLifecycle::Aborted => "aborted",
-    }
 }
 
 pub async fn wait_agents(

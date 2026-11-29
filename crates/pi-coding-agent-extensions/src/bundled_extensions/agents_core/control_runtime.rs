@@ -1,5 +1,6 @@
 //! Agent cancellation and steering (`extensions/agents-core/src/control-runtime.ts`).
 
+use crate::core::multi_agent_store::lifecycle_name;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -763,16 +764,4 @@ fn empty_message(agent_id: &JsString, body: &JsString) -> AgentMailboxMessage {
         crate::core::multi_agent_store::MailboxMessageKindValue::Steer,
         agent_id,
     )
-}
-
-fn lifecycle_name(lifecycle: AgentLifecycle) -> &'static str {
-    match lifecycle {
-        AgentLifecycle::Running => "running",
-        AgentLifecycle::WaitingForInput => "waiting_for_input",
-        AgentLifecycle::SteeringPending => "steering_pending",
-        AgentLifecycle::Cancelling => "cancelling",
-        AgentLifecycle::Completed => "completed",
-        AgentLifecycle::Failed => "failed",
-        AgentLifecycle::Aborted => "aborted",
-    }
 }

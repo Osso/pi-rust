@@ -1,5 +1,6 @@
 //! Port of `packages/coding-agent/extensions/pyrun/src/detached-evaluation.ts`.
 
+use crate::core::multi_agent_store::lifecycle_name;
 use crate::utils::paths::{node_basename, node_dirname, node_extname, node_join};
 use pi_js_compat::js_format;
 use std::path::Path;
@@ -531,18 +532,6 @@ fn detached_result(params: &PyrunEvalParams, job_id: &JsString, log_path: &JsStr
         })),
         is_error: None,
         terminate: None,
-    }
-}
-
-fn lifecycle_name(lifecycle: AgentLifecycle) -> &'static str {
-    match lifecycle {
-        AgentLifecycle::Running => "running",
-        AgentLifecycle::WaitingForInput => "waiting_for_input",
-        AgentLifecycle::SteeringPending => "steering_pending",
-        AgentLifecycle::Cancelling => "cancelling",
-        AgentLifecycle::Completed => "completed",
-        AgentLifecycle::Failed => "failed",
-        AgentLifecycle::Aborted => "aborted",
     }
 }
 
