@@ -229,67 +229,10 @@ async fn dispatch_daemon_polling() {
         .await
         .expect("daemon accepts a client");
     let mut client = DaemonClient::new(socket);
-    for (id, request) in [
-        (
-            "hello",
-            JsValue::object([
-                ("id", JsValue::String("hello".into())),
-                ("type", JsValue::String("hello".into())),
-                ("version", JsValue::Number(1.0)),
-            ]),
-        ),
-        (
-            "sessions",
-            JsValue::object([
-                ("id", JsValue::String("sessions".into())),
-                ("type", JsValue::String("list_sessions".into())),
-            ]),
-        ),
-        (
-            "questions",
-            JsValue::object([
-                ("id", JsValue::String("questions".into())),
-                ("type", JsValue::String("list_questions".into())),
-            ]),
-        ),
-    ] {
-        let (response, _) = send_daemon_command(&mut client, request, id).await;
-        assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
-    }
+    assert_daemon_handshake(&mut client).await;
 
-    let (started, _) = send_daemon_command(
-        &mut client,
-        JsValue::object([
-            ("id", JsValue::String("start".into())),
-            ("type", JsValue::String("start_session".into())),
-            ("cwd", JsValue::String(project_dir.path().display().to_string().into())),
-        ]),
-        "start",
-    )
-    .await;
-    assert_eq!(started.get("success").and_then(JsValue::as_bool), Some(true));
-    let started_session = started
-        .get("data")
-        .and_then(|data| data.get("session"))
-        .expect("start response has the worker session");
-    let session_id = started_session
-        .get("sessionId")
-        .and_then(JsValue::as_string)
-        .expect("worker session ID")
-        .clone();
-    let runtime_id = started_session
-        .get("runtimeInstanceId")
-        .and_then(JsValue::as_string)
-        .expect("worker runtime ID")
-        .clone();
-    let started_event = wait_for_session_update(&mut client, &session_id, is_owned_running_session).await;
-    assert!(
-        started_event
-            .get("session")
-            .expect("owned session update")
-            .get("firstMessage")
-            .is_none()
-    );
+    let (started, session_id, runtime_id, started_event) =
+        start_polled_daemon_worker(&mut client, project_dir.path()).await;
 
     let session_file = JsString::from(session_file.display().to_string());
     let worker_cwd = JsString::from(project_dir.path().display().to_string());
@@ -320,6 +263,76 @@ async fn dispatch_daemon_polling() {
     .await;
     drop(client);
     stop_daemon(&mut server).await;
+}
+
+async fn assert_daemon_handshake(client: &mut DaemonClient) {
+    for (id, request) in [
+        (
+            "hello",
+            JsValue::object([
+                ("id", JsValue::String("hello".into())),
+                ("type", JsValue::String("hello".into())),
+                ("version", JsValue::Number(1.0)),
+            ]),
+        ),
+        (
+            "sessions",
+            JsValue::object([
+                ("id", JsValue::String("sessions".into())),
+                ("type", JsValue::String("list_sessions".into())),
+            ]),
+        ),
+        (
+            "questions",
+            JsValue::object([
+                ("id", JsValue::String("questions".into())),
+                ("type", JsValue::String("list_questions".into())),
+            ]),
+        ),
+    ] {
+        let (response, _) = send_daemon_command(client, request, id).await;
+        assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
+    }
+}
+
+async fn start_polled_daemon_worker(
+    client: &mut DaemonClient,
+    project_dir: &Path,
+) -> (JsValue, JsString, JsString, JsValue) {
+    let (started, _) = send_daemon_command(
+        client,
+        JsValue::object([
+            ("id", JsValue::String("start".into())),
+            ("type", JsValue::String("start_session".into())),
+            ("cwd", JsValue::String(project_dir.display().to_string().into())),
+        ]),
+        "start",
+    )
+    .await;
+    assert_eq!(started.get("success").and_then(JsValue::as_bool), Some(true));
+    let started_session = started
+        .get("data")
+        .and_then(|data| data.get("session"))
+        .expect("start response has the worker session");
+    let session_id = started_session
+        .get("sessionId")
+        .and_then(JsValue::as_string)
+        .expect("worker session ID")
+        .clone();
+    let runtime_id = started_session
+        .get("runtimeInstanceId")
+        .and_then(JsValue::as_string)
+        .expect("worker runtime ID")
+        .clone();
+    let started_event = wait_for_session_update(client, &session_id, is_owned_running_session).await;
+    assert!(
+        started_event
+            .get("session")
+            .expect("owned session update")
+            .get("firstMessage")
+            .is_none()
+    );
+    (started, session_id, runtime_id, started_event)
 }
 
 struct WorkerRenameProcessPaths<'a> {
@@ -574,6 +587,75 @@ async fn verify_daemon_question_polling(
     .await;
 
     let release_projection = verify_client_release(client, socket_path, session_id, runtime_id).await;
+    let (stopped, ended_session, removed_session) =
+        stop_and_delete_polled_question_session(client, session_id, runtime_id, &question_id).await;
+    let abrupt_exit = verify_abrupt_worker_exit_with_real_pi().await;
+
+    let mut daemon_oracle = source_oracle::TsOracle::spawn(
+        "server-daemon-poll-oracle.ts",
+        "packages/coding-agent/src/cli/server-daemon.ts",
+    );
+    let expected = daemon_oracle.request(&JsValue::object(Vec::<(&str, JsValue)>::new()));
+    assert_frozen_daemon_command_responses(
+        &expected,
+        archive_active,
+        started_response,
+        &stopped,
+        &release_projection,
+        &abrupt_exit,
+        session_id,
+    );
+    assert_polled_daemon_streams(
+        client,
+        session_id,
+        [started_event, &message_updated, &ended_session, &removed_session],
+        &expected,
+        updated_summary,
+    );
+}
+
+fn assert_frozen_daemon_command_responses(
+    expected: &JsValue,
+    archive_active: &JsValue,
+    started_response: &JsValue,
+    stopped: &JsValue,
+    release_projection: &JsValue,
+    abrupt_exit: &JsValue,
+    session_id: &JsString,
+) {
+    assert_eq!(
+        stringify_lossless(archive_active),
+        stringify_lossless(expected.get("archiveActive").expect("frozen active archive response")),
+        "live-worker archive rejection matches the frozen daemon"
+    );
+    assert_eq!(
+        stringify_lossless(&project_command_session_response(started_response, session_id)),
+        stringify_lossless(expected.get("start").expect("frozen successful start response")),
+        "successful start response session summary matches the frozen daemon"
+    );
+    assert_eq!(
+        stringify_lossless(&project_command_session_response(stopped, session_id)),
+        stringify_lossless(expected.get("stop").expect("frozen successful stop response")),
+        "successful stop response session summary matches the frozen daemon"
+    );
+    assert_eq!(
+        stringify_lossless(release_projection),
+        stringify_lossless(expected.get("release").expect("frozen client release behavior")),
+        "closing a control client releases it for a later client"
+    );
+    assert_eq!(
+        stringify_lossless(abrupt_exit),
+        stringify_lossless(expected.get("abruptExit").expect("frozen abrupt-exit state")),
+        "abrupt worker exit removes ownership and preserves the ended session"
+    );
+}
+
+async fn stop_and_delete_polled_question_session(
+    client: &mut DaemonClient,
+    session_id: &JsString,
+    runtime_id: &JsString,
+    question_id: &JsValue,
+) -> (JsValue, JsValue, JsValue) {
     let (stopped, _) = send_daemon_command(
         client,
         JsValue::object([
@@ -591,7 +673,7 @@ async fn verify_daemon_question_polling(
     let cancelled_question = wait_for_question_update(client, session_id, "cancelled").await;
     assert_eq!(cancelled_question.get("revision").and_then(JsValue::as_f64), Some(2.0));
     let cancelled = cancelled_question.get("question").expect("cancelled question summary");
-    assert_eq!(cancelled.get("questionId"), Some(&question_id));
+    assert_eq!(cancelled.get("questionId"), Some(question_id));
     assert_eq!(
         cancelled.get("state").and_then(JsValue::as_string),
         Some(&JsString::from("cancelled"))
@@ -614,46 +696,24 @@ async fn verify_daemon_question_polling(
             && event.get("sessionId").and_then(JsValue::as_string) == Some(session_id)
     })
     .await;
-    let abrupt_exit = verify_abrupt_worker_exit_with_real_pi().await;
+    (stopped, ended_session, removed_session)
+}
 
-    let mut daemon_oracle = source_oracle::TsOracle::spawn(
-        "server-daemon-poll-oracle.ts",
-        "packages/coding-agent/src/cli/server-daemon.ts",
-    );
-    let expected = daemon_oracle.request(&JsValue::object(Vec::<(&str, JsValue)>::new()));
-    assert_eq!(
-        stringify_lossless(archive_active),
-        stringify_lossless(expected.get("archiveActive").expect("frozen active archive response")),
-        "live-worker archive rejection matches the frozen daemon"
-    );
-    assert_eq!(
-        stringify_lossless(&project_command_session_response(started_response, session_id)),
-        stringify_lossless(expected.get("start").expect("frozen successful start response")),
-        "successful start response session summary matches the frozen daemon"
-    );
-    assert_eq!(
-        stringify_lossless(&project_command_session_response(&stopped, session_id)),
-        stringify_lossless(expected.get("stop").expect("frozen successful stop response")),
-        "successful stop response session summary matches the frozen daemon"
-    );
-    assert_eq!(
-        stringify_lossless(&release_projection),
-        stringify_lossless(expected.get("release").expect("frozen client release behavior")),
-        "closing a control client releases it for a later client"
-    );
-    assert_eq!(
-        stringify_lossless(&abrupt_exit),
-        stringify_lossless(expected.get("abruptExit").expect("frozen abrupt-exit state")),
-        "abrupt worker exit removes ownership and preserves the ended session"
-    );
+fn assert_polled_daemon_streams(
+    client: &DaemonClient,
+    session_id: &JsString,
+    checkpoint_events: [&JsValue; 4],
+    expected: &JsValue,
+    updated_summary: &JsValue,
+) {
     let actual_session_stream = client
         .poll_events
         .iter()
         .filter(|event| is_session_poll_event(event))
         .map(|event| project_session_event(event, session_id))
         .collect::<Vec<_>>();
-    let actual_checkpoint_revisions = [started_event, &message_updated, &ended_session, &removed_session]
-        .map(|event| event.get("revision").expect("checkpoint revision").clone());
+    let actual_checkpoint_revisions =
+        checkpoint_events.map(|event| event.get("revision").expect("checkpoint revision").clone());
     let actual_sessions = settled_session_projection(&actual_session_stream, &actual_checkpoint_revisions);
     let expected_session_stream = expected
         .get("sessions")
@@ -719,50 +779,7 @@ async fn verify_worker_attach_and_rpc(
         "packages/coding-agent/src/cli/server-command.ts",
         &source_env,
     );
-    let worker_setup = JsValue::object([
-        ("sessionId", JsValue::String(session_id.clone())),
-        ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
-        ("sessionPath", JsValue::String(session_file.clone())),
-        ("cwd", JsValue::String(worker_cwd.clone())),
-        ("testEnv", JsValue::String("from-overlay".into())),
-        ("requestNumber", JsValue::Number(1.0)),
-        (
-            "rpcResponses",
-            JsValue::Array(
-                ["get_state", "get_messages", "get_agents"]
-                    .into_iter()
-                    .map(|command| JsValue::String(command.into()))
-                    .collect(),
-            ),
-        ),
-    ]);
-    let attach_frame = JsValue::object([
-        ("id", JsValue::String("attach".into())),
-        ("type", JsValue::String("attach_session".into())),
-        ("sessionId", JsValue::String(session_id.clone())),
-        ("mode", JsValue::String("control".into())),
-    ]);
-    let source_attach = source.request(&JsValue::object([
-        ("id", JsValue::Number(1.0)),
-        ("frame", attach_frame.clone()),
-        ("worker", worker_setup),
-    ]));
-    let expected_attach = source_attach
-        .get("result")
-        .and_then(|result| result.get("responses"))
-        .and_then(JsValue::as_array)
-        .and_then(|responses| responses.first())
-        .expect("frozen attach response");
-    let (attached, _) = send_daemon_command(client, attach_frame, "attach").await;
-    let actual_attach_data = attached.get("data").expect("native attach data");
-    let expected_attach_data = expected_attach.get("data").expect("frozen attach data");
-    for key in ["runtimeInstanceId", "firstSequence", "mode", "snapshot"] {
-        assert_eq!(
-            actual_attach_data.get(key),
-            expected_attach_data.get(key),
-            "attach {key}"
-        );
-    }
+    verify_frozen_worker_attach(client, &mut source, session_id, runtime_id, session_file, worker_cwd).await;
 
     let rpc_frame = JsValue::object([
         ("id", JsValue::String("rpc-state".into())),
@@ -813,6 +830,60 @@ async fn verify_worker_attach_and_rpc(
         worker_cwd,
     )
     .await;
+}
+
+async fn verify_frozen_worker_attach(
+    client: &mut DaemonClient,
+    source: &mut source_oracle::TsOracle,
+    session_id: &JsString,
+    runtime_id: &JsString,
+    session_file: &JsString,
+    worker_cwd: &JsString,
+) {
+    let worker_setup = JsValue::object([
+        ("sessionId", JsValue::String(session_id.clone())),
+        ("runtimeInstanceId", JsValue::String(runtime_id.clone())),
+        ("sessionPath", JsValue::String(session_file.clone())),
+        ("cwd", JsValue::String(worker_cwd.clone())),
+        ("testEnv", JsValue::String("from-overlay".into())),
+        ("requestNumber", JsValue::Number(1.0)),
+        (
+            "rpcResponses",
+            JsValue::Array(
+                ["get_state", "get_messages", "get_agents"]
+                    .into_iter()
+                    .map(|command| JsValue::String(command.into()))
+                    .collect(),
+            ),
+        ),
+    ]);
+    let attach_frame = JsValue::object([
+        ("id", JsValue::String("attach".into())),
+        ("type", JsValue::String("attach_session".into())),
+        ("sessionId", JsValue::String(session_id.clone())),
+        ("mode", JsValue::String("control".into())),
+    ]);
+    let source_attach = source.request(&JsValue::object([
+        ("id", JsValue::Number(1.0)),
+        ("frame", attach_frame.clone()),
+        ("worker", worker_setup),
+    ]));
+    let expected_attach = source_attach
+        .get("result")
+        .and_then(|result| result.get("responses"))
+        .and_then(JsValue::as_array)
+        .and_then(|responses| responses.first())
+        .expect("frozen attach response");
+    let (attached, _) = send_daemon_command(client, attach_frame, "attach").await;
+    let actual_attach_data = attached.get("data").expect("native attach data");
+    let expected_attach_data = expected_attach.get("data").expect("frozen attach data");
+    for key in ["runtimeInstanceId", "firstSequence", "mode", "snapshot"] {
+        assert_eq!(
+            actual_attach_data.get(key),
+            expected_attach_data.get(key),
+            "attach {key}"
+        );
+    }
 }
 
 async fn verify_client_release(
@@ -921,32 +992,7 @@ async fn verify_abrupt_worker_exit_with_real_pi() -> JsValue {
     let workspace_dir = tempfile::tempdir().expect("abrupt-exit workspace directory");
     let session_dir = state_dir.path().join("sessions");
     std::fs::create_dir_all(&session_dir).expect("create abrupt-exit session directory");
-    let session_id = JsString::from("abrupt-exit-session");
-    let cwd = JsString::from(workspace_dir.path().display().to_string());
-    let session_directory = JsString::from(session_dir.display().to_string());
-    let mut session_manager = SessionManager::create(
-        &cwd,
-        Some(&session_directory),
-        Some(NewSessionOptions {
-            id: Some(session_id.clone()),
-            ..Default::default()
-        }),
-    )
-    .expect("create persisted abrupt-exit session");
-    let control_db_path = get_control_db_path(state_dir.path().display().to_string());
-    session_manager
-        .set_metadata_control_db_path(Some(&control_db_path), Default::default())
-        .expect("bind abrupt-exit session to the control database");
-    session_manager
-        .append_message(AgentMessage::User(UserMessage {
-            role: UserRole::Tag,
-            content: UserContent::Text(JsString::from("Abrupt exit parity fixture.")),
-            input_source: None,
-            provider_native: None,
-            timestamp: 1.0,
-        }))
-        .expect("persist abrupt-exit first message");
-    drop(session_manager);
+    let (session_id, cwd) = seed_abrupt_exit_session(&session_dir, state_dir.path(), workspace_dir.path());
 
     let socket_path = runtime_dir.path().join("pi/server.sock");
     let agent_env = pi_coding_agent::config::env_agent_dir();
@@ -1013,15 +1059,57 @@ async fn verify_abrupt_worker_exit_with_real_pi() -> JsValue {
         Some(&JsString::from("running"))
     );
 
+    let actual = kill_worker_and_read_ended_session(&mut client, &mut start_events, &session_id, server_pid).await;
+    drop(client);
+    stop_daemon(&mut server).await;
+    actual
+}
+
+fn seed_abrupt_exit_session(session_dir: &Path, state_dir: &Path, workspace_dir: &Path) -> (JsString, JsString) {
+    let session_id = JsString::from("abrupt-exit-session");
+    let cwd = JsString::from(workspace_dir.display().to_string());
+    let session_directory = JsString::from(session_dir.display().to_string());
+    let mut session_manager = SessionManager::create(
+        &cwd,
+        Some(&session_directory),
+        Some(NewSessionOptions {
+            id: Some(session_id.clone()),
+            ..Default::default()
+        }),
+    )
+    .expect("create persisted abrupt-exit session");
+    let control_db_path = get_control_db_path(state_dir.display().to_string());
+    session_manager
+        .set_metadata_control_db_path(Some(&control_db_path), Default::default())
+        .expect("bind abrupt-exit session to the control database");
+    session_manager
+        .append_message(AgentMessage::User(UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Text(JsString::from("Abrupt exit parity fixture.")),
+            input_source: None,
+            provider_native: None,
+            timestamp: 1.0,
+        }))
+        .expect("persist abrupt-exit first message");
+    drop(session_manager);
+    (session_id, cwd)
+}
+
+async fn kill_worker_and_read_ended_session(
+    client: &mut DaemonClient,
+    start_events: &mut Vec<JsValue>,
+    session_id: &JsString,
+    server_pid: u32,
+) -> JsValue {
     let worker_pid = find_direct_worker_pid(server_pid);
     let kill_status = std::process::Command::new("kill")
         .args(["-KILL", &worker_pid.to_string()])
         .status()
         .expect("kill real pi worker");
     assert!(kill_status.success(), "real pi worker accepts SIGKILL");
-    let _exit_event = wait_for_worker_exit_event(&mut client, &mut start_events, &session_id).await;
+    let _exit_event = wait_for_worker_exit_event(client, start_events, session_id).await;
     let (listed, _) = send_daemon_command(
-        &mut client,
+        client,
         JsValue::object([
             ("id", JsValue::String("list-after-abrupt-exit".into())),
             ("type", JsValue::String("list_sessions".into())),
@@ -1037,13 +1125,10 @@ async fn verify_abrupt_worker_exit_with_real_pi() -> JsValue {
         .and_then(|sessions| {
             sessions
                 .iter()
-                .find(|summary| summary.get("sessionId").and_then(JsValue::as_string) == Some(&session_id))
+                .find(|summary| summary.get("sessionId").and_then(JsValue::as_string) == Some(session_id))
         })
         .expect("session list retains the abruptly exited transcript");
-    let actual = JsValue::object([("summary", project_session_summary(summary, &session_id))]);
-    drop(client);
-    stop_daemon(&mut server).await;
-    actual
+    JsValue::object([("summary", project_session_summary(summary, session_id))])
 }
 
 async fn wait_for_worker_exit_event(
@@ -1722,6 +1807,24 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
     };
+    let (worker, runtime_id) = start_and_attach_dispatch_worker(&state, &client, &sent, &session_id, cwd).await;
+
+    assert_dispatch_direct_question_delivery(&state, &client, &worker, &sent, answer_capture.path()).await;
+
+    assert_dispatch_rpc_response(&state, &client, &sent, &session_id, &runtime_id).await;
+
+    verify_observer_rpc_policy(&state, &session_id, &runtime_id).await;
+
+    release_and_stop_dispatch_worker(&state, &client, &worker, &sent, session_id, runtime_id).await;
+}
+
+async fn start_and_attach_dispatch_worker(
+    state: &ServerState,
+    client: &Arc<Mutex<Client>>,
+    sent: &Mutex<Vec<JsValue>>,
+    session_id: &JsString,
+    cwd: &Path,
+) -> (SharedWorker, JsString) {
     handle_command(
         frame([
             ("id", JsValue::String("start-1".into())),
@@ -1729,8 +1832,8 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             ("cwd", JsValue::String(cwd.display().to_string().into())),
             ("name", JsValue::String("dispatch-worker".into())),
         ]),
-        Arc::clone(&client),
-        &state,
+        Arc::clone(client),
+        state,
     )
     .await;
     let started = sent
@@ -1740,10 +1843,11 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
         .cloned()
         .expect("start response");
     assert_eq!(started.get("success").and_then(JsValue::as_bool), Some(true));
-    let worker = workers
+    let worker = state
+        .workers
         .lock()
         .expect("workers lock")
-        .get(&session_id)
+        .get(session_id)
         .cloned()
         .expect("registered session worker");
     let runtime_id = worker.lock().expect("worker state lock").runtime_instance_id.clone();
@@ -1755,8 +1859,8 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             ("sessionId", JsValue::String(session_id.clone())),
             ("mode", JsValue::String("control".into())),
         ]),
-        Arc::clone(&client),
-        &state,
+        Arc::clone(client),
+        state,
     )
     .await;
     let attached = sent
@@ -1780,7 +1884,16 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             .and_then(|snapshot| snapshot.get("get_agents"))
             .is_some()
     );
+    (worker, runtime_id)
+}
 
+async fn assert_dispatch_direct_question_delivery(
+    state: &ServerState,
+    client: &Arc<Mutex<Client>>,
+    worker: &SharedWorker,
+    sent: &Mutex<Vec<JsValue>>,
+    answer_capture: &Path,
+) {
     worker.lock().expect("worker state lock").direct_questions.insert(
         "question-1".into(),
         DirectQuestion {
@@ -1799,8 +1912,8 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             ("questionId", JsValue::String("question-1".into())),
             ("answers", JsValue::object([("Name", JsValue::String("Alice".into()))])),
         ]),
-        Arc::clone(&client),
-        &state,
+        Arc::clone(client),
+        state,
     )
     .await;
     let answer = sent
@@ -1827,7 +1940,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
     );
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {
-            if std::fs::metadata(answer_capture.path()).is_ok_and(|metadata| metadata.len() > 0) {
+            if std::fs::metadata(answer_capture).is_ok_and(|metadata| metadata.len() > 0) {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -1835,7 +1948,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
     })
     .await
     .expect("worker receives the direct answer over stdin");
-    let delivered = parse_lossless(std::fs::read_to_string(answer_capture.path()).expect("read answer capture"))
+    let delivered = parse_lossless(std::fs::read_to_string(answer_capture).expect("read answer capture"))
         .expect("answer line is valid JSON");
     assert_eq!(
         delivered.get("type").and_then(JsValue::as_string),
@@ -1852,7 +1965,15 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             .and_then(JsValue::as_string),
         Some(&JsString::from("Alice"))
     );
+}
 
+async fn assert_dispatch_rpc_response(
+    state: &ServerState,
+    client: &Arc<Mutex<Client>>,
+    sent: &Mutex<Vec<JsValue>>,
+    session_id: &JsString,
+    runtime_id: &JsString,
+) {
     handle_command(
         frame([
             ("id", JsValue::String("rpc-1".into())),
@@ -1864,8 +1985,8 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
                 JsValue::object([("type", JsValue::String("get_agents".into()))]),
             ),
         ]),
-        Arc::clone(&client),
-        &state,
+        Arc::clone(client),
+        state,
     )
     .await;
     let rpc = sent
@@ -1886,10 +2007,17 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             .and_then(JsValue::as_string),
         Some(&JsString::from("get_agents"))
     );
+}
 
-    verify_observer_rpc_policy(&state, &session_id, &runtime_id).await;
-
-    release_client(&client, &workers);
+async fn release_and_stop_dispatch_worker(
+    state: &ServerState,
+    client: &Arc<Mutex<Client>>,
+    worker: &SharedWorker,
+    sent: &Mutex<Vec<JsValue>>,
+    session_id: JsString,
+    runtime_id: JsString,
+) {
+    release_client(client, &state.workers);
     assert!(
         client
             .lock()
@@ -1920,8 +2048,8 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
                 JsValue::object([("type", JsValue::String("get_agents".into()))]),
             ),
         ]),
-        Arc::clone(&client),
-        &state,
+        Arc::clone(client),
+        state,
     )
     .await;
     let released = sent
@@ -1946,8 +2074,8 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             ("sessionId", JsValue::String(session_id)),
             ("runtimeInstanceId", JsValue::String(runtime_id)),
         ]),
-        Arc::clone(&client),
-        &state,
+        Arc::clone(client),
+        state,
     )
     .await;
     let stopped = sent
@@ -1965,7 +2093,13 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
             .and_then(JsValue::as_string),
         Some(&JsString::from("ended"))
     );
-    assert!(!workers.lock().expect("workers lock").contains_key("dispatch-session"));
+    assert!(
+        !state
+            .workers
+            .lock()
+            .expect("workers lock")
+            .contains_key("dispatch-session")
+    );
 }
 
 fn recording_client() -> (Arc<Mutex<Client>>, Arc<Mutex<Vec<JsValue>>>) {
@@ -2167,51 +2301,9 @@ fn run_worker() {
         }
         if persist_session && request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("emit_question"))
         {
-            session_manager
-                .as_mut()
-                .expect("worker session manager")
-                .append_message(AgentMessage::User(UserMessage {
-                    role: UserRole::Tag,
-                    content: UserContent::Text(JsString::from(POLLED_SESSION_PROMPT)),
-                    input_source: None,
-                    provider_native: None,
-                    timestamp: 1.0,
-                }))
-                .expect("append worker user message");
-            let event = JsValue::object([
-                ("type", JsValue::String("extension_ui_request".into())),
-                ("method", JsValue::String("questions".into())),
-                ("id", JsValue::String("dialog-1".into())),
-                ("toolCallId", JsValue::String("tool-1".into())),
-                ("blocking", JsValue::Bool(true)),
-                (
-                    "questions",
-                    JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
-                ),
-            ]);
-            let mut stdout = std::io::stdout();
-            writeln!(stdout, "{}", stringify_lossless(&event)).expect("write pending question event");
-            stdout.flush().expect("flush pending question event");
+            emit_worker_question(&mut session_manager);
         }
-        if request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("extension_ui_response"))
-            && let Ok(path) = std::env::var("PI_SERVER_WORKER_ANSWER_CAPTURE")
-        {
-            std::fs::write(path, stringify_lossless(&request)).expect("capture direct answer frame");
-        }
-        if request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("stderr")) {
-            let mut stderr = std::io::stderr();
-            stderr
-                .write_all("💥".repeat(10_000).as_bytes())
-                .expect("write worker stderr");
-            stderr.flush().expect("flush worker stderr");
-        }
-        let request_type = request.get("type").and_then(JsValue::as_string);
-        if request_type.is_some_and(|kind| kind == "emit_separator_snapshot") {
-            include_separator_snapshot = true;
-            let mut stdout = std::io::stdout();
-            writeln!(stdout, "{}", stringify_lossless(&separator_message_event())).unwrap();
-            stdout.flush().unwrap();
-        }
+        let request_type = record_worker_request_effects(&request, &mut include_separator_snapshot);
         let include_messages = include_separator_snapshot && request_type.is_some_and(|kind| kind == "get_messages");
         let is_rename = request_type.is_some_and(|kind| kind == "set_session_name" || kind == "clear_session_name");
         if is_rename && let Ok(path) = std::env::var("PI_SERVER_WORKER_RENAME_CAPTURE") {
@@ -2240,26 +2332,15 @@ fn run_worker() {
         }
         response.insert(
             "data".into(),
-            JsValue::object([
-                ("cwd", JsValue::String(cwd.display().to_string().into())),
-                (
-                    "resumePath",
-                    resume_path
-                        .as_ref()
-                        .map(|value| JsValue::String(value.clone().into()))
-                        .unwrap_or(JsValue::Null),
-                ),
-                (
-                    "name",
-                    name.as_ref()
-                        .map(|value| JsValue::String(value.clone().into()))
-                        .unwrap_or(JsValue::Null),
-                ),
-                ("sessionId", JsValue::String(session_id.clone().into())),
-                ("sessionFile", JsValue::String(session_file.clone().into())),
-                ("testEnv", JsValue::String(test_env.clone().into())),
-                ("request", request),
-            ]),
+            worker_response_data(
+                &cwd,
+                resume_path.as_deref(),
+                name.as_deref(),
+                &session_id,
+                &session_file,
+                &test_env,
+                request,
+            ),
         );
         if include_messages {
             response.insert("data".into(), JsValue::object([("messages", separator_messages())]));
@@ -2285,6 +2366,88 @@ fn run_worker() {
         )
         .expect("retire worker session listener");
     }
+}
+
+fn record_worker_request_effects<'a>(
+    request: &'a JsValue,
+    include_separator_snapshot: &mut bool,
+) -> Option<&'a JsString> {
+    if request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("extension_ui_response"))
+        && let Ok(path) = std::env::var("PI_SERVER_WORKER_ANSWER_CAPTURE")
+    {
+        std::fs::write(path, stringify_lossless(request)).expect("capture direct answer frame");
+    }
+    if request.get("type").and_then(JsValue::as_string) == Some(&JsString::from("stderr")) {
+        let mut stderr = std::io::stderr();
+        stderr
+            .write_all("💥".repeat(10_000).as_bytes())
+            .expect("write worker stderr");
+        stderr.flush().expect("flush worker stderr");
+    }
+    let request_type = request.get("type").and_then(JsValue::as_string);
+    if request_type.is_some_and(|kind| kind == "emit_separator_snapshot") {
+        *include_separator_snapshot = true;
+        let mut stdout = std::io::stdout();
+        writeln!(stdout, "{}", stringify_lossless(&separator_message_event())).unwrap();
+        stdout.flush().unwrap();
+    }
+    request_type
+}
+
+fn emit_worker_question(session_manager: &mut Option<SessionManager>) {
+    session_manager
+        .as_mut()
+        .expect("worker session manager")
+        .append_message(AgentMessage::User(UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Text(JsString::from(POLLED_SESSION_PROMPT)),
+            input_source: None,
+            provider_native: None,
+            timestamp: 1.0,
+        }))
+        .expect("append worker user message");
+    let event = JsValue::object([
+        ("type", JsValue::String("extension_ui_request".into())),
+        ("method", JsValue::String("questions".into())),
+        ("id", JsValue::String("dialog-1".into())),
+        ("toolCallId", JsValue::String("tool-1".into())),
+        ("blocking", JsValue::Bool(true)),
+        (
+            "questions",
+            JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+        ),
+    ]);
+    let mut stdout = std::io::stdout();
+    writeln!(stdout, "{}", stringify_lossless(&event)).expect("write pending question event");
+    stdout.flush().expect("flush pending question event");
+}
+
+fn worker_response_data(
+    cwd: &Path,
+    resume_path: Option<&str>,
+    name: Option<&str>,
+    session_id: &str,
+    session_file: &str,
+    test_env: &str,
+    request: JsValue,
+) -> JsValue {
+    JsValue::object([
+        ("cwd", JsValue::String(cwd.display().to_string().into())),
+        (
+            "resumePath",
+            resume_path
+                .map(|value| JsValue::String(value.into()))
+                .unwrap_or(JsValue::Null),
+        ),
+        (
+            "name",
+            name.map(|value| JsValue::String(value.into())).unwrap_or(JsValue::Null),
+        ),
+        ("sessionId", JsValue::String(session_id.into())),
+        ("sessionFile", JsValue::String(session_file.into())),
+        ("testEnv", JsValue::String(test_env.into())),
+        ("request", request),
+    ])
 }
 
 fn run_signal_worker(markers: &Path, name: &str) {

@@ -361,33 +361,7 @@ async fn build_runtime(
     })
     .await
     .expect("services");
-    let end_turn = pi_coding_agent::core::agent_session::ToolDefinition {
-        name: "end_turn".to_owned(),
-        description: "End the current model turn. Provide a concise reason explaining why the turn is finished."
-            .into(),
-        parameters: pi_coding_agent::core::tools::end_turn::parameters().clone(),
-        prompt_snippet: Some("End the current model turn with a required reason".into()),
-        prompt_guidelines: vec![
-            "Call end_turn only when the task is complete, progress requires user input, or the user explicitly asks you to stop. If work remains and progress is possible, continue working instead of calling end_turn. Assistant text alone does not finish the turn.".into(),
-            "Provide one concise, non-empty reason.".into(),
-        ],
-        approval_required: std::env::var("PI_HARNESS_APPROVAL").as_deref() == Ok("1"),
-        approval_kind: None,
-        tool: Arc::new(EndTurnAgentTool),
-    };
-    let mut active_tools =
-        serde_json::from_str::<Vec<String>>(&optional_env("PI_HARNESS_TOOLS_JSON").unwrap_or_else(|| "[]".to_owned()))
-            .expect("active tool fixture names");
-    let base_tools = if optional_env("PI_HARNESS_BASH_TOOL").as_deref() == Some("1") {
-        active_tools.push("bash".to_owned());
-        vec![pi_coding_agent::core::tools::bash::create_bash_tool(
-            cwd,
-            Default::default(),
-        )]
-    } else {
-        Vec::new()
-    };
-    let tools = (active_tools, base_tools, vec![end_turn]);
+    let tools = harness_tools(cwd);
     let session_manager = SessionManager::create(cwd, Some(session_dir), None).expect("session manager");
     let session = if let Some(timeout) = optional_env("PI_HARNESS_THINKING_TIMEOUT_MS") {
         build_timed_session(
@@ -432,7 +406,61 @@ async fn build_runtime(
     let factory_runtime = services.model_registry.clone();
     let rpc_fixture_enabled = std::env::var_os("PI_HARNESS_RPC_FIXTURE").is_some();
     let factory_loader = resource_loader;
-    let factory: CreateAgentSessionRuntimeFactory = Arc::new(move |options: CreateAgentSessionRuntimeOptions| {
+    let factory = replacement_runtime_factory(factory_runtime, rpc_fixture_enabled, factory_loader, model, tools);
+
+    AgentSessionRuntime::new(
+        session,
+        services,
+        factory,
+        runtime_diagnostics_from_env("PI_HARNESS_RUNTIME_DIAGNOSTICS"),
+        None,
+    )
+}
+
+type HarnessTools = (
+    Vec<String>,
+    Vec<Arc<dyn AgentTool>>,
+    Vec<pi_coding_agent::core::agent_session::ToolDefinition>,
+);
+
+fn harness_tools(cwd: &JsString) -> HarnessTools {
+    let end_turn = pi_coding_agent::core::agent_session::ToolDefinition {
+        name: "end_turn".to_owned(),
+        description: "End the current model turn. Provide a concise reason explaining why the turn is finished."
+            .into(),
+        parameters: pi_coding_agent::core::tools::end_turn::parameters().clone(),
+        prompt_snippet: Some("End the current model turn with a required reason".into()),
+        prompt_guidelines: vec![
+            "Call end_turn only when the task is complete, progress requires user input, or the user explicitly asks you to stop. If work remains and progress is possible, continue working instead of calling end_turn. Assistant text alone does not finish the turn.".into(),
+            "Provide one concise, non-empty reason.".into(),
+        ],
+        approval_required: std::env::var("PI_HARNESS_APPROVAL").as_deref() == Ok("1"),
+        approval_kind: None,
+        tool: Arc::new(EndTurnAgentTool),
+    };
+    let mut active_tools =
+        serde_json::from_str::<Vec<String>>(&optional_env("PI_HARNESS_TOOLS_JSON").unwrap_or_else(|| "[]".to_owned()))
+            .expect("active tool fixture names");
+    let base_tools = if optional_env("PI_HARNESS_BASH_TOOL").as_deref() == Some("1") {
+        active_tools.push("bash".to_owned());
+        vec![pi_coding_agent::core::tools::bash::create_bash_tool(
+            cwd,
+            Default::default(),
+        )]
+    } else {
+        Vec::new()
+    };
+    (active_tools, base_tools, vec![end_turn])
+}
+
+fn replacement_runtime_factory(
+    factory_runtime: ModelRegistry,
+    rpc_fixture_enabled: bool,
+    factory_loader: Arc<dyn pi_coding_agent::core::resource_loader::ResourceLoader>,
+    model: pi_ai::types::Model,
+    tools: HarnessTools,
+) -> CreateAgentSessionRuntimeFactory {
+    Arc::new(move |options: CreateAgentSessionRuntimeOptions| {
         let runtime = factory_runtime.clone();
         let factory_loader = Arc::clone(&factory_loader);
         let model = model.clone();
@@ -495,15 +523,7 @@ async fn build_runtime(
                 model_fallback_message: None,
             })
         })
-    });
-
-    AgentSessionRuntime::new(
-        session,
-        services,
-        factory,
-        runtime_diagnostics_from_env("PI_HARNESS_RUNTIME_DIAGNOSTICS"),
-        None,
-    )
+    })
 }
 
 async fn run_main_fixture(handle: &FauxProviderHandle) -> i32 {

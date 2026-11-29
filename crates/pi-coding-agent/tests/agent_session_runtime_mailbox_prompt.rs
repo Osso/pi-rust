@@ -81,7 +81,7 @@ async fn queued_prompt_does_not_complete_an_active_steered_turn() {
     assert_eq!(actual, expected["value"]);
 }
 
-fn enqueue_initial_steering(env: &TestEnv, store: &MultiAgentStore, running_id: &JsString) {
+fn enqueue_initial_steering(env: &TestEnv, store: &Arc<MultiAgentStore>, running_id: &JsString) {
     let sender = RuntimeMailboxAddress {
         agent_id: None,
         session_id: session_id(env),

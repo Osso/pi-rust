@@ -206,11 +206,61 @@ async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
     let callback_registry = registry.clone();
     let callback_abort = abort.clone();
     let mode = input["mode"].as_string().unwrap().to_utf8().unwrap();
+    let on_update =
+        bash_lifecycle_update_callback(root, mode, captures, update_frames, callback_registry, callback_abort);
+    let mut params = json!({"command":input["command"]});
+    if let Some(timeout) = input.get("timeout") {
+        params["timeout"] = timeout.clone();
+    }
+    let result = match tool
+        .execute("runner".into(), params, Some(abort.signal()), on_update, None)
+        .await
+    {
+        Ok(value) => json!({"ok":true,"value":js_json::to_value(&value).unwrap()}),
+        Err(error) => json!({"ok":false,"error":error.message}),
+    };
+    let mut actual = json!({"result":result,"synchronous":synchronous.lock().unwrap().clone(),"updates":updates.lock().unwrap().clone(),"hasRunningAfter":registry.has_running()});
+    if let Some(job) = result["value"]["details"]["backgroundJobId"].as_string() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(agent) = lifecycle.observe(job).unwrap()
+                && !is_active_lifecycle(agent.lifecycle)
+            {
+                actual["terminal"] = js_json::to_value(&agent.lifecycle).unwrap();
+                break;
+            }
+            assert!(Instant::now() < deadline, "detached runner did not terminate");
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+    if input["mode"].as_string().unwrap() == "abort-term-resistant" {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        actual["payloadSurvived"] = json!(root.join("abort-survived").exists());
+    }
+    if input["mode"] == json!("detach-intent-observed") {
+        let output = root.join("detached-jobs/session/bash_1/output.log");
+        let contains_released_output = std::fs::read_to_string(output)
+            .map(|text| text.contains("released payload output"))
+            .unwrap_or(false);
+        actual["activationIntentPresentDuringRegistration"] = json!(activation_intent_observed.load(Ordering::SeqCst));
+        actual["payloadOutputContainsReleased"] = json!(contains_released_output);
+    }
+    actual
+}
+
+fn bash_lifecycle_update_callback(
+    root: &Path,
+    mode: String,
+    captures: Arc<Mutex<Vec<JsValue>>>,
+    update_frames: Arc<Mutex<Vec<JsValue>>>,
+    callback_registry: Arc<BashToolDetachRegistry>,
+    callback_abort: AbortController,
+) -> pi_agent_core::agent::types::AgentToolUpdateCallback {
     let activation = root.join("detached-jobs/session/bash_1/activation.json");
     let release_path = root.join("release");
     let completion_path = root.join("detached-jobs/session/bash_1/foreground-completed");
     let fired = AtomicBool::new(false);
-    let on_update = Arc::new(move |update: pi_agent_core::agent::AgentToolResult| {
+    Arc::new(move |update: pi_agent_core::agent::AgentToolResult| {
         let text = JsString::join(
             update.content.iter().filter_map(|entry| match entry {
                 pi_ai::types::TextOrImageContent::Text(text) => Some(&text.text),
@@ -275,45 +325,7 @@ async fn execute_case(root: &Path, input: &JsValue) -> JsValue {
             }
         }
         Ok(())
-    });
-    let mut params = json!({"command":input["command"]});
-    if let Some(timeout) = input.get("timeout") {
-        params["timeout"] = timeout.clone();
-    }
-    let result = match tool
-        .execute("runner".into(), params, Some(abort.signal()), on_update, None)
-        .await
-    {
-        Ok(value) => json!({"ok":true,"value":js_json::to_value(&value).unwrap()}),
-        Err(error) => json!({"ok":false,"error":error.message}),
-    };
-    let mut actual = json!({"result":result,"synchronous":synchronous.lock().unwrap().clone(),"updates":updates.lock().unwrap().clone(),"hasRunningAfter":registry.has_running()});
-    if let Some(job) = result["value"]["details"]["backgroundJobId"].as_string() {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Some(agent) = lifecycle.observe(job).unwrap()
-                && !is_active_lifecycle(agent.lifecycle)
-            {
-                actual["terminal"] = js_json::to_value(&agent.lifecycle).unwrap();
-                break;
-            }
-            assert!(Instant::now() < deadline, "detached runner did not terminate");
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    }
-    if input["mode"].as_string().unwrap() == "abort-term-resistant" {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        actual["payloadSurvived"] = json!(root.join("abort-survived").exists());
-    }
-    if input["mode"] == json!("detach-intent-observed") {
-        let output = root.join("detached-jobs/session/bash_1/output.log");
-        let contains_released_output = std::fs::read_to_string(output)
-            .map(|text| text.contains("released payload output"))
-            .unwrap_or(false);
-        actual["activationIntentPresentDuringRegistration"] = json!(activation_intent_observed.load(Ordering::SeqCst));
-        actual["payloadOutputContainsReleased"] = json!(contains_released_output);
-    }
-    actual
+    })
 }
 fn normalize(value: &JsValue, root: &JsString) -> JsValue {
     match value {
