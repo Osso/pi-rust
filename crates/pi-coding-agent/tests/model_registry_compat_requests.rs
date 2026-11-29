@@ -310,7 +310,7 @@ async fn capture_compat_request(
         response,
         status: 200,
     });
-    let actual = if let Some(model) = registry.find("local", model_id) {
+    if let Some(model) = registry.find("local", model_id) {
         let ResolvedRequestAuth::Ok { api_key, headers, env } = registry.get_api_key_and_headers(&model).await.unwrap()
         else {
             panic!("fixture auth must resolve");
@@ -370,8 +370,7 @@ async fn capture_compat_request(
         js_json!({"error":registry.get_error(),"requests":capture.requests.lock().unwrap().clone(),"errorMessage":result.error_message,"stopReason":result.stop_reason})
     } else {
         js_json!({"error":registry.get_error(),"requests":[],"modelMissing":true})
-    };
-    actual
+    }
 }
 
 fn compat_api_for_name(name: &str) -> &'static str {

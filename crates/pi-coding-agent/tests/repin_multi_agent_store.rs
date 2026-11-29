@@ -573,7 +573,7 @@ async fn main_child_mailbox_persistence_and_parent_ipc_match_frozen_both_ways() 
 }
 
 fn send_and_assert_native_child(
-    native_store: &MultiAgentStore,
+    native_store: &Arc<MultiAgentStore>,
     context: &pi_coding_agent::core::extensions::ExtensionContext,
 ) -> pi_agent_core::agent::types::AgentToolResult {
     let params = SendAgentMessageParams {

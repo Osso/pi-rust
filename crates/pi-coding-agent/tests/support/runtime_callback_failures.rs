@@ -221,7 +221,7 @@ fn observe_callback_rebind(harness: &Harness, calls: &Arc<Mutex<Vec<String>>>) {
 
 async fn observe_callback_creation(calls: &Arc<Mutex<Vec<String>>>) -> Harness {
     let events = calls.clone();
-    let harness = build_harness_with_runtime_observer(
+    build_harness_with_runtime_observer(
         false,
         false,
         false,
@@ -235,8 +235,7 @@ async fn observe_callback_creation(calls: &Arc<Mutex<Vec<String>>>) -> Harness {
         false,
         Vec::new(),
     )
-    .await;
-    harness
+    .await
 }
 
 #[tokio::test]

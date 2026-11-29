@@ -280,10 +280,9 @@ fn run_filesystem_step(cwd: &str, step: &Value) -> Value {
     }
 }
 
-fn bind_compaction_fixture(
-    runner: &mut ExtensionRunner,
-    request: &Value,
-) -> (Arc<Mutex<Option<ContextUsage>>>, Arc<Mutex<Vec<Value>>>) {
+type CompactionFixtureState = (Arc<Mutex<Option<ContextUsage>>>, Arc<Mutex<Vec<Value>>>);
+
+fn bind_compaction_fixture(runner: &mut ExtensionRunner, request: &Value) -> CompactionFixtureState {
     let usage = Arc::new(Mutex::new(None));
     let mut context = support::context_actions();
     let tokens = usage.clone();

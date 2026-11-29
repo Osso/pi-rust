@@ -388,8 +388,7 @@ fn mount_stack_overlay(
     .unwrap();
     component.handle_input(&JsString::from("\r"));
     component.dispose();
-    let value = value.borrow().clone();
-    value
+    value.borrow().clone()
 }
 
 async fn drive_overlay_script(

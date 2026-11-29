@@ -956,7 +956,7 @@ pub(crate) fn bidirectional() {
 fn assert_concurrent_manager_writes(
     rust: &mut SettingsManager,
     oracle: &mut oracle::TsOracle,
-    ask: &impl Fn(&mut oracle::TsOracle, Vec<Value>) -> Value,
+    ask: &(impl Fn(&mut oracle::TsOracle, Vec<Value>) -> Value + Sync),
     agent: &Path,
     saved: &Value,
 ) {

@@ -499,11 +499,9 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
     fs::remove_dir_all(dir).unwrap();
 }
 
-fn register_pool_rotation_provider(
-    registry: &ModelRegistry,
-    api: &str,
-    calls: &Arc<Mutex<Vec<(String, Option<JsString>)>>>,
-) {
+type PoolProviderCalls = Arc<Mutex<Vec<(String, Option<JsString>)>>>;
+
+fn register_pool_rotation_provider(registry: &ModelRegistry, api: &str, calls: &PoolProviderCalls) {
     let captured = Arc::clone(calls);
     registry
         .register_provider(

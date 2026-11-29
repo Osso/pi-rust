@@ -192,7 +192,7 @@ async fn dispatch(temp_dir: &str) -> Value {
 
 async fn dispatch_extension_a(runtime: &ExtensionRuntime, temp_dir: &str, logs: &Arc<Mutex<Vec<String>>>) -> Extension {
     let l = Arc::clone(logs);
-    let a = support::extension(runtime, temp_dir, &path_in(temp_dir, "a.ts"), move |api| {
+    support::extension(runtime, temp_dir, &path_in(temp_dir, "a.ts"), move |api| {
         let l1 = Arc::clone(&l);
         api.on_agent_start(h!(AgentStartEvent, [l1], |_e, _c| {
             support::log(&l1, "e1:agent_start");
@@ -245,8 +245,7 @@ async fn dispatch_extension_a(runtime: &ExtensionRuntime, temp_dir: &str, logs: 
         .unwrap();
         register_dispatch_input_and_tool_handlers(api, &l1);
     })
-    .await;
-    a
+    .await
 }
 
 fn register_dispatch_input_and_tool_handlers(api: &ExtensionApi, logs: &Arc<Mutex<Vec<String>>>) {
@@ -298,7 +297,7 @@ fn register_dispatch_input_and_tool_handlers(api: &ExtensionApi, logs: &Arc<Mute
 
 async fn dispatch_extension_b(runtime: &ExtensionRuntime, temp_dir: &str, logs: &Arc<Mutex<Vec<String>>>) -> Extension {
     let l = Arc::clone(logs);
-    let b = support::extension(runtime, temp_dir, &path_in(temp_dir, "b.ts"), move |api| {
+    support::extension(runtime, temp_dir, &path_in(temp_dir, "b.ts"), move |api| {
         let l1 = Arc::clone(&l);
         api.on_agent_start(h!(AgentStartEvent, [l1], |_e, _c| {
             support::log(&l1, "e2:agent_start");
@@ -351,8 +350,7 @@ async fn dispatch_extension_b(runtime: &ExtensionRuntime, temp_dir: &str, logs: 
         .unwrap();
         api.on_message_end(h!(MessageEndEvent, |_e, _c| Ok(None))).unwrap();
     })
-    .await;
-    b
+    .await
 }
 
 async fn errors_scenario(temp_dir: &str) -> Value {
@@ -917,7 +915,7 @@ async fn session_event_extension(
     logs: &Arc<Mutex<Vec<String>>>,
 ) -> Extension {
     let l = Arc::clone(logs);
-    let a = support::extension(runtime, temp_dir, &path_in(temp_dir, "a.ts"), move |api| {
+    support::extension(runtime, temp_dir, &path_in(temp_dir, "a.ts"), move |api| {
         let l1 = Arc::clone(&l);
         api.on_session_before_switch(h!(SessionBeforeSwitchEvent, [l1], |_e, _c| {
             support::log(&l1, "switch:a");
@@ -997,8 +995,7 @@ async fn session_event_extension(
         }))
         .unwrap();
     })
-    .await;
-    a
+    .await
 }
 
 async fn mutations_scenario(temp_dir: &str) -> Value {

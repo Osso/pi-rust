@@ -206,7 +206,7 @@ pub async fn compare(
             .borrow_mut()
             .render(request["callWidth"].as_u64().unwrap_or(80) as usize)
     };
-    let fallback = render_form_fallbacks(&render_tool_result);
+    let fallback = render_form_fallbacks(render_tool_result);
     let extra_results = request["renderCases"]
         .as_array()
         .into_iter()
@@ -244,7 +244,7 @@ fn render_form_fallbacks(
 
 async fn load_form_extension(name: &str, register: fn(&ExtensionApi) -> Result<(), HandlerError>) -> Extension {
     let runtime = create_extension_runtime();
-    let extension = load_extension_from_factory(
+    load_extension_from_factory(
         Arc::new(move |api| {
             let result = register(api);
             Box::pin(async move { result })
@@ -255,8 +255,7 @@ async fn load_form_extension(name: &str, register: fn(&ExtensionApi) -> Result<(
         &JsString::from(name),
     )
     .await
-    .unwrap();
-    extension
+    .unwrap()
 }
 fn assert_equal(actual: &JsValue, expected: &JsValue, path: &str) {
     match (actual, expected) {

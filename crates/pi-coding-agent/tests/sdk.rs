@@ -1090,8 +1090,7 @@ fn create_header_pool_registry(directory: &std::path::Path, api: &str) -> ModelR
             json!({"type":"api_key","key":"second-key","env":{"MEMBER":"second","SHARED":"member"}}),
         ),
     ]));
-    let registry = ModelRegistry::create(auth_storage, Some(models_path.to_str().unwrap().into())).unwrap();
-    registry
+    ModelRegistry::create(auth_storage, Some(models_path.to_str().unwrap().into())).unwrap()
 }
 
 #[tokio::test]
