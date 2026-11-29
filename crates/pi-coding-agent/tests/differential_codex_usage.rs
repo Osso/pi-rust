@@ -178,60 +178,7 @@ async fn run_command_case(input: &Value, expires: f64) -> Value {
     ));
     let runtime = create_extension_runtime();
     let extension = load(&runtime, Arc::clone(&stub), input.get("bridge").map(JsValue::from)).await;
-    let mut options = HarnessOptions::new("/repo");
-    if let Some(model) = input.get("model").filter(|model| !model.is_null()) {
-        let mut model_value = test_model(false);
-        model_value.api = model
-            .get("api")
-            .and_then(Value::as_str)
-            .unwrap_or("openai-codex-responses")
-            .to_owned();
-        model_value.provider = model
-            .get("provider")
-            .and_then(Value::as_str)
-            .unwrap_or("openai-codex")
-            .to_owned();
-        options.auth = input
-            .get("token")
-            .filter(|token| !token.is_null())
-            .and_then(Value::as_object)
-            .and_then(|claims| {
-                let token = token_with_claims(&Value::Object(claims.clone()));
-                auth_for(&model_value.provider, &token, expires)
-            });
-        options.model = Some(model_value);
-    } else {
-        options.auth = input
-            .get("token")
-            .filter(|token| !token.is_null())
-            .and_then(Value::as_object)
-            .and_then(|claims| {
-                let token = token_with_claims(&Value::Object(claims.clone()));
-                auth_for("openai-codex", &token, expires)
-            });
-    }
-    let provider = input
-        .get("model")
-        .and_then(|model| model.get("provider"))
-        .and_then(Value::as_str)
-        .unwrap_or("openai-codex");
-    if let Some(stored_email) = input.get("storedEmail") {
-        options
-            .auth
-            .as_mut()
-            .unwrap()
-            .get_mut(&JsString::from(provider))
-            .unwrap()
-            .as_object_mut()
-            .unwrap()
-            .insert("email".into(), JsValue::from(stored_email));
-    }
-    let runtime_token = if input.get("runtimeOnly").and_then(Value::as_bool) == Some(true) {
-        options.auth = None;
-        Some(token_with_claims(input.get("token").unwrap()))
-    } else {
-        None
-    };
+    let (options, provider, runtime_token) = usage_harness_options(input, expires);
     let harness = Harness::new(vec![extension.clone()], runtime, options).await;
     if let Some(token) = runtime_token {
         harness
@@ -287,6 +234,64 @@ async fn run_command_case(input: &Value, expires: f64) -> Value {
         "messages": messages,
         "requests": requests,
     })
+}
+
+fn usage_harness_options(input: &Value, expires: f64) -> (HarnessOptions, &str, Option<String>) {
+    let mut options = HarnessOptions::new("/repo");
+    if let Some(model) = input.get("model").filter(|model| !model.is_null()) {
+        let mut model_value = test_model(false);
+        model_value.api = model
+            .get("api")
+            .and_then(Value::as_str)
+            .unwrap_or("openai-codex-responses")
+            .to_owned();
+        model_value.provider = model
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("openai-codex")
+            .to_owned();
+        options.auth = input
+            .get("token")
+            .filter(|token| !token.is_null())
+            .and_then(Value::as_object)
+            .and_then(|claims| {
+                let token = token_with_claims(&Value::Object(claims.clone()));
+                auth_for(&model_value.provider, &token, expires)
+            });
+        options.model = Some(model_value);
+    } else {
+        options.auth = input
+            .get("token")
+            .filter(|token| !token.is_null())
+            .and_then(Value::as_object)
+            .and_then(|claims| {
+                let token = token_with_claims(&Value::Object(claims.clone()));
+                auth_for("openai-codex", &token, expires)
+            });
+    }
+    let provider = input
+        .get("model")
+        .and_then(|model| model.get("provider"))
+        .and_then(Value::as_str)
+        .unwrap_or("openai-codex");
+    if let Some(stored_email) = input.get("storedEmail") {
+        options
+            .auth
+            .as_mut()
+            .unwrap()
+            .get_mut(&JsString::from(provider))
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("email".into(), JsValue::from(stored_email));
+    }
+    let runtime_token = if input.get("runtimeOnly").and_then(Value::as_bool) == Some(true) {
+        options.auth = None;
+        Some(token_with_claims(input.get("token").unwrap()))
+    } else {
+        None
+    };
+    (options, provider, runtime_token)
 }
 
 async fn rust_results(cases: &[Value], expires: f64) -> Vec<Value> {
@@ -374,6 +379,32 @@ fn return_value_into_map(output: &mut Map<String, Value>, value: Value) {
 
 #[tokio::test]
 async fn differential_codex_usage() {
+    let (base_payload, usage_with_identity, token_claims) = codex_usage_fixture_payloads();
+    let cases = codex_usage_cases(base_payload, usage_with_identity, token_claims);
+    let mut ts = TsOracle::spawn("codex-usage-oracle.ts", SOURCE);
+    let expires = pi_js_compat::date::js_now_millis() + 3_600_000.0;
+    let response = ts.request(&json!({"id": 1, "operation": "cases", "cases": cases,"expires":expires}));
+    assert_eq!(response["ok"], true, "oracle failed: {response}");
+    let expected: Vec<Value> = serde_json::from_value(response["output"]["results"].clone()).expect("oracle results");
+    let actual = rust_results(&cases, expires).await;
+    assert_eq!(actual.len(), expected.len());
+    for (index, (actual, expected)) in actual.iter().zip(expected.iter()).enumerate() {
+        assert_eq!(
+            actual,
+            expected,
+            "case {index} ({}) mismatch\nactual:\n{}\nexpected:\n{}",
+            cases[index]["name"],
+            serde_json::to_string_pretty(actual).unwrap(),
+            serde_json::to_string_pretty(expected).unwrap()
+        );
+        if cases[index]["name"] == "command-usage" {
+            assert!(actual["error"].is_null());
+            assert_eq!(actual["requests"].as_array().unwrap().len(), 1);
+        }
+    }
+}
+
+fn codex_usage_fixture_payloads() -> (Value, Value, Value) {
     let base_payload = json!({
         "plan_type": "pro",
         "rate_limit": {
@@ -400,7 +431,11 @@ async fn differential_codex_usage() {
         "https://api.openai.com/auth": {"chatgpt_account_id": "acct_123"},
         "email": "user@example.com"
     });
-    let cases = vec![
+    (base_payload, usage_with_identity, token_claims)
+}
+
+fn codex_usage_cases(base_payload: Value, usage_with_identity: Value, token_claims: Value) -> Vec<Value> {
+    vec![
         json!({"name": "map-base", "kind": "map", "payload": base_payload}),
         json!({"name": "map-missing-percent", "kind": "map", "payload": {"rate_limit":{"primary_window":{"limit_window_seconds":18000}}}}),
         json!({"name":"map-empty-metered-feature", "kind":"map", "payload":{"additional_rate_limits":[{"metered_feature":""}]}}),
@@ -478,28 +513,7 @@ async fn differential_codex_usage() {
         json!({"name": "command-gc-provider", "kind": "command", "args": "", "model": {"api": "openai-codex-responses", "provider": "openai-codex-gc"}, "token": token_claims, "responses": [
             {"status": 200, "statusText": "", "body": base_payload.to_string()}
         ]}),
-    ];
-    let mut ts = TsOracle::spawn("codex-usage-oracle.ts", SOURCE);
-    let expires = pi_js_compat::date::js_now_millis() + 3_600_000.0;
-    let response = ts.request(&json!({"id": 1, "operation": "cases", "cases": cases,"expires":expires}));
-    assert_eq!(response["ok"], true, "oracle failed: {response}");
-    let expected: Vec<Value> = serde_json::from_value(response["output"]["results"].clone()).expect("oracle results");
-    let actual = rust_results(&cases, expires).await;
-    assert_eq!(actual.len(), expected.len());
-    for (index, (actual, expected)) in actual.iter().zip(expected.iter()).enumerate() {
-        assert_eq!(
-            actual,
-            expected,
-            "case {index} ({}) mismatch\nactual:\n{}\nexpected:\n{}",
-            cases[index]["name"],
-            serde_json::to_string_pretty(actual).unwrap(),
-            serde_json::to_string_pretty(expected).unwrap()
-        );
-        if cases[index]["name"] == "command-usage" {
-            assert!(actual["error"].is_null());
-            assert_eq!(actual["requests"].as_array().unwrap().len(), 1);
-        }
-    }
+    ]
 }
 
 #[tokio::test]

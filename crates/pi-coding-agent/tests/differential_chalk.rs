@@ -244,6 +244,17 @@ struct Scenario {
 }
 
 fn detection_scenarios() -> Vec<Scenario> {
+    [
+        terminal_detection_scenarios(),
+        color_override_scenarios(),
+        ci_detection_scenarios(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn terminal_detection_scenarios() -> Vec<Scenario> {
     vec![
         scenario("bare", &[], &[]),
         scenario("term dumb", &[("TERM", "dumb")], &[]),
@@ -301,6 +312,11 @@ fn detection_scenarios() -> Vec<Scenario> {
             ],
             &[],
         ),
+    ]
+}
+
+fn color_override_scenarios() -> Vec<Scenario> {
+    vec![
         scenario("force 1", &[("FORCE_COLOR", "1")], &[]),
         scenario("force 0", &[("FORCE_COLOR", "0")], &[]),
         scenario("force 2", &[("FORCE_COLOR", "2")], &[]),
@@ -339,6 +355,11 @@ fn detection_scenarios() -> Vec<Scenario> {
         scenario("flag no color then 256", &[], &["--no-color", "--color=256"]),
         scenario("force beats no color flag", &[("FORCE_COLOR", "1")], &["--no-color"]),
         scenario("force zero beats 16m flag", &[("FORCE_COLOR", "0")], &["--color=16m"]),
+    ]
+}
+
+fn ci_detection_scenarios() -> Vec<Scenario> {
+    vec![
         scenario("ci", &[("CI", "1")], &[]),
         scenario("github actions", &[("CI", "1"), ("GITHUB_ACTIONS", "1")], &[]),
         scenario("gitea actions", &[("CI", "1"), ("GITEA_ACTIONS", "1")], &[]),
