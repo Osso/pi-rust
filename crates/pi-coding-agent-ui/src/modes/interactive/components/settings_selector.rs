@@ -805,89 +805,7 @@ impl SettingsSelectorComponent {
         let mut items = base_items(&config, &callbacks, &follow_up_key, current_warnings.clone());
 
         insert_image_settings(&mut items, &config, supports_images);
-        insert_after(
-            &mut items,
-            "block-images",
-            boolean_setting(
-                "skill-commands",
-                "Skill commands",
-                "Register skills as /skill:name commands",
-                config.enable_skill_commands,
-            ),
-        );
-        insert_after(
-            &mut items,
-            "skill-commands",
-            boolean_setting(
-                "show-hardware-cursor",
-                "Show hardware cursor",
-                "Show the terminal cursor while still positioning it for IME support",
-                config.show_hardware_cursor,
-            ),
-        );
-        insert_after(
-            &mut items,
-            "show-hardware-cursor",
-            SettingItem {
-                id: "editor-padding".into(),
-                label: "Editor padding".into(),
-                description: Some("Horizontal padding for input editor (0-3)".into()),
-                current_value: js_number_to_string(config.editor_padding_x).into(),
-                values: Some(vec!["0".into(), "1".into(), "2".into(), "3".into()]),
-                submenu: None,
-            },
-        );
-        insert_after(
-            &mut items,
-            "editor-padding",
-            SettingItem {
-                id: "output-padding".into(),
-                label: "Output padding".into(),
-                description: Some("Horizontal padding for user messages, assistant messages, and thinking".into()),
-                current_value: js_format!("{}", config.output_pad),
-                values: Some(vec!["0".into(), "1".into()]),
-                submenu: None,
-            },
-        );
-        insert_after(
-            &mut items,
-            "output-padding",
-            SettingItem {
-                id: "autocomplete-max-visible".into(),
-                label: "Autocomplete max items".into(),
-                description: Some("Max visible items in autocomplete dropdown (3-20)".into()),
-                current_value: js_number_to_string(config.autocomplete_max_visible).into(),
-                values: Some(vec![
-                    "3".into(),
-                    "5".into(),
-                    "7".into(),
-                    "10".into(),
-                    "15".into(),
-                    "20".into(),
-                ]),
-                submenu: None,
-            },
-        );
-        insert_after(
-            &mut items,
-            "autocomplete-max-visible",
-            boolean_setting(
-                "clear-on-shrink",
-                "Clear on shrink",
-                "Clear empty rows when content shrinks (may cause flicker)",
-                config.clear_on_shrink,
-            ),
-        );
-        insert_after(
-            &mut items,
-            "clear-on-shrink",
-            boolean_setting(
-                "terminal-progress",
-                "Terminal progress",
-                "Show OSC 9;4 progress indicators in the terminal tab bar",
-                config.show_terminal_progress,
-            ),
-        );
+        insert_editor_and_terminal_settings(&mut items, &config);
 
         let settings_list = SettingsList::new(
             items,
@@ -1176,6 +1094,92 @@ fn display_and_navigation_settings(config: &SettingsConfig) -> [SettingItem; 10]
             submenu: None,
         },
     ]
+}
+
+fn insert_editor_and_terminal_settings(items: &mut Vec<SettingItem>, config: &SettingsConfig) {
+    insert_after(
+        items,
+        "block-images",
+        boolean_setting(
+            "skill-commands",
+            "Skill commands",
+            "Register skills as /skill:name commands",
+            config.enable_skill_commands,
+        ),
+    );
+    insert_after(
+        items,
+        "skill-commands",
+        boolean_setting(
+            "show-hardware-cursor",
+            "Show hardware cursor",
+            "Show the terminal cursor while still positioning it for IME support",
+            config.show_hardware_cursor,
+        ),
+    );
+    insert_after(
+        items,
+        "show-hardware-cursor",
+        SettingItem {
+            id: "editor-padding".into(),
+            label: "Editor padding".into(),
+            description: Some("Horizontal padding for input editor (0-3)".into()),
+            current_value: js_number_to_string(config.editor_padding_x).into(),
+            values: Some(vec!["0".into(), "1".into(), "2".into(), "3".into()]),
+            submenu: None,
+        },
+    );
+    insert_after(
+        items,
+        "editor-padding",
+        SettingItem {
+            id: "output-padding".into(),
+            label: "Output padding".into(),
+            description: Some("Horizontal padding for user messages, assistant messages, and thinking".into()),
+            current_value: js_format!("{}", config.output_pad),
+            values: Some(vec!["0".into(), "1".into()]),
+            submenu: None,
+        },
+    );
+    insert_after(
+        items,
+        "output-padding",
+        SettingItem {
+            id: "autocomplete-max-visible".into(),
+            label: "Autocomplete max items".into(),
+            description: Some("Max visible items in autocomplete dropdown (3-20)".into()),
+            current_value: js_number_to_string(config.autocomplete_max_visible).into(),
+            values: Some(vec![
+                "3".into(),
+                "5".into(),
+                "7".into(),
+                "10".into(),
+                "15".into(),
+                "20".into(),
+            ]),
+            submenu: None,
+        },
+    );
+    insert_after(
+        items,
+        "autocomplete-max-visible",
+        boolean_setting(
+            "clear-on-shrink",
+            "Clear on shrink",
+            "Clear empty rows when content shrinks (may cause flicker)",
+            config.clear_on_shrink,
+        ),
+    );
+    insert_after(
+        items,
+        "clear-on-shrink",
+        boolean_setting(
+            "terminal-progress",
+            "Terminal progress",
+            "Show OSC 9;4 progress indicators in the terminal tab bar",
+            config.show_terminal_progress,
+        ),
+    );
 }
 
 fn insert_image_settings(items: &mut Vec<SettingItem>, config: &SettingsConfig, supports_images: bool) {

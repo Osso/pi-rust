@@ -1372,9 +1372,13 @@ impl TreeList {
             } else if let Some(on_cancel) = &self.on_cancel {
                 on_cancel();
             }
-        } else if self.handle_filter_key(key_data, &keybindings) {
-            return;
-        } else if keybindings.matches(key_data, "tui.editor.deleteCharBackward") {
+        } else if !self.handle_filter_key(key_data, &keybindings) {
+            self.handle_search_and_label_key(key_data, &keybindings);
+        }
+    }
+
+    fn handle_search_and_label_key(&mut self, key_data: &JsString, keybindings: &KeybindingsManager) {
+        if keybindings.matches(key_data, "tui.editor.deleteCharBackward") {
             if !self.search_query.is_empty() {
                 self.search_query = self.search_query.slice(0, self.search_query.len().saturating_sub(1));
                 self.folded_nodes.clear();
