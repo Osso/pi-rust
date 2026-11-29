@@ -897,6 +897,16 @@ fn rpc_external_core_boundaries_reject_instead_of_coercing_or_dropping() {
         image,
         &json!({"type":"image","data":"YQ==","mimeType":"image/png","extra":1})
     );
+    assert_rpc_image_scalar_errors(&mut session);
+    let (source, native) = session.command(json!({"id":"still-alive","type":"get_state"}));
+    session.assert_same(&source, &native);
+    let (_, source_code, source_error) = session.ts.finish();
+    let (_, native_code, native_error) = session.rust.finish();
+    assert_eq!(source_code, native_code);
+    assert_eq!(source_error, native_error);
+}
+
+fn assert_rpc_image_scalar_errors(session: &mut Session) {
     for (index, field) in ["data", "mimeType"].into_iter().enumerate() {
         let id = format!("image-scalar-{index}");
         let image = if field == "data" {
@@ -915,12 +925,6 @@ fn rpc_external_core_boundaries_reject_instead_of_coercing_or_dropping() {
                 .contains(&format!("prompt.images[0].{field}"))
         );
     }
-    let (source, native) = session.command(json!({"id":"still-alive","type":"get_state"}));
-    session.assert_same(&source, &native);
-    let (_, source_code, source_error) = session.ts.finish();
-    let (_, native_code, native_error) = session.rust.finish();
-    assert_eq!(source_code, native_code);
-    assert_eq!(source_error, native_error);
 }
 
 #[test]
@@ -2063,31 +2067,7 @@ fn rpc_clear_queue_returns_and_removes_queued_messages() {
 fn rpc_mode_matches_the_pinned_typescript_source() {
     let (mut session, _root) = Session::start();
 
-    let static_commands = [
-        json!({"id": "s1", "type": "get_state"}),
-        json!({"id": "m1", "type": "get_available_models"}),
-        json!({"id": "m2", "type": "set_model", "provider": "faux", "modelId": "faux-1"}),
-        json!({"id": "t1", "type": "set_thinking_level", "level": "off"}),
-        json!({"id": "t2", "type": "cycle_thinking_level"}),
-        json!({"id": "t3", "type": "get_available_thinking_levels"}),
-        json!({"id": "q1", "type": "set_steering_mode", "mode": "all"}),
-        json!({"id": "q2", "type": "set_follow_up_mode", "mode": "one-at-a-time"}),
-        json!({"id": "c1", "type": "set_auto_compaction", "enabled": false}),
-        json!({"id": "r1", "type": "set_auto_retry", "enabled": false}),
-        json!({"id": "r2", "type": "abort_retry"}),
-        json!({"id": "st1", "type": "get_session_stats"}),
-        json!({"id": "msg1", "type": "get_messages"}),
-        json!({"id": "e1", "type": "get_entries"}),
-        json!({"id": "tr1", "type": "get_tree"}),
-        json!({"id": "la1", "type": "get_last_assistant_text"}),
-        json!({"id": "fm1", "type": "get_fork_messages"}),
-        json!({"id": "cmd1", "type": "get_commands"}),
-        json!({"id": "sn1", "type": "set_session_name", "name": "   "}),
-    ];
-    for command in static_commands {
-        let (ts, rust) = session.command(command);
-        session.assert_same(&ts, &rust);
-    }
+    compare_rpc_static_commands(&mut session);
 
     session.send_both(r#"{"id":"p1","type":"prompt","message":"hello"}"#);
     let (ts, rust) = session.response("p1");
@@ -2189,6 +2169,34 @@ fn rpc_mode_matches_the_pinned_typescript_source() {
     let (_, rust_code, rust_stderr) = session.rust.finish();
     assert_eq!(ts_code, rust_code, "exit codes differ");
     assert_eq!(normalizer.normalize(&ts_stderr), normalizer.normalize(&rust_stderr));
+}
+
+fn compare_rpc_static_commands(session: &mut Session) {
+    let static_commands = [
+        json!({"id": "s1", "type": "get_state"}),
+        json!({"id": "m1", "type": "get_available_models"}),
+        json!({"id": "m2", "type": "set_model", "provider": "faux", "modelId": "faux-1"}),
+        json!({"id": "t1", "type": "set_thinking_level", "level": "off"}),
+        json!({"id": "t2", "type": "cycle_thinking_level"}),
+        json!({"id": "t3", "type": "get_available_thinking_levels"}),
+        json!({"id": "q1", "type": "set_steering_mode", "mode": "all"}),
+        json!({"id": "q2", "type": "set_follow_up_mode", "mode": "one-at-a-time"}),
+        json!({"id": "c1", "type": "set_auto_compaction", "enabled": false}),
+        json!({"id": "r1", "type": "set_auto_retry", "enabled": false}),
+        json!({"id": "r2", "type": "abort_retry"}),
+        json!({"id": "st1", "type": "get_session_stats"}),
+        json!({"id": "msg1", "type": "get_messages"}),
+        json!({"id": "e1", "type": "get_entries"}),
+        json!({"id": "tr1", "type": "get_tree"}),
+        json!({"id": "la1", "type": "get_last_assistant_text"}),
+        json!({"id": "fm1", "type": "get_fork_messages"}),
+        json!({"id": "cmd1", "type": "get_commands"}),
+        json!({"id": "sn1", "type": "set_session_name", "name": "   "}),
+    ];
+    for command in static_commands {
+        let (ts, rust) = session.command(command);
+        session.assert_same(&ts, &rust);
+    }
 }
 
 // AGENTS.md approved2026-10-23: async faux-factory abort microtasks need not reproduce

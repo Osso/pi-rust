@@ -300,6 +300,54 @@ fn scoped_model_public_state_and_failure_sequences_match_frozen() {
     );
     inherited["children"] = json!(true);
     pi_coding_agent::utils::uncaught::install_uncaught_handler();
+    let mut cases = scoped_model_state_cases(base, custom_cancel, inherited);
+    append_scoped_model_failure_and_edge_cases(&mut cases);
+    let mut oracle = oracle::TsOracle::spawn("scoped-models-selector-oracle.ts", "packages/coding-agent/src");
+    let mut mismatches = Vec::new();
+    for (name, request) in cases {
+        let expected = oracle.request(&request);
+        assert_eq!(expected["ok"], true, "source {name}: {expected}");
+        let actual = native(&request, false);
+        let expected = &expected["output"];
+        if actual != *expected {
+            let index = actual
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(expected.as_array().unwrap())
+                .position(|(actual, expected)| actual != expected)
+                .unwrap();
+            let fields: Vec<_> = ["lines", "children", "search", "events", "focused", "error"]
+                .into_iter()
+                .filter(|field| actual[index][field] != expected[index][field])
+                .collect();
+            eprintln!(
+                "{name}: first differing step {index}; fields {fields:?}; source error {} / native error {}",
+                expected[index]["error"], actual[index]["error"]
+            );
+            for field in ["lines", "children"] {
+                if let (Some(actual_lines), Some(expected_lines)) =
+                    (actual[index][field].as_array(), expected[index][field].as_array())
+                {
+                    for (line, (actual, expected)) in actual_lines.iter().zip(expected_lines).enumerate() {
+                        if actual != expected {
+                            eprintln!(
+                                "first {field} line {line}: source {:?} / native {:?}",
+                                units(expected),
+                                units(actual)
+                            );
+                            break;
+                        }
+                    }
+                }
+            }
+            mismatches.push(name);
+        }
+    }
+    assert!(mismatches.is_empty(), "source/native mismatches: {mismatches:?}");
+}
+
+fn scoped_model_state_cases(base: Vec<Value>, custom_cancel: Value, inherited: Value) -> Vec<(&'static str, Value)> {
     let mut cases = vec![
         (
             "duplicate-model-last-write",
@@ -370,6 +418,10 @@ fn scoped_model_public_state_and_failure_sequences_match_frozen() {
             ),
         ));
     }
+    cases
+}
+
+fn append_scoped_model_failure_and_edge_cases(cases: &mut Vec<(&'static str, Value)>) {
     for kind in ["change", "persist", "cancel"] {
         let mut failure = request(
             vec![fixture("a", "Alpha"), fixture("b", "Beta")],
@@ -417,49 +469,6 @@ fn scoped_model_public_state_and_failure_sequences_match_frozen() {
     );
     many["width"] = json!(24);
     cases.push(("scroll-and-wrap-narrow", many));
-    let mut oracle = oracle::TsOracle::spawn("scoped-models-selector-oracle.ts", "packages/coding-agent/src");
-    let mut mismatches = Vec::new();
-    for (name, request) in cases {
-        let expected = oracle.request(&request);
-        assert_eq!(expected["ok"], true, "source {name}: {expected}");
-        let actual = native(&request, false);
-        let expected = &expected["output"];
-        if actual != *expected {
-            let index = actual
-                .as_array()
-                .unwrap()
-                .iter()
-                .zip(expected.as_array().unwrap())
-                .position(|(actual, expected)| actual != expected)
-                .unwrap();
-            let fields: Vec<_> = ["lines", "children", "search", "events", "focused", "error"]
-                .into_iter()
-                .filter(|field| actual[index][field] != expected[index][field])
-                .collect();
-            eprintln!(
-                "{name}: first differing step {index}; fields {fields:?}; source error {} / native error {}",
-                expected[index]["error"], actual[index]["error"]
-            );
-            for field in ["lines", "children"] {
-                if let (Some(actual_lines), Some(expected_lines)) =
-                    (actual[index][field].as_array(), expected[index][field].as_array())
-                {
-                    for (line, (actual, expected)) in actual_lines.iter().zip(expected_lines).enumerate() {
-                        if actual != expected {
-                            eprintln!(
-                                "first {field} line {line}: source {:?} / native {:?}",
-                                units(expected),
-                                units(actual)
-                            );
-                            break;
-                        }
-                    }
-                }
-            }
-            mismatches.push(name);
-        }
-    }
-    assert!(mismatches.is_empty(), "source/native mismatches: {mismatches:?}");
 }
 
 #[test]
