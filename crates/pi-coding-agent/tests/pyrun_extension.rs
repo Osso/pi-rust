@@ -430,6 +430,13 @@ fn formats_result_values_like_the_tool_output() {
     assert_eq!(format_result_value(&result), None);
     result.value = Some(json!({"stdout": "", "stderr": "", "exit_code": 2}));
     assert_eq!(format_result_value(&result), Some("exit code 2".into()));
+    result.value = Some(json!({"stdout": "branch\n", "stderr": "warning \n", "exit_code": 0}));
+    assert_eq!(format_result_value(&result), Some("branch\nwarning".into()));
+    result.value = Some(json!({"stdout": "\n", "stderr": "fatal: no repo\n", "exit_code": 128}));
+    assert_eq!(
+        format_result_value(&result),
+        Some("fatal: no repo\nexit code 128".into())
+    );
     result.value = Some(js_json::parse_lossless(r#"{"2":2.0,"1":1.0}"#).unwrap());
     assert_eq!(
         format_result_value(&result).as_ref(),

@@ -92,14 +92,22 @@ pub fn append_capped_console_text(existing_text: &JsString, new_text: &JsString)
     )
 }
 
-fn command_result_exit_code(value: &Value) -> Option<f64> {
+/// `asCapturedCommandResult` plus its formatting: only `.capture()` returns a CommandResult, whose output
+/// was not forwarded to the console.
+fn format_captured_command_result(value: &Value) -> Option<Option<JsString>> {
     let object = value.as_object()?;
-    let has_command_output =
-        object.get("stdout").is_some_and(Value::is_string) && object.get("stderr").is_some_and(Value::is_string);
-    if !has_command_output {
-        return None;
+    let stdout = object.get("stdout").and_then(Value::as_string)?;
+    let stderr = object.get("stderr").and_then(Value::as_string)?;
+    let exit_code = object.get("exit_code").and_then(Value::as_f64)?;
+    let mut output: Vec<JsString> = [stdout, stderr]
+        .into_iter()
+        .map(JsString::trim_end)
+        .filter(|text| !text.is_empty())
+        .collect();
+    if exit_code != 0.0 {
+        output.push(format!("exit code {}", pi_js_compat::number::js_number_to_string(exit_code)).into());
     }
-    object.get("exit_code").and_then(Value::as_f64)
+    Some((!output.is_empty()).then(|| JsString::join(output, "\n")))
 }
 
 /// `formatResultValue`.
@@ -114,12 +122,8 @@ pub fn format_result_value(result: &CanonicalPyrunEvalResult) -> Option<JsString
         return Some(JsString::from("needs approval: ") + summary);
     }
     let value = result.value.as_ref()?;
-    let command_exit_code = command_result_exit_code(value);
-    if command_exit_code == Some(0.0) {
-        return None;
-    }
-    if let Some(exit_code) = command_exit_code {
-        return Some(format!("exit code {}", pi_js_compat::number::js_number_to_string(exit_code)).into());
+    if let Some(formatted) = format_captured_command_result(value) {
+        return formatted;
     }
     if value.is_null() {
         return None;
