@@ -361,12 +361,12 @@ async fn login_anthropic(
         return Err(AuthError::from(error.clone()));
     }
 
-    let (code, state) = resolve_anthropic_callback_code(
+    let (code, state, server) = resolve_anthropic_callback_code(
         result,
         manual,
         &pkce.verifier,
         interaction.as_ref(),
-        &server,
+        server,
         &manual_abort,
     )
     .await?;
@@ -390,9 +390,9 @@ async fn resolve_anthropic_callback_code(
     manual: Option<Result<JsString, CallbackError>>,
     verifier: &str,
     interaction: &dyn AuthInteraction,
-    server: &CallbackServer,
+    server: CallbackServer,
     manual_abort: &AbortController,
-) -> Result<(JsString, JsString), AuthError> {
+) -> Result<(JsString, JsString, CallbackServer), AuthError> {
     let (mut code, mut state) = match result {
         Some(CallbackCode { code, state }) => (Some(code.into()), Some(state.into())),
         None => match manual.and_then(Result::ok).filter(|input| !input.is_empty()) {
@@ -441,7 +441,7 @@ async fn resolve_anthropic_callback_code(
         manual_abort.abort(None);
         return Err(AuthError::failed("Missing OAuth state"));
     };
-    Ok((code, state))
+    Ok((code, state, server))
 }
 
 fn resolve_manual_input(input: &JsString, verifier: &str) -> Result<(Option<JsString>, Option<JsString>), AuthError> {
