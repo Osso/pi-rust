@@ -254,14 +254,34 @@ fn inspect_console_value_at(value: &crate::js_json::JsValue, indentation: usize,
         JsValue::Bool(value) => value.to_string().into(),
         JsValue::Number(value) if *value == 0.0 && value.is_sign_negative() => "-0".into(),
         JsValue::Number(value) => crate::number::js_number_to_string(*value).into(),
-        JsValue::String(value) => inspect_console_string(value),
+        JsValue::String(value) => inspect_console_string(value, indentation),
         JsValue::Array(values) => inspect_console_array(values, indentation, depth, 0),
         JsValue::Object(values) => inspect_console_object(values, indentation, depth),
     }
 }
 
-fn inspect_console_string(value: &JsString) -> JsString {
-    let inspected = inspect_string(&value.slice(0, 10000));
+/// Node `formatPrimitive`: a string longer than `breakLength - indentationLvl - 4` (and 16)
+/// is split after each newline into quoted segments joined by ` +` line breaks.
+fn inspect_console_string(value: &JsString, indentation: usize) -> JsString {
+    let visible = value.slice(0, 10000);
+    let inspected = if visible.len() > 16 && visible.len() + indentation + 4 > 80 {
+        let separator = JsString::from(" +\n") + " ".repeat(indentation + 2).as_str();
+        let mut joined = JsString::default();
+        let mut start = 0;
+        let units = visible.units();
+        for end in 1..=units.len() {
+            if end == units.len() || units[end - 1] == u16::from(b'\n') {
+                if start > 0 {
+                    joined = joined + &separator;
+                }
+                joined = joined + inspect_string(&visible.slice(start, end));
+                start = end;
+            }
+        }
+        joined
+    } else {
+        inspect_string(&visible)
+    };
     if value.len() <= 10000 {
         return inspected;
     }

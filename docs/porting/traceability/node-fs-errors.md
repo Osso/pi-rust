@@ -109,3 +109,5 @@ Ledger: `/tmp/pi-rust-shared-node-fs-proof`; RED artifacts `-red2.log` (1 pass/1
 ## Q5 file-handle read origin (2026-10-23)
 
 `node_file_read_error_record` represents read errors from an already-open descriptor: no path property, syscall read, unchanged Error constructor/name, errno and code. The formatter now accepts explicit absent path internally; existing path-origin APIs still supply Some(path). Direct Node pipe pread proved ESPIPE uses `invalid seek`, not Rust's decorated IO error text. `differential_mime_file_errors` asserts the complete record against that actual Node error and real frozen MIME directory-read failure. Existing whole-file read API distinctions remain unchanged.
+
+Bug hunt 2026-11-29: console inspection splits a string longer than `80 - indentation - 4` (and 16) after each newline into ` +`-joined quoted segments, like Node `formatPrimitive`. Proof: `sdk_console_values_match_node_inspect_without_json_projection` multiline cases.

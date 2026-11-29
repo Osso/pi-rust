@@ -5,6 +5,7 @@ SDK examples use the shared Node IO/argument inspection authority in `pi-js-comp
 ## What it must do
 
 - [x] Preserve Node's non-colored inspection of SDK string arrays and diagnostic objects: quoting, spacing, compact rows, multiline indentation, depth and truncation.
+- [x] Split long strings after each newline into quoted segments joined by ` +` line breaks (Node `formatPrimitive`, breakLength 80).
 - [x] Preserve UTF-16 string units until inspection escapes or the final UTF-8 output boundary.
 - [x] Keep existing filesystem/spawn error inspection on the same formatting authority.
 

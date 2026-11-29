@@ -29,6 +29,10 @@ fn sdk_console_values_match_node_inspect_without_json_projection() {
                 .collect(),
         ),
         JsValue::String("x".repeat(10001).into()),
+        JsValue::String(format!("line 1\n{}\nit's \"quoted\"\n", "a".repeat(85)).into()),
+        JsValue::String("short\nmultiline".into()),
+        pi_js_compat::js_json!({"error":{"message":format!("line 1\n{}", "a".repeat(85))}}),
+        pi_js_compat::js_json!(["first\nsecond", format!("{}\nend", "b".repeat(70))]),
     ];
     let mut failures = Vec::new();
     for (index, value) in values.into_iter().enumerate() {
