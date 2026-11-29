@@ -806,7 +806,8 @@ async fn create_runtime(
     }
 
     let model_fallback_message = result.model_fallback_message;
-    if let Some(diagnostic) = model_fallback_diagnostic(model_fallback_message.as_ref()) {
+    let no_models_message = format_no_models_available_message().map_err(CallbackError::from)?;
+    if let Some(diagnostic) = model_fallback_diagnostic(model_fallback_message.as_ref(), &no_models_message) {
         diagnostics.push(diagnostic);
     }
     Ok(CreateAgentSessionRuntimeResult {
@@ -953,10 +954,16 @@ pub fn report_diagnostics(diagnostics: &[AgentSessionRuntimeDiagnostic]) {
     write_diagnostics_to_stderr(diagnostics);
 }
 
-fn model_fallback_diagnostic(fallback_message: Option<&JsString>) -> Option<AgentSessionRuntimeDiagnostic> {
+/// Frozen pushes the fallback warning only when the session has a model; the SDK reports a missing
+/// model exactly as the no-models guidance, which startup prints as an error instead.
+fn model_fallback_diagnostic(
+    fallback_message: Option<&JsString>,
+    no_models_message: &JsString,
+) -> Option<AgentSessionRuntimeDiagnostic> {
+    let message = fallback_message.filter(|message| *message != no_models_message)?;
     Some(AgentSessionRuntimeDiagnostic {
         diagnostic_type: "warning".to_owned(),
-        message: fallback_message?.clone(),
+        message: message.clone(),
     })
 }
 
@@ -1686,6 +1693,21 @@ pub fn resolve_cli_paths(cwd: &JsString, paths: Option<&[String]>) -> Result<Opt
 }
 
 /// `normalizePath` for the `--session-dir` argument.
+/// Frozen `--session-dir ?? PI_CODING_AGENT_SESSION_DIR ?? settings.sessionDir`, where empty strings are falsy.
+fn resolve_startup_session_dir(
+    cli_session_dir: Option<&str>,
+    env_session_dir: Option<String>,
+    configured_session_dir: impl FnOnce() -> Option<JsString>,
+) -> Result<Option<JsString>, CallbackError> {
+    if let Some(dir) = cli_session_dir.filter(|dir| !dir.is_empty()) {
+        return Ok(Some(normalize_session_dir(dir)?));
+    }
+    if let Some(dir) = env_session_dir.filter(|dir| !dir.is_empty()) {
+        return Ok(Some(crate::config::expand_tilde_path(&dir)?));
+    }
+    Ok(configured_session_dir())
+}
+
 pub fn normalize_session_dir(value: &str) -> Result<JsString, JsString> {
     normalize_path(value, &PathInputOptions::default()).map_err(|error| error.message().clone())
 }
@@ -2143,14 +2165,11 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         .await?;
     }
 
-    let env_session_dir = pi_js_compat::process_env::get(&crate::config::env_session_dir());
-    let session_dir = match parsed.session_dir.as_deref() {
-        Some(dir) => Some(normalize_session_dir(dir)?),
-        None => match env_session_dir {
-            Some(dir) => Some(crate::config::expand_tilde_path(&dir)?),
-            None => startup_settings_manager.get_session_dir(),
-        },
-    };
+    let session_dir = resolve_startup_session_dir(
+        parsed.session_dir.as_deref(),
+        pi_js_compat::process_env::get(&crate::config::env_session_dir()),
+        || startup_settings_manager.get_session_dir(),
+    )?;
     let control_db_path = get_control_db_path(&get_user_state_root()?);
     if parsed.no_supervisor != Some(true) {
         crate::core::empty_session_cleanup::sweep_abandoned_empty_sessions(&control_db_path)?;
@@ -2507,6 +2526,24 @@ mod main_pin_behavior_tests {
     use pi_js_compat::js_json::JsString;
 
     #[test]
+    fn empty_session_dir_flag_and_env_fall_through_to_the_configured_directory_like_frozen() {
+        let configured = || Some(JsString::from("/srv/pi-sessions"));
+        assert_eq!(
+            super::resolve_startup_session_dir(Some(""), Some(String::new()), configured).unwrap(),
+            Some(JsString::from("/srv/pi-sessions"))
+        );
+        assert_eq!(
+            super::resolve_startup_session_dir(None, Some("/tmp/env-sessions".to_owned()), configured).unwrap(),
+            Some(JsString::from("/tmp/env-sessions"))
+        );
+        assert_eq!(
+            super::resolve_startup_session_dir(Some("/tmp/cli-sessions"), Some("/tmp/env".to_owned()), configured)
+                .unwrap(),
+            Some(JsString::from("/tmp/cli-sessions"))
+        );
+    }
+
+    #[test]
     fn offline_flag_is_ignored_after_the_option_terminator() {
         assert!(offline_argument_is_enabled(&["--offline".to_owned()]));
         assert!(!offline_argument_is_enabled(&["--".to_owned(), "--offline".to_owned()]));
@@ -2516,16 +2553,10 @@ mod main_pin_behavior_tests {
     fn fallback_messages_are_reported_and_no_model_guidance_is_filtered_for_interactive() {
         let no_models_message = format_no_models_available_message().unwrap();
         let fallback_message = JsString::from("Could not restore model old/provider. Using new/provider");
-        assert!(model_fallback_diagnostic(None).is_none());
+        assert!(model_fallback_diagnostic(None, &no_models_message).is_none());
+        assert!(model_fallback_diagnostic(Some(&no_models_message), &no_models_message).is_none());
         assert_eq!(
-            model_fallback_diagnostic(Some(&no_models_message)),
-            Some(AgentSessionRuntimeDiagnostic {
-                diagnostic_type: "warning".to_owned(),
-                message: no_models_message.clone(),
-            })
-        );
-        assert_eq!(
-            model_fallback_diagnostic(Some(&fallback_message)),
+            model_fallback_diagnostic(Some(&fallback_message), &no_models_message),
             Some(AgentSessionRuntimeDiagnostic {
                 diagnostic_type: "warning".to_owned(),
                 message: fallback_message.clone(),
