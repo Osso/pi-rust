@@ -16821,7 +16821,7 @@ mod ui_tests {
                 }
             })
             .collect();
-        let loader = Arc::new(StaticResourceLoader {
+        Arc::new(StaticResourceLoader {
             prompts: crate::core::resource_loader::LoadedPrompts {
                 prompts,
                 diagnostics: Vec::new(),
@@ -16832,8 +16832,7 @@ mod ui_tests {
                 runtime: extension_runtime,
             }),
             ..Default::default()
-        });
-        loader
+        })
     }
 
     #[tokio::test(flavor = "current_thread")]
