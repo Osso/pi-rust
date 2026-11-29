@@ -112,7 +112,13 @@ async fn compare(source: &mut oracle::TsOracle, mut request: Value) {
     let mut added: Vec<pi_tui::tui::ComponentRef> = vec![];
     for step in request["steps"].as_array().unwrap() {
         match step["op"].as_str().unwrap() {
-            "settle" => tokio::time::sleep(std::time::Duration::from_millis(1)).await,
+            // Let the constructor's spawn_local continuation (one yield, then publish) finish.
+            // Yields are counted, not timed, so a loaded host cannot snapshot before it runs.
+            "settle" => {
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+            }
             "key" => component.borrow_mut().handle_input(&text(step)),
             "inputKey" => {
                 let input = component.borrow().get_search_input();
