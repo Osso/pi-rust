@@ -11,6 +11,7 @@ pub struct ServerRecords {
     pub connections: Mutex<Vec<ServerConnection>>,
     pub frame_notify: tokio::sync::Notify,
     pub ping_notify: tokio::sync::Notify,
+    pub server_closes: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Default)]
@@ -100,6 +101,16 @@ pub async fn start_ws_server_with_gate(script: ServerScript, gate: Option<FrameG
                             }
                             frame_index += 1;
                             for event in events {
+                                // `{"__close": code}` makes the server close the socket (idle peer close).
+                                if let Some(code) = event.get("__close").and_then(Value::as_u64) {
+                                    let frame = tokio_tungstenite::tungstenite::protocol::CloseFrame {
+                                        code: u16::try_from(code).expect("close code").into(),
+                                        reason: "".into(),
+                                    };
+                                    let _ = socket.close(Some(frame)).await;
+                                    captured.server_closes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                    return;
+                                }
                                 if socket
                                     .send(tokio_tungstenite::tungstenite::Message::text(event.to_string()))
                                     .await

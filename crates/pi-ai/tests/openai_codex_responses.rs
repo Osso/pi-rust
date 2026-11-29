@@ -1115,6 +1115,38 @@ async fn websocket_cached_continuation_sends_only_input_deltas() {
 }
 
 #[tokio::test]
+async fn websocket_cache_does_not_reuse_a_socket_the_server_closed_while_idle() {
+    let fetch = RecordingFetch::new(Vec::new());
+    let server = start_ws_server(Arc::new(|connection, _| {
+        let mut events = completed_event("resp", Some("ok"), None);
+        if connection == 0 {
+            events.push(json!({"__close": 1000}));
+        }
+        events
+    }))
+    .await;
+    let token = mock_token("acc_idle");
+    let model = ws_model(&server.url);
+    let options = || ws_options(fetch.clone(), Transport::WebsocketCached, Some("idle-closed"), &token);
+    collect(stream(model.clone(), context(), options())).await;
+    while server.records.server_closes.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    let second = collect(stream(model, context(), options())).await.1;
+
+    assert_eq!(second.error_message, None);
+    assert_eq!(text_of(&second), Some(&pi_js_compat::js_json::JsString::from("ok")));
+    assert_eq!(server.records.connections.lock().unwrap().len(), 2);
+    let stats = get_openai_codex_websocket_debug_stats(&"idle-closed".into()).expect("stats");
+    assert_eq!(stats.connections_created, 2);
+    assert_eq!(stats.connections_reused, 0);
+    close_openai_codex_websocket_sessions(Some(&"idle-closed".into()));
+    reset_openai_codex_websocket_debug_stats(Some(&"idle-closed".into()));
+}
+
+#[tokio::test]
 async fn websocket_cache_is_scoped_to_the_authenticated_account() {
     let fetch = RecordingFetch::new(Vec::new());
     let server = start_ws_server(Arc::new(|_, _| completed_event("resp", Some("ok"), None))).await;

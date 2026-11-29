@@ -1931,7 +1931,21 @@ impl WsConnection {
         self.stream.take()
     }
 
-    fn is_reusable(&self) -> bool {
+    /// TS `readyState === OPEN`. Node processes frames on an idle socket, so a peer close
+    /// (or EOF/error) received while cached makes it unusable; drain what is already readable.
+    fn is_reusable(&mut self) -> bool {
+        use futures_util::FutureExt;
+        while !self.closed {
+            let Some(stream) = self.stream.as_mut() else {
+                return false;
+            };
+            match stream.next().now_or_never() {
+                None => break,
+                Some(None | Some(Err(_)) | Some(Ok(Message::Close(_)))) => self.closed = true,
+                // No listener is attached between requests; TS drops these frames too.
+                Some(Some(Ok(_))) => {}
+            }
+        }
         !self.closed && self.stream.is_some()
     }
 }
@@ -2221,9 +2235,10 @@ fn take_cached_connection(session_id: &JsString, identity: &WebSocketCacheIdenti
         return AcquireDecision::Busy;
     }
     let expired = entry_state.created_at.elapsed() >= Duration::from_millis(SESSION_WEBSOCKET_MAX_AGE_MS);
-    let socket = entry_state.socket.take();
+    let mut socket = entry_state.socket.take();
+    let reusable = socket.as_mut().is_some_and(WsConnection::is_reusable);
     match socket {
-        Some(socket) if !expired && socket.is_reusable() => {
+        Some(socket) if !expired && reusable => {
             entry_state.busy = true;
             drop(entry_state);
             AcquireDecision::Reuse(entry, socket)
@@ -2330,7 +2345,7 @@ fn remove_cached_entry(
     }
 }
 
-async fn release_websocket(lease: WsLease, connection: Option<WsConnection>, keep: bool) {
+async fn release_websocket(lease: WsLease, mut connection: Option<WsConnection>, keep: bool) {
     let Some((session_id, identity)) = lease.cache_key else {
         if let Some(connection) = connection {
             close_websocket(connection, 1000, "done").await;
@@ -2343,7 +2358,7 @@ async fn release_websocket(lease: WsLease, connection: Option<WsConnection>, kee
         }
         return;
     };
-    let reusable = keep && connection.as_ref().is_some_and(WsConnection::is_reusable);
+    let reusable = keep && connection.as_mut().is_some_and(WsConnection::is_reusable);
     if !reusable {
         {
             let mut cache = cache_lock();

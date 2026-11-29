@@ -140,3 +140,5 @@ VERIFIED — Rust carries the parsed final HTTP response delay to `AssistantMess
 | Wrong-typed/exotic WebSocket JSON frames | GAP | AGENTS.md excludes these shapes from parity targets. The native protocol-error test is not evidence of source parity. |
 | WebSocket pong deadline and `websocket_liveness` details | VERIFIED | Native answered-ping/idle and unanswered-ping tests assert the liveness fields; locked-source Vitest liveness tests pass 2/2. |
 | Pricing by the final request body's `service_tier` | VERIFIED | `current_pin_on_payload_service_tier_controls_codex_pricing` proves that `onPayload` priority controls pricing when the response says `default`; the 48-case matrix covers the SDK tier domain. |
+
+Bug hunt 2026-11-29: a cached WebSocket is reusable only while TS `readyState === OPEN`; frames already received while idle are drained, and a peer close, EOF or error makes the socket unusable so a fresh one is opened. Proof: `websocket_cache_does_not_reuse_a_socket_the_server_closed_while_idle`.
