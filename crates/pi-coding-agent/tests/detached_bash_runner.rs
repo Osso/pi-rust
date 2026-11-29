@@ -559,6 +559,23 @@ async fn adopts_the_cancelling_revision_terminates_the_payload_group_and_finaliz
         "identity": ownership.identity,
         "reason": "test cancel",
     }));
+    enqueue_detached_bash_cancel(&fixture, job_id, cancel_body, &data.runner_address);
+
+    let result = runner.await.expect("join").expect("run");
+    assert_eq!(result.terminal_revision, cancelling_agent.revision + 1);
+    let agent = read_multi_agent_agent(&fixture.control_db_path, &fixture.session_path, job_id)
+        .expect("read")
+        .expect("agent");
+    assert_eq!(agent.lifecycle, AgentLifecycle::Aborted);
+    assert_eq!(agent.revision, cancelling_agent.revision + 1);
+}
+
+fn enqueue_detached_bash_cancel(
+    fixture: &Fixture,
+    job_id: &str,
+    cancel_body: String,
+    runner_address: &RuntimeMailboxAddress,
+) {
     upsert_multi_agent_mailbox_message(
         &fixture.control_db_path,
         &fixture.session_path,
@@ -576,7 +593,7 @@ async fn adopts_the_cancelling_revision_terminates_the_payload_group_and_finaliz
     enqueue_runtime_mailbox_message(
         &fixture.control_db_path,
         &EnqueueRuntimeMailboxMessageInput {
-            recipient: data.runner_address.clone(),
+            recipient: runner_address.clone(),
             recipient_host: None,
             sender: RuntimeMailboxAddress {
                 agent_id: None,
@@ -590,14 +607,6 @@ async fn adopts_the_cancelling_revision_terminates_the_payload_group_and_finaliz
         },
     )
     .expect("enqueue");
-
-    let result = runner.await.expect("join").expect("run");
-    assert_eq!(result.terminal_revision, cancelling_agent.revision + 1);
-    let agent = read_multi_agent_agent(&fixture.control_db_path, &fixture.session_path, job_id)
-        .expect("read")
-        .expect("agent");
-    assert_eq!(agent.lifecycle, AgentLifecycle::Aborted);
-    assert_eq!(agent.revision, cancelling_agent.revision + 1);
 }
 
 #[tokio::test]

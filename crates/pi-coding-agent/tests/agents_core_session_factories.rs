@@ -1787,6 +1787,18 @@ async fn explore_consultation_rejects_forced_write_and_process_tools() {
         .expect("consultation prompt");
 
     let messages = child.messages();
+    assert_consultation_prompt(&messages);
+
+    assert_consultation_tool_permissions(messages);
+    assert!(!std::path::Path::new(&write_path).exists());
+    assert_eq!(
+        std::fs::read_to_string(&source_path).expect("source remains readable"),
+        "CONSULTATION_SOURCE_41b9"
+    );
+    assert_eq!(faux.get_pending_response_count(), 0);
+}
+
+fn assert_consultation_prompt(messages: &[Arc<AgentMessage>]) {
     let user_text = messages
         .iter()
         .find_map(|message| match message.as_ref() {
@@ -1805,7 +1817,9 @@ async fn explore_consultation_rejects_forced_write_and_process_tools() {
         .expect("consultation prompt");
     assert_eq!(user_text, "/consult");
     assert!(!user_text.contains("CONSULTATION_TEMPLATE_EXPANDED"));
+}
 
+fn assert_consultation_tool_permissions(messages: Vec<Arc<AgentMessage>>) {
     let mut results = std::collections::HashMap::new();
     for message in messages {
         if let AgentMessage::ToolResult(result) = message.as_ref() {
@@ -1838,12 +1852,6 @@ async fn explore_consultation_rejects_forced_write_and_process_tools() {
             "{name}: {results:?}"
         );
     }
-    assert!(!std::path::Path::new(&write_path).exists());
-    assert_eq!(
-        std::fs::read_to_string(&source_path).expect("source remains readable"),
-        "CONSULTATION_SOURCE_41b9"
-    );
-    assert_eq!(faux.get_pending_response_count(), 0);
 }
 
 fn assistant_with_tool_call(name: &str, id: &str) -> AgentMessage {

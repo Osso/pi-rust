@@ -208,6 +208,16 @@ fn stable_sessions(sessions: &[pi_coding_agent::core::session_health::SessionDir
 }
 
 fn directory_scenarios() -> Vec<(&'static str, Vec<Value>, Value)> {
+    [
+        directory_liveness_scenarios(),
+        directory_identity_and_archive_scenarios(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn directory_liveness_scenarios() -> Vec<(&'static str, Vec<Value>, Value)> {
     vec![
         (
             "empty",
@@ -256,6 +266,11 @@ fn directory_scenarios() -> Vec<(&'static str, Vec<Value>, Value)> {
             ],
             json!({ "nowIso": "2026-01-01T00:12:00.000Z", "alivePids": [], "includeEnded": false }),
         ),
+    ]
+}
+
+fn directory_identity_and_archive_scenarios() -> Vec<(&'static str, Vec<Value>, Value)> {
+    vec![
         (
             "duplicate-paths",
             vec![
@@ -993,67 +1008,7 @@ async fn search_current_session_history_tool_differential() {
     use pi_coding_agent::core::session_manager::SessionManager;
     use pi_coding_agent::core::tools::search_current_session_history::SearchCurrentSessionHistoryTool;
 
-    let root = temp_root("pi-search-history-");
-    std::fs::create_dir_all(root.path().join("sessions")).expect("sessions dir");
-    let session_path = root
-        .path()
-        .join("sessions/history.jsonl")
-        .to_str()
-        .expect("utf-8 test path")
-        .to_owned();
-    let cwd = root.path().to_str().expect("utf-8 test path").to_owned();
-    write_file(
-        root.path(),
-        "sessions/history.jsonl",
-        &session_file(
-            "history-session",
-            &cwd,
-            &[
-                ("user", "Original deployment used cobalt"),
-                ("user", "Neighbor before compaction"),
-                ("compaction", "Earlier deployment discussion"),
-                ("user", "Current follow-up deployment"),
-                ("assistant", "assistant secret text"),
-            ],
-            None,
-        ),
-    );
-
-    let mut rows: Vec<Value> = std::fs::read_to_string(&session_path)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    rows.last_mut().unwrap()["message"]["content"] = json!([
-        {"type":"text","text":"assistant secret text"},
-        {"type":"thinking","thinking":"hidden-thought","thinkingSignature":"hidden-signature"},
-        {"type":"toolCall","id":"call","name":"inspectWidget","arguments":{"propertyNeedle":[true,17,null,{"nested":"argumentNeedle"}],"scalar":1.0,"small":0.000001}},
-        {"type":"toolCall","id":"self","name":"search_current_session_history","arguments":{"query":"self-traffic"}},
-        {"type":"toolCall","id":"parent-self","name":"search_parent_session_history","arguments":{"query":"parent-self-traffic"}}
-    ]);
-    let mut parent = "history-session-entry-4".to_owned();
-    for (index, mut row) in [
-        json!({"type":"message","message":{"role":"toolResult","toolCallId":"call","toolName":"inspectWidget","content":[{"type":"text","text":"resultNeedle"}],"isError":false,"timestamp":6}}),
-        json!({"type":"message","message":{"role":"toolResult","toolCallId":"self","toolName":"search_current_session_history","content":[{"type":"text","text":"self-traffic"}],"isError":false,"timestamp":7}}),
-        json!({"type":"message","message":{"role":"toolResult","toolCallId":"parent-self","toolName":"search_parent_session_history","content":[{"type":"text","text":"parent-self-traffic"}],"isError":false,"timestamp":7}}),
-        json!({"type":"custom_message","customType":"fixture","content":[{"type":"text","text":"customNeedle"}],"display":true}),
-        json!({"type":"branch_summary","fromId":"history-session-entry-0","summary":"branchNeedle"}),
-        json!({"type":"message","message":{"role":"bashExecution","command":"commandNeedle","output":"outputNeedle","exitCode":0,"cancelled":false,"truncated":false,"timestamp":10}}),
-        json!({"type":"message","message":{"role":"compactionSummary","summary":"inlineSummaryNeedle","tokensBefore":100,"timestamp":11}}),
-    ].into_iter().enumerate() {
-        let id = format!("extra-{index}");
-        row["id"] = json!(id); row["parentId"] = json!(parent); row["timestamp"] = json!("2026-01-01T00:01:00.000Z");
-        parent = id; rows.push(row);
-    }
-    std::fs::write(
-        &session_path,
-        rows.iter()
-            .map(js_json::stringify_lossless)
-            .collect::<Vec<_>>()
-            .join("\n")
-            + "\n",
-    )
-    .unwrap();
+    let (root, session_path, cwd) = write_history_search_fixture();
     let mut oracle = Oracle::new();
     let registration = oracle.request(json!({"operation":"history:definition"}));
     let definition = pi_coding_agent::core::tools::search_current_session_history::create_search_current_session_history_tool_definition();
@@ -1139,44 +1094,78 @@ async fn search_current_session_history_tool_differential() {
     }
 }
 
+fn write_history_search_fixture() -> (tempfile::TempDir, String, String) {
+    let root = temp_root("pi-search-history-");
+    std::fs::create_dir_all(root.path().join("sessions")).expect("sessions dir");
+    let session_path = root
+        .path()
+        .join("sessions/history.jsonl")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let cwd = root.path().to_str().expect("utf-8 test path").to_owned();
+    write_file(
+        root.path(),
+        "sessions/history.jsonl",
+        &session_file(
+            "history-session",
+            &cwd,
+            &[
+                ("user", "Original deployment used cobalt"),
+                ("user", "Neighbor before compaction"),
+                ("compaction", "Earlier deployment discussion"),
+                ("user", "Current follow-up deployment"),
+                ("assistant", "assistant secret text"),
+            ],
+            None,
+        ),
+    );
+
+    let mut rows: Vec<Value> = std::fs::read_to_string(&session_path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    rows.last_mut().unwrap()["message"]["content"] = json!([
+        {"type":"text","text":"assistant secret text"},
+        {"type":"thinking","thinking":"hidden-thought","thinkingSignature":"hidden-signature"},
+        {"type":"toolCall","id":"call","name":"inspectWidget","arguments":{"propertyNeedle":[true,17,null,{"nested":"argumentNeedle"}],"scalar":1.0,"small":0.000001}},
+        {"type":"toolCall","id":"self","name":"search_current_session_history","arguments":{"query":"self-traffic"}},
+        {"type":"toolCall","id":"parent-self","name":"search_parent_session_history","arguments":{"query":"parent-self-traffic"}}
+    ]);
+    let mut parent = "history-session-entry-4".to_owned();
+    for (index, mut row) in [
+        json!({"type":"message","message":{"role":"toolResult","toolCallId":"call","toolName":"inspectWidget","content":[{"type":"text","text":"resultNeedle"}],"isError":false,"timestamp":6}}),
+        json!({"type":"message","message":{"role":"toolResult","toolCallId":"self","toolName":"search_current_session_history","content":[{"type":"text","text":"self-traffic"}],"isError":false,"timestamp":7}}),
+        json!({"type":"message","message":{"role":"toolResult","toolCallId":"parent-self","toolName":"search_parent_session_history","content":[{"type":"text","text":"parent-self-traffic"}],"isError":false,"timestamp":7}}),
+        json!({"type":"custom_message","customType":"fixture","content":[{"type":"text","text":"customNeedle"}],"display":true}),
+        json!({"type":"branch_summary","fromId":"history-session-entry-0","summary":"branchNeedle"}),
+        json!({"type":"message","message":{"role":"bashExecution","command":"commandNeedle","output":"outputNeedle","exitCode":0,"cancelled":false,"truncated":false,"timestamp":10}}),
+        json!({"type":"message","message":{"role":"compactionSummary","summary":"inlineSummaryNeedle","tokensBefore":100,"timestamp":11}}),
+    ].into_iter().enumerate() {
+        let id = format!("extra-{index}");
+        row["id"] = json!(id); row["parentId"] = json!(parent); row["timestamp"] = json!("2026-01-01T00:01:00.000Z");
+        parent = id; rows.push(row);
+    }
+    std::fs::write(
+        &session_path,
+        rows.iter()
+            .map(js_json::stringify_lossless)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    (root, session_path, cwd)
+}
+
 #[tokio::test]
 async fn search_current_session_history_date_bounds_and_cursors_match_current_pin() {
     use pi_agent_core::AgentMessage;
     use pi_coding_agent::core::session_manager::SessionManager;
     use std::sync::{Arc, Mutex};
 
-    let root = temp_root("pi-search-history-bounds-");
-    let sessions = root.path().join("sessions");
-    std::fs::create_dir_all(&sessions).expect("sessions dir");
-    let session_path = sessions.join("bounds.jsonl").to_str().expect("UTF-8 path").to_owned();
-    let cwd = root.path().to_str().expect("UTF-8 path").to_owned();
-    let content = session_file(
-        "bounds-session",
-        &cwd,
-        &[
-            ("user", "needle 0"),
-            ("user", "needle 1"),
-            ("user", "needle 2"),
-            ("user", "needle 3"),
-            ("user", "needle 4"),
-            ("user", "needle 5"),
-        ],
-        None,
-    );
-    let mut rows = content
-        .lines()
-        .map(|line| js_json::parse_lossless(line).expect("fixture entry"))
-        .collect::<Vec<_>>();
-    for (minute, row) in rows.iter_mut().skip(1).enumerate() {
-        row["timestamp"] = json!(format!("2026-01-01T00:{minute:02}:00.000Z"));
-    }
-    let contents = rows
-        .iter()
-        .map(js_json::stringify_lossless)
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n";
-    write_file(root.path(), "sessions/bounds.jsonl", &contents);
+    let (_root, session_path, cwd) = write_history_bounds_fixture();
 
     let manager = SessionManager::open(&JsString::from(&session_path), None, Some(&JsString::from(&cwd)))
         .expect("open bounds session");
@@ -1247,6 +1236,42 @@ async fn search_current_session_history_date_bounds_and_cursors_match_current_pi
         &context,
     )
     .await;
+}
+
+fn write_history_bounds_fixture() -> (tempfile::TempDir, String, String) {
+    let root = temp_root("pi-search-history-bounds-");
+    let sessions = root.path().join("sessions");
+    std::fs::create_dir_all(&sessions).expect("sessions dir");
+    let session_path = sessions.join("bounds.jsonl").to_str().expect("UTF-8 path").to_owned();
+    let cwd = root.path().to_str().expect("UTF-8 path").to_owned();
+    let content = session_file(
+        "bounds-session",
+        &cwd,
+        &[
+            ("user", "needle 0"),
+            ("user", "needle 1"),
+            ("user", "needle 2"),
+            ("user", "needle 3"),
+            ("user", "needle 4"),
+            ("user", "needle 5"),
+        ],
+        None,
+    );
+    let mut rows = content
+        .lines()
+        .map(|line| js_json::parse_lossless(line).expect("fixture entry"))
+        .collect::<Vec<_>>();
+    for (minute, row) in rows.iter_mut().skip(1).enumerate() {
+        row["timestamp"] = json!(format!("2026-01-01T00:{minute:02}:00.000Z"));
+    }
+    let contents = rows
+        .iter()
+        .map(js_json::stringify_lossless)
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    write_file(root.path(), "sessions/bounds.jsonl", &contents);
+    (root, session_path, cwd)
 }
 
 #[tokio::test]
@@ -1322,6 +1347,125 @@ fn seed_resume_fixture_metadata(root: &Path, sessions_dir: &str, control_db_path
 
 #[tokio::test]
 async fn resume_session_tool_differential() {
+    let root = session_fixture_root();
+    let root_path = root.path().to_str().expect("utf-8 test path").to_owned();
+    let sessions_dir = root
+        .path()
+        .join("sessions")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let current_path = root
+        .path()
+        .join("sessions/current.jsonl")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+    let target_path = root
+        .path()
+        .join("sessions/target.jsonl")
+        .to_str()
+        .expect("utf-8 test path")
+        .to_owned();
+
+    let control_db_path = get_control_db_path(pi_js_compat::node_fs::decode_node_path((root.path()).as_os_str()))
+        .to_utf8()
+        .expect("fixture control path is scalar");
+    seed_resume_fixture_metadata(root.path(), &sessions_dir, &control_db_path);
+    let (archived, suffix_only, wrong_suffix) = write_resume_archive_fixtures(root.path());
+    let raw = JsString::from_utf16(vec![0xd800]);
+    let mut oracle = Oracle {
+        inner: oracle::TsOracle::spawn(
+            "coding-agent-session-tools-oracle.ts",
+            "session-names:packages/coding-agent/src",
+        ),
+        next_id: 0,
+    };
+    let mut failures = Vec::new();
+    let mut cases = resume_target_and_raw_cases(
+        root.path(),
+        &target_path,
+        &sessions_dir,
+        &archived,
+        &suffix_only,
+        &wrong_suffix,
+        &raw,
+    );
+    cases.extend([
+        ("trimmed-path", json!({"path": format!(" \u{feff}{target_path}\t")})),
+        ("trimmed-id", json!({"id": " \u{a0}019f7421-2000\t"})),
+        ("missing-id", json!({"id": "missing"})),
+        ("ambiguous-id", json!({"id": "dup-"})),
+        ("blank-path", json!({"path": " \u{feff} "})),
+        ("blank-id", json!({"id": " \u{a0} "})),
+        ("validation-order", json!({"id": "", "name": "", "path": ""})),
+        ("target-before-starter", json!({"starter_prompt": ""})),
+        (
+            "starter",
+            json!({ "path": target_path, "starter_prompt": "continue in target" }),
+        ),
+        ("current", json!({ "path": current_path })),
+        ("current-id", json!({ "id": "current-session" })),
+        ("current-name", json!({ "name": "current session" })),
+        ("ambiguous", json!({ "name": "duplicate target" })),
+        (
+            "missing",
+            json!({ "path": root.path().join("missing.jsonl").to_str().expect("utf-8 test path").to_owned() }),
+        ),
+        ("both", json!({ "id": "target", "path": target_path })),
+        ("neither", json!({})),
+        ("array-target", json!([])),
+        ("null-params", json!(null)),
+        ("number-params", json!(3)),
+        ("blank-name", json!({ "name": "   " })),
+        (
+            "cancelled",
+            json!({ "path": target_path, "starter_prompt": "continue" }),
+        ),
+    ]);
+    #[cfg(unix)]
+    {
+        let symlink_path = root.path().join("sessions/current-alias.jsonl");
+        std::os::unix::fs::symlink(&current_path, &symlink_path).expect("current session symlink");
+        cases.push((
+            "current-symlink",
+            json!({"path": symlink_path.to_str().expect("utf-8 test path")}),
+        ));
+    }
+    compare_resume_session_cases(
+        cases,
+        &mut oracle,
+        &mut failures,
+        &control_db_path,
+        &root_path,
+        &current_path,
+        &sessions_dir,
+    )
+    .await;
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn write_resume_archive_fixtures(root: &Path) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let archived = root.join("archived.jsonl.zst");
+    let sidecar = root.join("sidecar.jsonl.zst");
+    let suffix_only = root.join("suffix-only.zst");
+    for path in [&archived, &sidecar, &suffix_only] {
+        std::fs::write(path, b"tool does not decode transcript").unwrap();
+    }
+    let wrong_suffix = root.join("file.txt");
+    std::fs::write(&wrong_suffix, b"file").unwrap();
+    (archived, suffix_only, wrong_suffix)
+}
+
+async fn compare_resume_session_cases(
+    cases: Vec<(&'static str, Value)>,
+    oracle: &mut Oracle,
+    failures: &mut Vec<String>,
+    control_db_path: &str,
+    root_path: &str,
+    current_path: &str,
+    sessions_dir: &str,
+) {
     use pi_coding_agent::core::extensions::types::ContextTool;
     use pi_coding_agent::core::extensions::{ExtensionContext, SwitchSessionCallback};
     use pi_coding_agent::core::session_manager::SessionManager;
@@ -1353,123 +1497,13 @@ async fn resume_session_tool_differential() {
         }
     }
 
-    let root = session_fixture_root();
-    let root_path = root.path().to_str().expect("utf-8 test path").to_owned();
-    let sessions_dir = root
-        .path()
-        .join("sessions")
-        .to_str()
-        .expect("utf-8 test path")
-        .to_owned();
-    let current_path = root
-        .path()
-        .join("sessions/current.jsonl")
-        .to_str()
-        .expect("utf-8 test path")
-        .to_owned();
-    let target_path = root
-        .path()
-        .join("sessions/target.jsonl")
-        .to_str()
-        .expect("utf-8 test path")
-        .to_owned();
-
-    let control_db_path = get_control_db_path(pi_js_compat::node_fs::decode_node_path((root.path()).as_os_str()))
-        .to_utf8()
-        .expect("fixture control path is scalar");
-    seed_resume_fixture_metadata(root.path(), &sessions_dir, &control_db_path);
-    let archived = root.path().join("archived.jsonl.zst");
-    let sidecar = root.path().join("sidecar.jsonl.zst");
-    let suffix_only = root.path().join("suffix-only.zst");
-    for path in [&archived, &sidecar, &suffix_only] {
-        std::fs::write(path, b"tool does not decode transcript").unwrap();
-    }
-    let wrong_suffix = root.path().join("file.txt");
-    std::fs::write(&wrong_suffix, b"file").unwrap();
-    let raw = JsString::from_utf16(vec![0xd800]);
-    let mut oracle = Oracle {
-        inner: oracle::TsOracle::spawn(
-            "coding-agent-session-tools-oracle.ts",
-            "session-names:packages/coding-agent/src",
-        ),
-        next_id: 0,
-    };
-    let mut failures = Vec::new();
-    let mut cases = vec![
-        ("by-id", json!({ "id": "019f7421-2000" })),
-        ("no-db", json!({"id": "019f7421-2000"})),
-        ("empty-db", json!({"id": "019f7421-2000"})),
-        ("by-name", json!({ "name": "named target" })),
-        ("by-path", json!({ "path": target_path })),
-        ("archive-direct", json!({"path": archived})),
-        ("archive-sidecar", json!({"path": root.path().join("sidecar.jsonl")})),
-        ("archive-suffix-discrepancy", json!({"path": suffix_only})),
-        ("wrong-suffix", json!({"path": wrong_suffix})),
-        ("directory", json!({"path": sessions_dir})),
-        ("null-path", json!({"path": null, "id": "019f7421-2000"})),
-        ("null-id", json!({"id": null, "path": target_path})),
-        ("null-starter", json!({"path": target_path, "starter_prompt": null})),
-        (
-            "blank-starter",
-            json!({"path": target_path, "starter_prompt": " \u{feff}\t"}),
-        ),
-        (
-            "raw-starter",
-            json!({"path": target_path, "starter_prompt": JsString::from(" ") + &raw + " work "}),
-        ),
-        ("raw-missing-id", json!({"id": JsString::from("missing-") + &raw})),
-        ("raw-missing-name", json!({"name": JsString::from("missing-") + &raw})),
-        (
-            "raw-missing-path",
-            json!({"path": JsString::from(&root_path) + "/missing-" + &raw + ".jsonl"}),
-        ),
-        ("trimmed-path", json!({"path": format!(" \u{feff}{target_path}\t")})),
-        ("trimmed-id", json!({"id": " \u{a0}019f7421-2000\t"})),
-        ("missing-id", json!({"id": "missing"})),
-        ("ambiguous-id", json!({"id": "dup-"})),
-        ("blank-path", json!({"path": " \u{feff} "})),
-        ("blank-id", json!({"id": " \u{a0} "})),
-        ("validation-order", json!({"id": "", "name": "", "path": ""})),
-        ("target-before-starter", json!({"starter_prompt": ""})),
-        (
-            "starter",
-            json!({ "path": target_path, "starter_prompt": "continue in target" }),
-        ),
-        ("current", json!({ "path": current_path })),
-        ("current-id", json!({ "id": "current-session" })),
-        ("current-name", json!({ "name": "current session" })),
-        ("ambiguous", json!({ "name": "duplicate target" })),
-        (
-            "missing",
-            json!({ "path": root.path().join("missing.jsonl").to_str().expect("utf-8 test path").to_owned() }),
-        ),
-        ("both", json!({ "id": "target", "path": target_path })),
-        ("neither", json!({})),
-        ("array-target", json!([])),
-        ("null-params", json!(null)),
-        ("number-params", json!(3)),
-        ("blank-name", json!({ "name": "   " })),
-        (
-            "cancelled",
-            json!({ "path": target_path, "starter_prompt": "continue" }),
-        ),
-    ];
-    #[cfg(unix)]
-    {
-        let symlink_path = root.path().join("sessions/current-alias.jsonl");
-        std::os::unix::fs::symlink(&current_path, &symlink_path).expect("current session symlink");
-        cases.push((
-            "current-symlink",
-            json!({"path": symlink_path.to_str().expect("utf-8 test path")}),
-        ));
-    }
     for (name, params) in cases {
         let selected_db = if name == "no-db" {
             None
         } else if name == "empty-db" {
             Some("")
         } else {
-            Some(control_db_path.as_str())
+            Some(control_db_path)
         };
         let response = oracle.request(tool_request(
             "core/tools/resume-session.ts",
@@ -1485,13 +1519,9 @@ async fn resume_session_tool_differential() {
             }),
         ));
         let recorder = Recorder::new(name == "cancelled");
-        let manager = SessionManager::open(
-            &JsString::from(&current_path),
-            Some(&JsString::from(&sessions_dir)),
-            None,
-        )
-        .expect("open session");
-        let mut builder = tool_context::TestContextBuilder::new(&root_path, Arc::new(Mutex::new(manager)));
+        let manager = SessionManager::open(&JsString::from(current_path), Some(&JsString::from(sessions_dir)), None)
+            .expect("open session");
+        let mut builder = tool_context::TestContextBuilder::new(root_path, Arc::new(Mutex::new(manager)));
         if let Some(path) = selected_db {
             builder = builder.control_db_path(path);
         }
@@ -1523,7 +1553,46 @@ async fn resume_session_tool_differential() {
             ));
         }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn resume_target_and_raw_cases(
+    root: &Path,
+    target_path: &str,
+    sessions_dir: &str,
+    archived: &Path,
+    suffix_only: &Path,
+    wrong_suffix: &Path,
+    raw: &JsString,
+) -> Vec<(&'static str, Value)> {
+    vec![
+        ("by-id", json!({ "id": "019f7421-2000" })),
+        ("no-db", json!({"id": "019f7421-2000"})),
+        ("empty-db", json!({"id": "019f7421-2000"})),
+        ("by-name", json!({ "name": "named target" })),
+        ("by-path", json!({ "path": target_path })),
+        ("archive-direct", json!({"path": archived})),
+        ("archive-sidecar", json!({"path": root.join("sidecar.jsonl")})),
+        ("archive-suffix-discrepancy", json!({"path": suffix_only})),
+        ("wrong-suffix", json!({"path": wrong_suffix})),
+        ("directory", json!({"path": sessions_dir})),
+        ("null-path", json!({"path": null, "id": "019f7421-2000"})),
+        ("null-id", json!({"id": null, "path": target_path})),
+        ("null-starter", json!({"path": target_path, "starter_prompt": null})),
+        (
+            "blank-starter",
+            json!({"path": target_path, "starter_prompt": " \u{feff}\t"}),
+        ),
+        (
+            "raw-starter",
+            json!({"path": target_path, "starter_prompt": JsString::from(" ") + raw + " work "}),
+        ),
+        ("raw-missing-id", json!({"id": JsString::from("missing-") + raw})),
+        ("raw-missing-name", json!({"name": JsString::from("missing-") + raw})),
+        (
+            "raw-missing-path",
+            json!({"path": JsString::from(root.to_str().expect("utf-8 test path")) + "/missing-" + raw + ".jsonl"}),
+        ),
+    ]
 }
 
 #[tokio::test]
@@ -1839,30 +1908,6 @@ async fn resume_session_child_truthiness_precedes_target_validation() {
 
 #[tokio::test]
 async fn change_working_directory_tool_differential() {
-    use pi_coding_agent::core::extensions::RelocateCallback;
-    use pi_coding_agent::core::extensions::types::ContextTool;
-    use pi_coding_agent::core::session_manager::SessionManager;
-    use pi_coding_agent::core::tools::change_working_directory::ChangeWorkingDirectoryTool;
-    use std::sync::{Arc, Mutex};
-
-    struct Recorder {
-        calls: Mutex<Vec<Value>>,
-    }
-
-    fn relocate_callback(recorder: Arc<Recorder>) -> RelocateCallback {
-        Arc::new(move |target_cwd| {
-            let recorder = Arc::clone(&recorder);
-            let target_cwd = target_cwd.to_owned();
-            Box::pin(async move {
-                recorder.calls.lock().expect("calls").push(json!({
-                    "toolCallId": "tool-call",
-                    "targetCwd": target_cwd,
-                }));
-                Ok(())
-            })
-        })
-    }
-
     let root = session_fixture_root();
     let root_path = root.path().to_str().expect("utf-8 test path").to_owned();
     let sessions_dir = root
@@ -1915,47 +1960,78 @@ async fn change_working_directory_tool_differential() {
         ),
         ("raw-missing-id", json!({"id": JsString::from("missing-") + &raw})),
     ] {
-        let response = oracle.request(tool_request(
-            "core/tools/change-working-directory.ts",
-            "createChangeWorkingDirectoryToolDefinition",
-            params.clone(),
-            json!({
-                "cwd": root_path,
-                "sessionFile": current_path,
-                "sessionDir": sessions_dir,
-                "toolMode": "change-cwd"
-            }),
-        ));
-        let recorder = Arc::new(Recorder {
-            calls: Mutex::new(Vec::new()),
-        });
-        let manager = SessionManager::open(
-            &JsString::from(&current_path),
-            Some(&JsString::from(&sessions_dir)),
-            None,
-        )
-        .expect("open session");
-        let (mut runner, _) = tool_context::TestContextBuilder::new(&root_path, Arc::new(Mutex::new(manager)))
-            .build()
-            .await;
-        runner.set_tool_result_relocation_handlers(
-            relocate_callback(Arc::clone(&recorder)),
-            Arc::new(|| Box::pin(async { Ok(()) })),
-        );
-        let context = runner.create_context();
-        let result = ChangeWorkingDirectoryTool::new()
-            .execute("tool-call".to_owned(), json!(params), None, None, Some(context), None)
-            .await;
-        let mut rust = rust_tool_result(result);
-        if rust["ok"] == json!(true) {
-            runner
-                .deliver_tool_result_relocation("tool-call")
-                .await
-                .expect("deliver relocation");
-            rust["relocations"] = Value::Array(recorder.calls.lock().expect("calls").clone());
-        }
-        assert_eq!(response["output"], rust, "{name}");
+        compare_change_cwd_case(&mut oracle, name, params, &root_path, &current_path, &sessions_dir).await;
     }
+}
+
+async fn compare_change_cwd_case(
+    oracle: &mut Oracle,
+    name: &str,
+    params: Value,
+    root_path: &str,
+    current_path: &str,
+    sessions_dir: &str,
+) {
+    use pi_coding_agent::core::extensions::RelocateCallback;
+    use pi_coding_agent::core::extensions::types::ContextTool;
+    use pi_coding_agent::core::session_manager::SessionManager;
+    use pi_coding_agent::core::tools::change_working_directory::ChangeWorkingDirectoryTool;
+    use std::sync::{Arc, Mutex};
+
+    struct Recorder {
+        calls: Mutex<Vec<Value>>,
+    }
+
+    fn relocate_callback(recorder: Arc<Recorder>) -> RelocateCallback {
+        Arc::new(move |target_cwd| {
+            let recorder = Arc::clone(&recorder);
+            let target_cwd = target_cwd.to_owned();
+            Box::pin(async move {
+                recorder.calls.lock().expect("calls").push(json!({
+                    "toolCallId": "tool-call",
+                    "targetCwd": target_cwd,
+                }));
+                Ok(())
+            })
+        })
+    }
+
+    let response = oracle.request(tool_request(
+        "core/tools/change-working-directory.ts",
+        "createChangeWorkingDirectoryToolDefinition",
+        params.clone(),
+        json!({
+            "cwd": root_path,
+            "sessionFile": current_path,
+            "sessionDir": sessions_dir,
+            "toolMode": "change-cwd"
+        }),
+    ));
+    let recorder = Arc::new(Recorder {
+        calls: Mutex::new(Vec::new()),
+    });
+    let manager = SessionManager::open(&JsString::from(current_path), Some(&JsString::from(sessions_dir)), None)
+        .expect("open session");
+    let (mut runner, _) = tool_context::TestContextBuilder::new(root_path, Arc::new(Mutex::new(manager)))
+        .build()
+        .await;
+    runner.set_tool_result_relocation_handlers(
+        relocate_callback(Arc::clone(&recorder)),
+        Arc::new(|| Box::pin(async { Ok(()) })),
+    );
+    let context = runner.create_context();
+    let result = ChangeWorkingDirectoryTool::new()
+        .execute("tool-call".to_owned(), json!(params), None, None, Some(context), None)
+        .await;
+    let mut rust = rust_tool_result(result);
+    if rust["ok"] == json!(true) {
+        runner
+            .deliver_tool_result_relocation("tool-call")
+            .await
+            .expect("deliver relocation");
+        rust["relocations"] = Value::Array(recorder.calls.lock().expect("calls").clone());
+    }
+    assert_eq!(response["output"], rust, "{name}");
 }
 
 #[tokio::test]
@@ -2239,49 +2315,6 @@ fn broadcast_tool_unavailable_channel_post_available() {
 
 #[tokio::test]
 async fn ask_questions_tool_differential() {
-    use pi_ai::request::BoxFuture;
-    use pi_coding_agent::core::extensions::types::ContextTool;
-    use pi_coding_agent::core::extensions::{ExtensionMode, ExtensionUiContext};
-    use pi_coding_agent::core::tools::ask_questions::AskQuestionsTool;
-    use std::collections::VecDeque;
-    use std::sync::{Arc, Mutex};
-
-    struct ScriptedUi {
-        selects: Mutex<VecDeque<Option<JsString>>>,
-        inputs: Mutex<VecDeque<Option<JsString>>>,
-        panel_result: Value,
-    }
-
-    impl ExtensionUiContext for ScriptedUi {
-        fn custom<'a>(
-            &'a self,
-            _: pi_coding_agent::core::extensions::types::ExtensionUiCustomFactory,
-            _: Option<pi_coding_agent::core::extensions::types::ExtensionUiCustomOptions>,
-        ) -> BoxFuture<'a, Result<Option<Value>, pi_js_compat::callback_error::CallbackError>> {
-            let value = self.panel_result.clone();
-            Box::pin(async move { Ok(Some(value)) })
-        }
-        fn select<'a>(
-            &'a self,
-            _title: &JsString,
-            _options: &[JsString],
-            _opts: Option<&pi_coding_agent::core::extensions::ExtensionUiDialogOptions>,
-        ) -> BoxFuture<'a, Result<Option<JsString>, pi_ai::request::CallbackError>> {
-            let choice = self.selects.lock().expect("selects").pop_front().flatten();
-            Box::pin(async move { Ok(choice) })
-        }
-
-        fn input<'a>(
-            &'a self,
-            _title: &JsString,
-            _placeholder: Option<&JsString>,
-            _opts: Option<&pi_coding_agent::core::extensions::ExtensionUiDialogOptions>,
-        ) -> BoxFuture<'a, Result<Option<JsString>, pi_ai::request::CallbackError>> {
-            let answer = self.inputs.lock().expect("inputs").pop_front().flatten();
-            Box::pin(async move { Ok(answer) })
-        }
-    }
-
     let bin_dir = temp_root("pi-fake-notify-send-");
     let notify_send = bin_dir.path().join("notify-send");
     executable_script::write_executable_script(&notify_send, "#!/bin/sh\nexit 0\n");
@@ -2340,47 +2373,100 @@ async fn ask_questions_tool_differential() {
             vec![],
         ),
     ] {
-        for explicit in [false, true] {
-            let mut params = params.clone();
-            if explicit {
-                params["blocking"] = json!(true);
-            }
-            let panel_result = match name {
-                "single" => json!({"answers":{"Which approach?":"Direct API"},"cancelled":false}),
-                "other" => json!({"answers":{"What should we build?":"Use a plugin"},"cancelled":false}),
-                "multi" => json!({"answers":{"Which follow-ups?":"Tests, Docs"},"cancelled":false}),
-                _ => json!({"answers":{},"cancelled":true}),
-            };
-            let ui_script = json!({
-                "panelResult": panel_result,
-                "selects": selects.iter().map(|value| value.map(JsString::from)).collect::<Vec<_>>(),
-                "inputs": inputs.iter().map(|value| value.map(JsString::from)).collect::<Vec<_>>()
-            });
-            let response = oracle.request(tool_request(
-                "core/tools/ask-questions.ts",
-                "createAskQuestionsToolDefinition",
-                params.clone(),
-                json!({ "cwd": "/repo", "uiScript": ui_script }),
-            ));
-            let ui = Arc::new(ScriptedUi {
-                selects: Mutex::new(selects.iter().map(|value| value.map(JsString::from)).collect()),
-                inputs: Mutex::new(inputs.iter().map(|value| value.map(JsString::from)).collect()),
-                panel_result,
-            });
-            let context =
-                tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "session"))
-                    .mode(ExtensionMode::Tui)
-                    .ui(ui)
-                    .build()
-                    .await
-                    .1;
-            let rust = rust_tool_result(
-                AskQuestionsTool::new()
-                    .execute("tool-call".to_owned(), json!(params), None, None, Some(context), None)
-                    .await,
-            );
-            assert_eq!(response["output"], rust, "{name}, explicit={explicit}");
+        compare_ask_questions_case(&mut oracle, name, params, &selects, &inputs).await;
+    }
+}
+
+async fn compare_ask_questions_case(
+    oracle: &mut Oracle,
+    name: &str,
+    params: Value,
+    selects: &[Option<&str>],
+    inputs: &[Option<&str>],
+) {
+    use pi_ai::request::BoxFuture;
+    use pi_coding_agent::core::extensions::types::ContextTool;
+    use pi_coding_agent::core::extensions::{ExtensionMode, ExtensionUiContext};
+    use pi_coding_agent::core::tools::ask_questions::AskQuestionsTool;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    struct ScriptedUi {
+        selects: Mutex<VecDeque<Option<JsString>>>,
+        inputs: Mutex<VecDeque<Option<JsString>>>,
+        panel_result: Value,
+    }
+
+    impl ExtensionUiContext for ScriptedUi {
+        fn custom<'a>(
+            &'a self,
+            _: pi_coding_agent::core::extensions::types::ExtensionUiCustomFactory,
+            _: Option<pi_coding_agent::core::extensions::types::ExtensionUiCustomOptions>,
+        ) -> BoxFuture<'a, Result<Option<Value>, pi_js_compat::callback_error::CallbackError>> {
+            let value = self.panel_result.clone();
+            Box::pin(async move { Ok(Some(value)) })
         }
+        fn select<'a>(
+            &'a self,
+            _title: &JsString,
+            _options: &[JsString],
+            _opts: Option<&pi_coding_agent::core::extensions::ExtensionUiDialogOptions>,
+        ) -> BoxFuture<'a, Result<Option<JsString>, pi_ai::request::CallbackError>> {
+            let choice = self.selects.lock().expect("selects").pop_front().flatten();
+            Box::pin(async move { Ok(choice) })
+        }
+
+        fn input<'a>(
+            &'a self,
+            _title: &JsString,
+            _placeholder: Option<&JsString>,
+            _opts: Option<&pi_coding_agent::core::extensions::ExtensionUiDialogOptions>,
+        ) -> BoxFuture<'a, Result<Option<JsString>, pi_ai::request::CallbackError>> {
+            let answer = self.inputs.lock().expect("inputs").pop_front().flatten();
+            Box::pin(async move { Ok(answer) })
+        }
+    }
+
+    for explicit in [false, true] {
+        let mut params = params.clone();
+        if explicit {
+            params["blocking"] = json!(true);
+        }
+        let panel_result = match name {
+            "single" => json!({"answers":{"Which approach?":"Direct API"},"cancelled":false}),
+            "other" => json!({"answers":{"What should we build?":"Use a plugin"},"cancelled":false}),
+            "multi" => json!({"answers":{"Which follow-ups?":"Tests, Docs"},"cancelled":false}),
+            _ => json!({"answers":{},"cancelled":true}),
+        };
+        let ui_script = json!({
+            "panelResult": panel_result,
+            "selects": selects.iter().map(|value| value.map(JsString::from)).collect::<Vec<_>>(),
+            "inputs": inputs.iter().map(|value| value.map(JsString::from)).collect::<Vec<_>>()
+        });
+        let response = oracle.request(tool_request(
+            "core/tools/ask-questions.ts",
+            "createAskQuestionsToolDefinition",
+            params.clone(),
+            json!({ "cwd": "/repo", "uiScript": ui_script }),
+        ));
+        let ui = Arc::new(ScriptedUi {
+            selects: Mutex::new(selects.iter().map(|value| value.map(JsString::from)).collect()),
+            inputs: Mutex::new(inputs.iter().map(|value| value.map(JsString::from)).collect()),
+            panel_result,
+        });
+        let context =
+            tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "session"))
+                .mode(ExtensionMode::Tui)
+                .ui(ui)
+                .build()
+                .await
+                .1;
+        let rust = rust_tool_result(
+            AskQuestionsTool::new()
+                .execute("tool-call".to_owned(), json!(params), None, None, Some(context), None)
+                .await,
+        );
+        assert_eq!(response["output"], rust, "{name}, explicit={explicit}");
     }
 }
 

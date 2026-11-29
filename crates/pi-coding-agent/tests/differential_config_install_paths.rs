@@ -47,6 +47,36 @@ fn payload(request: &JsValue) -> JsValue {
 fn install_paths_preserve_posix_cwd_and_entrypoint_semantics() {
     let mut oracle = oracle::TsOracle::spawn("config-path-branches-oracle.mjs", "packages/coding-agent/src/config.ts");
     let mut failures = Vec::new();
+    compare_install_path_modes(&mut oracle, &mut failures);
+    for package in [
+        r"C:lib\node_modules\package",
+        r"C:/prefix/lib/node_modules\package",
+        r"\\server\share\lib\node_modules\package",
+        r"\\server\lib\node_modules\package",
+        r"C:\prefix\lib\node_modules\@scope\package",
+        r"C:\β\lib\node_modules\package",
+        r"relative\lib\node_modules\package",
+        r"C:\\prefix\\lib\\node_modules\\package",
+        "lib//node_modules//package",
+        "//lib/node_modules/package",
+        "relative/lib/node_modules/@scope/package",
+        "relative/lib/node_modules/package/",
+    ] {
+        let request = json!({"mode":"instruction","packageDir":package});
+        let expected: JsValue = oracle.request(&request);
+        let actual = payload(&request);
+        if actual != expected {
+            failures.push(format!(
+                "{package}: {} != {}",
+                js_json::stringify_lossless(&actual),
+                js_json::stringify_lossless(&expected)
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn compare_install_path_modes(oracle: &mut oracle::TsOracle, failures: &mut Vec<String>) {
     for mode in ["relative-package", "deleted-cwd", "backslash-entrypoint"] {
         let temp = tempfile::tempdir().unwrap();
         let managed = temp.path().join("managed");
@@ -124,32 +154,6 @@ fn install_paths_preserve_posix_cwd_and_entrypoint_semantics() {
             ));
         }
     }
-    for package in [
-        r"C:lib\node_modules\package",
-        r"C:/prefix/lib/node_modules\package",
-        r"\\server\share\lib\node_modules\package",
-        r"\\server\lib\node_modules\package",
-        r"C:\prefix\lib\node_modules\@scope\package",
-        r"C:\β\lib\node_modules\package",
-        r"relative\lib\node_modules\package",
-        r"C:\\prefix\\lib\\node_modules\\package",
-        "lib//node_modules//package",
-        "//lib/node_modules/package",
-        "relative/lib/node_modules/@scope/package",
-        "relative/lib/node_modules/package/",
-    ] {
-        let request = json!({"mode":"instruction","packageDir":package});
-        let expected: JsValue = oracle.request(&request);
-        let actual = payload(&request);
-        if actual != expected {
-            failures.push(format!(
-                "{package}: {} != {}",
-                js_json::stringify_lossless(&actual),
-                js_json::stringify_lossless(&expected)
-            ));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

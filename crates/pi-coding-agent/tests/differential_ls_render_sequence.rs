@@ -1,44 +1,18 @@
+use crate::differential_find_render_sequence::limit_render_sequence;
 use crate::shared_oracle as oracle;
 
 use pi_agent_core::agent::AgentToolResult;
 use pi_coding_agent::core::extensions::types::{ToolRenderContext, ToolRenderResultOptions, ToolRenderState};
 use pi_coding_agent::core::tools::ls::create_ls_tool_definition;
 use pi_coding_agent::core::tools::truncate::{TruncationOptions, truncate_head};
-use pi_coding_agent::modes::interactive::theme::{ColorMode, load_theme_from_path, set_theme_instance};
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue};
 use std::sync::Arc;
 
 #[test]
 fn ls_renderer_reuses_text_and_preserves_numeric_warning_truthiness() {
-    let theme_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
-    let theme = Arc::new(
-        load_theme_from_path(
-            &JsString::from(theme_path.to_str().unwrap()),
-            Some(ColorMode::Truecolor),
-        )
-        .unwrap(),
-    );
-    set_theme_instance(theme.clone());
-    let truncation = truncate_head(JsString::from("x".repeat(12000)), TruncationOptions::default());
-    let steps = vec![
-        json!({"kind":"call","args":{}}),
-        json!({"kind":"call","args":{"path":"","limit":0}}),
-        json!({"kind":"call","args":{"path":JsString::from("raw-")+JsString::from_utf16(vec![0xd800]),"limit":1.5}}),
-        json!({"kind":"call","args":{"path":"file"},"number":"NaN"}),
-        json!({"kind":"call","args":{"path":"file"},"number":"Infinity"}),
-        json!({"kind":"result","result":{"content":[]}}),
-        json!({"kind":"result","result":{"content":[{"type":"text","text":"line\n".repeat(22)}]}}),
-        json!({"kind":"result","expanded":true,"result":{"content":[{"type":"text","text":"line\n".repeat(22)}]}}),
-        json!({"kind":"result","result":{"content":[{"type":"text","text":"\u{feff} body \u{feff}"}],"details":{"entryLimitReached":0}}}),
-        json!({"kind":"result","result":{"content":[],"details":{"entryLimitReached":1.5}}}),
-        json!({"kind":"result","result":{"content":[],"details":{"entryLimitReached":-1}}}),
-        json!({"kind":"result","number":"Infinity","result":{"content":[]}}),
-        json!({"kind":"result","number":"NaN","result":{"content":[]}}),
-        json!({"kind":"result","result":{"content":[],"details":{"entryLimitReached":1.5,"truncation":js_json::to_value(&truncation).unwrap()}}}),
-        json!({"kind":"result","result":{"content":[{"type":"image","data":"AA==","mimeType":"image/png"},{"type":"text","text":"after image"}]}}),
-        json!({"kind":"result","showImages":true,"result":{"content":[{"type":"image","data":"AA==","mimeType":"image/png"},{"type":"text","text":"after image"}]}}),
-    ];
+    let theme = limit_render_sequence::load_dark_render_theme();
+    let steps = ls_render_steps();
     let mut source = oracle::TsOracle::spawn_with_environment(
         "ls-render-sequence-oracle.ts",
         "packages/coding-agent/src/core/tools/ls.ts",
@@ -55,27 +29,7 @@ fn ls_renderer_reuses_text_and_preserves_numeric_warning_truthiness() {
     let mut failures = Vec::new();
     for (index, mut step) in steps.into_iter().enumerate() {
         let is_call = step["kind"].as_string().unwrap() == "call";
-        if let Some(number) = step.get("number").and_then(JsValue::as_string) {
-            let value = match number.to_utf8().unwrap().as_str() {
-                "NaN" => f64::NAN,
-                "Infinity" => f64::INFINITY,
-                _ => unreachable!(),
-            };
-            if is_call {
-                step["args"]
-                    .as_object_mut()
-                    .unwrap()
-                    .insert("limit".into(), JsValue::Number(value));
-            } else {
-                step["result"].as_object_mut().unwrap().insert(
-                    "details".into(),
-                    JsValue::Object(pi_js_compat::js_json::JsObject::from([(
-                        "entryLimitReached".into(),
-                        JsValue::Number(value),
-                    )])),
-                );
-            }
-        }
+        limit_render_sequence::inject_nonfinite_limit(&mut step, is_call, "entryLimitReached");
         let previous = if is_call { call.clone() } else { result.clone() };
         let expanded = step["expanded"] == JsValue::Bool(true);
         let context = ToolRenderContext {
@@ -129,4 +83,26 @@ fn ls_renderer_reuses_text_and_preserves_numeric_warning_truthiness() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn ls_render_steps() -> Vec<JsValue> {
+    let truncation = truncate_head(JsString::from("x".repeat(12000)), TruncationOptions::default());
+    vec![
+        json!({"kind":"call","args":{}}),
+        json!({"kind":"call","args":{"path":"","limit":0}}),
+        json!({"kind":"call","args":{"path":JsString::from("raw-")+JsString::from_utf16(vec![0xd800]),"limit":1.5}}),
+        json!({"kind":"call","args":{"path":"file"},"number":"NaN"}),
+        json!({"kind":"call","args":{"path":"file"},"number":"Infinity"}),
+        json!({"kind":"result","result":{"content":[]}}),
+        json!({"kind":"result","result":{"content":[{"type":"text","text":"line\n".repeat(22)}]}}),
+        json!({"kind":"result","expanded":true,"result":{"content":[{"type":"text","text":"line\n".repeat(22)}]}}),
+        json!({"kind":"result","result":{"content":[{"type":"text","text":"\u{feff} body \u{feff}"}],"details":{"entryLimitReached":0}}}),
+        json!({"kind":"result","result":{"content":[],"details":{"entryLimitReached":1.5}}}),
+        json!({"kind":"result","result":{"content":[],"details":{"entryLimitReached":-1}}}),
+        json!({"kind":"result","number":"Infinity","result":{"content":[]}}),
+        json!({"kind":"result","number":"NaN","result":{"content":[]}}),
+        json!({"kind":"result","result":{"content":[],"details":{"entryLimitReached":1.5,"truncation":js_json::to_value(&truncation).unwrap()}}}),
+        json!({"kind":"result","result":{"content":[{"type":"image","data":"AA==","mimeType":"image/png"},{"type":"text","text":"after image"}]}}),
+        json!({"kind":"result","showImages":true,"result":{"content":[{"type":"image","data":"AA==","mimeType":"image/png"},{"type":"text","text":"after image"}]}}),
+    ]
 }

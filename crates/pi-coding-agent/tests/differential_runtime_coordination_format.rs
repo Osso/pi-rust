@@ -52,7 +52,36 @@ fn runtime_coordination_format_matches_the_pinned_typescript_source() {
         "runtime-coordination-format-oracle.ts",
         "packages/coding-agent/src/core/runtime-coordination-format.ts",
     );
-    let cases = vec![
+    let cases = runtime_coordination_cases();
+    let request = json!({"id": 1, "operation": "format", "cases": cases});
+    let response = oracle.request(&request);
+    assert_eq!(response["ok"], true, "oracle failed: {response}");
+    let results = response["output"]["results"].as_array().expect("results");
+    for (case, result) in cases.iter().zip(results) {
+        let prompt = if let Some(messages) = case.get("messages") {
+            let messages: Vec<SharedChannelMessage> =
+                pi_js_compat::js_json::from_value(&pi_js_compat::js_json::JsValue::from(messages))
+                    .expect("shared messages");
+            format_shared_channel_prompt(&messages, case["recipientSessionId"].as_str().expect("recipient"))
+        } else {
+            let message: RuntimeMailboxMessage =
+                pi_js_compat::js_json::from_value(&pi_js_compat::js_json::JsValue::from(&case["message"]))
+                    .expect("mailbox message");
+            format_runtime_mailbox_prompt(&message, case["recipientSessionId"].as_str().expect("recipient")).unwrap()
+        };
+        assert_eq!(case["name"], result["name"]);
+        assert_eq!(
+            prompt,
+            pi_js_compat::js_json::JsString::from(result["prompt"].as_str().unwrap()),
+            "case {} diverged: rust={prompt:?} ts={}",
+            case["name"],
+            result["prompt"]
+        );
+    }
+}
+
+fn runtime_coordination_cases() -> Vec<Value> {
+    vec![
         mailbox_case(
             "same-session",
             "session-1",
@@ -143,30 +172,5 @@ fn runtime_coordination_format_matches_the_pinned_typescript_source() {
                 shared("", None, "", 3),
             ],
         ),
-    ];
-    let request = json!({"id": 1, "operation": "format", "cases": cases});
-    let response = oracle.request(&request);
-    assert_eq!(response["ok"], true, "oracle failed: {response}");
-    let results = response["output"]["results"].as_array().expect("results");
-    for (case, result) in cases.iter().zip(results) {
-        let prompt = if let Some(messages) = case.get("messages") {
-            let messages: Vec<SharedChannelMessage> =
-                pi_js_compat::js_json::from_value(&pi_js_compat::js_json::JsValue::from(messages))
-                    .expect("shared messages");
-            format_shared_channel_prompt(&messages, case["recipientSessionId"].as_str().expect("recipient"))
-        } else {
-            let message: RuntimeMailboxMessage =
-                pi_js_compat::js_json::from_value(&pi_js_compat::js_json::JsValue::from(&case["message"]))
-                    .expect("mailbox message");
-            format_runtime_mailbox_prompt(&message, case["recipientSessionId"].as_str().expect("recipient")).unwrap()
-        };
-        assert_eq!(case["name"], result["name"]);
-        assert_eq!(
-            prompt,
-            pi_js_compat::js_json::JsString::from(result["prompt"].as_str().unwrap()),
-            "case {} diverged: rust={prompt:?} ts={}",
-            case["name"],
-            result["prompt"]
-        );
-    }
+    ]
 }

@@ -64,16 +64,7 @@ async fn run_fresh_evaluation(detach: bool) {
     let directory = tempfile::tempdir().unwrap();
     let cwd = directory.path().to_str().unwrap();
     let control_path: JsString = directory.path().join("control.sqlite").to_str().unwrap().into();
-    let mut session = SessionManager::create(&cwd.into(), Some(&cwd.into()), None).unwrap();
-    session
-        .set_metadata_control_db_path(Some(&control_path), Default::default())
-        .unwrap();
-    let session_path: JsString = session.get_session_file().unwrap().into();
-    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
-    store.set_persistence_session_manager(Some(&session));
-    let mut options = bundled::HarnessOptions::new(cwd);
-    options.session_manager = Arc::new(Mutex::new(session));
-    let harness = bundled::Harness::new(Vec::new(), create_extension_runtime(), options).await;
+    let (session_path, store, harness) = create_pyrun_lifecycle_harness(cwd, &control_path).await;
     let mut ctx = harness.context();
     ctx.tool_execution_started_at = Some(pi_js_compat::date::js_now_millis());
     let registry = Arc::new(ToolDetachRegistry::new());
@@ -162,13 +153,13 @@ async fn run_fresh_evaluation(detach: bool) {
     }
 }
 
-async fn run_named_evaluations() {
-    let directory = tempfile::tempdir().unwrap();
-    let cwd = directory.path().to_str().unwrap();
-    let control_path: JsString = directory.path().join("control.sqlite").to_str().unwrap().into();
+async fn create_pyrun_lifecycle_harness(
+    cwd: &str,
+    control_path: &JsString,
+) -> (JsString, Arc<MultiAgentStore>, bundled::Harness) {
     let mut session = SessionManager::create(&cwd.into(), Some(&cwd.into()), None).unwrap();
     session
-        .set_metadata_control_db_path(Some(&control_path), Default::default())
+        .set_metadata_control_db_path(Some(control_path), Default::default())
         .unwrap();
     let session_path: JsString = session.get_session_file().unwrap().into();
     let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
@@ -176,6 +167,14 @@ async fn run_named_evaluations() {
     let mut options = bundled::HarnessOptions::new(cwd);
     options.session_manager = Arc::new(Mutex::new(session));
     let harness = bundled::Harness::new(Vec::new(), create_extension_runtime(), options).await;
+    (session_path, store, harness)
+}
+
+async fn run_named_evaluations() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().to_str().unwrap();
+    let control_path: JsString = directory.path().join("control.sqlite").to_str().unwrap().into();
+    let (session_path, store, harness) = create_pyrun_lifecycle_harness(cwd, &control_path).await;
     let registry = Arc::new(ToolDetachRegistry::new());
     let runner_path = directory.path().join("runner.py");
     std::fs::write(

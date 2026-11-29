@@ -67,6 +67,76 @@ fn to_value<T: serde::Serialize>(value: T) -> Result<Value, JsString> {
 
 fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
     match function {
+        "writeSessionMetadata"
+        | "readSessionMetadata"
+        | "listSessionMetadata"
+        | "listActiveSessionMetadata"
+        | "listArchivedSessionMetadata"
+        | "writeSessionName"
+        | "readSessionNameState"
+        | "normalizeSessionName"
+        | "writeSessionModel"
+        | "writeSessionThinkingLevel"
+        | "writeSessionGoal"
+        | "readSessionGoal" => execute_session_metadata_call(function, args),
+        "recordPromptHistoryEntry"
+        | "readPromptHistory"
+        | "readOrMigratePromptHistory"
+        | "writeLastMessage"
+        | "readLastMessage" => execute_session_history_call(function, args),
+        "enqueueIncomingMessage"
+        | "claimLatestIncomingMessage"
+        | "readIncomingMessageStatus"
+        | "completeIncomingMessage"
+        | "failIncomingMessage"
+        | "postSharedChannelMessage"
+        | "listSharedChannelMessagesAfter"
+        | "readSharedChannelTail"
+        | "initializeSharedChannelCursorAtTail"
+        | "advanceSharedChannelCursor"
+        | "readSharedChannelCursor" => execute_coordination_call(function, args),
+        "postArchitectRequest"
+        | "listPendingArchitectRequests"
+        | "claimPendingArchitectRequests"
+        | "renewArchitectRequestClaims"
+        | "completeArchitectRequest"
+        | "postSupervisorRequest"
+        | "readSupervisorRequest"
+        | "claimNextSupervisorRequest"
+        | "completeSupervisorRequest"
+        | "hasPendingSupervisorApprovalRequest"
+        | "recoverSupervisorRequests" => execute_request_call(function, args),
+        "allocateMultiAgentCounter"
+        | "writeMultiAgentCounters"
+        | "writeSessionHealth"
+        | "readSessionHealth"
+        | "readRunningSessionIdByPid"
+        | "listSessionHealth" => execute_counter_and_health_call(function, args),
+        "registerRuntimeMailboxListener"
+        | "readRuntimeMailboxListener"
+        | "listRuntimeMailboxListeners"
+        | "retireRuntimeMailboxListener"
+        | "upsertMultiAgentMailboxMessage"
+        | "getMultiAgentMailboxMessageStatus"
+        | "markMultiAgentMailboxMessageDelivered"
+        | "markMultiAgentMailboxMessageFailed"
+        | "enqueueStoredRuntimeMailboxMessage"
+        | "listRuntimeMailboxMessages"
+        | "readRuntimeMailboxMessage" => execute_runtime_mailbox_call(function, args),
+        "bootstrapMultiAgentAgent"
+        | "readMultiAgentAgent"
+        | "readMultiAgentAgents"
+        | "readMultiAgentState"
+        | "listDetachedArtifactAgentsUpdatedAtOrBefore"
+        | "archiveSession"
+        | "unarchiveSession"
+        | "relocateSessionControlData" => execute_agent_and_archive_call(function, args),
+        other => Err(format!("unsupported function {other}").into()),
+    }
+}
+
+fn execute_session_metadata_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
+    match function {
         "writeSessionMetadata" => {
             let metadata: WritableSessionMetadata =
                 js_json::from_value(&arg(args, 1)?.clone()).map_err(|error| JsString::from(error.to_string()))?;
@@ -137,6 +207,12 @@ fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
         "readSessionGoal" => to_value(
             read_session_goal(arg_str(args, 0)?, arg_str(args, 1)?).map_err(|error| error.message().to_owned())?,
         ),
+        other => Err(format!("unsupported function {other}").into()),
+    }
+}
+
+fn execute_session_history_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
+    match function {
         "recordPromptHistoryEntry" => {
             record_prompt_history_entry(arg_str(args, 0)?, arg_str(args, 1)?)
                 .map_err(|error| error.message().to_owned())?;
@@ -174,6 +250,12 @@ fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
         "readLastMessage" => {
             to_value(read_last_message(arg_str(args, 0)?).map_err(|error| error.message().to_owned())?)
         }
+        other => Err(format!("unsupported function {other}").into()),
+    }
+}
+
+fn execute_coordination_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
+    match function {
         "enqueueIncomingMessage" => to_value(
             enqueue_incoming_message(
                 arg_str(args, 0)?,
@@ -245,6 +327,12 @@ fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
                     .map_err(|error| error.message().to_owned())?,
             )
         }
+        other => Err(format!("unsupported function {other}").into()),
+    }
+}
+
+fn execute_request_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
+    match function {
         "postArchitectRequest" => {
             let input: PostArchitectRequestInput =
                 js_json::from_value(&arg(args, 1)?.clone()).map_err(|error| JsString::from(error.to_string()))?;
@@ -300,6 +388,12 @@ fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
             recover_supervisor_requests(arg_str(args, 0)?).map_err(|error| error.message().to_owned())?;
             Ok(Value::Null)
         }
+        other => Err(format!("unsupported function {other}").into()),
+    }
+}
+
+fn execute_counter_and_health_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
+    match function {
         "allocateMultiAgentCounter" => {
             let name = match arg_str(args, 2)?
                 .to_utf8()
@@ -340,6 +434,12 @@ fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
         "listSessionHealth" => {
             to_value(list_session_health(arg_str(args, 0)?).map_err(|error| error.message().to_owned())?)
         }
+        other => Err(format!("unsupported function {other}").into()),
+    }
+}
+
+fn execute_runtime_mailbox_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
+    match function {
         "registerRuntimeMailboxListener" => {
             let recipient: RuntimeMailboxAddress =
                 js_json::from_value(&arg(args, 1)?.clone()).map_err(|error| JsString::from(error.to_string()))?;
@@ -417,6 +517,12 @@ fn execute_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
             read_runtime_mailbox_message(arg_str(args, 0)?, arg_i64(args, 1)?)
                 .map_err(|error| error.message().to_owned())?,
         ),
+        other => Err(format!("unsupported function {other}").into()),
+    }
+}
+
+fn execute_agent_and_archive_call(function: &str, args: &[Value]) -> Result<Value, JsString> {
+    match function {
         "bootstrapMultiAgentAgent" => {
             bootstrap_multi_agent_agent(arg_str(args, 0)?, arg_str(args, 1)?, arg_str(args, 2)?, arg(args, 3)?)
                 .map_err(|error| error.message().to_owned())?;
@@ -549,23 +655,7 @@ fn health_record(session_id: &str, pid: u32, status: &str, updated_at: &str) -> 
 fn script(db: &str, now: &str) -> Vec<Value> {
     let recipient = json!({"sessionId": "reader", "agentId": null});
     let sender = json!({"sessionId": "sender", "agentId": null});
-    let stored = json!({
-        "recipient": recipient,
-        "sender": sender,
-        "kind": "message",
-        "storeRef": {"sessionPath": "/sessions/sender.jsonl", "messageId": "message_1"},
-        "message": {
-            "body": "stored",
-            "createdAt": now,
-            "fromAgentId": "main",
-            "id": "message_1",
-            "kind": "message",
-            "status": "pending",
-            "toAgentId": "main",
-            "updatedAt": now,
-        },
-        "updatedAt": now,
-    });
+    let stored = stored_runtime_message_fixture(&recipient, &sender, now);
     let mut steps = vec![
         json!({"op":"call","args":["writeSessionMetadata",[db, metadata("/sessions/a.jsonl", "id-a")]]}),
         json!({"op":"call","args":["writeSessionMetadata",[db, metadata("/sessions/b.jsonl", "id-b")]]}),
@@ -648,6 +738,26 @@ fn script(db: &str, now: &str) -> Vec<Value> {
     ];
     steps.push(json!({"op":"call","args":["postSharedChannelMessage",[db, {"sender": {"sessionId":"x","agentId":null}, "body":"   "}]]}));
     steps
+}
+
+fn stored_runtime_message_fixture(recipient: &Value, sender: &Value, now: &str) -> Value {
+    json!({
+        "recipient": recipient,
+        "sender": sender,
+        "kind": "message",
+        "storeRef": {"sessionPath": "/sessions/sender.jsonl", "messageId": "message_1"},
+        "message": {
+            "body": "stored",
+            "createdAt": now,
+            "fromAgentId": "main",
+            "id": "message_1",
+            "kind": "message",
+            "status": "pending",
+            "toAgentId": "main",
+            "updatedAt": now,
+        },
+        "updatedAt": now,
+    })
 }
 
 fn assert_retained_rows(step: &Value, output: &Value) {

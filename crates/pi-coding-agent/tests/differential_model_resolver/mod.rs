@@ -373,75 +373,7 @@ fn compare_exact(oracle: &mut oracle::TsOracle, models: &[Model]) {
 }
 
 async fn compare_initial(oracle: &mut oracle::TsOracle, models: &[Model]) {
-    let openai = model("openai", "gpt-5.5", "GPT-5.5", true);
-    let codex = model("openai-codex", "gpt-5.5", "GPT-5.5", true);
-    let gateway = model(
-        "vercel-ai-gateway",
-        "anthropic/claude-opus-4-6",
-        "Claude Opus 4.6",
-        true,
-    );
-    type InitialCase = (Value, Vec<Model>, Vec<Model>, Vec<String>);
-    let cases: Vec<InitialCase> = vec![
-        (
-            json!({"cliProvider": "", "cliModel": "gpt-4o", "scopedModels": [{"model": serde_json::to_value(&openai).unwrap()}], "isContinuing": false}),
-            models.to_vec(),
-            models.to_vec(),
-            vec![],
-        ),
-        (
-            json!({"scopedModels": [], "isContinuing": false}),
-            vec![openai.clone(), codex.clone()],
-            vec![openai.clone(), codex.clone()],
-            vec!["openai".to_owned(), "openai-codex".to_owned()],
-        ),
-        (
-            json!({
-                "cliProvider": "openrouter",
-                "cliModel": "openrouter/openai/ghost-model",
-                "scopedModels": [],
-                "isContinuing": false
-            }),
-            models.to_vec(),
-            models.to_vec(),
-            vec![],
-        ),
-        (
-            json!({"scopedModels": [], "isContinuing": false}),
-            vec![gateway.clone()],
-            vec![gateway.clone()],
-            vec!["vercel-ai-gateway".to_owned()],
-        ),
-        (
-            json!({
-                "scopedModels": [{"model": serde_json::to_value(&openai).unwrap(), "thinkingLevel": "high"}],
-                "isContinuing": false
-            }),
-            models.to_vec(),
-            models.to_vec(),
-            vec![],
-        ),
-        (
-            json!({
-                "scopedModels": [{"model": serde_json::to_value(&openai).unwrap()}],
-                "isContinuing": true
-            }),
-            models.to_vec(),
-            models.to_vec(),
-            vec![],
-        ),
-        (
-            json!({
-                "scopedModels": [],
-                "isContinuing": false,
-                "defaultProvider": "deepseek",
-                "defaultModelId": "deepseek-v4-flash"
-            }),
-            models.to_vec(),
-            models.to_vec(),
-            vec!["spark-two".to_owned()],
-        ),
-    ];
+    let cases = initial_model_cases(models);
 
     for (index, (options, all, available, authenticated)) in cases.into_iter().enumerate() {
         let mut request = json!({
@@ -500,6 +432,79 @@ async fn compare_initial(oracle: &mut oracle::TsOracle, models: &[Model]) {
         });
         assert_eq!(actual, expected["output"], "initial case {index}");
     }
+}
+
+type InitialCase = (Value, Vec<Model>, Vec<Model>, Vec<String>);
+
+fn initial_model_cases(models: &[Model]) -> Vec<InitialCase> {
+    let openai = model("openai", "gpt-5.5", "GPT-5.5", true);
+    let codex = model("openai-codex", "gpt-5.5", "GPT-5.5", true);
+    let gateway = model(
+        "vercel-ai-gateway",
+        "anthropic/claude-opus-4-6",
+        "Claude Opus 4.6",
+        true,
+    );
+    vec![
+        (
+            json!({"cliProvider": "", "cliModel": "gpt-4o", "scopedModels": [{"model": serde_json::to_value(&openai).unwrap()}], "isContinuing": false}),
+            models.to_vec(),
+            models.to_vec(),
+            vec![],
+        ),
+        (
+            json!({"scopedModels": [], "isContinuing": false}),
+            vec![openai.clone(), codex.clone()],
+            vec![openai.clone(), codex.clone()],
+            vec!["openai".to_owned(), "openai-codex".to_owned()],
+        ),
+        (
+            json!({
+                "cliProvider": "openrouter",
+                "cliModel": "openrouter/openai/ghost-model",
+                "scopedModels": [],
+                "isContinuing": false
+            }),
+            models.to_vec(),
+            models.to_vec(),
+            vec![],
+        ),
+        (
+            json!({"scopedModels": [], "isContinuing": false}),
+            vec![gateway.clone()],
+            vec![gateway.clone()],
+            vec!["vercel-ai-gateway".to_owned()],
+        ),
+        (
+            json!({
+                "scopedModels": [{"model": serde_json::to_value(&openai).unwrap(), "thinkingLevel": "high"}],
+                "isContinuing": false
+            }),
+            models.to_vec(),
+            models.to_vec(),
+            vec![],
+        ),
+        (
+            json!({
+                "scopedModels": [{"model": serde_json::to_value(&openai).unwrap()}],
+                "isContinuing": true
+            }),
+            models.to_vec(),
+            models.to_vec(),
+            vec![],
+        ),
+        (
+            json!({
+                "scopedModels": [],
+                "isContinuing": false,
+                "defaultProvider": "deepseek",
+                "defaultModelId": "deepseek-v4-flash"
+            }),
+            models.to_vec(),
+            models.to_vec(),
+            vec!["spark-two".to_owned()],
+        ),
+    ]
 }
 
 pub(crate) fn run(operation: &str) {

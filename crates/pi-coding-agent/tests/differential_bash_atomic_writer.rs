@@ -83,6 +83,16 @@ fn atomic_writer_native_errors_and_finally_close_precedence_match_frozen() {
         Some(identity()),
         "Rust must read the valid activation written by the frozen TypeScript module"
     );
+    let failures = compare_native_atomic_writer_modes(&root, &library, &modes, &expected);
+    assert!(failures.is_empty(), "{}", js_json::stringify_lossless(&json!(failures)));
+}
+
+fn compare_native_atomic_writer_modes(
+    root: &tempfile::TempDir,
+    library: &Path,
+    modes: &[&str],
+    expected: &JsValue,
+) -> Vec<JsValue> {
     let mut failures = Vec::new();
     for (index, mode) in modes.iter().enumerate() {
         let directory = root.path().join(format!("native-{index}"));
@@ -96,7 +106,7 @@ fn atomic_writer_native_errors_and_finally_close_precedence_match_frozen() {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args(["--ignored", "--exact", "atomic_writer_child", "--nocapture"])
-            .env("LD_PRELOAD", &library)
+            .env("LD_PRELOAD", library)
             .env("PI_ATOMIC_MODE", mode)
             .env("PI_ATOMIC_DIR", &directory)
             .env("PI_BASH_SPILL_PATH", needle)
@@ -134,7 +144,7 @@ fn atomic_writer_native_errors_and_finally_close_precedence_match_frozen() {
             failures.push(json!({"mode":mode,"actual":actual,"expected":expected}));
         }
     }
-    assert!(failures.is_empty(), "{}", js_json::stringify_lossless(&json!(failures)));
+    failures
 }
 #[test]
 #[ignore = "isolated native atomic-writer syscall failures"]

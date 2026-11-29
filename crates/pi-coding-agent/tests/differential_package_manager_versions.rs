@@ -32,7 +32,38 @@ async fn npm_version_selection_matches_source() {
         "package-manager-oracle.ts",
         "packages/coding-agent/src/core/package-manager.ts",
     );
-    let cases = [
+    let cases = npm_version_cases();
+    for (name, package, installed_version, response) in cases {
+        std::fs::write(&output, response).unwrap();
+        std::fs::write(
+            installed.join("package.json"),
+            serde_json::json!({"name":"probe","version":installed_version}).to_string(),
+        )
+        .unwrap();
+        let global = json!({"packages":[package],"npmCommand":command});
+        let request = json!({
+            "id":name, "operation":"check_for_available_updates",
+            "scenario":{"cwd":cwd,"agentDir":agent,"global":global,"trusted":false}
+        });
+        let expected = source.request(&request);
+        assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
+        let mut values = Settings::new();
+        values.insert("packages".into(), json!([package]));
+        values.insert("npmCommand".into(), json!(command));
+        let settings = SettingsManager::in_memory(values, SettingsManagerCreateOptions::default());
+        let manager = DefaultPackageManager::new(
+            &JsString::from(cwd.to_str().unwrap()),
+            &JsString::from(agent.to_str().unwrap()),
+            Arc::new(SettingsManagerStore::new(settings)),
+        )
+        .unwrap();
+        let updates = manager.check_for_available_updates().await.unwrap();
+        assert_eq!(json!({"updates":updates}), expected["output"], "{name}");
+    }
+}
+
+fn npm_version_cases() -> Vec<(&'static str, &'static str, &'static str, String)> {
+    vec![
         (
             "capture-bom",
             "npm:probe",
@@ -93,32 +124,5 @@ async fn npm_version_selection_matches_source() {
             "1.0.0",
             r#"["not-a-version","1.1.0"]"#.to_owned(),
         ),
-    ];
-    for (name, package, installed_version, response) in cases {
-        std::fs::write(&output, response).unwrap();
-        std::fs::write(
-            installed.join("package.json"),
-            serde_json::json!({"name":"probe","version":installed_version}).to_string(),
-        )
-        .unwrap();
-        let global = json!({"packages":[package],"npmCommand":command});
-        let request = json!({
-            "id":name, "operation":"check_for_available_updates",
-            "scenario":{"cwd":cwd,"agentDir":agent,"global":global,"trusted":false}
-        });
-        let expected = source.request(&request);
-        assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
-        let mut values = Settings::new();
-        values.insert("packages".into(), json!([package]));
-        values.insert("npmCommand".into(), json!(command));
-        let settings = SettingsManager::in_memory(values, SettingsManagerCreateOptions::default());
-        let manager = DefaultPackageManager::new(
-            &JsString::from(cwd.to_str().unwrap()),
-            &JsString::from(agent.to_str().unwrap()),
-            Arc::new(SettingsManagerStore::new(settings)),
-        )
-        .unwrap();
-        let updates = manager.check_for_available_updates().await.unwrap();
-        assert_eq!(json!({"updates":updates}), expected["output"], "{name}");
-    }
+    ]
 }

@@ -410,26 +410,7 @@ async fn web_search_keeps_the_authenticated_model_when_selection_changes() {
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let refresh_started = Arc::new(Mutex::new(Some(refresh_started_tx)));
     let refresh_release = Arc::new(Mutex::new(Some(release_rx)));
-    let oauth = ExtensionOAuthConfig {
-        name: "Web search auth race".to_owned(),
-        uses_callback_server: None,
-        login: Arc::new(|_| Box::pin(async { unreachable!("unused login") })),
-        refresh_token: Arc::new(move |_credentials, _signal| {
-            let started = refresh_started.lock().unwrap().take().expect("single refresh");
-            let release = refresh_release.lock().unwrap().take().expect("single release");
-            Box::pin(async move {
-                started.send(()).expect("test waits for refresh");
-                release.await.expect("test releases refresh");
-                Ok(pi_ai::oauth::OAuthCredentials::new(
-                    "refresh-token",
-                    "key-for-model-a",
-                    9_999_999_999_999.0,
-                ))
-            })
-        }),
-        get_api_key: Arc::new(|credentials| Ok(credentials.access.clone())),
-        modify_models: None,
-    };
+    let oauth = gated_web_search_refresh(refresh_started, refresh_release);
     registry
         .register_provider(
             PROVIDER,
@@ -503,6 +484,32 @@ async fn web_search_keeps_the_authenticated_model_when_selection_changes() {
             Some(JsString::from("model-a")),
         ))
     );
+}
+
+fn gated_web_search_refresh(
+    refresh_started: Arc<Mutex<Option<tokio::sync::oneshot::Sender<()>>>>,
+    refresh_release: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
+) -> ExtensionOAuthConfig {
+    ExtensionOAuthConfig {
+        name: "Web search auth race".to_owned(),
+        uses_callback_server: None,
+        login: Arc::new(|_| Box::pin(async { unreachable!("unused login") })),
+        refresh_token: Arc::new(move |_credentials, _signal| {
+            let started = refresh_started.lock().unwrap().take().expect("single refresh");
+            let release = refresh_release.lock().unwrap().take().expect("single release");
+            Box::pin(async move {
+                started.send(()).expect("test waits for refresh");
+                release.await.expect("test releases refresh");
+                Ok(pi_ai::oauth::OAuthCredentials::new(
+                    "refresh-token",
+                    "key-for-model-a",
+                    9_999_999_999_999.0,
+                ))
+            })
+        }),
+        get_api_key: Arc::new(|credentials| Ok(credentials.access.clone())),
+        modify_models: None,
+    }
 }
 
 #[tokio::test(start_paused = true)]

@@ -267,145 +267,11 @@ fn compare_processes(root: &Path, config: &Value, source: Output, native: Output
 }
 
 fn cases() -> Vec<(&'static str, Value)> {
-    let case = |platform: &str, env: Value, tools: Value, native: bool, fails: bool| json!({"platform":platform,"text":"copied text","env":env,"tools":tools,"nativeAvailable":native,"nativeError":fails});
     let x11 = json!({"DISPLAY":":fixture"});
     let wayland = json!({"DISPLAY":":fixture","WAYLAND_DISPLAY":"fixture","XDG_SESSION_TYPE":"wayland"});
-    let mut cases = vec![
-        (
-            "nonzero-wl-copy",
-            case(
-                "linux",
-                wayland.clone(),
-                json!({"which":0,"wl-copy":27,"xclip":0}),
-                false,
-                false,
-            ),
-        ),
-        (
-            "successful-wl-copy",
-            case(
-                "linux",
-                wayland.clone(),
-                json!({"which":0,"wl-copy":0,"xclip":0}),
-                false,
-                false,
-            ),
-        ),
-        (
-            "remote-wl-copy",
-            case(
-                "linux",
-                json!({"WAYLAND_DISPLAY":"fixture","SSH_CONNECTION":"remote"}),
-                json!({"which":0,"wl-copy":0}),
-                false,
-                false,
-            ),
-        ),
-        (
-            "native-local",
-            case("darwin", x11.clone(), json!({"pbcopy":0}), true, false),
-        ),
-        (
-            "native-remote",
-            case(
-                "darwin",
-                json!({"DISPLAY":":fixture","SSH_CONNECTION":"remote"}),
-                json!({"pbcopy":0}),
-                true,
-                false,
-            ),
-        ),
-        (
-            "native-fail-pbcopy",
-            case("darwin", x11.clone(), json!({"pbcopy":0}), true, true),
-        ),
-        (
-            "pbcopy-fail-osc",
-            case("darwin", x11.clone(), json!({"pbcopy":1}), true, true),
-        ),
-        (
-            "linux-skip-native",
-            case("linux", x11.clone(), json!({"xclip":0}), true, false),
-        ),
-        (
-            "win32-command-selection-only",
-            case("win32", json!({}), json!({"clip":0}), false, false),
-        ),
-        (
-            "termux-first",
-            case(
-                "linux",
-                json!({"TERMUX_VERSION":"fixture","DISPLAY":":fixture"}),
-                json!({"termux-clipboard-set":0,"xclip":0}),
-                false,
-                false,
-            ),
-        ),
-        (
-            "termux-failure-x11",
-            case(
-                "linux",
-                json!({"TERMUX_VERSION":"fixture","DISPLAY":":fixture"}),
-                json!({"termux-clipboard-set":1,"xclip":0}),
-                false,
-                false,
-            ),
-        ),
-        (
-            "which-failure-x11",
-            case("linux", wayland.clone(), json!({"which":1,"xclip":0}), false, false),
-        ),
-        (
-            "which-failure-no-x11",
-            case(
-                "linux",
-                json!({"WAYLAND_DISPLAY":"fixture"}),
-                json!({"which":1}),
-                false,
-                false,
-            ),
-        ),
-        (
-            "x11-fallback-xsel",
-            case("linux", x11.clone(), json!({"xclip":1,"xsel":0}), false, false),
-        ),
-        (
-            "x11-all-fail-osc",
-            case("linux", x11.clone(), json!({"xclip":1,"xsel":1}), false, false),
-        ),
-        ("no-display", case("linux", json!({}), json!({}), false, false)),
-        (
-            "remote-client",
-            case(
-                "linux",
-                json!({"DISPLAY":":fixture","SSH_CLIENT":"0"}),
-                json!({"xclip":0}),
-                false,
-                false,
-            ),
-        ),
-        (
-            "remote-mosh",
-            case(
-                "linux",
-                json!({"DISPLAY":":fixture","MOSH_CONNECTION":" "}),
-                json!({"xclip":0}),
-                false,
-                false,
-            ),
-        ),
-        (
-            "empty-remote-is-local",
-            case(
-                "linux",
-                json!({"DISPLAY":":fixture","SSH_CLIENT":"","MOSH_CONNECTION":""}),
-                json!({"xclip":0}),
-                false,
-                false,
-            ),
-        ),
-    ];
-    let mut early = case(
+    let mut cases = platform_clipboard_cases(&x11, &wayland);
+    cases.extend(clipboard_fallback_cases(&x11, &wayland));
+    let mut early = clipboard_case(
         "linux",
         wayland,
         json!({"which":0,"wl-copy":27,"xclip":0}),
@@ -414,18 +280,18 @@ fn cases() -> Vec<(&'static str, Value)> {
     );
     early["earlyExit"] = json!(["wl-copy"]);
     cases.push(("early-wl-copy-epipe", early));
-    let mut early_xclip = case("linux", x11.clone(), json!({"xclip":27,"xsel":0}), false, false);
+    let mut early_xclip = clipboard_case("linux", x11.clone(), json!({"xclip":27,"xsel":0}), false, false);
     early_xclip["earlyExit"] = json!(["xclip"]);
     cases.push(("early-xclip-epipe-xsel", early_xclip));
-    let mut x11_timeout = case("linux", x11.clone(), json!({"xclip":0,"xsel":0}), false, false);
+    let mut x11_timeout = clipboard_case("linux", x11.clone(), json!({"xclip":0,"xsel":0}), false, false);
     x11_timeout["delayRead"] = json!({"xclip":7});
     cases.push(("x11-writer-timeout-xsel", x11_timeout));
     #[cfg(target_os = "linux")]
     {
-        let mut x11_detached = case("linux", x11.clone(), json!({"xclip":0}), false, false);
+        let mut x11_detached = clipboard_case("linux", x11.clone(), json!({"xclip":0}), false, false);
         x11_detached["detachedTools"] = json!(["xclip"]);
         cases.push(("x11-writer-detached", x11_detached));
-        let mut wayland_detached = case(
+        let mut wayland_detached = clipboard_case(
             "linux",
             json!({"WAYLAND_DISPLAY":"fixture","XDG_SESSION_TYPE":"wayland"}),
             json!({"which":0,"wl-copy":0}),
@@ -435,7 +301,7 @@ fn cases() -> Vec<(&'static str, Value)> {
         wayland_detached["detachedTools"] = json!(["wl-copy"]);
         cases.push(("wayland-writer-detached", wayland_detached));
     }
-    let missing = case(
+    let missing = clipboard_case(
         "linux",
         json!({"DISPLAY":":fixture","WAYLAND_DISPLAY":"fixture"}),
         json!({"which":0,"xclip":0}),
@@ -443,7 +309,7 @@ fn cases() -> Vec<(&'static str, Value)> {
         false,
     );
     cases.push(("async-spawn-noent", missing));
-    let mut denied = case(
+    let mut denied = clipboard_case(
         "linux",
         json!({"DISPLAY":":fixture","WAYLAND_DISPLAY":"fixture"}),
         json!({"which":0,"wl-copy":0,"xclip":0}),
@@ -452,16 +318,16 @@ fn cases() -> Vec<(&'static str, Value)> {
     );
     denied["nonExecutable"] = json!(["wl-copy"]);
     cases.push(("async-spawn-access", denied));
-    let mut broken_stdout = case("linux", json!({}), json!({}), false, false);
+    let mut broken_stdout = clipboard_case("linux", json!({}), json!({}), false, false);
     broken_stdout["asyncError"] = json!(true);
     broken_stdout["closeStdout"] = json!(true);
     cases.push(("osc-broken-pipe", broken_stdout));
     for (name, length) in [("osc-limit-exact", 75000), ("osc-limit-exceeded", 75001)] {
-        let mut config = case("linux", json!({}), json!({}), false, false);
+        let mut config = clipboard_case("linux", json!({}), json!({}), false, false);
         config["text"] = json!("x".repeat(length));
         cases.push((name, config));
     }
-    let mut remote_large = case(
+    let mut remote_large = clipboard_case(
         "darwin",
         json!({"DISPLAY":":fixture","SSH_CLIENT":"remote"}),
         json!({}),
@@ -470,14 +336,164 @@ fn cases() -> Vec<(&'static str, Value)> {
     );
     remote_large["text"] = json!("x".repeat(75001));
     cases.push(("remote-success-survives-osc-cap", remote_large));
-    let mut raw = case("linux", json!({}), json!({}), false, false);
+    let mut raw = clipboard_case("linux", json!({}), json!({}), false, false);
     raw["rawText"] = json!(true);
     cases.push(("osc-raw-utf16", raw));
-    let mut blocked = case("darwin", x11, json!({"pbcopy":0}), false, false);
+    let mut blocked = clipboard_case("darwin", x11, json!({"pbcopy":0}), false, false);
     blocked["text"] = json!("x".repeat(2 * 1024 * 1024));
     blocked["delayRead"] = json!({"pbcopy":6});
     cases.push(("execsync-whole-call-timeout", blocked));
     cases
+}
+
+fn clipboard_case(platform: &str, env: Value, tools: Value, native: bool, fails: bool) -> Value {
+    json!({"platform":platform,"text":"copied text","env":env,"tools":tools,"nativeAvailable":native,"nativeError":fails})
+}
+
+fn platform_clipboard_cases(x11: &Value, wayland: &Value) -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "nonzero-wl-copy",
+            clipboard_case(
+                "linux",
+                wayland.clone(),
+                json!({"which":0,"wl-copy":27,"xclip":0}),
+                false,
+                false,
+            ),
+        ),
+        (
+            "successful-wl-copy",
+            clipboard_case(
+                "linux",
+                wayland.clone(),
+                json!({"which":0,"wl-copy":0,"xclip":0}),
+                false,
+                false,
+            ),
+        ),
+        (
+            "remote-wl-copy",
+            clipboard_case(
+                "linux",
+                json!({"WAYLAND_DISPLAY":"fixture","SSH_CONNECTION":"remote"}),
+                json!({"which":0,"wl-copy":0}),
+                false,
+                false,
+            ),
+        ),
+        (
+            "native-local",
+            clipboard_case("darwin", x11.clone(), json!({"pbcopy":0}), true, false),
+        ),
+        (
+            "native-remote",
+            clipboard_case(
+                "darwin",
+                json!({"DISPLAY":":fixture","SSH_CONNECTION":"remote"}),
+                json!({"pbcopy":0}),
+                true,
+                false,
+            ),
+        ),
+        (
+            "native-fail-pbcopy",
+            clipboard_case("darwin", x11.clone(), json!({"pbcopy":0}), true, true),
+        ),
+        (
+            "pbcopy-fail-osc",
+            clipboard_case("darwin", x11.clone(), json!({"pbcopy":1}), true, true),
+        ),
+        (
+            "linux-skip-native",
+            clipboard_case("linux", x11.clone(), json!({"xclip":0}), true, false),
+        ),
+        (
+            "win32-command-selection-only",
+            clipboard_case("win32", json!({}), json!({"clip":0}), false, false),
+        ),
+    ]
+}
+
+fn clipboard_fallback_cases(x11: &Value, wayland: &Value) -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "termux-first",
+            clipboard_case(
+                "linux",
+                json!({"TERMUX_VERSION":"fixture","DISPLAY":":fixture"}),
+                json!({"termux-clipboard-set":0,"xclip":0}),
+                false,
+                false,
+            ),
+        ),
+        (
+            "termux-failure-x11",
+            clipboard_case(
+                "linux",
+                json!({"TERMUX_VERSION":"fixture","DISPLAY":":fixture"}),
+                json!({"termux-clipboard-set":1,"xclip":0}),
+                false,
+                false,
+            ),
+        ),
+        (
+            "which-failure-x11",
+            clipboard_case("linux", wayland.clone(), json!({"which":1,"xclip":0}), false, false),
+        ),
+        (
+            "which-failure-no-x11",
+            clipboard_case(
+                "linux",
+                json!({"WAYLAND_DISPLAY":"fixture"}),
+                json!({"which":1}),
+                false,
+                false,
+            ),
+        ),
+        (
+            "x11-fallback-xsel",
+            clipboard_case("linux", x11.clone(), json!({"xclip":1,"xsel":0}), false, false),
+        ),
+        (
+            "x11-all-fail-osc",
+            clipboard_case("linux", x11.clone(), json!({"xclip":1,"xsel":1}), false, false),
+        ),
+        (
+            "no-display",
+            clipboard_case("linux", json!({}), json!({}), false, false),
+        ),
+        (
+            "remote-client",
+            clipboard_case(
+                "linux",
+                json!({"DISPLAY":":fixture","SSH_CLIENT":"0"}),
+                json!({"xclip":0}),
+                false,
+                false,
+            ),
+        ),
+        (
+            "remote-mosh",
+            clipboard_case(
+                "linux",
+                json!({"DISPLAY":":fixture","MOSH_CONNECTION":" "}),
+                json!({"xclip":0}),
+                false,
+                false,
+            ),
+        ),
+        (
+            "empty-remote-is-local",
+            clipboard_case(
+                "linux",
+                json!({"DISPLAY":":fixture","SSH_CLIENT":"","MOSH_CONNECTION":""}),
+                json!({"xclip":0}),
+                false,
+                false,
+            ),
+        ),
+    ]
 }
 
 fn write_config(path: &Path, config: &Value) {

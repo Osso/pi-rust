@@ -87,53 +87,7 @@ fn context_fixtures() -> Vec<ContextFixture> {
     fs::create_dir_all(&agent_dir).unwrap();
     let mut fixtures = Vec::new();
 
-    // Layered instructions with memory and override files.
-    let layered = root.join("layered");
-    let layered_nested = layered.join("service");
-    fs::create_dir_all(&layered_nested).unwrap();
-    fs::create_dir_all(layered.join("docs/local")).unwrap();
-    fs::create_dir_all(agent_dir.join("docs/local")).unwrap();
-    fs::write(agent_dir.join("AGENTS.md"), "global instructions").unwrap();
-    fs::write(agent_dir.join("AGENTS.override.md"), "global override").unwrap();
-    fs::write(agent_dir.join("docs/local/memory.md"), "global memory").unwrap();
-    fs::write(layered.join("AGENTS.md"), "project instructions").unwrap();
-    fs::write(layered.join("docs/local/memory.md"), "project memory").unwrap();
-    fs::write(layered_nested.join("AGENTS.md"), "service instructions").unwrap();
-    fs::write(layered_nested.join("AGENTS.override.md"), "service override").unwrap();
-    fixtures.push(ContextFixture {
-        name: "layered",
-        cwd: layered_nested.to_string_lossy().into_owned(),
-        agent_dir: agent_dir.to_string_lossy().into_owned(),
-    });
-
-    // CLAUDE fallback with directory candidates.
-    let claude = root.join("claude");
-    fs::create_dir_all(claude.join("AGENTS.md")).unwrap();
-    fs::create_dir_all(claude.join("AGENTS.override.md")).unwrap();
-    fs::write(claude.join("CLAUDE.md"), "fallback instructions").unwrap();
-    fs::write(claude.join("CLAUDE.local.md"), "fallback local").unwrap();
-    fixtures.push(ContextFixture {
-        name: "claude fallback",
-        cwd: claude.to_string_lossy().into_owned(),
-        agent_dir: agent_dir.to_string_lossy().into_owned(),
-    });
-
-    // Symlinked global memory and duplicated filename variants.
-    let symlinked = root.join("symlinked");
-    fs::create_dir_all(symlinked.join("docs/local")).unwrap();
-    fs::write(agent_dir.join("docs/local/memory.md"), "instruction content").unwrap();
-    symlink(
-        agent_dir.join("docs/local/memory.md"),
-        symlinked.join("docs/local/memory.md"),
-    )
-    .unwrap();
-    fs::write(symlinked.join("AGENTS.md"), "shared context").unwrap();
-    symlink(symlinked.join("AGENTS.md"), symlinked.join("AGENTS.MD")).unwrap();
-    fixtures.push(ContextFixture {
-        name: "symlinked memory",
-        cwd: symlinked.to_string_lossy().into_owned(),
-        agent_dir: agent_dir.to_string_lossy().into_owned(),
-    });
+    append_instruction_context_fixtures(root, &agent_dir, &mut fixtures);
 
     // Nested linked worktree.
     let outer = root.join("outer");
@@ -220,4 +174,58 @@ fn context_fixtures() -> Vec<ContextFixture> {
     // Keep the temp dir alive for the oracle by leaking it for the test process.
     std::mem::forget(temp);
     fixtures
+}
+
+fn append_instruction_context_fixtures(
+    root: &std::path::Path,
+    agent_dir: &std::path::Path,
+    fixtures: &mut Vec<ContextFixture>,
+) {
+    // Layered instructions with memory and override files.
+    let layered = root.join("layered");
+    let layered_nested = layered.join("service");
+    fs::create_dir_all(&layered_nested).unwrap();
+    fs::create_dir_all(layered.join("docs/local")).unwrap();
+    fs::create_dir_all(agent_dir.join("docs/local")).unwrap();
+    fs::write(agent_dir.join("AGENTS.md"), "global instructions").unwrap();
+    fs::write(agent_dir.join("AGENTS.override.md"), "global override").unwrap();
+    fs::write(agent_dir.join("docs/local/memory.md"), "global memory").unwrap();
+    fs::write(layered.join("AGENTS.md"), "project instructions").unwrap();
+    fs::write(layered.join("docs/local/memory.md"), "project memory").unwrap();
+    fs::write(layered_nested.join("AGENTS.md"), "service instructions").unwrap();
+    fs::write(layered_nested.join("AGENTS.override.md"), "service override").unwrap();
+    fixtures.push(ContextFixture {
+        name: "layered",
+        cwd: layered_nested.to_string_lossy().into_owned(),
+        agent_dir: agent_dir.to_string_lossy().into_owned(),
+    });
+
+    // CLAUDE fallback with directory candidates.
+    let claude = root.join("claude");
+    fs::create_dir_all(claude.join("AGENTS.md")).unwrap();
+    fs::create_dir_all(claude.join("AGENTS.override.md")).unwrap();
+    fs::write(claude.join("CLAUDE.md"), "fallback instructions").unwrap();
+    fs::write(claude.join("CLAUDE.local.md"), "fallback local").unwrap();
+    fixtures.push(ContextFixture {
+        name: "claude fallback",
+        cwd: claude.to_string_lossy().into_owned(),
+        agent_dir: agent_dir.to_string_lossy().into_owned(),
+    });
+
+    // Symlinked global memory and duplicated filename variants.
+    let symlinked = root.join("symlinked");
+    fs::create_dir_all(symlinked.join("docs/local")).unwrap();
+    fs::write(agent_dir.join("docs/local/memory.md"), "instruction content").unwrap();
+    symlink(
+        agent_dir.join("docs/local/memory.md"),
+        symlinked.join("docs/local/memory.md"),
+    )
+    .unwrap();
+    fs::write(symlinked.join("AGENTS.md"), "shared context").unwrap();
+    symlink(symlinked.join("AGENTS.md"), symlinked.join("AGENTS.MD")).unwrap();
+    fixtures.push(ContextFixture {
+        name: "symlinked memory",
+        cwd: symlinked.to_string_lossy().into_owned(),
+        agent_dir: agent_dir.to_string_lossy().into_owned(),
+    });
 }

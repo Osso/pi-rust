@@ -55,6 +55,46 @@ fn parse_agent(value: &Value) -> Result<AgentSnapshot, JsString> {
 
 fn execute(store: &MultiAgentStore, op: &str, args: &[Value]) -> Result<Value, JsString> {
     match op {
+        "publishLifecycleCoordinatorSnapshot"
+        | "publishTerminalOutboxSnapshot"
+        | "expireMailboxMessages"
+        | "publishAgentModel"
+        | "publishAgentCurrentActivity"
+        | "listAgents"
+        | "listDescendants"
+        | "selectAgentView"
+        | "selectAgentViewWithStatus"
+        | "selectActiveAgentTargetWithStatus"
+        | "selectAgentSlot"
+        | "getSelectedAgentId"
+        | "clearSelectedAgentView"
+        | "listActiveAgents"
+        | "getActiveAgentCount"
+        | "pinAgentSlot"
+        | "clearAgentSlot"
+        | "updateAgentTranscript" => execute_agent_state_operation(store, op, args),
+        "contactParent"
+        | "sendMailboxMessage"
+        | "sendMainThreadMailboxMessage"
+        | "recordOutboundSessionMessage"
+        | "listMailboxMessages"
+        | "listPendingMailboxMessagesForAgent"
+        | "markMailboxMessageDelivered"
+        | "markMailboxMessageFailed" => execute_mailbox_operation(store, op, args),
+        "consumeCompletionNotificationsForAgent"
+        | "consumeFailureNotificationsForAgent"
+        | "listPendingLifecycleNotifications"
+        | "listPendingLifecycleNotificationsForAgent"
+        | "getProjectionSnapshot"
+        | "getAgent"
+        | "allocateAgentIdForLifecycleCoordinator"
+        | "getRestoreGeneration" => execute_lifecycle_operation(store, op, args),
+        other => Err(format!("unsupported store operation {other}").into()),
+    }
+}
+
+fn execute_agent_state_operation(store: &MultiAgentStore, op: &str, args: &[Value]) -> Result<Value, JsString> {
+    match op {
         "publishLifecycleCoordinatorSnapshot" => {
             store
                 .publish_lifecycle_coordinator_snapshot(&parse_agent(&args[0])?)
@@ -136,6 +176,12 @@ fn execute(store: &MultiAgentStore, op: &str, args: &[Value]) -> Result<Value, J
                     .map_err(|error| error.message.clone())?,
             )
         }
+        other => Err(format!("unsupported store operation {other}").into()),
+    }
+}
+
+fn execute_mailbox_operation(store: &MultiAgentStore, op: &str, args: &[Value]) -> Result<Value, JsString> {
+    match op {
         "contactParent" => {
             let input: ContactParentInput =
                 js_json::from_value(&args[1].clone()).map_err(|error| JsString::from(error.to_string()))?;
@@ -192,6 +238,12 @@ fn execute(store: &MultiAgentStore, op: &str, args: &[Value]) -> Result<Value, J
                 .mark_mailbox_message_failed(args[0].as_string().ok_or("id")?, args[1].as_string().ok_or("error")?)
                 .map_err(|e| e.message)?,
         ),
+        other => Err(format!("unsupported store operation {other}").into()),
+    }
+}
+
+fn execute_lifecycle_operation(store: &MultiAgentStore, op: &str, args: &[Value]) -> Result<Value, JsString> {
+    match op {
         "consumeCompletionNotificationsForAgent" => to_value(
             store
                 .consume_completion_notifications_for_agent(args[0].as_string().ok_or("id")?)

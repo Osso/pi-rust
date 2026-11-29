@@ -28,10 +28,67 @@ fn dark_theme() -> std::sync::Arc<pi_coding_agent::modes::interactive::theme::Th
 fn coding_agent_render_utils_matches_the_pinned_typescript_source() {
     let home = std::env::var("HOME").expect("HOME");
     let theme = dark_theme();
+    let mut cases = text_and_path_render_cases(&home);
+    for request in [
+        json!({"kind":"lineRange", "offset":25, "limit":13}),
+        json!({"kind":"lineRange", "offset":"25", "limit":"13"}),
+        json!({"kind":"lineRange", "offset":null, "limit":"13"}),
+        json!({"kind":"lineRange", "offset":"25", "limit":null}),
+        json!({"kind":"lineRange"}),
+        json!({"kind":"lineRange", "offset":"abc", "limit":13}),
+        json!({"kind":"lineRange", "offset":25, "limit":""}),
+        json!({"kind":"lineRange", "offset":25, "limit":"Infinity"}),
+        json!({"kind":"lineRange", "offset":"<img src=x onerror=\\\"alert(1)\\\">", "limit":13}),
+    ] {
+        let offset = request.get("offset").cloned().map(JsValue::from);
+        let limit = request.get("limit").cloned().map(JsValue::from);
+        let value = format_read_line_range(offset.as_ref(), limit.as_ref());
+        cases.push((request, json!({"ok": true, "value": value})));
+    }
+    cases.push((
+        json!({"kind": "invalidArg"}),
+        json!({"ok": true, "value": invalid_arg_text(&theme)}),
+    ));
+    for (path, empty_fallback) in [
+        (None, None),
+        (Some(""), Some(".")),
+        (Some(""), None),
+        (Some("src/file.txt"), None),
+        (Some("/tmp/file.txt"), None),
+    ] {
+        let mut request = json!({"kind": "toolPath", "path": path, "cwd": "/tmp"});
+        if let Some(empty_fallback) = empty_fallback {
+            request["emptyFallback"] = json!(empty_fallback);
+        }
+        cases.push((
+            request,
+            json!({"ok": true, "value": render_tool_path(path.map(JsString::from).as_ref(), &theme, &JsString::from("/tmp"), empty_fallback).expect("fixture path renders")}),
+        ));
+    }
+
+    let mut oracle = oracle::TsOracle::spawn_with_environment(
+        "coding-agent-render-utils-oracle.ts",
+        "packages/coding-agent/src/core/tools/render-utils.ts",
+        &[("COLORTERM", std::ffi::OsString::from("truecolor"))],
+    );
+    let expected = oracle.request(&json!({
+        "id": 27_100,
+        "operation": "coding_agent_render_utils",
+        "cases": cases.iter().map(|(request, _)| request).collect::<Vec<_>>(),
+    }));
+    assert_eq!(expected["ok"], Value::Bool(true), "{expected}");
+    let expected_results = expected["output"].as_array().expect("oracle output array");
+    assert_eq!(expected_results.len(), cases.len());
+    for (index, ((_, actual), expected)) in cases.iter().zip(expected_results).enumerate() {
+        assert_eq!(actual, expected, "case {index}");
+    }
+}
+
+fn text_and_path_render_cases(home: &str) -> Vec<(Value, Value)> {
     let mut cases = Vec::new();
     for path in [
         format!("{home}/projects/file.txt"),
-        home.clone(),
+        home.to_owned(),
         "/tmp/file.txt".to_owned(),
         "relative/path".to_owned(),
         String::new(),
@@ -89,59 +146,7 @@ fn coding_agent_render_utils_matches_the_pinned_typescript_source() {
             json!({"ok": true, "value": get_text_output(Some(&result), true)}),
         ));
     }
-    for request in [
-        json!({"kind":"lineRange", "offset":25, "limit":13}),
-        json!({"kind":"lineRange", "offset":"25", "limit":"13"}),
-        json!({"kind":"lineRange", "offset":null, "limit":"13"}),
-        json!({"kind":"lineRange", "offset":"25", "limit":null}),
-        json!({"kind":"lineRange"}),
-        json!({"kind":"lineRange", "offset":"abc", "limit":13}),
-        json!({"kind":"lineRange", "offset":25, "limit":""}),
-        json!({"kind":"lineRange", "offset":25, "limit":"Infinity"}),
-        json!({"kind":"lineRange", "offset":"<img src=x onerror=\\\"alert(1)\\\">", "limit":13}),
-    ] {
-        let offset = request.get("offset").cloned().map(JsValue::from);
-        let limit = request.get("limit").cloned().map(JsValue::from);
-        let value = format_read_line_range(offset.as_ref(), limit.as_ref());
-        cases.push((request, json!({"ok": true, "value": value})));
-    }
-    cases.push((
-        json!({"kind": "invalidArg"}),
-        json!({"ok": true, "value": invalid_arg_text(&theme)}),
-    ));
-    for (path, empty_fallback) in [
-        (None, None),
-        (Some(""), Some(".")),
-        (Some(""), None),
-        (Some("src/file.txt"), None),
-        (Some("/tmp/file.txt"), None),
-    ] {
-        let mut request = json!({"kind": "toolPath", "path": path, "cwd": "/tmp"});
-        if let Some(empty_fallback) = empty_fallback {
-            request["emptyFallback"] = json!(empty_fallback);
-        }
-        cases.push((
-            request,
-            json!({"ok": true, "value": render_tool_path(path.map(JsString::from).as_ref(), &theme, &JsString::from("/tmp"), empty_fallback).expect("fixture path renders")}),
-        ));
-    }
-
-    let mut oracle = oracle::TsOracle::spawn_with_environment(
-        "coding-agent-render-utils-oracle.ts",
-        "packages/coding-agent/src/core/tools/render-utils.ts",
-        &[("COLORTERM", std::ffi::OsString::from("truecolor"))],
-    );
-    let expected = oracle.request(&json!({
-        "id": 27_100,
-        "operation": "coding_agent_render_utils",
-        "cases": cases.iter().map(|(request, _)| request).collect::<Vec<_>>(),
-    }));
-    assert_eq!(expected["ok"], Value::Bool(true), "{expected}");
-    let expected_results = expected["output"].as_array().expect("oracle output array");
-    assert_eq!(expected_results.len(), cases.len());
-    for (index, ((_, actual), expected)) in cases.iter().zip(expected_results).enumerate() {
-        assert_eq!(actual, expected, "case {index}");
-    }
+    cases
 }
 
 fn path_result(path: &str) -> Value {

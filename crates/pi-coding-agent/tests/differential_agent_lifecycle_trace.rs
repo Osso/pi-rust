@@ -21,71 +21,9 @@ async fn persisted_viewer_trace_matches_frozen_descendants_transcripts_ownership
     let parent = dir.path().join("parent.jsonl");
     let child = dir.path().join("child.jsonl");
     let time = "2026-10-21T00:00:00.000Z";
-    let entries = [
-        json!({"type":"session","version":3,"id":"store-session","timestamp":time,"cwd":root}),
-        json!({"type":"custom","id":"start","parentId":null,"timestamp":time,"customType":"agent_start","data":{"agentId":"a","childSessionId":"child-session","lifecycle":"running","transcriptPath":child}}),
-        json!({"type":"custom","id":"complete","parentId":"start","timestamp":time,"customType":"agent_complete","data":{"agentId":"a","lifecycle":"completed"}}),
-    ];
-    std::fs::write(
-        &parent,
-        entries
-            .iter()
-            .map(js_json::stringify_lossless)
-            .collect::<Vec<_>>()
-            .join("\n")
-            + "\n",
-    )
-    .unwrap();
-    let entries = [
-        json!({"type":"session","version":3,"id":"child-session","timestamp":time,"cwd":root}),
-        json!({"type":"message","id":"end","parentId":null,"timestamp":time,"message":{"role":"toolResult","toolCallId":"end-call","toolName":"end_turn","content":[],"details":{"reason":"completed slice"},"isError":false,"timestamp":0}}),
-        json!({"type":"message","id":"failed-end","parentId":"end","timestamp":time,"message":{"role":"toolResult","toolCallId":"failed-call","toolName":"end_turn","content":[],"isError":true,"timestamp":0}}),
-    ];
-    std::fs::write(
-        &child,
-        entries
-            .iter()
-            .map(js_json::stringify_lossless)
-            .collect::<Vec<_>>()
-            .join("\n")
-            + "\n",
-    )
-    .unwrap();
-    write_session_metadata(&db,&js_json::from_value(&json!({"sessionPath":parent,"id":"store-session","cwd":root,"createdAt":time,"modifiedAt":time,"messageCount":0,"firstMessage":""})).unwrap()).unwrap();
+    write_viewer_trace_transcripts(&parent, &child, root, &db, time);
     let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
-    let mut agents = Vec::new();
-    for (id, parent_id, detached) in [
-        ("a", None, false),
-        ("b", Some("a"), true),
-        ("c", Some("b"), false),
-        ("unrelated", None, false),
-    ] {
-        let mut agent = pi_coding_agent::bundled_extensions::agents_core::shared::empty_agent(id);
-        agent.display_name = id.into();
-        agent.agent_type = "implement".into();
-        agent.parent_id = parent_id.map(JsString::from);
-        agent.detached = Some(detached);
-        agent.created_at = time.into();
-        agent.updated_at = time.into();
-        agent.revision = 7;
-        if id == "a" {
-            agent.transcript = Some(pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
-                session_id: "child-session".into(),
-                path: Some(child.to_str().expect("utf-8 test path").into()),
-                host: None,
-            });
-        }
-        let value = js_json::to_value(&agent).unwrap();
-        bootstrap_multi_agent_agent(
-            &db,
-            parent.to_str().expect("utf-8 test path"),
-            &JsString::from(id),
-            &value,
-        )
-        .unwrap();
-        store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
-        agents.push(value);
-    }
+    let agents = seed_viewer_trace_agents(&store, &db, &parent, &child, time);
     let conn = rusqlite::Connection::open(&db).unwrap();
     conn.execute("INSERT INTO multi_agent_runtime_owners (session_path,agent_id,process_identity,owner_session_id,owner_agent_id) VALUES (?,'a',?,'owner-session',NULL)",rusqlite::params![parent.to_str().expect("utf-8 test path"),r#"{"pid":123,"startTimeTicks":456,"incarnation":"test"}"#]).unwrap();
     conn.execute("INSERT INTO multi_agent_terminal_outbox(session_path,agent_id,terminal_revision,event_kind,status,attempt_count,last_error,updated_at) VALUES (?,'b',7,'completed','pending',2,'delivery failed',?)",rusqlite::params![parent.to_str().expect("utf-8 test path"),time]).unwrap();
@@ -153,4 +91,81 @@ async fn persisted_viewer_trace_matches_frozen_descendants_transcripts_ownership
             "ownership {ownership:?}"
         );
     }
+}
+
+fn write_viewer_trace_transcripts(parent: &std::path::Path, child: &std::path::Path, root: &str, db: &str, time: &str) {
+    let entries = [
+        json!({"type":"session","version":3,"id":"store-session","timestamp":time,"cwd":root}),
+        json!({"type":"custom","id":"start","parentId":null,"timestamp":time,"customType":"agent_start","data":{"agentId":"a","childSessionId":"child-session","lifecycle":"running","transcriptPath":child}}),
+        json!({"type":"custom","id":"complete","parentId":"start","timestamp":time,"customType":"agent_complete","data":{"agentId":"a","lifecycle":"completed"}}),
+    ];
+    std::fs::write(
+        parent,
+        entries
+            .iter()
+            .map(js_json::stringify_lossless)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let entries = [
+        json!({"type":"session","version":3,"id":"child-session","timestamp":time,"cwd":root}),
+        json!({"type":"message","id":"end","parentId":null,"timestamp":time,"message":{"role":"toolResult","toolCallId":"end-call","toolName":"end_turn","content":[],"details":{"reason":"completed slice"},"isError":false,"timestamp":0}}),
+        json!({"type":"message","id":"failed-end","parentId":"end","timestamp":time,"message":{"role":"toolResult","toolCallId":"failed-call","toolName":"end_turn","content":[],"isError":true,"timestamp":0}}),
+    ];
+    std::fs::write(
+        child,
+        entries
+            .iter()
+            .map(js_json::stringify_lossless)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    write_session_metadata(db,&js_json::from_value(&json!({"sessionPath":parent,"id":"store-session","cwd":root,"createdAt":time,"modifiedAt":time,"messageCount":0,"firstMessage":""})).unwrap()).unwrap();
+}
+
+fn seed_viewer_trace_agents(
+    store: &MultiAgentStore,
+    db: &str,
+    parent: &std::path::Path,
+    child: &std::path::Path,
+    time: &str,
+) -> Vec<js_json::JsValue> {
+    let mut agents = Vec::new();
+    for (id, parent_id, detached) in [
+        ("a", None, false),
+        ("b", Some("a"), true),
+        ("c", Some("b"), false),
+        ("unrelated", None, false),
+    ] {
+        let mut agent = pi_coding_agent::bundled_extensions::agents_core::shared::empty_agent(id);
+        agent.display_name = id.into();
+        agent.agent_type = "implement".into();
+        agent.parent_id = parent_id.map(JsString::from);
+        agent.detached = Some(detached);
+        agent.created_at = time.into();
+        agent.updated_at = time.into();
+        agent.revision = 7;
+        if id == "a" {
+            agent.transcript = Some(pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
+                session_id: "child-session".into(),
+                path: Some(child.to_str().expect("utf-8 test path").into()),
+                host: None,
+            });
+        }
+        let value = js_json::to_value(&agent).unwrap();
+        bootstrap_multi_agent_agent(
+            db,
+            parent.to_str().expect("utf-8 test path"),
+            &JsString::from(id),
+            &value,
+        )
+        .unwrap();
+        store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
+        agents.push(value);
+    }
+    agents
 }

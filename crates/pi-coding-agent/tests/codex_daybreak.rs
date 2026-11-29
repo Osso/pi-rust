@@ -79,6 +79,34 @@ async fn run_case(case: &Value) -> Value {
         .get(&JsString::from("daybreak"))
         .expect("command")
         .clone();
+    let payloads = run_daybreak_operations(
+        case,
+        &harness,
+        &extension,
+        &command,
+        &session_manager,
+        &branch_ids,
+        &request_model,
+    )
+    .await;
+    json!({
+        "description": command.description,
+        "entries": harness.actions.entries.lock().unwrap().iter().map(|(name, data)| json!([name, data])).collect::<Vec<_>>(),
+        "notifications": harness.ui.notifications().iter().map(|(text, kind)| json!([text, match kind { Some(pi_coding_agent::core::extensions::types::NotifyType::Warning) => "warning", _ => "info" }])).collect::<Vec<_>>(),
+        "statuses": harness.ui.status_calls.lock().unwrap().iter().map(|(key, value)| json!([key, value])).collect::<Vec<_>>(),
+        "editor": harness.ui.editor_texts.lock().unwrap().clone(), "payloads": payloads,
+    })
+}
+
+async fn run_daybreak_operations(
+    case: &Value,
+    harness: &Harness,
+    extension: &pi_coding_agent::core::extensions::Extension,
+    command: &pi_coding_agent::core::extensions::types::RegisteredCommand,
+    session_manager: &Mutex<SessionManager>,
+    branch_ids: &[JsString],
+    request_model: &pi_ai::types::Model,
+) -> Vec<Value> {
     let mut payloads = Vec::new();
     for op in case["ops"].as_array().expect("ops") {
         let handlers = extension.read().handlers.clone();
@@ -159,13 +187,7 @@ async fn run_case(case: &Value) -> Value {
             _ => panic!("unknown op"),
         }
     }
-    json!({
-        "description": command.description,
-        "entries": harness.actions.entries.lock().unwrap().iter().map(|(name, data)| json!([name, data])).collect::<Vec<_>>(),
-        "notifications": harness.ui.notifications().iter().map(|(text, kind)| json!([text, match kind { Some(pi_coding_agent::core::extensions::types::NotifyType::Warning) => "warning", _ => "info" }])).collect::<Vec<_>>(),
-        "statuses": harness.ui.status_calls.lock().unwrap().iter().map(|(key, value)| json!([key, value])).collect::<Vec<_>>(),
-        "editor": harness.ui.editor_texts.lock().unwrap().clone(), "payloads": payloads,
-    })
+    payloads
 }
 
 #[tokio::test]

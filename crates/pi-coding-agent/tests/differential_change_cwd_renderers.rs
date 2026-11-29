@@ -124,23 +124,7 @@ fn channel_post_renderer_history_preserves_frozen_reuse_and_errors() {
 }
 
 fn check_renderer_history(module: &str, factory: &str, definition: ToolDefinition) {
-    let raw = pi_js_compat::js_json::JsString::from_utf16(vec![0xd800]);
-    let cases = json!([
-        {"args": {"path": "/repo/first"}},
-        {"args": {"id": pi_js_compat::js_json::JsString::from("session-") + &raw}},
-        {"args": {"path": "", "id": "second"}},
-        {"args": {}},
-        {"result": {"content": [{"type": "text", "text": pi_js_compat::js_json::JsString::from("first") + &raw}, {"type": "image", "data": "AA==", "mimeType": "image/png"}, {"type": "text", "text": "last"}]}},
-        {"result": {"content": [{"type": "text", "text": "failed"}], "isError": true}},
-        {"result": {"content": []}},
-        {"args": {"path": "/repo/narrow"}, "width": 12},
-        {"args": {"path": "/repo/incompatible"}, "incompatible": true},
-        {"result": {"content": []}, "incompatible": true},
-        {"args": {"id": "reset"}, "reset": true},
-        {"args": {"name": "named", "starter_prompt": pi_js_compat::js_json::JsString::from("instructions-") + &raw}},
-        {"args": {"path": "", "id": "", "name": "named", "starter_prompt": " "}},
-        {"args": null}
-    ]);
+    let cases = renderer_history_cases();
     let mut oracle = oracle::TsOracle::spawn_with_environment(
         "coordination-render-sequence-oracle.ts",
         &format!("packages/coding-agent/src/core/tools/{module}"),
@@ -230,4 +214,24 @@ fn check_renderer_history(module: &str, factory: &str, definition: ToolDefinitio
             js_json::stringify_lossless(&response["output"][index])
         );
     }
+}
+
+fn renderer_history_cases() -> JsValue {
+    let raw = pi_js_compat::js_json::JsString::from_utf16(vec![0xd800]);
+    json!([
+        {"args": {"path": "/repo/first"}},
+        {"args": {"id": pi_js_compat::js_json::JsString::from("session-") + &raw}},
+        {"args": {"path": "", "id": "second"}},
+        {"args": {}},
+        {"result": {"content": [{"type": "text", "text": pi_js_compat::js_json::JsString::from("first") + &raw}, {"type": "image", "data": "AA==", "mimeType": "image/png"}, {"type": "text", "text": "last"}]}},
+        {"result": {"content": [{"type": "text", "text": "failed"}], "isError": true}},
+        {"result": {"content": []}},
+        {"args": {"path": "/repo/narrow"}, "width": 12},
+        {"args": {"path": "/repo/incompatible"}, "incompatible": true},
+        {"result": {"content": []}, "incompatible": true},
+        {"args": {"id": "reset"}, "reset": true},
+        {"args": {"name": "named", "starter_prompt": pi_js_compat::js_json::JsString::from("instructions-") + &raw}},
+        {"args": {"path": "", "id": "", "name": "named", "starter_prompt": " "}},
+        {"args": null}
+    ])
 }

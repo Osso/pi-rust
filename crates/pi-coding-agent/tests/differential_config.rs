@@ -270,69 +270,16 @@ fn install_commands_match_the_pinned_typescript_module() {
     );
     let empty_path = temp_dir("empty-path");
 
-    let npm_prefix = temp_dir("npm-prefix");
-    let npm_package_dir = npm_prefix.join("lib/node_modules/@earendil-works/pi-coding-agent");
-    fs::create_dir_all(&npm_package_dir).unwrap();
-    let npm_exec = npm_package_dir.join("dist/cli.js").display().to_string();
-    let spaced_prefix = temp_dir("npm prefix ");
-    let spaced_package_dir = spaced_prefix.join("lib/node_modules/@earendil-works/pi-coding-agent");
-    fs::create_dir_all(&spaced_package_dir).unwrap();
-    let spaced_exec = spaced_package_dir.join("dist/cli.js").display().to_string();
+    let (npm_prefix, npm_package_dir, npm_exec, spaced_package_dir, spaced_exec, npm_bin) =
+        write_npm_install_fixtures();
 
-    let npm_bin = temp_dir("npm-bin");
-    let npm_script = format!(
-        "#!/bin/sh\nif [ \"$1\" = \"--prefix\" ] && [ \"$3\" = \"root\" ] && [ \"$4\" = \"-g\" ]; then\n\tprintf '%s\\n' '{}/lib/node_modules'\n\texit 0\nfi\nexit 1\n",
-        npm_prefix.display()
-    );
-    write_script(&npm_bin, "npm", &npm_script);
+    let bun_context = write_bun_install_fixture(&BTreeMap::new());
 
-    let bun_home = temp_dir("bun-home");
-    let bun_package_dir = bun_home.join(".bun/install/global/node_modules/@earendil-works/pi-coding-agent");
-    fs::create_dir_all(&bun_package_dir).unwrap();
-    let bun_exec = bun_package_dir.join("dist/cli.js").display().to_string();
-    let bun_bin = temp_dir("bun-bin");
-    let bun_script = format!(
-        "#!/bin/sh\nif [ \"$1\" = \"pm\" ] && [ \"$2\" = \"bin\" ] && [ \"$3\" = \"-g\" ]; then\n\tprintf '%s\\n' '{}/bin'\n\texit 0\nfi\nexit 1\n",
-        bun_home.display()
-    );
-    write_script(&bun_bin, "bun", &bun_script);
+    let pnpm_context = write_pnpm_install_fixture(&BTreeMap::new());
 
-    let pnpm_prefix = temp_dir("pnpm-prefix");
-    let pnpm_root = pnpm_prefix.join("pnpm/global/5/node_modules");
-    let pnpm_package_dir = pnpm_root.join("@mariozechner/pi-coding-agent");
-    fs::create_dir_all(&pnpm_package_dir).unwrap();
-    let pnpm_exec = pnpm_root
-        .join(".pnpm/@mariozechner+pi-coding-agent@0.0.0/node_modules/@mariozechner/pi-coding-agent/dist/cli.js")
-        .display()
-        .to_string();
-    let pnpm_bin = temp_dir("pnpm-bin");
-    let pnpm_script = format!(
-        "#!/bin/sh\nif [ \"$1\" = \"root\" ] && [ \"$2\" = \"-g\" ]; then\n\tprintf '%s\\n' '{}'\n\texit 0\nfi\nexit 1\n",
-        pnpm_root.display()
-    );
-    write_script(&pnpm_bin, "pnpm", &pnpm_script);
+    let yarn_context = write_yarn_install_fixture(&BTreeMap::new());
 
-    let yarn_global = temp_dir("yarn-global");
-    let yarn_package_dir = yarn_global.join("node_modules/@mariozechner/pi-coding-agent");
-    fs::create_dir_all(&yarn_package_dir).unwrap();
-    let yarn_exec = yarn_global
-        .join(".yarn/@mariozechner/pi-coding-agent/dist/cli.js")
-        .display()
-        .to_string();
-    let yarn_bin = temp_dir("yarn-bin");
-    let yarn_script = format!(
-        "#!/bin/sh\nif [ \"$1\" = \"global\" ] && [ \"$2\" = \"dir\" ]; then\n\tprintf '%s\\n' '{}'\n\texit 0\nfi\nexit 1\n",
-        yarn_global.display()
-    );
-    write_script(&yarn_bin, "yarn", &yarn_script);
-
-    let pnpm_home_prefix = temp_dir("pnpm-home-prefix");
-    let pnpm_home_package = pnpm_home_prefix
-        .join("pnpm/global/5/.pnpm/@earendil-works+pi-coding-agent@1.0.0/node_modules/@earendil-works/pi-coding-agent");
-    fs::create_dir_all(&pnpm_home_package).unwrap();
-    let pnpm_home_exec = pnpm_home_package.join("dist/cli.js").display().to_string();
-    let mut pnpm_home_env = BTreeMap::new();
-    pnpm_home_env.insert("PNPM_HOME".to_owned(), "/custom/pnpm-home".to_owned());
+    let (pnpm_home_package, pnpm_home_exec, pnpm_home_env) = create_pnpm_home_fixture();
 
     let npm_command = [
         "npm".to_owned(),
@@ -343,117 +290,33 @@ fn install_commands_match_the_pinned_typescript_module() {
     let exact_npm = SelfUpdatePackageTarget::with_install_spec(PACKAGE, format!("{PACKAGE}@1.2.3"));
     let empty_env = BTreeMap::new();
 
-    let scenarios = vec![
-        InstallScenario {
-            name: "npm prefix",
-            context: context(&npm_package_dir, &npm_exec, "linux", &empty_path, &empty_env),
-            package_name: PACKAGE,
-            npm_command: None,
-            target: None,
-        },
-        InstallScenario {
-            name: "npm exact",
-            context: context(&npm_package_dir, &npm_exec, "linux", &empty_path, &empty_env),
-            package_name: PACKAGE,
-            npm_command: None,
-            target: Some(&exact_npm),
-        },
-        InstallScenario {
-            name: "npm renamed",
-            context: context(&npm_package_dir, &npm_exec, "linux", &empty_path, &empty_env),
-            package_name: "@mariozechner/pi-coding-agent",
-            npm_command: None,
-            target: Some(&renamed_npm),
-        },
-        InstallScenario {
-            name: "npm configured",
-            context: context(&npm_package_dir, &npm_exec, "linux", &npm_bin, &empty_env),
-            package_name: PACKAGE,
-            npm_command: Some(&npm_command),
-            target: None,
-        },
-        InstallScenario {
-            name: "npm prefix with spaces",
-            context: context(&spaced_package_dir, &spaced_exec, "linux", &empty_path, &empty_env),
-            package_name: PACKAGE,
-            npm_command: None,
-            target: None,
-        },
-        InstallScenario {
-            name: "windows npm custom prefix",
-            context: context(
-                Path::new("C:\\Users\\Admin\\npm prefix\\node_modules\\@earendil-works\\pi-coding-agent"),
-                "C:\\Users\\Admin\\npm prefix\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js",
-                "win32",
-                &empty_path,
-                &empty_env,
-            ),
-            package_name: PACKAGE,
-            npm_command: None,
-            target: None,
-        },
-        InstallScenario {
-            name: "bun global",
-            context: context(&bun_package_dir, &bun_exec, "linux", &bun_bin, &empty_env),
-            package_name: PACKAGE,
-            npm_command: None,
-            target: None,
-        },
-        InstallScenario {
-            name: "bun renamed",
-            context: context(&bun_package_dir, &bun_exec, "linux", &bun_bin, &empty_env),
-            package_name: "@mariozechner/pi-coding-agent",
-            npm_command: None,
-            target: Some(&renamed_npm),
-        },
-        InstallScenario {
-            name: "pnpm renamed",
-            context: context(&pnpm_package_dir, &pnpm_exec, "linux", &pnpm_bin, &empty_env),
-            package_name: "@mariozechner/pi-coding-agent",
-            npm_command: None,
-            target: Some(&renamed_npm),
-        },
-        InstallScenario {
-            name: "yarn renamed",
-            context: context(&yarn_package_dir, &yarn_exec, "linux", &yarn_bin, &empty_env),
-            package_name: "@mariozechner/pi-coding-agent",
-            npm_command: None,
-            target: Some(&renamed_npm),
-        },
-        InstallScenario {
-            name: "pnpm home",
-            context: context(
-                &pnpm_home_package,
-                &pnpm_home_exec,
-                "linux",
-                &empty_path,
-                &pnpm_home_env,
-            ),
-            package_name: PACKAGE,
-            npm_command: None,
-            target: None,
-        },
-        InstallScenario {
-            name: "pnpm windows detection",
-            context: context(
-                &package,
-                "C:\\Users\\Admin\\Documents\\pnpm-repository\\global\\5\\.pnpm\\@earendil-works+pi-coding-agent@0.67.68\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js",
-                "win32",
-                &empty_path,
-                &empty_env,
-            ),
-            package_name: PACKAGE,
-            npm_command: None,
-            target: None,
-        },
-        InstallScenario {
-            name: "unknown",
-            context: context(&package, "/usr/local/bin/node", "linux", &empty_path, &empty_env),
-            package_name: PACKAGE,
-            npm_command: None,
-            target: None,
-        },
-    ];
+    let mut scenarios = npm_install_scenarios(
+        [
+            context(&npm_package_dir, &npm_exec, "linux", &empty_path, &empty_env),
+            context(&npm_package_dir, &npm_exec, "linux", &npm_bin, &empty_env),
+            context(&spaced_package_dir, &spaced_exec, "linux", &empty_path, &empty_env),
+        ],
+        &empty_path,
+        &empty_env,
+        &npm_command,
+        &renamed_npm,
+        &exact_npm,
+    );
+    scenarios.extend(alternative_install_scenarios(
+        bun_context,
+        pnpm_context,
+        yarn_context,
+        context(
+            &pnpm_home_package,
+            &pnpm_home_exec,
+            "linux",
+            &empty_path,
+            &pnpm_home_env,
+        ),
+        &package,
+        &empty_path,
+        &renamed_npm,
+    ));
 
     let mut oracle = OracleProcess::spawn(&package);
     for (index, scenario) in scenarios.iter().enumerate() {
@@ -474,6 +337,221 @@ fn install_commands_match_the_pinned_typescript_module() {
         );
         assert_eq!(actual, response["output"], "scenario {}", scenario.name);
     }
+}
+
+fn alternative_install_scenarios<'a>(
+    bun_context: InstallContext,
+    pnpm_context: InstallContext,
+    yarn_context: InstallContext,
+    pnpm_home_context: InstallContext,
+    package: &Path,
+    empty_path: &Path,
+    renamed_npm: &'a SelfUpdatePackageTarget,
+) -> Vec<InstallScenario<'a>> {
+    let empty_env = BTreeMap::new();
+    vec![
+        InstallScenario {
+            name: "bun global",
+            context: bun_context.clone(),
+            package_name: PACKAGE,
+            npm_command: None,
+            target: None,
+        },
+        InstallScenario {
+            name: "bun renamed",
+            context: bun_context.clone(),
+            package_name: "@mariozechner/pi-coding-agent",
+            npm_command: None,
+            target: Some(renamed_npm),
+        },
+        InstallScenario {
+            name: "pnpm renamed",
+            context: pnpm_context,
+            package_name: "@mariozechner/pi-coding-agent",
+            npm_command: None,
+            target: Some(renamed_npm),
+        },
+        InstallScenario {
+            name: "yarn renamed",
+            context: yarn_context,
+            package_name: "@mariozechner/pi-coding-agent",
+            npm_command: None,
+            target: Some(renamed_npm),
+        },
+        InstallScenario {
+            name: "pnpm home",
+            context: pnpm_home_context,
+            package_name: PACKAGE,
+            npm_command: None,
+            target: None,
+        },
+        InstallScenario {
+            name: "pnpm windows detection",
+            context: context(
+                package,
+                "C:\\Users\\Admin\\Documents\\pnpm-repository\\global\\5\\.pnpm\\@earendil-works+pi-coding-agent@0.67.68\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js",
+                "win32",
+                empty_path,
+                &empty_env,
+            ),
+            package_name: PACKAGE,
+            npm_command: None,
+            target: None,
+        },
+        InstallScenario {
+            name: "unknown",
+            context: context(package, "/usr/local/bin/node", "linux", empty_path, &empty_env),
+            package_name: PACKAGE,
+            npm_command: None,
+            target: None,
+        },
+    ]
+}
+
+fn npm_install_scenarios<'a>(
+    [regular, configured, spaced]: [InstallContext; 3],
+    empty_path: &Path,
+    empty_env: &BTreeMap<String, String>,
+    npm_command: &'a [String],
+    renamed_npm: &'a SelfUpdatePackageTarget,
+    exact_npm: &'a SelfUpdatePackageTarget,
+) -> Vec<InstallScenario<'a>> {
+    vec![
+        InstallScenario {
+            name: "npm prefix",
+            context: regular.clone(),
+            package_name: PACKAGE,
+            npm_command: None,
+            target: None,
+        },
+        InstallScenario {
+            name: "npm exact",
+            context: regular.clone(),
+            package_name: PACKAGE,
+            npm_command: None,
+            target: Some(exact_npm),
+        },
+        InstallScenario {
+            name: "npm renamed",
+            context: regular.clone(),
+            package_name: "@mariozechner/pi-coding-agent",
+            npm_command: None,
+            target: Some(renamed_npm),
+        },
+        InstallScenario {
+            name: "npm configured",
+            context: configured,
+            package_name: PACKAGE,
+            npm_command: Some(npm_command),
+            target: None,
+        },
+        InstallScenario {
+            name: "npm prefix with spaces",
+            context: spaced,
+            package_name: PACKAGE,
+            npm_command: None,
+            target: None,
+        },
+        InstallScenario {
+            name: "windows npm custom prefix",
+            context: context(
+                Path::new("C:\\Users\\Admin\\npm prefix\\node_modules\\@earendil-works\\pi-coding-agent"),
+                "C:\\Users\\Admin\\npm prefix\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js",
+                "win32",
+                empty_path,
+                empty_env,
+            ),
+            package_name: PACKAGE,
+            npm_command: None,
+            target: None,
+        },
+    ]
+}
+
+fn write_npm_install_fixtures() -> (PathBuf, PathBuf, String, PathBuf, String, PathBuf) {
+    let npm_prefix = temp_dir("npm-prefix");
+    let npm_package_dir = npm_prefix.join("lib/node_modules/@earendil-works/pi-coding-agent");
+    fs::create_dir_all(&npm_package_dir).unwrap();
+    let npm_exec = npm_package_dir.join("dist/cli.js").display().to_string();
+    let spaced_prefix = temp_dir("npm prefix ");
+    let spaced_package_dir = spaced_prefix.join("lib/node_modules/@earendil-works/pi-coding-agent");
+    fs::create_dir_all(&spaced_package_dir).unwrap();
+    let spaced_exec = spaced_package_dir.join("dist/cli.js").display().to_string();
+
+    let npm_bin = temp_dir("npm-bin");
+    let npm_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"--prefix\" ] && [ \"$3\" = \"root\" ] && [ \"$4\" = \"-g\" ]; then\n\tprintf '%s\\n' '{}/lib/node_modules'\n\texit 0\nfi\nexit 1\n",
+        npm_prefix.display()
+    );
+    write_script(&npm_bin, "npm", &npm_script);
+    (
+        npm_prefix,
+        npm_package_dir,
+        npm_exec,
+        spaced_package_dir,
+        spaced_exec,
+        npm_bin,
+    )
+}
+
+fn write_bun_install_fixture(env: &BTreeMap<String, String>) -> InstallContext {
+    let bun_home = temp_dir("bun-home");
+    let bun_package_dir = bun_home.join(".bun/install/global/node_modules/@earendil-works/pi-coding-agent");
+    fs::create_dir_all(&bun_package_dir).unwrap();
+    let bun_exec = bun_package_dir.join("dist/cli.js").display().to_string();
+    let bun_bin = temp_dir("bun-bin");
+    let bun_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"pm\" ] && [ \"$2\" = \"bin\" ] && [ \"$3\" = \"-g\" ]; then\n\tprintf '%s\\n' '{}/bin'\n\texit 0\nfi\nexit 1\n",
+        bun_home.display()
+    );
+    write_script(&bun_bin, "bun", &bun_script);
+    context(&bun_package_dir, &bun_exec, "linux", &bun_bin, env)
+}
+
+fn write_pnpm_install_fixture(env: &BTreeMap<String, String>) -> InstallContext {
+    let pnpm_prefix = temp_dir("pnpm-prefix");
+    let pnpm_root = pnpm_prefix.join("pnpm/global/5/node_modules");
+    let pnpm_package_dir = pnpm_root.join("@mariozechner/pi-coding-agent");
+    fs::create_dir_all(&pnpm_package_dir).unwrap();
+    let pnpm_exec = pnpm_root
+        .join(".pnpm/@mariozechner+pi-coding-agent@0.0.0/node_modules/@mariozechner/pi-coding-agent/dist/cli.js")
+        .display()
+        .to_string();
+    let pnpm_bin = temp_dir("pnpm-bin");
+    let pnpm_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"root\" ] && [ \"$2\" = \"-g\" ]; then\n\tprintf '%s\\n' '{}'\n\texit 0\nfi\nexit 1\n",
+        pnpm_root.display()
+    );
+    write_script(&pnpm_bin, "pnpm", &pnpm_script);
+    context(&pnpm_package_dir, &pnpm_exec, "linux", &pnpm_bin, env)
+}
+
+fn write_yarn_install_fixture(env: &BTreeMap<String, String>) -> InstallContext {
+    let yarn_global = temp_dir("yarn-global");
+    let yarn_package_dir = yarn_global.join("node_modules/@mariozechner/pi-coding-agent");
+    fs::create_dir_all(&yarn_package_dir).unwrap();
+    let yarn_exec = yarn_global
+        .join(".yarn/@mariozechner/pi-coding-agent/dist/cli.js")
+        .display()
+        .to_string();
+    let yarn_bin = temp_dir("yarn-bin");
+    let yarn_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"global\" ] && [ \"$2\" = \"dir\" ]; then\n\tprintf '%s\\n' '{}'\n\texit 0\nfi\nexit 1\n",
+        yarn_global.display()
+    );
+    write_script(&yarn_bin, "yarn", &yarn_script);
+    context(&yarn_package_dir, &yarn_exec, "linux", &yarn_bin, env)
+}
+
+fn create_pnpm_home_fixture() -> (PathBuf, String, BTreeMap<String, String>) {
+    let pnpm_home_prefix = temp_dir("pnpm-home-prefix");
+    let pnpm_home_package = pnpm_home_prefix
+        .join("pnpm/global/5/.pnpm/@earendil-works+pi-coding-agent@1.0.0/node_modules/@earendil-works/pi-coding-agent");
+    fs::create_dir_all(&pnpm_home_package).unwrap();
+    let pnpm_home_exec = pnpm_home_package.join("dist/cli.js").display().to_string();
+    let mut pnpm_home_env = BTreeMap::new();
+    pnpm_home_env.insert("PNPM_HOME".to_owned(), "/custom/pnpm-home".to_owned());
+    (pnpm_home_package, pnpm_home_exec, pnpm_home_env)
 }
 
 // Shared support is compiled once per integration target.

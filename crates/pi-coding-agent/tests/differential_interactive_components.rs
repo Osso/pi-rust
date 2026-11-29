@@ -469,6 +469,71 @@ fn diff_cases() -> Vec<(Value, Value)> {
 }
 
 fn config_selector_cases() -> Vec<(Value, Value)> {
+    let (package, mixed, missing, home_prefix_sibling) = config_selector_path_fixtures();
+    vec![
+        config_selector_case(
+            7,
+            package.clone(),
+            json!({"packages":["npm:pi-tools"]}),
+            json!({}),
+            &[" ", " ", " "],
+            100,
+            24,
+        ),
+        config_selector_case(
+            8,
+            package,
+            json!({"packages":[{"source":"npm:pi-tools","skills":[]}]}),
+            json!({}),
+            &[" ", "\r", "\t", "\u{1b}", "\u{3}"],
+            50,
+            10,
+        ),
+        config_selector_case(
+            9,
+            mixed.clone(),
+            json!({}),
+            json!({"packages":["npm:project"]}),
+            &[
+                " ",
+                "\u{1b}[B",
+                " ",
+                "\u{1b}[6~",
+                "\r",
+                "\u{1b}[5~",
+                "\u{1b}[A",
+                "tool",
+                "\u{15}",
+                "no-match",
+                "\r",
+            ],
+            70,
+            13,
+        ),
+        config_selector_case(
+            10,
+            mixed,
+            json!({"extensions":["!extensions/user.ts","+extensions/user.ts","other.ts"]}),
+            json!({}),
+            &["\u{1b}[6~", " ", "\u{1b}[B", " ", "\u{1b}[B", " ", "\u{1b}[B", " "],
+            100,
+            24,
+        ),
+        config_selector_case(11, missing, json!({}), json!({}), &[" ", " "], 35, 24),
+        config_selector_case(
+            12,
+            ResolvedPaths::default(),
+            json!({}),
+            json!({}),
+            &["\u{1b}[6~", "\u{1b}[5~", " ", "\u{1b}"],
+            15,
+            8,
+        ),
+        config_selector_case(13, home_prefix_sibling, json!({}), json!({}), &[], 100, 24),
+    ]
+}
+
+fn config_selector_path_fixtures() -> (ResolvedPaths, ResolvedPaths, ResolvedPaths, ResolvedPaths) {
     let package_root = "/tmp/pi-config-oracle/package";
     let resource = |path: &str, scope, origin, source: &str, base: Option<&str>| ResolvedResource {
         path: path.into(),
@@ -561,67 +626,7 @@ fn config_selector_cases() -> Vec<(Value, Value)> {
         }],
         ..Default::default()
     };
-    vec![
-        config_selector_case(
-            7,
-            package.clone(),
-            json!({"packages":["npm:pi-tools"]}),
-            json!({}),
-            &[" ", " ", " "],
-            100,
-            24,
-        ),
-        config_selector_case(
-            8,
-            package,
-            json!({"packages":[{"source":"npm:pi-tools","skills":[]}]}),
-            json!({}),
-            &[" ", "\r", "\t", "\u{1b}", "\u{3}"],
-            50,
-            10,
-        ),
-        config_selector_case(
-            9,
-            mixed.clone(),
-            json!({}),
-            json!({"packages":["npm:project"]}),
-            &[
-                " ",
-                "\u{1b}[B",
-                " ",
-                "\u{1b}[6~",
-                "\r",
-                "\u{1b}[5~",
-                "\u{1b}[A",
-                "tool",
-                "\u{15}",
-                "no-match",
-                "\r",
-            ],
-            70,
-            13,
-        ),
-        config_selector_case(
-            10,
-            mixed,
-            json!({"extensions":["!extensions/user.ts","+extensions/user.ts","other.ts"]}),
-            json!({}),
-            &["\u{1b}[6~", " ", "\u{1b}[B", " ", "\u{1b}[B", " ", "\u{1b}[B", " "],
-            100,
-            24,
-        ),
-        config_selector_case(11, missing, json!({}), json!({}), &[" ", " "], 35, 24),
-        config_selector_case(
-            12,
-            ResolvedPaths::default(),
-            json!({}),
-            json!({}),
-            &["\u{1b}[6~", "\u{1b}[5~", " ", "\u{1b}"],
-            15,
-            8,
-        ),
-        config_selector_case(13, home_prefix_sibling, json!({}), json!({}), &[], 100, 24),
-    ]
+    (package, mixed, missing, home_prefix_sibling)
 }
 
 fn config_selector_case(
@@ -849,6 +854,11 @@ fn assistant_message_cases() -> Vec<(Value, Value)> {
         cases.push((request, json!(component.render(width))));
     }
 
+    append_assistant_message_transform_cases(&mut cases);
+    cases
+}
+
+fn append_assistant_message_transform_cases(cases: &mut Vec<(Value, Value)>) {
     let empty_label = assistant_fixture(
         vec![
             AssistantContent::Thinking(ThinkingContent::new("first thought")),
@@ -887,7 +897,6 @@ fn assistant_message_cases() -> Vec<(Value, Value)> {
     let mut component =
         AssistantMessageComponent::new(Some(transformed), false, None, Some(JsString::from("Thinking...")), 1);
     cases.push((request, json!(component.render(80))));
-    cases
 }
 
 fn user_message_cases() -> Vec<(Value, Value)> {
@@ -1512,8 +1521,6 @@ fn tree_entries_assistant(
 }
 
 fn tree_selector_cases() -> Vec<(Value, Value)> {
-    use pi_coding_agent::modes::interactive::components::tree_selector::FilterMode;
-
     let metadata_entries = vec![
         tree_entries_user("user-1", None, "hello"),
         tree_entries_assistant("asst-1", Some("user-1"), "hi"),
@@ -1558,16 +1565,29 @@ fn tree_selector_cases() -> Vec<(Value, Value)> {
             serde_json::from_str(r#"{"2":2.0,"1":1.0,"pad":"abcdefghijklmnopqrstuvwxyz"}"#).unwrap(),
         )));
     }
-    type TreeCase<'a> = (
-        u64,
-        Vec<pi_coding_agent::core::session_manager::SessionEntry>,
-        &'a str,
-        Option<FilterMode>,
-        Vec<&'a str>,
-        usize,
-        Value,
-    );
-    let variants: Vec<TreeCase> = vec![
+    let variants = tree_selector_variants(metadata_entries, branching_entries, numeric_entry);
+
+    render_tree_selector_variants(variants)
+}
+
+type TreeCase<'a> = (
+    u64,
+    Vec<pi_coding_agent::core::session_manager::SessionEntry>,
+    &'a str,
+    Option<pi_coding_agent::modes::interactive::components::tree_selector::FilterMode>,
+    Vec<&'a str>,
+    usize,
+    Value,
+);
+
+fn tree_selector_variants(
+    metadata_entries: Vec<pi_coding_agent::core::session_manager::SessionEntry>,
+    branching_entries: Vec<pi_coding_agent::core::session_manager::SessionEntry>,
+    numeric_entry: pi_coding_agent::core::session_manager::SessionEntry,
+) -> Vec<TreeCase<'static>> {
+    use pi_coding_agent::modes::interactive::components::tree_selector::FilterMode;
+
+    vec![
         (169, vec![tree_entries_user("numeric-user", None, "hello"), numeric_entry,
             serde_json::from_value(json!({"type":"message","id":"numeric-result","parentId":"numeric","timestamp":"2026-01-01T00:00:00.000Z",
                 "message":{"role":"toolResult","toolCallId":"call","toolName":"unknown","content":[{"type":"text","text":"ok"}],"isError":false,"timestamp":1}})).unwrap()], "numeric-result", Some(FilterMode::All), vec![], 160, json!({})),
@@ -1651,7 +1671,11 @@ fn tree_selector_cases() -> Vec<(Value, Value)> {
             60,
             json!({}),
         ),
-    ];
+    ]
+}
+
+fn render_tree_selector_variants(variants: Vec<TreeCase<'static>>) -> Vec<(Value, Value)> {
+    use pi_coding_agent::modes::interactive::components::tree_selector::FilterMode;
 
     let mut cases = Vec::new();
     for (id, entries, leaf, filter, inputs, width, labels) in variants {
@@ -2188,18 +2212,6 @@ fn footer_model(id: &str, provider: &str, reasoning: bool, context_window: f64) 
 }
 
 fn footer_cases() -> Vec<(Value, Value)> {
-    use pi_coding_agent::core::footer_data_provider::{ContextUsage, FooterDataProvider, FooterSessionOverride};
-    use pi_coding_agent::modes::interactive::components::footer::FooterComponent;
-
-    struct FooterVariant {
-        id: u64,
-        input: f64,
-        output: f64,
-        cache_read: f64,
-        cache_write: f64,
-        cost: f64,
-        percent: Option<f64>,
-    }
     let variants = vec![
         FooterVariant {
             id: 210,
@@ -2240,172 +2252,208 @@ fn footer_cases() -> Vec<(Value, Value)> {
     ];
     let mut cases = Vec::new();
     for (index, variant) in variants.into_iter().enumerate() {
-        let FooterVariant {
-            id,
-            input,
-            output,
-            cache_read,
-            cache_write,
-            cost,
-            percent,
-        } = variant;
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime");
-        let _runtime_guard = runtime.enter();
-        let directory = tempfile::tempdir().expect("temp dir");
-        let (session, entries, override_manager) = runtime.block_on(async {
-            let fixture = crate::agent_session_fixture::fixture(
-                directory.path(),
-                pi_agent_core::harness::types::ThinkingLevel::High,
-            )
-            .await;
-            let session = std::sync::Arc::new(fixture.session);
-            let entries = {
-                let mut manager = session.session_manager();
-                manager
-                    .set_session_name(Some(&JsString::from("Test Session")), None)
-                    .expect("session name");
-                let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux-1", 0.0);
-                assistant.usage.input = input;
-                assistant.usage.output = output;
-                assistant.usage.cache_read = cache_read;
-                assistant.usage.cache_write = cache_write;
-                assistant.usage.cost.total = cost;
-                assistant.stop_reason = StopReason::Stop;
-                manager
-                    .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
-                    .expect("assistant");
-                manager
-                    .append_message(pi_agent_core::agent::AgentMessage::ToolResult(
-                        pi_ai::types::ToolResultMessage {
-                            role: pi_ai::types::ToolResultRole::Tag,
-                            tool_call_id: "tool".to_owned(),
-                            tool_name: "read".to_owned(),
-                            content: vec![],
-                            details: None,
-                            is_error: false,
-                            timestamp: 0.0,
-                        },
-                    ))
-                    .expect("tool result");
-                serde_json::to_value(manager.get_entries()).expect("entries")
-            };
-            let override_dir = directory.path().join("override");
-            std::fs::create_dir_all(&override_dir).expect("override dir");
-            let override_fixture = crate::agent_session_fixture::fixture(
-                &override_dir,
-                pi_agent_core::harness::types::ThinkingLevel::High,
-            )
-            .await;
-            let override_manager = override_fixture.session.session_manager_handle();
-            {
-                let mut manager = override_manager.lock().expect("override manager");
-                manager
-                    .set_session_name(Some(&JsString::from("Override Session")), None)
-                    .expect("override name");
-                let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux-1", 0.0);
-                assistant.usage.input = 7000.0;
-                assistant.usage.output = 8000.0;
-                assistant.usage.cache_read = 9000.0;
-                assistant.usage.cache_write = 1000.0;
-                assistant.usage.cost.total = 0.5;
-                assistant.stop_reason = StopReason::Stop;
-                manager
-                    .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
-                    .expect("override assistant");
-            }
-            (session, entries, override_manager)
-        });
-
-        let override_session = json!({
-            "sessionName": "Override Session",
-            "sessionCwd": "/override",
-            "entries": [{
-                "type": "message",
-                "id": "override-entry",
-                "parentId": null,
-                "timestamp": "2026-01-01T00:00:00.000Z",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": "override"}],
-                    "api": "faux",
-                    "provider": "faux",
-                    "model": "faux-1",
-                    "usage": {
-                        "input": 7000,
-                        "output": 8000,
-                        "cacheRead": 9000,
-                        "cacheWrite": 1000,
-                        "totalTokens": 25000,
-                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0.5}
-                    },
-                    "stopReason": "stop",
-                    "timestamp": 0
-                }
-            }]
-        });
-        let model = footer_model("gpt-x", "openai", true, 200_000.0);
-        let override_model: pi_ai::types::Model = serde_json::from_value(model.clone()).expect("model deserializes");
-        let width = if index == 0 { 120 } else { 40 };
-        let request = json!({
-            "id": id,
-            "module": "modes/interactive/components/footer.ts",
-            "operation": "footer",
-            "model": model,
-            "thinkingLevel": "high",
-            "sessionName": "Test Session",
-            "sessionCwd": directory.path().display().to_string(),
-            "entries": entries,
-            "usingOAuth": false,
-            "contextUsage": null,
-            "gitBranch": null,
-            "executableName": null,
-            "statuses": {"goal": "working on the port"},
-            "providerCount": 0,
-            "autoCompact": index == 0,
-            "override": {
-                "cwd": "/repo",
-                "model": model,
-                "thinkingLevel": "high",
-                "contextUsage": percent.map(|percent| json!({
-                    "tokens": 50_000.0,
-                    "contextWindow": 200_000.0,
-                    "percent": percent
-                }))
-            },
-            "overrideSession": if index == 0 { override_session } else { Value::Null },
-            "width": width,
-        });
-
-        let footer_data = std::sync::Arc::new(FooterDataProvider::new(JsString::from(
-            (directory.path()).to_str().expect("fixture path must be UTF-8"),
-        )));
-        footer_data.set_extension_status(
-            &JsString::from("goal"),
-            Some(pi_coding_agent::core::footer_data_provider::ExtensionStatus::Text(
-                JsString::from("working on the port"),
-            )),
-        );
-        let mut footer = FooterComponent::new(session, footer_data);
-        footer.set_auto_compact_enabled(index == 0);
-        footer.set_session_override(FooterSessionOverride {
-            cwd: JsString::from("/repo"),
-            session_manager: (index == 0).then(|| {
-                pi_coding_agent::core::readonly_session_manager::create_readonly_session_manager(override_manager)
-            }),
-            model: Some(override_model),
-            thinking_level: JsString::from("high"),
-            context_usage: percent.map(|percent| ContextUsage {
-                tokens: Some(50_000.0),
-                context_window: 200_000.0,
-                percent: Some(percent),
-            }),
-        });
-        cases.push((request, json!(footer.render(width))));
+        cases.push(render_footer_variant(index, variant));
     }
     cases
+}
+
+struct FooterVariant {
+    id: u64,
+    input: f64,
+    output: f64,
+    cache_read: f64,
+    cache_write: f64,
+    cost: f64,
+    percent: Option<f64>,
+}
+
+fn render_footer_variant(index: usize, variant: FooterVariant) -> (Value, Value) {
+    use pi_coding_agent::core::footer_data_provider::{ContextUsage, FooterDataProvider, FooterSessionOverride};
+    use pi_coding_agent::modes::interactive::components::footer::FooterComponent;
+
+    let FooterVariant {
+        id,
+        input,
+        output,
+        cache_read,
+        cache_write,
+        cost,
+        percent,
+    } = variant;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let _runtime_guard = runtime.enter();
+    let directory = tempfile::tempdir().expect("temp dir");
+    let (session, entries, override_manager) = runtime.block_on(create_footer_variant_sessions(
+        &directory,
+        input,
+        output,
+        cache_read,
+        cache_write,
+        cost,
+    ));
+
+    let override_session = footer_override_session_fixture();
+    let model = footer_model("gpt-x", "openai", true, 200_000.0);
+    let override_model: pi_ai::types::Model = serde_json::from_value(model.clone()).expect("model deserializes");
+    let width = if index == 0 { 120 } else { 40 };
+    let request = json!({
+        "id": id,
+        "module": "modes/interactive/components/footer.ts",
+        "operation": "footer",
+        "model": model,
+        "thinkingLevel": "high",
+        "sessionName": "Test Session",
+        "sessionCwd": directory.path().display().to_string(),
+        "entries": entries,
+        "usingOAuth": false,
+        "contextUsage": null,
+        "gitBranch": null,
+        "executableName": null,
+        "statuses": {"goal": "working on the port"},
+        "providerCount": 0,
+        "autoCompact": index == 0,
+        "override": {
+            "cwd": "/repo",
+            "model": model,
+            "thinkingLevel": "high",
+            "contextUsage": percent.map(|percent| json!({
+                "tokens": 50_000.0,
+                "contextWindow": 200_000.0,
+                "percent": percent
+            }))
+        },
+        "overrideSession": if index == 0 { override_session } else { Value::Null },
+        "width": width,
+    });
+
+    let footer_data = std::sync::Arc::new(FooterDataProvider::new(JsString::from(
+        (directory.path()).to_str().expect("fixture path must be UTF-8"),
+    )));
+    footer_data.set_extension_status(
+        &JsString::from("goal"),
+        Some(pi_coding_agent::core::footer_data_provider::ExtensionStatus::Text(
+            JsString::from("working on the port"),
+        )),
+    );
+    let mut footer = FooterComponent::new(session, footer_data);
+    footer.set_auto_compact_enabled(index == 0);
+    footer.set_session_override(FooterSessionOverride {
+        cwd: JsString::from("/repo"),
+        session_manager: (index == 0).then(|| {
+            pi_coding_agent::core::readonly_session_manager::create_readonly_session_manager(override_manager)
+        }),
+        model: Some(override_model),
+        thinking_level: JsString::from("high"),
+        context_usage: percent.map(|percent| ContextUsage {
+            tokens: Some(50_000.0),
+            context_window: 200_000.0,
+            percent: Some(percent),
+        }),
+    });
+    (request, json!(footer.render(width)))
+}
+
+async fn create_footer_variant_sessions(
+    directory: &tempfile::TempDir,
+    input: f64,
+    output: f64,
+    cache_read: f64,
+    cache_write: f64,
+    cost: f64,
+) -> (
+    std::sync::Arc<pi_coding_agent::core::agent_session::AgentSession>,
+    Value,
+    pi_coding_agent::core::session_manager::SharedSessionManager,
+) {
+    let fixture =
+        crate::agent_session_fixture::fixture(directory.path(), pi_agent_core::harness::types::ThinkingLevel::High)
+            .await;
+    let session = std::sync::Arc::new(fixture.session);
+    let entries = {
+        let mut manager = session.session_manager();
+        manager
+            .set_session_name(Some(&JsString::from("Test Session")), None)
+            .expect("session name");
+        let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux-1", 0.0);
+        assistant.usage.input = input;
+        assistant.usage.output = output;
+        assistant.usage.cache_read = cache_read;
+        assistant.usage.cache_write = cache_write;
+        assistant.usage.cost.total = cost;
+        assistant.stop_reason = StopReason::Stop;
+        manager
+            .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
+            .expect("assistant");
+        manager
+            .append_message(pi_agent_core::agent::AgentMessage::ToolResult(
+                pi_ai::types::ToolResultMessage {
+                    role: pi_ai::types::ToolResultRole::Tag,
+                    tool_call_id: "tool".to_owned(),
+                    tool_name: "read".to_owned(),
+                    content: vec![],
+                    details: None,
+                    is_error: false,
+                    timestamp: 0.0,
+                },
+            ))
+            .expect("tool result");
+        serde_json::to_value(manager.get_entries()).expect("entries")
+    };
+    let override_dir = directory.path().join("override");
+    std::fs::create_dir_all(&override_dir).expect("override dir");
+    let override_fixture =
+        crate::agent_session_fixture::fixture(&override_dir, pi_agent_core::harness::types::ThinkingLevel::High).await;
+    let override_manager = override_fixture.session.session_manager_handle();
+    {
+        let mut manager = override_manager.lock().expect("override manager");
+        manager
+            .set_session_name(Some(&JsString::from("Override Session")), None)
+            .expect("override name");
+        let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux-1", 0.0);
+        assistant.usage.input = 7000.0;
+        assistant.usage.output = 8000.0;
+        assistant.usage.cache_read = 9000.0;
+        assistant.usage.cache_write = 1000.0;
+        assistant.usage.cost.total = 0.5;
+        assistant.stop_reason = StopReason::Stop;
+        manager
+            .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
+            .expect("override assistant");
+    }
+    (session, entries, override_manager)
+}
+
+fn footer_override_session_fixture() -> Value {
+    json!({
+        "sessionName": "Override Session",
+        "sessionCwd": "/override",
+        "entries": [{
+            "type": "message",
+            "id": "override-entry",
+            "parentId": null,
+            "timestamp": "2026-01-01T00:00:00.000Z",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "override"}],
+                "api": "faux",
+                "provider": "faux",
+                "model": "faux-1",
+                "usage": {
+                    "input": 7000,
+                    "output": 8000,
+                    "cacheRead": 9000,
+                    "cacheWrite": 1000,
+                    "totalTokens": 25000,
+                    "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0.5}
+                },
+                "stopReason": "stop",
+                "timestamp": 0
+            }
+        }]
+    })
 }
 
 // Shared support is compiled once per integration target.

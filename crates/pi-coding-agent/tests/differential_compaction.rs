@@ -441,89 +441,9 @@ fn differential_find_cut_point_and_turn_start() {
 #[test]
 fn differential_prepare_compaction() {
     let mut oracle = Oracle::new();
-    let goal_reminders = json!([
-        message_entry(
-            "1",
-            None,
-            extension_user_message("Work toward this objective until it is achieved: fix compaction")
-        ),
-        message_entry("2", Some("1"), assistant_message("working", usage(0.0, 0.0, 0.0, 0.0))),
-        message_entry(
-            "3",
-            Some("2"),
-            extension_user_message("Extension context that must remain")
-        ),
-        message_entry(
-            "4",
-            Some("3"),
-            assistant_message("still working", usage(0.0, 0.0, 0.0, 0.0))
-        ),
-        message_entry(
-            "5",
-            Some("4"),
-            extension_user_message("Continue working toward this objective until it is achieved: fix compaction")
-        ),
-        message_entry(
-            "6",
-            Some("5"),
-            assistant_message(&"x".repeat(40_000), usage(0.0, 0.0, 0.0, 0.0))
-        ),
-    ]);
-    let repeated = json!([
-        message_entry("1", None, user_message("user msg 1 (summarized by compaction1)")),
-        message_entry(
-            "2",
-            Some("1"),
-            assistant_message("assistant msg 1", usage(0.0, 0.0, 0.0, 0.0))
-        ),
-        message_entry("3", Some("2"), user_message("user msg 2 - kept by compaction1")),
-        message_entry(
-            "4",
-            Some("3"),
-            assistant_message("assistant msg 2", usage(0.0, 0.0, 0.0, 0.0))
-        ),
-        message_entry("5", Some("4"), user_message("user msg 3 - kept by compaction1")),
-        message_entry(
-            "6",
-            Some("5"),
-            assistant_message("assistant msg 3", usage(5000.0, 1000.0, 0.0, 0.0))
-        ),
-        compaction_entry("7", Some("6"), "First summary", "3"),
-        message_entry("8", Some("7"), user_message("user msg 4 (new after compaction1)")),
-        message_entry(
-            "9",
-            Some("8"),
-            assistant_message("assistant msg 4", usage(8000.0, 2000.0, 0.0, 0.0))
-        ),
-    ]);
-    let file_ops = json!([
-        message_entry("1", None, user_message("start")),
-        message_entry(
-            "2",
-            Some("1"),
-            json!({
-                "role": "assistant",
-                "content": [
-                    { "type": "toolCall", "id": "a", "name": "read", "arguments": { "path": "a.ts" } },
-                    { "type": "toolCall", "id": "b", "name": "write", "arguments": { "path": "b.ts" } },
-                    { "type": "toolCall", "id": "c", "name": "edit", "arguments": { "path": "c.ts" } },
-                ],
-                "api": "anthropic-messages",
-                "provider": "anthropic",
-                "model": "m",
-                "usage": usage(0.0, 0.0, 0.0, 0.0),
-                "stopReason": "stop",
-                "timestamp": 0,
-            }),
-        ),
-        compaction_entry("3", Some("2"), "Earlier summary", "1"),
-        message_entry("4", Some("3"), user_message(&"y".repeat(40_000))),
-        message_entry(
-            "5",
-            Some("4"),
-            assistant_message(&"z".repeat(40_000), usage(0.0, 0.0, 0.0, 0.0))
-        ),
-    ]);
+    let goal_reminders = goal_reminder_compaction_entries();
+    let repeated = repeated_compaction_entries();
+    let file_ops = file_operation_compaction_entries();
 
     let cases = [
         json!({ "entries": linear_entries(), "settings": DEFAULT_COMPACTION_SETTINGS }),
@@ -564,6 +484,98 @@ fn differential_prepare_compaction() {
             };
         assert_eq!(actual, expected, "case {case}");
     }
+}
+
+fn goal_reminder_compaction_entries() -> Value {
+    json!([
+        message_entry(
+            "1",
+            None,
+            extension_user_message("Work toward this objective until it is achieved: fix compaction")
+        ),
+        message_entry("2", Some("1"), assistant_message("working", usage(0.0, 0.0, 0.0, 0.0))),
+        message_entry(
+            "3",
+            Some("2"),
+            extension_user_message("Extension context that must remain")
+        ),
+        message_entry(
+            "4",
+            Some("3"),
+            assistant_message("still working", usage(0.0, 0.0, 0.0, 0.0))
+        ),
+        message_entry(
+            "5",
+            Some("4"),
+            extension_user_message("Continue working toward this objective until it is achieved: fix compaction")
+        ),
+        message_entry(
+            "6",
+            Some("5"),
+            assistant_message(&"x".repeat(40_000), usage(0.0, 0.0, 0.0, 0.0))
+        ),
+    ])
+}
+
+fn repeated_compaction_entries() -> Value {
+    json!([
+        message_entry("1", None, user_message("user msg 1 (summarized by compaction1)")),
+        message_entry(
+            "2",
+            Some("1"),
+            assistant_message("assistant msg 1", usage(0.0, 0.0, 0.0, 0.0))
+        ),
+        message_entry("3", Some("2"), user_message("user msg 2 - kept by compaction1")),
+        message_entry(
+            "4",
+            Some("3"),
+            assistant_message("assistant msg 2", usage(0.0, 0.0, 0.0, 0.0))
+        ),
+        message_entry("5", Some("4"), user_message("user msg 3 - kept by compaction1")),
+        message_entry(
+            "6",
+            Some("5"),
+            assistant_message("assistant msg 3", usage(5000.0, 1000.0, 0.0, 0.0))
+        ),
+        compaction_entry("7", Some("6"), "First summary", "3"),
+        message_entry("8", Some("7"), user_message("user msg 4 (new after compaction1)")),
+        message_entry(
+            "9",
+            Some("8"),
+            assistant_message("assistant msg 4", usage(8000.0, 2000.0, 0.0, 0.0))
+        ),
+    ])
+}
+
+fn file_operation_compaction_entries() -> Value {
+    json!([
+        message_entry("1", None, user_message("start")),
+        message_entry(
+            "2",
+            Some("1"),
+            json!({
+                "role": "assistant",
+                "content": [
+                    { "type": "toolCall", "id": "a", "name": "read", "arguments": { "path": "a.ts" } },
+                    { "type": "toolCall", "id": "b", "name": "write", "arguments": { "path": "b.ts" } },
+                    { "type": "toolCall", "id": "c", "name": "edit", "arguments": { "path": "c.ts" } },
+                ],
+                "api": "anthropic-messages",
+                "provider": "anthropic",
+                "model": "m",
+                "usage": usage(0.0, 0.0, 0.0, 0.0),
+                "stopReason": "stop",
+                "timestamp": 0,
+            }),
+        ),
+        compaction_entry("3", Some("2"), "Earlier summary", "1"),
+        message_entry("4", Some("3"), user_message(&"y".repeat(40_000))),
+        message_entry(
+            "5",
+            Some("4"),
+            assistant_message(&"z".repeat(40_000), usage(0.0, 0.0, 0.0, 0.0))
+        ),
+    ])
 }
 
 #[test]
@@ -699,7 +711,34 @@ fn differential_strip_file_operations() {
 #[test]
 fn differential_prepare_branch_entries() {
     let mut oracle = Oracle::new();
-    let cases = json!([
+    let cases = branch_entry_compaction_cases();
+
+    for case in cases.as_array().unwrap() {
+        let expected = oracle.request(
+            COMPACTION,
+            "prepareBranchEntries",
+            json!({ "entries": case["entries"], "tokenBudget": case["tokenBudget"] }),
+        );
+        let preparation = prepare_branch_entries(&entries(&case["entries"]), case["tokenBudget"].as_f64().unwrap())
+            .expect("branch preparation fixture is valid");
+        let file_ops: FileOperations = preparation.file_ops;
+        assert_eq!(
+            expected,
+            json!({
+                "messages": preparation.messages,
+                "fileOps": {
+                    "read": file_ops.read,
+                    "modified": file_ops.modified,
+                },
+                "totalTokens": js_num(preparation.total_tokens),
+            }),
+            "case {case}"
+        );
+    }
+}
+
+fn branch_entry_compaction_cases() -> Value {
+    json!([
         {
             "entries": [
                 message_entry("1", None, user_message("explore")),
@@ -792,30 +831,7 @@ fn differential_prepare_branch_entries() {
             ],
             "tokenBudget": 0,
         },
-    ]);
-
-    for case in cases.as_array().unwrap() {
-        let expected = oracle.request(
-            COMPACTION,
-            "prepareBranchEntries",
-            json!({ "entries": case["entries"], "tokenBudget": case["tokenBudget"] }),
-        );
-        let preparation = prepare_branch_entries(&entries(&case["entries"]), case["tokenBudget"].as_f64().unwrap())
-            .expect("branch preparation fixture is valid");
-        let file_ops: FileOperations = preparation.file_ops;
-        assert_eq!(
-            expected,
-            json!({
-                "messages": preparation.messages,
-                "fileOps": {
-                    "read": file_ops.read,
-                    "modified": file_ops.modified,
-                },
-                "totalTokens": js_num(preparation.total_tokens),
-            }),
-            "case {case}"
-        );
-    }
+    ])
 }
 
 #[test]

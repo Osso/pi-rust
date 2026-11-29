@@ -144,6 +144,16 @@ fn cli_startup_loads_fresh_catalog_before_the_registry_and_list_models() {
             .output()
             .unwrap()
     };
+    assert_catalog_model_scope(&run, &environment, &project, id);
+    assert_native_catalog_list_and_refresh(&run, &expected, &cache_path, &bytes, &mut source, &project, id);
+}
+
+fn assert_catalog_model_scope(
+    run: &impl Fn(&[&str]) -> std::process::Output,
+    environment: &[(&str, std::ffi::OsString)],
+    project: &std::path::Path,
+    id: &str,
+) {
     let scope_args = [
         "--offline",
         "--no-supervisor",
@@ -157,7 +167,7 @@ fn cli_startup_loads_fresh_catalog_before_the_registry_and_list_models() {
     let mut source_scope_cli = oracle::TsOracle::spawn_with_environment(
         "catalog-startup-oracle.mts",
         "packages/coding-agent/src",
-        &environment,
+        environment,
     );
     let expected_scope = source_scope_cli.request(&json!({
         "operation":"main_list_models",
@@ -178,6 +188,17 @@ fn cli_startup_loads_fresh_catalog_before_the_registry_and_list_models() {
         String::from_utf8(actual_scope.stdout).unwrap(),
         expected_scope["output"]["stdout"].as_str().unwrap()
     );
+}
+
+fn assert_native_catalog_list_and_refresh(
+    run: &impl Fn(&[&str]) -> std::process::Output,
+    expected: &serde_json::Value,
+    cache_path: &std::path::Path,
+    bytes: &[u8],
+    source: &mut oracle::TsOracle,
+    project: &std::path::Path,
+    id: &str,
+) {
     let output = run(&[
         "--offline",
         "--no-supervisor",
@@ -200,7 +221,7 @@ fn cli_startup_loads_fresh_catalog_before_the_registry_and_list_models() {
         expected["output"]["stdout"].as_str().unwrap()
     );
     assert_eq!(
-        std::fs::read(&cache_path).unwrap(),
+        std::fs::read(cache_path).unwrap(),
         bytes,
         "startup must not rewrite the cache"
     );

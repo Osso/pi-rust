@@ -17,38 +17,7 @@ async fn queued_prompt_does_not_complete_an_active_steered_turn() {
         .expect("bind mailbox");
     let store = Arc::clone(env.store.as_ref().expect("store"));
     let running = reserve_agent(&store, &env, "agent_1", None);
-    let sender = RuntimeMailboxAddress {
-        agent_id: None,
-        session_id: session_id(&env),
-    };
-    pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
-        &env.control_db,
-        &sender,
-        std::process::id(),
-        Some(&JsString::from(&session_path(&env))),
-        Default::default(),
-    )
-    .expect("sender listener");
-    let steered = request_agent_steering(
-        &store,
-        &AgentSteeringRequest {
-            agent_id: running.id.clone(),
-            message: "Continue verification".into(),
-            file_refs: None,
-            target_checkpoint: None,
-        },
-        &AgentSteeringRuntimeBinding {
-            actor_agent_id: None,
-            control_db_path: env.control_db.clone().into(),
-            session_id: session_id(&env),
-        },
-        None,
-    )
-    .expect("steer");
-    let AgentSteeringRequestResult::Ok { message, .. } = steered else {
-        panic!("steering rejected: {steered:?}");
-    };
-    enqueue_steering_transport(&env, &message.id, "agent_1");
+    enqueue_initial_steering(&env, &store, &running.id);
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let (started_provider, release_provider) = (Arc::clone(&started), Arc::clone(&release));
@@ -110,4 +79,39 @@ async fn queued_prompt_does_not_complete_an_active_steered_turn() {
         "summary": completed.result.as_ref().and_then(|result| result.summary.as_ref()),
     });
     assert_eq!(actual, expected["value"]);
+}
+
+fn enqueue_initial_steering(env: &TestEnv, store: &Arc<MultiAgentStore>, running_id: &JsString) {
+    let sender = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: session_id(env),
+    };
+    pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
+        &env.control_db,
+        &sender,
+        std::process::id(),
+        Some(&JsString::from(&session_path(env))),
+        Default::default(),
+    )
+    .expect("sender listener");
+    let steered = request_agent_steering(
+        store,
+        &AgentSteeringRequest {
+            agent_id: running_id.clone(),
+            message: "Continue verification".into(),
+            file_refs: None,
+            target_checkpoint: None,
+        },
+        &AgentSteeringRuntimeBinding {
+            actor_agent_id: None,
+            control_db_path: env.control_db.clone().into(),
+            session_id: session_id(env),
+        },
+        None,
+    )
+    .expect("steer");
+    let AgentSteeringRequestResult::Ok { message, .. } = steered else {
+        panic!("steering rejected: {steered:?}");
+    };
+    enqueue_steering_transport(env, &message.id, "agent_1");
 }

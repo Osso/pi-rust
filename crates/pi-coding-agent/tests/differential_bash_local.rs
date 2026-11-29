@@ -48,6 +48,20 @@ async fn local_bash_process_output_error_and_lifetime_boundaries_match_frozen() 
     let mut source = oracle::TsOracle::spawn("bash-local-oracle.ts", "packages/coding-agent/src/core/tools/bash.ts");
     let expected = source.request(&json!({"id":28054,"cwd":cwd,"cases":cases}));
     assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
+    let failures = compare_local_bash_cases(&temp, &cwd, &cases, &expected).await;
+    assert!(
+        failures.is_empty(),
+        "{}",
+        pi_js_compat::js_json::stringify_lossless(&json!(failures))
+    );
+}
+
+async fn compare_local_bash_cases(
+    temp: &tempfile::TempDir,
+    cwd: &JsString,
+    cases: &[JsValue],
+    expected: &JsValue,
+) -> Vec<JsValue> {
     let mut failures = Vec::new();
     for (index, input) in cases.iter().enumerate() {
         let directory = temp.path().join(format!("artifact-{index}"));
@@ -118,7 +132,7 @@ async fn local_bash_process_output_error_and_lifetime_boundaries_match_frozen() 
             input["command"].as_string().unwrap().clone()
         };
         let result = create_local_bash_operations(input["shellPath"].as_string())
-            .exec(&command, input["cwd"].as_string().unwrap_or(&cwd), options)
+            .exec(&command, input["cwd"].as_string().unwrap_or(cwd), options)
             .await;
         let result = match result {
             Ok(value) => json!({"ok":true,"value":{"exitCode":value.exit_code}}),
@@ -129,9 +143,5 @@ async fn local_bash_process_output_error_and_lifetime_boundaries_match_frozen() 
             failures.push(json!({"case":index,"actual":actual,"expected":expected["output"][index]}));
         }
     }
-    assert!(
-        failures.is_empty(),
-        "{}",
-        pi_js_compat::js_json::stringify_lossless(&json!(failures))
-    );
+    failures
 }

@@ -53,14 +53,41 @@ async fn restored_bash_status_output_read_errors_and_optional_lifecycle_match_fr
     std::fs::write(temp.path().join(stdin_shell), "must not execute").unwrap();
     let output = temp.path().join("output.log");
     std::fs::write(&output, b"restored").unwrap();
+    let cases = restored_bash_cases(temp.path(), &cwd, &output, stdin_shell);
+    let mut source = oracle::TsOracle::spawn(
+        "bash-restored-oracle.ts",
+        "packages/coding-agent/src/core/tools/bash.ts",
+    );
+    let expected = source.request(&json!({"id":28057,"cwd":cwd,"cases":cases}));
+    assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
+    assert_eq!(
+        expected["output"][7],
+        json!({"ok":false,"error":"Invalid timeout: must be a finite number of seconds"}),
+        "lost_runtime must resume the launch path, not settle the failed restored record"
+    );
+    assert_eq!(
+        expected["output"][6],
+        json!({"ok":false,"error":"Detached Bash runner does not support stdin shell transport"})
+    );
+    let failures = compare_restored_bash_cases(&temp, &cwd, &cases, &expected).await;
+    pi_js_compat::process_cwd::chdir(&original_cwd).unwrap();
+    assert!(failures.is_empty(), "{}", js_json::stringify_lossless(&json!(failures)));
+}
+
+fn restored_bash_cases(
+    root: &std::path::Path,
+    cwd: &JsString,
+    output: &std::path::Path,
+    stdin_shell: &str,
+) -> Vec<JsValue> {
     let mut cases = Vec::new();
     for (index, (lifecycle, error, path, timeout)) in [
-        ("completed", None, output.as_path(), None),
-        ("failed", Some("ordinary"), output.as_path(), None),
-        ("aborted", None, output.as_path(), None),
-        ("failed", Some("runner timed out"), output.as_path(), None),
-        ("failed", Some("runner timed out"), output.as_path(), Some(1.25)),
-        ("completed", None, temp.path(), None),
+        ("completed", None, output, None),
+        ("failed", Some("ordinary"), output, None),
+        ("aborted", None, output, None),
+        ("failed", Some("runner timed out"), output, None),
+        ("failed", Some("runner timed out"), output, Some(1.25)),
+        ("completed", None, root, None),
     ]
     .into_iter()
     .enumerate()
@@ -81,21 +108,15 @@ async fn restored_bash_status_output_read_errors_and_optional_lifecycle_match_fr
     lost_runtime["timeout"] = json!(0);
     cases.push(lost_runtime);
     cases.push(json!({"agent":cases[0]["agent"],"registry":true}));
-    let mut source = oracle::TsOracle::spawn(
-        "bash-restored-oracle.ts",
-        "packages/coding-agent/src/core/tools/bash.ts",
-    );
-    let expected = source.request(&json!({"id":28057,"cwd":cwd,"cases":cases}));
-    assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
-    assert_eq!(
-        expected["output"][7],
-        json!({"ok":false,"error":"Invalid timeout: must be a finite number of seconds"}),
-        "lost_runtime must resume the launch path, not settle the failed restored record"
-    );
-    assert_eq!(
-        expected["output"][6],
-        json!({"ok":false,"error":"Detached Bash runner does not support stdin shell transport"})
-    );
+    cases
+}
+
+async fn compare_restored_bash_cases(
+    temp: &tempfile::TempDir,
+    cwd: &JsString,
+    cases: &[JsValue],
+    expected: &JsValue,
+) -> Vec<JsValue> {
     let mut failures = Vec::new();
     for (index, input) in cases.iter().enumerate() {
         let control_db_path: JsString = temp
@@ -188,8 +209,7 @@ async fn restored_bash_status_output_read_errors_and_optional_lifecycle_match_fr
             failures.push(json!({"case":index,"actual":actual,"expected":expected["output"][index]}));
         }
     }
-    pi_js_compat::process_cwd::chdir(&original_cwd).unwrap();
-    assert!(failures.is_empty(), "{}", js_json::stringify_lossless(&json!(failures)));
+    failures
 }
 
 // Shared support is compiled once per integration target.

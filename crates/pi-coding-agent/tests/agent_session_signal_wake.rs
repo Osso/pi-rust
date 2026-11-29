@@ -93,9 +93,23 @@ async fn sigusr2_wakes_the_idle_session_without_the_poll_interval() {
     faux.set_responses(vec![
         faux_assistant_message("signal reply", FauxAssistantMessageOptions::default()).into(),
     ]);
+    enqueue_signal_wake_message(&control_db, &session_id, session_path);
+
+    // The 30s poll timer cannot fire inside this window; only the SIGUSR2 wake
+    // installed by the session can deliver the message.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && user_texts(&session).is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let texts = user_texts(&session);
+    assert_eq!(texts.len(), 1, "signal wake delivered {} prompts", texts.len());
+    assert!(texts[0].contains("Need parent review"));
+}
+
+fn enqueue_signal_wake_message(control_db: &str, session_id: &JsString, session_path: JsString) {
     let message_id = "runtime_test_signal";
     upsert_multi_agent_mailbox_message(
-        &control_db,
+        control_db,
         &session_path,
         message_id,
         &pi_js_compat::js_json!({
@@ -109,7 +123,7 @@ async fn sigusr2_wakes_the_idle_session_without_the_poll_interval() {
     )
     .expect("upsert mailbox message");
     enqueue_runtime_mailbox_message(
-        &control_db,
+        control_db,
         &EnqueueRuntimeMailboxMessageInput {
             recipient_host: None,
             kind: RuntimeMailboxMessageKind::Message,
@@ -128,16 +142,6 @@ async fn sigusr2_wakes_the_idle_session_without_the_poll_interval() {
         },
     )
     .expect("enqueue runtime message");
-
-    // The 30s poll timer cannot fire inside this window; only the SIGUSR2 wake
-    // installed by the session can deliver the message.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && user_texts(&session).is_empty() {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let texts = user_texts(&session);
-    assert_eq!(texts.len(), 1, "signal wake delivered {} prompts", texts.len());
-    assert!(texts[0].contains("Need parent review"));
 }
 
 fn user_texts(session: &pi_coding_agent::core::agent_session::AgentSession) -> Vec<JsString> {

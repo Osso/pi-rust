@@ -273,71 +273,7 @@ async fn rust_fast_results(cases: &[Value]) -> Vec<Value> {
             .map(|_| JsString::from("child-agent"));
         let harness = Harness::new(vec![extension.clone()], runtime, options).await;
 
-        let mut handler_result = Value::Null;
-        for op in case.get("ops").and_then(Value::as_array).cloned().unwrap_or_default() {
-            match op.get("kind").and_then(Value::as_string).cloned().unwrap_or_default() {
-                kind if kind == "command" => {
-                    let handler = extension
-                        .read()
-                        .commands
-                        .get(&pi_js_compat::js_json::JsString::from("fast"))
-                        .expect("fast command")
-                        .handler
-                        .clone();
-                    handler(
-                        op.get("args").and_then(Value::as_string).cloned().unwrap_or_default(),
-                        harness.command_context(),
-                    )
-                    .await
-                    .expect("fast command");
-                }
-                kind if kind == "session_start" => {
-                    let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
-                        reason: SessionStartReason::Resume,
-                        previous_session_file: None,
-                    });
-                    harness.runner.emit(&mut event).await;
-                }
-                kind if kind == "model_select" => {
-                    let model = op
-                        .get("model")
-                        .and_then(|model| fast_model(&json!({"model": model})))
-                        .expect("model_select model");
-                    let mut event = ExtensionEvent::ModelSelect(Box::new(ModelSelectEvent {
-                        model,
-                        previous_model: None,
-                        source: pi_coding_agent::core::extensions::types::ModelSelectSource::Set,
-                    }));
-                    harness.runner.emit(&mut event).await;
-                }
-                kind if kind == "before_provider_request" => {
-                    let handler = extension
-                        .read()
-                        .handlers
-                        .before_provider_request
-                        .first()
-                        .expect("before_provider_request handler")
-                        .clone();
-                    let payload = op.get("payload").cloned().unwrap_or(Value::Null);
-                    let event_model = op
-                        .get("model")
-                        .and_then(|model| fast_model(&json!({"model": model.clone()})))
-                        .unwrap_or_else(|| request_model.clone());
-                    let result = handler
-                        .call(
-                            BeforeProviderRequestEvent {
-                                payload: payload.clone(),
-                                model: event_model,
-                            },
-                            harness.context(),
-                        )
-                        .await
-                        .expect("before_provider_request");
-                    handler_result = result.unwrap_or(Value::Null);
-                }
-                other => panic!("unknown fast op {other:?}"),
-            }
-        }
+        let handler_result = run_fast_operations(case, &extension, &harness, &request_model).await;
 
         results.push(json!({
             "name": case.get("name").cloned().unwrap_or(Value::Null),
@@ -351,6 +287,80 @@ async fn rust_fast_results(cases: &[Value]) -> Vec<Value> {
         }));
     }
     results
+}
+
+async fn run_fast_operations(
+    case: &Value,
+    extension: &pi_coding_agent::core::extensions::Extension,
+    harness: &Harness,
+    request_model: &pi_ai::types::Model,
+) -> Value {
+    let mut handler_result = Value::Null;
+    for op in case.get("ops").and_then(Value::as_array).cloned().unwrap_or_default() {
+        match op.get("kind").and_then(Value::as_string).cloned().unwrap_or_default() {
+            kind if kind == "command" => {
+                let handler = extension
+                    .read()
+                    .commands
+                    .get(&pi_js_compat::js_json::JsString::from("fast"))
+                    .expect("fast command")
+                    .handler
+                    .clone();
+                handler(
+                    op.get("args").and_then(Value::as_string).cloned().unwrap_or_default(),
+                    harness.command_context(),
+                )
+                .await
+                .expect("fast command");
+            }
+            kind if kind == "session_start" => {
+                let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
+                    reason: SessionStartReason::Resume,
+                    previous_session_file: None,
+                });
+                harness.runner.emit(&mut event).await;
+            }
+            kind if kind == "model_select" => {
+                let model = op
+                    .get("model")
+                    .and_then(|model| fast_model(&json!({"model": model})))
+                    .expect("model_select model");
+                let mut event = ExtensionEvent::ModelSelect(Box::new(ModelSelectEvent {
+                    model,
+                    previous_model: None,
+                    source: pi_coding_agent::core::extensions::types::ModelSelectSource::Set,
+                }));
+                harness.runner.emit(&mut event).await;
+            }
+            kind if kind == "before_provider_request" => {
+                let handler = extension
+                    .read()
+                    .handlers
+                    .before_provider_request
+                    .first()
+                    .expect("before_provider_request handler")
+                    .clone();
+                let payload = op.get("payload").cloned().unwrap_or(Value::Null);
+                let event_model = op
+                    .get("model")
+                    .and_then(|model| fast_model(&json!({"model": model.clone()})))
+                    .unwrap_or_else(|| request_model.clone());
+                let result = handler
+                    .call(
+                        BeforeProviderRequestEvent {
+                            payload: payload.clone(),
+                            model: event_model,
+                        },
+                        harness.context(),
+                    )
+                    .await
+                    .expect("before_provider_request");
+                handler_result = result.unwrap_or(Value::Null);
+            }
+            other => panic!("unknown fast op {other:?}"),
+        }
+    }
+    handler_result
 }
 
 #[tokio::test(start_paused = true)]
@@ -544,77 +554,7 @@ async fn rust_effort_results(cases: &[Value]) -> Vec<Value> {
                 .as_deref(),
         );
 
-        let mut system_prompt = Value::Null;
-        for op in case.get("ops").and_then(Value::as_array).cloned().unwrap_or_default() {
-            match op.get("kind").and_then(Value::as_string).cloned().unwrap_or_default() {
-                kind if kind == "command" => {
-                    let name = op
-                        .get("command")
-                        .and_then(Value::as_string)
-                        .cloned()
-                        .unwrap_or_default();
-                    let handler = extension
-                        .read()
-                        .commands
-                        .get(&name)
-                        .expect("effort command")
-                        .handler
-                        .clone();
-                    handler(
-                        op.get("args").and_then(Value::as_string).cloned().unwrap_or_default(),
-                        harness.command_context(),
-                    )
-                    .await
-                    .expect("effort command");
-                }
-                kind if kind == "session_start" => {
-                    let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
-                        reason: SessionStartReason::Resume,
-                        previous_session_file: None,
-                    });
-                    harness.runner.emit(&mut event).await;
-                }
-                kind if kind == "session_tree" => {
-                    let mut event =
-                        ExtensionEvent::SessionTree(pi_coding_agent::core::extensions::types::SessionTreeEvent {
-                            new_leaf_id: None,
-                            old_leaf_id: None,
-                            summary_entry: None,
-                            from_extension: None,
-                        });
-                    harness.runner.emit(&mut event).await;
-                }
-                kind if kind == "thinking_level_select" => {
-                    let mut event = ExtensionEvent::ThinkingLevelSelect(ThinkingLevelSelectEvent {
-                        level: match op.get("level").and_then(Value::as_string) {
-                            Some(value) if value == "ultra" => ThinkingLevel::Ultra,
-                            _ => ThinkingLevel::Max,
-                        },
-                        previous_level: ThinkingLevel::Max,
-                    });
-                    harness.runner.emit(&mut event).await;
-                }
-                kind if kind == "before_agent_start" => {
-                    let result = harness
-                        .runner
-                        .emit_before_agent_start(
-                            &JsString::from("hi"),
-                            None,
-                            &op.get("systemPrompt")
-                                .and_then(Value::as_string)
-                                .cloned()
-                                .unwrap_or_default(),
-                            BuildSystemPromptOptions::default(),
-                        )
-                        .await;
-                    system_prompt = result
-                        .and_then(|result| result.system_prompt)
-                        .map(Value::String)
-                        .unwrap_or(Value::Null);
-                }
-                other => panic!("unknown effort op {other:?}"),
-            }
-        }
+        let system_prompt = run_effort_operations(case, &extension, &harness).await;
 
         let select_calls: Vec<Value> = harness
             .ui
@@ -646,6 +586,85 @@ async fn rust_effort_results(cases: &[Value]) -> Vec<Value> {
         }));
     }
     results
+}
+
+async fn run_effort_operations(
+    case: &Value,
+    extension: &pi_coding_agent::core::extensions::Extension,
+    harness: &Harness,
+) -> Value {
+    let mut system_prompt = Value::Null;
+    for op in case.get("ops").and_then(Value::as_array).cloned().unwrap_or_default() {
+        match op.get("kind").and_then(Value::as_string).cloned().unwrap_or_default() {
+            kind if kind == "command" => {
+                let name = op
+                    .get("command")
+                    .and_then(Value::as_string)
+                    .cloned()
+                    .unwrap_or_default();
+                let handler = extension
+                    .read()
+                    .commands
+                    .get(&name)
+                    .expect("effort command")
+                    .handler
+                    .clone();
+                handler(
+                    op.get("args").and_then(Value::as_string).cloned().unwrap_or_default(),
+                    harness.command_context(),
+                )
+                .await
+                .expect("effort command");
+            }
+            kind if kind == "session_start" => {
+                let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
+                    reason: SessionStartReason::Resume,
+                    previous_session_file: None,
+                });
+                harness.runner.emit(&mut event).await;
+            }
+            kind if kind == "session_tree" => {
+                let mut event =
+                    ExtensionEvent::SessionTree(pi_coding_agent::core::extensions::types::SessionTreeEvent {
+                        new_leaf_id: None,
+                        old_leaf_id: None,
+                        summary_entry: None,
+                        from_extension: None,
+                    });
+                harness.runner.emit(&mut event).await;
+            }
+            kind if kind == "thinking_level_select" => {
+                let mut event = ExtensionEvent::ThinkingLevelSelect(ThinkingLevelSelectEvent {
+                    level: match op.get("level").and_then(Value::as_string) {
+                        Some(value) if value == "ultra" => ThinkingLevel::Ultra,
+                        _ => ThinkingLevel::Max,
+                    },
+                    previous_level: ThinkingLevel::Max,
+                });
+                harness.runner.emit(&mut event).await;
+            }
+            kind if kind == "before_agent_start" => {
+                let result = harness
+                    .runner
+                    .emit_before_agent_start(
+                        &JsString::from("hi"),
+                        None,
+                        &op.get("systemPrompt")
+                            .and_then(Value::as_string)
+                            .cloned()
+                            .unwrap_or_default(),
+                        BuildSystemPromptOptions::default(),
+                    )
+                    .await;
+                system_prompt = result
+                    .and_then(|result| result.system_prompt)
+                    .map(Value::String)
+                    .unwrap_or(Value::Null);
+            }
+            other => panic!("unknown effort op {other:?}"),
+        }
+    }
+    system_prompt
 }
 
 #[tokio::test(start_paused = true)]

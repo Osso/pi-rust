@@ -173,6 +173,45 @@ async fn compare_request(oracle: &mut oracle::TsOracle, mut request: Value) -> O
     if !request["override"].is_null() {
         set_override(&mut footer, &request["override"], &managers, &base);
     }
+    let frames = capture_footer_frames(
+        &mut footer,
+        &request,
+        &main_session,
+        &second_session,
+        &managers,
+        &base,
+        &provider,
+    );
+    let expected = oracle.request(&request);
+    assert_eq!(expected["ok"], true, "source: {expected}");
+    let actual = json!(frames);
+    if actual == expected["output"] {
+        return None;
+    }
+    let index = actual
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(expected["output"].as_array().unwrap())
+        .position(|(actual, expected)| actual != expected)
+        .unwrap();
+    let actual_frame = &actual[index];
+    let expected_frame = &expected["output"][index];
+    Some(format!(
+        "frame {index}: source {:?} / native {:?}",
+        expected_frame, actual_frame
+    ))
+}
+
+fn capture_footer_frames(
+    footer: &mut FooterComponent,
+    request: &Value,
+    main_session: &Arc<pi_coding_agent::core::agent_session::AgentSession>,
+    second_session: &Arc<pi_coding_agent::core::agent_session::AgentSession>,
+    managers: &[(&str, Arc<Mutex<SessionManager>>)],
+    base: &Model,
+    provider: &FooterDataProvider,
+) -> Vec<Vec<Vec<u16>>> {
     let mut width = request["width"].as_u64().unwrap() as usize;
     let snapshot = |footer: &mut FooterComponent, width| {
         footer
@@ -181,14 +220,14 @@ async fn compare_request(oracle: &mut oracle::TsOracle, mut request: Value) -> O
             .map(|line| line.units().to_vec())
             .collect::<Vec<_>>()
     };
-    let mut frames = vec![snapshot(&mut footer, width)];
+    let mut frames = vec![snapshot(footer, width)];
     for step in request["steps"].as_array().unwrap() {
         match step["op"].as_str().unwrap() {
             "credential" => {
                 let session = if step["target"] == "main" {
-                    &main_session
+                    main_session
                 } else {
-                    &second_session
+                    second_session
                 };
                 let storage = session.model_registry().auth_storage();
                 let provider = step["provider"].as_str().unwrap();
@@ -221,7 +260,7 @@ async fn compare_request(oracle: &mut oracle::TsOracle, mut request: Value) -> O
             }
             "invalidate" => footer.invalidate(),
             "dispose" => footer.dispose(),
-            "override" => set_override(&mut footer, &step["value"], &managers, &base),
+            "override" => set_override(footer, &step["value"], managers, base),
             "clearOverride" => footer.clear_session_override(),
             "session" => footer.set_session(second_session.clone()),
             "auto" => footer.set_auto_compact_enabled(step["value"].as_bool().unwrap()),
@@ -234,27 +273,9 @@ async fn compare_request(oracle: &mut oracle::TsOracle, mut request: Value) -> O
             ),
             value => panic!("unknown step {value}"),
         }
-        frames.push(snapshot(&mut footer, width));
+        frames.push(snapshot(footer, width));
     }
-    let expected = oracle.request(&request);
-    assert_eq!(expected["ok"], true, "source: {expected}");
-    let actual = json!(frames);
-    if actual == expected["output"] {
-        return None;
-    }
-    let index = actual
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(expected["output"].as_array().unwrap())
-        .position(|(actual, expected)| actual != expected)
-        .unwrap();
-    let actual_frame = &actual[index];
-    let expected_frame = &expected["output"][index];
-    Some(format!(
-        "frame {index}: source {:?} / native {:?}",
-        expected_frame, actual_frame
-    ))
+    frames
 }
 fn entry(kind: &str, usage: Value) -> Value {
     json!({"kind":kind,"usage":usage})

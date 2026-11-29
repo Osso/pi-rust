@@ -506,11 +506,9 @@ impl pi_agent_core::agent::types::AgentTool for LargeBackgroundResultTool {
 
 #[tokio::test]
 async fn large_tool_result_starts_background_compaction_before_next_provider_request() {
-    use pi_ai::providers::faux::{faux_text, faux_tool_call};
-    use pi_ai::types::{AssistantMessageEvent, DoneReason, StopReason};
     use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
-    use pi_coding_agent::core::extensions::types::{CompactionEventResult, HandlerError, LoadExtensionsResult};
-    use pi_coding_agent::core::extensions::{ExtensionFactory, create_extension_runtime, load_extension_from_factory};
+    use pi_coding_agent::core::extensions::types::LoadExtensionsResult;
+    use pi_coding_agent::core::extensions::{create_extension_runtime, load_extension_from_factory};
     use std::sync::Mutex;
     use tokio::sync::Notify;
 
@@ -524,44 +522,13 @@ async fn large_tool_result_starts_background_compaction_before_next_provider_req
     let start_finished_capture = Arc::clone(&start_handler_finished);
     let background_ended = Arc::new(Notify::new());
     let ended_capture = Arc::clone(&background_ended);
-    let factory: ExtensionFactory = Arc::new(move |api| {
-        let provider_calls = Arc::clone(&provider_calls_for_start);
-        let starts = Arc::clone(&starts_capture);
-        let release_start = Arc::clone(&release_start_capture);
-        let start_finished = Arc::clone(&start_finished_capture);
-        let ended = Arc::clone(&ended_capture);
-        api.on_background_compaction_start(move |_event, _ctx| {
-            let provider_calls = Arc::clone(&provider_calls);
-            let starts = Arc::clone(&starts);
-            let release_start = Arc::clone(&release_start);
-            let start_finished = Arc::clone(&start_finished);
-            Box::pin(async move {
-                starts.lock().unwrap().push(provider_calls.load(Ordering::SeqCst));
-                release_start.notified().await;
-                start_finished.store(true, Ordering::SeqCst);
-                Ok(None)
-            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
-        })
-        .unwrap();
-        api.on_background_compaction_end(move |_event, _ctx| {
-            let ended = Arc::clone(&ended);
-            Box::pin(async move {
-                ended.notify_one();
-                Ok(None)
-            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
-        })
-        .unwrap();
-        api.on_compaction(|_event, _ctx| {
-            Box::pin(async {
-                Ok(Some(CompactionEventResult {
-                    cancel: Some(true),
-                    compaction: None,
-                }))
-            }) as pi_ai::request::BoxFuture<'static, Result<Option<CompactionEventResult>, HandlerError>>
-        })
-        .unwrap();
-        Box::pin(async { Ok(()) }) as pi_coding_agent::core::extensions::BoxFuture<'static, Result<(), HandlerError>>
-    });
+    let factory = background_compaction_hooks(
+        provider_calls_for_start,
+        starts_capture,
+        release_start_capture,
+        start_finished_capture,
+        ended_capture,
+    );
     let runtime = create_extension_runtime();
     let bus: Arc<dyn EventBus> = Arc::new(EventBusController::new());
     let extension = load_extension_from_factory(
@@ -598,7 +565,95 @@ async fn large_tool_result_starts_background_compaction_before_next_provider_req
     )
     .await;
 
-    let request_number = Arc::clone(&provider_calls);
+    let request_number = install_large_background_result_stream(&fixture, &provider_calls);
+
+    fixture
+        .session
+        .prompt("older question", PromptOptions::default())
+        .await
+        .unwrap();
+    fixture
+        .session
+        .prompt("run the tool", PromptOptions::default())
+        .await
+        .unwrap();
+    let context_usage = fixture.session.get_context_usage();
+    assert_eq!(
+        request_number.load(Ordering::SeqCst),
+        3,
+        "the scripted tool call and follow-up must both complete; messages={:?}",
+        fixture.session.messages()
+    );
+    assert!(
+        context_usage.as_ref().is_some_and(|usage| usage.tokens >= 2_500.0),
+        "tool result must exceed the configured start threshold: {context_usage:?}"
+    );
+    assert_eq!(*starts.lock().unwrap(), [2]);
+    assert!(
+        !start_handler_finished.load(Ordering::SeqCst),
+        "the foreground prompt must not wait for the background-start handler"
+    );
+    release_background_start.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), background_ended.notified())
+        .await
+        .expect("background compaction finishes");
+    assert!(start_handler_finished.load(Ordering::SeqCst));
+    fixture.session.dispose();
+}
+
+fn background_compaction_hooks(
+    provider_calls_for_start: Arc<AtomicUsize>,
+    starts_capture: Arc<std::sync::Mutex<Vec<usize>>>,
+    release_start_capture: Arc<tokio::sync::Notify>,
+    start_finished_capture: Arc<AtomicBool>,
+    ended_capture: Arc<tokio::sync::Notify>,
+) -> pi_coding_agent::core::extensions::ExtensionFactory {
+    use pi_coding_agent::core::extensions::types::{CompactionEventResult, HandlerError};
+    Arc::new(move |api| {
+        let provider_calls = Arc::clone(&provider_calls_for_start);
+        let starts = Arc::clone(&starts_capture);
+        let release_start = Arc::clone(&release_start_capture);
+        let start_finished = Arc::clone(&start_finished_capture);
+        let ended = Arc::clone(&ended_capture);
+        api.on_background_compaction_start(move |_event, _ctx| {
+            let provider_calls = Arc::clone(&provider_calls);
+            let starts = Arc::clone(&starts);
+            let release_start = Arc::clone(&release_start);
+            let start_finished = Arc::clone(&start_finished);
+            Box::pin(async move {
+                starts.lock().unwrap().push(provider_calls.load(Ordering::SeqCst));
+                release_start.notified().await;
+                start_finished.store(true, Ordering::SeqCst);
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
+        api.on_background_compaction_end(move |_event, _ctx| {
+            let ended = Arc::clone(&ended);
+            Box::pin(async move {
+                ended.notify_one();
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
+        api.on_compaction(|_event, _ctx| {
+            Box::pin(async {
+                Ok(Some(CompactionEventResult {
+                    cancel: Some(true),
+                    compaction: None,
+                }))
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<CompactionEventResult>, HandlerError>>
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) }) as pi_coding_agent::core::extensions::BoxFuture<'static, Result<(), HandlerError>>
+    })
+}
+
+fn install_large_background_result_stream(fixture: &Fixture, provider_calls: &Arc<AtomicUsize>) -> Arc<AtomicUsize> {
+    use pi_ai::providers::faux::{faux_text, faux_tool_call};
+    use pi_ai::types::{AssistantMessageEvent, DoneReason, StopReason};
+
+    let request_number = Arc::clone(provider_calls);
     let request_number_for_stream = Arc::clone(&request_number);
     let model = fixture.session.model();
     let stream_fn: pi_agent_core::agent::types::StreamFn = Arc::new(move |_, _, _| {
@@ -636,39 +691,7 @@ async fn large_tool_result_starts_background_compaction_before_next_provider_req
         })
     });
     fixture.session.agent().set_stream_fn(stream_fn);
-
-    fixture
-        .session
-        .prompt("older question", PromptOptions::default())
-        .await
-        .unwrap();
-    fixture
-        .session
-        .prompt("run the tool", PromptOptions::default())
-        .await
-        .unwrap();
-    let context_usage = fixture.session.get_context_usage();
-    assert_eq!(
-        request_number.load(Ordering::SeqCst),
-        3,
-        "the scripted tool call and follow-up must both complete; messages={:?}",
-        fixture.session.messages()
-    );
-    assert!(
-        context_usage.as_ref().is_some_and(|usage| usage.tokens >= 2_500.0),
-        "tool result must exceed the configured start threshold: {context_usage:?}"
-    );
-    assert_eq!(*starts.lock().unwrap(), [2]);
-    assert!(
-        !start_handler_finished.load(Ordering::SeqCst),
-        "the foreground prompt must not wait for the background-start handler"
-    );
-    release_background_start.notify_one();
-    tokio::time::timeout(std::time::Duration::from_secs(5), background_ended.notified())
-        .await
-        .expect("background compaction finishes");
-    assert!(start_handler_finished.load(Ordering::SeqCst));
-    fixture.session.dispose();
+    request_number
 }
 
 #[tokio::test]
@@ -857,9 +880,42 @@ async fn wait_for_idle_spans_retry_backoff_and_queued_continuation() {
         })),
     ]);
 
+    assert_idle_wait_spans_retry_and_queue(
+        &fixture,
+        &first_started,
+        &first_release,
+        &retry_started,
+        &retry_request_started,
+        &queued_started,
+        &queued_release,
+    )
+    .await;
+    assert_retry_and_queued_responses_completed(&fixture, &response_calls);
+    fixture.session.dispose();
+}
+
+fn assert_retry_and_queued_responses_completed(fixture: &Fixture, response_calls: &std::sync::Mutex<Vec<(&str, u64)>>) {
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 3);
+    assert_eq!(
+        *response_calls.lock().unwrap(),
+        [("initial", 1), ("retry", 2), ("queued", 3)],
+        "one initial request, one retry, and one queued continuation"
+    );
+    assert!(fixture.session.get_follow_up_messages().is_empty());
+}
+
+async fn assert_idle_wait_spans_retry_and_queue(
+    fixture: &Fixture,
+    first_started: &tokio::sync::Notify,
+    first_release: &tokio::sync::Notify,
+    retry_started: &tokio::sync::Notify,
+    retry_request_started: &tokio::sync::Notify,
+    queued_started: &tokio::sync::Notify,
+    queued_release: &tokio::sync::Notify,
+) {
     let prompt_session = fixture.session.clone();
     let prompt_task = tokio::spawn(async move { prompt_session.prompt("initial", PromptOptions::default()).await });
-    wait_for_idle_test_event(&first_started).await;
+    wait_for_idle_test_event(first_started).await;
     fixture
         .session
         .follow_up("queued continuation", &[])
@@ -869,7 +925,7 @@ async fn wait_for_idle_spans_retry_backoff_and_queued_continuation() {
     let idle_session = fixture.session.clone();
     let mut idle_task = tokio::spawn(async move { idle_session.wait_for_idle().await });
     first_release.notify_one();
-    wait_for_idle_test_event(&retry_started).await;
+    wait_for_idle_test_event(retry_started).await;
 
     tokio::time::advance(std::time::Duration::from_millis(WAIT_FOR_IDLE_RETRY_DELAY_MS / 2)).await;
     tokio::task::yield_now().await;
@@ -884,8 +940,8 @@ async fn wait_for_idle_spans_retry_backoff_and_queued_continuation() {
     );
 
     tokio::time::advance(std::time::Duration::from_millis(WAIT_FOR_IDLE_RETRY_DELAY_MS / 2)).await;
-    wait_for_idle_test_event(&retry_request_started).await;
-    wait_for_idle_test_event(&queued_started).await;
+    wait_for_idle_test_event(retry_request_started).await;
+    wait_for_idle_test_event(queued_started).await;
     assert!(
         !idle_task.is_finished(),
         "idle wait must include the queued continuation"
@@ -901,14 +957,6 @@ async fn wait_for_idle_spans_retry_backoff_and_queued_continuation() {
         .await
         .expect("session idle wait settles")
         .expect("idle task joins");
-    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 3);
-    assert_eq!(
-        *response_calls.lock().unwrap(),
-        [("initial", 1), ("retry", 2), ("queued", 3)],
-        "one initial request, one retry, and one queued continuation"
-    );
-    assert!(fixture.session.get_follow_up_messages().is_empty());
-    fixture.session.dispose();
 }
 
 #[tokio::test]
@@ -1170,22 +1218,7 @@ async fn agent_settled_reports_final_error_after_dispatch_cleanup() {
         Box::pin(async { Ok(()) })
     });
     let fixture = fixture_with_timeout_extension(factory).await;
-    let settings_manager = fixture.session.settings_manager_handle();
-    let invalid_settings = serde_json::from_value(json!({"compaction":{"thresholdTokens":0}})).unwrap();
-    let response: pi_ai::providers::faux::FauxResponseFactory = Arc::new(move |_, _, _, _| {
-        settings_manager.lock().unwrap().apply_overrides(&invalid_settings);
-        Box::pin(async {
-            Ok(faux_assistant_message(
-                "",
-                FauxAssistantMessageOptions {
-                    stop_reason: Some(pi_ai::types::StopReason::Aborted),
-                    ..Default::default()
-                },
-            ))
-        })
-    });
-    // The provider changes settings after request dispatch; the post-run check then fails.
-    fixture.faux.set_responses(vec![response.into()]);
+    invalidate_compaction_during_aborted_response(&fixture);
 
     let event_names = record_events(&fixture.session);
     let events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
@@ -1250,6 +1283,25 @@ async fn agent_settled_reports_final_error_after_dispatch_cleanup() {
     );
     drop(events);
     fixture.session.dispose();
+}
+
+fn invalidate_compaction_during_aborted_response(fixture: &Fixture) {
+    let settings_manager = fixture.session.settings_manager_handle();
+    let invalid_settings = serde_json::from_value(json!({"compaction":{"thresholdTokens":0}})).unwrap();
+    let response: pi_ai::providers::faux::FauxResponseFactory = Arc::new(move |_, _, _, _| {
+        settings_manager.lock().unwrap().apply_overrides(&invalid_settings);
+        Box::pin(async {
+            Ok(faux_assistant_message(
+                "",
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(pi_ai::types::StopReason::Aborted),
+                    ..Default::default()
+                },
+            ))
+        })
+    });
+    // The provider changes settings after request dispatch; the post-run check then fails.
+    fixture.faux.set_responses(vec![response.into()]);
 }
 
 #[tokio::test]
@@ -2034,9 +2086,7 @@ async fn navigate_tree_current_leaf_is_noop_during_streaming_like_frozen() {
 
 #[tokio::test]
 async fn persists_completed_thinking_before_streaming_queued_steering() {
-    use pi_ai::types::{
-        AssistantContent, AssistantMessage, AssistantMessageEvent, DoneReason, StopReason, TextContent,
-    };
+    use pi_ai::types::{AssistantContent, AssistantMessageEvent, StopReason, TextContent};
     use pi_ai::types::{Message, ThinkingContent};
     use tokio::sync::Notify;
 
@@ -2065,6 +2115,81 @@ async fn persists_completed_thinking_before_streaming_queued_steering() {
     let requests_capture = Arc::clone(&requests);
     let release_thinking = Arc::new(Notify::new());
     let release_stream = Arc::clone(&release_thinking);
+    install_thinking_steering_stream(&fixture, requests_capture, release_stream);
+
+    let prompt_session = fixture.session.clone();
+    let prompt = tokio::spawn(async move { prompt_session.prompt("First message", PromptOptions::default()).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), thinking_started.notified())
+        .await
+        .expect("thinking block started");
+    let first_signal = requests.lock().unwrap()[0].1.clone().expect("provider signal");
+    fixture
+        .session
+        .steer("Steering message", &[])
+        .await
+        .expect("queue steering message");
+    assert!(!first_signal.aborted());
+    assert_eq!(requests.lock().unwrap().len(), 1);
+
+    release_thinking.notify_one();
+    prompt.await.expect("prompt task").expect("prompt succeeds");
+
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    let Message::Assistant(interrupted) = &requests[1].0.messages[1] else {
+        panic!("second request must include the interrupted assistant message");
+    };
+    let mut signed = ThinkingContent::new("Plan A");
+    signed.thinking_signature = Some("sig-a".to_owned());
+    assert_eq!(interrupted.stop_reason, StopReason::Stop);
+    assert_eq!(
+        interrupted.content,
+        vec![
+            AssistantContent::Thinking(signed),
+            AssistantContent::Text(TextContent::new(pi_agent_core::agent::STEERING_INTERRUPTION_NOTE)),
+        ]
+    );
+    assert_eq!(
+        serde_json::to_value(&requests[1].0.messages[2]).expect("steering request message")["content"][0]["text"],
+        "Steering message"
+    );
+
+    let entries = fixture.session.session_manager().get_entries();
+    let messages = entries
+        .iter()
+        .filter_map(|entry| entry.as_message())
+        .collect::<Vec<_>>();
+    assert_eq!(messages.len(), 5);
+    assert_eq!(
+        messages[..4]
+            .iter()
+            .map(|entry| entry.message.role())
+            .collect::<Vec<_>>(),
+        ["user", "assistant", "user", "assistant"]
+    );
+    assert!(matches!(messages[4].message.as_ref(), AgentMessage::ToolResult(_)));
+    let AgentMessage::Assistant(persisted_interruption) = messages[1].message.as_ref() else {
+        panic!("stored second entry must be the interrupted assistant message");
+    };
+    assert_eq!(persisted_interruption.content, interrupted.content);
+    assert_eq!(
+        serde_json::to_value(messages[2].message.as_ref()).expect("stored steering message")["content"][0]["text"],
+        "Steering message"
+    );
+    fixture.session.dispose();
+}
+
+type ThinkingStreamRequests = Arc<std::sync::Mutex<Vec<(Context, Option<pi_js_compat::abort::AbortSignal>)>>>;
+
+fn install_thinking_steering_stream(
+    fixture: &Fixture,
+    requests_capture: ThinkingStreamRequests,
+    release_stream: Arc<tokio::sync::Notify>,
+) {
+    use pi_ai::types::{
+        AssistantContent, AssistantMessage, AssistantMessageEvent, DoneReason, StopReason, TextContent, ThinkingContent,
+    };
+
     let model = fixture.session.model();
     let api = model.api.clone();
     let provider = model.provider.clone();
@@ -2134,67 +2259,6 @@ async fn persists_completed_thinking_before_streaming_queued_steering() {
         })
     });
     fixture.session.agent().set_stream_fn(stream_fn);
-
-    let prompt_session = fixture.session.clone();
-    let prompt = tokio::spawn(async move { prompt_session.prompt("First message", PromptOptions::default()).await });
-    tokio::time::timeout(std::time::Duration::from_secs(5), thinking_started.notified())
-        .await
-        .expect("thinking block started");
-    let first_signal = requests.lock().unwrap()[0].1.clone().expect("provider signal");
-    fixture
-        .session
-        .steer("Steering message", &[])
-        .await
-        .expect("queue steering message");
-    assert!(!first_signal.aborted());
-    assert_eq!(requests.lock().unwrap().len(), 1);
-
-    release_thinking.notify_one();
-    prompt.await.expect("prompt task").expect("prompt succeeds");
-
-    let requests = requests.lock().unwrap().clone();
-    assert_eq!(requests.len(), 2);
-    let Message::Assistant(interrupted) = &requests[1].0.messages[1] else {
-        panic!("second request must include the interrupted assistant message");
-    };
-    let mut signed = ThinkingContent::new("Plan A");
-    signed.thinking_signature = Some("sig-a".to_owned());
-    assert_eq!(interrupted.stop_reason, StopReason::Stop);
-    assert_eq!(
-        interrupted.content,
-        vec![
-            AssistantContent::Thinking(signed),
-            AssistantContent::Text(TextContent::new(pi_agent_core::agent::STEERING_INTERRUPTION_NOTE)),
-        ]
-    );
-    assert_eq!(
-        serde_json::to_value(&requests[1].0.messages[2]).expect("steering request message")["content"][0]["text"],
-        "Steering message"
-    );
-
-    let entries = fixture.session.session_manager().get_entries();
-    let messages = entries
-        .iter()
-        .filter_map(|entry| entry.as_message())
-        .collect::<Vec<_>>();
-    assert_eq!(messages.len(), 5);
-    assert_eq!(
-        messages[..4]
-            .iter()
-            .map(|entry| entry.message.role())
-            .collect::<Vec<_>>(),
-        ["user", "assistant", "user", "assistant"]
-    );
-    assert!(matches!(messages[4].message.as_ref(), AgentMessage::ToolResult(_)));
-    let AgentMessage::Assistant(persisted_interruption) = messages[1].message.as_ref() else {
-        panic!("stored second entry must be the interrupted assistant message");
-    };
-    assert_eq!(persisted_interruption.content, interrupted.content);
-    assert_eq!(
-        serde_json::to_value(messages[2].message.as_ref()).expect("stored steering message")["content"][0]["text"],
-        "Steering message"
-    );
-    fixture.session.dispose();
 }
 
 fn append_context_user(manager: &mut SessionManager, text: impl Into<JsString>) -> JsString {
@@ -5057,8 +5121,7 @@ fn latest_tool_approval_error(session: &AgentSession) -> String {
 #[tokio::test]
 async fn tool_approval_authority_routes_only_target_handlers_and_preserves_input_rewrites() {
     use pi_coding_agent::core::extensions::types::{
-        BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionContext, HandlerError, ToolCallEvent,
-        ToolCallEventResult,
+        ExtensionContext, HandlerError, ToolCallEvent, ToolCallEventResult,
     };
 
     let temp = tempfile::TempDir::new().unwrap();
@@ -5070,54 +5133,7 @@ async fn tool_approval_authority_routes_only_target_handlers_and_preserves_input
     let observed_inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
     let other_calls = Arc::clone(&calls);
     let delegation_path = authority_path.clone();
-    let other = extension_support::extension(&runtime, &cwd, &other_path, move |api| {
-        let authority_api = api.clone();
-        let delegation_path = delegation_path.clone();
-        api.on_before_agent_start(move |_event: BeforeAgentStartEvent, _context: ExtensionContext| {
-            let authority_api = authority_api.clone();
-            let delegation_path = delegation_path.clone();
-            Box::pin(async move {
-                authority_api
-                    .delegate_tool_approvals_to(delegation_path)
-                    .map_err(HandlerError::new)?;
-                Ok(None)
-            })
-                as pi_coding_agent::core::extensions::BoxFuture<
-                    'static,
-                    Result<Option<BeforeAgentStartEventResult>, HandlerError>,
-                >
-        })
-        .unwrap();
-        api.register_tool_gate(Arc::new(|event: ToolCallEvent, _context: ExtensionContext| {
-            Box::pin(async move {
-                let mut input = event.input;
-                input.insert(JsString::from("text"), JsValue::String("gated".into()));
-                Ok(Some(ToolCallEventResult {
-                    block: Some(false),
-                    input: Some(input),
-                    ..Default::default()
-                }))
-            })
-                as pi_coding_agent::core::extensions::BoxFuture<
-                    'static,
-                    Result<Option<ToolCallEventResult>, HandlerError>,
-                >
-        }))
-        .unwrap();
-        api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
-            let calls = Arc::clone(&other_calls);
-            Box::pin(async move {
-                calls.lock().unwrap().push("other".to_owned());
-                Ok(None)
-            })
-                as pi_coding_agent::core::extensions::BoxFuture<
-                    'static,
-                    Result<Option<ToolCallEventResult>, HandlerError>,
-                >
-        })
-        .unwrap();
-    })
-    .await;
+    let other = tool_approval_delegating_extension(&runtime, &cwd, &other_path, delegation_path, other_calls).await;
     let first_calls = Arc::clone(&calls);
     let second_calls = Arc::clone(&calls);
     let first_observed_inputs = Arc::clone(&observed_inputs);
@@ -5195,6 +5211,68 @@ async fn tool_approval_authority_routes_only_target_handlers_and_preserves_input
     assert_eq!(*observed_inputs.lock().unwrap(), [JsValue::String("gated".into())]);
     assert_eq!(*executed.lock().unwrap(), ["rewritten"]);
     fixture.session.dispose();
+}
+
+async fn tool_approval_delegating_extension(
+    runtime: &pi_coding_agent::core::extensions::ExtensionRuntime,
+    cwd: &str,
+    other_path: &str,
+    delegation_path: String,
+    other_calls: Arc<std::sync::Mutex<Vec<String>>>,
+) -> pi_coding_agent::core::extensions::Extension {
+    use pi_coding_agent::core::extensions::types::{
+        BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionContext, HandlerError, ToolCallEvent,
+        ToolCallEventResult,
+    };
+
+    extension_support::extension(runtime, cwd, other_path, move |api| {
+        let authority_api = api.clone();
+        let delegation_path = delegation_path.clone();
+        api.on_before_agent_start(move |_event: BeforeAgentStartEvent, _context: ExtensionContext| {
+            let authority_api = authority_api.clone();
+            let delegation_path = delegation_path.clone();
+            Box::pin(async move {
+                authority_api
+                    .delegate_tool_approvals_to(delegation_path)
+                    .map_err(HandlerError::new)?;
+                Ok(None)
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<BeforeAgentStartEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+        api.register_tool_gate(Arc::new(|event: ToolCallEvent, _context: ExtensionContext| {
+            Box::pin(async move {
+                let mut input = event.input;
+                input.insert(JsString::from("text"), JsValue::String("gated".into()));
+                Ok(Some(ToolCallEventResult {
+                    block: Some(false),
+                    input: Some(input),
+                    ..Default::default()
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        }))
+        .unwrap();
+        api.on_tool_call(move |_event: ToolCallEvent, _context: ExtensionContext| {
+            let calls = Arc::clone(&other_calls);
+            Box::pin(async move {
+                calls.lock().unwrap().push("other".to_owned());
+                Ok(None)
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ToolCallEventResult>, HandlerError>,
+                >
+        })
+        .unwrap();
+    })
+    .await
 }
 
 #[tokio::test]
@@ -6191,45 +6269,13 @@ async fn detach_running_tool_and_detach_bash_tool_delegate_to_the_tool_detach_re
 #[tokio::test]
 async fn registered_commands_precede_terminal_outbox_drain_and_normal_prompt_coordinates_afterward() {
     let _signal_wake_guard = RUNTIME_MAILBOX_SIGNAL_TEST_LOCK.lock().await;
-    use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
-    use pi_coding_agent::core::extensions::{
-        ExtensionCommandContext, ExtensionFactory, HandlerError, create_extension_runtime, load_extension_from_factory,
-    };
-    use pi_coding_agent::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
     let temp = tempfile::tempdir().unwrap();
     let cwd = temp.path().to_str().unwrap();
     let db_path = temp.path().join("control.sqlite");
     let db_name = db_path.to_str().unwrap();
     let events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let command_events = Arc::clone(&events);
-    let runtime = create_extension_runtime();
-    let factory: ExtensionFactory = Arc::new(move |api| {
-        let command_events = Arc::clone(&command_events);
-        api.register_command(
-            "ordercmd",
-            None,
-            None,
-            Arc::new(move |_args: JsString, _ctx: ExtensionCommandContext| {
-                let command_events = Arc::clone(&command_events);
-                Box::pin(async move {
-                    command_events.lock().unwrap().push("command".to_owned());
-                    Ok(())
-                }) as pi_coding_agent::core::extensions::BoxFuture<'static, Result<(), HandlerError>>
-            }),
-        )
-        .unwrap();
-        Box::pin(async { Ok(()) })
-    });
-    let bus: Arc<dyn EventBus> = Arc::new(EventBusController::new());
-    let extension = load_extension_from_factory(
-        factory,
-        &cwd.into(),
-        bus,
-        runtime.clone(),
-        &"private-order-fixture".into(),
-    )
-    .await
-    .unwrap();
+    let extensions = load_order_command_extension(cwd, command_events).await;
     let faux = faux_provider(RegisterFauxProviderOptions {
         provider: Some("faux".to_owned()),
         models: Some(vec![faux_model()]),
@@ -6249,61 +6295,7 @@ async fn registered_commands_precede_terminal_outbox_drain_and_normal_prompt_coo
         ..Default::default()
     })
     .unwrap();
-    let mut manager = SessionManager::create(
-        &cwd.into(),
-        Some(&temp.path().join("sessions").to_str().unwrap().into()),
-        None,
-    )
-    .unwrap();
-    manager
-        .set_metadata_control_db_path(Some(&db_name.into()), Default::default())
-        .unwrap();
-    manager.persist_for_recovery().unwrap();
-    let session_path = manager.get_session_file().unwrap().clone();
-    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
-    store.set_persistence_session_manager(Some(&manager));
-    let session = AgentSession::new(AgentSessionConfig {
-        agent,
-        session_manager: Arc::new(std::sync::Mutex::new(manager)),
-        settings_manager: Arc::new(std::sync::Mutex::new(SettingsManager::in_memory(
-            Default::default(),
-            Default::default(),
-        ))),
-        cwd: cwd.into(),
-        scoped_models: Vec::new(),
-        resource_loader: Arc::new(pi_coding_agent::core::resource_loader::StaticResourceLoader {
-            extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
-                extensions: vec![extension],
-                errors: Vec::new(),
-                runtime,
-            }),
-            ..Default::default()
-        }),
-        model_registry: registry,
-        initial_active_tool_names: Some(Vec::new()),
-        allowed_tool_names: Some(Vec::new()),
-        excluded_tool_names: None,
-        permission_prompt_tool: None,
-        agent_dir: Some(cwd.into()),
-        control_db_path: Some(db_name.into()),
-        base_tools: Vec::new(),
-        custom_tool_definitions: Vec::new(),
-        custom_tools: Vec::new(),
-        multi_agent_runtime_role: None,
-        multi_agent_execution_capability: None,
-        thinking_phase_timeout_ms: None,
-        no_supervisor: None,
-        supervisor_decision_requester: None,
-        multi_agent_store: Some(store),
-        multi_agent_agent_id: None,
-        multi_agent_parent_session_id: None,
-        multi_agent_requires_agent_id: false,
-        disable_runtime_coordination_inbound: false,
-        on_shared_channel_message_delivered: None,
-        extension_runner_ref: None,
-        session_start_event: None,
-    })
-    .unwrap();
+    let (session, session_path) = create_terminal_outbox_session(&temp, cwd, db_name, agent, registry, extensions);
     let db = pi_coding_agent::core::sqlite::create_sqlite_database(db_name).unwrap();
     db.execute("INSERT INTO multi_agent_terminal_outbox(session_path,agent_id,terminal_revision,event_kind,status,attempt_count,updated_at) VALUES (?,'missing',2,'completed','pending',0,?)",
         rusqlite::params![session_path, pi_coding_agent::utils::iso_time::now_iso_string()]).unwrap();
@@ -6355,6 +6347,114 @@ async fn registered_commands_precede_terminal_outbox_drain_and_normal_prompt_coo
     assert_eq!(after_command, 0);
     assert_eq!(*at_start.lock().unwrap(), Some(0));
     assert!(after_prompt > 0);
+}
+
+async fn load_order_command_extension(
+    cwd: &str,
+    command_events: Arc<std::sync::Mutex<Vec<String>>>,
+) -> pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+    use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
+    use pi_coding_agent::core::extensions::{
+        ExtensionCommandContext, ExtensionFactory, HandlerError, create_extension_runtime, load_extension_from_factory,
+    };
+
+    let runtime = create_extension_runtime();
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let command_events = Arc::clone(&command_events);
+        api.register_command(
+            "ordercmd",
+            None,
+            None,
+            Arc::new(move |_args: JsString, _ctx: ExtensionCommandContext| {
+                let command_events = Arc::clone(&command_events);
+                Box::pin(async move {
+                    command_events.lock().unwrap().push("command".to_owned());
+                    Ok(())
+                }) as pi_coding_agent::core::extensions::BoxFuture<'static, Result<(), HandlerError>>
+            }),
+        )
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    });
+    let bus: Arc<dyn EventBus> = Arc::new(EventBusController::new());
+    let extension = load_extension_from_factory(
+        factory,
+        &cwd.into(),
+        bus,
+        runtime.clone(),
+        &"private-order-fixture".into(),
+    )
+    .await
+    .unwrap();
+    pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+        extensions: vec![extension],
+        errors: Vec::new(),
+        runtime,
+    }
+}
+
+fn create_terminal_outbox_session(
+    temp: &tempfile::TempDir,
+    cwd: &str,
+    db_name: &str,
+    agent: Agent,
+    registry: ModelRegistry,
+    extensions: pi_coding_agent::core::extensions::types::LoadExtensionsResult,
+) -> (AgentSession, JsString) {
+    use pi_coding_agent::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
+
+    let mut manager = SessionManager::create(
+        &cwd.into(),
+        Some(&temp.path().join("sessions").to_str().unwrap().into()),
+        None,
+    )
+    .unwrap();
+    manager
+        .set_metadata_control_db_path(Some(&db_name.into()), Default::default())
+        .unwrap();
+    manager.persist_for_recovery().unwrap();
+    let session_path = manager.get_session_file().unwrap().clone();
+    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+    store.set_persistence_session_manager(Some(&manager));
+    let session = AgentSession::new(AgentSessionConfig {
+        agent,
+        session_manager: Arc::new(std::sync::Mutex::new(manager)),
+        settings_manager: Arc::new(std::sync::Mutex::new(SettingsManager::in_memory(
+            Default::default(),
+            Default::default(),
+        ))),
+        cwd: cwd.into(),
+        scoped_models: Vec::new(),
+        resource_loader: Arc::new(pi_coding_agent::core::resource_loader::StaticResourceLoader {
+            extensions: Some(extensions),
+            ..Default::default()
+        }),
+        model_registry: registry,
+        initial_active_tool_names: Some(Vec::new()),
+        allowed_tool_names: Some(Vec::new()),
+        excluded_tool_names: None,
+        permission_prompt_tool: None,
+        agent_dir: Some(cwd.into()),
+        control_db_path: Some(db_name.into()),
+        base_tools: Vec::new(),
+        custom_tool_definitions: Vec::new(),
+        custom_tools: Vec::new(),
+        multi_agent_runtime_role: None,
+        multi_agent_execution_capability: None,
+        thinking_phase_timeout_ms: None,
+        no_supervisor: None,
+        supervisor_decision_requester: None,
+        multi_agent_store: Some(store),
+        multi_agent_agent_id: None,
+        multi_agent_parent_session_id: None,
+        multi_agent_requires_agent_id: false,
+        disable_runtime_coordination_inbound: false,
+        on_shared_channel_message_delivered: None,
+        extension_runner_ref: None,
+        session_start_event: None,
+    })
+    .unwrap();
+    (session, session_path)
 }
 
 async fn fixture_with_test_command() -> Fixture {
@@ -7058,8 +7158,6 @@ async fn fixture_with_timeout_extension_settings(
 #[tokio::test(start_paused = true)]
 async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_recovery() {
     use pi_coding_agent::core::bash_executor::BashResult;
-    use pi_coding_agent::core::extensions::types::{AgentEndEvent, AgentSettledEvent, ExtensionContext};
-    use pi_coding_agent::core::extensions::{ExtensionFactory, HandlerError};
     let session_cell: Arc<std::sync::Mutex<Option<AgentSession>>> = Arc::new(std::sync::Mutex::new(None));
     let cell = session_cell.clone();
     let settled_idle_states = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -7072,49 +7170,14 @@ async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_reco
     let settled_completed_capture = Arc::clone(&settled_completed);
     let settled_order = Arc::new(std::sync::Mutex::new(Vec::new()));
     let extension_order_capture = Arc::clone(&settled_order);
-    let factory: ExtensionFactory = Arc::new(move |api| {
-        let cell = cell.clone();
-        let idle_capture = Arc::clone(&idle_capture);
-        let settled_received_capture = Arc::clone(&settled_received_capture);
-        let settled_release_capture = Arc::clone(&settled_release_capture);
-        let settled_completed_capture = Arc::clone(&settled_completed_capture);
-        let extension_order_capture = Arc::clone(&extension_order_capture);
-        api.on_agent_end(move |event: AgentEndEvent, _ctx: ExtensionContext| {
-            let session = cell.lock().unwrap().clone().expect("session initialized");
-            Box::pin(async move {
-                if event.messages.iter().any(|message| {
-                    message
-                        .as_assistant()
-                        .is_some_and(|message| message.stop_reason == pi_ai::StopReason::Aborted)
-                }) {
-                    session
-                        .follow_up("Queued correction", &[])
-                        .await
-                        .map_err(|error| HandlerError::new(error.message().clone()))?;
-                }
-                Ok(None)
-            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
-        })
-        .unwrap();
-        api.on_agent_settled(move |_event: AgentSettledEvent, ctx: ExtensionContext| {
-            let idle_capture = Arc::clone(&idle_capture);
-            let settled_received_capture = Arc::clone(&settled_received_capture);
-            let settled_release_capture = Arc::clone(&settled_release_capture);
-            let settled_completed_capture = Arc::clone(&settled_completed_capture);
-            let extension_order_capture = Arc::clone(&extension_order_capture);
-            Box::pin(async move {
-                extension_order_capture.lock().unwrap().push("extension_start");
-                idle_capture.lock().unwrap().push(ctx.is_idle()?);
-                settled_received_capture.notify_one();
-                settled_release_capture.notified().await;
-                extension_order_capture.lock().unwrap().push("extension_complete");
-                settled_completed_capture.notify_one();
-                Ok(None)
-            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
-        })
-        .unwrap();
-        Box::pin(async { Ok(()) })
-    });
+    let factory = timeout_correction_extension(
+        cell,
+        idle_capture,
+        settled_received_capture,
+        settled_release_capture,
+        settled_completed_capture,
+        extension_order_capture,
+    );
     let fixture = fixture_with_timeout_extension(factory).await;
     let session_events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
     let captured_session_events = Arc::clone(&session_events);
@@ -7172,6 +7235,68 @@ async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_reco
         *settled_order.lock().unwrap(),
         vec!["extension_start", "public", "extension_complete"]
     );
+    assert_timeout_correction_events(&fixture, &session_events);
+    *session_cell.lock().unwrap() = None;
+    fixture.session.dispose();
+}
+
+fn timeout_correction_extension(
+    cell: Arc<std::sync::Mutex<Option<AgentSession>>>,
+    idle_capture: Arc<std::sync::Mutex<Vec<bool>>>,
+    settled_received_capture: Arc<tokio::sync::Notify>,
+    settled_release_capture: Arc<tokio::sync::Notify>,
+    settled_completed_capture: Arc<tokio::sync::Notify>,
+    extension_order_capture: Arc<std::sync::Mutex<Vec<&'static str>>>,
+) -> pi_coding_agent::core::extensions::ExtensionFactory {
+    use pi_coding_agent::core::extensions::HandlerError;
+    use pi_coding_agent::core::extensions::types::{AgentEndEvent, AgentSettledEvent, ExtensionContext};
+
+    Arc::new(move |api| {
+        let cell = cell.clone();
+        let idle_capture = Arc::clone(&idle_capture);
+        let settled_received_capture = Arc::clone(&settled_received_capture);
+        let settled_release_capture = Arc::clone(&settled_release_capture);
+        let settled_completed_capture = Arc::clone(&settled_completed_capture);
+        let extension_order_capture = Arc::clone(&extension_order_capture);
+        api.on_agent_end(move |event: AgentEndEvent, _ctx: ExtensionContext| {
+            let session = cell.lock().unwrap().clone().expect("session initialized");
+            Box::pin(async move {
+                if event.messages.iter().any(|message| {
+                    message
+                        .as_assistant()
+                        .is_some_and(|message| message.stop_reason == pi_ai::StopReason::Aborted)
+                }) {
+                    session
+                        .follow_up("Queued correction", &[])
+                        .await
+                        .map_err(|error| HandlerError::new(error.message().clone()))?;
+                }
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
+        api.on_agent_settled(move |_event: AgentSettledEvent, ctx: ExtensionContext| {
+            let idle_capture = Arc::clone(&idle_capture);
+            let settled_received_capture = Arc::clone(&settled_received_capture);
+            let settled_release_capture = Arc::clone(&settled_release_capture);
+            let settled_completed_capture = Arc::clone(&settled_completed_capture);
+            let extension_order_capture = Arc::clone(&extension_order_capture);
+            Box::pin(async move {
+                extension_order_capture.lock().unwrap().push("extension_start");
+                idle_capture.lock().unwrap().push(ctx.is_idle()?);
+                settled_received_capture.notify_one();
+                settled_release_capture.notified().await;
+                extension_order_capture.lock().unwrap().push("extension_complete");
+                settled_completed_capture.notify_one();
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    })
+}
+
+fn assert_timeout_correction_events(fixture: &Fixture, session_events: &std::sync::Mutex<Vec<serde_json::Value>>) {
     let users = fixture
         .session
         .messages()
@@ -7213,8 +7338,6 @@ async fn thinking_timeout_delivers_agent_end_correction_exactly_once_before_reco
     assert_eq!(event_types.last(), Some(&"agent_settled"));
     assert!(last_agent_end < event_types.len() - 1);
     assert!(last_bash_commit < event_types.len() - 1);
-    *session_cell.lock().unwrap() = None;
-    fixture.session.dispose();
 }
 
 #[tokio::test(start_paused = true)]
@@ -7459,251 +7582,378 @@ async fn restriction_execution_matches_frozen_session_scenarios() {
         "validationToolChange",
         "validationSameTools",
     ] {
-        let expected = source.request(&pi_js_compat::js_json!({"id":scenario,"scenario":scenario}));
-        assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
-        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let request_sink = requests.clone();
-        let advice_user_requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let advice_user_request_sink = advice_user_requests.clone();
-        let session_cell: Arc<std::sync::Mutex<Option<AgentSession>>> = Arc::new(std::sync::Mutex::new(None));
-        let request_session = session_cell.clone();
-        let advice_signals = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let signal_sink = advice_signals.clone();
-        let reserved_input = Arc::new(std::sync::Mutex::new(None));
-        let reservation_sink = reserved_input.clone();
-        let answer = if scenario == "blocked" {
-            json!({"kind":"blocked","reason":"No authorized subset"})
-        } else {
-            restriction_proposal()
-        }
-        .to_string();
-        let mut settings = json!({"retry":{"enabled":true,"maxRetries":3,"baseDelayMs":1}});
-        if scenario == "overflow" {
-            settings["compaction"] = json!({"keepRecentMessages":1,"reserveTokens":100});
-        }
-        let fixture = fixture_with_multi_agent(
-            serde_json::from_value(settings).unwrap(),
-            vec![Arc::new(EchoTool)],
-            Some(vec!["echo".to_owned()]),
-            None,
-            FixtureOverrides {
-                faux_api: Some("openai-codex-responses".to_owned()),
-                faux_provider_id: (scenario == "quota").then(|| "openai-codex".to_owned()),
-                supervisor_decision_requester: Some(Arc::new(move |input| {
-                    request_sink
+        check_restriction_execution_scenario(scenario, &mut source).await;
+    }
+}
+
+async fn check_restriction_execution_scenario(scenario: &'static str, source: &mut tools_oracle::TsOracle) {
+    let expected = source.request(&pi_js_compat::js_json!({"id":scenario,"scenario":scenario}));
+    assert_eq!(expected["ok"], JsValue::Bool(true), "{expected:?}");
+    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let request_sink = requests.clone();
+    let advice_user_requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let advice_user_request_sink = advice_user_requests.clone();
+    let session_cell: Arc<std::sync::Mutex<Option<AgentSession>>> = Arc::new(std::sync::Mutex::new(None));
+    let request_session = session_cell.clone();
+    let advice_signals = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let signal_sink = advice_signals.clone();
+    let reserved_input = Arc::new(std::sync::Mutex::new(None));
+    let reservation_sink = reserved_input.clone();
+    let fixture = restriction_scenario_fixture(
+        scenario,
+        request_sink,
+        advice_user_request_sink,
+        request_session,
+        signal_sink,
+        reservation_sink,
+    )
+    .await;
+    configure_restriction_scenario(&fixture, scenario, &session_cell);
+    let validation = restriction_validation_response(scenario);
+    let operation = restriction_operation_response(scenario);
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let providers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    install_restriction_scenario_responses(
+        &fixture,
+        scenario,
+        &session_cell,
+        &calls,
+        &providers,
+        validation,
+        operation,
+    );
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = events.clone();
+    fixture
+        .session
+        .subscribe(Arc::new(move |event| sink.lock().unwrap().push(event.clone())));
+    fixture
+        .session
+        .prompt(RESTRICTION_ORIGINAL, Default::default())
+        .await
+        .unwrap();
+    let messages = fixture.session.messages();
+    let events = events.lock().unwrap();
+    let ends = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentSessionEvent::AgentEnd(event) => {
+                Some(pi_js_compat::js_json!({"willRetry":event.will_retry,"continuation":event.session_continuation}))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let users = messages
+        .iter()
+        .filter_map(|message| match message {
+            AgentMessage::User(message) => Some(message.content.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let assistants = messages
+        .iter()
+        .filter_map(|message| message.as_assistant().map(|message| message.content.clone()))
+        .collect::<Vec<_>>();
+    let custom=messages.iter().filter_map(|message|match message {AgentMessage::Custom(object)=>Some(pi_js_compat::js_json!({"type":object.get("customType").cloned().unwrap_or(JsValue::Null),"content":object.get("content").cloned().unwrap_or(JsValue::Null)})),_=>None}).collect::<Vec<_>>();
+    let tools = messages
+        .iter()
+        .filter_map(|message| match message {
+            AgentMessage::ToolResult(result) => Some(
+                pi_js_compat::js_json!({"name":result.tool_name,"content":result.content,"isError":result.is_error}),
+            ),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let actual = pi_js_compat::js_json!({"requests":requests.lock().unwrap().clone(),"adviceUserRequests":advice_user_requests.lock().unwrap().clone(),"adviceSignals":advice_signals.lock().unwrap().clone(),"calls":calls.lock().unwrap().clone(),"providers":providers.lock().unwrap().clone(),
+        "restrictionContexts":restriction_context_snapshot(&fixture.session),
+        "pending":fixture.faux.get_pending_response_count(),"activeTools":fixture.session.get_active_tool_names(),"model":fixture.session.model().id,
+        "ends":ends,"autoRetryStarts":events.iter().filter(|event|matches!(event,AgentSessionEvent::AutoRetryStart(_))).count(),
+        "autoRetryEnds":events.iter().filter_map(|event| match event {AgentSessionEvent::AutoRetryEnd(event)=>Some(event),_=>None}).collect::<Vec<_>>(),
+        "compactionEnds":events.iter().filter(|event|matches!(event,AgentSessionEvent::CompactionEnd(_))).count(),
+        "userContents":users,"assistantContents":assistants,"customContents":custom,"toolResults":tools});
+    assert_eq!(actual, expected["output"], "{scenario}");
+    reserved_input.lock().unwrap().take();
+    *session_cell.lock().unwrap() = None;
+    fixture.session.dispose();
+}
+
+type RestrictionRecords<T> = Arc<std::sync::Mutex<Vec<T>>>;
+type RestrictionSessionCell = Arc<std::sync::Mutex<Option<AgentSession>>>;
+type RestrictionReservation = pi_coding_agent::core::agent_session::ExternalUserInputReservation;
+
+async fn restriction_scenario_fixture(
+    scenario: &'static str,
+    request_sink: RestrictionRecords<JsValue>,
+    advice_user_request_sink: RestrictionRecords<JsString>,
+    request_session: RestrictionSessionCell,
+    signal_sink: RestrictionRecords<Option<bool>>,
+    reservation_sink: Arc<std::sync::Mutex<Option<RestrictionReservation>>>,
+) -> Fixture {
+    let answer = if scenario == "blocked" {
+        json!({"kind":"blocked","reason":"No authorized subset"})
+    } else {
+        restriction_proposal()
+    }
+    .to_string();
+    let mut settings = json!({"retry":{"enabled":true,"maxRetries":3,"baseDelayMs":1}});
+    if scenario == "overflow" {
+        settings["compaction"] = json!({"keepRecentMessages":1,"reserveTokens":100});
+    }
+    fixture_with_multi_agent(
+        serde_json::from_value(settings).unwrap(),
+        vec![Arc::new(EchoTool)],
+        Some(vec!["echo".to_owned()]),
+        None,
+        FixtureOverrides {
+            faux_api: Some("openai-codex-responses".to_owned()),
+            faux_provider_id: (scenario == "quota").then(|| "openai-codex".to_owned()),
+            supervisor_decision_requester: Some(Arc::new(move |input| {
+                request_sink
+                    .lock()
+                    .unwrap()
+                    .push(pi_js_compat::js_json::to_value(&input.kind).unwrap());
+                advice_user_request_sink
+                    .lock()
+                    .unwrap()
+                    .push(restriction_original_request_from_payload(&input.payload));
+                let answer = answer.clone();
+                let session = request_session.lock().unwrap().clone().expect("session initialized");
+                let signals = signal_sink.clone();
+                let reservation = reservation_sink.clone();
+                Box::pin(async move {
+                    apply_restriction_advice_scenario(&session, scenario, &reservation).await;
+                    signals
                         .lock()
                         .unwrap()
-                        .push(pi_js_compat::js_json::to_value(&input.kind).unwrap());
-                    advice_user_request_sink
-                        .lock()
-                        .unwrap()
-                        .push(restriction_original_request_from_payload(&input.payload));
-                    let answer = answer.clone();
-                    let session = request_session.lock().unwrap().clone().expect("session initialized");
-                    let signals = signal_sink.clone();
-                    let reservation = reservation_sink.clone();
-                    Box::pin(async move {
-                        match scenario {
-                            "adviceModel" => { session.agent().set_model(session.agent().model()); },
-                            "adviceGoal" => {session.session_manager().set_session_goal_json(&"{\"objective\":\"new goal\"}".into()).unwrap();},
-                            "adviceRequest" => {session.session_manager().append_custom_entry(&"codex_restriction_context".into(),Some(pi_js_compat::js_json!({"requestId":"changed-request","userRequest":"Different authorization"}))).unwrap();},
-                            "adviceMessages" => session.agent().set_messages(session.messages()),
-                            "adviceMetadata" => {session.session_manager().append_custom_entry(&"status".into(),Some(pi_js_compat::js_json!({"message":"Still inspecting"}))).unwrap();},
-                            "adviceStatus" => session.send_custom_message(&"supervisor-status".into(),pi_agent_core::harness::messages::CustomMessageContent::Text("Still inspecting".into()),true,None,false,None).await.unwrap(),
-                            "adviceReserveInput" => {*reservation.lock().unwrap()=Some(session.reserve_external_user_input());},
-                            "adviceAbort" => {session.abort().await.unwrap();},
-                            "adviceReviewCancel" => {assert!(session.cancel_supervisor_review());},
-                            "adviceToolChange" => {session.set_active_tools_by_name(&[]).unwrap();},
-                            "adviceQueued" => session.agent().follow_up(AgentMessage::User(pi_ai::UserMessage {role:pi_ai::UserRole::Tag,content:pi_ai::UserContent::Text("new input".into()),input_source:None,provider_native:None,timestamp:0.0})),
-                            _=>{},
-                        }
-                        signals.lock().unwrap().push(input.signal.as_ref().map(|signal| signal.aborted()));
-                        Ok(pi_js_compat::js_json::from_value(
-                            &pi_js_compat::js_json!({"kind":"advisory","answer":answer}),
-                        )
-                        .unwrap())
-                    })
-                })),
-                ..Default::default()
-            },
-        )
-        .await;
-        if scenario == "quota" {
-            let model = fixture.session.model();
-            fixture
-                .session
-                .model_registry()
-                .register_provider(
-                    "openai-codex-gc",
-                    pi_coding_agent::core::model_registry::ProviderConfigInput {
-                        api: Some(model.api.clone()),
-                        base_url: Some(model.base_url.clone()),
-                        api_key: Some("faux-key".into()),
-                        models: Some(vec![model.into()]),
-                        ..Default::default()
-                    },
+                        .push(input.signal.as_ref().map(|signal| signal.aborted()));
+                    Ok(
+                        pi_js_compat::js_json::from_value(&pi_js_compat::js_json!({"kind":"advisory","answer":answer}))
+                            .unwrap(),
+                    )
+                })
+            })),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+async fn apply_restriction_advice_scenario(
+    session: &AgentSession,
+    scenario: &str,
+    reservation: &std::sync::Mutex<Option<RestrictionReservation>>,
+) {
+    match scenario {
+        "adviceModel" => {
+            session.agent().set_model(session.agent().model());
+        }
+        "adviceGoal" => {
+            session
+                .session_manager()
+                .set_session_goal_json(&"{\"objective\":\"new goal\"}".into())
+                .unwrap();
+        }
+        "adviceRequest" => {
+            session
+                .session_manager()
+                .append_custom_entry(
+                    &"codex_restriction_context".into(),
+                    Some(
+                        pi_js_compat::js_json!({"requestId":"changed-request","userRequest":"Different authorization"}),
+                    ),
                 )
                 .unwrap();
         }
-        *session_cell.lock().unwrap() = Some(fixture.session.clone());
-        fixture.session.set_active_tools_by_name(&["echo".to_owned()]).unwrap();
-        if scenario == "modelDuringValidationStart" {
-            let agent = fixture.session.agent().clone();
-            fixture.session.subscribe(Arc::new(move |event| {
-                if let AgentSessionEvent::Message(event) = event
-                    && let pi_agent_core::agent::AgentEvent::MessageStart {
-                        message: AgentMessage::Custom(object),
-                    } = &event.event
-                    && object.get("customType").and_then(JsValue::as_string)
-                        == Some(&JsString::from("supervisor_restriction_validation"))
-                {
-                    agent.set_model(agent.model());
-                }
-            }));
+        "adviceMessages" => session.agent().set_messages(session.messages()),
+        "adviceMetadata" => {
+            session
+                .session_manager()
+                .append_custom_entry(
+                    &"status".into(),
+                    Some(pi_js_compat::js_json!({"message":"Still inspecting"})),
+                )
+                .unwrap();
         }
-        let validation = if scenario == "malformed" {
-            faux_assistant_message("not JSON", Default::default())
-        } else if scenario == "validationError" {
-            faux_assistant_message(
-                "",
-                FauxAssistantMessageOptions {
-                    stop_reason: Some(pi_ai::StopReason::Error),
-                    error_message: Some("Validation failed".into()),
-                    ..Default::default()
-                },
+        "adviceStatus" => session
+            .send_custom_message(
+                &"supervisor-status".into(),
+                pi_agent_core::harness::messages::CustomMessageContent::Text("Still inspecting".into()),
+                true,
+                None,
+                false,
+                None,
             )
-        } else if scenario == "validationTool" {
-            let pi_ai::providers::faux::FauxResponseStep::Message(message) =
-                tool_call_response("echo", json!({"text":"forbidden"}), "validate-tool")
-            else {
-                unreachable!()
-            };
-            *message
-        } else {
-            faux_assistant_message(
-                json!({"allowed":scenario!="denied","task":RESTRICTION_TASK,
-                "reason":"Repository metadata only.","basisQuote":"list source filenames"})
-                .to_string(),
-                Default::default(),
-            )
-        };
-        let operation = match scenario {
-            "repeatFlag" => restriction_response(),
-            "quota" | "overflow" => faux_assistant_message(
-                "",
-                FauxAssistantMessageOptions {
-                    stop_reason: Some(pi_ai::StopReason::Error),
-                    error_message: Some(
-                        if scenario == "quota" {
-                            "You have hit your ChatGPT usage limit"
-                        } else {
-                            "maximum context length exceeded"
-                        }
-                        .into(),
-                    ),
-                    ..Default::default()
-                },
-            ),
-            "transient" => faux_assistant_message(
-                "",
-                FauxAssistantMessageOptions {
-                    stop_reason: Some(pi_ai::StopReason::Error),
-                    error_message: Some("overloaded_error".into()),
-                    ..Default::default()
-                },
-            ),
-            _ => faux_assistant_message("Source names listed", Default::default()),
-        };
-        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let providers = Arc::new(std::sync::Mutex::new(Vec::new()));
-        fixture.faux.set_responses(
-            vec![
-                restriction_response(),
-                validation,
-                operation,
-                faux_assistant_message("Unexpected resend", Default::default()),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(index, message)| {
-                let calls = calls.clone();
-                let providers = providers.clone();
-                let cell = session_cell.clone();
-                pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |context, _options, _state, model| {
-                    calls.lock().unwrap().push(
-                        context
-                            .tools
-                            .unwrap_or_default()
-                            .iter()
-                            .map(|tool| tool.name.clone())
-                            .collect::<Vec<_>>(),
-                    );
-                    providers.lock().unwrap().push(model.provider);
-                    if index == 1 && ["validationToolChange", "validationSameTools"].contains(&scenario) {
-                        let names = if scenario == "validationToolChange" {
-                            vec![]
-                        } else {
-                            vec!["echo".to_owned()]
-                        };
-                        cell.lock()
-                            .unwrap()
-                            .as_ref()
-                            .unwrap()
-                            .set_active_tools_by_name(&names)
-                            .unwrap();
-                    }
-                    let message = message.clone();
-                    Box::pin(async move { Ok(message) })
-                }))
-            })
-            .collect(),
-        );
-        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let sink = events.clone();
-        fixture
-            .session
-            .subscribe(Arc::new(move |event| sink.lock().unwrap().push(event.clone())));
-        fixture
-            .session
-            .prompt(RESTRICTION_ORIGINAL, Default::default())
             .await
-            .unwrap();
-        let messages = fixture.session.messages();
-        let events = events.lock().unwrap();
-        let ends = events
-            .iter()
-            .filter_map(|event| match event {
-                AgentSessionEvent::AgentEnd(event) => Some(
-                    pi_js_compat::js_json!({"willRetry":event.will_retry,"continuation":event.session_continuation}),
-                ),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let users = messages
-            .iter()
-            .filter_map(|message| match message {
-                AgentMessage::User(message) => Some(message.content.clone()),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let assistants = messages
-            .iter()
-            .filter_map(|message| message.as_assistant().map(|message| message.content.clone()))
-            .collect::<Vec<_>>();
-        let custom=messages.iter().filter_map(|message|match message {AgentMessage::Custom(object)=>Some(pi_js_compat::js_json!({"type":object.get("customType").cloned().unwrap_or(JsValue::Null),"content":object.get("content").cloned().unwrap_or(JsValue::Null)})),_=>None}).collect::<Vec<_>>();
-        let tools=messages.iter().filter_map(|message|match message {AgentMessage::ToolResult(result)=>Some(pi_js_compat::js_json!({"name":result.tool_name,"content":result.content,"isError":result.is_error})),_=>None}).collect::<Vec<_>>();
-        let actual = pi_js_compat::js_json!({"requests":requests.lock().unwrap().clone(),"adviceUserRequests":advice_user_requests.lock().unwrap().clone(),"adviceSignals":advice_signals.lock().unwrap().clone(),"calls":calls.lock().unwrap().clone(),"providers":providers.lock().unwrap().clone(),
-            "restrictionContexts":restriction_context_snapshot(&fixture.session),
-            "pending":fixture.faux.get_pending_response_count(),"activeTools":fixture.session.get_active_tool_names(),"model":fixture.session.model().id,
-            "ends":ends,"autoRetryStarts":events.iter().filter(|event|matches!(event,AgentSessionEvent::AutoRetryStart(_))).count(),
-            "autoRetryEnds":events.iter().filter_map(|event| match event {AgentSessionEvent::AutoRetryEnd(event)=>Some(event),_=>None}).collect::<Vec<_>>(),
-            "compactionEnds":events.iter().filter(|event|matches!(event,AgentSessionEvent::CompactionEnd(_))).count(),
-            "userContents":users,"assistantContents":assistants,"customContents":custom,"toolResults":tools});
-        assert_eq!(actual, expected["output"], "{scenario}");
-        reserved_input.lock().unwrap().take();
-        *session_cell.lock().unwrap() = None;
-        fixture.session.dispose();
+            .unwrap(),
+        "adviceReserveInput" => {
+            *reservation.lock().unwrap() = Some(session.reserve_external_user_input());
+        }
+        "adviceAbort" => {
+            session.abort().await.unwrap();
+        }
+        "adviceReviewCancel" => {
+            assert!(session.cancel_supervisor_review());
+        }
+        "adviceToolChange" => {
+            session.set_active_tools_by_name(&[]).unwrap();
+        }
+        "adviceQueued" => session.agent().follow_up(AgentMessage::User(pi_ai::UserMessage {
+            role: pi_ai::UserRole::Tag,
+            content: pi_ai::UserContent::Text("new input".into()),
+            input_source: None,
+            provider_native: None,
+            timestamp: 0.0,
+        })),
+        _ => {}
     }
+}
+
+fn configure_restriction_scenario(fixture: &Fixture, scenario: &str, session_cell: &RestrictionSessionCell) {
+    if scenario == "quota" {
+        let model = fixture.session.model();
+        fixture
+            .session
+            .model_registry()
+            .register_provider(
+                "openai-codex-gc",
+                pi_coding_agent::core::model_registry::ProviderConfigInput {
+                    api: Some(model.api.clone()),
+                    base_url: Some(model.base_url.clone()),
+                    api_key: Some("faux-key".into()),
+                    models: Some(vec![model.into()]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    *session_cell.lock().unwrap() = Some(fixture.session.clone());
+    fixture.session.set_active_tools_by_name(&["echo".to_owned()]).unwrap();
+    if scenario == "modelDuringValidationStart" {
+        let agent = fixture.session.agent().clone();
+        fixture.session.subscribe(Arc::new(move |event| {
+            if let AgentSessionEvent::Message(event) = event
+                && let pi_agent_core::agent::AgentEvent::MessageStart {
+                    message: AgentMessage::Custom(object),
+                } = &event.event
+                && object.get("customType").and_then(JsValue::as_string)
+                    == Some(&JsString::from("supervisor_restriction_validation"))
+            {
+                agent.set_model(agent.model());
+            }
+        }));
+    }
+}
+
+fn restriction_validation_response(scenario: &str) -> pi_ai::AssistantMessage {
+    if scenario == "malformed" {
+        faux_assistant_message("not JSON", Default::default())
+    } else if scenario == "validationError" {
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::StopReason::Error),
+                error_message: Some("Validation failed".into()),
+                ..Default::default()
+            },
+        )
+    } else if scenario == "validationTool" {
+        let pi_ai::providers::faux::FauxResponseStep::Message(message) =
+            tool_call_response("echo", json!({"text":"forbidden"}), "validate-tool")
+        else {
+            unreachable!()
+        };
+        *message
+    } else {
+        faux_assistant_message(
+            json!({"allowed":scenario!="denied","task":RESTRICTION_TASK,
+            "reason":"Repository metadata only.","basisQuote":"list source filenames"})
+            .to_string(),
+            Default::default(),
+        )
+    }
+}
+
+fn restriction_operation_response(scenario: &str) -> pi_ai::AssistantMessage {
+    match scenario {
+        "repeatFlag" => restriction_response(),
+        "quota" | "overflow" => faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::StopReason::Error),
+                error_message: Some(
+                    if scenario == "quota" {
+                        "You have hit your ChatGPT usage limit"
+                    } else {
+                        "maximum context length exceeded"
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            },
+        ),
+        "transient" => faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::StopReason::Error),
+                error_message: Some("overloaded_error".into()),
+                ..Default::default()
+            },
+        ),
+        _ => faux_assistant_message("Source names listed", Default::default()),
+    }
+}
+
+fn install_restriction_scenario_responses(
+    fixture: &Fixture,
+    scenario: &'static str,
+    session_cell: &RestrictionSessionCell,
+    calls: &RestrictionRecords<Vec<String>>,
+    providers: &RestrictionRecords<String>,
+    validation: pi_ai::AssistantMessage,
+    operation: pi_ai::AssistantMessage,
+) {
+    fixture.faux.set_responses(
+        vec![
+            restriction_response(),
+            validation,
+            operation,
+            faux_assistant_message("Unexpected resend", Default::default()),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, message)| {
+            let calls = Arc::clone(calls);
+            let providers = Arc::clone(providers);
+            let cell = Arc::clone(session_cell);
+            pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |context, _options, _state, model| {
+                calls.lock().unwrap().push(
+                    context
+                        .tools
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|tool| tool.name.clone())
+                        .collect::<Vec<_>>(),
+                );
+                providers.lock().unwrap().push(model.provider);
+                if index == 1 && ["validationToolChange", "validationSameTools"].contains(&scenario) {
+                    let names = if scenario == "validationToolChange" {
+                        vec![]
+                    } else {
+                        vec!["echo".to_owned()]
+                    };
+                    cell.lock()
+                        .unwrap()
+                        .as_ref()
+                        .unwrap()
+                        .set_active_tools_by_name(&names)
+                        .unwrap();
+                }
+                let message = message.clone();
+                Box::pin(async move { Ok(message) })
+            }))
+        })
+        .collect(),
+    );
 }
 
 fn restriction_advisory_reply() -> pi_coding_agent::core::session_control_db::SupervisorResponse {
