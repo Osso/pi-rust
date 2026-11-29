@@ -690,8 +690,6 @@ async fn architect_cycle_prompts_only_when_an_observation_exists() {
 
 #[tokio::test]
 async fn project_spec_tool_registration_reads_specs_and_reports_paths() {
-    use pi_agent_core::AgentToolResult;
-    use pi_ai::types::{TextContent, TextOrImageContent};
     use pi_coding_agent::architect::project_spec::register_architect_project_spec_tool;
     use pi_coding_agent::core::auth_storage::AuthStorage;
     use pi_coding_agent::core::extensions::ExtensionRunner;
@@ -771,7 +769,19 @@ async fn project_spec_tool_registration_reads_specs_and_reports_paths() {
         None,
     );
     let context = runner.create_context();
-    let result: AgentToolResult = (definition.execute)(
+    assert_project_spec_tool_execution(definition.execute, &project, context).await;
+}
+
+async fn assert_project_spec_tool_execution(
+    execute: pi_coding_agent::core::extensions::types::ToolExecute,
+    project: &TempDir,
+    context: pi_coding_agent::core::extensions::types::ExtensionContext,
+) {
+    use pi_agent_core::AgentToolResult;
+    use pi_ai::types::{TextContent, TextOrImageContent};
+    use pi_js_compat::js_json as json;
+
+    let result: AgentToolResult = execute(
         "call".to_owned(),
         json!({"project_cwd": project.path().display().to_string(), "spec_path": "feature.md"}),
         None,
@@ -786,7 +796,7 @@ async fn project_spec_tool_registration_reads_specs_and_reports_paths() {
     );
     assert_eq!(result.details, Some(json!({"path": "feature.md"})));
 
-    let error = (definition.execute)(
+    let error = execute(
         "call".to_owned(),
         json!({"project_cwd": project.path().display().to_string(), "spec_path": "../secret.md"}),
         None,

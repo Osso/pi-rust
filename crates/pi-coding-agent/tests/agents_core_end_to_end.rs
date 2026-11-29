@@ -104,40 +104,7 @@ async fn production_factory_spawns_and_completes_a_real_child_session() {
     }));
     let handles = create_multi_agent_runtime_handles();
 
-    let child_runtime = runtime.clone();
-    let create_session: CreateChildSession = Arc::new(move |mut options: CreateAgentSessionOptions| {
-        let runtime = child_runtime.clone();
-        Box::pin(async move {
-            options.model_registry = Some(runtime);
-            let result = create_agent_session(options).await.map_err(|error| error.message)?;
-            Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
-        })
-    });
-    let create_session_manager: CreateChildSessionManager = Arc::new(|cwd, session_dir, options| {
-        SessionManager::create(cwd, session_dir, Some(options)).map_err(|error| error.message().clone())
-    });
-    let child_factory = create_production_child_agent_session_factory(ProductionChildAgentSessionFactoryOptions {
-        browser_agent_config_root: None,
-        agent_dir: Some(agent_dir.clone().into()),
-        create_session,
-        create_session_manager,
-        extension_factories: Some(ChildExtensionFactories::Static(Vec::new())),
-        multi_agent_store: Some(Arc::clone(&store)),
-        session_dir: None,
-    });
-
-    let options = MultiAgentExtensionOptions {
-        create_child_session: Some(child_factory),
-        runtime_handles: Some(handles.clone()),
-        store: Some(Arc::clone(&store)),
-        ..Default::default()
-    };
-    let factory = Arc::new(move |api: &pi_coding_agent::core::extensions::ExtensionApi| {
-        let options = options.clone();
-        let registered = multi_agent_extension(api, &options);
-        Box::pin(async move { registered })
-            as pi_coding_agent::core::extensions::BoxFuture<'static, Result<(), HandlerError>>
-    });
+    let factory = production_agents_extension_factory(&runtime, &agent_dir, &store, &handles);
 
     let result = create_agent_session(CreateAgentSessionOptions {
         cwd: Some(cwd.clone().into()),
@@ -184,6 +151,57 @@ async fn production_factory_spawns_and_completes_a_real_child_session() {
         .into(),
     ]);
 
+    let agent_id = spawn_and_await_production_child(&parent, &handles).await;
+
+    assert_production_child_persistence(&control_db_path, &parent_session_path, &agent_id, &parent);
+}
+
+fn production_agents_extension_factory(
+    runtime: &ModelRegistry,
+    agent_dir: &str,
+    store: &Arc<MultiAgentStore>,
+    handles: &pi_coding_agent::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles,
+) -> pi_coding_agent::core::extensions::ExtensionFactory {
+    let child_runtime = runtime.clone();
+    let create_session: CreateChildSession = Arc::new(move |mut options: CreateAgentSessionOptions| {
+        let runtime = child_runtime.clone();
+        Box::pin(async move {
+            options.model_registry = Some(runtime);
+            let result = create_agent_session(options).await.map_err(|error| error.message)?;
+            Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
+        })
+    });
+    let create_session_manager: CreateChildSessionManager = Arc::new(|cwd, session_dir, options| {
+        SessionManager::create(cwd, session_dir, Some(options)).map_err(|error| error.message().clone())
+    });
+    let child_factory = create_production_child_agent_session_factory(ProductionChildAgentSessionFactoryOptions {
+        browser_agent_config_root: None,
+        agent_dir: Some(agent_dir.into()),
+        create_session,
+        create_session_manager,
+        extension_factories: Some(ChildExtensionFactories::Static(Vec::new())),
+        multi_agent_store: Some(Arc::clone(store)),
+        session_dir: None,
+    });
+
+    let options = MultiAgentExtensionOptions {
+        create_child_session: Some(child_factory),
+        runtime_handles: Some(handles.clone()),
+        store: Some(Arc::clone(store)),
+        ..Default::default()
+    };
+    Arc::new(move |api: &pi_coding_agent::core::extensions::ExtensionApi| {
+        let options = options.clone();
+        let registered = multi_agent_extension(api, &options);
+        Box::pin(async move { registered })
+            as pi_coding_agent::core::extensions::BoxFuture<'static, Result<(), HandlerError>>
+    })
+}
+
+async fn spawn_and_await_production_child(
+    parent: &pi_coding_agent::core::agent_session::AgentSession,
+    handles: &pi_coding_agent::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles,
+) -> JsString {
     let definition = parent
         .extension_runner()
         .get_tool_definition("spawn_agent")
@@ -214,8 +232,16 @@ async fn production_factory_spawns_and_completes_a_real_child_session() {
         completed.result.as_ref().and_then(|result| result.summary.as_ref()),
         Some(&JsString::from("child finished the task"))
     );
+    agent_id
+}
 
-    let persisted = read_multi_agent_agent(&control_db_path, &parent_session_path, &agent_id)
+fn assert_production_child_persistence(
+    control_db_path: &JsString,
+    parent_session_path: &JsString,
+    agent_id: &JsString,
+    parent: &pi_coding_agent::core::agent_session::AgentSession,
+) {
+    let persisted = read_multi_agent_agent(control_db_path, parent_session_path, agent_id)
         .expect("read agent")
         .expect("persisted agent");
     assert_eq!(persisted.lifecycle, AgentLifecycle::Completed);
