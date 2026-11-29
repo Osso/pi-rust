@@ -9,6 +9,45 @@ use pi_ai::utils::event_stream::{StreamFailure, create_assistant_message_event_s
 use serde_json::json;
 use support::*;
 
+fn send_partial_assistant_events(
+    sender: &pi_ai::utils::event_stream::AssistantMessageEventSender,
+) -> pi_ai::types::AssistantMessage {
+    let mut initial = text_assistant("");
+    initial.timestamp = 1234.0;
+    initial.usage.output = 7.0;
+    initial.usage.total_tokens = 7.0;
+    initial.content.clear();
+    sender.push(AssistantMessageEvent::Start {
+        partial: initial.clone(),
+    });
+    let mut partial = initial;
+    partial
+        .content
+        .push(AssistantContent::Thinking(ThinkingContent::new("concrete reasoning")));
+    sender.push(AssistantMessageEvent::ThinkingDelta {
+        content_index: 0,
+        delta: "concrete reasoning".into(),
+        partial: partial.clone(),
+    });
+    partial
+        .content
+        .push(AssistantContent::Text(TextContent::new("concrete partial reply")));
+    sender.push(AssistantMessageEvent::TextDelta {
+        content_index: 1,
+        delta: "concrete partial reply".into(),
+        partial: partial.clone(),
+    });
+    partial
+        .content
+        .push(AssistantContent::ToolCall(tool_call("pending", "lookup", json!({}))));
+    sender.push(AssistantMessageEvent::ToolCallDelta {
+        content_index: 2,
+        delta: "{}".into(),
+        partial: partial.clone(),
+    });
+    partial
+}
+
 #[tokio::test]
 async fn streamed_thinking_text_tool_and_usage_survive_each_interruption() {
     for interruption in ["steer", "abort", "failure"] {
@@ -42,39 +81,7 @@ async fn streamed_thinking_text_tool_and_usage_survive_each_interruption() {
             }
             Box::pin(async { Ok(()) })
         }));
-        let mut initial = text_assistant("");
-        initial.timestamp = 1234.0;
-        initial.usage.output = 7.0;
-        initial.usage.total_tokens = 7.0;
-        initial.content.clear();
-        sender.push(AssistantMessageEvent::Start {
-            partial: initial.clone(),
-        });
-        let mut partial = initial;
-        partial
-            .content
-            .push(AssistantContent::Thinking(ThinkingContent::new("concrete reasoning")));
-        sender.push(AssistantMessageEvent::ThinkingDelta {
-            content_index: 0,
-            delta: "concrete reasoning".into(),
-            partial: partial.clone(),
-        });
-        partial
-            .content
-            .push(AssistantContent::Text(TextContent::new("concrete partial reply")));
-        sender.push(AssistantMessageEvent::TextDelta {
-            content_index: 1,
-            delta: "concrete partial reply".into(),
-            partial: partial.clone(),
-        });
-        partial
-            .content
-            .push(AssistantContent::ToolCall(tool_call("pending", "lookup", json!({}))));
-        sender.push(AssistantMessageEvent::ToolCallDelta {
-            content_index: 2,
-            delta: "{}".into(),
-            partial: partial.clone(),
-        });
+        let mut partial = send_partial_assistant_events(&sender);
         agent.prompt("start").await.unwrap();
         let messages = agent.messages();
         let failed = messages.last().unwrap().as_assistant().unwrap();

@@ -6,6 +6,37 @@ use pi_ai::utils::event_stream::{StreamFailure, create_assistant_message_event_s
 use pi_js_compat::{js_json as json, js_json::JsValue};
 use std::sync::{Arc, Mutex};
 
+fn iterator_event_sink(
+    events: &Arc<Mutex<Vec<String>>>,
+    scenario: &str,
+    controller_signal: &pi_js_compat::abort::AbortController,
+) -> AgentEventSink {
+    let observed = events.clone();
+    let kind = scenario.to_owned();
+    let controller_abort = controller_signal.clone();
+    Arc::new(move |event| {
+        observed.lock().unwrap().push(
+            serde_json::to_value(&event).unwrap()["type"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        );
+        let kind = kind.clone();
+        let controller_abort = controller_abort.clone();
+        Box::pin(async move {
+            if matches!(event,AgentEvent::MessageStart {message} if message.as_assistant().is_some()) {
+                if kind == "abort" || kind == "abort-return-error" {
+                    controller_abort.abort(None);
+                }
+                if kind == "emit-error" {
+                    return Err(AgentError::new("sink failed"));
+                }
+            }
+            Ok(())
+        })
+    })
+}
+
 async fn execute(scenario: &str) -> JsValue {
     let trace = Arc::new(Mutex::new(Vec::new()));
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -61,30 +92,7 @@ async fn execute(scenario: &str) -> JsValue {
         let stream = stream.lock().unwrap().take().unwrap();
         Box::pin(async { Ok(stream) })
     });
-    let observed = events.clone();
-    let kind = scenario.to_owned();
-    let controller_abort = controller_signal.clone();
-    let emit: AgentEventSink = Arc::new(move |event| {
-        observed.lock().unwrap().push(
-            serde_json::to_value(&event).unwrap()["type"]
-                .as_str()
-                .unwrap()
-                .to_owned(),
-        );
-        let kind = kind.clone();
-        let controller_abort = controller_abort.clone();
-        Box::pin(async move {
-            if matches!(event,AgentEvent::MessageStart {message} if message.as_assistant().is_some()) {
-                if kind == "abort" || kind == "abort-return-error" {
-                    controller_abort.abort(None);
-                }
-                if kind == "emit-error" {
-                    return Err(AgentError::new("sink failed"));
-                }
-            }
-            Ok(())
-        })
-    });
+    let emit = iterator_event_sink(&events, scenario, &controller_signal);
     let config = AgentLoopConfig::new(
         model,
         Arc::new(|messages| Box::pin(async move { pi_agent_core::convert_to_llm(&messages) })),

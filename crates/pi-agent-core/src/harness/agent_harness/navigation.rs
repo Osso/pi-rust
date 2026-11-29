@@ -201,13 +201,37 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
                 details,
                 from_hook: Some(from_hook),
             });
-        let id = self
-            .inner
-            .session
-            .move_to(new_leaf.as_ref(), summary)
-            .await
-            .map_err(|error| AgentHarnessError::from_session_failure(error, AgentHarnessErrorCode::BranchSummary))?;
-        if let Some(label) = options.label.filter(|label| !label.is_empty()) {
+        let summary_entry = self
+            .move_and_emit_navigation(
+                new_leaf.as_ref(),
+                &target_id,
+                summary,
+                options.label,
+                old_leaf_id,
+                from_hook,
+            )
+            .await?;
+        Ok(NavigateTreeResult {
+            cancelled: false,
+            editor_text,
+            summary_entry,
+        })
+    }
+
+    async fn move_and_emit_navigation(
+        &self,
+        new_leaf: Option<&JsString>,
+        target_id: &JsString,
+        summary: Option<MoveSummary>,
+        label: Option<JsString>,
+        old_leaf_id: Option<JsString>,
+        from_hook: bool,
+    ) -> Result<Option<super::super::session::SessionTreeEntry>, AgentHarnessError> {
+        let id =
+            self.inner.session.move_to(new_leaf, summary).await.map_err(|error| {
+                AgentHarnessError::from_session_failure(error, AgentHarnessErrorCode::BranchSummary)
+            })?;
+        if let Some(label) = label.filter(|label| !label.is_empty()) {
             let label_target = id.as_ref().cloned().unwrap_or_else(|| target_id.clone());
             self.inner
                 .session
@@ -236,11 +260,7 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
             None,
         )
         .await?;
-        Ok(NavigateTreeResult {
-            cancelled: false,
-            editor_text,
-            summary_entry,
-        })
+        Ok(summary_entry)
     }
 }
 fn navigation_result(cancelled: bool) -> NavigateTreeResult {

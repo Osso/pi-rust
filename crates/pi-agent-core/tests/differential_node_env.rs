@@ -796,6 +796,63 @@ fn rejection_value(rejection: NodeRejection) -> JsValue {
     rejection.error.value()
 }
 
+async fn collect_deleted_cwd_file_errors(
+    native: &NodeExecutionEnv,
+    relative: &JsString,
+    content: &JsString,
+    actual: &mut JsValue,
+) {
+    for name in [
+        "absolutePath",
+        "readTextFile",
+        "readTextLines",
+        "readBinaryFile",
+        "writeFile",
+        "appendFile",
+        "fileInfo",
+        "listDir",
+        "canonicalPath",
+        "exists",
+        "createDir",
+        "remove",
+    ] {
+        let result = match name {
+            "absolutePath" => native.absolute_path(relative, None).await.map(|value| json!(value)),
+            "readTextFile" => native.read_text_file(relative, None).await.map(|value| json!(value)),
+            "readTextLines" => native
+                .read_text_lines(
+                    relative,
+                    pi_agent_core::harness::ReadTextLinesOptions {
+                        max_lines: Some(-1.0),
+                        abort: None,
+                    },
+                )
+                .await
+                .map(|value| json!(value)),
+            "readBinaryFile" => native.read_binary_file(relative, None).await.map(|value| json!(value)),
+            "writeFile" => native
+                .write_file(relative, FileContent::Text(content), None)
+                .await
+                .map(|_| json!(null)),
+            "appendFile" => native
+                .append_file(relative, FileContent::Text(content), None)
+                .await
+                .map(|_| json!(null)),
+            "fileInfo" => native.file_info(relative).await.map(file_info_value),
+            "listDir" => native.list_dir(relative, None).await.map(|_| json!(null)),
+            "canonicalPath" => native.canonical_path(relative).await.map(|value| json!(value)),
+            "exists" => native.exists(relative, None).await.map(|value| json!(value)),
+            "createDir" => native
+                .create_dir(relative, Default::default())
+                .await
+                .map(|_| json!(null)),
+            "remove" => native.remove(relative, Default::default()).await.map(|_| json!(null)),
+            _ => unreachable!(),
+        };
+        actual[name] = file_error_value(result.unwrap_err());
+    }
+}
+
 #[tokio::test]
 async fn deleted_cwd_rejection_propagates_through_all_resolve_methods_and_catches() {
     const PROBE: &str = "PI_DELETED_CWD_CALLERS";
@@ -808,55 +865,7 @@ async fn deleted_cwd_rejection_propagates_through_all_resolve_methods_and_catche
         let relative = JsString::from("child");
         let content = JsString::from("a");
         let mut actual = json!({});
-        for name in [
-            "absolutePath",
-            "readTextFile",
-            "readTextLines",
-            "readBinaryFile",
-            "writeFile",
-            "appendFile",
-            "fileInfo",
-            "listDir",
-            "canonicalPath",
-            "exists",
-            "createDir",
-            "remove",
-        ] {
-            let result = match name {
-                "absolutePath" => native.absolute_path(&relative, None).await.map(|value| json!(value)),
-                "readTextFile" => native.read_text_file(&relative, None).await.map(|value| json!(value)),
-                "readTextLines" => native
-                    .read_text_lines(
-                        &relative,
-                        pi_agent_core::harness::ReadTextLinesOptions {
-                            max_lines: Some(-1.0),
-                            abort: None,
-                        },
-                    )
-                    .await
-                    .map(|value| json!(value)),
-                "readBinaryFile" => native.read_binary_file(&relative, None).await.map(|value| json!(value)),
-                "writeFile" => native
-                    .write_file(&relative, FileContent::Text(&content), None)
-                    .await
-                    .map(|_| json!(null)),
-                "appendFile" => native
-                    .append_file(&relative, FileContent::Text(&content), None)
-                    .await
-                    .map(|_| json!(null)),
-                "fileInfo" => native.file_info(&relative).await.map(file_info_value),
-                "listDir" => native.list_dir(&relative, None).await.map(|_| json!(null)),
-                "canonicalPath" => native.canonical_path(&relative).await.map(|value| json!(value)),
-                "exists" => native.exists(&relative, None).await.map(|value| json!(value)),
-                "createDir" => native
-                    .create_dir(&relative, Default::default())
-                    .await
-                    .map(|_| json!(null)),
-                "remove" => native.remove(&relative, Default::default()).await.map(|_| json!(null)),
-                _ => unreachable!(),
-            };
-            actual[name] = file_error_value(result.unwrap_err());
-        }
+        collect_deleted_cwd_file_errors(&native, &relative, &content, &mut actual).await;
         actual["exec"] = shell_result(
             native
                 .exec(

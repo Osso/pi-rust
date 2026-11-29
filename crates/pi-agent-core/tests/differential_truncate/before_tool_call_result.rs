@@ -103,6 +103,12 @@ fn normalize_record(result: &BeforeToolCallResult) -> Value {
 }
 
 fn cases() -> Vec<Case> {
+    let mut fixtures = block_and_reason_cases();
+    fixtures.extend(termination_and_combined_cases());
+    fixtures
+}
+
+fn block_and_reason_cases() -> Vec<Case> {
     vec![
         Case {
             name: "empty",
@@ -149,6 +155,11 @@ fn cases() -> Vec<Case> {
             terminate_state: OptionalState::Absent,
             terminate: false,
         },
+    ]
+}
+
+fn termination_and_combined_cases() -> Vec<Case> {
+    vec![
         Case {
             name: "terminate false",
             block_state: OptionalState::Absent,

@@ -188,28 +188,18 @@ fn options_value(options: &AgentHarnessStreamOptions) -> JsValue {
     }
     result
 }
-async fn run(request: &JsValue) -> JsValue {
-    let scenario = request["scenario"].as_string().unwrap().to_utf8().unwrap();
-    let faux = faux_provider(RegisterFauxProviderOptions {
-        api: Some("fixture-api".into()),
-        provider: Some("fixture".into()),
-        tokens_per_second: Some(1000000000.0),
-        token_size: Some(FauxTokenSize {
-            min: Some(100000.0),
-            max: Some(100000.0),
-        }),
-        ..Default::default()
-    });
-    let model = faux.get_model(None).unwrap();
-    let models = create_models(CreateModelsOptions::default());
-    models.set_provider(faux.provider.clone());
-    let requests = Arc::new(Mutex::new(Vec::new()));
+fn install_fixture_responses(
+    faux: &FauxProviderHandle,
+    model: &pi_ai::types::Model,
+    scenario: &str,
+    requests: &Arc<Mutex<Vec<JsValue>>>,
+) {
     faux.set_responses(
         (0..8)
             .map(|index| {
                 let requests = requests.clone();
                 let model = model.clone();
-                let scenario = scenario.clone();
+                let scenario = scenario.to_owned();
                 FauxResponseStep::Factory(Arc::new(move |context, options, _, _| {
                     let requests = requests.clone();
                     let model = model.clone();
@@ -272,6 +262,14 @@ async fn run(request: &JsValue) -> JsValue {
             })
             .collect(),
     );
+}
+
+fn build_fixture_harness(
+    request: &JsValue,
+    scenario: &str,
+    model: &pi_ai::types::Model,
+    models: pi_ai::models::ModelsCollection,
+) -> (Session, AgentHarness) {
     let entries = request
         .get("entries")
         .and_then(JsValue::as_array)
@@ -325,16 +323,23 @@ async fn run(request: &JsValue) -> JsValue {
         options.tools = vec![tool("lookup")];
     }
     let harness = AgentHarness::new(options).unwrap();
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let results = Arc::new(Mutex::new(Vec::new()));
-    let activated = Arc::new(Mutex::new(false));
-    let reject_drain = Arc::new(Mutex::new(false));
+    (session, harness)
+}
+
+fn subscribe_fixture_events(
+    harness: &AgentHarness,
+    events: &Arc<Mutex<Vec<JsValue>>>,
+    activated: &Arc<Mutex<bool>>,
+    reject_drain: &Arc<Mutex<bool>>,
+    scenario: &str,
+    model: pi_ai::types::Model,
+) -> Unsubscribe {
     let observe = events.clone();
     let listener_harness = harness.clone();
     let flag = activated.clone();
     let reject = reject_drain.clone();
-    let kind = scenario.clone();
-    let unsubscribe = harness.subscribe(Arc::new(move |event,_| {
+    let kind = scenario.to_owned();
+    harness.subscribe(Arc::new(move |event,_| {
         let harness = listener_harness.clone(); let flag = flag.clone(); let kind = kind.clone(); let reject = reject.clone(); let model = model.clone();
         observe.lock().unwrap().push(event_value(&event));
         Box::pin(async move {
@@ -351,8 +356,10 @@ async fn run(request: &JsValue) -> JsValue {
             if first && kind == "turn-listener-error" { harness.set_thinking_level(ThinkingLevel::High).await?; return Err(AgentError::new(JsString::from_utf16("turn".encode_utf16().chain([0xd800]).collect())).into()); }
             Ok(())
         })
-    }));
-    let mut removals = Vec::new();
+    }))
+}
+
+fn register_start_and_context_hooks(harness: &AgentHarness, scenario: &str, removals: &mut Vec<Unsubscribe>) {
     if scenario == "request-error" || scenario == "failure-report" {
         removals.push(harness.on(
             HarnessHookKind::BeforeProviderRequest,
@@ -420,6 +427,14 @@ async fn run(request: &JsValue) -> JsValue {
             }),
         ));
     }
+}
+
+fn register_provider_request_hooks(
+    harness: &AgentHarness,
+    scenario: &str,
+    results: &Arc<Mutex<Vec<JsValue>>>,
+    removals: &mut Vec<Unsubscribe>,
+) {
     if scenario == "patches" {
         removals.push(harness.on(
             HarnessHookKind::BeforeProviderRequest,
@@ -501,6 +516,14 @@ async fn run(request: &JsValue) -> JsValue {
             }),
         ));
     }
+}
+
+fn register_payload_hooks(
+    harness: &AgentHarness,
+    scenario: &str,
+    results: &Arc<Mutex<Vec<JsValue>>>,
+    removals: &mut Vec<Unsubscribe>,
+) {
     if scenario.starts_with("payload") {
         let fail = scenario == "payload-error";
         removals.push(harness.on(
@@ -536,6 +559,9 @@ async fn run(request: &JsValue) -> JsValue {
             }),
         ));
     }
+}
+
+fn register_structural_hooks(harness: &AgentHarness, request: &JsValue, removals: &mut Vec<Unsubscribe>) {
     if let Some(value) = request.get("treeHook") {
         let value = value.clone();
         removals.push(harness.on(
@@ -577,9 +603,18 @@ async fn run(request: &JsValue) -> JsValue {
             }),
         ));
     }
+}
+
+fn register_tool_hooks(
+    harness: &AgentHarness,
+    request: &JsValue,
+    scenario: &str,
+    results: &Arc<Mutex<Vec<JsValue>>>,
+    removals: &mut Vec<Unsubscribe>,
+) {
     if scenario.starts_with("tool") {
         let recorded = results.clone();
-        let scenario = scenario.clone();
+        let scenario = scenario.to_owned();
         removals.push(harness.on(
             HarnessHookKind::ToolCall,
             Arc::new(move |event| {
@@ -637,6 +672,15 @@ async fn run(request: &JsValue) -> JsValue {
             }),
         ));
     }
+}
+
+async fn execute_fixture_operations(
+    harness: &AgentHarness,
+    request: &JsValue,
+    scenario: &str,
+    reject_drain: &Mutex<bool>,
+    results: &Mutex<Vec<JsValue>>,
+) {
     let default =
         vec![json!({"op":"prompt","text":JsString::from_utf16("hello".encode_utf16().chain([0xd800]).collect())})];
     for operation in request
@@ -671,6 +715,38 @@ async fn run(request: &JsValue) -> JsValue {
             Err(error) => error_value(error),
         });
     }
+}
+
+async fn run(request: &JsValue) -> JsValue {
+    let scenario = request["scenario"].as_string().unwrap().to_utf8().unwrap();
+    let faux = faux_provider(RegisterFauxProviderOptions {
+        api: Some("fixture-api".into()),
+        provider: Some("fixture".into()),
+        tokens_per_second: Some(1000000000.0),
+        token_size: Some(FauxTokenSize {
+            min: Some(100000.0),
+            max: Some(100000.0),
+        }),
+        ..Default::default()
+    });
+    let model = faux.get_model(None).unwrap();
+    let models = create_models(CreateModelsOptions::default());
+    models.set_provider(faux.provider.clone());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    install_fixture_responses(&faux, &model, &scenario, &requests);
+    let (session, harness) = build_fixture_harness(request, &scenario, &model, models);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let results = Arc::new(Mutex::new(Vec::new()));
+    let activated = Arc::new(Mutex::new(false));
+    let reject_drain = Arc::new(Mutex::new(false));
+    let unsubscribe = subscribe_fixture_events(&harness, &events, &activated, &reject_drain, &scenario, model);
+    let mut removals = Vec::new();
+    register_start_and_context_hooks(&harness, &scenario, &mut removals);
+    register_provider_request_hooks(&harness, &scenario, &results, &mut removals);
+    register_payload_hooks(&harness, &scenario, &results, &mut removals);
+    register_structural_hooks(&harness, request, &mut removals);
+    register_tool_hooks(&harness, request, &scenario, &results, &mut removals);
+    execute_fixture_operations(&harness, request, &scenario, &reject_drain, &results).await;
     unsubscribe();
     for remove in removals {
         remove();

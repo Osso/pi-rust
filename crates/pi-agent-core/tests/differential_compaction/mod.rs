@@ -986,9 +986,8 @@ type SummaryCase<'a> = (
     Value,
 );
 
-async fn compare_generate_summary(oracle: &mut TsOracle) {
-    let messages = vec![user_message("Summarize this.")];
-    let cases: Vec<SummaryCase> = vec![
+fn summary_cases() -> Vec<SummaryCase<'static>> {
+    vec![
         (
             "basic",
             model_spec(false, 8192.0, 200000.0),
@@ -1052,7 +1051,12 @@ async fn compare_generate_summary(oracle: &mut TsOracle) {
             None,
             json!({"text": "", "stopReason": "aborted", "errorMessage": "stopped"}),
         ),
-    ];
+    ]
+}
+
+async fn compare_generate_summary(oracle: &mut TsOracle) {
+    let messages = vec![user_message("Summarize this.")];
+    let cases = summary_cases();
 
     let request = json!({
         "id": "generate_summary",
@@ -1131,6 +1135,52 @@ fn direct_preparation(
 
 // (name, preparation, model, responses, thinkingLevel)
 type CompactCase<'a> = (&'a str, &'a CompactionPreparation, Value, Vec<Value>, Option<&'a str>);
+
+async fn compare_compact_cases(oracle: &mut TsOracle, cases: &[CompactCase<'_>]) {
+    let request = json!({
+        "id": "compact",
+        "operation": "compact",
+        "cases": cases.iter().map(|(name, preparation, model, responses, thinking)| {
+            let mut case = json!({
+                "name": name,
+                "preparation": preparation_json(preparation),
+                "model": model,
+                "responses": responses,
+            });
+            if let Some(thinking) = thinking { case["thinkingLevel"] = json!(thinking); }
+            case
+        }).collect::<Vec<_>>(),
+    });
+    let response = oracle.request(&request);
+
+    for (name, preparation, model, responses, thinking) in cases {
+        let (faux, models, model) = create_model(model);
+        let log: CallLog = Arc::default();
+        faux.set_responses(scripted_responses(&log, responses));
+        let options = CompactOptions {
+            custom_instructions: None,
+            signal: None,
+            thinking_level: (*thinking).map(parse_thinking_level),
+        };
+        match compact(preparation, &models, &model, &options).await {
+            Ok(result) => expect_output(
+                &response,
+                name,
+                &json!({
+                    "summary": result.summary,
+                    "tokensBefore": result.tokens_before,
+                    "firstKeptEntryId": result.first_kept_entry_id,
+                    "details": result.details.as_ref().map(|details| json!({
+                        "readFiles": details.read_files,
+                        "modifiedFiles": details.modified_files,
+                    })),
+                    "calls": take_calls(&log),
+                }),
+            ),
+            Err(error) => expect_error(&response, name, error.code.as_str(), &error.message),
+        }
+    }
+}
 
 async fn compare_compact(oracle: &mut TsOracle) {
     let messages = vec![user_message("Summarize this.")];
@@ -1229,49 +1279,7 @@ async fn compare_compact(oracle: &mut TsOracle) {
         ),
     ];
 
-    let request = json!({
-        "id": "compact",
-        "operation": "compact",
-        "cases": cases.iter().map(|(name, preparation, model, responses, thinking)| {
-            let mut case = json!({
-                "name": name,
-                "preparation": preparation_json(preparation),
-                "model": model,
-                "responses": responses,
-            });
-            if let Some(thinking) = thinking { case["thinkingLevel"] = json!(thinking); }
-            case
-        }).collect::<Vec<_>>(),
-    });
-    let response = oracle.request(&request);
-
-    for (name, preparation, model, responses, thinking) in &cases {
-        let (faux, models, model) = create_model(model);
-        let log: CallLog = Arc::default();
-        faux.set_responses(scripted_responses(&log, responses));
-        let options = CompactOptions {
-            custom_instructions: None,
-            signal: None,
-            thinking_level: (*thinking).map(parse_thinking_level),
-        };
-        match compact(preparation, &models, &model, &options).await {
-            Ok(result) => expect_output(
-                &response,
-                name,
-                &json!({
-                    "summary": result.summary,
-                    "tokensBefore": result.tokens_before,
-                    "firstKeptEntryId": result.first_kept_entry_id,
-                    "details": result.details.as_ref().map(|details| json!({
-                        "readFiles": details.read_files,
-                        "modifiedFiles": details.modified_files,
-                    })),
-                    "calls": take_calls(&log),
-                }),
-            ),
-            Err(error) => expect_error(&response, name, error.code.as_str(), &error.message),
-        }
-    }
+    compare_compact_cases(oracle, &cases).await;
 }
 
 // (name, entries, model, customInstructions, replaceInstructions, reserveTokens, responses)
@@ -1285,32 +1293,12 @@ type BranchCase<'a> = (
     Vec<Value>,
 );
 
-async fn compare_generate_branch_summary(oracle: &mut TsOracle) {
-    let mut factory = EntryFactory::new();
-    let entries = vec![
-        factory.message(user_message("explore the branch"), None),
-        factory.message(
-            tool_call_message(
-                "read",
-                "call-1",
-                json!({"path": "src/a.ts"}),
-                usage(100.0, 50.0, 0.0, 0.0),
-            ),
-            None,
-        ),
-        factory.message(tool_result_message("contents", None), None),
-        factory.message(assistant_message("found it", usage(100.0, 50.0, 0.0, 0.0)), None),
-    ];
-    let empty_entries = vec![factory.message(tool_result_message("contents", None), None)];
-    let small_entries = vec![
-        factory.message(user_message(&"x".repeat(40_000)), None),
-        factory.message(
-            assistant_message(&"x".repeat(40_000), usage(100.0, 50.0, 0.0, 0.0)),
-            None,
-        ),
-    ];
-
-    let cases: Vec<BranchCase> = vec![
+fn branch_summary_cases(
+    entries: Vec<Entry>,
+    empty_entries: Vec<Entry>,
+    small_entries: Vec<Entry>,
+) -> Vec<BranchCase<'static>> {
+    vec![
         (
             "basic",
             entries.clone(),
@@ -1383,7 +1371,35 @@ async fn compare_generate_branch_summary(oracle: &mut TsOracle) {
             Some(200.0),
             vec![json!({"text": "summary"})],
         ),
+    ]
+}
+
+async fn compare_generate_branch_summary(oracle: &mut TsOracle) {
+    let mut factory = EntryFactory::new();
+    let entries = vec![
+        factory.message(user_message("explore the branch"), None),
+        factory.message(
+            tool_call_message(
+                "read",
+                "call-1",
+                json!({"path": "src/a.ts"}),
+                usage(100.0, 50.0, 0.0, 0.0),
+            ),
+            None,
+        ),
+        factory.message(tool_result_message("contents", None), None),
+        factory.message(assistant_message("found it", usage(100.0, 50.0, 0.0, 0.0)), None),
     ];
+    let empty_entries = vec![factory.message(tool_result_message("contents", None), None)];
+    let small_entries = vec![
+        factory.message(user_message(&"x".repeat(40_000)), None),
+        factory.message(
+            assistant_message(&"x".repeat(40_000), usage(100.0, 50.0, 0.0, 0.0)),
+            None,
+        ),
+    ];
+
+    let cases = branch_summary_cases(entries, empty_entries, small_entries);
 
     let request = json!({
         "id": "generate_branch_summary",
