@@ -2743,7 +2743,7 @@ impl AgentSession {
                     payload,
                     project_id,
                     sender_session_id: session.session_id(),
-                    sender_agent_id: None,
+                    sender_agent_id: session.inner.multi_agent_agent_id.clone(),
                     timeout_ms: SUPERVISOR_APPROVAL_TIMEOUT_MS,
                     signal: None,
                 };

@@ -5258,6 +5258,71 @@ async fn llm_reviewer_does_not_auto_approve_extension_tools_reusing_a_read_only_
 }
 
 #[tokio::test]
+async fn child_llm_approval_request_names_the_child_agent_as_sender() {
+    let senders = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&senders);
+    let requester: SupervisorDecisionRequester = Arc::new(move |input| {
+        sink.lock().unwrap().push(input.sender_agent_id.clone());
+        Box::pin(async {
+            Ok(pi_coding_agent::core::session_control_db::SupervisorResponse::Reject {
+                reason: JsString::from("not approved"),
+            })
+        })
+    });
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(
+        JsString::from("approvalPreset"),
+        JsValue::from(json!("llm-approved-deny")),
+    );
+    let store = Arc::new(pi_coding_agent::core::multi_agent_store::MultiAgentStore::new(
+        Default::default(),
+    ));
+    let fixture = fixture_with_multi_agent(
+        settings,
+        Vec::new(),
+        Some(vec!["grep".to_owned()]),
+        None,
+        FixtureOverrides {
+            multi_agent: Some((store, "agent_child".to_owned())),
+            supervisor_decision_requester: Some(requester),
+            custom_tool_definitions: vec![custom_grep_definition(Arc::new(std::sync::Mutex::new(Vec::new())))],
+            ..Default::default()
+        },
+    )
+    .await;
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            pi_ai::providers::faux::FauxContent::Blocks(vec![pi_ai::providers::faux::faux_tool_call(
+                "grep",
+                (json!({"pattern": "phpstan"}).as_object().cloned().expect("arguments"))
+                    .into_iter()
+                    .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
+                    .collect::<pi_js_compat::js_json::JsObject>(),
+                Some("call-1".to_owned()),
+            )]),
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("done", FauxAssistantMessageOptions::default()).into(),
+    ]);
+
+    fixture
+        .session
+        .prompt("run custom grep", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert_eq!(
+        senders.lock().unwrap().as_slice(),
+        [Some(JsString::from("agent_child"))]
+    );
+}
+
+#[tokio::test]
 async fn llm_approval_uses_frozen_supervisor_timeout_and_original_user_request() {
     let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
