@@ -265,29 +265,12 @@ async fn resolve_kind(
     info: &FileInfo,
     diagnostics: &mut Vec<PromptTemplateDiagnostic>,
 ) -> Result<Option<FileKind>, NodeRejection> {
-    Ok({
-        if info.kind == FileKind::File || info.kind == FileKind::Directory {
-            return Ok(Some(info.kind));
-        }
-        let canonical_path = match separate_rejection(env.canonical_path(&info.path).await)? {
-            Ok(path) => path,
-            Err(error) => {
-                push_file_info_diagnostic(diagnostics, &error, &info.path);
-                return Ok(None);
-            }
-        };
-        let target = match separate_rejection(env.file_info(&canonical_path).await)? {
-            Ok(target) => target,
-            Err(error) => {
-                push_file_info_diagnostic(diagnostics, &error, &info.path);
-                return Ok(None);
-            }
-        };
-        match target.kind {
-            FileKind::File | FileKind::Directory => Some(target.kind),
-            FileKind::Symlink => None,
-        }
-    })
+    Ok(super::skills::resolve_file_kind(env, info)
+        .await?
+        .unwrap_or_else(|error| {
+            push_file_info_diagnostic(diagnostics, &error, &info.path);
+            None
+        }))
 }
 
 fn push_file_info_diagnostic(diagnostics: &mut Vec<PromptTemplateDiagnostic>, error: &FileError, path: &JsString) {
