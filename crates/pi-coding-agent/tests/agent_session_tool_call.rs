@@ -114,89 +114,14 @@ async fn setup_programmatic_call_fixture(no_supervisor: Option<bool>) -> Program
     let gate_observations = Arc::clone(&observations.gated);
     let result_observations = Arc::clone(&observations.after);
     let gate_abort_controller = abort_controller.clone();
-    let extension = extension_support::extension(
+    let extension = load_programmatic_call_extension(
         &runtime,
         &cwd,
         &temp.path().join("tool-call.ts").display().to_string(),
-        move |api| {
-            *setup_api_handle.lock().unwrap() = Some(api.clone());
-            api.register_tool_gate(Arc::new(
-                move |event: ToolCallEvent,
-                      _context: ExtensionContext|
-                      -> BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>> {
-                    let input = event
-                        .input
-                        .get("text")
-                        .and_then(JsValue::as_string)
-                        .cloned()
-                        .unwrap_or_default();
-                    gate_observations.lock().unwrap().push(input.clone());
-                    if input == "prepared:abort" {
-                        gate_abort_controller.abort(None);
-                        return Box::pin(async { Ok(None) });
-                    }
-                    if input == "blocked" || input == "prepared:blocked" {
-                        return Box::pin(async {
-                            Ok(Some(ToolCallEventResult {
-                                block: Some(true),
-                                reason: Some("blocked by hook".into()),
-                                ..Default::default()
-                            }))
-                        });
-                    }
-                    if input != "input" && input != "prepared:input" {
-                        return Box::pin(async { Ok(None) });
-                    }
-                    let mut updated_input = event.input;
-                    updated_input.insert("text".into(), JsValue::String("rewritten".into()));
-                    Box::pin(async move {
-                        Ok(Some(ToolCallEventResult {
-                            input: Some(updated_input),
-                            ..Default::default()
-                        }))
-                    })
-                },
-            ))
-            .unwrap();
-            api.on_tool_result(Arc::new(
-                move |event: ToolResultEvent,
-                      _context: ExtensionContext|
-                      -> BoxFuture<'static, Result<Option<ToolResultEventResult>, HandlerError>> {
-                    let input = event
-                        .input
-                        .get("text")
-                        .and_then(JsValue::as_string)
-                        .cloned()
-                        .unwrap_or_default();
-                    let original_result = event
-                        .content
-                        .iter()
-                        .find_map(|content| match content {
-                            TextOrImageContent::Text(content) => Some(content.text.clone()),
-                            TextOrImageContent::Image(_) => None,
-                        })
-                        .unwrap_or_default();
-                    let is_error = event.is_error;
-                    result_observations.lock().unwrap().push(AfterObservation {
-                        tool_call_id: event.tool_call_id.clone(),
-                        input,
-                        is_error,
-                        original_result,
-                    });
-                    let outcome = if is_error { "error" } else { "success" };
-                    let content = JsString::from(if is_error { "after error" } else { "after success" });
-                    Box::pin(async move {
-                        Ok(Some(ToolResultEventResult {
-                            content: Some(vec![TextOrImageContent::Text(pi_ai::types::TextContent::new(content))]),
-                            details: Some(JsValue::from(json!({"hook": outcome}))),
-                            is_error: Some(is_error),
-                            ..Default::default()
-                        }))
-                    })
-                },
-            ))
-            .unwrap();
-        },
+        setup_api_handle,
+        gate_observations,
+        result_observations,
+        gate_abort_controller,
     )
     .await;
     let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
@@ -239,6 +164,97 @@ async fn setup_programmatic_call_fixture(no_supervisor: Option<bool>) -> Program
         observations,
         abort_controller,
     }
+}
+
+async fn load_programmatic_call_extension(
+    runtime: &pi_coding_agent::core::extensions::ExtensionRuntime,
+    cwd: &str,
+    path: &str,
+    setup_api_handle: Arc<Mutex<Option<ExtensionApi>>>,
+    gate_observations: Arc<Mutex<Vec<JsString>>>,
+    result_observations: Arc<Mutex<Vec<AfterObservation>>>,
+    gate_abort_controller: AbortController,
+) -> pi_coding_agent::core::extensions::Extension {
+    extension_support::extension(runtime, cwd, path, move |api| {
+        *setup_api_handle.lock().unwrap() = Some(api.clone());
+        api.register_tool_gate(Arc::new(
+            move |event: ToolCallEvent,
+                  _context: ExtensionContext|
+                  -> BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>> {
+                let input = event
+                    .input
+                    .get("text")
+                    .and_then(JsValue::as_string)
+                    .cloned()
+                    .unwrap_or_default();
+                gate_observations.lock().unwrap().push(input.clone());
+                if input == "prepared:abort" {
+                    gate_abort_controller.abort(None);
+                    return Box::pin(async { Ok(None) });
+                }
+                if input == "blocked" || input == "prepared:blocked" {
+                    return Box::pin(async {
+                        Ok(Some(ToolCallEventResult {
+                            block: Some(true),
+                            reason: Some("blocked by hook".into()),
+                            ..Default::default()
+                        }))
+                    });
+                }
+                if input != "input" && input != "prepared:input" {
+                    return Box::pin(async { Ok(None) });
+                }
+                let mut updated_input = event.input;
+                updated_input.insert("text".into(), JsValue::String("rewritten".into()));
+                Box::pin(async move {
+                    Ok(Some(ToolCallEventResult {
+                        input: Some(updated_input),
+                        ..Default::default()
+                    }))
+                })
+            },
+        ))
+        .unwrap();
+        api.on_tool_result(Arc::new(
+            move |event: ToolResultEvent,
+                  _context: ExtensionContext|
+                  -> BoxFuture<'static, Result<Option<ToolResultEventResult>, HandlerError>> {
+                let input = event
+                    .input
+                    .get("text")
+                    .and_then(JsValue::as_string)
+                    .cloned()
+                    .unwrap_or_default();
+                let original_result = event
+                    .content
+                    .iter()
+                    .find_map(|content| match content {
+                        TextOrImageContent::Text(content) => Some(content.text.clone()),
+                        TextOrImageContent::Image(_) => None,
+                    })
+                    .unwrap_or_default();
+                let is_error = event.is_error;
+                result_observations.lock().unwrap().push(AfterObservation {
+                    tool_call_id: event.tool_call_id.clone(),
+                    input,
+                    is_error,
+                    original_result,
+                });
+                let outcome = if is_error { "error" } else { "success" };
+                let content = JsString::from(if is_error { "after error" } else { "after success" });
+                Box::pin(async move {
+                    Ok(Some(ToolResultEventResult {
+                        content: Some(vec![TextOrImageContent::Text(pi_ai::types::TextContent::new(content))]),
+                        details: Some(JsValue::from(json!({"hook": outcome}))),
+                        is_error: Some(is_error),
+                        ..Default::default()
+                    }))
+                })
+            },
+        ))
+        .unwrap();
+    })
+    .await
 }
 
 async fn call_programmatic_tool(

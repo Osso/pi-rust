@@ -136,24 +136,7 @@ async fn build_harness_with_runtime_observer(
 ) -> Harness {
     let temp = tempfile::tempdir().expect("temp dir");
     let cwd = temp.path().display().to_string();
-    let faux = Arc::new(faux_provider(RegisterFauxProviderOptions {
-        provider: Some("faux".to_owned()),
-        api: Some("faux".to_owned()),
-        models: Some(vec![FauxModelDefinition {
-            id: "faux-1".to_owned(),
-            name: Some("Faux Model".into()),
-            reasoning: Some(true),
-            input: None,
-            cost: None,
-            context_window: Some(100_000.0),
-            max_tokens: Some(4096.0),
-        }]),
-        ..Default::default()
-    }));
-    let mut credentials = serde_json::Map::new();
-    credentials.insert("faux".to_owned(), json!({"type": "api_key", "key": "faux-key"}));
-    let model_registry = ModelRegistry::in_memory(AuthStorage::in_memory(credentials)).unwrap();
-    scripted_registry::register_scripted_provider(&model_registry, Arc::clone(&faux.provider));
+    let (faux, model_registry) = create_runtime_harness_provider();
 
     let extension_runtime = create_extension_runtime();
     let logs = Arc::new(Mutex::new(Vec::new()));
@@ -171,115 +154,16 @@ async fn build_harness_with_runtime_observer(
         &cwd,
         &temp.path().join("runtime-extension.ts").display().to_string(),
         move |api| {
-            let cwd_logs = Arc::clone(&command_logs);
-            api.register_command(
-                "record-cwd",
-                None,
-                None,
-                Arc::new(move |_, context| {
-                    let cwd_logs = Arc::clone(&cwd_logs);
-                    Box::pin(async move {
-                        cwd_logs
-                            .lock()
-                            .unwrap()
-                            .push(format!("command-cwd:{}", encode_node_utf8(&context.cwd()?)));
-                        Ok(())
-                    })
-                }),
-            )
-            .unwrap();
-            if dynamic_tools {
-                dynamic_tools_example::dynamic_tools_extension(api).unwrap();
-                let live = api.clone();
-                api.register_command(
-                    "register-hello",
-                    None,
-                    None,
-                    Arc::new(move |_, _| {
-                        let live = live.clone();
-                        let command_logs = command_logs.clone();
-                        Box::pin(async move {
-                            hello_example::hello_extension(&live)?;
-                            live.register_command(
-                                "late-session-command",
-                                None,
-                                None,
-                                Arc::new(move |_, _| {
-                                    let command_logs = command_logs.clone();
-                                    Box::pin(async move {
-                                        command_logs.lock().unwrap().push("late command executed".into());
-                                        Ok(())
-                                    })
-                                }),
-                            )?;
-                            Ok(())
-                        })
-                    }),
-                )
-                .unwrap();
-            }
-            api.on_session_before_switch(handler!(
-                pi_coding_agent::core::extensions::SessionBeforeSwitchEvent,
-                [switch_logs, switch_context],
-                |event, ctx| {
-                    *switch_context.lock().unwrap() = Some(ctx);
-                    switch_logs
-                        .lock()
-                        .unwrap()
-                        .push(format!("before_switch:{:?}", event.reason).to_lowercase());
-                    Ok(cancel_switch.then_some(SessionBeforeSwitchResult { cancel: Some(true) }))
-                }
-            ))
-            .unwrap();
-            api.on_session_before_fork(handler!(
-                pi_coding_agent::core::extensions::SessionBeforeForkEvent,
-                [fork_logs],
-                |event, _ctx| {
-                    fork_logs
-                        .lock()
-                        .unwrap()
-                        .push(encode_node_utf8(&js_format!("before_fork:{}", event.entry_id)));
-                    Ok(cancel_fork.then_some(SessionBeforeForkResult {
-                        cancel: Some(true),
-                        skip_conversation_restore: None,
-                    }))
-                }
-            ))
-            .unwrap();
-            api.on_session_shutdown({
-                let shutdown_logs = Arc::clone(&shutdown_logs);
-                let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_observer);
-                move |event: SessionShutdownEvent, ctx: pi_coding_agent::core::extensions::ExtensionContext| {
-                    let shutdown_logs = Arc::clone(&shutdown_logs);
-                    let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_received);
-                    Box::pin(async move {
-                        if event.close_transcript.is_some() {
-                            shutdown_close_transcript_received.store(true, Ordering::SeqCst);
-                        }
-                        shutdown_logs
-                            .lock()
-                            .unwrap()
-                            .push(format!("shutdown:{:?}", event.reason).to_lowercase());
-                        if event.reason == SessionShutdownReason::Fork {
-                            let leaf_id = ctx
-                                .session_manager()?
-                                .get_leaf_id()
-                                .map(|id| encode_node_utf8(&id))
-                                .unwrap_or_else(|| "none".to_owned());
-                            shutdown_logs
-                                .lock()
-                                .unwrap()
-                                .push(format!("shutdown-fork-leaf:{leaf_id}"));
-                        }
-                        Ok(None)
-                    })
-                        as pi_coding_agent::core::extensions::BoxFuture<
-                            'static,
-                            Result<Option<()>, pi_coding_agent::core::extensions::HandlerError>,
-                        >
-                }
-            })
-            .unwrap();
+            register_runtime_commands(api, command_logs, dynamic_tools);
+            register_runtime_switch_and_fork_traces(
+                api,
+                switch_logs,
+                switch_context,
+                fork_logs,
+                cancel_switch,
+                cancel_fork,
+            );
+            register_runtime_shutdown_trace(api, shutdown_logs, shutdown_close_transcript_observer);
         },
     )
     .await;
@@ -301,110 +185,14 @@ async fn build_harness_with_runtime_observer(
     };
     let control_db = Arc::new(temp.path().join("control.db").display().to_string());
 
-    let factory = {
-        let loader = Arc::clone(&loader);
-        let faux = Arc::clone(&faux);
-        let model_registry = model_registry.clone();
-        let control_db = Arc::clone(&control_db);
-        let initial_active_tool_names = initial_active_tool_names.clone();
-        Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
-            if let Some(observer) = &observer {
-                observer(&request);
-            }
-            let loader = Arc::clone(&loader);
-            let faux = Arc::clone(&faux);
-            let model_registry = model_registry.clone();
-            let control_db = Arc::clone(&control_db);
-            let initial_active_tool_names = initial_active_tool_names.clone();
-            Box::pin(async move {
-                let (existing_session, restored_identities) =
-                    request.session_manager.build_session_context_with_identities();
-                let model = faux.get_model(None).expect("faux model");
-                let stream_provider = Arc::clone(&faux.provider);
-                let agent = Agent::new(AgentOptions {
-                    initial_state: Some(AgentInitialState {
-                        model: Some(model),
-                        system_prompt: Some(JsString::default()),
-                        thinking_level: Some(ThinkingLevel::Off),
-                        tools: Some(Vec::new()),
-                        messages: None,
-                    }),
-                    stream_fn: Some(Arc::new(
-                        move |model: Model, context: Context, options: SimpleStreamOptions| {
-                            let provider = Arc::clone(&stream_provider);
-                            Box::pin(async move {
-                                provider
-                                    .stream_simple(model, context, options)
-                                    .map_err(pi_agent_core::agent::AgentError::from)
-                            })
-                        },
-                    )),
-                    ..Default::default()
-                })
-                .expect("agent");
-                if !existing_session.messages.is_empty() && agent.messages().is_empty() {
-                    agent
-                        .set_messages_with_identities(existing_session.messages, restored_identities)
-                        .map_err(|error| error.message().clone())?;
-                }
-                let settings_manager = Arc::new(Mutex::new(SettingsManager::in_memory(
-                    Default::default(),
-                    SettingsManagerCreateOptions::default(),
-                )));
-                let session = AgentSession::new(AgentSessionConfig {
-                    agent,
-                    session_manager: Arc::new(Mutex::new(request.session_manager)),
-                    settings_manager: Arc::clone(&settings_manager),
-                    cwd: request.cwd.clone(),
-                    scoped_models: Vec::new(),
-                    resource_loader: Arc::clone(&loader)
-                        as Arc<dyn pi_coding_agent::core::resource_loader::ResourceLoader>,
-                    model_registry: model_registry.clone(),
-                    initial_active_tool_names: Some(initial_active_tool_names),
-                    allowed_tool_names: None,
-                    excluded_tool_names: None,
-                    permission_prompt_tool: None,
-                    agent_dir: Some(request.agent_dir.clone()),
-                    control_db_path: Some(JsString::from((*control_db).clone())),
-                    base_tools: Vec::<Arc<dyn AgentTool>>::new(),
-                    custom_tool_definitions: Vec::new(),
-                    custom_tools: Vec::<ToolDefinition>::new(),
-                    multi_agent_runtime_role: None,
-                    multi_agent_execution_capability: None,
-                    thinking_phase_timeout_ms: None,
-                    no_supervisor: None,
-                    supervisor_decision_requester: None,
-                    multi_agent_store: None,
-                    multi_agent_agent_id: None,
-                    multi_agent_parent_session_id: None,
-                    multi_agent_requires_agent_id: false,
-                    disable_runtime_coordination_inbound: false,
-                    on_shared_channel_message_delivered: None,
-                    extension_runner_ref: None,
-                    session_start_event: request.session_start_event,
-                })
-                .map_err(|error| error.message().clone())?;
-                Ok(CreateAgentSessionRuntimeResult {
-                    session,
-                    services: AgentSessionServices {
-                        cwd: request.cwd,
-                        agent_dir: request.agent_dir,
-                        auth_storage: model_registry.auth_storage().clone(),
-                        model_registry,
-                        settings_manager,
-                        resource_loader: loader as Arc<dyn pi_coding_agent::core::resource_loader::ResourceLoader>,
-                        diagnostics: Vec::<AgentSessionRuntimeDiagnostic>::new(),
-                    },
-                    diagnostics: Vec::new(),
-                    model_fallback_message: None,
-                })
-            })
-                as pi_ai::request::BoxFuture<
-                    'static,
-                    Result<CreateAgentSessionRuntimeResult, pi_ai::request::CallbackError>,
-                >
-        }) as pi_coding_agent::core::agent_session_runtime::CreateAgentSessionRuntimeFactory
-    };
+    let factory = create_runtime_harness_factory(
+        &loader,
+        &faux,
+        &model_registry,
+        &control_db,
+        observer,
+        &initial_active_tool_names,
+    );
 
     let runtime = create_agent_session_runtime(
         factory,
@@ -424,6 +212,287 @@ async fn build_harness_with_runtime_observer(
         faux,
         _temp: temp,
     }
+}
+
+fn create_runtime_harness_provider() -> (Arc<pi_ai::providers::faux::FauxProviderHandle>, ModelRegistry) {
+    let faux = Arc::new(faux_provider(RegisterFauxProviderOptions {
+        provider: Some("faux".to_owned()),
+        api: Some("faux".to_owned()),
+        models: Some(vec![FauxModelDefinition {
+            id: "faux-1".to_owned(),
+            name: Some("Faux Model".into()),
+            reasoning: Some(true),
+            input: None,
+            cost: None,
+            context_window: Some(100_000.0),
+            max_tokens: Some(4096.0),
+        }]),
+        ..Default::default()
+    }));
+    let mut credentials = serde_json::Map::new();
+    credentials.insert("faux".to_owned(), json!({"type": "api_key", "key": "faux-key"}));
+    let model_registry = ModelRegistry::in_memory(AuthStorage::in_memory(credentials)).unwrap();
+    scripted_registry::register_scripted_provider(&model_registry, Arc::clone(&faux.provider));
+    (faux, model_registry)
+}
+
+fn register_runtime_commands(
+    api: &pi_coding_agent::core::extensions::ExtensionApi,
+    command_logs: Arc<Mutex<Vec<String>>>,
+    dynamic_tools: bool,
+) {
+    let cwd_logs = Arc::clone(&command_logs);
+    api.register_command(
+        "record-cwd",
+        None,
+        None,
+        Arc::new(move |_, context| {
+            let cwd_logs = Arc::clone(&cwd_logs);
+            Box::pin(async move {
+                cwd_logs
+                    .lock()
+                    .unwrap()
+                    .push(format!("command-cwd:{}", encode_node_utf8(&context.cwd()?)));
+                Ok(())
+            })
+        }),
+    )
+    .unwrap();
+    if dynamic_tools {
+        dynamic_tools_example::dynamic_tools_extension(api).unwrap();
+        let live = api.clone();
+        api.register_command(
+            "register-hello",
+            None,
+            None,
+            Arc::new(move |_, _| {
+                let live = live.clone();
+                let command_logs = command_logs.clone();
+                Box::pin(async move {
+                    hello_example::hello_extension(&live)?;
+                    live.register_command(
+                        "late-session-command",
+                        None,
+                        None,
+                        Arc::new(move |_, _| {
+                            let command_logs = command_logs.clone();
+                            Box::pin(async move {
+                                command_logs.lock().unwrap().push("late command executed".into());
+                                Ok(())
+                            })
+                        }),
+                    )?;
+                    Ok(())
+                })
+            }),
+        )
+        .unwrap();
+    }
+}
+
+fn register_runtime_switch_and_fork_traces(
+    api: &pi_coding_agent::core::extensions::ExtensionApi,
+    switch_logs: Arc<Mutex<Vec<String>>>,
+    switch_context: Arc<Mutex<Option<pi_coding_agent::core::extensions::ExtensionContext>>>,
+    fork_logs: Arc<Mutex<Vec<String>>>,
+    cancel_switch: bool,
+    cancel_fork: bool,
+) {
+    api.on_session_before_switch(handler!(
+        pi_coding_agent::core::extensions::SessionBeforeSwitchEvent,
+        [switch_logs, switch_context],
+        |event, ctx| {
+            *switch_context.lock().unwrap() = Some(ctx);
+            switch_logs
+                .lock()
+                .unwrap()
+                .push(format!("before_switch:{:?}", event.reason).to_lowercase());
+            Ok(cancel_switch.then_some(SessionBeforeSwitchResult { cancel: Some(true) }))
+        }
+    ))
+    .unwrap();
+    api.on_session_before_fork(handler!(
+        pi_coding_agent::core::extensions::SessionBeforeForkEvent,
+        [fork_logs],
+        |event, _ctx| {
+            fork_logs
+                .lock()
+                .unwrap()
+                .push(encode_node_utf8(&js_format!("before_fork:{}", event.entry_id)));
+            Ok(cancel_fork.then_some(SessionBeforeForkResult {
+                cancel: Some(true),
+                skip_conversation_restore: None,
+            }))
+        }
+    ))
+    .unwrap();
+}
+
+fn register_runtime_shutdown_trace(
+    api: &pi_coding_agent::core::extensions::ExtensionApi,
+    shutdown_logs: Arc<Mutex<Vec<String>>>,
+    shutdown_close_transcript_observer: Arc<AtomicBool>,
+) {
+    api.on_session_shutdown({
+        let shutdown_logs = Arc::clone(&shutdown_logs);
+        let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_observer);
+        move |event: SessionShutdownEvent, ctx: pi_coding_agent::core::extensions::ExtensionContext| {
+            let shutdown_logs = Arc::clone(&shutdown_logs);
+            let shutdown_close_transcript_received = Arc::clone(&shutdown_close_transcript_received);
+            Box::pin(async move {
+                if event.close_transcript.is_some() {
+                    shutdown_close_transcript_received.store(true, Ordering::SeqCst);
+                }
+                shutdown_logs
+                    .lock()
+                    .unwrap()
+                    .push(format!("shutdown:{:?}", event.reason).to_lowercase());
+                if event.reason == SessionShutdownReason::Fork {
+                    let leaf_id = ctx
+                        .session_manager()?
+                        .get_leaf_id()
+                        .map(|id| encode_node_utf8(&id))
+                        .unwrap_or_else(|| "none".to_owned());
+                    shutdown_logs
+                        .lock()
+                        .unwrap()
+                        .push(format!("shutdown-fork-leaf:{leaf_id}"));
+                }
+                Ok(None)
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<()>, pi_coding_agent::core::extensions::HandlerError>,
+                >
+        }
+    })
+    .unwrap();
+}
+
+fn create_runtime_harness_factory(
+    loader: &Arc<StaticResourceLoader>,
+    faux: &Arc<pi_ai::providers::faux::FauxProviderHandle>,
+    model_registry: &ModelRegistry,
+    control_db: &Arc<String>,
+    observer: Option<RuntimeFactoryObserver>,
+    initial_active_tool_names: &[String],
+) -> CreateAgentSessionRuntimeFactory {
+    let loader = Arc::clone(loader);
+    let faux = Arc::clone(faux);
+    let model_registry = model_registry.clone();
+    let control_db = Arc::clone(control_db);
+    let initial_active_tool_names = initial_active_tool_names.to_vec();
+    Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
+        if let Some(observer) = &observer {
+            observer(&request);
+        }
+        let loader = Arc::clone(&loader);
+        let faux = Arc::clone(&faux);
+        let model_registry = model_registry.clone();
+        let control_db = Arc::clone(&control_db);
+        let initial_active_tool_names = initial_active_tool_names.clone();
+        Box::pin(create_runtime_harness_session(
+            request,
+            loader,
+            faux,
+            model_registry,
+            control_db,
+            initial_active_tool_names,
+        ))
+            as pi_ai::request::BoxFuture<
+                'static,
+                Result<CreateAgentSessionRuntimeResult, pi_ai::request::CallbackError>,
+            >
+    }) as pi_coding_agent::core::agent_session_runtime::CreateAgentSessionRuntimeFactory
+}
+
+async fn create_runtime_harness_session(
+    request: CreateAgentSessionRuntimeOptions,
+    loader: Arc<StaticResourceLoader>,
+    faux: Arc<pi_ai::providers::faux::FauxProviderHandle>,
+    model_registry: ModelRegistry,
+    control_db: Arc<String>,
+    initial_active_tool_names: Vec<String>,
+) -> Result<CreateAgentSessionRuntimeResult, pi_ai::request::CallbackError> {
+    let (existing_session, restored_identities) = request.session_manager.build_session_context_with_identities();
+    let model = faux.get_model(None).expect("faux model");
+    let stream_provider = Arc::clone(&faux.provider);
+    let agent = Agent::new(AgentOptions {
+        initial_state: Some(AgentInitialState {
+            model: Some(model),
+            system_prompt: Some(JsString::default()),
+            thinking_level: Some(ThinkingLevel::Off),
+            tools: Some(Vec::new()),
+            messages: None,
+        }),
+        stream_fn: Some(Arc::new(
+            move |model: Model, context: Context, options: SimpleStreamOptions| {
+                let provider = Arc::clone(&stream_provider);
+                Box::pin(async move {
+                    provider
+                        .stream_simple(model, context, options)
+                        .map_err(pi_agent_core::agent::AgentError::from)
+                })
+            },
+        )),
+        ..Default::default()
+    })
+    .expect("agent");
+    if !existing_session.messages.is_empty() && agent.messages().is_empty() {
+        agent
+            .set_messages_with_identities(existing_session.messages, restored_identities)
+            .map_err(|error| error.message().clone())?;
+    }
+    let settings_manager = Arc::new(Mutex::new(SettingsManager::in_memory(
+        Default::default(),
+        SettingsManagerCreateOptions::default(),
+    )));
+    let session = AgentSession::new(AgentSessionConfig {
+        agent,
+        session_manager: Arc::new(Mutex::new(request.session_manager)),
+        settings_manager: Arc::clone(&settings_manager),
+        cwd: request.cwd.clone(),
+        scoped_models: Vec::new(),
+        resource_loader: Arc::clone(&loader) as Arc<dyn pi_coding_agent::core::resource_loader::ResourceLoader>,
+        model_registry: model_registry.clone(),
+        initial_active_tool_names: Some(initial_active_tool_names),
+        allowed_tool_names: None,
+        excluded_tool_names: None,
+        permission_prompt_tool: None,
+        agent_dir: Some(request.agent_dir.clone()),
+        control_db_path: Some(JsString::from((*control_db).clone())),
+        base_tools: Vec::<Arc<dyn AgentTool>>::new(),
+        custom_tool_definitions: Vec::new(),
+        custom_tools: Vec::<ToolDefinition>::new(),
+        multi_agent_runtime_role: None,
+        multi_agent_execution_capability: None,
+        thinking_phase_timeout_ms: None,
+        no_supervisor: None,
+        supervisor_decision_requester: None,
+        multi_agent_store: None,
+        multi_agent_agent_id: None,
+        multi_agent_parent_session_id: None,
+        multi_agent_requires_agent_id: false,
+        disable_runtime_coordination_inbound: false,
+        on_shared_channel_message_delivered: None,
+        extension_runner_ref: None,
+        session_start_event: request.session_start_event,
+    })
+    .map_err(|error| error.message().clone())?;
+    Ok(CreateAgentSessionRuntimeResult {
+        session,
+        services: AgentSessionServices {
+            cwd: request.cwd,
+            agent_dir: request.agent_dir,
+            auth_storage: model_registry.auth_storage().clone(),
+            model_registry,
+            settings_manager,
+            resource_loader: loader as Arc<dyn pi_coding_agent::core::resource_loader::ResourceLoader>,
+            diagnostics: Vec::<AgentSessionRuntimeDiagnostic>::new(),
+        },
+        diagnostics: Vec::new(),
+        model_fallback_message: None,
+    })
 }
 
 #[test]
@@ -1294,63 +1363,15 @@ async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
     let release_request = Arc::new(tokio::sync::Notify::new());
     let observed_contexts = Arc::new(Mutex::new(Vec::<Vec<Message>>::new()));
 
-    let start_signal = Arc::clone(&request_started);
-    let release_signal = Arc::clone(&release_request);
-    let first_contexts = Arc::clone(&observed_contexts);
-    let relocation_arguments = tool_arguments.clone();
-    let second_contexts = Arc::clone(&observed_contexts);
-    let third_contexts = Arc::clone(&observed_contexts);
-    harness.faux.set_responses(vec![
-        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
-            first_contexts.lock().unwrap().push(context.messages);
-            let start_signal = Arc::clone(&start_signal);
-            let release_signal = Arc::clone(&release_signal);
-            let arguments = relocation_arguments.clone();
-            Box::pin(async move {
-                start_signal.notify_one();
-                release_signal.notified().await;
-                Ok(faux_assistant_message(
-                    faux_tool_call("change_working_directory", arguments, Some("relocate".into())),
-                    FauxAssistantMessageOptions {
-                        stop_reason: Some(StopReason::ToolUse),
-                        ..Default::default()
-                    },
-                ))
-            })
-        })),
-        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
-            second_contexts.lock().unwrap().push(context.messages);
-            let arguments = relocated_end_turn_arguments.clone();
-            Box::pin(async move {
-                Ok(faux_assistant_message(
-                    vec![
-                        faux_text("Done."),
-                        faux_tool_call("end_turn", arguments, Some("relocated-turn-end".into())),
-                    ],
-                    FauxAssistantMessageOptions {
-                        stop_reason: Some(StopReason::ToolUse),
-                        ..Default::default()
-                    },
-                ))
-            })
-        })),
-        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
-            third_contexts.lock().unwrap().push(context.messages);
-            let arguments = follow_up_end_turn_arguments.clone();
-            Box::pin(async move {
-                Ok(faux_assistant_message(
-                    vec![
-                        faux_text("Done."),
-                        faux_tool_call("end_turn", arguments, Some("follow-up-end".into())),
-                    ],
-                    FauxAssistantMessageOptions {
-                        stop_reason: Some(StopReason::ToolUse),
-                        ..Default::default()
-                    },
-                ))
-            })
-        })),
-    ]);
+    install_relocated_follow_up_responses(
+        &harness,
+        &request_started,
+        &release_request,
+        &observed_contexts,
+        &tool_arguments,
+        relocated_end_turn_arguments,
+        follow_up_end_turn_arguments,
+    );
 
     let session = harness.runtime.session();
     let prompt_session = session.clone();
@@ -1412,6 +1433,74 @@ async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
     );
     assert_eq!(harness.faux.state().lock().unwrap().call_count, 3);
     assert_eq!(harness.faux.get_pending_response_count(), 0);
+}
+
+fn install_relocated_follow_up_responses(
+    harness: &Harness,
+    request_started: &Arc<tokio::sync::Notify>,
+    release_request: &Arc<tokio::sync::Notify>,
+    observed_contexts: &Arc<Mutex<Vec<Vec<Message>>>>,
+    tool_arguments: &pi_js_compat::js_json::JsObject,
+    relocated_end_turn_arguments: pi_js_compat::js_json::JsObject,
+    follow_up_end_turn_arguments: pi_js_compat::js_json::JsObject,
+) {
+    let start_signal = Arc::clone(request_started);
+    let release_signal = Arc::clone(release_request);
+    let first_contexts = Arc::clone(observed_contexts);
+    let relocation_arguments = tool_arguments.clone();
+    let second_contexts = Arc::clone(observed_contexts);
+    let third_contexts = Arc::clone(observed_contexts);
+    harness.faux.set_responses(vec![
+        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            first_contexts.lock().unwrap().push(context.messages);
+            let start_signal = Arc::clone(&start_signal);
+            let release_signal = Arc::clone(&release_signal);
+            let arguments = relocation_arguments.clone();
+            Box::pin(async move {
+                start_signal.notify_one();
+                release_signal.notified().await;
+                Ok(faux_assistant_message(
+                    faux_tool_call("change_working_directory", arguments, Some("relocate".into())),
+                    FauxAssistantMessageOptions {
+                        stop_reason: Some(StopReason::ToolUse),
+                        ..Default::default()
+                    },
+                ))
+            })
+        })),
+        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            second_contexts.lock().unwrap().push(context.messages);
+            let arguments = relocated_end_turn_arguments.clone();
+            Box::pin(async move {
+                Ok(faux_assistant_message(
+                    vec![
+                        faux_text("Done."),
+                        faux_tool_call("end_turn", arguments, Some("relocated-turn-end".into())),
+                    ],
+                    FauxAssistantMessageOptions {
+                        stop_reason: Some(StopReason::ToolUse),
+                        ..Default::default()
+                    },
+                ))
+            })
+        })),
+        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            third_contexts.lock().unwrap().push(context.messages);
+            let arguments = follow_up_end_turn_arguments.clone();
+            Box::pin(async move {
+                Ok(faux_assistant_message(
+                    vec![
+                        faux_text("Done."),
+                        faux_tool_call("end_turn", arguments, Some("follow-up-end".into())),
+                    ],
+                    FauxAssistantMessageOptions {
+                        stop_reason: Some(StopReason::ToolUse),
+                        ..Default::default()
+                    },
+                ))
+            })
+        })),
+    ]);
 }
 
 #[tokio::test]
@@ -2246,31 +2335,7 @@ async fn dispose_waits_for_startup_archive_after_teardown_fails() {
     let factory_lock = Arc::clone(&held_connection);
     let factory_session = session.clone();
     let factory_services = services.clone();
-    let factory: CreateAgentSessionRuntimeFactory = Arc::new(move |request| {
-        let db_path = request
-            .session_manager
-            .get_metadata_control_db_path()
-            .expect("runtime has a control database")
-            .clone();
-        let connection = rusqlite::Connection::open(encode_node_utf8(&db_path)).unwrap();
-        connection.execute_batch("PRAGMA journal_mode = DELETE;").unwrap();
-        let journal_mode: String = connection
-            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(journal_mode, "delete");
-        connection.execute_batch("BEGIN EXCLUSIVE;").unwrap();
-        *factory_lock.lock().unwrap() = Some(connection);
-        let session = factory_session.clone();
-        let services = factory_services.clone();
-        Box::pin(async move {
-            Ok(CreateAgentSessionRuntimeResult {
-                session,
-                services,
-                diagnostics: Vec::new(),
-                model_fallback_message: None,
-            })
-        })
-    });
+    let factory = archive_holding_runtime_factory(factory_lock, factory_session, factory_services);
     let runtime = create_agent_session_runtime(factory, &cwd, &cwd, session_manager, None, None)
         .await
         .unwrap();
@@ -2297,6 +2362,38 @@ async fn dispose_waits_for_startup_archive_after_teardown_fails() {
         encode_node_utf8(&result.unwrap_err().message),
         "fixture teardown failure"
     );
+}
+
+fn archive_holding_runtime_factory(
+    factory_lock: Arc<Mutex<Option<rusqlite::Connection>>>,
+    factory_session: AgentSession,
+    factory_services: AgentSessionServices,
+) -> CreateAgentSessionRuntimeFactory {
+    Arc::new(move |request| {
+        let db_path = request
+            .session_manager
+            .get_metadata_control_db_path()
+            .expect("runtime has a control database")
+            .clone();
+        let connection = rusqlite::Connection::open(encode_node_utf8(&db_path)).unwrap();
+        connection.execute_batch("PRAGMA journal_mode = DELETE;").unwrap();
+        let journal_mode: String = connection
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode, "delete");
+        connection.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        *factory_lock.lock().unwrap() = Some(connection);
+        let session = factory_session.clone();
+        let services = factory_services.clone();
+        Box::pin(async move {
+            Ok(CreateAgentSessionRuntimeResult {
+                session,
+                services,
+                diagnostics: Vec::new(),
+                model_fallback_message: None,
+            })
+        })
+    })
 }
 
 #[tokio::test]

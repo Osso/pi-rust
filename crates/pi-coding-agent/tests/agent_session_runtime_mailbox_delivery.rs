@@ -73,43 +73,7 @@ async fn intercept_acceptance_precedes_next_interceptor_and_only_unhandled_messa
         let handler_session_manager = Arc::clone(&session_manager_cell);
         let handler_refs = Arc::clone(&refs_cell);
         let runtime = create_extension_runtime();
-        let factory: ExtensionFactory = Arc::new(move |api| {
-            let trace = Arc::clone(&handler_trace);
-            let session_manager = Arc::clone(&handler_session_manager);
-            let refs = Arc::clone(&handler_refs);
-            api.on_runtime_mailbox(move |event: RuntimeMailboxEvent, _context: ExtensionContext| {
-                let trace = Arc::clone(&trace);
-                let session_manager = Arc::clone(&session_manager);
-                let refs = Arc::clone(&refs);
-                Box::pin(async move {
-                    let session_manager = session_manager.lock().unwrap().as_ref().unwrap().clone();
-                    let entries = lock_session_manager(&session_manager).get_entries();
-                    let accepted_count = refs
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .filter(|store_ref| is_mailbox_store_ref_accepted(&entries, store_ref).unwrap())
-                        .count();
-                    let id = event.message.store_ref.message_id;
-                    trace
-                        .lock()
-                        .unwrap()
-                        .push(json!({"id":id,"acceptedCount":accepted_count}));
-                    Ok(Some(RuntimeMailboxEventResult {
-                        handled: handle_all || id == "first",
-                    }))
-                })
-                    as pi_ai::request::BoxFuture<
-                        'static,
-                        Result<
-                            Option<RuntimeMailboxEventResult>,
-                            pi_coding_agent::core::extensions::types::HandlerError,
-                        >,
-                    >
-            })
-            .unwrap();
-            Box::pin(async { Ok(()) })
-        });
+        let factory = mailbox_interceptor_factory(handler_trace, handler_session_manager, handler_refs, handle_all);
         let bus: Arc<dyn EventBus> = Arc::new(EventBusController::new());
         let extension = load_extension_from_factory(
             factory,
@@ -176,6 +140,48 @@ async fn intercept_acceptance_precedes_next_interceptor_and_only_unhandled_messa
         }
         assert!(!env.session.is_streaming());
     }
+}
+
+fn mailbox_interceptor_factory(
+    handler_trace: Arc<std::sync::Mutex<Vec<Value>>>,
+    handler_session_manager: Arc<std::sync::Mutex<Option<SharedSessionManager>>>,
+    handler_refs: Arc<std::sync::Mutex<Vec<RuntimeMailboxStoreRef>>>,
+    handle_all: bool,
+) -> ExtensionFactory {
+    Arc::new(move |api| {
+        let trace = Arc::clone(&handler_trace);
+        let session_manager = Arc::clone(&handler_session_manager);
+        let refs = Arc::clone(&handler_refs);
+        api.on_runtime_mailbox(move |event: RuntimeMailboxEvent, _context: ExtensionContext| {
+            let trace = Arc::clone(&trace);
+            let session_manager = Arc::clone(&session_manager);
+            let refs = Arc::clone(&refs);
+            Box::pin(async move {
+                let session_manager = session_manager.lock().unwrap().as_ref().unwrap().clone();
+                let entries = lock_session_manager(&session_manager).get_entries();
+                let accepted_count = refs
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|store_ref| is_mailbox_store_ref_accepted(&entries, store_ref).unwrap())
+                    .count();
+                let id = event.message.store_ref.message_id;
+                trace
+                    .lock()
+                    .unwrap()
+                    .push(json!({"id":id,"acceptedCount":accepted_count}));
+                Ok(Some(RuntimeMailboxEventResult {
+                    handled: handle_all || id == "first",
+                }))
+            })
+                as pi_ai::request::BoxFuture<
+                    'static,
+                    Result<Option<RuntimeMailboxEventResult>, pi_coding_agent::core::extensions::types::HandlerError>,
+                >
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    })
 }
 
 #[tokio::test(start_paused = true)]
@@ -470,43 +476,7 @@ async fn detached_completion_mail_is_persisted_once_for_frozen_session_reader() 
         .publish_lifecycle_coordinator_snapshot(&agent)
         .expect("publish terminal child snapshot");
 
-    for message_id in ["detached-completion-one", "detached-completion-two"] {
-        let session_file = session_path(&env);
-        upsert_multi_agent_mailbox_message(
-            &env.control_db,
-            &session_file,
-            message_id,
-            &pi_js_compat::js_json!({
-                "body": "Detached worker completed",
-                "fromAgentId": child_id,
-                "id": message_id,
-                "kind": "message",
-                "status": "pending",
-                "toAgentId": "agent_1"
-            }),
-        )
-        .expect("persist mailbox message");
-        enqueue_runtime_mailbox_message(
-            &env.control_db,
-            &EnqueueRuntimeMailboxMessageInput {
-                recipient_host: None,
-                kind: RuntimeMailboxMessageKind::Message,
-                recipient: RuntimeMailboxAddress {
-                    agent_id: Some("agent_1".into()),
-                    session_id: session_id(&env),
-                },
-                sender: RuntimeMailboxAddress {
-                    agent_id: Some(child_id.clone()),
-                    session_id: session_id(&env),
-                },
-                store_ref: RuntimeMailboxStoreRef {
-                    message_id: message_id.into(),
-                    session_path: session_file,
-                },
-            },
-        )
-        .expect("enqueue runtime mailbox message");
-    }
+    enqueue_duplicate_detached_completion(&env, &child_id);
     env.faux.set_responses(vec![
         faux_assistant_message("completion received", Default::default()).into(),
     ]);
@@ -533,6 +503,46 @@ async fn detached_completion_mail_is_persisted_once_for_frozen_session_reader() 
         frozen_read["output"]["dataJson"], expected["output"]["dataJson"],
         "frozen SessionManager must read the Rust-written completion entry exactly"
     );
+}
+
+fn enqueue_duplicate_detached_completion(env: &TestEnv, child_id: &JsString) {
+    for message_id in ["detached-completion-one", "detached-completion-two"] {
+        let session_file = session_path(env);
+        upsert_multi_agent_mailbox_message(
+            &env.control_db,
+            &session_file,
+            message_id,
+            &pi_js_compat::js_json!({
+                "body": "Detached worker completed",
+                "fromAgentId": child_id,
+                "id": message_id,
+                "kind": "message",
+                "status": "pending",
+                "toAgentId": "agent_1"
+            }),
+        )
+        .expect("persist mailbox message");
+        enqueue_runtime_mailbox_message(
+            &env.control_db,
+            &EnqueueRuntimeMailboxMessageInput {
+                recipient_host: None,
+                kind: RuntimeMailboxMessageKind::Message,
+                recipient: RuntimeMailboxAddress {
+                    agent_id: Some("agent_1".into()),
+                    session_id: session_id(env),
+                },
+                sender: RuntimeMailboxAddress {
+                    agent_id: Some(child_id.clone()),
+                    session_id: session_id(env),
+                },
+                store_ref: RuntimeMailboxStoreRef {
+                    message_id: message_id.into(),
+                    session_path: session_file,
+                },
+            },
+        )
+        .expect("enqueue runtime mailbox message");
+    }
 }
 
 #[tokio::test(start_paused = true)]
