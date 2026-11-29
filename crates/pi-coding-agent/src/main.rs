@@ -589,10 +589,13 @@ async fn create_runtime(
 
     let cli_thinking_override = parsed.thinking.is_some() || cli_thinking_from_model;
     if cli_thinking_override {
+        // set_thinking_level saves only on change; the session already started at this level.
+        let level = result.session.thinking_level();
         result
             .session
-            .set_thinking_level(result.session.thinking_level())
-            .map_err(|error| pi_js_compat::js_json::encode_node_utf8(error.message()))?;
+            .session_manager()
+            .set_session_thinking_level(&level.as_str().into())
+            .map_err(|error| error.to_string())?;
     }
 
     let model_fallback_message = result.model_fallback_message;

@@ -81,3 +81,5 @@ Debug REPL remains the existing approved gap; Windows-only branches and adversar
 Bug hunt 2026-11-28: empty `--session-dir`/`PI_CODING_AGENT_SESSION_DIR` fall through to settings.sessionDir (frozen main.ts:1027-1031 truthiness). Proof: `empty_session_dir_flag_and_env_fall_through_to_the_configured_directory_like_frozen`.
 
 The no-model fallback warning stays: the frozen CLI prints it (differential `provider_without_model_error_matches_pinned_cli`); a bug-hunt claim to the contrary was refuted 2026-11-28.
+
+Delta audit 2026-11-29: an explicit startup thinking level (--thinking or a model suffix) is written to session metadata even when unchanged (88cd3c867). Proof: `cli_model_thinking_suffix_is_saved_to_the_session`.

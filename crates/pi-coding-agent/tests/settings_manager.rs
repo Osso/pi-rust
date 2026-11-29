@@ -193,8 +193,15 @@ fn save_keeps_a_settings_file_that_became_empty() {
     manager.set_default_thinking_level(pi_agent_core::harness::ThinkingLevel::High);
     manager.flush();
 
-    assert_eq!(fs::read_to_string(workspace.agent_dir.join("settings.json")).unwrap(), "");
-    assert_eq!(manager.drain_errors().len(), 1, "the empty file is reported as invalid JSON");
+    assert_eq!(
+        fs::read_to_string(workspace.agent_dir.join("settings.json")).unwrap(),
+        ""
+    );
+    assert_eq!(
+        manager.drain_errors().len(),
+        1,
+        "the empty file is reported as invalid JSON"
+    );
 }
 
 #[test]

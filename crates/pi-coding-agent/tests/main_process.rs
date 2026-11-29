@@ -1252,3 +1252,37 @@ fn invalid_builtin_theme_differential() {
     assert_eq!(rust_line, ts_line, "theme parse error must match the pinned CLI");
     assert_eq!(rust.code, 1, "Rust exits with the TypeScript exit code");
 }
+
+#[test]
+fn cli_model_thinking_suffix_is_saved_to_the_session() {
+    use pi_coding_agent::core::session_control_db::{get_control_db_path, list_session_metadata};
+    use pi_js_compat::js_json::JsString;
+
+    let lock = source_lock();
+    let fixture = fixture(&lock);
+    let port = spawn_sse_server();
+    let models = serde_json::json!({"providers": {"demo": {
+        "baseUrl": format!("http://127.0.0.1:{port}/v1"),
+        "api": "openai-completions",
+        "models": [{"id": "demo-model", "name": "Demo", "reasoning": true, "input": ["text"],
+            "contextWindow": 64000, "maxTokens": 4096}],
+    }}});
+    std::fs::write(fixture.agent_dir.join("models.json"), models.to_string()).expect("models.json");
+
+    let output = run_rust(
+        &fixture,
+        &[
+            "--print",
+            "--model",
+            "demo/demo-model:high",
+            "--api-key",
+            "test",
+            "hello",
+        ],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let control_db = get_control_db_path(JsString::from(fixture.state_dir.to_str().expect("state dir")));
+    let metadata = list_session_metadata(control_db).expect("session metadata");
+    let levels: Vec<_> = metadata.iter().map(|session| session.thinking_level.clone()).collect();
+    assert_eq!(levels, [Some("high".to_owned())]);
+}
