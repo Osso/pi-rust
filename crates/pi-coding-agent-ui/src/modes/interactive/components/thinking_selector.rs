@@ -16,7 +16,7 @@ const THINKING_SELECT_LIST_LAYOUT: SelectListLayoutOptions = SelectListLayoutOpt
     truncate_primary: None,
 };
 
-fn level_description(level: ThinkingLevel) -> &'static str {
+pub(crate) fn level_description(level: ThinkingLevel) -> &'static str {
     match level {
         ThinkingLevel::Off => "No reasoning",
         ThinkingLevel::Minimal => "Very brief reasoning (~1k tokens)",

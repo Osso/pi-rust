@@ -164,7 +164,7 @@ async fn listen_with_stale_socket_recovery(socket_path: &JsString) -> Result<Uni
     }
 }
 
-async fn socket_accepts_connections(socket_path: &JsString) -> Result<bool, JsString> {
+pub(crate) async fn socket_accepts_connections(socket_path: &JsString) -> Result<bool, JsString> {
     match UnixStream::connect(encode_node_utf8(socket_path)).await {
         Ok(stream) => {
             drop(stream);

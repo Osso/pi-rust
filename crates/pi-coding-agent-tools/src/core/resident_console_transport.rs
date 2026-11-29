@@ -18,6 +18,7 @@ use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::supervisor::request_wake::socket_accepts_connections;
 use crate::utils::private_paths::{remove_socket_file_if_present, set_private_socket_mode};
 
 pub const RESIDENT_CONSOLE_PROTOCOL_VERSION: u32 = 1;
@@ -485,24 +486,6 @@ async fn listen_with_stale_socket_recovery(socket_path: &JsString, label: &str) 
             }
             remove_socket_file_if_present(Path::new(&encode_node_utf8(socket_path)));
             UnixListener::bind(encode_node_utf8(socket_path)).map_err(|error| JsString::from(error.to_string()))
-        }
-        Err(error) => Err(error.to_string().into()),
-    }
-}
-
-async fn socket_accepts_connections(socket_path: &JsString) -> Result<bool, JsString> {
-    match UnixStream::connect(encode_node_utf8(socket_path)).await {
-        Ok(stream) => {
-            drop(stream);
-            Ok(true)
-        }
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
-            ) =>
-        {
-            Ok(false)
         }
         Err(error) => Err(error.to_string().into()),
     }

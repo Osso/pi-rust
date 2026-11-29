@@ -29,19 +29,6 @@ const SETTINGS_SUBMENU_SELECT_LIST_LAYOUT: SelectListLayoutOptions = SelectListL
     truncate_primary: None,
 };
 
-fn thinking_description(level: ThinkingLevel) -> &'static str {
-    match level {
-        ThinkingLevel::Off => "No reasoning",
-        ThinkingLevel::Minimal => "Very brief reasoning (~1k tokens)",
-        ThinkingLevel::Low => "Light reasoning (~2k tokens)",
-        ThinkingLevel::Medium => "Moderate reasoning (~8k tokens)",
-        ThinkingLevel::High => "Deep reasoning (~16k tokens)",
-        ThinkingLevel::XHigh => "Extra-high reasoning (~32k tokens)",
-        ThinkingLevel::Max => "Maximum reasoning depth",
-        ThinkingLevel::Ultra => "Maximum reasoning with automatic delegation",
-    }
-}
-
 fn default_project_trust_label(value: DefaultProjectTrust) -> &'static str {
     match value {
         DefaultProjectTrust::Ask => "Ask",
@@ -909,7 +896,8 @@ fn base_items(
                 let options: Vec<SelectItem> = thinking_levels
                     .iter()
                     .map(|level| {
-                        SelectItem::new(level.as_str(), level.as_str()).with_description(thinking_description(*level))
+                        SelectItem::new(level.as_str(), level.as_str())
+                            .with_description(super::thinking_selector::level_description(*level))
                     })
                     .collect();
                 let on_change = callbacks_for_thinking.on_thinking_level_change.clone();

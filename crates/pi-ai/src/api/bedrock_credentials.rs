@@ -13,7 +13,7 @@ use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 
-use crate::api::bedrock_sigv4::AwsCredentials;
+use crate::api::bedrock_sigv4::{AwsCredentials, aws_escape_uri};
 use crate::request::{BoxFuture, CallbackError, Fetch, HttpRequest};
 use crate::types::ProviderEnv;
 use crate::utils::provider_env::get_provider_env_value;
@@ -136,8 +136,8 @@ async fn resolve_sso_credentials(
     let url = format!(
         "https://portal.sso.{}/federation/credentials?role_name={}&account_id={}",
         settings.region,
-        percent_encode(&settings.role_name),
-        percent_encode(&settings.account_id)
+        aws_escape_uri(&settings.role_name),
+        aws_escape_uri(&settings.account_id)
     );
     let request = HttpRequest {
         method: "GET".to_owned(),
@@ -210,23 +210,6 @@ fn sso_token_path(cache_key: &str) -> Result<PathBuf, CallbackError> {
 }
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
-
-fn percent_encode(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                encoded.push(byte as char);
-            }
-            _ => {
-                encoded.push('%');
-                encoded.push(HEX[(byte >> 4) as usize] as char);
-                encoded.push(HEX[(byte & 0x0f) as usize] as char);
-            }
-        }
-    }
-    encoded
-}
 
 #[derive(Debug, Default)]
 struct SharedFiles {
