@@ -538,20 +538,6 @@ fn list_scoped_models(ctx: &ExtensionContext) -> Result<Value, HandlerError> {
     Ok(Value::Array(models))
 }
 
-fn parse_thinking_level(value: &JsString) -> Option<ThinkingLevel> {
-    match value.to_utf8().as_deref() {
-        Ok("off") => Some(ThinkingLevel::Off),
-        Ok("minimal") => Some(ThinkingLevel::Minimal),
-        Ok("low") => Some(ThinkingLevel::Low),
-        Ok("medium") => Some(ThinkingLevel::Medium),
-        Ok("high") => Some(ThinkingLevel::High),
-        Ok("xhigh") => Some(ThinkingLevel::XHigh),
-        Ok("max") => Some(ThinkingLevel::Max),
-        Ok("ultra") => Some(ThinkingLevel::Ultra),
-        _ => None,
-    }
-}
-
 async fn set_session_model(
     params: Option<&Value>,
     pi: &ExtensionApi,
@@ -575,11 +561,18 @@ async fn set_session_model(
         return Err(HandlerError::new("pi.models.set requires a non-empty id"));
     }
     let thinking_level = match record.get("thinkingLevel") {
-        Some(Value::String(value)) => Some(parse_thinking_level(value).ok_or_else(|| {
-            HandlerError::new(
-                "pi.models.set thinkingLevel must be off, minimal, low, medium, high, xhigh, max, or ultra",
-            )
-        })?),
+        Some(Value::String(value)) => Some(
+            value
+                .to_utf8()
+                .ok()
+                .as_deref()
+                .and_then(ThinkingLevel::parse)
+                .ok_or_else(|| {
+                    HandlerError::new(
+                        "pi.models.set thinkingLevel must be off, minimal, low, medium, high, xhigh, max, or ultra",
+                    )
+                })?,
+        ),
         Some(_) => {
             return Err(HandlerError::new(
                 "pi.models.set thinkingLevel must be off, minimal, low, medium, high, xhigh, max, or ultra",

@@ -31,21 +31,11 @@ where
     TGoal: Clone + Send + Sync + 'static,
 {
     pub fn clear_session(&self, session_id: &JsString) {
-        let timer = self
-            .timers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(session_id);
-        if let Some(timer) = timer {
-            timer.abort();
-        }
+        super::abort_session_timer(&self.timers, session_id);
     }
 
     pub fn clear_all(&self) {
-        let mut timers = self.timers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (_, timer) in timers.drain() {
-            timer.abort();
-        }
+        super::abort_all_timers(&self.timers);
     }
 
     pub fn schedule(&self, ctx: ExtensionContext, goal: TGoal) {

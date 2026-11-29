@@ -11,16 +11,7 @@ pub use crate::core::permissions::presets::ApprovalPresetName;
 use crate::core::permissions::presets::{approval_preset_for_policy, is_approval_preset_name};
 use crate::utils::chalk::Chalk;
 
-const VALID_THINKING_LEVELS: [ThinkingLevel; 8] = [
-    ThinkingLevel::Off,
-    ThinkingLevel::Minimal,
-    ThinkingLevel::Low,
-    ThinkingLevel::Medium,
-    ThinkingLevel::High,
-    ThinkingLevel::XHigh,
-    ThinkingLevel::Max,
-    ThinkingLevel::Ultra,
-];
+const VALID_THINKING_LEVELS: [ThinkingLevel; 8] = ThinkingLevel::ALL;
 
 pub fn is_valid_thinking_level(level: &str) -> bool {
     VALID_THINKING_LEVELS
@@ -29,10 +20,7 @@ pub fn is_valid_thinking_level(level: &str) -> bool {
 }
 
 pub fn parse_thinking_level(level: &str) -> Option<ThinkingLevel> {
-    VALID_THINKING_LEVELS
-        .iter()
-        .copied()
-        .find(|valid_level| valid_level.as_str() == level)
+    ThinkingLevel::parse(level)
 }
 
 /// `Mode` output mode.

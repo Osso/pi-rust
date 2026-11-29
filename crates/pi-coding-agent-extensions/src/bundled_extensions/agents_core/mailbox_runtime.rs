@@ -92,57 +92,36 @@ pub fn contact_parent_schema() -> serde_json::Value {
     })
 }
 
+/// `contact_parent` fields plus the target fields, in frozen key order.
 pub fn send_agent_message_schema() -> serde_json::Value {
-    schema_json!({
-        "type": "object",
-        "required": [
-            "body",
-            "toAgentId"
-        ],
-        "properties": {
-            "body": {
-                "type": "string",
-                "minLength": 1,
-                "pattern": "\\S",
-                "description": "Required nonblank message body, sent verbatim. Independent of assistant text or reasoning."
-            },
-            "fileRefs": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "required": [
-                        "path"
-                    ],
-                    "properties": {
-                        "path": {
-                            "type": "string"
-                        },
-                        "label": {
-                            "type": "string"
-                        }
-                    }
-                },
-                "description": "Optional file references to attach."
-            },
-            "threadId": {
-                "type": "string",
-                "description": "Optional thread identifier for conversation correlation."
-            },
-            "toAgentId": {
-                "type": "string",
-                "description": "Target agent ID, or 'main' when sending to another session's main thread."
-            },
-            "toHost": {
-                "type": "string",
-                "description": "Target hostname for a session on another host; requires toSessionId. Omit for local delivery."
-            },
-            "toSessionId": {
-                "type": "string",
-                "description": "Optional target session ID for direct cross-session mailbox delivery."
-            }
-        },
-        "additionalProperties": false
-    })
+    let mut schema = contact_parent_schema();
+    schema["required"]
+        .as_array_mut()
+        .expect("contact_parent schema has a required array")
+        .push("toAgentId".into());
+    let properties = schema["properties"]
+        .as_object_mut()
+        .expect("contact_parent schema has properties");
+    for (name, description) in [
+        (
+            "toAgentId",
+            "Target agent ID, or 'main' when sending to another session's main thread.",
+        ),
+        (
+            "toHost",
+            "Target hostname for a session on another host; requires toSessionId. Omit for local delivery.",
+        ),
+        (
+            "toSessionId",
+            "Optional target session ID for direct cross-session mailbox delivery.",
+        ),
+    ] {
+        properties.insert(
+            name.to_owned(),
+            serde_json::json!({ "type": "string", "description": description }),
+        );
+    }
+    schema
 }
 
 fn mailbox_kind(kind: MailboxMessageKindValue) -> RuntimeMailboxMessageKind {

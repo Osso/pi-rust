@@ -607,20 +607,6 @@ fn create_child_session_manager(
     Ok((parent.session_file, session_manager))
 }
 
-fn parse_thinking_level(value: &str) -> Option<ThinkingLevel> {
-    match value {
-        "off" => Some(ThinkingLevel::Off),
-        "minimal" => Some(ThinkingLevel::Minimal),
-        "low" => Some(ThinkingLevel::Low),
-        "medium" => Some(ThinkingLevel::Medium),
-        "high" => Some(ThinkingLevel::High),
-        "xhigh" => Some(ThinkingLevel::XHigh),
-        "max" => Some(ThinkingLevel::Max),
-        "ultra" => Some(ThinkingLevel::Ultra),
-        _ => None,
-    }
-}
-
 struct ChildAgentProfile {
     model: Option<pi_ai::types::Model>,
     thinking_level: Option<ThinkingLevel>,
@@ -641,7 +627,7 @@ fn resolve_child_agent_profile(agent: &AgentSnapshot, ctx: &ExtensionContext) ->
         .model
         .as_ref()
         .and_then(|model| model.thinking_level.as_deref())
-        .and_then(parse_thinking_level);
+        .and_then(ThinkingLevel::parse);
     let profile = ctx
         .settings_manager()
         .map_err(|error| error.message)?

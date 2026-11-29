@@ -12,7 +12,6 @@ use pi_ai::types::Model;
 use pi_js_compat::minimatch::{MinimatchOptions, minimatch};
 use pi_js_compat::{js_format, js_json::JsString};
 
-use crate::cli::args::is_valid_thinking_level;
 use crate::core::defaults::DEFAULT_THINKING_LEVEL;
 use crate::core::model_registry::ModelRegistry;
 
@@ -155,25 +154,7 @@ fn has_date_suffix(id: &str) -> bool {
 }
 
 fn parse_thinking_level(value: &JsString) -> Option<ThinkingLevel> {
-    let scalar = match value.to_utf8() {
-        Ok(scalar) => scalar,
-        Err(_) => return None,
-    };
-    let value = scalar.as_str();
-    if !is_valid_thinking_level(value) {
-        return None;
-    }
-    Some(match value {
-        "off" => ThinkingLevel::Off,
-        "minimal" => ThinkingLevel::Minimal,
-        "low" => ThinkingLevel::Low,
-        "medium" => ThinkingLevel::Medium,
-        "high" => ThinkingLevel::High,
-        "xhigh" => ThinkingLevel::XHigh,
-        "max" => ThinkingLevel::Max,
-        "ultra" => ThinkingLevel::Ultra,
-        _ => return None,
-    })
+    value.to_utf8().ok().as_deref().and_then(ThinkingLevel::parse)
 }
 
 /// Finds an exact model reference: canonical `provider/model`, explicit

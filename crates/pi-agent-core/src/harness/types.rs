@@ -120,6 +120,18 @@ pub enum ThinkingLevel {
 }
 
 impl ThinkingLevel {
+    /// Every level, lowest first (TypeScript `VALID_THINKING_LEVELS` order).
+    pub const ALL: [Self; 8] = [
+        Self::Off,
+        Self::Minimal,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::XHigh,
+        Self::Max,
+        Self::Ultra,
+    ];
+
     /// Returns the exact TypeScript source literal.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -132,6 +144,11 @@ impl ThinkingLevel {
             Self::Max => "max",
             Self::Ultra => "ultra",
         }
+    }
+
+    /// Parses an exact TypeScript source literal; any other text is `None`.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.as_str() == value)
     }
 }
 

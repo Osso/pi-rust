@@ -3925,22 +3925,16 @@ impl InteractiveMode {
 
     /// `stopRetryLoader`.
     fn stop_retry_loader(&self) {
-        let Some(loader) = self.interaction.retry_loader.borrow_mut().take() else {
-            return;
-        };
-        if let Some(loader) = loader
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<Loader>())
-        {
-            loader.stop();
-        }
-        self.status_container.borrow_mut().remove_child(&loader);
+        self.stop_status_loader(&self.interaction.retry_loader);
     }
 
     /// Stops the compaction loader and clears its status row.
     fn stop_auto_compaction_loader(&self) {
-        let Some(loader) = self.interaction.auto_compaction_loader.borrow_mut().take() else {
+        self.stop_status_loader(&self.interaction.auto_compaction_loader);
+    }
+
+    fn stop_status_loader(&self, slot: &RefCell<Option<ComponentRef>>) {
+        let Some(loader) = slot.borrow_mut().take() else {
             return;
         };
         if let Some(loader) = loader

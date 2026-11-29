@@ -28,6 +28,7 @@ pub mod wait_status;
 pub use index::{goal_extension_factory, install_goal_extension};
 
 use crate::core::extensions::ExtensionRegistry;
+use pi_js_compat::js_json::JsString;
 
 /// Registers `<first-party:goal>` with default options.
 pub fn register(registry: &mut ExtensionRegistry) {
@@ -35,4 +36,25 @@ pub fn register(registry: &mut ExtensionRegistry) {
         "<first-party:goal>",
         goal_extension_factory(goal_types::GoalExtensionOptions::default()),
     );
+}
+
+type SessionTimers = std::sync::Mutex<std::collections::HashMap<JsString, tokio::task::JoinHandle<()>>>;
+
+/// Removes one session's timer under the lock, then aborts it after the lock is released.
+fn abort_session_timer(timers: &SessionTimers, session_id: &JsString) {
+    let timer = timers
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(session_id);
+    if let Some(timer) = timer {
+        timer.abort();
+    }
+}
+
+/// Drains and aborts every timer while holding the lock.
+fn abort_all_timers(timers: &SessionTimers) {
+    let mut timers = timers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (_, timer) in timers.drain() {
+        timer.abort();
+    }
 }
