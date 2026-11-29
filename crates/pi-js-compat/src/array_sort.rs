@@ -8,6 +8,8 @@
 //! Pinned V8 TimSort for comparators that can be inconsistent (Date NaN).
 //! Keep ordinary Rust stable sort for consistent comparators.
 
+use std::ops::ControlFlow;
+
 const MIN_GALLOP_WINS: usize = 7;
 const MIN_RUN_THRESHOLD: usize = 64;
 const BINARY_INSERTION_THRESHOLD: usize = 8;
@@ -212,38 +214,17 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
             true
         } else {
             'merge: loop {
-                let mut wins_a = 0;
-                let mut wins_b = 0;
-                loop {
-                    let order = compare_sign(&mut self.compare, self.work[cursor_b], temp[cursor_temp]);
-                    if order < 0 {
-                        self.work[destination] = self.work[cursor_b];
-                        destination += 1;
-                        cursor_b += 1;
-                        wins_b += 1;
-                        length_b -= 1;
-                        wins_a = 0;
-                        if length_b == 0 {
-                            break 'merge false;
-                        }
-                        if wins_b >= min_gallop {
-                            break;
-                        }
-                    } else {
-                        self.work[destination] = temp[cursor_temp];
-                        destination += 1;
-                        cursor_temp += 1;
-                        wins_a += 1;
-                        length_a -= 1;
-                        wins_b = 0;
-                        if length_a == 1 {
-                            break 'merge true;
-                        }
-                        if wins_a >= min_gallop {
-                            break;
-                        }
-                    }
-                }
+                let (mut wins_a, mut wins_b) = match self.merge_low_until_gallop(
+                    &temp,
+                    &mut destination,
+                    &mut cursor_temp,
+                    &mut cursor_b,
+                    &mut length_a,
+                    &mut length_b,
+                ) {
+                    ControlFlow::Break(copy_run) => break 'merge copy_run,
+                    ControlFlow::Continue(wins) => wins,
+                };
                 min_gallop += 1;
                 let mut first_iteration = true;
                 while wins_a >= MIN_GALLOP_WINS || wins_b >= MIN_GALLOP_WINS || first_iteration {
@@ -317,42 +298,17 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
             true
         } else {
             'merge: loop {
-                let mut wins_a = 0;
-                let mut wins_b = 0;
-                loop {
-                    let order = compare_sign(
-                        &mut self.compare,
-                        temp[cursor_temp as usize],
-                        self.work[cursor_a as usize],
-                    );
-                    if order < 0 {
-                        self.work[destination as usize] = self.work[cursor_a as usize];
-                        destination -= 1;
-                        cursor_a -= 1;
-                        wins_a += 1;
-                        length_a -= 1;
-                        wins_b = 0;
-                        if length_a == 0 {
-                            break 'merge false;
-                        }
-                        if wins_a >= min_gallop {
-                            break;
-                        }
-                    } else {
-                        self.work[destination as usize] = temp[cursor_temp as usize];
-                        destination -= 1;
-                        cursor_temp -= 1;
-                        wins_b += 1;
-                        length_b -= 1;
-                        wins_a = 0;
-                        if length_b == 1 {
-                            break 'merge true;
-                        }
-                        if wins_b >= min_gallop {
-                            break;
-                        }
-                    }
-                }
+                let (mut wins_a, mut wins_b) = match self.merge_high_until_gallop(
+                    &temp,
+                    &mut destination,
+                    &mut cursor_temp,
+                    &mut cursor_a,
+                    &mut length_a,
+                    &mut length_b,
+                ) {
+                    ControlFlow::Break(copy_run) => break 'merge copy_run,
+                    ControlFlow::Continue(wins) => wins,
+                };
                 min_gallop += 1;
                 let mut first_iteration = true;
                 while wins_a >= MIN_GALLOP_WINS || wins_b >= MIN_GALLOP_WINS || first_iteration {
@@ -422,16 +378,117 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
             }
         };
         if copy_a {
-            destination -= length_a as isize;
-            cursor_a -= length_a as isize;
-            let source = (cursor_a + 1) as usize;
-            self.work
-                .copy_within(source..source + length_a, (destination + 1) as usize);
-            self.work[destination as usize] = temp[cursor_temp as usize];
+            self.copy_remaining_high_a(&temp, destination, cursor_a, cursor_temp, length_a);
         } else if length_b > 0 {
             let target = (destination - (length_b as isize - 1)) as usize;
             self.work[target..target + length_b].copy_from_slice(&temp[..length_b]);
         }
+    }
+
+    fn merge_low_until_gallop(
+        &mut self,
+        temp: &[usize],
+        destination: &mut usize,
+        cursor_temp: &mut usize,
+        cursor_b: &mut usize,
+        length_a: &mut usize,
+        length_b: &mut usize,
+    ) -> ControlFlow<bool, (usize, usize)> {
+        let mut wins_a = 0;
+        let mut wins_b = 0;
+        loop {
+            let order = compare_sign(&mut self.compare, self.work[*cursor_b], temp[*cursor_temp]);
+            if order < 0 {
+                self.work[*destination] = self.work[*cursor_b];
+                *destination += 1;
+                *cursor_b += 1;
+                wins_b += 1;
+                *length_b -= 1;
+                wins_a = 0;
+                if *length_b == 0 {
+                    return ControlFlow::Break(false);
+                }
+                if wins_b >= self.min_gallop {
+                    return ControlFlow::Continue((wins_a, wins_b));
+                }
+            } else {
+                self.work[*destination] = temp[*cursor_temp];
+                *destination += 1;
+                *cursor_temp += 1;
+                wins_a += 1;
+                *length_a -= 1;
+                wins_b = 0;
+                if *length_a == 1 {
+                    return ControlFlow::Break(true);
+                }
+                if wins_a >= self.min_gallop {
+                    return ControlFlow::Continue((wins_a, wins_b));
+                }
+            }
+        }
+    }
+
+    fn merge_high_until_gallop(
+        &mut self,
+        temp: &[usize],
+        destination: &mut isize,
+        cursor_temp: &mut isize,
+        cursor_a: &mut isize,
+        length_a: &mut usize,
+        length_b: &mut usize,
+    ) -> ControlFlow<bool, (usize, usize)> {
+        let mut wins_a = 0;
+        let mut wins_b = 0;
+        loop {
+            let order = compare_sign(
+                &mut self.compare,
+                temp[(*cursor_temp) as usize],
+                self.work[(*cursor_a) as usize],
+            );
+            if order < 0 {
+                self.work[(*destination) as usize] = self.work[(*cursor_a) as usize];
+                *destination -= 1;
+                *cursor_a -= 1;
+                wins_a += 1;
+                *length_a -= 1;
+                wins_b = 0;
+                if *length_a == 0 {
+                    return ControlFlow::Break(false);
+                }
+                if wins_a >= self.min_gallop {
+                    return ControlFlow::Continue((wins_a, wins_b));
+                }
+            } else {
+                self.work[(*destination) as usize] = temp[(*cursor_temp) as usize];
+                *destination -= 1;
+                *cursor_temp -= 1;
+                wins_b += 1;
+                *length_b -= 1;
+                wins_a = 0;
+                if *length_b == 1 {
+                    return ControlFlow::Break(true);
+                }
+                if wins_b >= self.min_gallop {
+                    return ControlFlow::Continue((wins_a, wins_b));
+                }
+            }
+        }
+    }
+
+    fn copy_remaining_high_a(
+        &mut self,
+        temp: &[usize],
+        mut destination: isize,
+        mut cursor_a: isize,
+        cursor_temp: isize,
+        length_a: usize,
+    ) {
+        destination -= length_a as isize;
+        cursor_a -= length_a as isize;
+        let source = (cursor_a + 1) as usize;
+        self.work
+            .copy_within(source..source + length_a, (destination + 1) as usize);
+        self.work[destination as usize] = temp[cursor_temp as usize];
     }
 }
 

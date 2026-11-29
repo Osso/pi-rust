@@ -121,11 +121,29 @@ pub(crate) fn parse_class(glob: &[u16], position: usize) -> ParsedClass {
             magic: false,
         };
     }
+    render_class(
+        ranges,
+        negs,
+        negate,
+        uflag,
+        end_position - position,
+        glob.len() - position,
+    )
+}
+
+fn render_class(
+    ranges: Vec<JsString>,
+    negs: Vec<JsString>,
+    negate: bool,
+    uflag: bool,
+    consumed: usize,
+    invalid_consumed: usize,
+) -> ParsedClass {
     if ranges.is_empty() && negs.is_empty() {
         return ParsedClass {
             source: JsString::from("$."),
             needs_uflag: false,
-            consumed: glob.len() - position,
+            consumed: invalid_consumed,
             magic: true,
         };
     }
@@ -140,7 +158,7 @@ pub(crate) fn parse_class(glob: &[u16], position: usize) -> ParsedClass {
             return ParsedClass {
                 source: regexp_escape(&JsString::from_utf16(vec![single])),
                 needs_uflag: false,
-                consumed: end_position - position,
+                consumed,
                 magic: false,
             };
         }
@@ -185,7 +203,7 @@ pub(crate) fn parse_class(glob: &[u16], position: usize) -> ParsedClass {
     ParsedClass {
         source: combined,
         needs_uflag: uflag,
-        consumed: end_position - position,
+        consumed,
         magic: true,
     }
 }
