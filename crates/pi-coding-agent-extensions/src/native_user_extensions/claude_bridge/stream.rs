@@ -93,9 +93,7 @@ impl StreamDecoder {
                 [(sdk.clone(), name.clone()), (sdk.to_lowercase(), name)]
             })
             .collect();
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+        let timestamp = pi_ai::request::now_millis() as f64; // `Date.now()`
         Self {
             output: AssistantMessage::empty(&model.api, &model.provider, &model.id, timestamp),
             model: model.clone(),

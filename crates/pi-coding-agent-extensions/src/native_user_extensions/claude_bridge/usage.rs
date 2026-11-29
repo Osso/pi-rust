@@ -41,12 +41,7 @@ impl Default for UsageRuntime {
     fn default() -> Self {
         Self {
             fetch: pi_ai::http::default_fetch(),
-            now: Arc::new(
-                || match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-                    Ok(d) => d.as_secs_f64() * 1000.0,
-                    Err(e) => -e.duration().as_secs_f64() * 1000.0,
-                },
-            ),
+            now: Arc::new(|| pi_ai::request::now_millis() as f64),
             random: Arc::new(|| {
                 let bits = getrandom::u64().map_err(|e| JsString::from(e.to_string()))? >> 11;
                 Ok(bits as f64 / (1_u64 << 53) as f64)

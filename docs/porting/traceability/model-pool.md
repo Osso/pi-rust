@@ -36,3 +36,5 @@ For a pre-first-event read failure, frozen `model-pool.ts:207-209, 282` routes t
 No live provider requests are used. Exotic input/runtime faults outside the accepted parity bar are not tested.
 
 Bug hunt 2026-11-29: pool member resolution follows frozen `getApiKeyAndHeaders` (disabled provider or thrown resolution → `ok:false`), so the pool skips that member instead of failing. Proof: `pool_stream_skips_a_member_whose_auth_resolution_fails`.
+
+Bug hunt 2026-11-29: pool error events use integer `Date.now()` milliseconds (`pi_ai::request::now_millis`). Proof: `pool_without_authenticated_members_returns_a_clear_error` timestamp assertion.

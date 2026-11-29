@@ -681,8 +681,7 @@ fn create_error_event(model: &Model, message: JsString, reason: ErrorReason) -> 
     AssistantMessageEvent::Error { reason, error }
 }
 
+/// `Date.now()`: integer milliseconds.
 fn now_millis() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |duration| duration.as_secs_f64() * 1000.0)
+    pi_ai::request::now_millis() as f64
 }

@@ -1338,6 +1338,7 @@ async fn pool_without_authenticated_members_returns_a_clear_error() {
             .unwrap()
             .contains("no eligible members available")
     );
+    assert_eq!(result.timestamp.fract(), 0.0, "Date.now() is integer milliseconds");
     fs::remove_dir_all(dir).unwrap();
 }
 
