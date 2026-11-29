@@ -150,3 +150,5 @@ numeric/date extremes. No live provider or live user state is used.
 `e731bb033`. The `codex_usage_extension` filter passes 27/27 tests, and the
 focused DeepSeek module filter passes 5/5. Proof uses fixture credentials and
 mock fetch responses; no live provider is called.
+
+Delta audit 2026-11-29: a token payload that is not a JSON object reports `Invalid OpenAI Codex access token` (6f49cd6ab). Proof: `codex_token_payload_rejects_non_object_json`.

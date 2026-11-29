@@ -121,7 +121,24 @@ fn decode_codex_token_payload(token: &JsString) -> Result<JsValue, JsString> {
     }
     let bytes = buffer_from_base64(&parts[1]);
     let text = String::from_utf8_lossy(&bytes);
-    js_json::parse_lossless(text.as_ref()).map_err(|error| error.to_string().into())
+    js_json::parse_lossless(text.as_ref())
+        .ok()
+        .filter(|payload| payload.as_object().is_some())
+        .ok_or_else(|| "Invalid OpenAI Codex access token".into())
+}
+
+#[cfg(test)]
+#[test]
+fn codex_token_payload_rejects_non_object_json() {
+    for payload in ["not-json", "[1]", "null"] {
+        let encoded = pi_js_compat::base64::buffer_to_base64(payload.as_bytes());
+        let token = JsString::from(format!("h.{encoded}.s"));
+        assert_eq!(
+            resolve_codex_account_info(&token).err(),
+            Some("Invalid OpenAI Codex access token".into()),
+            "{payload}"
+        );
+    }
 }
 
 fn truthy_claim(value: Option<&JsValue>) -> Option<JsString> {
