@@ -100,29 +100,8 @@ pub async fn start_ws_server_with_gate(script: ServerScript, gate: Option<FrameG
                                 gate.release.notified().await;
                             }
                             frame_index += 1;
-                            for event in events {
-                                // `{"__close": code}` makes the server close the socket (idle peer close).
-                                if let Some(code) = event.get("__close").and_then(Value::as_u64) {
-                                    let frame = tokio_tungstenite::tungstenite::protocol::CloseFrame {
-                                        code: u16::try_from(code).expect("close code").into(),
-                                        reason: "".into(),
-                                    };
-                                    let _ = socket.close(Some(frame)).await;
-                                    captured.server_closes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                                    return;
-                                }
-                                // `{"__raw": text}` sends `text` verbatim instead of the JSON event.
-                                let text = match event.get("__raw").and_then(Value::as_str) {
-                                    Some(raw) => raw.to_owned(),
-                                    None => event.to_string(),
-                                };
-                                if socket
-                                    .send(tokio_tungstenite::tungstenite::Message::text(text))
-                                    .await
-                                    .is_err()
-                                {
-                                    return;
-                                }
+                            if !send_scripted_events(&mut socket, events, &captured).await {
+                                return;
                             }
                         }
                         tokio_tungstenite::tungstenite::Message::Ping(payload) => {
@@ -156,6 +135,38 @@ pub async fn start_ws_server_with_gate(script: ServerScript, gate: Option<FrameG
         records,
         task,
     }
+}
+
+/// Sends one scripted response; returns false once the socket is closed or broken.
+/// `{"__close": code}` closes the socket (idle peer close); `{"__raw": text}` sends `text` verbatim.
+async fn send_scripted_events(
+    socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    events: Vec<Value>,
+    captured: &ServerRecords,
+) -> bool {
+    for event in events {
+        if let Some(code) = event.get("__close").and_then(Value::as_u64) {
+            let frame = tokio_tungstenite::tungstenite::protocol::CloseFrame {
+                code: u16::try_from(code).expect("close code").into(),
+                reason: "".into(),
+            };
+            let _ = socket.close(Some(frame)).await;
+            captured.server_closes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return false;
+        }
+        let text = match event.get("__raw").and_then(Value::as_str) {
+            Some(raw) => raw.to_owned(),
+            None => event.to_string(),
+        };
+        if socket
+            .send(tokio_tungstenite::tungstenite::Message::text(text))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn completed_event(response_id: &str, text: Option<&str>, end_turn: Option<bool>) -> Vec<Value> {
