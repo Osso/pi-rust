@@ -692,6 +692,11 @@ async fn stream_with_deltas(
         }
     }
 
+    finish_faux_stream(sender, message);
+    Ok(())
+}
+
+fn finish_faux_stream(sender: &AssistantMessageEventSender, message: AssistantMessage) {
     let event = match message.stop_reason {
         StopReason::Error => AssistantMessageEvent::Error {
             reason: ErrorReason::Error,
@@ -707,7 +712,6 @@ async fn stream_with_deltas(
     };
     sender.push(event);
     sender.end(Some(message));
-    Ok(())
 }
 
 async fn stream_tool_call_deltas(
