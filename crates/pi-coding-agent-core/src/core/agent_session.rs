@@ -6501,6 +6501,12 @@ impl AgentSession {
         self.inner.agent.model()
     }
 
+    /// Frozen `session.model !== undefined`: the agent's `unknown` placeholder stands for no model.
+    pub fn has_model(&self) -> bool {
+        let model = self.model();
+        !(model.provider == "unknown" && model.id == "unknown" && model.api == "unknown")
+    }
+
     pub fn thinking_level(&self) -> ThinkingLevel {
         self.inner.agent.thinking_level()
     }

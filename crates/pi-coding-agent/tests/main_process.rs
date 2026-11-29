@@ -1286,3 +1286,20 @@ fn cli_model_thinking_suffix_is_saved_to_the_session() {
     let levels: Vec<_> = metadata.iter().map(|session| session.thinking_level.clone()).collect();
     assert_eq!(levels, [Some("high".to_owned())]);
 }
+
+#[test]
+fn cli_thinking_without_a_model_is_not_saved_to_the_session() {
+    use pi_coding_agent::core::session_control_db::{get_control_db_path, list_session_metadata};
+    use pi_js_compat::js_json::JsString;
+
+    let lock = source_lock();
+    let fixture = fixture(&lock);
+    let output = run_rust(&fixture, &["-ne", "--print", "--thinking", "high", "hello"]);
+    let control_db = get_control_db_path(JsString::from(fixture.state_dir.to_str().expect("state dir")));
+    let levels: Vec<_> = list_session_metadata(control_db)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|session| session.thinking_level)
+        .collect();
+    assert!(levels.iter().all(Option::is_none), "{levels:?} {}", output.stderr);
+}

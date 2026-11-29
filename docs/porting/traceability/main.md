@@ -83,3 +83,4 @@ Bug hunt 2026-11-28: empty `--session-dir`/`PI_CODING_AGENT_SESSION_DIR` fall th
 The no-model fallback warning stays: the frozen CLI prints it (differential `provider_without_model_error_matches_pinned_cli`); a bug-hunt claim to the contrary was refuted 2026-11-28.
 
 Delta audit 2026-11-29: an explicit startup thinking level (--thinking or a model suffix) is written to session metadata even when unchanged (88cd3c867). Proof: `cli_model_thinking_suffix_is_saved_to_the_session`.
+Verifier follow-up: the save requires a session model (frozen `created.session.model &&`); `AgentSession::has_model` treats the agent `unknown` placeholder as no model. Proof: `cli_thinking_without_a_model_is_not_saved_to_the_session`.
