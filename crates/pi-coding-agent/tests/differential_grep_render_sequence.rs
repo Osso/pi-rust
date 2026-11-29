@@ -1,5 +1,4 @@
-#[path = "support/limit_render_sequence.rs"]
-mod limit_render_sequence;
+use crate::differential_find_render_sequence::limit_render_sequence;
 use crate::shared_oracle as oracle;
 
 use pi_agent_core::agent::AgentToolResult;

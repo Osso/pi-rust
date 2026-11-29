@@ -2029,7 +2029,7 @@ async fn release_and_stop_dispatch_worker(
     );
     assert!(worker.lock().expect("worker state lock").clients.is_empty());
     assert_eq!(
-        rpc_command(&worker, command("get_state"))
+        rpc_command(worker, command("get_state"))
             .await
             .expect("release keeps worker alive")
             .get("success")

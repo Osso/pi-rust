@@ -42,7 +42,7 @@ print(json.dumps({{'hookSpecificOutput': {{'additionalContext': prompt}}}}))
         root = temp.path().to_str().unwrap()
     );
     executable_script::write_executable_script(&script, &body);
-    let (extension, runner) = create_enrich_extension_runner().await;
+    let (extension, runner) = create_enrich_extension_runner(&script).await;
     let before = extension.read().handlers.before_agent_start[0].clone();
     let first = before.call(event("first"), runner.create_context());
     let second = before.call(event("second"), runner.create_context());
@@ -102,7 +102,9 @@ print(json.dumps({{'hookSpecificOutput': {{'additionalContext': prompt}}}}))
     process_env::clear();
 }
 
-async fn create_enrich_extension_runner() -> (pi_coding_agent::core::extensions::Extension, ExtensionRunner) {
+async fn create_enrich_extension_runner(
+    script: &std::path::Path,
+) -> (pi_coding_agent::core::extensions::Extension, ExtensionRunner) {
     process_env::set("PI_CLAUDE_MEMORY", script.to_str().unwrap());
     let runtime = create_extension_runtime();
     let factory: ExtensionFactory = Arc::new(|api| {

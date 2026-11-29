@@ -362,7 +362,7 @@ fn permission_rule_file_fixtures() -> Vec<(&'static str, Option<&'static str>)> 
 
 fn assert_in_memory_permission_rule_store(oracle: &mut TsOracle, cwd: &std::path::Path, agent_dir: &std::path::Path) {
     // In-memory store behavior: session rules stay local, other destinations call the writer.
-    let steps = permission_rule_store_steps();
+    let steps = permission_rule_store_steps(cwd, agent_dir);
     let expected = oracle.request(&json!({"id": 99, "op": "store", "steps": steps}));
     assert_eq!(expected["ok"], true, "store oracle failed: {expected}");
 
@@ -450,7 +450,7 @@ fn assert_in_memory_permission_rule_store(oracle: &mut TsOracle, cwd: &std::path
     assert_eq!(Value::Array(writes), expected["output"]["writes"]);
 }
 
-fn permission_rule_store_steps() -> Value {
+fn permission_rule_store_steps(cwd: &std::path::Path, agent_dir: &std::path::Path) -> Value {
     json!([
         {"kind": "add", "toolName": "bash", "rules": ["git status"]},
         {"kind": "has", "toolName": "bash", "rule": "git status"},

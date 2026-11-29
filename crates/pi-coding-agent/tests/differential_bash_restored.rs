@@ -53,7 +53,7 @@ async fn restored_bash_status_output_read_errors_and_optional_lifecycle_match_fr
     std::fs::write(temp.path().join(stdin_shell), "must not execute").unwrap();
     let output = temp.path().join("output.log");
     std::fs::write(&output, b"restored").unwrap();
-    let cases = restored_bash_cases(&output, stdin_shell);
+    let cases = restored_bash_cases(temp.path(), &cwd, &output, stdin_shell);
     let mut source = oracle::TsOracle::spawn(
         "bash-restored-oracle.ts",
         "packages/coding-agent/src/core/tools/bash.ts",
@@ -74,15 +74,20 @@ async fn restored_bash_status_output_read_errors_and_optional_lifecycle_match_fr
     assert!(failures.is_empty(), "{}", js_json::stringify_lossless(&json!(failures)));
 }
 
-fn restored_bash_cases(output: &std::path::Path, stdin_shell: &str) -> Vec<JsValue> {
+fn restored_bash_cases(
+    root: &std::path::Path,
+    cwd: &JsString,
+    output: &std::path::Path,
+    stdin_shell: &str,
+) -> Vec<JsValue> {
     let mut cases = Vec::new();
     for (index, (lifecycle, error, path, timeout)) in [
-        ("completed", None, output.as_path(), None),
-        ("failed", Some("ordinary"), output.as_path(), None),
-        ("aborted", None, output.as_path(), None),
-        ("failed", Some("runner timed out"), output.as_path(), None),
-        ("failed", Some("runner timed out"), output.as_path(), Some(1.25)),
-        ("completed", None, temp.path(), None),
+        ("completed", None, output, None),
+        ("failed", Some("ordinary"), output, None),
+        ("aborted", None, output, None),
+        ("failed", Some("runner timed out"), output, None),
+        ("failed", Some("runner timed out"), output, Some(1.25)),
+        ("completed", None, root, None),
     ]
     .into_iter()
     .enumerate()
