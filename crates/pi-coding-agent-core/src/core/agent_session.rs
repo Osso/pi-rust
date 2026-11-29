@@ -1214,6 +1214,8 @@ struct Inner {
     extension_abort_handler: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     extension_shutdown_handler: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     extension_error_listener: Mutex<Option<ExtensionErrorListener>>,
+    /// Set by `bind_extensions`: reload restarts extensions only if the host started them.
+    extensions_bound: AtomicBool,
     extension_error_unsubscriber: Mutex<Option<ErrorSubscription>>,
     turn_index: AtomicU64,
     overflow_recovery_attempted: AtomicBool,
@@ -1609,6 +1611,7 @@ fn build_session_inner(
         extension_abort_handler: Mutex::new(None),
         extension_shutdown_handler: Mutex::new(None),
         extension_error_listener: Mutex::new(None),
+        extensions_bound: AtomicBool::new(false),
         extension_error_unsubscriber: Mutex::new(None),
         turn_index: AtomicU64::new(0),
         overflow_recovery_attempted: AtomicBool::new(false),
@@ -8438,6 +8441,7 @@ impl AgentSession {
         if let Some(listener) = bindings.on_error {
             *lock(&self.inner.extension_error_listener) = Some(listener);
         }
+        self.inner.extensions_bound.store(true, Ordering::SeqCst);
         let runner = self.runner();
         self.apply_extension_bindings(&runner);
         wait_for_headless_session_start_release().await?;
@@ -8483,11 +8487,7 @@ impl AgentSession {
             true,
         )?;
 
-        let has_bindings = lock(&self.inner.extension_ui_context).is_some()
-            || lock(&self.inner.extension_command_context_actions).is_some()
-            || lock(&self.inner.extension_shutdown_handler).is_some()
-            || lock(&self.inner.extension_error_listener).is_some();
-        if !has_bindings {
+        if !self.inner.extensions_bound.load(Ordering::SeqCst) {
             return Ok(());
         }
         if let Some(before_session_start) = before_session_start {

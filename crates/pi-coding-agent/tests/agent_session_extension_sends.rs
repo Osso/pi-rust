@@ -89,3 +89,25 @@ async fn extension_user_send_failures_reach_the_runtime_error_listener() {
         )]
     );
 }
+
+#[tokio::test]
+async fn reload_after_empty_bindings_emits_session_start() {
+    let reasons = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&reasons);
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let captured = Arc::clone(&captured);
+        api.on_session_start(move |event: SessionStartEvent, _ctx: ExtensionContext| {
+            captured.lock().unwrap().push(format!("{:?}", event.reason));
+            Box::pin(async { Ok(None) }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    });
+    let fixture = fixture_with_timeout_extension(factory).await;
+    fixture.session.bind_extensions(Default::default()).await.unwrap();
+    fixture.session.reload(None).await.unwrap();
+    fixture.session.dispose();
+    let reasons = reasons.lock().unwrap().clone();
+    assert_eq!(reasons.len(), 2, "{reasons:?}");
+    assert_eq!(reasons[1], "Reload");
+}
