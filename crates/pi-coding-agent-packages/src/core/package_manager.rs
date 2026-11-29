@@ -1462,10 +1462,7 @@ impl DefaultPackageManager {
         self.with_progress(ProgressAction::Remove, source, message, async {
             match &parsed {
                 ParsedSource::Npm(npm) => self.uninstall_npm(npm, scope).await,
-                ParsedSource::Git(git) => {
-                    self.remove_git(git, scope);
-                    Ok(())
-                }
+                ParsedSource::Git(git) => self.remove_git(git, scope),
                 ParsedSource::Local(_) => Ok(()),
             }
         })
@@ -2659,13 +2656,21 @@ impl DefaultPackageManager {
             .await;
     }
 
-    fn remove_git(&self, source: &GitSource, scope: SourceScope) {
-        if let Ok(target_dir) = self.get_git_install_path(source, scope) {
-            remove_dir_all_if_exists(&target_dir);
-            let _ = std::fs::remove_file(encode_node_utf8(&self.get_git_update_marker_path(&target_dir)));
-            let git_root = self.get_git_install_root(scope).ok().flatten();
-            self.prune_empty_git_parents(&target_dir, git_root.as_ref());
+    /// `removeGit`: a checkout that cannot be deleted fails the removal (`rmSync` with `force` ignores only absence).
+    fn remove_git(&self, source: &GitSource, scope: SourceScope) -> Result<(), PackageManagerError> {
+        let target_dir = self.get_git_install_path(source, scope)?;
+        let _ = std::fs::remove_file(encode_node_utf8(&self.get_git_update_marker_path(&target_dir)));
+        if !path_exists(&target_dir) {
+            return Ok(());
         }
+        std::fs::remove_dir_all(encode_node_utf8(&target_dir)).map_err(|error| {
+            PackageManagerError::from(pi_js_compat::node_error::NativeNodeError::from(
+                pi_js_compat::node_fs::node_rm_recursive_error_record(&error, &target_dir),
+            ))
+        })?;
+        let git_root = self.get_git_install_root(scope)?;
+        self.prune_empty_git_parents(&target_dir, git_root.as_ref());
+        Ok(())
     }
 
     fn prune_empty_git_parents(&self, target_dir: &JsString, install_root: Option<&JsString>) {

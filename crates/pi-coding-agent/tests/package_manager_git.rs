@@ -420,6 +420,22 @@ fn remove_deletes_the_checkout_and_prunes_empty_parents() {
 }
 
 #[test]
+fn remove_fails_when_the_checkout_cannot_be_deleted() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let locked = fixture.installed.join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::write(locked.join("file"), "x").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+    let result = block(fixture.manager(SOURCE).remove(&JsString::from(SOURCE), false));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let error = result.expect_err("an undeletable checkout must fail the removal");
+    assert!(error.to_string().starts_with("EACCES, Permission denied: "), "{error}");
+    assert!(fixture.installed.exists());
+}
+
+#[test]
 fn offline_mode_skips_missing_package_installs() {
     if !env_probe::in_probe() {
         env_probe::run_probe(
