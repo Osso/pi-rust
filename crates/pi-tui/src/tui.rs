@@ -1257,6 +1257,24 @@ impl TuiBase {
             return;
         }
 
+        self.restore_overlay_focus_for_input();
+
+        let focused = self.inner.focused_component.borrow().clone();
+        if let Some(focused) = focused {
+            let wants_input = focused.borrow().wants_input();
+            if wants_input {
+                let wants_release = focused.borrow().wants_key_release();
+                if is_key_release(data) && !wants_release {
+                    return;
+                }
+                focused.borrow_mut().handle_input(data);
+                self.apply_deferred_focus_updates();
+                self.request_immediate_render();
+            }
+        }
+    }
+
+    fn restore_overlay_focus_for_input(&self) {
         let focused_overlay = self
             .inner
             .overlay_stack
@@ -1321,20 +1339,6 @@ impl TuiBase {
                     }
                 }
                 OverlayFocusRestoreState::Inactive => {}
-            }
-        }
-
-        let focused = self.inner.focused_component.borrow().clone();
-        if let Some(focused) = focused {
-            let wants_input = focused.borrow().wants_input();
-            if wants_input {
-                let wants_release = focused.borrow().wants_key_release();
-                if is_key_release(data) && !wants_release {
-                    return;
-                }
-                focused.borrow_mut().handle_input(data);
-                self.apply_deferred_focus_updates();
-                self.request_immediate_render();
             }
         }
     }
@@ -1422,22 +1426,8 @@ impl TuiBase {
             self.clear_overlay_focus_restore();
         }
 
-        if let Some(previous) = &previous_focus
-            && !set_component_focused_now(previous, false)
-        {
-            self.inner
-                .deferred_focus_updates
-                .borrow_mut()
-                .push((Rc::clone(previous), false));
-        }
-        if let Some(next) = &next_focus
-            && !set_component_focused_now(next, true)
-        {
-            self.inner
-                .deferred_focus_updates
-                .borrow_mut()
-                .push((Rc::clone(next), true));
-        }
+        self.set_component_focus_or_defer(previous_focus.as_ref(), false);
+        self.set_component_focus_or_defer(next_focus.as_ref(), true);
         *self.inner.focused_component.borrow_mut() = next_focus.clone();
 
         let focused_overlay = next_focus.as_ref().and_then(|next| {
@@ -1450,6 +1440,17 @@ impl TuiBase {
         });
         if let Some(overlay) = focused_overlay {
             *self.inner.overlay_focus_restore.borrow_mut() = OverlayFocusRestoreState::Eligible { overlay };
+        }
+    }
+
+    fn set_component_focus_or_defer(&self, component: Option<&ComponentRef>, focused: bool) {
+        if let Some(component) = component
+            && !set_component_focused_now(component, focused)
+        {
+            self.inner
+                .deferred_focus_updates
+                .borrow_mut()
+                .push((Rc::clone(component), focused));
         }
     }
 
@@ -2660,13 +2661,11 @@ pub(crate) fn commit_rendered_frame(
 ) -> Result<bool, CallbackError> {
     let mut state = frame_state.borrow_mut();
     let CommitFrame {
-        variant,
         new_lines,
         cursor_pos,
         width,
         height,
-        allow_full_render,
-        repaint_viewport,
+        ..
     } = frame;
     let width_changed = state.previous_width != 0 && state.previous_width != width as i64;
     let height_changed = state.previous_height != 0 && state.previous_height != height as i64;
@@ -2675,26 +2674,79 @@ pub(crate) fn commit_rendered_frame(
     } else {
         height as i64
     };
-    let mut prev_viewport_top = if height_changed {
+    let prev_viewport_top = if height_changed {
         (previous_buffer_length - height as i64).max(0)
     } else {
         state.previous_viewport_top
     };
-    let mut viewport_top = prev_viewport_top;
-    let mut hardware_cursor_row = state.hardware_cursor_row;
-    let compute_line_diff = |hardware: i64, prev_top: i64, viewport: i64, target: i64| -> i64 {
-        let current_screen_row = hardware - prev_top;
-        let target_screen_row = target - viewport;
-        target_screen_row - current_screen_row
-    };
+    let hardware_cursor_row = state.hardware_cursor_row;
+    if let Some(committed) = commit_full_or_repaint(
+        base,
+        &mut state,
+        &frame,
+        width_changed,
+        height_changed,
+        prev_viewport_top,
+    ) {
+        return Ok(committed);
+    }
 
+    let changes = find_changed_frame_lines(&state.previous_lines, new_lines);
+    let (first_changed, last_changed, _) = changes;
+    if first_changed == -1 {
+        position_hardware_cursor(base, &mut state, cursor_pos, new_lines.len());
+        state.previous_viewport_top = prev_viewport_top;
+        state.previous_height = height as i64;
+        return Ok(true);
+    }
+
+    if first_changed >= new_lines.len() as i64 {
+        return Ok(commit_deleted_lines(
+            base,
+            &mut state,
+            &frame,
+            first_changed,
+            last_changed,
+            prev_viewport_top,
+            hardware_cursor_row,
+        ));
+    }
+    if first_changed < prev_viewport_top {
+        return Ok(commit_offscreen_change(
+            base,
+            &mut state,
+            &frame,
+            first_changed,
+            prev_viewport_top,
+        ));
+    }
+    commit_changed_lines(base, state, &frame, changes, prev_viewport_top, hardware_cursor_row)
+}
+
+fn commit_full_or_repaint(
+    base: &TuiBase,
+    state: &mut RenderFrameState,
+    frame: &CommitFrame<'_>,
+    width_changed: bool,
+    height_changed: bool,
+    prev_viewport_top: i64,
+) -> Option<bool> {
+    let CommitFrame {
+        variant,
+        new_lines,
+        cursor_pos,
+        width,
+        height,
+        allow_full_render,
+        repaint_viewport,
+    } = *frame;
     if state.previous_lines.is_empty() && !width_changed && !height_changed {
         log_redraw(base, "first render", 0, new_lines.len(), height);
         if !allow_full_render {
-            return Ok(false);
+            return Some(false);
         }
-        full_render(base, &mut state, new_lines, cursor_pos, width, height, false);
-        return Ok(true);
+        full_render(base, state, new_lines, cursor_pos, width, height, false);
+        return Some(true);
     }
     if width_changed {
         log_redraw(
@@ -2705,10 +2757,10 @@ pub(crate) fn commit_rendered_frame(
             height,
         );
         if !allow_full_render {
-            return Ok(false);
+            return Some(false);
         }
-        full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
-        return Ok(true);
+        full_render(base, state, new_lines, cursor_pos, width, height, true);
+        return Some(true);
     }
     if height_changed && !base.is_termux_session() {
         log_redraw(
@@ -2719,14 +2771,14 @@ pub(crate) fn commit_rendered_frame(
             height,
         );
         if !allow_full_render {
-            return Ok(false);
+            return Some(false);
         }
-        full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
-        return Ok(true);
+        full_render(base, state, new_lines, cursor_pos, width, height, true);
+        return Some(true);
     }
     if repaint_viewport {
-        repaint_viewport_from(base, &mut state, &frame, new_lines.len().saturating_sub(height));
-        return Ok(true);
+        repaint_viewport_from(base, state, frame, new_lines.len().saturating_sub(height));
+        return Some(true);
     }
     if base.get_clear_on_shrink() && new_lines.len() < state.max_lines_rendered && !base.has_overlay_entries() {
         log_redraw(
@@ -2737,10 +2789,10 @@ pub(crate) fn commit_rendered_frame(
             height,
         );
         if !allow_full_render {
-            return Ok(false);
+            return Some(false);
         }
-        full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
-        return Ok(true);
+        full_render(base, state, new_lines, cursor_pos, width, height, true);
+        return Some(true);
     }
     if variant.check_upward_shrink
         && let Some(upward) = find_upward_viewport_top_after_shrink(
@@ -2761,20 +2813,23 @@ pub(crate) fn commit_rendered_frame(
                 height,
             );
             if !allow_full_render {
-                return Ok(false);
+                return Some(false);
             }
-            full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
+            full_render(base, state, new_lines, cursor_pos, width, height, true);
         } else {
-            repaint_viewport_from(base, &mut state, &frame, upward as usize);
+            repaint_viewport_from(base, state, frame, upward as usize);
         }
-        return Ok(true);
+        return Some(true);
     }
+    None
+}
 
+fn find_changed_frame_lines(previous_lines: &[JsString], new_lines: &[JsString]) -> (i64, i64, bool) {
     let mut first_changed: i64 = -1;
     let mut last_changed: i64 = -1;
-    let max_lines = new_lines.len().max(state.previous_lines.len());
+    let max_lines = new_lines.len().max(previous_lines.len());
     for index in 0..max_lines {
-        let old_line = state.previous_lines.get(index).cloned().unwrap_or_default();
+        let old_line = previous_lines.get(index).cloned().unwrap_or_default();
         let new_line = new_lines.get(index).cloned().unwrap_or_default();
         if old_line != new_line {
             if first_changed == -1 {
@@ -2783,10 +2838,10 @@ pub(crate) fn commit_rendered_frame(
             last_changed = index as i64;
         }
     }
-    let appended_lines = new_lines.len() > state.previous_lines.len();
+    let appended_lines = new_lines.len() > previous_lines.len();
     if appended_lines {
         if first_changed == -1 {
-            first_changed = state.previous_lines.len() as i64;
+            first_changed = previous_lines.len() as i64;
         }
         last_changed = new_lines.len() as i64 - 1;
     }
@@ -2794,120 +2849,162 @@ pub(crate) fn commit_rendered_frame(
         let (expanded_first, expanded_last) = expand_changed_range_for_kitty_images(
             first_changed as usize,
             last_changed as usize,
-            &state.previous_lines,
+            previous_lines,
             new_lines,
         );
         first_changed = expanded_first as i64;
         last_changed = expanded_last as i64;
     }
-    let append_start = appended_lines && first_changed == state.previous_lines.len() as i64 && first_changed > 0;
+    let append_start = appended_lines && first_changed == previous_lines.len() as i64 && first_changed > 0;
+    (first_changed, last_changed, append_start)
+}
 
-    if first_changed == -1 {
-        position_hardware_cursor(base, &mut state, cursor_pos, new_lines.len());
-        state.previous_viewport_top = prev_viewport_top;
-        state.previous_height = height as i64;
-        return Ok(true);
-    }
-
-    if first_changed >= new_lines.len() as i64 {
-        if state.previous_lines.len() > new_lines.len() {
-            let target_row = (new_lines.len() as i64 - 1).max(0);
-            if variant.check_deleted_viewport && target_row < prev_viewport_top {
-                if !allow_full_render {
-                    return Ok(false);
-                }
-                log_redraw(
-                    base,
-                    &format!("deleted lines moved viewport up ({target_row} < {prev_viewport_top})"),
-                    state.previous_lines.len(),
-                    new_lines.len(),
-                    height,
-                );
-                full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
-                return Ok(true);
-            }
-            let mut buffer = JsString::from("\x1b[?2026h");
-            buffer.push_str(delete_changed_kitty_images(
-                first_changed as usize,
-                last_changed as usize,
-                &state.previous_lines,
-            ));
-            let line_diff = compute_line_diff(hardware_cursor_row, prev_viewport_top, viewport_top, target_row);
-            if line_diff > 0 {
-                buffer.push_str(format!("\x1b[{line_diff}B"));
-            } else if line_diff < 0 {
-                buffer.push_str(format!("\x1b[{}A", -line_diff));
-            }
-            buffer.push_str("\r");
-            let extra_lines = state.previous_lines.len() - new_lines.len();
-            if extra_lines > height {
-                if !allow_full_render {
-                    return Ok(false);
-                }
-                log_redraw(
-                    base,
-                    &format!("extraLines > height ({extra_lines} > {height})"),
-                    state.previous_lines.len(),
-                    new_lines.len(),
-                    height,
-                );
-                full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
-                return Ok(true);
-            }
-            let clear_start_offset = usize::from(!new_lines.is_empty());
-            if extra_lines > 0 && clear_start_offset > 0 {
-                buffer.push_str(format!("\x1b[{clear_start_offset}B"));
-            }
-            for index in 0..extra_lines {
-                buffer.push_str("\r\x1b[2K");
-                if index < extra_lines - 1 {
-                    buffer.push_str("\x1b[1B");
-                }
-            }
-            let move_back = (extra_lines as i64 - 1 + clear_start_offset as i64).max(0);
-            if move_back > 0 {
-                buffer.push_str(format!("\x1b[{move_back}A"));
-            }
-            buffer.push_str("\x1b[?2026l");
-            base.terminal().borrow_mut().write(&buffer);
-            state.cursor_row = target_row;
-            state.hardware_cursor_row = target_row;
-        }
-        position_hardware_cursor(base, &mut state, cursor_pos, new_lines.len());
-        state.previous_lines = new_lines.to_vec();
-        state.previous_kitty_image_ids = collect_kitty_image_ids(new_lines);
-        state.previous_width = width as i64;
-        state.previous_height = height as i64;
-        state.previous_viewport_top = prev_viewport_top;
-        return Ok(true);
-    }
-
-    if first_changed < prev_viewport_top {
-        let viewport_start = prev_viewport_top as usize;
-        let viewport_has_images = new_lines
-            .get(viewport_start..)
-            .unwrap_or_default()
-            .iter()
-            .any(is_image_line);
-        if viewport_has_images {
+fn commit_deleted_lines(
+    base: &TuiBase,
+    state: &mut RenderFrameState,
+    frame: &CommitFrame<'_>,
+    first_changed: i64,
+    last_changed: i64,
+    prev_viewport_top: i64,
+    hardware_cursor_row: i64,
+) -> bool {
+    let CommitFrame {
+        variant,
+        new_lines,
+        cursor_pos,
+        width,
+        height,
+        allow_full_render,
+        ..
+    } = *frame;
+    let viewport_top = prev_viewport_top;
+    if state.previous_lines.len() > new_lines.len() {
+        let target_row = (new_lines.len() as i64 - 1).max(0);
+        if variant.check_deleted_viewport && target_row < prev_viewport_top {
             if !allow_full_render {
-                return Ok(false);
+                return false;
             }
             log_redraw(
                 base,
-                &format!("firstChanged < viewportTop ({first_changed} < {prev_viewport_top})"),
+                &format!("deleted lines moved viewport up ({target_row} < {prev_viewport_top})"),
                 state.previous_lines.len(),
                 new_lines.len(),
                 height,
             );
-            full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
-        } else {
-            let start_row = viewport_top_after_offscreen_change(&state.previous_lines, new_lines, viewport_start);
-            repaint_viewport_from(base, &mut state, &frame, start_row);
+            full_render(base, state, new_lines, cursor_pos, width, height, true);
+            true
         }
-        return Ok(true);
+        let mut buffer = JsString::from("\x1b[?2026h");
+        buffer.push_str(delete_changed_kitty_images(
+            first_changed as usize,
+            last_changed as usize,
+            &state.previous_lines,
+        ));
+        let line_diff = compute_line_diff(hardware_cursor_row, prev_viewport_top, viewport_top, target_row);
+        if line_diff > 0 {
+            buffer.push_str(format!("\x1b[{line_diff}B"));
+        } else if line_diff < 0 {
+            buffer.push_str(format!("\x1b[{}A", -line_diff));
+        }
+        buffer.push_str("\r");
+        let extra_lines = state.previous_lines.len() - new_lines.len();
+        if extra_lines > height {
+            if !allow_full_render {
+                return false;
+            }
+            log_redraw(
+                base,
+                &format!("extraLines > height ({extra_lines} > {height})"),
+                state.previous_lines.len(),
+                new_lines.len(),
+                height,
+            );
+            full_render(base, state, new_lines, cursor_pos, width, height, true);
+            true
+        }
+        let clear_start_offset = usize::from(!new_lines.is_empty());
+        if extra_lines > 0 && clear_start_offset > 0 {
+            buffer.push_str(format!("\x1b[{clear_start_offset}B"));
+        }
+        for index in 0..extra_lines {
+            buffer.push_str("\r\x1b[2K");
+            if index < extra_lines - 1 {
+                buffer.push_str("\x1b[1B");
+            }
+        }
+        let move_back = (extra_lines as i64 - 1 + clear_start_offset as i64).max(0);
+        if move_back > 0 {
+            buffer.push_str(format!("\x1b[{move_back}A"));
+        }
+        buffer.push_str("\x1b[?2026l");
+        base.terminal().borrow_mut().write(&buffer);
+        state.cursor_row = target_row;
+        state.hardware_cursor_row = target_row;
     }
+    position_hardware_cursor(base, state, cursor_pos, new_lines.len());
+    remember_frame(state, frame);
+    state.previous_viewport_top = prev_viewport_top;
+    true
+}
 
+fn commit_offscreen_change(
+    base: &TuiBase,
+    state: &mut RenderFrameState,
+    frame: &CommitFrame<'_>,
+    first_changed: i64,
+    prev_viewport_top: i64,
+) -> bool {
+    let CommitFrame {
+        new_lines,
+        cursor_pos,
+        width,
+        height,
+        allow_full_render,
+        ..
+    } = *frame;
+    let viewport_start = prev_viewport_top as usize;
+    let viewport_has_images = new_lines
+        .get(viewport_start..)
+        .unwrap_or_default()
+        .iter()
+        .any(is_image_line);
+    if viewport_has_images {
+        if !allow_full_render {
+            return false;
+        }
+        log_redraw(
+            base,
+            &format!("firstChanged < viewportTop ({first_changed} < {prev_viewport_top})"),
+            state.previous_lines.len(),
+            new_lines.len(),
+            height,
+        );
+        full_render(base, state, new_lines, cursor_pos, width, height, true);
+    } else {
+        let start_row = viewport_top_after_offscreen_change(&state.previous_lines, new_lines, viewport_start);
+        repaint_viewport_from(base, state, frame, start_row);
+    }
+    true
+}
+
+fn commit_changed_lines(
+    base: &TuiBase,
+    mut state: std::cell::RefMut<'_, RenderFrameState>,
+    frame: &CommitFrame<'_>,
+    changes: (i64, i64, bool),
+    mut prev_viewport_top: i64,
+    mut hardware_cursor_row: i64,
+) -> Result<bool, CallbackError> {
+    let CommitFrame {
+        new_lines,
+        cursor_pos,
+        width,
+        height,
+        allow_full_render,
+        ..
+    } = *frame;
+    let (first_changed, last_changed, append_start) = changes;
+    let mut viewport_top = prev_viewport_top;
     let mut buffer = JsString::from("\x1b[?2026h");
     buffer.push_str(delete_changed_kitty_images(
         first_changed as usize,
@@ -2937,45 +3034,24 @@ pub(crate) fn commit_rendered_frame(
     buffer.push_str(if append_start { "\r\n" } else { "\r" });
 
     let render_end = last_changed.min(new_lines.len() as i64 - 1);
-    let mut index = first_changed;
-    while index <= render_end {
-        if index > first_changed {
-            buffer.push_str("\r\n");
-        }
-        let line = &new_lines[index as usize];
-        let image = is_image_line(line);
-        let image_reserved_rows = if image {
-            get_kitty_image_reserved_rows(new_lines, index as usize, render_end as usize)
-        } else {
-            1
-        };
-        if image_reserved_rows > 1 {
-            if image_reserved_rows > height {
-                if !allow_full_render {
-                    return Ok(false);
-                }
-                log_redraw(
-                    base,
-                    &format!("kitty image taller than screen ({image_reserved_rows} > {height})"),
-                    state.previous_lines.len(),
-                    new_lines.len(),
-                    height,
-                );
-                full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
-                return Ok(true);
+    match append_changed_frame_rows(&mut buffer, frame, first_changed, render_end) {
+        Ok(()) => {}
+        Err(FrameRowIssue::ImageTooTall(image_reserved_rows)) => {
+            if !allow_full_render {
+                return Ok(false);
             }
-            buffer.push_str("\x1b[2K");
-            for _ in 1..image_reserved_rows {
-                buffer.push_str("\r\n\x1b[2K");
-            }
-            buffer.push_str(format!("\x1b[{}A", image_reserved_rows - 1));
-            buffer.push_str(line);
-            buffer.push_str(format!("\x1b[{}B", image_reserved_rows - 1));
-            index += image_reserved_rows as i64;
-            continue;
+            log_redraw(
+                base,
+                &format!("kitty image taller than screen ({image_reserved_rows} > {height})"),
+                state.previous_lines.len(),
+                new_lines.len(),
+                height,
+            );
+            full_render(base, &mut state, new_lines, cursor_pos, width, height, true);
+            return Ok(true);
         }
-        buffer.push_str("\x1b[2K");
-        if !image && visible_width(line) > width {
+        Err(FrameRowIssue::LineTooWide(index)) => {
+            let line = &new_lines[index as usize];
             let crash_path = write_crash_log(base, width, index as usize, new_lines)?;
             drop(state);
             base.stop()?;
@@ -2985,27 +3061,14 @@ pub(crate) fn commit_rendered_frame(
                 crash_path.display()
             )));
         }
-        buffer.push_str(line);
-        index += 1;
     }
 
-    let mut final_cursor_row = render_end;
-    if state.previous_lines.len() > new_lines.len() {
-        if render_end < new_lines.len() as i64 - 1 {
-            let move_down = new_lines.len() as i64 - 1 - render_end;
-            buffer.push_str(format!("\x1b[{move_down}B"));
-            final_cursor_row = new_lines.len() as i64 - 1;
-        }
-        let extra_lines = state.previous_lines.len() - new_lines.len();
-        for _ in new_lines.len()..state.previous_lines.len() {
-            buffer.push_str("\r\n\x1b[2K");
-        }
-        buffer.push_str(format!("\x1b[{extra_lines}A"));
-    }
+    let final_cursor_row =
+        append_trailing_line_clears(&mut buffer, state.previous_lines.len(), new_lines.len(), render_end);
     buffer.push_str("\x1b[?2026l");
     write_render_debug(
         &state,
-        &frame,
+        frame,
         RenderDebug {
             first_changed,
             viewport_top,
@@ -3023,11 +3086,91 @@ pub(crate) fn commit_rendered_frame(
     state.max_lines_rendered = state.max_lines_rendered.max(new_lines.len());
     state.previous_viewport_top = prev_viewport_top.max(final_cursor_row - height as i64 + 1);
     position_hardware_cursor(base, &mut state, cursor_pos, new_lines.len());
-    state.previous_lines = new_lines.to_vec();
-    state.previous_kitty_image_ids = collect_kitty_image_ids(new_lines);
-    state.previous_width = width as i64;
-    state.previous_height = height as i64;
+    remember_frame(&mut state, frame);
     Ok(true)
+}
+
+fn compute_line_diff(hardware: i64, prev_top: i64, viewport: i64, target: i64) -> i64 {
+    let current_screen_row = hardware - prev_top;
+    let target_screen_row = target - viewport;
+    target_screen_row - current_screen_row
+}
+
+enum FrameRowIssue {
+    ImageTooTall(usize),
+    LineTooWide(i64),
+}
+
+fn append_changed_frame_rows(
+    buffer: &mut JsString,
+    frame: &CommitFrame<'_>,
+    first_changed: i64,
+    render_end: i64,
+) -> Result<(), FrameRowIssue> {
+    let CommitFrame {
+        new_lines,
+        width,
+        height,
+        ..
+    } = *frame;
+    let mut index = first_changed;
+    while index <= render_end {
+        if index > first_changed {
+            buffer.push_str("\r\n");
+        }
+        let line = &new_lines[index as usize];
+        let image = is_image_line(line);
+        let image_reserved_rows = if image {
+            get_kitty_image_reserved_rows(new_lines, index as usize, render_end as usize)
+        } else {
+            1
+        };
+        if image_reserved_rows > 1 {
+            if image_reserved_rows > height {
+                return Err(FrameRowIssue::ImageTooTall(image_reserved_rows));
+            }
+            buffer.push_str("\x1b[2K");
+            for _ in 1..image_reserved_rows {
+                buffer.push_str("\r\n\x1b[2K");
+            }
+            buffer.push_str(format!("\x1b[{}A", image_reserved_rows - 1));
+            buffer.push_str(line);
+            buffer.push_str(format!("\x1b[{}B", image_reserved_rows - 1));
+            index += image_reserved_rows as i64;
+            continue;
+        }
+        buffer.push_str("\x1b[2K");
+        if !image && visible_width(line) > width {
+            return Err(FrameRowIssue::LineTooWide(index));
+        }
+        buffer.push_str(line);
+        index += 1;
+    }
+    Ok(())
+}
+
+fn append_trailing_line_clears(buffer: &mut JsString, previous_len: usize, new_len: usize, render_end: i64) -> i64 {
+    let mut final_cursor_row = render_end;
+    if previous_len > new_len {
+        if render_end < new_len as i64 - 1 {
+            let move_down = new_len as i64 - 1 - render_end;
+            buffer.push_str(format!("\x1b[{move_down}B"));
+            final_cursor_row = new_len as i64 - 1;
+        }
+        let extra_lines = previous_len - new_len;
+        for _ in new_len..previous_len {
+            buffer.push_str("\r\n\x1b[2K");
+        }
+        buffer.push_str(format!("\x1b[{extra_lines}A"));
+    }
+    final_cursor_row
+}
+
+fn remember_frame(state: &mut RenderFrameState, frame: &CommitFrame<'_>) {
+    state.previous_lines = frame.new_lines.to_vec();
+    state.previous_kitty_image_ids = collect_kitty_image_ids(frame.new_lines);
+    state.previous_width = frame.width as i64;
+    state.previous_height = frame.height as i64;
 }
 
 fn position_hardware_cursor(

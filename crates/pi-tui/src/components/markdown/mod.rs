@@ -20,7 +20,7 @@ use crate::tui::Component;
 use crate::utils::{apply_background_to_line, visible_width, wrap_text_with_ansi};
 
 use self::table_cell::pad_table_cell;
-use self::tokens::{ListItem, ListStart, Token};
+use self::tokens::{Align, ListItem, ListStart, TableCell, Token};
 
 const WRAPPED_CELL_STYLE_RESET: &str = "\x1b[22;23;24;25;27;28;29;39m";
 const MAX_LIST_MARKER_INDENT: usize = 3;
@@ -505,49 +505,7 @@ impl Markdown {
                 lines.extend(self.render_table(token, width, next_token_type, style_context));
             }
             Token::Blockquote { tokens, .. } => {
-                let quote_style = |text: &JsString| self.theme.quote(&self.theme.italic(text));
-                let quote_style_prefix = self.style_prefix(&quote_style);
-                let apply_quote_style = |line: &JsString| {
-                    if quote_style_prefix.is_empty() {
-                        quote_style(line)
-                    } else {
-                        let reapplied = line.replace("\u{1b}[0m", JsString::from("\x1b[0m") + &quote_style_prefix);
-                        quote_style(&reapplied)
-                    }
-                };
-                let has_border = width >= 3;
-                let quote_content_width = if has_border { width - 2 } else { width };
-                let plain = |text: &JsString| text.clone();
-                let quote_context = InlineStyleContext {
-                    apply_text: &plain,
-                    style_prefix: quote_style_prefix.clone(),
-                };
-                let mut rendered_quote_lines: Vec<JsString> = Vec::new();
-                for (index, quote_token) in tokens.iter().enumerate() {
-                    let next = tokens.get(index + 1).map(lexer::type_name);
-                    rendered_quote_lines.extend(self.render_token(
-                        quote_token,
-                        quote_content_width,
-                        next,
-                        Some(&quote_context),
-                    ));
-                }
-                while rendered_quote_lines.last().is_some_and(JsString::is_empty) {
-                    rendered_quote_lines.pop();
-                }
-                if !has_border {
-                    lines.extend(rendered_quote_lines);
-                } else {
-                    for quote_line in rendered_quote_lines {
-                        let styled = apply_quote_style(&quote_line);
-                        for wrapped in wrap_text_with_ansi(&styled, quote_content_width) {
-                            lines.push(self.theme.quote_border(&"│ ".into()) + wrapped);
-                        }
-                    }
-                    if next_token_type.is_some_and(|next| next != "space") {
-                        lines.push(JsString::default());
-                    }
-                }
+                self.render_blockquote(tokens, width, next_token_type, &mut lines);
             }
             Token::Hr { .. } => {
                 lines.push(self.theme.hr(&"─".repeat(width.min(80)).into()));
@@ -569,6 +527,58 @@ impl Markdown {
             }
         }
         lines
+    }
+
+    fn render_blockquote(
+        &self,
+        tokens: &[Token],
+        width: usize,
+        next_token_type: Option<&str>,
+        lines: &mut Vec<JsString>,
+    ) {
+        let quote_style = |text: &JsString| self.theme.quote(&self.theme.italic(text));
+        let quote_style_prefix = self.style_prefix(&quote_style);
+        let apply_quote_style = |line: &JsString| {
+            if quote_style_prefix.is_empty() {
+                quote_style(line)
+            } else {
+                let reapplied = line.replace("\u{1b}[0m", JsString::from("\x1b[0m") + &quote_style_prefix);
+                quote_style(&reapplied)
+            }
+        };
+        let has_border = width >= 3;
+        let quote_content_width = if has_border { width - 2 } else { width };
+        let plain = |text: &JsString| text.clone();
+        let quote_context = InlineStyleContext {
+            apply_text: &plain,
+            style_prefix: quote_style_prefix.clone(),
+        };
+        let mut rendered_quote_lines: Vec<JsString> = Vec::new();
+        for (index, quote_token) in tokens.iter().enumerate() {
+            let next = tokens.get(index + 1).map(lexer::type_name);
+            rendered_quote_lines.extend(self.render_token(
+                quote_token,
+                quote_content_width,
+                next,
+                Some(&quote_context),
+            ));
+        }
+        while rendered_quote_lines.last().is_some_and(JsString::is_empty) {
+            rendered_quote_lines.pop();
+        }
+        if !has_border {
+            lines.extend(rendered_quote_lines);
+        } else {
+            for quote_line in rendered_quote_lines {
+                let styled = apply_quote_style(&quote_line);
+                for wrapped in wrap_text_with_ansi(&styled, quote_content_width) {
+                    lines.push(self.theme.quote_border(&"│ ".into()) + wrapped);
+                }
+            }
+            if next_token_type.is_some_and(|next| next != "space") {
+                lines.push(JsString::default());
+            }
+        }
     }
 
     fn render_inline_tokens(&self, tokens: &[Token], style_context: Option<&InlineStyleContext>) -> JsString {
@@ -839,6 +849,42 @@ impl Markdown {
         lines
     }
 
+    fn render_table_row(
+        &self,
+        cells: &[TableCell],
+        column_widths: &[usize],
+        align: &[Option<Align>],
+        style_context: Option<&InlineStyleContext>,
+        bold: bool,
+        lines: &mut Vec<JsString>,
+    ) {
+        let row_cell_lines: Vec<Vec<JsString>> = cells
+            .iter()
+            .enumerate()
+            .map(|(index, cell)| {
+                let text = self.render_inline_tokens(&cell.tokens, style_context);
+                self.wrap_cell_text(
+                    &text,
+                    column_widths[index],
+                    style_context.map(|context| &context.style_prefix),
+                )
+            })
+            .collect();
+        let row_line_count = row_cell_lines.iter().map(Vec::len).max().unwrap_or(0);
+        for line_index in 0..row_line_count {
+            let parts: Vec<JsString> = row_cell_lines
+                .iter()
+                .enumerate()
+                .map(|(column, cell_lines)| {
+                    let text = cell_lines.get(line_index).cloned().unwrap_or_default();
+                    let padded = pad_table_cell(&text, column_widths[column], align.get(column).copied().flatten());
+                    if bold { self.theme.bold(&padded) } else { padded }
+                })
+                .collect();
+            lines.push(JsString::from("│ ") + JsString::join(parts, " │ ") + JsString::from(" │"));
+        }
+    }
+
     fn render_table(
         &self,
         token: &Token,
@@ -913,31 +959,7 @@ impl Markdown {
             .collect();
         lines.push(JsString::from("┌─") + JsString::join(top_cells, "─┬─") + JsString::from("─┐"));
 
-        let header_cell_lines: Vec<Vec<JsString>> = header
-            .iter()
-            .enumerate()
-            .map(|(index, cell)| {
-                let text = self.render_inline_tokens(&cell.tokens, style_context);
-                self.wrap_cell_text(
-                    &text,
-                    column_widths[index],
-                    style_context.map(|context| &context.style_prefix),
-                )
-            })
-            .collect();
-        let header_line_count = header_cell_lines.iter().map(Vec::len).max().unwrap_or(0);
-        for line_index in 0..header_line_count {
-            let parts: Vec<JsString> = header_cell_lines
-                .iter()
-                .enumerate()
-                .map(|(column, cell_lines)| {
-                    let text = cell_lines.get(line_index).cloned().unwrap_or_default();
-                    let padded = pad_table_cell(&text, column_widths[column], align.get(column).copied().flatten());
-                    self.theme.bold(&padded)
-                })
-                .collect();
-            lines.push(JsString::from("│ ") + JsString::join(parts, " │ ") + JsString::from(" │"));
-        }
+        self.render_table_row(header, &column_widths, align, style_context, true, &mut lines);
 
         let separator_cells: Vec<JsString> = column_widths
             .iter()
@@ -947,30 +969,7 @@ impl Markdown {
         lines.push(separator_line.clone());
 
         for (row_index, row) in rows.iter().enumerate() {
-            let row_cell_lines: Vec<Vec<JsString>> = row
-                .iter()
-                .enumerate()
-                .map(|(index, cell)| {
-                    let text = self.render_inline_tokens(&cell.tokens, style_context);
-                    self.wrap_cell_text(
-                        &text,
-                        column_widths[index],
-                        style_context.map(|context| &context.style_prefix),
-                    )
-                })
-                .collect();
-            let row_line_count = row_cell_lines.iter().map(Vec::len).max().unwrap_or(0);
-            for line_index in 0..row_line_count {
-                let parts: Vec<JsString> = row_cell_lines
-                    .iter()
-                    .enumerate()
-                    .map(|(column, cell_lines)| {
-                        let text = cell_lines.get(line_index).cloned().unwrap_or_default();
-                        pad_table_cell(&text, column_widths[column], align.get(column).copied().flatten())
-                    })
-                    .collect();
-                lines.push(JsString::from("│ ") + JsString::join(parts, " │ ") + JsString::from(" │"));
-            }
+            self.render_table_row(row, &column_widths, align, style_context, false, &mut lines);
             if row_index + 1 < rows.len() {
                 lines.push(separator_line.clone());
             }

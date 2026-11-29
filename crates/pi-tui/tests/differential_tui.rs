@@ -195,19 +195,11 @@ fn run_scenario(scenario: &Value) -> Value {
     let (terminal, handle) = concrete(columns, rows);
     terminal.borrow_mut().set_capture_cursor_writes(true);
     let tui = TuiHandle(TuiRenderer::new(handle));
-    if let Some(enabled) = scenario.get("showHardwareCursor").and_then(Value::as_bool) {
-        tui.set_show_hardware_cursor(enabled);
-    }
-    if let Some(enabled) = scenario.get("clearOnShrink").and_then(Value::as_bool) {
-        tui.set_clear_on_shrink(enabled);
-    }
-    if let Some(enabled) = scenario.get("termux").and_then(Value::as_bool) {
-        tui.set_termux_session(enabled);
-    }
+    apply_scenario_options(&tui, scenario);
     let tui = Rc::new(tui);
     let set_focus = tui.focus_setter();
     let components: Rc<RefCell<Vec<ComponentRef>>> = Rc::new(RefCell::new(Vec::new()));
-    let states: Rc<RefCell<Vec<Rc<RefCell<ScenarioState>>>>> = Rc::new(RefCell::new(Vec::new()));
+    let states: ScenarioStates = Rc::new(RefCell::new(Vec::new()));
     let focus_flags: FocusFlags = Rc::new(RefCell::new(Vec::new()));
     let mut overlay_handles: Vec<OverlayHandle> = Vec::new();
     let mut fixed_cells: Vec<FixedCell> = Vec::new();
@@ -217,54 +209,14 @@ fn run_scenario(scenario: &Value) -> Value {
 
     for step in scenario["steps"].as_array().unwrap() {
         match step["kind"].as_str().unwrap() {
-            "add" => {
-                let state = Rc::new(RefCell::new(ScenarioState {
-                    lines: step["lines"]
-                        .as_array()
-                        .map(|lines| lines.iter().map(|line| line.as_str().unwrap_or("").into()).collect())
-                        .unwrap_or_default(),
-                    renders: 0,
-                    inputs: Vec::new(),
-                }));
-                let focusable = step["focusable"].as_bool().unwrap_or(false);
-                let focus = focusable.then(|| Rc::new(Cell::new(false)));
-                let focus_on_input = step["focusOnInput"]
-                    .as_array()
-                    .map(|bindings| {
-                        bindings
-                            .iter()
-                            .map(|binding| {
-                                (
-                                    binding[0].as_str().unwrap().into(),
-                                    binding[1].as_u64().unwrap() as usize,
-                                )
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let component: ComponentRef = component(ScenarioComponent {
-                    state: Rc::clone(&state),
-                    focus: focus.clone(),
-                    focus_on_input,
-                    components: Rc::clone(&components),
-                    set_focus: Rc::clone(&set_focus),
-                });
-                components.borrow_mut().push(component.clone());
-                states.borrow_mut().push(state);
-                focus_flags.borrow_mut().push(focus);
-                tui.add_child(component);
-            }
+            "add" => add_scenario_component(step, &tui, &components, &states, &focus_flags, &set_focus),
             "start" => tui.start(),
             "wait" => tui.wait(),
             "render_now" => tui.render_now(step["force"].as_bool().unwrap_or(false)),
             "request_render" => tui.request_render(step["force"].as_bool().unwrap_or(false)),
             "set_lines" => {
                 let index = step["component"].as_u64().unwrap_or(0) as usize;
-                let lines: Vec<JsString> = step["lines"]
-                    .as_array()
-                    .map(|lines| lines.iter().map(|line| line.as_str().unwrap_or("").into()).collect())
-                    .unwrap_or_default();
-                states.borrow()[index].borrow_mut().lines = lines;
+                states.borrow()[index].borrow_mut().lines = scenario_lines(step);
             }
             "send_input" => {
                 terminal.borrow_mut().send_input(step["data"].as_str().unwrap_or(""));
@@ -313,22 +265,7 @@ fn run_scenario(scenario: &Value) -> Value {
             "flow_create" => flow_regions.push(tui.0.create_flow_render_region(
                 components.borrow()[step["component"].as_u64().unwrap_or(0) as usize].clone(),
             )),
-            "flow_place" => {
-                let layout = &step["layout"];
-                let rect = &layout["rect"];
-                flow_regions[0].place(FlowRenderRegionLayout {
-                    rect: RenderRegionRect {
-                        row: rect["row"].as_i64().unwrap(),
-                        col: rect["col"].as_i64().unwrap(),
-                        width: rect["width"].as_u64().unwrap() as usize,
-                        height: rect["height"].as_u64().unwrap() as usize,
-                    },
-                    flow_end_row: layout["flowEndRow"].as_i64().unwrap(),
-                    bottom_row: layout["bottomRow"].as_i64().unwrap(),
-                    bottom_height: layout["bottomHeight"].as_i64().unwrap(),
-                    viewport_height: layout["viewportHeight"].as_i64().unwrap(),
-                });
-            }
+            "flow_place" => flow_regions[0].place(scenario_flow_layout(&step["layout"])),
             "flow_request" => flow_results.push(flow_regions[0].request_render().unwrap()),
             "query_background" => {
                 background_queries.push(tui.0.query_terminal_background_color(std::time::Duration::ZERO))
@@ -341,6 +278,90 @@ fn run_scenario(scenario: &Value) -> Value {
     let writes = terminal.borrow().writes();
     let states = states.borrow();
     let focus_flags = focus_flags.borrow();
+    let (component_output, focus) = scenario_component_output(&states, &focus_flags);
+    json!({
+        "writes": writes,
+        "fullRedraws": tui.full_redraws(),
+        "components": component_output,
+        "background": background_queries.iter().map(|query| query.result().flatten().map(|rgb| json!({"r": pi_js_compat::number::js_number_value(rgb.r), "g": pi_js_compat::number::js_number_value(rgb.g), "b": pi_js_compat::number::js_number_value(rgb.b)}))).collect::<Vec<_>>(),
+        "flowResults": flow_results,
+        "focus": focus,
+    })
+}
+
+type ScenarioStates = Rc<RefCell<Vec<Rc<RefCell<ScenarioState>>>>>;
+
+fn apply_scenario_options(tui: &TuiHandle, scenario: &Value) {
+    if let Some(enabled) = scenario.get("showHardwareCursor").and_then(Value::as_bool) {
+        tui.set_show_hardware_cursor(enabled);
+    }
+    if let Some(enabled) = scenario.get("clearOnShrink").and_then(Value::as_bool) {
+        tui.set_clear_on_shrink(enabled);
+    }
+    if let Some(enabled) = scenario.get("termux").and_then(Value::as_bool) {
+        tui.set_termux_session(enabled);
+    }
+}
+
+fn add_scenario_component(
+    step: &Value,
+    tui: &TuiHandle,
+    components: &Rc<RefCell<Vec<ComponentRef>>>,
+    states: &ScenarioStates,
+    focus_flags: &FocusFlags,
+    set_focus: &Rc<dyn Fn(Option<ComponentRef>)>,
+) {
+    let state = Rc::new(RefCell::new(ScenarioState {
+        lines: scenario_lines(step),
+        renders: 0,
+        inputs: Vec::new(),
+    }));
+    let focusable = step["focusable"].as_bool().unwrap_or(false);
+    let focus = focusable.then(|| Rc::new(Cell::new(false)));
+    let focus_on_input = step["focusOnInput"]
+        .as_array()
+        .map(|bindings| {
+            bindings
+                .iter()
+                .map(|binding| {
+                    (
+                        binding[0].as_str().unwrap().into(),
+                        binding[1].as_u64().unwrap() as usize,
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let component: ComponentRef = component(ScenarioComponent {
+        state: Rc::clone(&state),
+        focus: focus.clone(),
+        focus_on_input,
+        components: Rc::clone(components),
+        set_focus: Rc::clone(set_focus),
+    });
+    components.borrow_mut().push(component.clone());
+    states.borrow_mut().push(state);
+    focus_flags.borrow_mut().push(focus);
+    tui.add_child(component);
+}
+
+fn scenario_flow_layout(layout: &Value) -> FlowRenderRegionLayout {
+    let rect = &layout["rect"];
+    FlowRenderRegionLayout {
+        rect: RenderRegionRect {
+            row: rect["row"].as_i64().unwrap(),
+            col: rect["col"].as_i64().unwrap(),
+            width: rect["width"].as_u64().unwrap() as usize,
+            height: rect["height"].as_u64().unwrap() as usize,
+        },
+        flow_end_row: layout["flowEndRow"].as_i64().unwrap(),
+        bottom_row: layout["bottomRow"].as_i64().unwrap(),
+        bottom_height: layout["bottomHeight"].as_i64().unwrap(),
+        viewport_height: layout["viewportHeight"].as_i64().unwrap(),
+    }
+}
+
+fn scenario_component_output(states: &[Rc<RefCell<ScenarioState>>], focus_flags: &[FocusFlag]) -> (Vec<Value>, i64) {
     let component_output: Vec<Value> = states
         .iter()
         .enumerate()
@@ -360,14 +381,14 @@ fn run_scenario(scenario: &Value) -> Value {
         .position(|flag| flag.as_ref().is_some_and(|flag| flag.get()))
         .map(|index| index as i64)
         .unwrap_or(-1);
-    json!({
-        "writes": writes,
-        "fullRedraws": tui.full_redraws(),
-        "components": component_output,
-        "background": background_queries.iter().map(|query| query.result().flatten().map(|rgb| json!({"r": pi_js_compat::number::js_number_value(rgb.r), "g": pi_js_compat::number::js_number_value(rgb.g), "b": pi_js_compat::number::js_number_value(rgb.b)}))).collect::<Vec<_>>(),
-        "flowResults": flow_results,
-        "focus": focus,
-    })
+    (component_output, focus)
+}
+
+fn scenario_lines(step: &Value) -> Vec<JsString> {
+    step["lines"]
+        .as_array()
+        .map(|lines| lines.iter().map(|line| line.as_str().unwrap_or("").into()).collect())
+        .unwrap_or_default()
 }
 
 fn assert_scenario(oracle: &mut TsOracle, scenario: Value) {
@@ -412,7 +433,17 @@ fn assert_scenario(oracle: &mut TsOracle, scenario: Value) {
 #[test]
 fn tui_render_scenarios_match_typescript_byte_streams() {
     let mut oracle = TsOracle::spawn("tui-core-oracle.ts", "packages/tui/src");
-    let scenarios = vec![
+    let scenarios = frame_updates_and_overlay_scenarios()
+        .into_iter()
+        .chain(focus_fixed_cells_and_shrink_scenarios())
+        .chain(resize_overlay_and_lifecycle_scenarios());
+    for scenario in scenarios {
+        assert_scenario(&mut oracle, scenario);
+    }
+}
+
+fn frame_updates_and_overlay_scenarios() -> [Value; 4] {
+    [
         json!({
             "kind": "main", "columns": 20, "rows": 5,
             "steps": [
@@ -467,6 +498,11 @@ fn tui_render_scenarios_match_typescript_byte_streams() {
                 {"kind": "stop"}
             ]
         }),
+    ]
+}
+
+fn focus_fixed_cells_and_shrink_scenarios() -> [Value; 5] {
+    [
         json!({
             "kind": "main", "columns": 20, "rows": 5,
             "steps": [
@@ -534,6 +570,11 @@ fn tui_render_scenarios_match_typescript_byte_streams() {
                 {"kind": "stop"}
             ]
         }),
+    ]
+}
+
+fn resize_overlay_and_lifecycle_scenarios() -> [Value; 6] {
+    [
         json!({
             "kind": "main", "columns": 20, "rows": 10, "termux": true,
             "steps": [
@@ -606,10 +647,7 @@ fn tui_render_scenarios_match_typescript_byte_streams() {
                 {"kind": "stop"}
             ]
         }),
-    ];
-    for scenario in scenarios {
-        assert_scenario(&mut oracle, scenario);
-    }
+    ]
 }
 
 #[test]

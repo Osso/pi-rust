@@ -2197,6 +2197,215 @@ impl Editor {
         }
         layout_lines
     }
+
+    fn render_layout_line(
+        &self,
+        layout_line: &LayoutLine,
+        editor_content_width: usize,
+        padding_x: usize,
+        emit_cursor_marker: bool,
+    ) -> (JsString, usize, bool) {
+        let mut display_text = layout_line.text.clone();
+        let mut line_visible_width = visible_width(&layout_line.text);
+        let mut cursor_in_padding = false;
+        if layout_line.has_cursor
+            && let Some(cursor_pos) = layout_line.cursor_pos
+        {
+            let before = display_text.slice(0, cursor_pos);
+            let after = display_text.slice(cursor_pos, display_text.len());
+            let marker = if emit_cursor_marker { CURSOR_MARKER } else { "" };
+            if !after.is_empty() {
+                let graphemes = self.segment_graphemes(&after);
+                let first = graphemes
+                    .first()
+                    .map(|segment| segment.text.clone())
+                    .unwrap_or_default();
+                let rest = after.slice(first.len(), after.len());
+                let cursor = JsString::from("\x1b[7m") + &first + "\x1b[0m";
+                display_text = before.clone() + marker + cursor + &rest;
+            } else {
+                let cursor = "\x1b[7m \x1b[0m";
+                display_text = before.clone() + marker + cursor;
+                line_visible_width += 1;
+                if line_visible_width > editor_content_width && padding_x > 0 {
+                    cursor_in_padding = true;
+                }
+            }
+        }
+        (display_text, line_visible_width, cursor_in_padding)
+    }
+
+    fn handle_autocomplete_key(&mut self, data: &JsString, keybindings: &KeybindingsManager) -> bool {
+        if self.autocomplete_state.is_some() && self.autocomplete_list.is_some() {
+            if keybindings.matches(data, "tui.select.cancel") {
+                self.cancel_autocomplete();
+                return true;
+            }
+            if keybindings.matches(data, "tui.select.up") || keybindings.matches(data, "tui.select.down") {
+                if let Some(list) = self.autocomplete_list.as_mut() {
+                    list.handle_input(data);
+                }
+                return true;
+            }
+            if keybindings.matches(data, "tui.input.tab") {
+                if self.apply_selected_completion() {
+                    self.emit_change();
+                }
+                return true;
+            }
+            if keybindings.matches(data, "tui.select.confirm")
+                && self.confirm_autocomplete() == AutocompleteConfirm::Applied
+            {
+                return true;
+            }
+        }
+
+        if keybindings.matches(data, "tui.input.tab") && self.autocomplete_state.is_none() {
+            self.handle_tab_completion();
+            return true;
+        }
+        false
+    }
+
+    fn handle_editing_key(&mut self, data: &JsString, keybindings: &KeybindingsManager) -> bool {
+        if keybindings.matches(data, "tui.editor.deleteToLineEnd") {
+            self.delete_to_end_of_line();
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.deleteToLineStart") {
+            self.delete_to_start_of_line();
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.deleteWordBackward") {
+            self.delete_word_backwards();
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.deleteWordForward") {
+            self.delete_word_forward();
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.deleteCharBackward") || matches_key(data, "shift+backspace") {
+            self.handle_backspace();
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.deleteCharForward") || matches_key(data, "shift+delete") {
+            self.handle_forward_delete();
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.yank") {
+            self.yank();
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.yankPop") {
+            self.yank_pop();
+            return true;
+        }
+        false
+    }
+
+    fn handle_line_and_submit_key(&mut self, data: &JsString, keybindings: &KeybindingsManager) -> bool {
+        if keybindings.matches(data, "tui.editor.cursorLineStart") {
+            self.move_to_line_start();
+            self.refresh_stale_autocomplete();
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.cursorLineEnd") {
+            self.move_to_line_end();
+            self.refresh_stale_autocomplete();
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.cursorWordLeft") {
+            self.move_word_backwards();
+            self.refresh_stale_autocomplete();
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.cursorWordRight") {
+            self.move_word_forwards();
+            self.refresh_stale_autocomplete();
+            return true;
+        }
+
+        if keybindings.matches(data, "tui.input.newLine")
+            || (data.starts_with('\n') && data.len() > 1)
+            || data == "\x1b\r"
+            || data == "\x1b[13;2~"
+            || (data.len() > 1 && data.contains('\x1b') && data.contains('\r'))
+            || data == "\n"
+        {
+            if self.should_submit_on_backslash_enter(data, keybindings) {
+                self.handle_backspace();
+                self.submit_value();
+                return true;
+            }
+            self.add_new_line();
+            return true;
+        }
+
+        if keybindings.matches(data, "tui.input.submit") {
+            if self.disable_submit {
+                return true;
+            }
+            let current_line = &self.state.lines[self.state.cursor_line];
+            if self.state.cursor_col > 0 && current_line.slice(0, self.state.cursor_col).ends_with('\\') {
+                self.handle_backspace();
+                self.add_new_line();
+                return true;
+            }
+            self.submit_value();
+            return true;
+        }
+        false
+    }
+
+    fn handle_navigation_key(&mut self, data: &JsString, keybindings: &KeybindingsManager) -> bool {
+        if keybindings.matches(data, "tui.editor.cursorUp") {
+            if self.is_on_first_visual_line()
+                && (self.is_editor_empty() || self.history_index > -1 || self.state.cursor_col == 0)
+            {
+                self.navigate_history(-1);
+            } else if self.is_on_first_visual_line() {
+                self.move_to_line_start();
+            } else {
+                self.move_cursor(-1, 0);
+            }
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.cursorDown") {
+            if self.history_index > -1 && self.is_on_last_visual_line() {
+                self.navigate_history(1);
+            } else if self.is_on_last_visual_line() {
+                self.move_to_line_end();
+            } else {
+                self.move_cursor(1, 0);
+            }
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.cursorRight") {
+            self.move_cursor(0, 1);
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.cursorLeft") {
+            self.move_cursor(0, -1);
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.pageUp") {
+            self.page_scroll(-1);
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.pageDown") {
+            self.page_scroll(1);
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.jumpForward") {
+            self.jump_mode = Some(JumpMode::Forward);
+            return true;
+        }
+        if keybindings.matches(data, "tui.editor.jumpBackward") {
+            self.jump_mode = Some(JumpMode::Backward);
+            return true;
+        }
+        false
+    }
 }
 
 impl Component for Editor {
@@ -2255,33 +2464,8 @@ impl Component for Editor {
 
         let emit_cursor_marker = self.focused;
         for (index, layout_line) in visible_lines.iter().enumerate() {
-            let mut display_text = layout_line.text.clone();
-            let mut line_visible_width = visible_width(&layout_line.text);
-            let mut cursor_in_padding = false;
-            if layout_line.has_cursor
-                && let Some(cursor_pos) = layout_line.cursor_pos
-            {
-                let before = display_text.slice(0, cursor_pos);
-                let after = display_text.slice(cursor_pos, display_text.len());
-                let marker = if emit_cursor_marker { CURSOR_MARKER } else { "" };
-                if !after.is_empty() {
-                    let graphemes = self.segment_graphemes(&after);
-                    let first = graphemes
-                        .first()
-                        .map(|segment| segment.text.clone())
-                        .unwrap_or_default();
-                    let rest = after.slice(first.len(), after.len());
-                    let cursor = JsString::from("\x1b[7m") + &first + "\x1b[0m";
-                    display_text = before.clone() + marker + cursor + &rest;
-                } else {
-                    let cursor = "\x1b[7m \x1b[0m";
-                    display_text = before.clone() + marker + cursor;
-                    line_visible_width += 1;
-                    if line_visible_width > editor_content_width && padding_x > 0 {
-                        cursor_in_padding = true;
-                    }
-                }
-            }
+            let (display_text, line_visible_width, cursor_in_padding) =
+                self.render_layout_line(layout_line, editor_content_width, padding_x, emit_cursor_marker);
             let padding = " ".repeat(editor_content_width.saturating_sub(line_visible_width));
             let line_right_padding = if cursor_in_padding {
                 &right_padding[1..]
@@ -2381,162 +2565,18 @@ impl Component for Editor {
             return;
         }
 
-        if self.autocomplete_state.is_some() && self.autocomplete_list.is_some() {
-            if keybindings.matches(&data, "tui.select.cancel") {
-                self.cancel_autocomplete();
-                return;
-            }
-            if keybindings.matches(&data, "tui.select.up") || keybindings.matches(&data, "tui.select.down") {
-                if let Some(list) = self.autocomplete_list.as_mut() {
-                    list.handle_input(&data);
-                }
-                return;
-            }
-            if keybindings.matches(&data, "tui.input.tab") {
-                if self.apply_selected_completion() {
-                    self.emit_change();
-                }
-                return;
-            }
-            if keybindings.matches(&data, "tui.select.confirm")
-                && self.confirm_autocomplete() == AutocompleteConfirm::Applied
-            {
-                return;
-            }
-        }
-
-        if keybindings.matches(&data, "tui.input.tab") && self.autocomplete_state.is_none() {
-            self.handle_tab_completion();
+        if self.handle_autocomplete_key(&data, &keybindings) {
             return;
         }
 
-        if keybindings.matches(&data, "tui.editor.deleteToLineEnd") {
-            self.delete_to_end_of_line();
+        if self.handle_editing_key(&data, &keybindings) {
             return;
         }
-        if keybindings.matches(&data, "tui.editor.deleteToLineStart") {
-            self.delete_to_start_of_line();
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.deleteWordBackward") {
-            self.delete_word_backwards();
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.deleteWordForward") {
-            self.delete_word_forward();
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.deleteCharBackward") || matches_key(&data, "shift+backspace") {
-            self.handle_backspace();
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.deleteCharForward") || matches_key(&data, "shift+delete") {
-            self.handle_forward_delete();
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.yank") {
-            self.yank();
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.yankPop") {
-            self.yank_pop();
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.cursorLineStart") {
-            self.move_to_line_start();
-            self.refresh_stale_autocomplete();
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.cursorLineEnd") {
-            self.move_to_line_end();
-            self.refresh_stale_autocomplete();
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.cursorWordLeft") {
-            self.move_word_backwards();
-            self.refresh_stale_autocomplete();
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.cursorWordRight") {
-            self.move_word_forwards();
-            self.refresh_stale_autocomplete();
+        if self.handle_line_and_submit_key(&data, &keybindings) {
             return;
         }
 
-        if keybindings.matches(&data, "tui.input.newLine")
-            || (data.starts_with('\n') && data.len() > 1)
-            || data == "\x1b\r"
-            || data == "\x1b[13;2~"
-            || (data.len() > 1 && data.contains('\x1b') && data.contains('\r'))
-            || data == "\n"
-        {
-            if self.should_submit_on_backslash_enter(&data, &keybindings) {
-                self.handle_backspace();
-                self.submit_value();
-                return;
-            }
-            self.add_new_line();
-            return;
-        }
-
-        if keybindings.matches(&data, "tui.input.submit") {
-            if self.disable_submit {
-                return;
-            }
-            let current_line = &self.state.lines[self.state.cursor_line];
-            if self.state.cursor_col > 0 && current_line.slice(0, self.state.cursor_col).ends_with('\\') {
-                self.handle_backspace();
-                self.add_new_line();
-                return;
-            }
-            self.submit_value();
-            return;
-        }
-
-        if keybindings.matches(&data, "tui.editor.cursorUp") {
-            if self.is_on_first_visual_line()
-                && (self.is_editor_empty() || self.history_index > -1 || self.state.cursor_col == 0)
-            {
-                self.navigate_history(-1);
-            } else if self.is_on_first_visual_line() {
-                self.move_to_line_start();
-            } else {
-                self.move_cursor(-1, 0);
-            }
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.cursorDown") {
-            if self.history_index > -1 && self.is_on_last_visual_line() {
-                self.navigate_history(1);
-            } else if self.is_on_last_visual_line() {
-                self.move_to_line_end();
-            } else {
-                self.move_cursor(1, 0);
-            }
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.cursorRight") {
-            self.move_cursor(0, 1);
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.cursorLeft") {
-            self.move_cursor(0, -1);
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.pageUp") {
-            self.page_scroll(-1);
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.pageDown") {
-            self.page_scroll(1);
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.jumpForward") {
-            self.jump_mode = Some(JumpMode::Forward);
-            return;
-        }
-        if keybindings.matches(&data, "tui.editor.jumpBackward") {
-            self.jump_mode = Some(JumpMode::Backward);
+        if self.handle_navigation_key(&data, &keybindings) {
             return;
         }
         if matches_key(&data, "shift+space") {

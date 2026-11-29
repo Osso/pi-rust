@@ -239,152 +239,40 @@ fn truncate_cases() -> Vec<TruncateCase> {
     let link_open = "\x1b]8;;https://example.com\x07";
     let link_close = "\x1b]8;;\x07";
     let link_text = format!("{link_open}some-longer-label-here{link_close}");
-    vec![
-        TruncateCase {
-            text: "abcdef",
-            max_width: 1,
-            ellipsis: "🙂",
-            pad: false,
-        },
-        TruncateCase {
-            text: "abcdef",
-            max_width: 2,
-            ellipsis: "🙂",
-            pad: false,
-        },
-        TruncateCase {
-            text: "a",
-            max_width: 2,
-            ellipsis: "🙂",
-            pad: false,
-        },
-        TruncateCase {
-            text: "界",
-            max_width: 2,
-            ellipsis: "🙂",
-            pad: false,
-        },
-        TruncateCase {
-            text: "hello world",
-            max_width: 8,
-            ellipsis: "...",
-            pad: false,
-        },
-        TruncateCase {
-            text: "hello world",
-            max_width: 8,
-            ellipsis: "...",
-            pad: true,
-        },
-        TruncateCase {
-            text: "hello",
-            max_width: 10,
-            ellipsis: "...",
-            pad: true,
-        },
-        TruncateCase {
-            text: "",
-            max_width: 5,
-            ellipsis: "...",
-            pad: true,
-        },
-        TruncateCase {
-            text: "🙂界🙂界🙂界",
-            max_width: 8,
-            ellipsis: "…",
-            pad: true,
-        },
-        TruncateCase {
-            text: "🙂\t界 \x1b_abc\x07",
-            max_width: 7,
-            ellipsis: "…",
-            pad: true,
-        },
-        TruncateCase {
-            text: "网络网络网络",
-            max_width: 7,
-            ellipsis: "…",
-            pad: false,
-        },
-        TruncateCase {
-            text: "🇨🇳🇺🇸🇯🇵",
-            max_width: 5,
-            ellipsis: "…",
-            pad: false,
-        },
-        TruncateCase {
-            text: "e\u{0301}e\u{0301}e\u{0301}",
-            max_width: 2,
-            ellipsis: "…",
-            pad: false,
-        },
-        TruncateCase {
-            text: "क्\u{200d}षक्\u{200d}ष",
-            max_width: 3,
-            ellipsis: "…",
-            pad: false,
-        },
-        TruncateCase {
-            text: "\x1b[31mred text\x1b[0m",
-            max_width: 6,
-            ellipsis: "...",
-            pad: false,
-        },
-        TruncateCase {
-            text: "a\tb\tc",
-            max_width: 5,
-            ellipsis: "…",
-            pad: false,
-        },
-        TruncateCase {
-            text: "abcdef",
-            max_width: 3,
-            ellipsis: "",
-            pad: false,
-        },
-        TruncateCase {
-            text: "abc",
-            max_width: 0,
-            ellipsis: "...",
-            pad: true,
-        },
-        TruncateCase {
-            text: Box::leak(long_styled.into_boxed_str()),
-            max_width: 10,
-            ellipsis: "",
-            pad: false,
-        },
-        TruncateCase {
-            text: Box::leak(link_text.into_boxed_str()),
-            max_width: 15,
-            ellipsis: "...",
-            pad: false,
-        },
-        TruncateCase {
-            text: Box::leak(long_malformed.into_boxed_str()),
-            max_width: 20,
-            ellipsis: "…",
-            pad: false,
-        },
-        TruncateCase {
-            text: "   ",
-            max_width: 2,
-            ellipsis: "...",
-            pad: false,
-        },
-        TruncateCase {
-            text: "\x1b[41m背景\x1b[0m",
-            max_width: 3,
-            ellipsis: "…",
-            pad: true,
-        },
-        TruncateCase {
-            text: "👨‍👩‍👧‍👦family",
-            max_width: 6,
-            ellipsis: "…",
-            pad: false,
-        },
+    [
+        ("abcdef", 1, "🙂", false),
+        ("abcdef", 2, "🙂", false),
+        ("a", 2, "🙂", false),
+        ("界", 2, "🙂", false),
+        ("hello world", 8, "...", false),
+        ("hello world", 8, "...", true),
+        ("hello", 10, "...", true),
+        ("", 5, "...", true),
+        ("🙂界🙂界🙂界", 8, "…", true),
+        ("🙂\t界 \x1b_abc\x07", 7, "…", true),
+        ("网络网络网络", 7, "…", false),
+        ("🇨🇳🇺🇸🇯🇵", 5, "…", false),
+        ("e\u{0301}e\u{0301}e\u{0301}", 2, "…", false),
+        ("क्\u{200d}षक्\u{200d}ष", 3, "…", false),
+        ("\x1b[31mred text\x1b[0m", 6, "...", false),
+        ("a\tb\tc", 5, "…", false),
+        ("abcdef", 3, "", false),
+        ("abc", 0, "...", true),
+        (Box::leak(long_styled.into_boxed_str()), 10, "", false),
+        (Box::leak(link_text.into_boxed_str()), 15, "...", false),
+        (Box::leak(long_malformed.into_boxed_str()), 20, "…", false),
+        ("   ", 2, "...", false),
+        ("\x1b[41m背景\x1b[0m", 3, "…", true),
+        ("👨‍👩‍👧‍👦family", 6, "…", false),
     ]
+    .into_iter()
+    .map(|(text, max_width, ellipsis, pad)| TruncateCase {
+        text,
+        max_width,
+        ellipsis,
+        pad,
+    })
+    .collect()
 }
 
 #[test]

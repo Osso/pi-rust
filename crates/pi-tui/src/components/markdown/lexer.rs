@@ -557,37 +557,14 @@ impl Lexer {
                 continue;
             }
 
-            if let Some(token) = self.fences(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.heading(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.hr(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.blockquote(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.list(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.html(&source) {
+            if let Some(token) = self
+                .fences(&source)
+                .or_else(|| self.heading(&source))
+                .or_else(|| self.hr(&source))
+                .or_else(|| self.blockquote(&source))
+                .or_else(|| self.list(&source))
+                .or_else(|| self.html(&source))
+            {
                 source = source.slice(token.raw().len(), source.len()).clone();
                 tokens.push(token);
                 continue;
@@ -595,38 +572,11 @@ impl Lexer {
 
             if let Some(token) = self.def(&source) {
                 source = source.slice(token.raw().len(), source.len()).clone();
-                let merge = tokens
-                    .last()
-                    .is_some_and(|last| matches!(last, Token::Paragraph { .. } | Token::Text { .. }));
-                if merge {
-                    let last = tokens.last_mut().expect("checked above");
-                    let raw = token.raw().clone();
-                    last.merge_definition(&raw);
-                } else {
-                    use std::collections::hash_map::Entry;
-                    let tag = match &token {
-                        Token::Def { tag, .. } => tag.clone(),
-                        _ => unreachable!(),
-                    };
-                    if let Entry::Vacant(entry) = self.links.entry(tag) {
-                        let (href, title) = match &token {
-                            Token::Def { href, title, .. } => (href.clone(), title.clone()),
-                            _ => unreachable!(),
-                        };
-                        entry.insert(LinkDefinition { href, title });
-                        tokens.push(token);
-                    }
-                }
+                self.merge_definition_token(tokens, token);
                 continue;
             }
 
-            if let Some(token) = self.table(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.lheading(&source) {
+            if let Some(token) = self.table(&source).or_else(|| self.lheading(&source)) {
                 source = source.slice(token.raw().len(), source.len()).clone();
                 tokens.push(token);
                 continue;
@@ -672,6 +622,31 @@ impl Lexer {
         }
 
         self.top = true;
+    }
+
+    fn merge_definition_token(&mut self, tokens: &mut Vec<Token>, token: Token) {
+        let merge = tokens
+            .last()
+            .is_some_and(|last| matches!(last, Token::Paragraph { .. } | Token::Text { .. }));
+        if merge {
+            let last = tokens.last_mut().expect("checked above");
+            let raw = token.raw().clone();
+            last.merge_definition(&raw);
+        } else {
+            use std::collections::hash_map::Entry;
+            let tag = match &token {
+                Token::Def { tag, .. } => tag.clone(),
+                _ => unreachable!(),
+            };
+            if let Entry::Vacant(entry) = self.links.entry(tag) {
+                let (href, title) = match &token {
+                    Token::Def { href, title, .. } => (href.clone(), title.clone()),
+                    _ => unreachable!(),
+                };
+                entry.insert(LinkDefinition { href, title });
+                tokens.push(token);
+            }
+        }
     }
 
     fn space(&self, source: &JsString) -> Option<Token> {
@@ -871,9 +846,9 @@ impl Lexer {
             source = source.slice(cap_raw.len(), source.len()).clone();
 
             let first_line = cap2.split('\n').next().unwrap_or_default();
-            let mut line = expand_tabs(first_line, cap1.len());
+            let line = expand_tabs(first_line, cap1.len());
             let next_line = source.split('\n').next().unwrap_or_default().clone();
-            let mut blank_line = trim(&line).is_empty();
+            let blank_line = trim(&line).is_empty();
 
             let mut indent: isize;
             if blank_line {
@@ -900,72 +875,7 @@ impl Lexer {
             }
 
             if !end_early {
-                let indent_usize = usize::try_from(indent).unwrap_or(0);
-                let indent_regex = indent_usize.saturating_sub(1).min(3);
-                let next_bullet = rx(&"^ {0,{indent}}(?:[*+-]|\\d{1,9}[.)])((?:[ \\t][^\\n]*)?(?:\\n|$))"
-                    .replace("{indent}", &indent_regex.to_string()));
-                let hr_regex = rx(&"^ {0,{indent}}((?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})(?:\\n+|$)"
-                    .replace("{indent}", &indent_regex.to_string()));
-                let fences_begin = rx(&"^ {0,{indent}}(?:```|~~~)".replace("{indent}", &indent_regex.to_string()));
-                let heading_begin = rx(&"^ {0,{indent}}#".replace("{indent}", &indent_regex.to_string()));
-                let html_begin =
-                    rx(&"(?i)^ {0,{indent}}<(?:[a-z].*>|!--)".replace("{indent}", &indent_regex.to_string()));
-                let blockquote_begin = rx(&"^ {0,{indent}}>".replace("{indent}", &indent_regex.to_string()));
-
-                while !source.is_empty() {
-                    let raw_line = source.split('\n').next().unwrap_or_default().clone();
-                    let mut next = raw_line.clone();
-                    let next_without_tabs = self.rules.tab_char_global.replace_all(&next, "    ");
-                    next = raw_line.clone();
-
-                    if is_match(&fences_begin, &next)
-                        || is_match(&heading_begin, &next)
-                        || is_match(&html_begin, &next)
-                        || is_match(&blockquote_begin, &next)
-                        || is_match(&next_bullet, &next)
-                        || is_match(&hr_regex, &next)
-                    {
-                        break;
-                    }
-
-                    let search = next_without_tabs
-                        .units()
-                        .iter()
-                        .position(|ch| *ch != 32)
-                        .map(|i| i as isize)
-                        .unwrap_or(-1);
-                    if search >= indent || trim(&next).is_empty() {
-                        item_contents.push_str("\n");
-                        item_contents.push_str(slice_utf16(&next_without_tabs, indent, None));
-                    } else {
-                        if blank_line {
-                            break;
-                        }
-                        let line_with_tabs = self.rules.tab_char_global.replace_all(&line, "    ");
-                        let line_search = line_with_tabs
-                            .units()
-                            .iter()
-                            .position(|ch| *ch != 32)
-                            .map(|i| i as isize)
-                            .unwrap_or(-1);
-                        if line_search >= 4
-                            || is_match(&fences_begin, &line)
-                            || is_match(&heading_begin, &line)
-                            || is_match(&hr_regex, &line)
-                        {
-                            break;
-                        }
-                        item_contents.push_str("\n");
-                        item_contents.push_str(&next);
-                    }
-
-                    blank_line = trim(&next).is_empty();
-                    raw.push_str(&raw_line);
-                    raw.push_str("\n");
-                    let consumed = (raw_line.len() + 1).min(source.len());
-                    source = source.slice(consumed, source.len()).clone();
-                    line = slice_utf16(&next_without_tabs, indent, None).clone();
-                }
+                self.extend_list_item(&mut source, &mut raw, &mut item_contents, line, blank_line, indent);
             }
 
             if !loose {
@@ -998,7 +908,94 @@ impl Lexer {
         last.text = trim_end(&last.text).clone();
         list_raw = trim_end(&list_raw).clone();
 
-        for item in &mut items {
+        loose = self.lex_list_items(&mut items, loose);
+        if loose {
+            Self::wrap_loose_list_items(&mut items);
+        }
+
+        Some(Token::List {
+            raw: list_raw,
+            ordered: is_ordered,
+            start,
+            loose,
+            items,
+        })
+    }
+
+    fn extend_list_item(
+        &self,
+        source: &mut JsString,
+        raw: &mut JsString,
+        item_contents: &mut JsString,
+        mut line: JsString,
+        mut blank_line: bool,
+        indent: isize,
+    ) {
+        let indent_usize = usize::try_from(indent).unwrap_or(0);
+        let indent_regex = indent_usize.saturating_sub(1).min(3);
+        let next_bullet = rx(&"^ {0,{indent}}(?:[*+-]|\\d{1,9}[.)])((?:[ \\t][^\\n]*)?(?:\\n|$))"
+            .replace("{indent}", &indent_regex.to_string()));
+        let hr_regex = rx(&"^ {0,{indent}}((?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})(?:\\n+|$)"
+            .replace("{indent}", &indent_regex.to_string()));
+        let fences_begin = rx(&"^ {0,{indent}}(?:```|~~~)".replace("{indent}", &indent_regex.to_string()));
+        let heading_begin = rx(&"^ {0,{indent}}#".replace("{indent}", &indent_regex.to_string()));
+        let html_begin = rx(&"(?i)^ {0,{indent}}<(?:[a-z].*>|!--)".replace("{indent}", &indent_regex.to_string()));
+        let blockquote_begin = rx(&"^ {0,{indent}}>".replace("{indent}", &indent_regex.to_string()));
+        while !source.is_empty() {
+            let raw_line = source.split('\n').next().unwrap_or_default().clone();
+            let mut next = raw_line.clone();
+            let next_without_tabs = self.rules.tab_char_global.replace_all(&next, "    ");
+            next = raw_line.clone();
+            if is_match(&fences_begin, &next)
+                || is_match(&heading_begin, &next)
+                || is_match(&html_begin, &next)
+                || is_match(&blockquote_begin, &next)
+                || is_match(&next_bullet, &next)
+                || is_match(&hr_regex, &next)
+            {
+                break;
+            }
+            let search = next_without_tabs
+                .units()
+                .iter()
+                .position(|ch| *ch != 32)
+                .map(|i| i as isize)
+                .unwrap_or(-1);
+            if search >= indent || trim(&next).is_empty() {
+                item_contents.push_str("\n");
+                item_contents.push_str(slice_utf16(&next_without_tabs, indent, None));
+            } else {
+                if blank_line {
+                    break;
+                }
+                let line_with_tabs = self.rules.tab_char_global.replace_all(&line, "    ");
+                let line_search = line_with_tabs
+                    .units()
+                    .iter()
+                    .position(|ch| *ch != 32)
+                    .map(|i| i as isize)
+                    .unwrap_or(-1);
+                if line_search >= 4
+                    || is_match(&fences_begin, &line)
+                    || is_match(&heading_begin, &line)
+                    || is_match(&hr_regex, &line)
+                {
+                    break;
+                }
+                item_contents.push_str("\n");
+                item_contents.push_str(&next);
+            }
+            blank_line = trim(&next).is_empty();
+            raw.push_str(&raw_line);
+            raw.push_str("\n");
+            let consumed = (raw_line.len() + 1).min(source.len());
+            *source = source.slice(consumed, source.len()).clone();
+            line = slice_utf16(&next_without_tabs, indent, None).clone();
+        }
+    }
+
+    fn lex_list_items(&mut self, items: &mut [ListItem], mut loose: bool) -> bool {
+        for item in items {
             self.top = false;
             let mut item_tokens = Vec::new();
             self.block_tokens(&item.text.clone(), &mut item_tokens, false);
@@ -1066,45 +1063,38 @@ impl Lexer {
                 loose = !spacers.is_empty() && spacers.iter().any(|token| is_match(&self.rules.any_line, token.raw()));
             }
         }
+        loose
+    }
 
-        if loose {
-            for item in &mut items {
-                item.loose = true;
-                for token in &mut item.tokens {
-                    if matches!(token, Token::Text { .. }) {
-                        let replacement = match std::mem::replace(
-                            token,
-                            Token::Space {
-                                raw: JsString::default(),
-                            },
-                        ) {
-                            Token::Text {
-                                raw,
-                                text,
-                                tokens,
-                                inline_source,
-                                ..
-                            } => Token::Paragraph {
-                                raw,
-                                text,
-                                tokens: tokens.unwrap_or_default(),
-                                inline_source,
-                            },
-                            other => other,
-                        };
-                        *token = replacement;
-                    }
+    fn wrap_loose_list_items(items: &mut [ListItem]) {
+        for item in items {
+            item.loose = true;
+            for token in &mut item.tokens {
+                if matches!(token, Token::Text { .. }) {
+                    let replacement = match std::mem::replace(
+                        token,
+                        Token::Space {
+                            raw: JsString::default(),
+                        },
+                    ) {
+                        Token::Text {
+                            raw,
+                            text,
+                            tokens,
+                            inline_source,
+                            ..
+                        } => Token::Paragraph {
+                            raw,
+                            text,
+                            tokens: tokens.unwrap_or_default(),
+                            inline_source,
+                        },
+                        other => other,
+                    };
+                    *token = replacement;
                 }
             }
         }
-
-        Some(Token::List {
-            raw: list_raw,
-            ordered: is_ordered,
-            start,
-            loose,
-            items,
-        })
     }
 
     fn html(&self, source: &JsString) -> Option<Token> {
@@ -1283,19 +1273,11 @@ impl Lexer {
             }
             keep_prev_char = false;
 
-            if let Some(token) = self.escape(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.tag(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.link(&source) {
+            if let Some(token) = self
+                .escape(&source)
+                .or_else(|| self.tag(&source))
+                .or_else(|| self.link(&source))
+            {
                 source = source.slice(token.raw().len(), source.len()).clone();
                 tokens.push(token);
                 continue;
@@ -1316,38 +1298,13 @@ impl Lexer {
                 continue;
             }
 
-            if let Some(token) = self.em_strong(&source, &masked, &prev_char) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.codespan(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.br(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.del(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.autolink(&source) {
-                source = source.slice(token.raw().len(), source.len()).clone();
-                tokens.push(token);
-                continue;
-            }
-
-            if !self.in_link
-                && let Some(token) = self.url(&source)
+            if let Some(token) = self
+                .em_strong(&source, &masked, &prev_char)
+                .or_else(|| self.codespan(&source))
+                .or_else(|| self.br(&source))
+                .or_else(|| self.del(&source))
+                .or_else(|| self.autolink(&source))
+                .or_else(|| if self.in_link { None } else { self.url(&source) })
             {
                 source = source.slice(token.raw().len(), source.len()).clone();
                 tokens.push(token);

@@ -885,6 +885,12 @@ fn render_cases() -> Vec<Value> {
             "hyperlinks": false,
         }));
     }
+    add_render_option_cases(&mut cases);
+    add_render_style_cases(&mut cases);
+    cases
+}
+
+fn add_render_option_cases(cases: &mut Vec<Value>) {
     let options_cases: &[(&str, Value)] = &[
         (
             "1. alpha\n1. beta\n1. gamma",
@@ -912,7 +918,9 @@ fn render_cases() -> Vec<Value> {
             "options": options,
         }));
     }
+}
 
+fn add_render_style_cases(cases: &mut Vec<Value>) {
     let style_cases: &[(&str, Value)] = &[
         ("alpha `code` beta", json!({ "color": "gray", "italic": true })),
         ("**bold** and `code`", json!({ "color": "gray", "italic": true })),
@@ -932,7 +940,6 @@ fn render_cases() -> Vec<Value> {
             "defaultTextStyle": style,
         }));
     }
-    cases
 }
 
 #[test]
