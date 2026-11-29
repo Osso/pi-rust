@@ -6319,7 +6319,7 @@ impl InteractiveMode {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = factory.clone();
 
-        let current_text = self.editor().borrow().get_text()?;
+        let current_text = self.editor().borrow().get_expanded_text()?;
         let dialog_open = !self.extension_editor_dialogs.borrow().is_empty();
         crate::modes::interactive::working_editor::clear_working_editor(&mut *self.editor().borrow_mut());
         if !dialog_open {
@@ -9259,7 +9259,7 @@ impl InteractiveMode {
             return Ok(0);
         }
         let queued_text = JsString::join(queued.iter(), "\n\n");
-        let current_text = self.editor().borrow().get_text()?;
+        let current_text = self.editor().borrow().get_expanded_text()?;
         let text = JsString::join(
             [queued_text, current_text]
                 .into_iter()
@@ -10495,11 +10495,15 @@ impl InteractiveMode {
     }
 
     async fn handle_cd_command(&self, text: JsString) {
-        let Some(path) = Self::path_command_argument(&text, &JsString::from("/cd")) else {
-            self.show_error("Usage: /cd <path>");
-            return;
+        let args = crate::core::prompt_templates::parse_command_args(text.slice(3.min(text.len()), text.len()).trim());
+        let path = match args.as_slice() {
+            [path] if !path.is_empty() => path,
+            _ => {
+                self.show_error("Usage: /cd <path>");
+                return;
+            }
         };
-        let path = match resolve_path(&path, self.cwd(), &PathInputOptions::default()) {
+        let path = match resolve_path(path, self.cwd(), &PathInputOptions::default()) {
             Ok(path) => path,
             Err(error) => {
                 self.show_error(error.message());
@@ -12896,7 +12900,7 @@ impl InteractiveMode {
         let done_dialog_token = Rc::clone(&dialog_token);
         let mode = self.ui_id.get();
         let overlay = options.as_ref().and_then(|options| options.overlay).unwrap_or(false);
-        let saved_text = self.editor().borrow().get_text()?;
+        let saved_text = self.editor().borrow().get_expanded_text()?;
         let done_text = saved_text.clone();
         let closed = Rc::new(Cell::new(false));
         let done_closed = closed.clone();
@@ -14324,6 +14328,56 @@ mod ui_tests {
 
                 assert!(!file.exists(), "a successful idle submission should clean the file");
                 mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn restoring_queued_messages_keeps_collapsed_paste_content() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let pasted = (1..=20)
+                    .map(|line| format!("line {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                mode.editor()
+                    .borrow_mut()
+                    .handle_input(&js_format!("\x1b[200~{}\x1b[201~", pasted));
+                assert_ne!(
+                    mode.editor().borrow().get_text().unwrap(),
+                    pasted.as_str(),
+                    "paste is collapsed"
+                );
+                mode.compaction_queued_messages
+                    .borrow_mut()
+                    .push(CompactionQueuedMessage {
+                        text: "queued".into(),
+                        mode: "followUp",
+                    });
+
+                assert_eq!(mode.restore_queued_messages_to_editor(false).unwrap(), 1);
+
+                assert_eq!(
+                    mode.editor().borrow().get_expanded_text().unwrap(),
+                    js_format!("queued\n\n{}", pasted)
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cd_rejects_empty_and_extra_arguments_like_frozen() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let cwd = mode.cwd();
+                for text in [r#"/cd """#, "/cd one two"] {
+                    mode.handle_cd_command(text.into()).await;
+                    assert_eq!(mode.cwd(), cwd, "{text} must not relocate");
+                }
+                let chat = encode_node_utf8(&chat_text(&mode));
+                assert_eq!(chat.matches("Usage: /cd <path>").count(), 2, "{chat}");
             })
             .await;
     }
