@@ -1,6 +1,7 @@
 //! Ported from `packages/coding-agent/src/core/tools/write.ts`.
 //! Queued whole-file writes with native UTF-16 paths and content.
 
+use crate::core::tools::check_aborted;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use std::cell::RefCell;
@@ -168,13 +169,6 @@ async fn execute_write(
     })
     .await
     .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?
-}
-
-fn check_aborted(signal: Option<&AbortSignal>) -> Result<(), ToolError> {
-    if signal.is_some_and(AbortSignal::aborted) {
-        return Err(ToolError::new("Operation aborted"));
-    }
-    Ok(())
 }
 
 const WRITE_PARTIAL_FULL_HIGHLIGHT_LINES: usize = 50;

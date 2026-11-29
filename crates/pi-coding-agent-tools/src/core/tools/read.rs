@@ -3,6 +3,7 @@
 //! Text offsets/limits, oversized head-range reads, and image attachment
 //! normalization, compact classifications and themed renderers.
 
+use crate::core::tools::check_aborted;
 use crate::utils::paths::PathError;
 use crate::utils::paths::{node_basename, node_dirname, node_is_absolute};
 use pi_js_compat::js_format;
@@ -448,13 +449,6 @@ async fn canonicalize_read_path(path: &JsString) -> Result<JsString, ToolError> 
     pi_js_compat::node_fs::realpath(path)
         .await
         .map_err(|error| ToolError::new(error.message))
-}
-
-fn check_aborted(signal: Option<&AbortSignal>) -> Result<(), ToolError> {
-    if signal.is_some_and(AbortSignal::aborted) {
-        return Err(ToolError::new("Operation aborted"));
-    }
-    Ok(())
 }
 
 fn parse_read_input(params: &JsValue) -> Result<ReadInput, ToolError> {

@@ -3,6 +3,7 @@
 //! Queued exact-text replacements with fuzzy/CRLF handling delegated to the
 //! shared `edit_diff` module.
 
+use crate::core::tools::check_aborted;
 use crate::utils::paths::PathError;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsValue;
@@ -310,13 +311,6 @@ async fn execute_edit(
     })
     .await
     .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?
-}
-
-fn check_aborted(signal: Option<&AbortSignal>) -> Result<(), ToolError> {
-    if signal.is_some_and(AbortSignal::aborted) {
-        return Err(ToolError::new("Operation aborted"));
-    }
-    Ok(())
 }
 
 /// `error instanceof Error && "code" in error ? Error code: <code> : String(error)`.

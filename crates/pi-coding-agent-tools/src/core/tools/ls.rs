@@ -3,6 +3,7 @@
 //! Directory listing with the optional `rtk ls` fast path and byte
 //! truncation with reusable call/result renderers.
 
+use crate::core::tools::text_result;
 use pi_js_compat::js_json::JsValue;
 use std::io;
 use std::sync::Arc;
@@ -11,7 +12,6 @@ use crate::utils::paths::PathError;
 use crate::utils::paths::node_join;
 use pi_agent_core::agent::{AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolError};
 use pi_ai::request::BoxFuture;
-use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::collator::locale_compare_utf16;
 use pi_js_compat::js_format;
@@ -305,15 +305,6 @@ fn entry_limit_notice(limit: f64) -> String {
         pi_js_compat::number::js_number_to_string(limit),
         pi_js_compat::number::js_number_to_string(limit * 2.0)
     )
-}
-
-fn text_result(text: impl Into<JsString>, details: Option<Value>) -> AgentToolResult {
-    AgentToolResult {
-        content: vec![TextOrImageContent::Text(TextContent::new(text))],
-        details,
-        is_error: None,
-        terminate: None,
-    }
 }
 
 async fn execute_rtk_ls(

@@ -382,3 +382,27 @@ pub fn create_read_only_tools(cwd: &JsString, options: ToolsOptions) -> Vec<Arc<
     .map(|name| create_tool(name, cwd, options.clone()))
     .collect()
 }
+
+/// Built-in tools reject an already-aborted signal with the frozen `Operation aborted` error.
+pub(crate) fn check_aborted(
+    signal: Option<&pi_js_compat::abort::AbortSignal>,
+) -> Result<(), pi_agent_core::agent::ToolError> {
+    if signal.is_some_and(pi_js_compat::abort::AbortSignal::aborted) {
+        return Err(pi_agent_core::agent::ToolError::new("Operation aborted"));
+    }
+    Ok(())
+}
+
+/// A tool result with one text block.
+pub(crate) fn text_result(
+    text: impl Into<JsString>,
+    details: Option<pi_js_compat::js_json::JsValue>,
+) -> pi_agent_core::agent::AgentToolResult {
+    use pi_ai::types::{TextContent, TextOrImageContent};
+    pi_agent_core::agent::AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new(text))],
+        details,
+        is_error: None,
+        terminate: None,
+    }
+}

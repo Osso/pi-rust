@@ -3,6 +3,7 @@
 //! Runs the real `fd` binary with the source argv, relativizes results, and
 //! applies the source limits. Renderers are pending `theme.ts`.
 
+use crate::core::tools::{check_aborted, text_result};
 use crate::utils::paths::{PathError, node_dirname, node_is_absolute, node_join, relative_path};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsValue;
@@ -12,7 +13,6 @@ use std::sync::Arc;
 
 use pi_agent_core::agent::{AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolError};
 use pi_ai::request::BoxFuture;
-use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value, encode_node_utf8};
@@ -556,22 +556,6 @@ async fn wait_for_fd_exit(
             child.wait().await
         }
     }
-}
-
-fn text_result(text: impl Into<JsString>, details: Option<Value>) -> AgentToolResult {
-    AgentToolResult {
-        content: vec![TextOrImageContent::Text(TextContent::new(text))],
-        details,
-        is_error: None,
-        terminate: None,
-    }
-}
-
-fn check_aborted(signal: Option<&AbortSignal>) -> Result<(), ToolError> {
-    if signal.is_some_and(AbortSignal::aborted) {
-        return Err(ToolError::new("Operation aborted"));
-    }
-    Ok(())
 }
 
 // ============================================================================
