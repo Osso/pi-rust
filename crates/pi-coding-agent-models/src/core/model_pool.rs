@@ -292,10 +292,12 @@ impl ModelPools {
         if !configured {
             return Ok(None);
         }
-        let auth = ModelRegistry::resolve_request_auth_from_state(&self.owner.auth_storage, &state, member)
-            .await
-            .map_err(|error| error.message)?;
-        Ok(matches!(auth, ResolvedRequestAuth::Ok { .. }).then_some(auth))
+        // `getApiKeyAndHeaders` reports a disabled provider or a failed resolution as `ok: false`; the pool skips the member.
+        if lock(&state).disabled_providers.contains(&member.provider) {
+            return Ok(None);
+        }
+        let auth = ModelRegistry::resolve_request_auth_from_state(&self.owner.auth_storage, &state, member).await;
+        Ok(auth.ok().filter(|auth| matches!(auth, ResolvedRequestAuth::Ok { .. })))
     }
 
     fn rate_limited_pool_error(

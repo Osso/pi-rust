@@ -417,6 +417,7 @@ fn pool_stream_cases_run_in_isolated_processes() {
         "pool_stream_rejects_models_not_owned_by_registry",
         "pool_stream_without_runtime_returns_a_clear_error",
         "pool_without_authenticated_members_returns_a_clear_error",
+        "pool_stream_skips_a_member_whose_auth_resolution_fails",
     ] {
         let _output = env_probe::run_probe(test_name, &[]);
     }
@@ -495,6 +496,40 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
             ("pool-second".to_owned(), Some("second-member-key".into())),
             ("pool-third".to_owned(), Some("third-member-key".into())),
         ]
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "child process probe"]
+async fn pool_stream_skips_a_member_whose_auth_resolution_fails() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    const API: &str = "pool-auth-failure-fixture-api";
+    let (dir, registry) = registry_with_pool_members(
+        "pool-auth-failure",
+        API,
+        &[
+            ("pool-broken", "broken-model", "!false"),
+            ("pool-third", "third-model", "third-member-key"),
+        ],
+    )
+    .await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    register_pool_rotation_provider(&registry, API, &calls);
+    let pool = registry.find("pool", "flash").unwrap();
+    let result = stream_pool(pool, SimpleStreamOptions::default())
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(
+        (result.provider.as_str(), result.stop_reason),
+        ("pool-third", StopReason::Stop)
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![("pool-third".to_owned(), Some("third-member-key".into()))]
     );
     fs::remove_dir_all(dir).unwrap();
 }

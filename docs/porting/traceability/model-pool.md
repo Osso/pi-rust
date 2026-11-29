@@ -34,3 +34,5 @@ VERIFIED (2026-11-26): `cargo test -p pi-coding-agent --test model_registry pool
 For a pre-first-event read failure, frozen `model-pool.ts:207-209, 282` routes the thrown read error to `createError(request.active, message)`; native `model_pool.rs:464-467` emits the same member error inside `forward_member`. These catch locations differ, but the emitted event and no-fallback behavior match. No production change is needed for this case.
 
 No live provider requests are used. Exotic input/runtime faults outside the accepted parity bar are not tested.
+
+Bug hunt 2026-11-29: pool member resolution follows frozen `getApiKeyAndHeaders` (disabled provider or thrown resolution → `ok:false`), so the pool skips that member instead of failing. Proof: `pool_stream_skips_a_member_whose_auth_resolution_fails`.
