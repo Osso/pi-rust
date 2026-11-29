@@ -348,286 +348,25 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedOpenA
 
         match msg {
             Message::User(user) => {
-                match &user.content {
-                    crate::types::UserContent::Text(text) => {
-                        params.push(lossless_object(vec![
-                            ("role", JsValue::String("user".into())),
-                            ("content", JsValue::String(sanitize_surrogates(text).into())),
-                        ]));
-                    }
-                    crate::types::UserContent::Blocks(blocks) => {
-                        let content = blocks
-                            .iter()
-                            .filter_map(|block| match block {
-                                crate::types::TextOrImageContent::Text(text) if !text.text.is_empty() => {
-                                    Some(lossless_object(vec![
-                                        ("type", JsValue::String("text".into())),
-                                        ("text", JsValue::String(sanitize_surrogates(&text.text).into())),
-                                    ]))
-                                }
-                                crate::types::TextOrImageContent::Text(_) => None,
-                                crate::types::TextOrImageContent::Image(image) => Some(lossless_object(vec![
-                                    ("type", JsValue::String("image_url".into())),
-                                    (
-                                        "image_url",
-                                        lossless_object(vec![(
-                                            "url",
-                                            JsValue::String(
-                                                format!("data:{};base64,{}", image.mime_type, image.data).into(),
-                                            ),
-                                        )]),
-                                    ),
-                                ])),
-                            })
-                            .collect::<Vec<_>>();
-                        if content.is_empty() {
-                            index += 1;
-                            continue;
-                        }
-                        params.push(lossless_object(vec![
-                            ("role", JsValue::String("user".into())),
-                            ("content", JsValue::Array(content)),
-                        ]));
-                    }
+                if !append_chat_user_message(user, &mut params) {
+                    index += 1;
+                    continue;
                 }
                 last_role = Some("user".into());
             }
             Message::Assistant(assistant) => {
-                let assistant = assistant.as_ref();
-                let mut assistant_message = JsObject::new();
-                assistant_message.insert("role".into(), JsValue::String("assistant".into()));
-                assistant_message.insert(
-                    "content".into(),
-                    if compat.requires_assistant_after_tool_result {
-                        JsValue::String(String::new().into())
-                    } else {
-                        JsValue::Null
-                    },
-                );
-
-                let assistant_text_parts = assistant
-                    .content
-                    .iter()
-                    .filter_map(|block| match block {
-                        AssistantContent::Text(text) if !text.text.trim().is_empty() => Some(lossless_object(vec![
-                            ("type", JsValue::String("text".into())),
-                            ("text", JsValue::String(sanitize_surrogates(&text.text).into())),
-                        ])),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                let assistant_text = pi_js_compat::js_json::JsString::join(
-                    assistant_text_parts
-                        .iter()
-                        .filter_map(|part| part.get("text").and_then(JsValue::as_string)),
-                    "",
-                );
-
-                let non_empty_thinking = assistant
-                    .content
-                    .iter()
-                    .filter_map(|block| match block {
-                        AssistantContent::Thinking(thinking) if !thinking.thinking.trim().is_empty() => Some(thinking),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                if !non_empty_thinking.is_empty() {
-                    if compat.requires_thinking_as_text {
-                        let thinking_text = non_empty_thinking
-                            .iter()
-                            .map(|block| sanitize_surrogates(&block.thinking))
-                            .collect::<Vec<_>>()
-                            .join("\n\n");
-                        let mut content = vec![lossless_object(vec![
-                            ("type", JsValue::String("text".into())),
-                            ("text", JsValue::String(thinking_text.into())),
-                        ])];
-                        content.extend(assistant_text_parts.iter().cloned());
-                        assistant_message.insert("content".into(), JsValue::Array(content));
-                    } else {
-                        if !assistant_text.is_empty() {
-                            assistant_message.insert("content".into(), JsValue::String(assistant_text));
-                        }
-                        let mut signature = non_empty_thinking
-                            .first()
-                            .and_then(|block| block.thinking_signature.clone());
-                        if model.provider == "opencode-go" && signature.as_deref() == Some("reasoning") {
-                            signature = Some("reasoning_content".into());
-                        }
-                        if let Some(signature) = signature.filter(|signature| !signature.is_empty()) {
-                            assistant_message.insert(
-                                signature.into(),
-                                JsValue::String(pi_js_compat::js_json::JsString::join(
-                                    non_empty_thinking.iter().map(|block| &block.thinking),
-                                    "\n",
-                                )),
-                            );
-                        }
-                    }
-                } else if !assistant_text.is_empty() {
-                    assistant_message.insert("content".into(), JsValue::String(assistant_text));
-                }
-
-                let tool_calls = assistant
-                    .content
-                    .iter()
-                    .filter_map(|block| match block {
-                        AssistantContent::ToolCall(tool_call) => Some(tool_call),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                if !tool_calls.is_empty() {
-                    let mut serialized_calls = Vec::new();
-                    for tool_call in &tool_calls {
-                        serialized_calls.push(lossless_object(vec![
-                            ("id", JsValue::String(tool_call.id.clone().into())),
-                            ("type", JsValue::String("function".into())),
-                            (
-                                "function",
-                                lossless_object(vec![
-                                    ("name", JsValue::String(tool_call.name.clone().into())),
-                                    (
-                                        "arguments",
-                                        JsValue::String(
-                                            pi_js_compat::js_json::stringify_lossless(
-                                                &pi_js_compat::js_json::JsValue::Object(tool_call.arguments.clone()),
-                                            )
-                                            .into(),
-                                        ),
-                                    ),
-                                ]),
-                            ),
-                        ]));
-                    }
-                    assistant_message.insert("tool_calls".into(), JsValue::Array(serialized_calls));
-
-                    let reasoning_details = tool_calls
-                        .iter()
-                        .filter_map(|tool_call| {
-                            let signature = tool_call.thought_signature.as_deref()?;
-                            let parsed = pi_js_compat::js_json::parse_lossless(signature).ok()?;
-                            if !pi_js_compat::js_json::is_truthy(&parsed) {
-                                return None;
-                            }
-                            Some(match parsed {
-                                JsValue::Object(mut detail)
-                                    if detail.get("id").and_then(JsValue::as_string).is_some() =>
-                                {
-                                    detail.insert("id".into(), JsValue::String(tool_call.id.clone().into()));
-                                    JsValue::Object(detail)
-                                }
-                                other => other,
-                            })
-                        })
-                        .collect::<Vec<_>>();
-                    if !reasoning_details.is_empty() {
-                        assistant_message.insert("reasoning_details".into(), JsValue::Array(reasoning_details));
-                    }
-                }
-                if compat.requires_reasoning_content_on_assistant_messages
-                    && model.reasoning
-                    && !assistant_message.contains_key("reasoning_content")
-                {
-                    assistant_message.insert("reasoning_content".into(), JsValue::String(String::new().into()));
-                }
-
-                let has_content = match assistant_message.get("content") {
-                    Some(JsValue::String(content)) => !content.is_empty(),
-                    Some(JsValue::Array(content)) => !content.is_empty(),
-                    _ => false,
-                };
-                if !has_content && !assistant_message.contains_key("tool_calls") {
+                let Some(message) = convert_chat_assistant_message(assistant, model, compat) else {
                     index += 1;
                     continue;
-                }
-                params.push(JsValue::Object(assistant_message));
+                };
+                params.push(message);
                 last_role = Some("assistant".into());
             }
             Message::ToolResult(_) => {
-                let mut image_blocks = Vec::new();
-                let mut next = index;
-                while next < transformed_messages.len() {
-                    let Message::ToolResult(tool_result) = &transformed_messages[next] else {
-                        break;
-                    };
-                    let text_result = tool_result
-                        .content
-                        .iter()
-                        .filter_map(|block| match block {
-                            crate::types::TextOrImageContent::Text(text) => Some(sanitize_surrogates(&text.text)),
-                            crate::types::TextOrImageContent::Image(_) => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    let has_images = tool_result
-                        .content
-                        .iter()
-                        .any(|block| matches!(block, crate::types::TextOrImageContent::Image(_)));
-                    let has_text = !pi_js_compat::string::js_trim(&text_result).is_empty();
-                    let tool_result_text = if has_text {
-                        text_result
-                    } else if has_images {
-                        "(see attached image)".into()
-                    } else {
-                        "(no output)".into()
-                    };
-                    let mut tool_message = JsObject::new();
-                    tool_message.insert("role".into(), JsValue::String("tool".into()));
-                    tool_message.insert(
-                        "content".into(),
-                        JsValue::String(sanitize_surrogates(&tool_result_text).into()),
-                    );
-                    tool_message.insert(
-                        "tool_call_id".into(),
-                        JsValue::String(tool_result.tool_call_id.clone().into()),
-                    );
-                    if compat.requires_tool_result_name && !tool_result.tool_name.is_empty() {
-                        tool_message.insert("name".into(), JsValue::String(tool_result.tool_name.clone().into()));
-                    }
-                    params.push(JsValue::Object(tool_message));
-
-                    if has_images && model.input.contains(&crate::types::Modality::Image) {
-                        for block in &tool_result.content {
-                            if let crate::types::TextOrImageContent::Image(ImageContent { data, mime_type, .. }) = block
-                            {
-                                image_blocks.push(lossless_object(vec![
-                                    ("type", JsValue::String("image_url".into())),
-                                    (
-                                        "image_url",
-                                        lossless_object(vec![(
-                                            "url",
-                                            JsValue::String(format!("data:{mime_type};base64,{data}").into()),
-                                        )]),
-                                    ),
-                                ]));
-                            }
-                        }
-                    }
-                    next += 1;
-                }
-                index = next.saturating_sub(1);
-
-                if !image_blocks.is_empty() {
-                    if compat.requires_assistant_after_tool_result {
-                        params.push(lossless_object(vec![
-                            ("role", JsValue::String("assistant".into())),
-                            ("content", JsValue::String("I have processed the tool results.".into())),
-                        ]));
-                    }
-                    let mut content = vec![lossless_object(vec![
-                        ("type", JsValue::String("text".into())),
-                        ("text", JsValue::String("Attached image(s) from tool result:".into())),
-                    ])];
-                    content.extend(image_blocks);
-                    params.push(lossless_object(vec![
-                        ("role", JsValue::String("user".into())),
-                        ("content", JsValue::Array(content)),
-                    ]));
-                    last_role = Some("user".into());
-                } else {
-                    last_role = Some("toolResult".into());
-                }
-
+                let (last_index, role) =
+                    append_chat_tool_results(model, compat, &transformed_messages, index, &mut params);
+                index = last_index;
+                last_role = Some(role.into());
                 index += 1;
                 continue;
             }
@@ -635,6 +374,305 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedOpenA
         index += 1;
     }
     params
+}
+
+fn append_chat_user_message(user: &crate::types::UserMessage, params: &mut Vec<JsValue>) -> bool {
+    match &user.content {
+        crate::types::UserContent::Text(text) => {
+            params.push(lossless_object(vec![
+                ("role", JsValue::String("user".into())),
+                ("content", JsValue::String(sanitize_surrogates(text).into())),
+            ]));
+        }
+        crate::types::UserContent::Blocks(blocks) => {
+            let content = blocks
+                .iter()
+                .filter_map(|block| match block {
+                    crate::types::TextOrImageContent::Text(text) if !text.text.is_empty() => {
+                        Some(lossless_object(vec![
+                            ("type", JsValue::String("text".into())),
+                            ("text", JsValue::String(sanitize_surrogates(&text.text).into())),
+                        ]))
+                    }
+                    crate::types::TextOrImageContent::Text(_) => None,
+                    crate::types::TextOrImageContent::Image(image) => Some(lossless_object(vec![
+                        ("type", JsValue::String("image_url".into())),
+                        (
+                            "image_url",
+                            lossless_object(vec![(
+                                "url",
+                                JsValue::String(format!("data:{};base64,{}", image.mime_type, image.data).into()),
+                            )]),
+                        ),
+                    ])),
+                })
+                .collect::<Vec<_>>();
+            if content.is_empty() {
+                return false;
+            }
+            params.push(lossless_object(vec![
+                ("role", JsValue::String("user".into())),
+                ("content", JsValue::Array(content)),
+            ]));
+        }
+    }
+    true
+}
+
+fn convert_chat_assistant_message(
+    assistant: &AssistantMessage,
+    model: &Model,
+    compat: &ResolvedOpenAICompletionsCompat,
+) -> Option<JsValue> {
+    let mut assistant_message = JsObject::new();
+    assistant_message.insert("role".into(), JsValue::String("assistant".into()));
+    assistant_message.insert(
+        "content".into(),
+        if compat.requires_assistant_after_tool_result {
+            JsValue::String(String::new().into())
+        } else {
+            JsValue::Null
+        },
+    );
+
+    insert_assistant_text_and_thinking(assistant, model, compat, &mut assistant_message);
+
+    insert_assistant_tool_calls(assistant, &mut assistant_message);
+    if compat.requires_reasoning_content_on_assistant_messages
+        && model.reasoning
+        && !assistant_message.contains_key("reasoning_content")
+    {
+        assistant_message.insert("reasoning_content".into(), JsValue::String(String::new().into()));
+    }
+
+    let has_content = match assistant_message.get("content") {
+        Some(JsValue::String(content)) => !content.is_empty(),
+        Some(JsValue::Array(content)) => !content.is_empty(),
+        _ => false,
+    };
+    if !has_content && !assistant_message.contains_key("tool_calls") {
+        return None;
+    }
+    Some(JsValue::Object(assistant_message))
+}
+
+fn insert_assistant_text_and_thinking(
+    assistant: &AssistantMessage,
+    model: &Model,
+    compat: &ResolvedOpenAICompletionsCompat,
+    assistant_message: &mut JsObject,
+) {
+    let assistant_text_parts = assistant
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            AssistantContent::Text(text) if !text.text.trim().is_empty() => Some(lossless_object(vec![
+                ("type", JsValue::String("text".into())),
+                ("text", JsValue::String(sanitize_surrogates(&text.text).into())),
+            ])),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let assistant_text = pi_js_compat::js_json::JsString::join(
+        assistant_text_parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(JsValue::as_string)),
+        "",
+    );
+
+    let non_empty_thinking = assistant
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            AssistantContent::Thinking(thinking) if !thinking.thinking.trim().is_empty() => Some(thinking),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if !non_empty_thinking.is_empty() {
+        if compat.requires_thinking_as_text {
+            let thinking_text = non_empty_thinking
+                .iter()
+                .map(|block| sanitize_surrogates(&block.thinking))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let mut content = vec![lossless_object(vec![
+                ("type", JsValue::String("text".into())),
+                ("text", JsValue::String(thinking_text.into())),
+            ])];
+            content.extend(assistant_text_parts.iter().cloned());
+            assistant_message.insert("content".into(), JsValue::Array(content));
+        } else {
+            if !assistant_text.is_empty() {
+                assistant_message.insert("content".into(), JsValue::String(assistant_text));
+            }
+            let mut signature = non_empty_thinking
+                .first()
+                .and_then(|block| block.thinking_signature.clone());
+            if model.provider == "opencode-go" && signature.as_deref() == Some("reasoning") {
+                signature = Some("reasoning_content".into());
+            }
+            if let Some(signature) = signature.filter(|signature| !signature.is_empty()) {
+                assistant_message.insert(
+                    signature.into(),
+                    JsValue::String(pi_js_compat::js_json::JsString::join(
+                        non_empty_thinking.iter().map(|block| &block.thinking),
+                        "\n",
+                    )),
+                );
+            }
+        }
+    } else if !assistant_text.is_empty() {
+        assistant_message.insert("content".into(), JsValue::String(assistant_text));
+    }
+}
+
+fn insert_assistant_tool_calls(assistant: &AssistantMessage, assistant_message: &mut JsObject) {
+    let tool_calls = assistant
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            AssistantContent::ToolCall(tool_call) => Some(tool_call),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if !tool_calls.is_empty() {
+        let mut serialized_calls = Vec::new();
+        for tool_call in &tool_calls {
+            serialized_calls.push(lossless_object(vec![
+                ("id", JsValue::String(tool_call.id.clone().into())),
+                ("type", JsValue::String("function".into())),
+                (
+                    "function",
+                    lossless_object(vec![
+                        ("name", JsValue::String(tool_call.name.clone().into())),
+                        (
+                            "arguments",
+                            JsValue::String(
+                                pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json::JsValue::Object(
+                                    tool_call.arguments.clone(),
+                                ))
+                                .into(),
+                            ),
+                        ),
+                    ]),
+                ),
+            ]));
+        }
+        assistant_message.insert("tool_calls".into(), JsValue::Array(serialized_calls));
+
+        let reasoning_details = tool_calls
+            .iter()
+            .filter_map(|tool_call| {
+                let signature = tool_call.thought_signature.as_deref()?;
+                let parsed = pi_js_compat::js_json::parse_lossless(signature).ok()?;
+                if !pi_js_compat::js_json::is_truthy(&parsed) {
+                    return None;
+                }
+                Some(match parsed {
+                    JsValue::Object(mut detail) if detail.get("id").and_then(JsValue::as_string).is_some() => {
+                        detail.insert("id".into(), JsValue::String(tool_call.id.clone().into()));
+                        JsValue::Object(detail)
+                    }
+                    other => other,
+                })
+            })
+            .collect::<Vec<_>>();
+        if !reasoning_details.is_empty() {
+            assistant_message.insert("reasoning_details".into(), JsValue::Array(reasoning_details));
+        }
+    }
+}
+
+fn append_chat_tool_results(
+    model: &Model,
+    compat: &ResolvedOpenAICompletionsCompat,
+    transformed_messages: &[Message],
+    index: usize,
+    params: &mut Vec<JsValue>,
+) -> (usize, &'static str) {
+    let mut image_blocks = Vec::new();
+    let mut next = index;
+    while next < transformed_messages.len() {
+        let Message::ToolResult(tool_result) = &transformed_messages[next] else {
+            break;
+        };
+        let text_result = tool_result
+            .content
+            .iter()
+            .filter_map(|block| match block {
+                crate::types::TextOrImageContent::Text(text) => Some(sanitize_surrogates(&text.text)),
+                crate::types::TextOrImageContent::Image(_) => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let has_images = tool_result
+            .content
+            .iter()
+            .any(|block| matches!(block, crate::types::TextOrImageContent::Image(_)));
+        let has_text = !pi_js_compat::string::js_trim(&text_result).is_empty();
+        let tool_result_text = if has_text {
+            text_result
+        } else if has_images {
+            "(see attached image)".into()
+        } else {
+            "(no output)".into()
+        };
+        let mut tool_message = JsObject::new();
+        tool_message.insert("role".into(), JsValue::String("tool".into()));
+        tool_message.insert(
+            "content".into(),
+            JsValue::String(sanitize_surrogates(&tool_result_text).into()),
+        );
+        tool_message.insert(
+            "tool_call_id".into(),
+            JsValue::String(tool_result.tool_call_id.clone().into()),
+        );
+        if compat.requires_tool_result_name && !tool_result.tool_name.is_empty() {
+            tool_message.insert("name".into(), JsValue::String(tool_result.tool_name.clone().into()));
+        }
+        params.push(JsValue::Object(tool_message));
+
+        if has_images && model.input.contains(&crate::types::Modality::Image) {
+            for block in &tool_result.content {
+                if let crate::types::TextOrImageContent::Image(ImageContent { data, mime_type, .. }) = block {
+                    image_blocks.push(lossless_object(vec![
+                        ("type", JsValue::String("image_url".into())),
+                        (
+                            "image_url",
+                            lossless_object(vec![(
+                                "url",
+                                JsValue::String(format!("data:{mime_type};base64,{data}").into()),
+                            )]),
+                        ),
+                    ]));
+                }
+            }
+        }
+        next += 1;
+    }
+    let index = next.saturating_sub(1);
+
+    let last_role = if !image_blocks.is_empty() {
+        if compat.requires_assistant_after_tool_result {
+            params.push(lossless_object(vec![
+                ("role", JsValue::String("assistant".into())),
+                ("content", JsValue::String("I have processed the tool results.".into())),
+            ]));
+        }
+        let mut content = vec![lossless_object(vec![
+            ("type", JsValue::String("text".into())),
+            ("text", JsValue::String("Attached image(s) from tool result:".into())),
+        ])];
+        content.extend(image_blocks);
+        params.push(lossless_object(vec![
+            ("role", JsValue::String("user".into())),
+            ("content", JsValue::Array(content)),
+        ]));
+        "user"
+    } else {
+        "toolResult"
+    };
+    (index, last_role)
 }
 
 fn convert_tools(tools: &[Tool], compat: &ResolvedOpenAICompletionsCompat) -> JsValue {
@@ -918,6 +956,19 @@ pub fn build_params(
         params.insert("tool_choice".into(), tool_choice.clone().into());
     }
 
+    insert_chat_reasoning_params(&mut params, model, options, compat);
+
+    insert_chat_routing_params(&mut params, model);
+
+    JsValue::Object(params)
+}
+
+fn insert_chat_reasoning_params(
+    params: &mut JsObject,
+    model: &Model,
+    options: &OpenAICompletionsOptions,
+    compat: &ResolvedOpenAICompletionsCompat,
+) {
     let effort = options.reasoning_effort.as_deref();
     if compat.thinking_format == ThinkingFormat::Zai && model.reasoning {
         let thinking = if effort.is_some() {
@@ -949,7 +1000,18 @@ pub fn build_params(
         if let Some(values) = build_chat_template_values(model, effort, &compat.chat_template_kwargs) {
             params.insert("chat_template_kwargs".into(), values);
         }
-    } else if compat.thinking_format == ThinkingFormat::Deepseek && model.reasoning {
+    } else {
+        insert_chat_effort_params(params, model, effort, compat);
+    }
+}
+
+fn insert_chat_effort_params(
+    params: &mut JsObject,
+    model: &Model,
+    effort: Option<&str>,
+    compat: &ResolvedOpenAICompletionsCompat,
+) {
+    if compat.thinking_format == ThinkingFormat::Deepseek && model.reasoning {
         if effort.is_some() {
             params.insert(
                 "thinking".into(),
@@ -961,7 +1023,7 @@ pub fn build_params(
                 lossless_object(vec![("type", JsValue::String("disabled".into()))]),
             );
         }
-        insert_nullish_reasoning_effort(&mut params, model, effort, compat.supports_reasoning_effort);
+        insert_nullish_reasoning_effort(params, model, effort, compat.supports_reasoning_effort);
     } else if compat.thinking_format == ThinkingFormat::Openrouter && model.reasoning {
         if let Some(effort) = effort {
             params.insert(
@@ -993,7 +1055,7 @@ pub fn build_params(
             "reasoning".into(),
             lossless_object(vec![("enabled", JsValue::Bool(effort.is_some()))]),
         );
-        insert_nullish_reasoning_effort(&mut params, model, effort, compat.supports_reasoning_effort);
+        insert_nullish_reasoning_effort(params, model, effort, compat.supports_reasoning_effort);
     } else if compat.thinking_format == ThinkingFormat::StringThinking && model.reasoning {
         if let Some(effort) = effort {
             params.insert("thinking".into(), JsValue::String(nullish_effort(model, effort)));
@@ -1018,7 +1080,9 @@ pub fn build_params(
     {
         params.insert("reasoning_effort".into(), JsValue::String(off_value));
     }
+}
 
+fn insert_chat_routing_params(params: &mut JsObject, model: &Model) {
     if let Some(ModelCompat::OpenAICompletions(raw_compat)) = &model.compat {
         // Frozen677-690 reads the raw routing values using truthiness, not
         // typed arrays or Option presence. Never discard nested JSON or order.
@@ -1051,8 +1115,6 @@ pub fn build_params(
             }
         }
     }
-
-    JsValue::Object(params)
 }
 
 // =============================================================================
@@ -1354,152 +1416,16 @@ pub async fn process_completions_stream(
             continue;
         };
 
-        if let Some(content) = delta.get("content").and_then(JsValue::as_string)
-            && !content.is_empty()
-        {
-            let index = match text_block {
-                Some(index) => index,
-                None => {
-                    output.content.push(AssistantContent::Text(TextContent::new("")));
-                    let index = output.content.len() - 1;
-                    text_block = Some(index);
-                    sender.push(AssistantMessageEvent::TextStart {
-                        content_index: index,
-                        partial: output.clone(),
-                    });
-                    index
-                }
-            };
-            if let AssistantContent::Text(block) = &mut output.content[index] {
-                block.text.push_str(content);
-            }
-            sender.push(AssistantMessageEvent::TextDelta {
-                content_index: index,
-                delta: content.into(),
-                partial: output.clone(),
-            });
-        }
+        append_chat_text_deltas(delta, output, sender, model, &mut text_block, &mut thinking_block);
 
-        let reasoning_fields = ["reasoning_content", "reasoning", "reasoning_text"];
-        let found_reasoning = reasoning_fields
-            .iter()
-            .find(|field| {
-                delta
-                    .get(field)
-                    .and_then(JsValue::as_string)
-                    .is_some_and(|value| !value.is_empty())
-            })
-            .copied();
-        if let Some(field) = found_reasoning {
-            let delta_text = delta
-                .get(field)
-                .and_then(JsValue::as_string)
-                .cloned()
-                .unwrap_or_default();
-            let signature = if model.provider == "opencode-go" && field == "reasoning" {
-                "reasoning_content"
-            } else {
-                field
-            };
-            let index = match thinking_block {
-                Some(index) => index,
-                None => {
-                    output.content.push(AssistantContent::Thinking(ThinkingContent {
-                        r#type: crate::types::ThinkingTag::Tag,
-                        thinking: String::new().into(),
-                        thinking_signature: Some(signature.to_owned()),
-                        redacted: None,
-                        index: None,
-                    }));
-                    let index = output.content.len() - 1;
-                    thinking_block = Some(index);
-                    sender.push(AssistantMessageEvent::ThinkingStart {
-                        content_index: index,
-                        partial: output.clone(),
-                    });
-                    index
-                }
-            };
-            if let AssistantContent::Thinking(block) = &mut output.content[index] {
-                block.thinking.push_str(&delta_text);
-            }
-            sender.push(AssistantMessageEvent::ThinkingDelta {
-                content_index: index,
-                delta: delta_text.to_owned(),
-                partial: output.clone(),
-            });
-        }
-
-        if let Some(tool_calls) = delta.get("tool_calls").and_then(JsValue::as_array) {
-            for tool_call in tool_calls {
-                let (index, created) = ensure_tool_call_block(
-                    &mut output.content,
-                    &mut tool_by_index,
-                    &mut tool_by_id,
-                    tool_call,
-                    &mut pending_reasoning_details,
-                );
-                if created {
-                    sender.push(AssistantMessageEvent::ToolCallStart {
-                        content_index: index,
-                        partial: output.clone(),
-                    });
-                }
-                if let Some(id) = tool_call.get("id").and_then(ingress_metadata_text).as_deref()
-                    && let AssistantContent::ToolCall(block) = &mut output.content[index]
-                    && block.id.is_empty()
-                {
-                    block.id = id.to_owned();
-                    tool_by_id.insert(id.to_owned(), index);
-                }
-                if let Some(name) = tool_call
-                    .get("function")
-                    .and_then(|function| function.get("name"))
-                    .and_then(ingress_metadata_text)
-                    .as_deref()
-                    && let AssistantContent::ToolCall(block) = &mut output.content[index]
-                    && block.name.is_empty()
-                {
-                    block.name = name.to_owned();
-                }
-
-                let mut delta_text = pi_js_compat::js_json::JsString::default();
-                if let Some(arguments) = tool_call
-                    .get("function")
-                    .and_then(|function| function.get("arguments"))
-                    .and_then(JsValue::as_string)
-                    .filter(|arguments| !arguments.is_empty())
-                {
-                    delta_text = arguments.to_owned();
-                    if let AssistantContent::ToolCall(block) = &mut output.content[index] {
-                        let partial = block.partial_args.get_or_insert_default();
-                        partial.push_str(arguments);
-                        block.arguments = parse_arguments(Some(partial.as_ref()));
-                    }
-                }
-                sender.push(AssistantMessageEvent::ToolCallDelta {
-                    content_index: index,
-                    delta: delta_text,
-                    partial: output.clone(),
-                });
-            }
-        }
-
-        if let Some(reasoning_details) = delta.get("reasoning_details").and_then(JsValue::as_array) {
-            for detail in reasoning_details {
-                if is_encrypted_ingress_detail(detail) {
-                    let serialized = pi_js_compat::js_json::stringify_lossless(detail);
-                    let id = detail.get("id").and_then(ingress_metadata_text).unwrap_or_default();
-                    if let Some(index) = tool_by_id.get(&id).copied() {
-                        if let AssistantContent::ToolCall(block) = &mut output.content[index] {
-                            block.thought_signature = Some(serialized);
-                        }
-                    } else {
-                        pending_reasoning_details.insert(id.to_owned(), serialized);
-                    }
-                }
-            }
-        }
+        append_chat_tool_deltas(
+            delta,
+            output,
+            sender,
+            &mut tool_by_index,
+            &mut tool_by_id,
+            &mut pending_reasoning_details,
+        );
     }
 
     for index in 0..output.content.len() {
@@ -1511,6 +1437,171 @@ pub async fn process_completions_stream(
         finish_block(&output.content, index, sender, output);
     }
     Ok(has_finish_reason)
+}
+
+fn append_chat_text_deltas(
+    delta: &JsValue,
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    model: &Model,
+    text_block: &mut Option<usize>,
+    thinking_block: &mut Option<usize>,
+) {
+    if let Some(content) = delta.get("content").and_then(JsValue::as_string)
+        && !content.is_empty()
+    {
+        let index = match *text_block {
+            Some(index) => index,
+            None => {
+                output.content.push(AssistantContent::Text(TextContent::new("")));
+                let index = output.content.len() - 1;
+                *text_block = Some(index);
+                sender.push(AssistantMessageEvent::TextStart {
+                    content_index: index,
+                    partial: output.clone(),
+                });
+                index
+            }
+        };
+        if let AssistantContent::Text(block) = &mut output.content[index] {
+            block.text.push_str(content);
+        }
+        sender.push(AssistantMessageEvent::TextDelta {
+            content_index: index,
+            delta: content.into(),
+            partial: output.clone(),
+        });
+    }
+
+    let reasoning_fields = ["reasoning_content", "reasoning", "reasoning_text"];
+    let found_reasoning = reasoning_fields
+        .iter()
+        .find(|field| {
+            delta
+                .get(field)
+                .and_then(JsValue::as_string)
+                .is_some_and(|value| !value.is_empty())
+        })
+        .copied();
+    if let Some(field) = found_reasoning {
+        let delta_text = delta
+            .get(field)
+            .and_then(JsValue::as_string)
+            .cloned()
+            .unwrap_or_default();
+        let signature = if model.provider == "opencode-go" && field == "reasoning" {
+            "reasoning_content"
+        } else {
+            field
+        };
+        let index = match *thinking_block {
+            Some(index) => index,
+            None => {
+                output.content.push(AssistantContent::Thinking(ThinkingContent {
+                    r#type: crate::types::ThinkingTag::Tag,
+                    thinking: String::new().into(),
+                    thinking_signature: Some(signature.to_owned()),
+                    redacted: None,
+                    index: None,
+                }));
+                let index = output.content.len() - 1;
+                *thinking_block = Some(index);
+                sender.push(AssistantMessageEvent::ThinkingStart {
+                    content_index: index,
+                    partial: output.clone(),
+                });
+                index
+            }
+        };
+        if let AssistantContent::Thinking(block) = &mut output.content[index] {
+            block.thinking.push_str(&delta_text);
+        }
+        sender.push(AssistantMessageEvent::ThinkingDelta {
+            content_index: index,
+            delta: delta_text.to_owned(),
+            partial: output.clone(),
+        });
+    }
+}
+
+fn append_chat_tool_deltas(
+    delta: &JsValue,
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    tool_by_index: &mut BTreeMap<u64, usize>,
+    tool_by_id: &mut BTreeMap<String, usize>,
+    pending_reasoning_details: &mut BTreeMap<String, String>,
+) {
+    if let Some(tool_calls) = delta.get("tool_calls").and_then(JsValue::as_array) {
+        for tool_call in tool_calls {
+            let (index, created) = ensure_tool_call_block(
+                &mut output.content,
+                tool_by_index,
+                tool_by_id,
+                tool_call,
+                pending_reasoning_details,
+            );
+            if created {
+                sender.push(AssistantMessageEvent::ToolCallStart {
+                    content_index: index,
+                    partial: output.clone(),
+                });
+            }
+            if let Some(id) = tool_call.get("id").and_then(ingress_metadata_text).as_deref()
+                && let AssistantContent::ToolCall(block) = &mut output.content[index]
+                && block.id.is_empty()
+            {
+                block.id = id.to_owned();
+                tool_by_id.insert(id.to_owned(), index);
+            }
+            if let Some(name) = tool_call
+                .get("function")
+                .and_then(|function| function.get("name"))
+                .and_then(ingress_metadata_text)
+                .as_deref()
+                && let AssistantContent::ToolCall(block) = &mut output.content[index]
+                && block.name.is_empty()
+            {
+                block.name = name.to_owned();
+            }
+
+            let mut delta_text = pi_js_compat::js_json::JsString::default();
+            if let Some(arguments) = tool_call
+                .get("function")
+                .and_then(|function| function.get("arguments"))
+                .and_then(JsValue::as_string)
+                .filter(|arguments| !arguments.is_empty())
+            {
+                delta_text = arguments.to_owned();
+                if let AssistantContent::ToolCall(block) = &mut output.content[index] {
+                    let partial = block.partial_args.get_or_insert_default();
+                    partial.push_str(arguments);
+                    block.arguments = parse_arguments(Some(partial.as_ref()));
+                }
+            }
+            sender.push(AssistantMessageEvent::ToolCallDelta {
+                content_index: index,
+                delta: delta_text,
+                partial: output.clone(),
+            });
+        }
+    }
+
+    if let Some(reasoning_details) = delta.get("reasoning_details").and_then(JsValue::as_array) {
+        for detail in reasoning_details {
+            if is_encrypted_ingress_detail(detail) {
+                let serialized = pi_js_compat::js_json::stringify_lossless(detail);
+                let id = detail.get("id").and_then(ingress_metadata_text).unwrap_or_default();
+                if let Some(index) = tool_by_id.get(&id).copied() {
+                    if let AssistantContent::ToolCall(block) = &mut output.content[index] {
+                        block.thought_signature = Some(serialized);
+                    }
+                } else {
+                    pending_reasoning_details.insert(id.to_owned(), serialized);
+                }
+            }
+        }
+    }
 }
 
 fn parse_chunk_usage(usage: &JsValue, model: &Model) -> Usage {

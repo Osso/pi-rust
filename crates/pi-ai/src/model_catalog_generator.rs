@@ -256,116 +256,127 @@ fn transform_http_models(data: &JsValue, gateway: bool) -> Result<JsValue, Gener
     };
     let mut models = Vec::new();
     for model in items {
-        let tag_key = if gateway { "tags" } else { "supported_parameters" };
-        if matches!(model, JsValue::Null) {
-            return Err(type_error(&format!(
-                "Cannot read properties of null (reading '{tag_key}')"
-            )));
+        if let Some(model) = transform_http_model(model, gateway)? {
+            models.push(model);
         }
-        let mut tags = field(model, tag_key);
-        if gateway && !matches!(tags, JsValue::Array(_)) {
-            tags = &JsValue::Null;
-        }
-        if !gateway && !matches!(tags, JsValue::Array(_) | JsValue::String(_) | JsValue::Null) {
-            return Err(type_error("model.supported_parameters?.includes is not a function"));
-        }
-        if !includes(tags, if gateway { "tool-use" } else { "tools" }) {
-            continue;
-        }
-        let modality = field(field(model, "architecture"), "modality");
-        if !gateway && !matches!(modality, JsValue::Null | JsValue::Array(_) | JsValue::String(_)) {
-            return Err(type_error("model.architecture?.modality?.includes is not a function"));
-        }
-        let image = if gateway {
-            includes(tags, "vision")
-        } else {
-            includes(modality, "image")
-        };
-        let mut cost = object([]);
-        for (output, input) in [
-            ("input", if gateway { "input" } else { "prompt" }),
-            ("output", if gateway { "output" } else { "completion" }),
-            ("cacheRead", "input_cache_read"),
-            ("cacheWrite", "input_cache_write"),
-        ] {
-            set(
-                &mut cost,
-                output,
-                JsValue::Number(round_cost(
-                    pricing_number(field(field(model, "pricing"), input), gateway)? * 1_000_000.0,
-                )),
-            );
-        }
-        let mut result = object([]);
-        for key in ["id", "name"] {
-            let value = field(model, key);
-            if gateway && key == "name" {
-                if is_truthy(value) {
-                    set(&mut result, key, value.clone());
-                } else if matches!(model,JsValue::Object(map) if map.contains_key(&JsString::from("id"))) {
-                    set(&mut result, key, field(model, "id").clone());
-                }
-            } else if let JsValue::Object(map) = model
-                && let Some(value) = map.get(&JsString::from(key))
-            {
-                set(&mut result, key, value.clone());
-            }
-        }
-        set(
-            &mut result,
-            "api",
-            text(if gateway {
-                "anthropic-messages"
-            } else {
-                "openai-completions"
-            }),
-        );
-        set(
-            &mut result,
-            "baseUrl",
-            text(if gateway {
-                "https://ai-gateway.vercel.sh"
-            } else {
-                "https://openrouter.ai/api/v1"
-            }),
-        );
-        set(
-            &mut result,
-            "provider",
-            text(if gateway { "vercel-ai-gateway" } else { "openrouter" }),
-        );
-        set(&mut result, "reasoning", JsValue::Bool(includes(tags, "reasoning")));
-        set(
-            &mut result,
-            "input",
-            literal(if image {
-                json!(["text", "image"])
-            } else {
-                json!(["text"])
-            }),
-        );
-        set(&mut result, "cost", cost);
-        set(
-            &mut result,
-            "contextWindow",
-            fallback(
-                field(model, if gateway { "context_window" } else { "context_length" }),
-                number(4096),
-            ),
-        );
-        set(
-            &mut result,
-            "maxTokens",
-            fallback(
-                if gateway {
-                    field(model, "max_tokens")
-                } else {
-                    field(field(model, "top_provider"), "max_completion_tokens")
-                },
-                number(4096),
-            ),
-        );
-        models.push(result);
     }
     Ok(JsValue::Array(models))
+}
+
+fn transform_http_model(model: &JsValue, gateway: bool) -> Result<Option<JsValue>, GeneratorError> {
+    let tag_key = if gateway { "tags" } else { "supported_parameters" };
+    if matches!(model, JsValue::Null) {
+        return Err(type_error(&format!(
+            "Cannot read properties of null (reading '{tag_key}')"
+        )));
+    }
+    let mut tags = field(model, tag_key);
+    if gateway && !matches!(tags, JsValue::Array(_)) {
+        tags = &JsValue::Null;
+    }
+    if !gateway && !matches!(tags, JsValue::Array(_) | JsValue::String(_) | JsValue::Null) {
+        return Err(type_error("model.supported_parameters?.includes is not a function"));
+    }
+    if !includes(tags, if gateway { "tool-use" } else { "tools" }) {
+        return Ok(None);
+    }
+    let modality = field(field(model, "architecture"), "modality");
+    if !gateway && !matches!(modality, JsValue::Null | JsValue::Array(_) | JsValue::String(_)) {
+        return Err(type_error("model.architecture?.modality?.includes is not a function"));
+    }
+    let image = if gateway {
+        includes(tags, "vision")
+    } else {
+        includes(modality, "image")
+    };
+    let cost = http_model_cost(model, gateway)?;
+    let mut result = object([]);
+    for key in ["id", "name"] {
+        let value = field(model, key);
+        if gateway && key == "name" {
+            if is_truthy(value) {
+                set(&mut result, key, value.clone());
+            } else if matches!(model,JsValue::Object(map) if map.contains_key(&JsString::from("id"))) {
+                set(&mut result, key, field(model, "id").clone());
+            }
+        } else if let JsValue::Object(map) = model
+            && let Some(value) = map.get(&JsString::from(key))
+        {
+            set(&mut result, key, value.clone());
+        }
+    }
+    set(
+        &mut result,
+        "api",
+        text(if gateway {
+            "anthropic-messages"
+        } else {
+            "openai-completions"
+        }),
+    );
+    set(
+        &mut result,
+        "baseUrl",
+        text(if gateway {
+            "https://ai-gateway.vercel.sh"
+        } else {
+            "https://openrouter.ai/api/v1"
+        }),
+    );
+    set(
+        &mut result,
+        "provider",
+        text(if gateway { "vercel-ai-gateway" } else { "openrouter" }),
+    );
+    set(&mut result, "reasoning", JsValue::Bool(includes(tags, "reasoning")));
+    set(
+        &mut result,
+        "input",
+        literal(if image {
+            json!(["text", "image"])
+        } else {
+            json!(["text"])
+        }),
+    );
+    set(&mut result, "cost", cost);
+    set(
+        &mut result,
+        "contextWindow",
+        fallback(
+            field(model, if gateway { "context_window" } else { "context_length" }),
+            number(4096),
+        ),
+    );
+    set(
+        &mut result,
+        "maxTokens",
+        fallback(
+            if gateway {
+                field(model, "max_tokens")
+            } else {
+                field(field(model, "top_provider"), "max_completion_tokens")
+            },
+            number(4096),
+        ),
+    );
+    Ok(Some(result))
+}
+
+fn http_model_cost(model: &JsValue, gateway: bool) -> Result<JsValue, GeneratorError> {
+    let mut cost = object([]);
+    for (output, input) in [
+        ("input", if gateway { "input" } else { "prompt" }),
+        ("output", if gateway { "output" } else { "completion" }),
+        ("cacheRead", "input_cache_read"),
+        ("cacheWrite", "input_cache_write"),
+    ] {
+        set(
+            &mut cost,
+            output,
+            JsValue::Number(round_cost(
+                pricing_number(field(field(model, "pricing"), input), gateway)? * 1_000_000.0,
+            )),
+        );
+    }
+    Ok(cost)
 }

@@ -514,18 +514,11 @@ async fn execute_stream(
         .await;
     }
 
-    let compressed_body = compress_request_body_zstd(&body_json);
-    let mut sse_headers = sse_headers;
-    if compressed_body.is_some() {
-        set_header(&mut sse_headers, "content-encoding", "zstd")?;
-    }
-    let sse_body = compressed_body.unwrap_or_else(|| body_json.into_bytes());
-
-    let response = fetch_sse_with_retries(
+    let response = request_codex_sse(
         model,
         options,
-        &sse_headers,
-        sse_body,
+        sse_headers,
+        body_json,
         http_timeout_ms,
         &mut output.retry_after_ms,
         diagnostic,
@@ -538,6 +531,46 @@ async fn execute_stream(
         });
     }
 
+    process_codex_sse_response(model, options, output, sender, &body, response, http_timeout_ms).await
+}
+
+async fn request_codex_sse(
+    model: &Model,
+    options: &OpenAICodexResponsesOptions,
+    sse_headers: CodexHeaders,
+    body_json: String,
+    http_timeout_ms: Option<f64>,
+    retry_after_ms: &mut Option<f64>,
+    diagnostic: Option<&mut CodexDiagnosticObserver>,
+) -> Result<HttpResponse, CodexStreamError> {
+    let compressed_body = compress_request_body_zstd(&body_json);
+    let mut sse_headers = sse_headers;
+    if compressed_body.is_some() {
+        set_header(&mut sse_headers, "content-encoding", "zstd")?;
+    }
+    let sse_body = compressed_body.unwrap_or_else(|| body_json.into_bytes());
+
+    fetch_sse_with_retries(
+        model,
+        options,
+        &sse_headers,
+        sse_body,
+        http_timeout_ms,
+        retry_after_ms,
+        diagnostic,
+    )
+    .await
+}
+
+async fn process_codex_sse_response(
+    model: &Model,
+    options: &OpenAICodexResponsesOptions,
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    body: &JsValue,
+    response: HttpResponse,
+    http_timeout_ms: Option<f64>,
+) -> Result<(), CodexStreamError> {
     let response_headers = crate::utils::headers::headers_to_record(response.headers.iter().cloned());
     let http_request_id = response_headers
         .get("x-request-id")
@@ -549,7 +582,7 @@ async fn execute_stream(
         output,
         sender,
         model,
-        Some(&codex_stream_options(model, &body)),
+        Some(&codex_stream_options(model, body)),
     )
     .await;
     drop(mapped);
@@ -2460,37 +2493,43 @@ async fn execute_websocket(
                         error
                     });
                 }
-                let mut details = Map::new();
-                details.insert(
-                    "configuredTransport".to_owned(),
-                    Value::String(transport_name(transport).to_owned()),
-                );
-                details.insert("eventsEmitted".to_owned(), Value::Bool(started));
-                details.insert(
-                    "phase".to_owned(),
-                    Value::String(
-                        if started {
-                            "after_message_stream_start"
-                        } else {
-                            "before_message_stream_start"
-                        }
-                        .to_owned(),
-                    ),
-                );
-                details.insert("requestBytes".to_owned(), Value::from(execution.body_json.len() as u64));
-                append_assistant_message_diagnostic(
-                    &mut output.diagnostics,
-                    create_assistant_message_diagnostic(
-                        "provider_transport_failure",
-                        &error.thrown_value(),
-                        Some(details),
-                    ),
-                );
-                record_websocket_failure(execution.options.stream.session_id.as_ref(), &error);
+                record_failed_websocket_attempt(execution, output, transport, started, &error);
                 return Err(error);
             }
         }
     }
+}
+
+fn record_failed_websocket_attempt(
+    execution: &WebSocketExecution<'_>,
+    output: &mut AssistantMessage,
+    transport: Transport,
+    started: bool,
+    error: &CodexStreamError,
+) {
+    let mut details = Map::new();
+    details.insert(
+        "configuredTransport".to_owned(),
+        Value::String(transport_name(transport).to_owned()),
+    );
+    details.insert("eventsEmitted".to_owned(), Value::Bool(started));
+    details.insert(
+        "phase".to_owned(),
+        Value::String(
+            if started {
+                "after_message_stream_start"
+            } else {
+                "before_message_stream_start"
+            }
+            .to_owned(),
+        ),
+    );
+    details.insert("requestBytes".to_owned(), Value::from(execution.body_json.len() as u64));
+    append_assistant_message_diagnostic(
+        &mut output.diagnostics,
+        create_assistant_message_diagnostic("provider_transport_failure", &error.thrown_value(), Some(details)),
+    );
+    record_websocket_failure(execution.options.stream.session_id.as_ref(), error);
 }
 
 fn retain_busy_websocket_setup_error(mut lease: WsLease, error: CallbackError) -> CodexStreamError {
@@ -2538,17 +2577,7 @@ async fn process_websocket_stream(
             ProviderDiagnosticTransport::Websocket
         });
     }
-    let request_body = if use_cached_context {
-        match &entry {
-            Some(entry) => {
-                let mut entry_state = cache_entry_mutex(entry);
-                build_cached_websocket_request_body(&mut entry_state, &execution.body)
-            }
-            None => Ok(execution.body.clone()),
-        }
-    } else {
-        Ok(execution.body.clone())
-    };
+    let request_body = websocket_request_body(execution, entry.as_ref(), use_cached_context);
     let request_body = match request_body {
         Ok(body) => body,
         Err(error) => return Err(retain_busy_websocket_setup_error(lease, error)),
@@ -2556,48 +2585,7 @@ async fn process_websocket_stream(
     let body = &execution.body;
 
     if let Some(session_id) = execution.cache_session_id {
-        let null_body = matches!(request_body, JsValue::Null);
-        let reused = lease.reused;
-        let request_items = request_body
-            .get("input")
-            .and_then(payload_length)
-            .filter(|length| !matches!(length, JsValue::Null))
-            .unwrap_or(JsValue::Number(0.0));
-        let previous_response_id = request_body
-            .get("previous_response_id")
-            .filter(|value| js_json::is_truthy(value))
-            .cloned();
-        let store_true = request_body.get("store").and_then(JsValue::as_bool) == Some(true);
-        update_websocket_debug_stats(session_id, |stats| {
-            stats.requests += 1;
-            if reused {
-                stats.connections_reused += 1;
-            } else {
-                stats.connections_created += 1;
-            }
-            if use_cached_context {
-                stats.cached_context_requests += 1;
-            }
-            if null_body {
-                return;
-            }
-            if store_true {
-                stats.store_true_requests += 1;
-            }
-            stats.last_input_items = request_items.clone();
-            match previous_response_id {
-                Some(previous_response_id) => {
-                    stats.delta_requests += 1;
-                    stats.last_delta_input_items = Some(request_items);
-                    stats.last_previous_response_id = Some(previous_response_id);
-                }
-                None => {
-                    stats.full_context_requests += 1;
-                    stats.last_delta_input_items = None;
-                    stats.last_previous_response_id = None;
-                }
-            }
-        });
+        let null_body = record_websocket_request_stats(session_id, &request_body, lease.reused, use_cached_context);
         if null_body {
             return Err(retain_busy_websocket_setup_error(
                 lease,
@@ -2663,6 +2651,74 @@ async fn process_websocket_stream(
     let keep_connection = !aborted && result.is_ok();
     release_websocket(lease, Some(connection), keep_connection).await;
     result
+}
+
+fn websocket_request_body(
+    execution: &WebSocketExecution<'_>,
+    entry: Option<&Arc<Mutex<CacheEntry>>>,
+    use_cached_context: bool,
+) -> Result<JsValue, CallbackError> {
+    if use_cached_context {
+        match entry {
+            Some(entry) => {
+                let mut entry_state = cache_entry_mutex(entry);
+                build_cached_websocket_request_body(&mut entry_state, &execution.body)
+            }
+            None => Ok(execution.body.clone()),
+        }
+    } else {
+        Ok(execution.body.clone())
+    }
+}
+
+fn record_websocket_request_stats(
+    session_id: &JsString,
+    request_body: &JsValue,
+    reused: bool,
+    use_cached_context: bool,
+) -> bool {
+    let null_body = matches!(request_body, JsValue::Null);
+    let request_items = request_body
+        .get("input")
+        .and_then(payload_length)
+        .filter(|length| !matches!(length, JsValue::Null))
+        .unwrap_or(JsValue::Number(0.0));
+    let previous_response_id = request_body
+        .get("previous_response_id")
+        .filter(|value| js_json::is_truthy(value))
+        .cloned();
+    let store_true = request_body.get("store").and_then(JsValue::as_bool) == Some(true);
+    update_websocket_debug_stats(session_id, |stats| {
+        stats.requests += 1;
+        if reused {
+            stats.connections_reused += 1;
+        } else {
+            stats.connections_created += 1;
+        }
+        if use_cached_context {
+            stats.cached_context_requests += 1;
+        }
+        if null_body {
+            return;
+        }
+        if store_true {
+            stats.store_true_requests += 1;
+        }
+        stats.last_input_items = request_items.clone();
+        match previous_response_id {
+            Some(previous_response_id) => {
+                stats.delta_requests += 1;
+                stats.last_delta_input_items = Some(request_items);
+                stats.last_previous_response_id = Some(previous_response_id);
+            }
+            None => {
+                stats.full_context_requests += 1;
+                stats.last_delta_input_items = None;
+                stats.last_previous_response_id = None;
+            }
+        }
+    });
+    null_body
 }
 
 fn append_websocket_liveness_diagnostic(

@@ -361,10 +361,42 @@ async fn login_anthropic(
         return Err(AuthError::from(error.clone()));
     }
 
+    let (code, state) = resolve_anthropic_callback_code(
+        result,
+        manual,
+        &pkce.verifier,
+        interaction.as_ref(),
+        &server,
+        &manual_abort,
+    )
+    .await?;
+
+    if let Err(error) = interaction.notify(AuthEvent::Progress {
+        message: ("Exchanging authorization code for tokens...".to_owned()).into(),
+    }) {
+        server.close();
+        manual_abort.abort(None);
+        return Err(AuthError::from(error));
+    }
+    // Frozen returns the exchange promise without awaiting it inside the server-close finally.
+    server.close();
+    let credential = exchange_authorization_code(runtime, &code, &state, &pkce.verifier, REDIRECT_URI).await;
+    manual_abort.abort(None);
+    credential.map_err(AuthError::from)
+}
+
+async fn resolve_anthropic_callback_code(
+    result: Option<CallbackCode>,
+    manual: Option<Result<JsString, CallbackError>>,
+    verifier: &str,
+    interaction: &dyn AuthInteraction,
+    server: &CallbackServer,
+    manual_abort: &AbortController,
+) -> Result<(JsString, JsString), AuthError> {
     let (mut code, mut state) = match result {
         Some(CallbackCode { code, state }) => (Some(code.into()), Some(state.into())),
         None => match manual.and_then(Result::ok).filter(|input| !input.is_empty()) {
-            Some(input) => match resolve_manual_input(&input, &pkce.verifier) {
+            Some(input) => match resolve_manual_input(&input, verifier) {
                 Ok(resolved) => resolved,
                 Err(error) => {
                     server.close();
@@ -387,7 +419,7 @@ async fn login_anthropic(
             })
             .await;
         let resolved = match input {
-            Ok(input) => resolve_manual_input(&input, &pkce.verifier),
+            Ok(input) => resolve_manual_input(&input, verifier),
             Err(error) => Err(error.into()),
         };
         match resolved {
@@ -409,19 +441,7 @@ async fn login_anthropic(
         manual_abort.abort(None);
         return Err(AuthError::failed("Missing OAuth state"));
     };
-
-    if let Err(error) = interaction.notify(AuthEvent::Progress {
-        message: ("Exchanging authorization code for tokens...".to_owned()).into(),
-    }) {
-        server.close();
-        manual_abort.abort(None);
-        return Err(AuthError::from(error));
-    }
-    // Frozen returns the exchange promise without awaiting it inside the server-close finally.
-    server.close();
-    let credential = exchange_authorization_code(runtime, &code, &state, &pkce.verifier, REDIRECT_URI).await;
-    manual_abort.abort(None);
-    credential.map_err(AuthError::from)
+    Ok((code, state))
 }
 
 fn resolve_manual_input(input: &JsString, verifier: &str) -> Result<(Option<JsString>, Option<JsString>), AuthError> {
