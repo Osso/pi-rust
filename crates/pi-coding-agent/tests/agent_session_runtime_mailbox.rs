@@ -951,6 +951,74 @@ async fn steering_delivery_marks_the_store_message_and_completes_the_agent() {
     assert_eq!(status, None);
 }
 
+#[tokio::test]
+async fn failed_steering_turn_records_the_provider_error_on_the_agent() {
+    let env = test_env(true).await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .expect("bind runtime mailbox extensions");
+    let store = Arc::clone(env.store.as_ref().expect("store"));
+    let running = reserve_agent(&store, &env, "agent_1", None);
+    let sender = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: session_id(&env),
+    };
+    pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
+        &env.control_db,
+        &sender,
+        std::process::id(),
+        Some(&JsString::from(&session_path(&env))),
+        Default::default(),
+    )
+    .expect("register sender listener");
+    let steered = request_agent_steering(
+        &store,
+        &AgentSteeringRequest {
+            agent_id: running.id.clone(),
+            message: "Continue verification".to_owned().into(),
+            file_refs: None,
+            target_checkpoint: None,
+        },
+        &AgentSteeringRuntimeBinding {
+            actor_agent_id: None,
+            control_db_path: env.control_db.clone().into(),
+            session_id: session_id(&env),
+        },
+        None,
+    )
+    .expect("steering request");
+    let AgentSteeringRequestResult::Ok { message, .. } = steered else {
+        panic!("steering rejected: {steered:?}");
+    };
+    enqueue_steering_transport(&env, &message.id, "agent_1");
+    env.faux.set_responses(vec![
+        faux_assistant_message("initial reply", FauxAssistantMessageOptions::default()).into(),
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some("Invalid request: unsupported parameter".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+    ]);
+
+    env.session.prompt("hello", PromptOptions::default()).await.ok();
+
+    let agent = store.get_agent(&JsString::from("agent_1")).expect("agent");
+    assert_eq!(agent.lifecycle, AgentLifecycle::Failed);
+    assert_eq!(
+        agent.error.as_ref().map(|error| &error.message),
+        Some(&JsString::from("Invalid request: unsupported parameter"))
+    );
+    assert_eq!(agent.result, None);
+}
+
 #[tokio::test(start_paused = true)]
 async fn steered_parent_terminal_result_waits_for_its_active_child() {
     let env = test_env(true).await;

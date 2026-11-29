@@ -881,9 +881,15 @@ fn runtime_mailbox_steering_lifecycle(messages: &[AgentMessage]) -> AgentLifecyc
     }
 }
 
-fn last_runtime_mailbox_assistant_text(messages: &[AgentMessage]) -> Option<JsString> {
+/// `_runtimeMailboxSteeringDetail`: a completed steering turn's reply text, or a failed one's provider error.
+fn runtime_mailbox_steering_detail(messages: &[AgentMessage]) -> Option<JsString> {
     let assistant = last_runtime_mailbox_assistant(messages)?;
-    let text = get_assistant_message_text(assistant).trim();
+    let text = if assistant.stop_reason == StopReason::Error {
+        assistant.error_message.clone()?
+    } else {
+        get_assistant_message_text(assistant)
+    };
+    let text = text.trim();
     (!text.is_empty()).then_some(text)
 }
 
@@ -1254,7 +1260,7 @@ struct RuntimeMailboxState {
 #[derive(Clone)]
 struct PendingSteeringTerminal {
     lifecycle: crate::core::multi_agent_store::AgentLifecycle,
-    summary: Option<JsString>,
+    detail: Option<JsString>,
 }
 
 struct ActiveTool {
@@ -3227,11 +3233,11 @@ impl AgentSession {
             return Ok(());
         }
         let lifecycle = runtime_mailbox_steering_lifecycle(messages);
-        let summary = (lifecycle == AgentLifecycle::Completed)
-            .then(|| last_runtime_mailbox_assistant_text(messages))
+        let detail = (lifecycle != AgentLifecycle::Aborted)
+            .then(|| runtime_mailbox_steering_detail(messages))
             .flatten();
         for agent_id in &agent_ids {
-            if self.complete_runtime_mailbox_steered_agent(agent_id, lifecycle, summary.as_ref())? {
+            if self.complete_runtime_mailbox_steered_agent(agent_id, lifecycle, detail.as_ref())? {
                 continue;
             }
             if !is_terminal_multi_agent_lifecycle(lifecycle) {
@@ -3242,7 +3248,7 @@ impl AgentSession {
                 .iter()
                 .any(|agent| !is_terminal_multi_agent_lifecycle(agent.lifecycle));
             if has_active_descendants {
-                self.defer_runtime_mailbox_steered_terminal(agent_id, lifecycle, summary.clone());
+                self.defer_runtime_mailbox_steered_terminal(agent_id, lifecycle, detail.clone());
             }
         }
         lock(&self.inner.runtime_mailbox.steering_agent_ids).clear();
@@ -3253,7 +3259,7 @@ impl AgentSession {
         &self,
         agent_id: &JsString,
         lifecycle: AgentLifecycle,
-        summary: Option<&JsString>,
+        detail: Option<&JsString>,
     ) -> Result<bool, CallbackError> {
         let Some(store) = self.inner.multi_agent_store.as_ref() else {
             return Ok(false);
@@ -3267,14 +3273,17 @@ impl AgentSession {
         if !is_terminal_multi_agent_lifecycle(lifecycle) {
             return Ok(true);
         }
-        let result = summary.map(|summary| crate::core::multi_agent_store::AgentResult {
+        let completed_detail = detail.filter(|_| lifecycle == AgentLifecycle::Completed);
+        let result = completed_detail.map(|summary| crate::core::multi_agent_store::AgentResult {
             summary: Some(summary.to_owned()),
             file_refs: None,
             duration_ms: None,
             tool_call_id: None,
         });
         let error = (lifecycle == AgentLifecycle::Failed).then(|| crate::core::multi_agent_store::AgentError {
-            message: "Runtime mailbox steering turn failed".into(),
+            message: detail
+                .cloned()
+                .unwrap_or_else(|| "Runtime mailbox steering turn failed".into()),
             code: None,
         });
         self.finalize_reserved_multi_agent(&current, lifecycle_name(lifecycle), error.as_ref(), result.as_ref())
@@ -3284,13 +3293,13 @@ impl AgentSession {
         &self,
         agent_id: &JsString,
         lifecycle: AgentLifecycle,
-        summary: Option<JsString>,
+        detail: Option<JsString>,
     ) {
         let Some(store) = self.inner.multi_agent_store.as_ref() else {
             return;
         };
         lock(&self.inner.runtime_mailbox.pending_terminal)
-            .insert(agent_id.to_owned(), PendingSteeringTerminal { lifecycle, summary });
+            .insert(agent_id.to_owned(), PendingSteeringTerminal { lifecycle, detail });
         if lock(&self.inner.runtime_mailbox.pending_terminal_unsubscribe).is_some() {
             return;
         }
@@ -3321,7 +3330,7 @@ impl AgentSession {
                 continue;
             }
             lock(&self.inner.runtime_mailbox.pending_terminal).shift_remove(&agent_id);
-            if !self.complete_runtime_mailbox_steered_agent(&agent_id, pending.lifecycle, pending.summary.as_ref())? {
+            if !self.complete_runtime_mailbox_steered_agent(&agent_id, pending.lifecycle, pending.detail.as_ref())? {
                 lock(&self.inner.runtime_mailbox.pending_terminal).insert(agent_id, pending);
             }
         }
