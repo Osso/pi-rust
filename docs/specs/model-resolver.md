@@ -12,7 +12,7 @@ Port the selection rules of `packages/coding-agent/src/core/model-resolver.ts` a
 - [x] Use available models for normal scope resolution and allow callers to include unauthenticated models.
 - [x] Return not-found for explicitly disabled model references.
 - [x] Apply frozen CLI and initial-model selection, including continuation and configured default rules.
-- [ ] For a continuing session with no recorded model, use the configured default when available. If it is unavailable, return no model with `Could not restore a model: the session records none and <reason>. Select a model.` Do not choose an arbitrary available model.
+- [x] For a continuing session with no recorded model, use the configured default when available. If it is unavailable, return no model with `Could not restore a model: the session records none and <reason>. Select a model.` Do not choose an arbitrary available model.
 - [x] Verify the CLI `--api-key` path selects a scoped model that has no stored authentication.
 - [x] When an inline CLI key is present, do not use configured auth to choose among providers; report that `--api-key` does not choose a provider for an ambiguous model ID.
 
