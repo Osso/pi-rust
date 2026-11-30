@@ -165,12 +165,11 @@ async fn prompt_with_restored_model(session: &AgentSession, faux: &FauxProviderH
         .prompt("second question", PromptOptions::default())
         .await
         .unwrap();
-    let model_id = captured
+    captured
         .lock()
         .unwrap()
         .take()
-        .expect("restored session provider request");
-    model_id
+        .expect("restored session provider request")
 }
 
 #[tokio::test]
