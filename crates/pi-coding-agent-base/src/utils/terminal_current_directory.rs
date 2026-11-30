@@ -37,7 +37,8 @@ fn resolve_file_url_path(cwd: &JsString) -> Result<JsString, PathError> {
     Ok(resolved)
 }
 
-fn encode_file_url_path(path: &str) -> String {
+/// Node `pathToFileURL` pathname bytes: percent-encode all but its unreserved set (`~` is encoded).
+pub fn encode_file_url_path(path: &str) -> String {
     let mut encoded = String::with_capacity(path.len());
     for byte in path.bytes() {
         if is_unreserved_file_url_byte(byte) {

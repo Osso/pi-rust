@@ -150,5 +150,14 @@ fn capability_dependent_output_matches_the_source() {
         )
         .unwrap(),
         format!("\u{1b}]8;;file:///tmp/file.txt\u{1b}\\{styled}\u{1b}]8;;\u{1b}\\")
+    ); // Node `pathToFileURL` (v26) encodes `~`, brackets and spaces in the pathname.
+    assert_eq!(
+        link_path(
+            &JsString::from(styled),
+            &JsString::from("/tmp/notes~ [final].txt"),
+            &JsString::from("/tmp")
+        )
+        .unwrap(),
+        format!("\u{1b}]8;;file:///tmp/notes%7E%20%5Bfinal%5D.txt\u{1b}\\{styled}\u{1b}]8;;\u{1b}\\")
     );
 }

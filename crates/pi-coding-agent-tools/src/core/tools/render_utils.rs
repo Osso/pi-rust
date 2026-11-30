@@ -130,37 +130,11 @@ pub fn link_path(styled_text: &JsString, raw_path: &JsString, cwd: &JsString) ->
 /// Node `pathToFileURL` file URL for an absolute path (or `cwd`-joined relative path).
 fn path_to_file_url(filename: &JsString) -> JsString {
     let path = encode_node_utf8(filename);
-
-    let mut encoded = String::from("file://");
-    for byte in path.bytes() {
-        let allowed = byte.is_ascii_alphanumeric()
-            || matches!(
-                byte,
-                b'-' | b'.'
-                    | b'_'
-                    | b'~'
-                    | b'!'
-                    | b'$'
-                    | b'&'
-                    | b'\''
-                    | b'('
-                    | b')'
-                    | b'*'
-                    | b'+'
-                    | b','
-                    | b';'
-                    | b'='
-                    | b':'
-                    | b'@'
-                    | b'/'
-            );
-        if allowed {
-            encoded.push(byte as char);
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded.into()
+    format!(
+        "file://{}",
+        crate::utils::terminal_current_directory::encode_file_url_path(&path)
+    )
+    .into()
 }
 
 /// `getTextOutput`: join text blocks and append image fallbacks when images cannot be shown.
