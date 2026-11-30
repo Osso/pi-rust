@@ -46,3 +46,5 @@ Frozen `config` ignores non-trust arguments, including help/local tokens; this i
 `execute_config_command` rejects non-terminal stdin or stdout before settings resolution. `main_process::terminal_required_config` exercises a real piped process, status 1, empty stdout and the frozen error. Real-terminal selection and existing trust-flag behavior remain unchanged.
 
 Bug hunt 2026-11-30 (VERIFIED with the debug binary: 5 of 15 runs lost the write): `pi install`/`remove`/`update` queued the settings write on the detached drain worker, and the process could exit first, losing the package entry. Package commands now flush the settings queue before returning. Proof: `install_persists_the_package_before_exit`.
+
+Bug-hunt fix (w46/w47): package progress, warnings, extension-update completion, and self-update notes/announcements write to their frozen streams before subsequent operations; colored progress retains the newline inside `chalk.dim`. Proof: `main_process::package_progress_precedes_the_package_manager_output` and existing self-update boundary tests.
