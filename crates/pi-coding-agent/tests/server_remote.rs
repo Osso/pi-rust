@@ -276,6 +276,12 @@ impl Client {
     }
 
     async fn request(&mut self, command: &str, fields: Value) -> Value {
+        self.request_with_timeout(command, fields, TIMEOUT)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    async fn request_with_timeout(&mut self, command: &str, fields: Value, timeout: Duration) -> Result<Value, String> {
         self.next_id += 1;
         let id = format!("fixture-{}", self.next_id);
         let mut fields = fields.as_object().unwrap().clone();
@@ -286,7 +292,7 @@ impl Client {
             .write_all(format!("{}\n", Value::Object(fields)).as_bytes())
             .await
             .unwrap();
-        tokio::time::timeout(TIMEOUT, async {
+        tokio::time::timeout(timeout, async {
             loop {
                 let mut line = String::new();
                 assert_ne!(
@@ -301,7 +307,7 @@ impl Client {
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("server timed out during {command}"))
+        .map_err(|_| format!("server timed out during {command}"))
     }
 
     async fn checked(&mut self, command: &str, fields: Value) -> Value {
@@ -499,13 +505,15 @@ fn seed_movable_subagent(machine: &Machine, id: &str, parent_path: &Path) -> Pat
 }
 
 async fn checked_move(client: &mut Client, frame: Value, stage: &str, hub: &Machine, spoke: &Machine) -> Value {
-    let response = tokio::time::timeout(Duration::from_secs(45), client.request("move_session", frame)).await;
-    let response = match response {
+    let response = match client
+        .request_with_timeout("move_session", frame, Duration::from_secs(45))
+        .await
+    {
         Ok(response) => response,
-        Err(_) => {
+        Err(error) => {
             let hub_stderr = std::fs::read_to_string(hub.path("daemon.stderr")).unwrap_or_default();
             let spoke_stderr = std::fs::read_to_string(spoke.path("daemon.stderr")).unwrap_or_default();
-            panic!("{stage} timed out; hub stderr: {hub_stderr}; spoke stderr: {spoke_stderr}");
+            panic!("{stage}: {error}; hub stderr: {hub_stderr}; spoke stderr: {spoke_stderr}");
         }
     };
     assert_eq!(response["success"], true, "{stage}: {response}");
