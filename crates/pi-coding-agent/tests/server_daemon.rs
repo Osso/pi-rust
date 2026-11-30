@@ -780,6 +780,7 @@ async fn answer_question_dialog(
     dialog_id: &serde_json::Value,
     supervisor_host: Option<&str>,
 ) {
+    use serde_json::json;
     if supervisor_host == Some("local") {
         assert_escalated_dialog_is_the_only_listed_question(fixture, inbox, client, session, question_id, dialog_id)
             .await;
