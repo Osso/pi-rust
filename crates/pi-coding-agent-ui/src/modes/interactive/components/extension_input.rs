@@ -28,7 +28,6 @@ pub struct ExtensionInputOptions {
 pub struct ExtensionInputComponent {
     container: Container,
     input: ComponentRef,
-    title_text: ComponentRef,
     base_title: JsString,
     countdown: Option<CountdownTimer>,
     on_submit: Rc<dyn Fn(JsString)>,
@@ -95,7 +94,6 @@ impl ExtensionInputComponent {
         Self {
             container,
             input,
-            title_text,
             base_title: title.to_owned(),
             countdown,
             on_submit,
@@ -108,18 +106,6 @@ impl ExtensionInputComponent {
         if let Some(countdown) = &mut self.countdown {
             countdown.dispose();
         }
-    }
-
-    pub fn poll_countdown(&mut self, now: std::time::Instant) -> bool {
-        self.countdown.as_mut().is_some_and(|countdown| countdown.poll(now))
-    }
-
-    pub fn next_countdown_deadline(&self) -> Option<std::time::Instant> {
-        self.countdown.as_ref().and_then(CountdownTimer::next_deadline)
-    }
-
-    pub fn title_text(&self) -> ComponentRef {
-        Rc::clone(&self.title_text)
     }
 
     pub fn base_title(&self) -> &JsString {

@@ -1,6 +1,6 @@
 //! Port of `packages/coding-agent/extensions/goal/src/goal-args.ts`.
 
-use pi_js_compat::{js_json::JsString, string::is_js_whitespace_unit};
+use pi_js_compat::js_json::JsString;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedGoalArgs {
@@ -28,24 +28,6 @@ fn unsupported_goal_flag(parts: &[JsString]) -> Option<String> {
     Some("Goal flags are no longer supported".to_owned())
 }
 
-pub(super) fn split_js_whitespace(value: &JsString) -> Vec<JsString> {
-    let mut parts = Vec::new();
-    let mut start = None;
-    for (index, unit) in value.units().iter().enumerate() {
-        if is_js_whitespace_unit(*unit) {
-            if let Some(start) = start.take() {
-                parts.push(value.slice(start, index));
-            }
-        } else if start.is_none() {
-            start = Some(index);
-        }
-    }
-    if let Some(start) = start {
-        parts.push(value.slice(start, value.len()));
-    }
-    parts
-}
-
 fn is_standalone_control_action(action: &JsString, objective_parts: &[JsString]) -> bool {
     let is_control_action = action == "pause" || action == "resume" || action == "clear";
     is_control_action && objective_parts.is_empty()
@@ -53,7 +35,7 @@ fn is_standalone_control_action(action: &JsString, objective_parts: &[JsString])
 
 /// `parseGoalArgs`.
 pub fn parse_goal_args(args: impl Into<JsString>) -> ParseGoalArgsResult {
-    let parts = split_js_whitespace(&args.into().trim());
+    let parts = pi_js_compat::string::split_js_whitespace(&args.into().trim());
     if let Some(flag_error) = unsupported_goal_flag(&parts) {
         return ParseGoalArgsResult::Error(flag_error);
     }

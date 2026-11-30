@@ -51,6 +51,15 @@ fn classifies_new_pinned_transient_provider_messages() {
     }
 }
 
+// Frozen node-fetch pattern `request to \\S+ failed, reason:` matches a URL under `/i`.
+#[test]
+fn classifies_node_fetch_request_failures_as_transient() {
+    let text = "request to https://oauth2.googleapis.com/token failed, reason: ";
+    let result = classify_provider_error_text(&JsString::from(text), None);
+    assert_eq!(result.kind, ProviderErrorKind::Transient);
+    assert!(is_retryable_assistant_error(&error(text)));
+}
+
 #[test]
 fn classifies_provider_retry_errors() {
     assert!(!is_retryable_assistant_error(&error(

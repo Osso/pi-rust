@@ -13,15 +13,6 @@ use super::session_control_db::{
 use super::session_manager::SessionManager;
 use crate::utils::paths::node_resolve;
 
-fn is_resident_session(id: &JsString, path: &JsString) -> bool {
-    id == "supervisor"
-        || id == "architect"
-        || path
-            .split('/')
-            .flat_map(|part| part.split('\\').collect::<Vec<_>>())
-            .any(|part| part == "supervisor-sessions" || part == "architect-sessions")
-}
-
 fn exists(path: &JsString) -> bool {
     Path::new(&encode_node_utf8(path)).exists()
 }
@@ -49,7 +40,9 @@ pub fn remove_abandoned_empty_session(
     {
         return Ok(());
     }
-    if is_resident_session(manager.get_session_id(), file) || has_message_entry(manager) {
+    if crate::core::resident_session::is_resident_session_identity(manager.get_session_id(), file)
+        || has_message_entry(manager)
+    {
         return Ok(());
     }
     remove_session_metadata(db, file).map_err(CallbackError::from)?;
@@ -64,7 +57,9 @@ pub fn remove_abandoned_empty_session(
 }
 
 fn read_candidate_is_abandoned(db: &JsString, session: &EmptyMainSessionCandidate) -> Result<bool, CallbackError> {
-    if is_resident_session(&session.id, &session.session_path) || exists(&session.session_path) {
+    if crate::core::resident_session::is_resident_session_identity(&session.id, &session.session_path)
+        || exists(&session.session_path)
+    {
         return Ok(false);
     }
     let health = read_session_health(db, &session.id).map_err(CallbackError::from)?;

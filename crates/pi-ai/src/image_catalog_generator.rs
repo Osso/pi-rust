@@ -271,8 +271,8 @@ async fn fetch_and_parse(fetch: &dyn Fetch) -> Result<Vec<JsValue>, GeneratorErr
         .await
         .map_err(GeneratorError::from)?;
     let body = read_body_text(response.body).await.map_err(GeneratorError::from)?;
-    let payload = js_json::parse_lossless(body.strip_prefix('\u{feff}').unwrap_or(&body))
-        .map_err(|error| GeneratorError::new("SyntaxError", error.to_string()))?;
+    let payload =
+        js_json::parse_lossless(&body).map_err(|error| GeneratorError::new("SyntaxError", error.to_string()))?;
     parse_openrouter_image_models(&payload)
 }
 fn write_artifact(path: &Path, artifact: &[u8]) -> Result<(), GeneratorError> {

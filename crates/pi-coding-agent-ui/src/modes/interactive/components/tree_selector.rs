@@ -151,14 +151,6 @@ fn js_round(value: f64) -> f64 {
     }
 }
 
-fn split_js_whitespace(text: &JsString) -> Vec<JsString> {
-    text.units()
-        .split(|unit| pi_js_compat::string::is_js_whitespace_unit(*unit))
-        .filter(|part| !part.is_empty())
-        .map(|part| JsString::from_utf16(part.to_vec()))
-        .collect()
-}
-
 fn slice_utf16(text: &JsString, limit: usize) -> JsString {
     text.slice(0, limit.min(text.len()))
 }
@@ -776,7 +768,7 @@ impl TreeList {
                 .or_else(|| self.last_selected_id.clone());
         }
 
-        let search_tokens: Vec<JsString> = split_js_whitespace(&self.search_query.to_lowercase())
+        let search_tokens: Vec<JsString> = pi_js_compat::string::split_js_whitespace(&self.search_query.to_lowercase())
             .into_iter()
             .collect();
         let (candidates, is_compacted_user_view) = self.build_filter_candidates();

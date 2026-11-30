@@ -109,7 +109,7 @@ pub async fn handle_questions_command(args: &[String]) -> Result<Option<i32>, Ca
     let mut app = QuestionsApp::new(Rc::clone(&ui), center, keybindings);
     app.show_list(false);
     start_startup_tui(&ui, &settings, &env)?;
-    app.run();
+    app.run().await;
     ui.stop()
         .map_err(|error| CallbackError::from_error(error.to_string().into(), error))?;
     Ok(Some(0))
@@ -644,13 +644,14 @@ impl QuestionsApp {
         }
     }
 
-    fn run(&mut self) {
+    /// Yields to the runtime between UI polls so spawned work (remote session-name lookups) runs.
+    async fn run(&mut self) {
         while !self.closed {
             self.ui.process_events();
             self.poll_events();
             self.refresh_list_if_due();
             self.flush_pending_render();
-            std::thread::sleep(UI_POLL_INTERVAL);
+            tokio::time::sleep(UI_POLL_INTERVAL).await;
         }
         self.abort_remote_name_lookup();
     }
@@ -927,6 +928,77 @@ fn parse_manual_target(value: &JsString) -> SessionAddress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct SilentTerminal;
+
+    impl Terminal for SilentTerminal {
+        fn start(&mut self) -> Result<(), CallbackError> {
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), CallbackError> {
+            Ok(())
+        }
+        fn drain_input(&mut self, _max_ms: u64, _idle_ms: u64) {}
+        fn write(&mut self, _data: &JsString) {}
+        fn columns(&self) -> usize {
+            80
+        }
+        fn rows(&self) -> usize {
+            24
+        }
+        fn kitty_protocol_active(&self) -> bool {
+            false
+        }
+        fn move_by(&mut self, _lines: isize) {}
+        fn hide_cursor(&mut self) {}
+        fn show_cursor(&mut self) {}
+        fn clear_line(&mut self) {}
+        fn clear_from_cursor(&mut self) {}
+        fn clear_screen(&mut self) {}
+        fn set_title(&mut self, _title: &JsString) {}
+        fn set_progress(&mut self, _active: bool) {}
+    }
+
+    /// `pi` runs on a current-thread runtime: the UI loop must yield so tasks it spawns (remote
+    /// session-name lookups) make progress and report back.
+    #[test]
+    fn ui_loop_lets_spawned_tasks_report_back_on_the_current_thread_runtime() {
+        let (done_sender, done_receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                crate::modes::interactive::theme::init_theme(None, false).unwrap();
+                let directory = tempfile::tempdir().unwrap();
+                let terminal: Rc<RefCell<dyn Terminal>> = Rc::new(RefCell::new(SilentTerminal));
+                let center = QuestionCenter {
+                    control_db_path: directory
+                        .path()
+                        .join("control.sqlite")
+                        .to_string_lossy()
+                        .into_owned()
+                        .into(),
+                    supervisor_session_id: None,
+                };
+                let mut app = QuestionsApp::new(
+                    pi_tui::TUI::new(terminal),
+                    center,
+                    KeybindingsManager::new(Default::default(), None),
+                );
+                let sender = app.event_sender.clone();
+                tokio::spawn(async move {
+                    let _ = sender.send(QuestionsEvent::Cancel);
+                });
+                app.run().await;
+            });
+            let _ = done_sender.send(());
+        });
+        done_receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the UI loop processed the spawned task's event");
+    }
 
     fn agent_entry(state: AgentQuestionState) -> Box<AgentQuestionEntry> {
         Box::new(AgentQuestionEntry {

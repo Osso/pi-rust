@@ -3,7 +3,7 @@
 //! Rust links the OpenRouter module directly, so the TypeScript lazy-import
 //! failure branch cannot occur.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use crate::api::openrouter_images::generate_images as generate_images_openrouter_api;
 use crate::images_api_registry::{ImagesApiProvider, register_images_api_provider};
@@ -25,10 +25,4 @@ pub fn register_built_in_images_api_providers() {
         api: "openrouter-images".to_owned(),
         generate_images: Arc::new(crate::api::openrouter_images::OpenRouterImagesApi),
     });
-}
-
-/// Applies the module's import-time registration once.
-pub fn ensure_built_in_images_api_providers() {
-    static REGISTERED: OnceLock<()> = OnceLock::new();
-    REGISTERED.get_or_init(register_built_in_images_api_providers);
 }

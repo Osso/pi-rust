@@ -44,10 +44,6 @@ impl BranchSummaryMessageComponent {
         self.update_display();
     }
 
-    pub fn is_expanded(&self) -> bool {
-        self.expanded
-    }
-
     fn update_display(&mut self) {
         self.container.clear();
         let label = with_theme(|theme| theme.fg(ThemeColor::CustomMessageLabel, "\u{1b}[1m[branch]\u{1b}[22m"));

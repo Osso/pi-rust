@@ -154,3 +154,4 @@ mock fetch responses; no live provider is called.
 Delta audit 2026-11-29: a token payload that is not a JSON object reports `Invalid OpenAI Codex access token` (6f49cd6ab). Proof: `codex_token_payload_rejects_non_object_json`.
 
 Bug hunt 2026-11-29: (1) OpenRouter key/credits and Command Code credits/subscription reads fail fast like `Promise.all` (`try_join!`). Proof: `usage_deepseek_reports_a_failed_openrouter_key_request_without_waiting_for_credits`. (2) The admin key file is read with lossy UTF-8 decoding and JS `trim()` (removing U+FEFF), and other read failures use the Node `readFile` text. Proof: `usage_openai_scope_reads_account_and_admin_keys_for_platform_spend` (BOM key).
+- Bug-hunt fix (w39): an empty Command Code `org.id` sends no `orgId` selector (JS truthiness). Test `usage_deepseek_omits_an_empty_command_code_org_id`.

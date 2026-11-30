@@ -19,3 +19,4 @@ VERIFIED: `cargo test -p pi-coding-agent-extensions --lib periodic_checks::tests
 
 The pinned `main.ts` first-party factory list does not register this extension. The Rust module therefore exposes `periodic_checks_extension` without adding a default factory.
 Bug hunt 2026-11-29: an unreadable checklist (for example a directory) reports the Node `readFileSync` text (`EISDIR: illegal operation on a directory, read`). Proof: `checklist_directory_reports_the_node_read_error`.
+- Gap (w40): schedule status and advancement use a monotonic clock mapped once to wall time; a host wall-clock correction mid-session is not reflected (frozen reads `Date.now()`).

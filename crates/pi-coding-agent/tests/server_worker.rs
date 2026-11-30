@@ -173,6 +173,7 @@ fn worker_test_client(
         attachments: Mutex::new(attachments),
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
+        via_hub_link: false,
     }))
 }
 

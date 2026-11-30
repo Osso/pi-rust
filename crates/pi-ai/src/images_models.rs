@@ -434,28 +434,30 @@ async fn refresh_once(
     models: Arc<Mutex<Vec<ImagesModel>>>,
     inflight: Arc<AsyncMutex<Option<Arc<RefreshState>>>>,
 ) -> Result<(), CallbackError> {
-    let existing = join_or_start_refresh(&inflight).await;
-    if let Some(state) = existing {
-        return state.wait().await;
-    }
-
-    let outcome = run_refresh(refresh, &models).await;
-    let state = inflight.lock().await.take();
-    if let Some(state) = state {
-        state.finish(outcome.clone());
-    }
-    outcome
+    join_or_start_refresh(refresh, models, inflight).await.wait().await
 }
 
-async fn join_or_start_refresh(inflight: &AsyncMutex<Option<Arc<RefreshState>>>) -> Option<Arc<RefreshState>> {
+/// Frozen `inflightRefresh` is an independent promise: the refresh runs as its own task, so a
+/// caller that stops waiting does not strand later callers.
+async fn join_or_start_refresh(
+    refresh: ImagesRefreshModels,
+    models: Arc<Mutex<Vec<ImagesModel>>>,
+    inflight: Arc<AsyncMutex<Option<Arc<RefreshState>>>>,
+) -> Arc<RefreshState> {
     let mut current = inflight.lock().await;
-    match current.as_ref() {
-        Some(state) => Some(Arc::clone(state)),
-        None => {
-            *current = Some(Arc::new(RefreshState::default()));
-            None
-        }
+    if let Some(state) = current.as_ref() {
+        return Arc::clone(state);
     }
+    let state = Arc::new(RefreshState::default());
+    *current = Some(Arc::clone(&state));
+    let owner = Arc::clone(&inflight);
+    tokio::spawn(async move {
+        let outcome = run_refresh(refresh, &models).await;
+        if let Some(state) = owner.lock().await.take() {
+            state.finish(outcome);
+        }
+    });
+    state
 }
 
 async fn run_refresh(refresh: ImagesRefreshModels, models: &Mutex<Vec<ImagesModel>>) -> Result<(), CallbackError> {

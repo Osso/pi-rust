@@ -112,7 +112,7 @@ pub async fn read_body_text(mut body: Box<dyn HttpBody>) -> Result<String, Callb
     while let Some(chunk) = body.next_chunk().await {
         bytes.extend_from_slice(&chunk?);
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(pi_js_compat::text_decoder::decode_utf8_body(&bytes))
 }
 
 /// `ProviderRequestOptions`: auth, transport, and lifecycle callbacks shared by provider requests.

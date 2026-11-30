@@ -2,7 +2,7 @@
 
 Re-pin `da40d2590`, `1297a20c6`: `start_session` resolves exactly `~` using the target host's home, stores the true-only `toolSession` flag, and returns its summary even though ordinary listing/update excludes it. Attach and stop also return the hidden worker's summary. `install_started_worker` excludes tool workers from restart ownership; the mixed native/frozen `tool_session_is_excluded_from_owned_session_restart` materializes both worker transcripts, compares the owned-session rows, restarts each daemon, requires the ordinary worker to reopen, and verifies the tool worker cannot attach. See `server_remote` and [server-worker](server-worker.md).
 
-Source: `packages/coding-agent/src/cli/server-command.ts` at pin `4d836f6c5`.
+Source: `packages/coding-agent/src/cli/server-command.ts` at pin `0da55c1d3`.
 
 ## Coverage matrix
 
@@ -13,9 +13,12 @@ Source: `packages/coding-agent/src/cli/server-command.ts` at pin `4d836f6c5`.
 | Session list, start, stop and delete | `handle_list_sessions`, `handle_start_session`, `handle_stop_session`, `handle_delete_session` | Frozen local/spoke list cases cover host tags, cached rows and `includeEnded`; command tests cover validation and failure responses; the real-worker daemon oracle compares start/stop summaries, deletion, revisions, removals and abrupt worker exit. Delete success and failure responses are compared with the pin. `worker_start_failure_and_daemon_shutdown_send_sigterm` observes SIGTERM after a malformed worker startup response; explicit stop still closes stdin. | None on Unix. |
 | Hub forwarding and subscriptions | `forward_to_spoke` | `remote_dispatch_forwards_only_when_the_spoke_is_online` compares forwarded frames, subscription changes and offline errors with the pinned command and hub oracles. | None. Hub lifecycle is traced in [server-hub](server-hub.md). |
 | Attach, detach and session RPC | `handle_attach_session`, `handle_detach_session`, `handle_session_rpc`, `release_client` | Real worker process comparisons cover attach snapshots, exact RPC frames and response IDs, extension UI forwarding, detach/release, and every observer read-only command. Existing command cases cover stale runtime, controller conflict, invalid mode and observer rejection. `parity_rpc_reports_missing_attachment_before_stale_runtime` checks the exact unattached-client failure against the pinned validation order. | None on Unix. |
-| Direct and escalated questions; rename and archive | `server_question_handlers`, `server_session_admin` | See [server-question-handlers](server-question-handlers.md) and [server-session-admin](server-session-admin.md). | None. |
+| Direct and escalated questions; rename, archive, archived listing, and unarchive | `server_question_handlers`, `server_session_admin` | See [server-question-handlers](server-question-handlers.md) and [server-session-admin](server-session-admin.md). | Archived list/unarchive tests compare the pinned response and metadata; restore failure and the 500-row boundary are not separate tests. |
+| Session move and target receive dispatch | `handle_move_session`, `handle_move_session_receive` | Reciprocal native/frozen server tests in `server_remote.rs` exercise source dispatch, target receive, hub forwarding, worker stop, full and tail transfers, folder preparation, and move-back replacement. See [hub requests](server-hub-requests.md) and [move source](server-move-source.md). | Exact failed-chunk/abort frame comparison is not isolated. |
 
-**Source audit:** every export and branch in the pinned module maps to Rust behavior or a test above. No Rust algorithm discrepancy remains. The approved Windows socket gap is recorded in [server-daemon](server-daemon.md); `sqlite.ts` belongs to another lane.
+**Source audit:** every export and branch in the pinned module maps to Rust behavior or a test above. The move/archive slice has no observed behavior discrepancy. The approved Windows socket gap is recorded in [server-daemon](server-daemon.md); `sqlite.ts` belongs to another lane.
+
+**VERIFIED (current checkout):** the existing `session_admin_commands_match_frozen_responses_and_persistence` test fails at the unrelated `answer-retry` frame: the pinned oracle returns `not_found`, while Rust returns the seeded `requester-session` answer. The new archived-admin oracle tests pass; this question-answer mismatch is not changed here.
 
 ## Re-pin 293fea626 — server restoration
 
@@ -28,6 +31,12 @@ Source: `packages/coding-agent/src/cli/server-command.ts` at pin `4d836f6c5`.
 `start_session` validates an optional `parent: {hostId, sessionId, agentId}` after cwd validation. Each field must be a nonempty string without `/`; malformed parents fail with the frozen `invalid_request` message. A parent applies only to a new session. New remote workers receive `--subagent-of pi-host://<hostId>/<sessionId>/<agentId>`; the target session is hidden from ordinary listing, but direct ID summary lookup supports resume, attach, stop, and restoration. This lane changes only these hunks; other upstream server-command deltas keep this coverage row `todo`.
 
 Proof: `server_command` compares malformed-parent and parent-plus-resume errors with the pinned source. `server_remote` exercises both frozen/native cross-host directions and direct ID resume/stop; `server_worker` compares hidden and direct summaries.
+
+## Re-pin `0da55c1d3` — home, directory listing, and remote execution
+
+- `handleHello` reports `home` from `pi_js_compat::node_os::homedir`; the frozen daemon hello comparison checks the exact response.
+- `list_directory` dispatches to `cli::server_list_directory::list_directory`; its command test compares complete local responses and filesystem errors with the pinned command oracle. The daemon process test covers hub-to-spoke forwarding and the returned `hostId`.
+- `server.allowRemoteExecution` is read by `server_daemon::load_server_settings` with the frozen `!== false` default, then stored in `ServerState`. `handle_start_session` refuses only hub-link tool sessions and requests with a `parent` field. The native command differential compares the exact refusal frames; `server_remote::server_allow_remote_execution_refusal_interoperates_in_both_directions` exercises the real process boundary with a native/frozen hub and spoke pair, normal remote sessions, and local tool sessions.
 
 ## Test files
 

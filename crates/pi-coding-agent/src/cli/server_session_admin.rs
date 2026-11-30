@@ -4,8 +4,12 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::cli::server_command::{CommandContext, SharedWorker};
 use crate::cli::server_worker::{control_db_path, rpc_command, session_summaries};
-use crate::core::session_archive_storage::archive_persisted_session;
-use crate::core::session_control_db::write_session_name;
+use crate::core::resident_session::is_resident_session_identity;
+use crate::core::session_archive_storage::{archive_persisted_session, restore_archived_session};
+use crate::core::session_control_db::{
+    ResumeSessionMetadataOptions, SessionMetadata, list_resume_session_metadata, list_session_health,
+    write_session_name,
+};
 
 fn visible_sessions(context: &CommandContext<'_>) -> Result<Vec<JsObject>, JsString> {
     let workers = context.state.workers.lock().expect("server worker map lock").clone();
@@ -164,6 +168,129 @@ pub async fn handle_archive_session(context: &mut CommandContext<'_>) -> Result<
         .expect("directory entries have session IDs");
     let mut data = JsObject::new();
     data.insert("sessionId".into(), session_id);
+    context.respond(JsValue::Object(data));
+    Ok(())
+}
+
+const ARCHIVED_SESSIONS_LIMIT: usize = 500;
+
+fn archived_sessions(context: &CommandContext<'_>, control_db: &JsString) -> Result<Vec<SessionMetadata>, JsString> {
+    let mut seen = visible_sessions(context)?
+        .into_iter()
+        .filter_map(|session| session.get("sessionId").and_then(JsValue::as_string).cloned())
+        .collect::<std::collections::HashSet<_>>();
+    let options = ResumeSessionMetadataOptions {
+        archived: true,
+        cwd: None,
+        session_path_prefix: None,
+    };
+    Ok(list_resume_session_metadata(control_db.clone(), &options)
+        .map_err(|error| error.message().clone())?
+        .into_iter()
+        .filter(|session| {
+            session.message_count > 0
+                && !is_resident_session_identity(&session.id, &session.session_path)
+                && seen.insert(session.id.clone())
+        })
+        .collect())
+}
+
+fn archived_session_summary(
+    session: &SessionMetadata,
+    health: Option<&crate::core::session_health::SessionHealthRecord>,
+) -> JsObject {
+    let mut summary = JsObject::new();
+    if !session.first_message.is_empty() {
+        summary.insert("firstMessage".into(), JsValue::String(session.first_message.clone()));
+    }
+    summary.insert("sessionId".into(), JsValue::String(session.id.clone()));
+    summary.insert(
+        "name".into(),
+        session.name.clone().map(JsValue::String).unwrap_or(JsValue::Null),
+    );
+    summary.insert(
+        "cwd".into(),
+        if session.cwd.is_empty() {
+            JsValue::Null
+        } else {
+            JsValue::String(session.cwd.clone())
+        },
+    );
+    summary.insert("status".into(), JsValue::String("ended".into()));
+    summary.insert(
+        "checkStatus".into(),
+        JsValue::String(
+            health
+                .map(|record| record.check_status.as_str())
+                .unwrap_or("never")
+                .into(),
+        ),
+    );
+    summary.insert("eligibleToReceive".into(), JsValue::Bool(false));
+    summary.insert(
+        "agentGeneration".into(),
+        JsValue::Number(health.map(|record| record.agent_generation).unwrap_or(0) as f64),
+    );
+    summary.insert(
+        "lastActiveAt".into(),
+        health
+            .and_then(|record| record.last_active_at.clone())
+            .map(|value| JsValue::String(value.into()))
+            .unwrap_or_else(|| JsValue::String(session.modified_at.clone().into())),
+    );
+    summary.insert("owner".into(), JsValue::String("external".into()));
+    summary.insert("attachment".into(), JsValue::String("none".into()));
+    summary.insert("sessionPath".into(), JsValue::String(session.session_path.clone()));
+    summary
+}
+
+/// Lists archived resumable sessions in the same order and shape as the server's active-session summaries.
+pub async fn handle_list_archived_sessions(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+    let control_db = control_db_path().map_err(|error| error.message().clone())?;
+    let health = list_session_health(control_db.clone())
+        .map_err(|error| error.message().clone())?
+        .into_iter()
+        .map(|record| (record.session_id.clone(), record))
+        .collect::<std::collections::HashMap<_, _>>();
+    let sessions = archived_sessions(context, &control_db)?
+        .into_iter()
+        .take(ARCHIVED_SESSIONS_LIMIT)
+        .map(|session| {
+            let record = health.get(&session.id);
+            JsValue::Object(archived_session_summary(&session, record))
+        })
+        .collect();
+    context.respond(JsValue::object([("sessions", JsValue::Array(sessions))]));
+    Ok(())
+}
+
+/// Restores an archived session so it reappears in the ordinary ended-session inventory.
+pub async fn handle_unarchive_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+    let Some(session_id) = context.frame.get("sessionId").and_then(JsValue::as_string) else {
+        context.fail("invalid_request", "sessionId must be a string");
+        return Ok(());
+    };
+    let control_db = control_db_path().map_err(|error| error.message().clone())?;
+    let Some(session) = archived_sessions(context, &control_db)?
+        .into_iter()
+        .find(|session| &session.id == session_id)
+    else {
+        context.fail("not_found", "No archived session has this ID");
+        return Ok(());
+    };
+    if let Err(error) = restore_archived_session(&control_db, &session.session_path) {
+        context.fail("unarchive_failed", error.message().clone());
+        return Ok(());
+    }
+    context.publish_updates();
+    let sessions = visible_sessions(context)?;
+    let mut data = JsObject::new();
+    if let Some(session) = session_for_frame(
+        &JsObject::from_iter([("sessionId".into(), JsValue::String(session.id))]),
+        &sessions,
+    ) {
+        data.insert("session".into(), JsValue::Object(session));
+    }
     context.respond(JsValue::Object(data));
     Ok(())
 }

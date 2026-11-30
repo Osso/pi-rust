@@ -4,14 +4,21 @@ import { pathToFileURL } from "node:url";
 type Frame = Record<string, unknown>;
 type HubClient = { id: string };
 type HubLink = { hostId: string };
+type MachineLoad = { cpu: number; memory: number };
 type ServerHub = {
 	hostId: string;
 	addListener: (listener: (frame: Frame) => void) => void;
 	addClient: (send: (frame: Frame) => void) => HubClient;
-	register: (hostId: string, serverInstanceId: string, write: (frame: Frame) => void) => HubLink | undefined;
+	register: (
+		hostId: string,
+		serverInstanceId: string,
+		write: (frame: Frame) => void,
+		home?: string,
+	) => HubLink | undefined;
 	forward: (client: HubClient, frame: Frame) => boolean;
 	accept: (link: HubLink, frame: Frame) => void;
 	disconnect: (link: HubLink) => void;
+	setLoad: (link: HubLink, load: MachineLoad) => void;
 	removeClient: (client: HubClient) => void;
 	machines: () => Frame[];
 	cachedSessions: () => Frame[];
@@ -118,8 +125,9 @@ function snapshotState(api: ServerHubApi): Record<string, unknown> {
 	const events: Frame[] = [];
 	hub.addListener((frame) => events.push(frame));
 	const sent: Frame[] = [];
-	const link = hub.register("travel-laptop", "travel-instance", (frame) => sent.push(frame));
+	const link = hub.register("travel-laptop", "travel-instance", (frame) => sent.push(frame), "/spoke/home");
 	if (link === undefined) throw new Error("source hub refused the first link");
+	hub.setLoad(link, { cpu: 13, memory: 47 });
 	hub.accept(link, {
 		type: "response",
 		id: sent[0]?.id,
@@ -134,11 +142,21 @@ function snapshotState(api: ServerHubApi): Record<string, unknown> {
 	});
 	const duplicateRefused = hub.register("travel-laptop", "duplicate-instance", () => {}) === undefined;
 	const cachedOnline = hub.cachedSessions();
+	const machinesOnline = hub.machines().map((machine) => ({
+		hostId: machine.hostId,
+		status: machine.status,
+		hasServerInstanceId: typeof machine.serverInstanceId === "string",
+		home: machine.home,
+		hasLoad: machine.load !== undefined,
+		...(machine.hostId === "travel-laptop" ? { load: machine.load } : {}),
+	}));
 	hub.disconnect(link);
 	const machinesOffline = hub.machines().map((machine) => ({
 		hostId: machine.hostId,
 		status: machine.status,
 		hasServerInstanceId: typeof machine.serverInstanceId === "string",
+		home: machine.home,
+		hasLoad: machine.load !== undefined,
 	}));
 	const cachedOffline = hub.cachedSessions();
 	const nextSent: Frame[] = [];
@@ -154,6 +172,7 @@ function snapshotState(api: ServerHubApi): Record<string, unknown> {
 		initialRequestTypes: sent.slice(0, 2).map((frame) => frame.type),
 		duplicateRefused,
 		cachedOnline,
+		machinesOnline,
 		machinesOffline,
 		cachedOffline,
 		cachedReconnected,

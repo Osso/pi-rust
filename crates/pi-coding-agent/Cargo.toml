@@ -290,6 +290,14 @@ name = "server_command"
 path = "tests/server_command.rs"
 
 [[test]]
+name = "server_list_directory"
+path = "tests/server_list_directory.rs"
+
+[[test]]
+name = "server_load"
+path = "tests/server_load.rs"
+
+[[test]]
 name = "server_hub"
 path = "tests/server_hub.rs"
 
@@ -317,6 +325,14 @@ path = "tests/server_daemon.rs"
 [[test]]
 name = "server_remote"
 path = "tests/server_remote.rs"
+
+[[test]]
+name = "server_move_tail"
+path = "tests/server_move_tail.rs"
+
+[[test]]
+name = "server_move_folder"
+path = "tests/server_move_folder.rs"
 
 [[test]]
 name = "clipboard"

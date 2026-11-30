@@ -252,6 +252,9 @@ pub async fn show_first_time_setup(
 pub fn clear_startup_tui(ui: &TUI) {
     ui.clear();
     ui.request_render(false);
+    // Frozen awaits a 25 ms timer, during which the requested clearing frame renders.
+    ui.flush_pending()
+        .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
     std::thread::sleep(CLEAR_DELAY);
 }
 

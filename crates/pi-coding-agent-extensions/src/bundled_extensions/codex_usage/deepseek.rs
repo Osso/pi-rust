@@ -399,7 +399,8 @@ async fn read_command_code_usage(fetch: &dyn Fetch, api_key: &JsString) -> Resul
     let org_id = whoami
         .get("org")
         .and_then(|org| org.get("id"))
-        .and_then(JsValue::as_string);
+        .and_then(JsValue::as_string)
+        .filter(|id| !id.is_empty());
     let org_query = org_id
         .map(|id| pi_js_compat::string::encode_uri_component(id).map(|id| format!("?orgId={id}")))
         .transpose()
