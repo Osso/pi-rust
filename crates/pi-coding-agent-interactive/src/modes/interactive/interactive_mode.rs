@@ -12482,6 +12482,21 @@ impl InteractiveMode {
         (dialog_token, on_select, on_cancel)
     }
 
+    fn extension_selector_options(&self, timeout: Option<f64>) -> ExtensionSelectorOptions {
+        let ui = Rc::clone(&self.ui);
+        let mode_id = self.ui_id.get();
+        ExtensionSelectorOptions {
+            request_render: Some(Rc::new(move || ui.request_render())),
+            timeout: timeout.map(|timeout| timeout as u64),
+            on_toggle_tools_expanded: Some(Rc::new(move || {
+                with_mode(mode_id, |mode| {
+                    mode.toggle_tool_output_expansion()
+                        .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+                });
+            })),
+        }
+    }
+
     fn show_select_request(
         &self,
         title: JsString,
@@ -12495,22 +12510,7 @@ impl InteractiveMode {
             options,
             on_select,
             on_cancel,
-            ExtensionSelectorOptions {
-                request_render: Some(Rc::new({
-                    let ui = Rc::clone(&self.ui);
-                    move || ui.request_render()
-                })),
-                timeout: timeout.map(|timeout| timeout as u64),
-                on_toggle_tools_expanded: Some(Rc::new({
-                    let mode = self.ui_id.get();
-                    move || {
-                        with_mode(mode, |mode| {
-                            mode.toggle_tool_output_expansion()
-                                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-                        });
-                    }
-                })),
-            },
+            self.extension_selector_options(timeout),
         );
         let selector = component(selector);
         let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&selector));
@@ -12531,14 +12531,7 @@ impl InteractiveMode {
             vec!["Yes".into(), "No".into()],
             on_select,
             on_cancel,
-            ExtensionSelectorOptions {
-                request_render: Some(Rc::new({
-                    let ui = Rc::clone(&self.ui);
-                    move || ui.request_render()
-                })),
-                timeout: timeout.map(|timeout| timeout as u64),
-                on_toggle_tools_expanded: None,
-            },
+            self.extension_selector_options(timeout),
         );
         let selector = component(selector);
         let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&selector));
@@ -18681,6 +18674,41 @@ mod ui_tests {
                 assert_eq!(selection.borrow().as_ref(), Some(&JsString::from("one")));
                 assert_eq!(mode.editor_container.borrow().children().len(), 1);
                 let _ = pump(&mode, &mut events, &terminal, |_| true).await;
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn extension_confirm_toggles_tool_output_without_closing() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                mode.chat_container
+                    .borrow_mut()
+                    .add_child(component(ExpandableText::new(
+                        || "collapsed tool output".into(),
+                        || "expanded tool output".into(),
+                        false,
+                        0,
+                        0,
+                    )));
+                assert!(chat_text(&mode).contains("collapsed tool output"));
+
+                let ui = mode.ui_context();
+                let result = ui.confirm(&"Confirm".into(), &"Continue?".into(), None);
+                mode.handle_ui_requests().await;
+                let dialog = mode.ui.get_focused_component().unwrap();
+
+                dialog.borrow_mut().handle_input(&"\x0f".into()); // Ctrl+O
+                assert!(chat_text(&mode).contains("expanded tool output"));
+                assert!(Rc::ptr_eq(&dialog, &mode.ui.get_focused_component().unwrap()));
+
+                dialog.borrow_mut().handle_input(&"\x0f".into());
+                assert!(chat_text(&mode).contains("collapsed tool output"));
+                dialog.borrow_mut().handle_input(&"\r".into());
+                assert!(result.await.unwrap());
+                mode.stop().unwrap();
             })
             .await;
     }

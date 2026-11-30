@@ -894,3 +894,4 @@ Delta audit 2026-11-29: /cd parses arguments with parseCommandArgs and rejects e
 - Bug-hunt fix (w39): both tree-navigation paths share `show_tree_navigation_result` (frozen `showTreeNavigationResult`); empty editor text (image-only prompt) keeps the draft. Test `tree_navigation_with_empty_editor_text_keeps_a_whitespace_draft`.
 - Bug-hunt fix (w40): extension `setTheme(themeInstance)` goes through the theme controller, which turns off terminal auto-sync. Test `extension_theme_instance_disables_terminal_theme_auto_sync`.
 - Bug-hunt fix (w43): `/cd` success status is `Changed working directory to <session cwd>`. Test `cd_reports_the_changed_working_directory_like_frozen`.
+- Bug-hunt fix (w47): extension confirmations use the same tool-output expansion callback as selectors (frozen `showExtensionConfirm` / `showExtensionSelector`). Test `extension_confirm_toggles_tool_output_without_closing`.
