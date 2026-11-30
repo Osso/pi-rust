@@ -219,7 +219,7 @@ pub async fn cancel_agent(
     match cancelled {
         CancelReservedAgentResult::Ok { agent } => Ok(tool_result(
             describe_cancellation(&agent),
-            pi_js_compat::js_json!({"agent": agent, "reason": params.reason}),
+            cancellation_details(pi_js_compat::js_json!({"agent": agent}), params.reason.as_ref()),
         )),
         CancelReservedAgentResult::Err { error, agent } => {
             let error = match error {
@@ -228,13 +228,21 @@ pub async fn cancel_agent(
             };
             Ok(error_tool_result(
                 js_format!("Could not cancel {}: {}", params.agent_id, error),
-                pi_js_compat::js_json!({
-                    "agent": agent.unwrap_or_else(|| empty_agent(&params.agent_id)),
-                    "reason": params.reason,
-                }),
+                cancellation_details(
+                    pi_js_compat::js_json!({"agent": agent.unwrap_or_else(|| empty_agent(&params.agent_id))}),
+                    params.reason.as_ref(),
+                ),
             ))
         }
     }
+}
+
+/// Frozen `{ agent, reason: params.reason }`: an absent reason is `undefined`, omitted from the JSON details.
+fn cancellation_details(mut details: JsValue, reason: Option<&JsString>) -> JsValue {
+    if let (Some(reason), Some(object)) = (reason, details.as_object_mut()) {
+        object.insert("reason".into(), JsValue::String(reason.clone()));
+    }
+    details
 }
 
 pub fn wake_wait_agents_after_steering(runtime_handles: &MultiAgentRuntimeHandles) {

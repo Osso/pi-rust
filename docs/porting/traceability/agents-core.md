@@ -204,3 +204,4 @@ Code baseline `5f1fa82a8`; successor changes `2daca5441` (remove old journal), `
 516a16e07: `messages.last` returns signed public narration but not private thinking, with existing newline joining and 2000 UTF-16 unit clipping. `repin5_messages_last_includes_signed_narration_not_private_thinking` runs native and frozen bridge handlers.
 
 Delta audit 2026-11-29: the lifecycle mirror retires its subscription when the bound ctx is stale instead of reporting listener errors (7510bf058). Proof: `stale_lifecycle_mirror_retires_without_listener_errors`.
+- Bug-hunt fix (w38): cancel details omit `reason` when none was supplied (frozen `undefined`). Test `cancel_agent_reports_finished_agent_without_mutating_it`.

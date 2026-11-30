@@ -2130,6 +2130,9 @@ async fn cancel_agent_reports_finished_agent_without_mutating_it() {
     .unwrap();
 
     assert_eq!(text(&result), "Finished worker already completed; nothing to cancel.");
+    let details = result.details.as_ref().expect("details");
+    assert!(details.get("agent").is_some());
+    assert!(details.get("reason").is_none(), "{details:?}");
     assert_eq!(
         store.get_agent(&finished.id).unwrap().lifecycle,
         AgentLifecycle::Completed
