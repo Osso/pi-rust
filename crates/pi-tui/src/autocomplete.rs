@@ -19,7 +19,6 @@ use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::string::{is_js_whitespace_char, is_js_whitespace_unit};
 use regex::Regex;
 use tokio::io::AsyncReadExt;
-use tokio::process::Command;
 
 use crate::fuzzy::fuzzy_filter;
 use crate::text_units::scalar_values;
@@ -1094,7 +1093,9 @@ async fn walk_directory_with_fd(
         return Vec::new();
     }
 
-    let mut command = Command::new(encode_node_utf8(fd_path));
+    let mut command = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(encode_node_utf8(
+        fd_path,
+    )));
     command
         .args(args.iter().map(encode_node_utf8))
         .stdin(Stdio::null())

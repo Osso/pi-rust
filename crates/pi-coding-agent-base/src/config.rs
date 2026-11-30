@@ -830,7 +830,7 @@ fn read_command_output(
 ) -> Result<Option<JsString>, ConfigError> {
     pi_js_compat::node_child_process::validate_spawn_arguments(command, args)
         .map_err(|error| ConfigError::from(*error))?;
-    let mut builder = std::process::Command::new(encode_node_utf8(command));
+    let mut builder = pi_js_compat::node_child_process::node_command(encode_node_utf8(command));
     builder
         .args(args.iter().map(encode_node_utf8))
         .stdin(std::process::Stdio::null());

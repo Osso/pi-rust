@@ -7103,12 +7103,14 @@ async fn spawn_external_editor(command: &JsString, path: &JsString) -> Result<bo
     arguments.push(path.clone());
     pi_js_compat::node_child_process::validate_spawn_arguments(&executable, &arguments)
         .map_err(|error| CallbackError::from(*error))?;
-    let child = tokio::process::Command::new(encode_node_utf8(&executable))
-        .args(arguments.iter().map(encode_node_utf8))
-        .stdin(std::process::Stdio::inherit())
-        .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit())
-        .spawn();
+    let child = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(encode_node_utf8(
+        &executable,
+    )))
+    .args(arguments.iter().map(encode_node_utf8))
+    .stdin(std::process::Stdio::inherit())
+    .stdout(std::process::Stdio::inherit())
+    .stderr(std::process::Stdio::inherit())
+    .spawn();
     let mut child = match child {
         Ok(child) => child,
         Err(error) if pi_js_compat::node_child_process::spawn_error_is_async(&error) => {
@@ -12032,7 +12034,7 @@ impl InteractiveMode {
             );
             return;
         };
-        let bwrap_available = std::process::Command::new("bwrap")
+        let bwrap_available = pi_js_compat::node_child_process::node_command("bwrap")
             .arg("--version")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -14004,15 +14006,17 @@ fn tmux_keyboard_warning(
 }
 
 async fn run_tmux_show(program: &JsString, option: &JsString) -> Option<JsString> {
-    let child = tokio::process::Command::new(encode_node_utf8(program))
-        .args(["show", "-gv"])
-        .arg(encode_node_utf8(option))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .ok()?;
+    let child = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(encode_node_utf8(
+        program,
+    )))
+    .args(["show", "-gv"])
+    .arg(encode_node_utf8(option))
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::null())
+    .kill_on_drop(true)
+    .spawn()
+    .ok()?;
     let output = tokio::time::timeout(Duration::from_millis(2_000), child.wait_with_output())
         .await
         .ok()?

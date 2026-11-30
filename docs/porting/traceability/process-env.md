@@ -62,3 +62,4 @@ observed the other case's `PI_PROCESS_ENV_NO_ALIAS=prefix-value`. Both mutating
 cases now hold one test-local mutex for their entire transaction; assertions
 and runtime behavior are unchanged. The child-only decoding probe does not
 change that map. Readability: one named mutex, one guard per mutating test.
+- Bug-hunt fix (w33): children spawned without an explicit env use `node_child_process::node_command`, which passes `process_env::vars()` (Node's default `env: process.env`). Previously ~27 spawn sites (spoke connector, git, gh, notify-send, browser, systemctl, tmux, fd, trash, claude, ...) inherited only the OS environment and missed startup assignments such as the configured `httpProxy` and `PI_OFFLINE`. Test `node_commands_pass_process_env_to_children`.

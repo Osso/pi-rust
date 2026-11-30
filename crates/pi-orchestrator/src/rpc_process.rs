@@ -67,7 +67,10 @@ impl RpcProcessInstance {
             .parent()
             .ok_or("executable has no directory")?
             .join(if cfg!(windows) { "pi.exe" } else { "pi" });
-        Self::spawn_command(Command::new(sibling).args(["--mode", "rpc"]), cwd)
+        Self::spawn_command(
+            Command::from(pi_js_compat::node_child_process::node_command(sibling)).args(["--mode", "rpc"]),
+            cwd,
+        )
     }
     pub fn spawn_command(command: &mut Command, cwd: &JsString) -> Result<Self, JsString> {
         if let Some(error) = pi_js_compat::node_fs::node_path_argument_error(cwd) {

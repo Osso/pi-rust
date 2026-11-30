@@ -212,7 +212,7 @@ async fn read_manager_environment(dependencies: &SelfRestartDependencies) -> Res
 
 #[cfg(target_os = "linux")]
 async fn read_systemd_user_environment() -> RestartEnvironment {
-    let mut command = tokio::process::Command::new("systemctl");
+    let mut command = tokio::process::Command::from(pi_js_compat::node_child_process::node_command("systemctl"));
     command
         .args(["--user", "show-environment"])
         .stdin(Stdio::null())

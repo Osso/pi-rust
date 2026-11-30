@@ -5,7 +5,7 @@ use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const DEFAULT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS: i64 = -1;
@@ -152,7 +152,7 @@ pub fn send_desktop_notification(
         .expire_time_ms
         .unwrap_or(DEFAULT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS);
     let urgency = notification.urgency.unwrap_or(DesktopNotificationUrgency::Critical);
-    let mut child = Command::new("notify-send")
+    let mut child = pi_js_compat::node_child_process::node_command("notify-send")
         .arg("--print-id")
         .arg("--app-name=Pi")
         .arg(format!("--expire-time={expire_time_ms}"))
@@ -233,7 +233,7 @@ impl DesktopNotificationHandle for PendingNotification {
 fn close_desktop_notification(notification_id: u32) {
     // `detached: true` + `unref()`: a new session that outlives this call. Node still reaps the
     // exited child, so a background thread waits for it instead of leaving a zombie.
-    let mut command = Command::new("busctl");
+    let mut command = pi_js_compat::node_child_process::node_command("busctl");
     command.args([
         "--user",
         "call",

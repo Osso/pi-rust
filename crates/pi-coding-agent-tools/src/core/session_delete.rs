@@ -126,13 +126,19 @@ fn spawn_trash(paths: &[JsString]) -> std::io::Result<tokio::process::Child> {
             .stderr(Stdio::piped())
             .spawn()
     };
-    let result = spawn(&mut tokio::process::Command::new("trash"));
+    let result = spawn(&mut tokio::process::Command::from(
+        pi_js_compat::node_child_process::node_command("trash"),
+    ));
     match result {
         // Node/libuv uses execvp: an executable text file without a shebang runs under /bin/sh.
         // Only ENOEXEC selects this path; positional arguments never become shell source.
-        Err(error) if error.raw_os_error() == Some(rustix::io::Errno::NOEXEC.raw_os_error()) => {
-            spawn(tokio::process::Command::new("/bin/sh").args(["-c", "exec trash \"$@\"", "trash"]))
-        }
+        Err(error) if error.raw_os_error() == Some(rustix::io::Errno::NOEXEC.raw_os_error()) => spawn(
+            tokio::process::Command::from(pi_js_compat::node_child_process::node_command("/bin/sh")).args([
+                "-c",
+                "exec trash \"$@\"",
+                "trash",
+            ]),
+        ),
         other => other,
     }
 }

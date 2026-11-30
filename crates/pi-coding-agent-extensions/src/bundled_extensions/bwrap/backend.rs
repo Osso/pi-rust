@@ -69,7 +69,7 @@ pub fn resolve_bwrap_sandbox_profile(profile: SandboxProfileName) -> Option<Bwra
 
 /// `runBwrapAvailabilityCheck`.
 pub fn run_bwrap_availability_check(bwrap_command: &JsString) -> Result<(), JsString> {
-    let result = std::process::Command::new(encode_node_utf8(bwrap_command))
+    let result = pi_js_compat::node_child_process::node_command(encode_node_utf8(bwrap_command))
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

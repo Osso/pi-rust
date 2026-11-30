@@ -1,4 +1,4 @@
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, stringify_lossless};
@@ -54,7 +54,7 @@ pub struct ProcessGitExec;
 
 impl GitExec for ProcessGitExec {
     fn exec(&self, args: &[JsString], cwd: &JsString) -> Result<GitOutput, GitExecError> {
-        let output = Command::new("git")
+        let output = pi_js_compat::node_child_process::node_command("git")
             .args(args.iter().map(encode_node_utf8))
             .current_dir(encode_node_utf8(cwd))
             .stdin(Stdio::null())

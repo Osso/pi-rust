@@ -1026,14 +1026,16 @@ pub async fn run_self_update(command: &config::SelfUpdateCommand) -> Result<(), 
         }]
     });
     for step in steps {
-        let status = tokio::process::Command::new(pi_js_compat::js_json::encode_node_utf8(&step.command))
-            .args(step.args.iter().map(pi_js_compat::js_json::encode_node_utf8))
-            .stdin(std::process::Stdio::inherit())
-            .stdout(std::process::Stdio::inherit())
-            .stderr(std::process::Stdio::inherit())
-            .status()
-            .await
-            .map_err(|error| crate::utils::child_process::node_spawn_error_message("spawn", &step.command, &error))?;
+        let status = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(
+            pi_js_compat::js_json::encode_node_utf8(&step.command),
+        ))
+        .args(step.args.iter().map(pi_js_compat::js_json::encode_node_utf8))
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit())
+        .status()
+        .await
+        .map_err(|error| crate::utils::child_process::node_spawn_error_message("spawn", &step.command, &error))?;
         if status.success() {
             continue;
         }

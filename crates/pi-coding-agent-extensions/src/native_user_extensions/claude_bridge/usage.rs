@@ -212,7 +212,7 @@ async fn refresh_token(account: &UsageAccount, bridge: &BridgeProvider) -> Resul
         }
         None => account.config_dir.clone(),
     };
-    let mut command = tokio::process::Command::new(executable);
+    let mut command = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(executable));
     command
         .args(REFRESH_ARGS)
         .current_dir(std::env::temp_dir())

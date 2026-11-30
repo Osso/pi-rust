@@ -95,7 +95,7 @@ fn launch_index_with(session_path: &JsString, executable: &str, log_path: &Path)
 
     let spawn = {
         pi_js_compat::node_child_process::set_node_detached(
-            std::process::Command::new(executable)
+            pi_js_compat::node_child_process::node_command(executable)
                 .arg("index-file")
                 .arg(encode_node_utf8(session_path))
                 .stdin(Stdio::null())

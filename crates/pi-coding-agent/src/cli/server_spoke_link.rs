@@ -8,7 +8,7 @@ use std::time::Duration;
 use indexmap::{IndexMap, IndexSet};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
 use tokio::io::AsyncReadExt;
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -114,7 +114,7 @@ async fn run_link_child(
 
 async fn spawn_link_child(command: &[JsString]) -> Option<(Child, ChildStdin, ChildStdout)> {
     let executable = encode_node_utf8(&command[0]);
-    let mut child = match Command::new(executable)
+    let mut child = match tokio::process::Command::from(pi_js_compat::node_child_process::node_command(executable))
         .args(command.iter().skip(1).map(encode_node_utf8))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

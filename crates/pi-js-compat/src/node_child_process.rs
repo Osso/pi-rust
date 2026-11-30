@@ -52,6 +52,15 @@ pub fn validate_spawn_arguments(file: &JsString, args: &[JsString]) -> Result<()
     Ok(())
 }
 
+/// A child process command with Node's default `env: process.env`: the OS environment
+/// plus every `process.env` assignment made through [`crate::process_env`]. Use it for
+/// every spawn the source makes without an explicit `env` option.
+pub fn node_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    command.env_clear().envs(crate::process_env::vars());
+    command
+}
+
 /// Node `spawn(..., { detached: true })` on POSIX: the child calls `setsid()` before exec, so it
 /// leads a new session and process group without a controlling terminal.
 #[cfg(unix)]

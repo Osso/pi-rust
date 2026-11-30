@@ -484,7 +484,7 @@ async fn provision_browser_credential(
     signal: Option<AbortSignal>,
 ) -> Result<(), HandlerError> {
     throw_if_aborted(signal.as_ref())?;
-    let mut child = tokio::process::Command::new(AUTH_SUDO_EXECUTABLE)
+    let mut child = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(AUTH_SUDO_EXECUTABLE))
         .args([
             "-u",
             "secrets-broker",

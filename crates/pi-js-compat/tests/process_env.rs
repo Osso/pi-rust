@@ -122,3 +122,27 @@ fn overrides_follow_node_process_env_semantics() {
         assert_eq!(std::env::var(&existing).ok(), Some(original));
     }
 }
+
+/// Node children inherit `process.env`: assignments made after startup (e.g. the
+/// configured `httpProxy`) are present and deleted names are absent.
+#[test]
+fn node_commands_pass_process_env_to_children() {
+    let _guard = ENV_OVERRIDES.lock().expect("exclusive process-env overrides");
+    process_env::clear();
+    // A name the shell does not set itself (it exports PWD, SHLVL, _ ...).
+    let existing = std::env::vars()
+        .map(|(name, _)| name)
+        .find(|name| !["PWD", "OLDPWD", "SHLVL", "_", "PATH", "HOME", "IFS", "PPID"].contains(&name.as_str()))
+        .expect("a process environment variable");
+    process_env::set("PI_PROCESS_ENV_CHILD_PROXY", "http://proxy.example:3128");
+    process_env::remove(&existing);
+
+    let script = format!("printf '%s|%s' \"$PI_PROCESS_ENV_CHILD_PROXY\" \"${{{existing}+present}}\"");
+    let output = pi_js_compat::node_child_process::node_command("/bin/sh")
+        .args(["-c", &script])
+        .output()
+        .expect("spawn /bin/sh");
+    process_env::clear();
+
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "http://proxy.example:3128|");
+}

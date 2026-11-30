@@ -261,7 +261,7 @@ async fn run_browser_cli_command(
     if signal.as_ref().is_some_and(AbortSignal::aborted) {
         return Err(create_abort_error());
     }
-    let mut child = tokio::process::Command::new(&executable)
+    let mut child = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(&executable))
         .args(args.iter().map(encode_node_utf8))
         .env_remove("BROWSER_CLI_TAB")
         .env("BROWSER_CLI_SESSION", encode_node_utf8(&session))

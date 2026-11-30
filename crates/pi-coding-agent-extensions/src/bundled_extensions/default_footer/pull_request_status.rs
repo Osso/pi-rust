@@ -7,7 +7,7 @@ use std::time::Duration;
 use pi_ai::request::BoxFuture;
 use pi_js_compat::js_json::{JsString, encode_node_utf8, parse_lossless};
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -77,7 +77,7 @@ async fn run_github_cli(
     timeout: Duration,
     max_output_bytes: usize,
 ) -> Result<String, String> {
-    let mut child = Command::new(program)
+    let mut child = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(program))
         .arg("pr")
         .arg("branch")
         .arg(branch)

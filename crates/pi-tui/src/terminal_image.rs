@@ -3,7 +3,7 @@
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::number::{js_math_max, js_math_min, js_number_to_string};
 use std::hash::{BuildHasher, Hasher};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -172,7 +172,7 @@ pub fn set_cell_dimensions(dimensions: CellDimensions) {
 }
 
 fn probe_tmux_hyperlinks() -> bool {
-    let Ok(mut child) = Command::new("tmux")
+    let Ok(mut child) = pi_js_compat::node_child_process::node_command("tmux")
         .args(["display-message", "-p", "#{client_termfeatures}"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

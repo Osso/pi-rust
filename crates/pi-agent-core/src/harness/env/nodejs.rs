@@ -908,7 +908,7 @@ async fn find_bash_on_path() -> Option<JsString> {
 }
 
 async fn run_command(command: &str, args: &[&str], timeout_ms: u64) -> Option<(String, i32)> {
-    let child = Command::new(command)
+    let child = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(command))
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

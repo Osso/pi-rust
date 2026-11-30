@@ -1,7 +1,7 @@
 //! Port of `packages/coding-agent/extensions/goal/src/goal-state.ts`.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use pi_js_compat::js_json::{self, JsString, encode_node_utf8};
 use pi_js_compat::string::encode_uri_component;
@@ -16,7 +16,7 @@ use super::goal_types::Goal;
 pub const USER_PAUSE_REASON: &str = "Paused by user.";
 
 fn read_current_branch(cwd: &JsString) -> JsString {
-    let output = Command::new("git")
+    let output = pi_js_compat::node_child_process::node_command("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .current_dir(encode_node_utf8(cwd))
         .stdin(Stdio::null())

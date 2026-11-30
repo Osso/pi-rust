@@ -1,6 +1,6 @@
 //! Headless session export and gist upload from `modes/interactive/share-gist.ts`.
 
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{ExitStatus, Stdio};
 
 use pi_ai::request::CallbackError;
 use pi_js_compat::abort::AbortSignal;
@@ -21,7 +21,7 @@ pub struct SessionGist {
 
 /// Check gh availability before the caller starts the export or shows a loader.
 pub fn check_gh_status(program: &JsString) -> Result<(), &'static str> {
-    match Command::new(encode_node_utf8(program))
+    match pi_js_compat::node_child_process::node_command(encode_node_utf8(program))
         .args(["auth", "status"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -90,14 +90,16 @@ async fn run_gh_gist(
     path: &JsString,
     signal: Option<&AbortSignal>,
 ) -> Result<SessionGist, CallbackError> {
-    let mut child = tokio::process::Command::new(encode_node_utf8(program))
-        .args(["gist", "create", "--public=false"])
-        .arg(encode_node_utf8(path))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(gh_spawn_error)?;
+    let mut child = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(encode_node_utf8(
+        program,
+    )))
+    .args(["gist", "create", "--public=false"])
+    .arg(encode_node_utf8(path))
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .map_err(gh_spawn_error)?;
     let stdout = child.stdout.take().expect("piped gh stdout");
     let stderr = child.stderr.take().expect("piped gh stderr");
     let (status, stdout, stderr) = tokio::join!(
