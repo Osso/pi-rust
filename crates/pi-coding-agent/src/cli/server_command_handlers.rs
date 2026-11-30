@@ -108,6 +108,7 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         "list_questions" => handle_list_questions(context),
         "answer_question" => handle_answer_question(context).await,
         "list_machines" => handle_list_machines(context),
+        "list_directory" => crate::cli::server_list_directory::list_directory(context).await,
         _ => {
             context.fail("unknown_command", js_format!("Unknown server command: {}", command));
             Ok(())
@@ -124,6 +125,10 @@ fn handle_hello(context: &mut CommandContext<'_>) -> Result<(), JsString> {
     let mut data = JsObject::new();
     data.insert("version".into(), JsValue::Number(PROTOCOL_VERSION as f64));
     data.insert("hostId".into(), JsValue::String(server_host_id()));
+    data.insert(
+        "home".into(),
+        JsValue::String(pi_js_compat::node_os::homedir().map_err(|error| error.message)?),
+    );
     data.insert(
         "serverInstanceId".into(),
         JsValue::String(context.state.server_instance_id.clone()),
@@ -300,7 +305,29 @@ fn is_directory(path: &JsString) -> bool {
     fs::metadata(encode_node_utf8(path)).is_ok_and(|metadata| metadata.is_dir())
 }
 
+fn refuse_remote_execution(context: &CommandContext<'_>) -> bool {
+    let via_hub_link = context.client.lock().expect("client lock").via_hub_link;
+    let requests_remote_execution =
+        context.frame.get("toolSession") == Some(&JsValue::Bool(true)) || context.frame.get("parent").is_some();
+    let remote_execution_disabled = !context.state.allow_remote_execution;
+    let should_refuse = via_hub_link && requests_remote_execution && remote_execution_disabled;
+    if !should_refuse {
+        return false;
+    }
+    context.fail(
+        "remote_execution_refused",
+        js_format!(
+            "{} refuses remote tools and sub-agents (server.allowRemoteExecution is false)",
+            server_host_id()
+        ),
+    );
+    true
+}
+
 async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+    if refuse_remote_execution(context) {
+        return Ok(());
+    }
     let Some(request) = validate_session_start(context)? else {
         return Ok(());
     };
@@ -988,16 +1015,13 @@ fn handle_list_questions(context: &mut CommandContext<'_>) -> Result<(), JsStrin
 }
 
 fn handle_list_machines(context: &mut CommandContext<'_>) -> Result<(), JsString> {
-    let Some(machines) = context
-        .state
-        .hub
-        .lock()
-        .expect("server hub lock")
-        .as_ref()
-        .map(ServerHub::machines)
-    else {
-        context.fail("not_hub", "This server is not the hub");
-        return Ok(());
+    let machines = {
+        let mut hub = context.state.hub.lock().expect("server hub lock");
+        let Some(hub) = hub.as_mut() else {
+            context.fail("not_hub", "This server is not the hub");
+            return Ok(());
+        };
+        hub.machines()?
     };
     subscribe(context.client, Subscription::Machines);
     let mut data = JsObject::new();

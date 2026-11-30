@@ -1589,7 +1589,7 @@ async fn hub_acknowledges_one_link_and_rejects_a_live_duplicate_host() {
         r#"{"type":"link_hello","version":2,"hostId":"other-host","serverInstanceId":"other-instance"}"#,
     )
     .expect("invalid-version link hello is valid JSON");
-    assert_link_rejection(&socket_path, &invalid, "hub accepts an invalid link request", "invalid link hello writes", r#"{"type":"link_hello_rejected","error":{"code":"invalid_link_hello","message":"version 1, hostId, and serverInstanceId are required"}}"#).await;
+    assert_link_rejection(&socket_path, &invalid, "hub accepts an invalid link request", "invalid link hello writes", r#"{"type":"link_hello_rejected","error":{"code":"invalid_link_hello","message":"version 1, hostId, and serverInstanceId are required; home is a string"}}"#).await;
 
     let self_link = parse_lossless(format!(
         r#"{{"type":"link_hello","version":1,"hostId":"{host_id}","serverInstanceId":"self-instance"}}"#
@@ -1617,6 +1617,123 @@ async fn subscribe_hub_dashboard(socket_path: &std::path::Path) -> tokio::io::Bu
         assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(true));
     }
     dashboard
+}
+
+#[cfg(target_os = "linux")]
+fn assert_machine_load(machine: &serde_json::Value) {
+    for key in ["cpu", "memory"] {
+        let value = machine["load"][key].as_f64().expect("load percentage is numeric");
+        assert!(value.is_finite() && value.fract() == 0.0 && (0.0..=100.0).contains(&value));
+    }
+}
+
+#[tokio::test]
+async fn hub_reports_machine_home_and_routes_directory_listing_to_spoke() {
+    let hub = RelayServerFixture::new();
+    let spoke = RelayServerFixture::new();
+    let hub_home = hub.path("home");
+    std::fs::create_dir_all(hub_home.join("Alpha")).expect("create hub directory");
+    std::fs::write(hub_home.join(".profile"), "").expect("create hub hidden file");
+    std::fs::create_dir_all(hub_home.join("beta")).expect("create hub directory");
+    let spoke_home = spoke.path("home");
+    std::fs::create_dir_all(spoke_home.join("spoke-project")).expect("create spoke directory");
+    std::fs::write(spoke_home.join("spoke.txt"), "").expect("create spoke file");
+
+    let mut hub_server = hub.start("home-hub", "home-hub", None).await;
+    let mut dashboard = tokio::io::BufReader::new(UnixStream::connect(hub.socket()).await.unwrap());
+    let hello = daemon_request(
+        &mut dashboard,
+        serde_json::json!({"id":"hello","type":"hello","version":1}),
+    )
+    .await;
+    assert_eq!(hello["data"]["home"], hub_home.to_string_lossy().as_ref());
+    let machines = daemon_data(
+        daemon_request(
+            &mut dashboard,
+            serde_json::json!({"id":"machines-before","type":"list_machines"}),
+        )
+        .await,
+    );
+    assert_eq!(machines["machines"][0]["home"], hub_home.to_string_lossy().as_ref());
+    #[cfg(target_os = "linux")]
+    assert_machine_load(&machines["machines"][0]);
+
+    let mut spoke_server = spoke.start("home-spoke", "home-hub", Some(&hub.path("runtime"))).await;
+    let online_event = daemon_event(&mut dashboard, |event| {
+        event["type"] == "machine_updated"
+            && event["machine"]["hostId"] == "home-spoke"
+            && (cfg!(target_os = "linux") == event["machine"]["load"].is_object())
+    })
+    .await;
+    assert_eq!(online_event["machine"]["status"], "online");
+    assert_eq!(online_event["machine"]["home"], spoke_home.to_string_lossy().as_ref());
+    #[cfg(target_os = "linux")]
+    assert_machine_load(&online_event["machine"]);
+
+    let local_listing = daemon_data(
+        daemon_request(
+            &mut dashboard,
+            serde_json::json!({
+                "id":"local-listing",
+                "type":"list_directory",
+                "path":hub_home.to_string_lossy().as_ref()
+            }),
+        )
+        .await,
+    );
+    assert_eq!(
+        local_listing["entries"],
+        serde_json::json!([
+            {"name":".profile","dir":false},
+            {"name":"Alpha","dir":true},
+            {"name":"beta","dir":true}
+        ])
+    );
+
+    let remote_listing = daemon_request(
+        &mut dashboard,
+        serde_json::json!({
+            "id":"remote-listing",
+            "type":"list_directory",
+            "hostId":"home-spoke",
+            "path":spoke_home.to_string_lossy().as_ref()
+        }),
+    )
+    .await;
+    assert_eq!(remote_listing["success"], true, "{remote_listing}");
+    assert_eq!(remote_listing["hostId"], "home-spoke");
+    assert_eq!(
+        remote_listing["data"]["entries"],
+        serde_json::json!([
+            {"name":"spoke-project","dir":true},
+            {"name":"spoke.txt","dir":false}
+        ])
+    );
+
+    stop_server(&mut spoke_server, &spoke.socket()).await;
+    let offline_event = daemon_event(&mut dashboard, |event| {
+        event["type"] == "machine_updated"
+            && event["machine"]["hostId"] == "home-spoke"
+            && event["machine"]["status"] == "offline"
+    })
+    .await;
+    assert_eq!(offline_event["machine"]["home"], spoke_home.to_string_lossy().as_ref());
+    assert!(offline_event["machine"].get("load").is_none());
+    let offline_machines = daemon_data(
+        daemon_request(
+            &mut dashboard,
+            serde_json::json!({"id":"machines-after","type":"list_machines"}),
+        )
+        .await,
+    );
+    let spoke_machine = offline_machines["machines"]
+        .as_array()
+        .and_then(|machines| machines.iter().find(|machine| machine["hostId"] == "home-spoke"))
+        .expect("offline spoke remains listed");
+    assert_eq!(spoke_machine["status"], "offline");
+    assert_eq!(spoke_machine["home"], spoke_home.to_string_lossy().as_ref());
+    assert!(spoke_machine.get("load").is_none());
+    stop_server(&mut hub_server, &hub.socket()).await;
 }
 
 async fn assert_link_rejection(

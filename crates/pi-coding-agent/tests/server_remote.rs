@@ -409,6 +409,33 @@ async fn wait_online(hub: &mut Client, host: &str) {
     .expect("spoke connected to hub");
 }
 
+fn is_whole_percent(value: &Value) -> bool {
+    value
+        .as_f64()
+        .is_some_and(|number| number.is_finite() && number.fract() == 0.0 && (0.0..=100.0).contains(&number))
+}
+
+async fn wait_machine_load(hub: &mut Client, host: &str) -> Value {
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let data = hub.checked("list_machines", json!({})).await;
+            let machine = data["machines"]
+                .as_array()
+                .and_then(|machines| machines.iter().find(|machine| machine["hostId"] == host))
+                .cloned();
+            if let Some(machine) = machine
+                && is_whole_percent(&machine["load"]["cpu"])
+                && is_whole_percent(&machine["load"]["memory"])
+            {
+                return machine;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("machine load reaches the hub")
+}
+
 fn tool_text(result: &Value) -> String {
     result["content"]
         .as_array()
@@ -541,6 +568,105 @@ async fn mixed_tools(hub_engine: Engine, spoke_engine: Engine) {
     drop(hub_client);
     drop(spoke_client);
     spoke.stop().await;
+    hub.stop().await;
+}
+
+#[tokio::test]
+async fn server_allow_remote_execution_refusal_interoperates_in_both_directions() {
+    remote_execution_refusal_pair(Engine::Native, Engine::Frozen).await;
+    remote_execution_refusal_pair(Engine::Frozen, Engine::Native).await;
+}
+
+async fn remote_execution_refusal_pair(hub_engine: Engine, spoke_engine: Engine) {
+    let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = provider.local_addr().unwrap();
+    let hub_machine = Machine::new(hub_engine, "hub-id", endpoint, None);
+    let mut spoke_machine = Machine::new(spoke_engine, "spoke-id", endpoint, Some(&hub_machine));
+    spoke_machine.settings["server"]["allowRemoteExecution"] = json!(false);
+    spoke_machine.write_settings();
+
+    let (hub, mut hub_client) = hub_machine.start_daemon().await;
+    let (spoke, mut spoke_client) = spoke_machine.start_daemon().await;
+    wait_online(&mut hub_client, "spoke-id").await;
+    wait_machine_load(&mut hub_client, "hub-id").await;
+    wait_machine_load(&mut hub_client, "spoke-id").await;
+
+    let refusal_message = "spoke-id refuses remote tools and sub-agents (server.allowRemoteExecution is false)";
+    let remote_tool = hub_client
+        .request(
+            "start_session",
+            json!({"hostId":"spoke-id","cwd":path_text(&spoke_machine.path("work")),"toolSession":true}),
+        )
+        .await;
+    assert_eq!(remote_tool["success"], false, "{remote_tool}");
+    assert_eq!(remote_tool["error"]["code"], "remote_execution_refused");
+    assert_eq!(remote_tool["error"]["message"], refusal_message);
+
+    let remote_child = hub_client
+        .request(
+            "start_session",
+            json!({"hostId":"spoke-id","cwd":path_text(&spoke_machine.path("work")),"parent":null}),
+        )
+        .await;
+    assert_eq!(remote_child["success"], false, "{remote_child}");
+    assert_eq!(remote_child["error"]["code"], "remote_execution_refused");
+    assert_eq!(remote_child["error"]["message"], refusal_message);
+    assert!(
+        spoke_machine.live_sessions().is_empty(),
+        "refused starts must not create workers"
+    );
+
+    let remote_session = hub_client
+        .checked(
+            "start_session",
+            json!({"hostId":"spoke-id","cwd":path_text(&spoke_machine.path("work"))}),
+        )
+        .await;
+    let remote_session = &remote_session["session"];
+    hub_client
+        .checked(
+            "stop_session",
+            json!({
+                "hostId":"spoke-id",
+                "sessionId":remote_session["sessionId"],
+                "runtimeInstanceId":remote_session["runtimeInstanceId"]
+            }),
+        )
+        .await;
+
+    let local_session = spoke_client
+        .checked(
+            "start_session",
+            json!({"cwd":path_text(&spoke_machine.path("work")),"toolSession":true}),
+        )
+        .await;
+    let local_session = &local_session["session"];
+    spoke_client
+        .checked(
+            "stop_session",
+            json!({
+                "sessionId":local_session["sessionId"],
+                "runtimeInstanceId":local_session["runtimeInstanceId"]
+            }),
+        )
+        .await;
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(80), provider.accept())
+            .await
+            .is_err(),
+        "session setup must not contact the provider"
+    );
+    drop(spoke_client);
+    spoke.stop().await;
+    let offline_machines = hub_client.checked("list_machines", json!({})).await;
+    let offline_spoke = offline_machines["machines"]
+        .as_array()
+        .and_then(|machines| machines.iter().find(|machine| machine["hostId"] == "spoke-id"))
+        .expect("offline spoke remains listed");
+    assert_eq!(offline_spoke["status"], "offline");
+    assert!(offline_spoke.get("load").is_none());
+    drop(hub_client);
     hub.stop().await;
 }
 

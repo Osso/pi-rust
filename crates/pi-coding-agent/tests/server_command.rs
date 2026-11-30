@@ -67,6 +67,7 @@ async fn restore_keeps_a_session_already_reserved_by_a_client() {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        allow_remote_execution: true,
     };
     restore_owned_sessions(&state).await.unwrap();
     assert!(Arc::ptr_eq(state.workers.lock().unwrap().get("s1").unwrap(), &worker));
@@ -392,6 +393,7 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
             count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }),
         hub: Mutex::new(None),
+        allow_remote_execution: true,
     };
     let JsValueParts::Object(frame) = frame.into_parts() else {
         unreachable!();
@@ -474,6 +476,7 @@ fn line_capture_worker(
         )])),
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
+        via_hub_link: false,
     }));
     {
         let mut worker = worker.lock().unwrap();
@@ -615,6 +618,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         attachments: Mutex::new(IndexMap::new()),
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
+        via_hub_link: false,
     }));
     let state = ServerState {
         workers,
@@ -622,6 +626,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        allow_remote_execution: true,
     };
 
     handle_command(
@@ -682,6 +687,7 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
             "spoke-host".into(),
             "spoke-instance".into(),
             Arc::new(move |frame| spoke_sink.lock().expect("spoke output lock").push(frame)),
+            None,
         )
         .expect("spoke registers");
     let hub_client = hub.add_client(Arc::new(|_| {}));
@@ -692,6 +698,7 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
         attachments: Mutex::new(IndexMap::new()),
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: Some(hub_client),
+        via_hub_link: false,
     }));
     let state = ServerState {
         workers: Arc::new(Mutex::new(IndexMap::new())),
@@ -699,6 +706,7 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(Some(hub)),
+        allow_remote_execution: true,
     };
 
     handle_command(parse_frame(source_frame), Arc::clone(&client), &state).await;
@@ -891,6 +899,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         attachments: Mutex::new(IndexMap::new()),
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
+        via_hub_link: false,
     }));
     let state = ServerState {
         workers: Arc::new(Mutex::new(IndexMap::new())),
@@ -901,6 +910,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         })),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(Some(hub)),
+        allow_remote_execution: true,
     };
     handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
 
@@ -984,7 +994,7 @@ fn cached_spoke_hub(remote_session_value: &Value) -> ServerHub {
         .expect("remote session is an object");
     let mut hub = ServerHub::new("hub-host".into());
     let link = hub
-        .register("spoke-host".into(), "spoke-instance".into(), Arc::new(|_| {}))
+        .register("spoke-host".into(), "spoke-instance".into(), Arc::new(|_| {}), None)
         .expect("register spoke");
     hub.accept(
         &link,
@@ -1064,7 +1074,7 @@ async fn list_questions_merges_local_and_cached_spoke_summaries() {
 
     let mut hub = ServerHub::new("hub-host".into());
     let link = hub
-        .register("spoke-host".into(), "spoke-instance".into(), Arc::new(|_| {}))
+        .register("spoke-host".into(), "spoke-instance".into(), Arc::new(|_| {}), None)
         .expect("register spoke");
     let remote_event = parse_lossless(
         json!({
@@ -1083,6 +1093,7 @@ async fn list_questions_merges_local_and_cached_spoke_summaries() {
         attachments: Mutex::new(IndexMap::new()),
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
+        via_hub_link: false,
     }));
     let state = ServerState {
         workers: Arc::new(Mutex::new(IndexMap::from([(
@@ -1096,6 +1107,7 @@ async fn list_questions_merges_local_and_cached_spoke_summaries() {
         })),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(Some(hub)),
+        allow_remote_execution: true,
     };
     handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
     let actual = stringify_lossless(&JsValue::object([
@@ -1145,10 +1157,14 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
     let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let _environment = EnvironmentGuard::new(&native_env);
     let hub = ServerHub::new("hub-host".into());
+    let home =
+        pi_js_compat::js_json::encode_node_utf8(&pi_js_compat::node_os::homedir().expect("server home directory"));
     let machine_snapshot = json!([{
         "hostId":"hub-host",
         "status":"online",
-        "lastSeenAt":now_iso_string()
+        "lastSeenAt":now_iso_string(),
+        "home":home,
+        "load":{"cpu":13,"memory":47}
     }]);
     let frame = json!({"id":"machines","type":"list_machines"});
     let mut source = oracle::TsOracle::spawn_with_environment(
@@ -1172,6 +1188,7 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
         attachments: Mutex::new(IndexMap::new()),
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
+        via_hub_link: false,
     }));
     let state = ServerState {
         workers: Arc::new(Mutex::new(IndexMap::new())),
@@ -1179,6 +1196,7 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(Some(hub)),
+        allow_remote_execution: true,
     };
     handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
     let actual = stringify_lossless(&JsValue::object([
@@ -1199,9 +1217,107 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
         .expect("oracle result")
         .to_serde()
         .expect("oracle response is scalar JSON");
-    actual["responses"][0]["data"]["machines"][0]["lastSeenAt"] = Value::Null;
+    let actual_machine = actual["responses"][0]["data"]["machines"][0]
+        .as_object_mut()
+        .expect("native hub machine");
+    assert_eq!(actual_machine.get("home").and_then(Value::as_str), Some(home.as_str()));
+    let actual_load = actual_machine
+        .get("load")
+        .and_then(Value::as_object)
+        .expect("native machine load");
+    for field in ["cpu", "memory"] {
+        let percentage = actual_load[field].as_f64().expect("load percentage");
+        assert!(percentage.is_finite() && (0.0..=100.0).contains(&percentage));
+        assert_eq!(percentage.fract(), 0.0);
+    }
+    let expected_load = expected["responses"][0]["data"]["machines"][0]["load"].clone();
+    actual_machine.insert("load".into(), expected_load.clone());
     expected["responses"][0]["data"]["machines"][0]["lastSeenAt"] = Value::Null;
-    assert_eq!(actual, expected, "only the live machine timestamp is volatile");
+    actual["responses"][0]["data"]["machines"][0]["lastSeenAt"] = Value::Null;
+    assert_eq!(actual, expected, "only timestamps and sampled load are volatile");
+}
+
+#[tokio::test]
+async fn remote_start_tools_and_parent_sessions_match_frozen_refusal() {
+    let agent_dir = tempfile::tempdir().expect("agent directory");
+    let state_dir = tempfile::tempdir().expect("state directory");
+    let agent_env = pi_coding_agent::config::env_agent_dir();
+    let state_env = pi_coding_agent::config::env_state_dir();
+    let native_env = [
+        ("PI_SERVER_HOST_ID".to_owned(), "spoke-id".to_owned()),
+        (agent_env.clone(), agent_dir.path().display().to_string()),
+        (state_env.clone(), state_dir.path().display().to_string()),
+    ];
+    let source_env = [
+        ("PI_SERVER_HOST_ID", OsString::from("spoke-id")),
+        (agent_env.as_str(), agent_dir.path().as_os_str().to_owned()),
+        (state_env.as_str(), state_dir.path().as_os_str().to_owned()),
+    ];
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let _environment = EnvironmentGuard::new(&native_env);
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+
+    for (request_id, frame, via_hub_link) in [
+        (1, json!({"id":"tool","type":"start_session","toolSession":true}), true),
+        (2, json!({"id":"parent","type":"start_session","parent":null}), true),
+        (
+            3,
+            json!({"id":"local-tool","type":"start_session","toolSession":true}),
+            false,
+        ),
+    ] {
+        let expected: JsValue = source_request(
+            &mut source,
+            &json!({
+                "id":request_id,
+                "frame":frame,
+                "hub":{
+                    "hostId":"spoke-id",
+                    "viaHubLink":via_hub_link,
+                    "allowRemoteExecution":false
+                }
+            }),
+        );
+        let expected = expected
+            .get("result")
+            .and_then(|result| result.get("responses"))
+            .and_then(JsValue::as_array)
+            .and_then(|responses| responses.first())
+            .expect("frozen command response")
+            .clone();
+        let responses = Arc::new(Mutex::new(Vec::<JsValue>::new()));
+        let response_sink = Arc::clone(&responses);
+        let client = Arc::new(Mutex::new(Client {
+            send: Arc::new(move |response| response_sink.lock().expect("response lock").push(response)),
+            attachments: Mutex::new(IndexMap::new()),
+            subscriptions: Mutex::new(IndexSet::new()),
+            hub_client: None,
+            via_hub_link,
+        }));
+        let state = ServerState {
+            workers: Arc::new(Mutex::new(IndexMap::new())),
+            server_instance_id: "server-instance".into(),
+            revisions: Arc::new(Mutex::new(RevisionCounters::default())),
+            publish_updates: Arc::new(|| {}),
+            hub: Mutex::new(None),
+            allow_remote_execution: false,
+        };
+        handle_command(parse_frame(frame), client, &state).await;
+        let actual = responses
+            .lock()
+            .expect("response lock")
+            .first()
+            .expect("command response")
+            .clone();
+        assert_eq!(
+            actual.to_serde().expect("response is scalar JSON"),
+            expected.to_serde().unwrap()
+        );
+    }
 }
 
 fn source_request(source: &mut oracle::TsOracle, request: &Value) -> JsValue {
@@ -1228,6 +1344,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
         attachments: Mutex::new(IndexMap::new()),
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
+        via_hub_link: false,
     }));
     let workers = Arc::new(Mutex::new(IndexMap::new()));
     if let Some(setup) = setup {
@@ -1272,6 +1389,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
                 )])),
                 subscriptions: Mutex::new(IndexSet::new()),
                 hub_client: None,
+                via_hub_link: false,
             }));
             worker.lock().expect("worker lock").clients.push(other_client);
         }
@@ -1285,6 +1403,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
         })),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        allow_remote_execution: true,
     };
     handle_command(frame, client, &state).await;
     let responses = output.lock().expect("output lock").clone();
