@@ -206,6 +206,38 @@ fn agent_question_entries_keep_blocking_and_fall_back_to_the_entry_reference() {
     assert_eq!(source_id, 1);
 }
 
+fn assert_question_entry_reads_match_source(
+    path: &str,
+    ts: &mut oracle::TsOracle,
+    source_agent_id: i64,
+    native_agent_id: i64,
+    source_user_id: i64,
+    native_user_id: i64,
+) {
+    for reference in [
+        format!("a{source_agent_id}"),
+        format!("a{native_agent_id}"),
+        format!("u{source_user_id}"),
+        format!("u{native_user_id}"),
+    ] {
+        let native = read_question_entry(&center(path), &JsString::from(reference.as_str()))
+            .unwrap()
+            .to_js_value();
+        let source = source_wire(
+            ts,
+            json!({"id":4,"op":"read","path":path,"ref":reference,"supervisorSessionId":"supervisor-local","wire":true}),
+        );
+        assert_eq!(object_wire(&native), source, "reference {reference}");
+    }
+
+    let native_error = read_question_entry(&center(path), &"bad".into()).unwrap_err();
+    let source_error = ts.request(&json!({"id":5,"op":"read","path":path,"ref":"bad"}));
+    assert_eq!(
+        native_error.message().to_utf8_lossy(),
+        source_error["error"].as_str().unwrap()
+    );
+}
+
 #[test]
 fn question_entry_listing_and_reference_reads_match_frozen_source() {
     let (_directory, path) = database();
@@ -295,27 +327,13 @@ fn question_entry_listing_and_reference_reads_match_frozen_source() {
     invalid_panel_entry.questions = Some(JsValue::Array(Vec::new()));
     assert!(panel_questions(&invalid_panel_entry).is_err());
 
-    for reference in [
-        format!("a{source_agent_id}"),
-        format!("a{native_agent_id}"),
-        format!("u{source_user_id}"),
-        format!("u{native_user_id}"),
-    ] {
-        let native = read_question_entry(&center(&path), &JsString::from(reference.as_str()))
-            .unwrap()
-            .to_js_value();
-        let source = source_wire(
-            &mut ts,
-            json!({"id":4,"op":"read","path":path,"ref":reference,"supervisorSessionId":"supervisor-local","wire":true}),
-        );
-        assert_eq!(object_wire(&native), source, "reference {reference}");
-    }
-
-    let native_error = read_question_entry(&center(&path), &"bad".into()).unwrap_err();
-    let source_error = ts.request(&json!({"id":5,"op":"read","path":path,"ref":"bad"}));
-    assert_eq!(
-        native_error.message().to_utf8_lossy(),
-        source_error["error"].as_str().unwrap()
+    assert_question_entry_reads_match_source(
+        &path,
+        &mut ts,
+        source_agent_id,
+        native_agent_id,
+        source_user_id,
+        native_user_id,
     );
 
     assert_eq!(
