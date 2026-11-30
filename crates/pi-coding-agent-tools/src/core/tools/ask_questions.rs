@@ -797,7 +797,7 @@ impl ContextTool<Option<ExtensionContext>> for AskQuestionsTool {
 fn find_question_ui(
     context: &ExtensionContext,
     mode: ExtensionMode,
-) -> Result<Option<ExtensionUiContext>, CallbackError> {
+) -> Result<Option<Arc<dyn ExtensionUiContext>>, CallbackError> {
     if mode == ExtensionMode::Tui {
         return Ok(None);
     }
