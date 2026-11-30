@@ -2400,7 +2400,7 @@ fn resolve_startup_session_dir(
 }
 
 /// Frozen `--session-dir ?? PI_CODING_AGENT_SESSION_DIR ?? settings.sessionDir`, where empty strings are falsy.
-fn choose_startup_session_dir(
+pub(crate) fn choose_startup_session_dir(
     cli_session_dir: Option<&str>,
     env_session_dir: Option<String>,
     configured_session_dir: impl FnOnce() -> Option<JsString>,

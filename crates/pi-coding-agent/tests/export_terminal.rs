@@ -197,6 +197,8 @@ fn terminal_export_id_directory_precedence_and_compacted_projection_match_frozen
     std::fs::write(agent.join("settings.json"), &settings).unwrap();
     for (index, env_dir, arg_dir) in [
         (0, None, None),
+        // An empty environment override is falsy in frozen `envSessionDir ? ... : undefined`.
+        (0, Some(Path::new("")), None),
         (1, Some(paths[1].0.as_path()), None),
         (2, Some(paths[1].0.as_path()), Some(paths[2].0.as_path())),
     ] {

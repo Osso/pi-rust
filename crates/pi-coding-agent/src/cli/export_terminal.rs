@@ -71,16 +71,11 @@ pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError
         }
     }
     let settings = read_terminal_export_settings()?;
-    let session_dir = if let Some(dir) = parsed.session_dir {
-        Some(
-            crate::utils::paths::normalize_path(JsString::from(dir), &Default::default())
-                .map_err(CallbackError::from)?,
-        )
-    } else if let Some(dir) = pi_js_compat::process_env::get(&crate::config::env_session_dir()) {
-        Some(crate::config::expand_tilde_path(&dir)?)
-    } else {
-        settings.get_session_dir()
-    };
+    let session_dir = crate::main_runner::choose_startup_session_dir(
+        parsed.session_dir.as_deref(),
+        pi_js_compat::process_env::get(&crate::config::env_session_dir()),
+        || settings.get_session_dir(),
+    )?;
     let resolved =
         resolve_session_path(&session.into(), &cwd, session_dir.as_ref(), None).map_err(CallbackError::from)?;
     let path = match resolved {
