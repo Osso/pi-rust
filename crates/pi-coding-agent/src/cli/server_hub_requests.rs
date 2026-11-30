@@ -172,10 +172,10 @@ impl LinkRequester {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&id);
         if let Some(request) = request {
-            trace_link(&format!("received response id={id}"));
+            trace_link(&format!("received response id={}", id.to_utf8_lossy()));
             let _ = request.sender.send(JsValue::Object(frame.clone()));
         } else {
-            trace_link(&format!("received unmatched response id={id}"));
+            trace_link(&format!("received unmatched response id={}", id.to_utf8_lossy()));
         }
     }
 
@@ -191,8 +191,12 @@ impl LinkRequester {
         let id: JsString = format!("link-{}", self.next.fetch_add(1, Ordering::Relaxed).wrapping_add(1)).into();
         frame.insert("id".into(), JsValue::String(id.clone()));
         trace_link(&format!(
-            "sending request id={id} type={:?}",
-            frame.get("type").and_then(JsValue::as_string)
+            "sending request id={} type={:?}",
+            id.to_utf8_lossy(),
+            frame
+                .get("type")
+                .and_then(JsValue::as_string)
+                .map(JsString::to_utf8_lossy)
         ));
         let (sender, receiver) = oneshot::channel();
         self.pending

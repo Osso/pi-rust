@@ -292,10 +292,11 @@ async fn target_call(
     for (key, value) in fields {
         frame.insert(key, value);
     }
-    trace_move(&format!("sending {step} to {to_host_id}"));
+    trace_move(&format!("sending {step} to {}", to_host_id.to_utf8_lossy()));
     let response = request.request(frame).await;
     trace_move(&format!(
-        "received {step} from {to_host_id}: success={:?}",
+        "received {step} from {}: success={:?}",
+        to_host_id.to_utf8_lossy(),
         response.get("success").and_then(JsValue::as_bool)
     ));
     if response.get("success").and_then(JsValue::as_bool) != Some(true) {
