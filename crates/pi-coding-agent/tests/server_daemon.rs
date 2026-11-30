@@ -878,6 +878,18 @@ async fn assert_escalated_dialog_is_the_only_listed_question(
     assert_eq!(questions[0]["questionId"].as_str(), direct_id.as_str());
     assert_eq!(questions[0]["review"], "escalated");
     assert_eq!(questions[0]["sessionId"], session["sessionId"]);
+    let stored_answer = daemon_request(
+        client,
+        json!({
+            "id":"answer-store",
+            "type":"answer_question",
+            "questionId":format!("a{}",request.id),
+            "answers":{"Answered here?":"No"}
+        }),
+    )
+    .await;
+    assert_eq!(stored_answer["success"], false);
+    assert_eq!(stored_answer["error"]["code"], "not_found");
 }
 
 #[tokio::test]
