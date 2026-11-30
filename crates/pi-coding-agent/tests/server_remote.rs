@@ -578,15 +578,12 @@ async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
     assert!(!stale_archive.exists());
     let hub_db = pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&hub_machine.path("state")));
     assert!(
-        pi_coding_agent::core::session_control_db::read_session_metadata(
-            hub_db.clone(),
-            path_text(&stale_archive).into(),
-        )
-        .expect("read replaced archive metadata")
-        .is_none()
+        pi_coding_agent::core::session_control_db::read_session_metadata(hub_db.clone(), path_text(&stale_archive),)
+            .expect("read replaced archive metadata")
+            .is_none()
     );
     let returned_metadata =
-        pi_coding_agent::core::session_control_db::read_session_metadata(hub_db, path_text(&returned_path).into())
+        pi_coding_agent::core::session_control_db::read_session_metadata(hub_db, path_text(&returned_path))
             .expect("read returned session metadata")
             .expect("returned session metadata");
     assert_eq!(returned_metadata.id, "123e4567-e89b-12d3-a456-426614174001");
