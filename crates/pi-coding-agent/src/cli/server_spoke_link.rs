@@ -243,6 +243,9 @@ fn dispatch_hub_object(
         .shift_remove(&JsString::from("client"))
         .and_then(|value| value.as_string().map(encode_node_utf8));
     let kind = body.get("type").and_then(JsValue::as_string).map(encode_node_utf8);
+    if pi_js_compat::process_env::get("PI_MOVE_TRACE").as_deref() == Some("1") {
+        eprintln!("pi server link output: type={kind:?} client={client_id:?}");
+    }
     match (kind.as_deref(), client_id) {
         (Some("link_hello_ack"), _) => {
             *attempt = 0;
