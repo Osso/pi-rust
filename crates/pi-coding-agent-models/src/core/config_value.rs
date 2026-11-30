@@ -376,6 +376,10 @@ fn execute_with_default_shell(command: &JsString, env: Option<&HashMap<String, J
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
     let output = run_with_timeout(process)?;
+    // execSync throws on a non-zero exit status, so partial output is never a value.
+    if !output.status.success() {
+        return None;
+    }
     let value = JsString::from(String::from_utf8_lossy(&output.stdout).into_owned()).trim();
     (!value.is_empty()).then_some(value)
 }
@@ -441,5 +445,22 @@ fn wait_with_timeout(mut child: std::process::Child) -> Option<std::process::Out
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),
             Err(_) => return None,
         }
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod default_shell_status_tests {
+    use super::execute_with_default_shell;
+
+    #[test]
+    fn failing_command_output_is_not_a_value() {
+        assert_eq!(
+            execute_with_default_shell(&"printf partial-key; exit 1".into(), None),
+            None
+        );
+        assert_eq!(
+            execute_with_default_shell(&"printf ' sk-test '".into(), None),
+            Some("sk-test".into())
+        );
     }
 }

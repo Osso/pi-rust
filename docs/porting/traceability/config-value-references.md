@@ -55,3 +55,6 @@ Frozen `resolveHeadersOrThrow` (`resolve-config-value.ts:255–270`) lowercases 
 ## Q18 native credential/config flow
 
 Config literal/template values, native env values, command cache and resolver return text use `JsString`. Names are scalar only after ASCII env-name grammar validation; unmatched units are no-match at that single parser site. Command text and scoped env values encode only at the process boundary. Credential storage uses shared `JsValue` serde without scalar projection.
+
+Bug hunt 2026-11-29: a default-shell key command that exits non-zero resolves to undefined (execSync throws), even when it printed output. Proof: `failing_command_output_is_not_a_value`.
+Gap 2026-11-29: headers are a HashMap, so the first unresolved header reported can differ from frozen insertion order when several fail.
