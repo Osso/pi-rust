@@ -1129,5 +1129,9 @@ async fn initial_model_uses_first_scoped_model_unless_continuing() {
     )
     .await
     .unwrap();
-    assert_eq!(result.model.unwrap().id, "claude-sonnet-4-5");
+    assert!(result.model.is_none());
+    assert_eq!(
+        result.fallback_message,
+        Some("Could not restore a model: the session records none and no default model is set. Select a model.".into())
+    );
 }
