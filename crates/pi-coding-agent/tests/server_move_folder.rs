@@ -5,7 +5,7 @@ use pi_coding_agent::cli::server_move_folder::{FolderPlan, plan_missing_folder, 
 use pi_js_compat::js_json::JsString;
 use tokio::process::Command;
 
-fn git(cwd: &Path, args: &[&str]) -> String {
+async fn git(cwd: &Path, args: &[&str]) -> String {
     let output = Command::from(pi_js_compat::node_child_process::node_command("git"))
         .args(args)
         .current_dir(cwd)
@@ -15,6 +15,7 @@ fn git(cwd: &Path, args: &[&str]) -> String {
         .env("GIT_COMMITTER_EMAIL", "move-test@example.invalid")
         .stdin(Stdio::null())
         .output()
+        .await
         .expect("start git fixture");
     assert!(
         output.status.success(),
@@ -59,13 +60,13 @@ async fn missing_folder_and_unpublished_git_work_follow_the_move_plan() {
     let bare = root.path().join("origin.git");
     let project = root.path().join("project");
     std::fs::create_dir_all(&project).expect("create source repository");
-    git(root.path(), &["init", "--bare", "-b", "main", &path_text(&bare)]);
-    git(&project, &["init", "-b", "main"]);
+    git(root.path(), &["init", "--bare", "-b", "main", &path_text(&bare)]).await;
+    git(&project, &["init", "-b", "main"]).await;
     std::fs::write(project.join("README.md"), "hello\n").expect("write initial file");
-    git(&project, &["add", "README.md"]);
-    git(&project, &["commit", "-m", "Initial commit"]);
-    git(&project, &["remote", "add", "origin", &path_text(&bare)]);
-    git(&project, &["push", "-u", "origin", "main"]);
+    git(&project, &["add", "README.md"]).await;
+    git(&project, &["commit", "-m", "Initial commit"]).await;
+    git(&project, &["remote", "add", "origin", &path_text(&bare)]).await;
+    git(&project, &["push", "-u", "origin", "main"]).await;
 
     let plan = plan_missing_folder(&js_path(&project))
         .await
@@ -88,8 +89,8 @@ async fn missing_folder_and_unpublished_git_work_follow_the_move_plan() {
     assert!(text(&dirty.message).contains(" M README.md"));
     assert!(text(&dirty.message).contains("?? notes.txt"));
 
-    git(&project, &["add", "README.md", "notes.txt"]);
-    git(&project, &["commit", "-m", "Local only change"]);
+    git(&project, &["add", "README.md", "notes.txt"]).await;
+    git(&project, &["commit", "-m", "Local only change"]).await;
     let ahead = plan_missing_folder(&js_path(&project))
         .await
         .expect_err("unpushed commit is refused");
@@ -97,7 +98,7 @@ async fn missing_folder_and_unpublished_git_work_follow_the_move_plan() {
     assert!(text(&ahead.message).contains("Commits not on origin/main:"));
     assert!(text(&ahead.message).contains("Local only change"));
 
-    git(&project, &["push"]);
+    git(&project, &["push"]).await;
     assert!(matches!(
         plan_missing_folder(&js_path(&project))
             .await
@@ -121,13 +122,13 @@ async fn clean_repository_and_worktree_are_cloned_to_the_target_root() {
     let project = root.path().join("project");
     let worktree = root.path().join("project-feature");
     std::fs::create_dir_all(&project).expect("create source repository");
-    git(root.path(), &["init", "--bare", "-b", "main", &path_text(&bare)]);
-    git(&project, &["init", "-b", "main"]);
+    git(root.path(), &["init", "--bare", "-b", "main", &path_text(&bare)]).await;
+    git(&project, &["init", "-b", "main"]).await;
     std::fs::write(project.join("README.md"), "main\n").expect("write main file");
-    git(&project, &["add", "README.md"]);
-    git(&project, &["commit", "-m", "Initial commit"]);
-    git(&project, &["remote", "add", "origin", &path_text(&bare)]);
-    git(&project, &["push", "-u", "origin", "main"]);
+    git(&project, &["add", "README.md"]).await;
+    git(&project, &["commit", "-m", "Initial commit"]).await;
+    git(&project, &["remote", "add", "origin", &path_text(&bare)]).await;
+    git(&project, &["push", "-u", "origin", "main"]).await;
 
     let clone_plan = plan_missing_folder(&js_path(&project)).await.expect("plan main clone");
     assert_eq!(
@@ -137,17 +138,20 @@ async fn clean_repository_and_worktree_are_cloned_to_the_target_root() {
         format!("Cloned {} to {} on branch main.", bare.display(), project.display())
     );
     let target_project = target_path(&target_root, &project);
-    assert_eq!(git(&target_project, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+    assert_eq!(
+        git(&target_project, &["rev-parse", "--abbrev-ref", "HEAD"]).await,
+        "main"
+    );
     assert_eq!(
         std::fs::read_to_string(target_project.join("README.md")).expect("read cloned file"),
         "main\n"
     );
 
-    git(&project, &["worktree", "add", "-b", "feature", &path_text(&worktree)]);
+    git(&project, &["worktree", "add", "-b", "feature", &path_text(&worktree)]).await;
     std::fs::write(worktree.join("feature.txt"), "feature\n").expect("write feature file");
-    git(&worktree, &["add", "feature.txt"]);
-    git(&worktree, &["commit", "-m", "Feature branch"]);
-    git(&worktree, &["push", "-u", "origin", "feature"]);
+    git(&worktree, &["add", "feature.txt"]).await;
+    git(&worktree, &["commit", "-m", "Feature branch"]).await;
+    git(&worktree, &["push", "-u", "origin", "feature"]).await;
     let worktree_plan = plan_missing_folder(&js_path(&worktree)).await.expect("plan worktree");
     assert_eq!(
         worktree_plan,
@@ -162,11 +166,18 @@ async fn clean_repository_and_worktree_are_cloned_to_the_target_root() {
         .await
         .expect("clone repository and add feature worktree");
     let target_worktree = target_path(&target_root, &worktree);
-    assert_eq!(git(&target_worktree, &["rev-parse", "--abbrev-ref", "HEAD"]), "feature");
+    assert_eq!(
+        git(&target_worktree, &["rev-parse", "--abbrev-ref", "HEAD"]).await,
+        "feature"
+    );
     assert_eq!(
         std::fs::read_to_string(target_worktree.join("feature.txt")).expect("read worktree file"),
         "feature\n"
     );
-    assert!(git(&target_project, &["worktree", "list"]).contains(&target_worktree.display().to_string()));
+    assert!(
+        git(&target_project, &["worktree", "list"])
+            .await
+            .contains(&target_worktree.display().to_string())
+    );
     std::fs::remove_dir_all(&target_root).expect("remove target root");
 }
