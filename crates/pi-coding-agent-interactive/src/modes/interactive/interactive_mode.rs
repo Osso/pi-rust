@@ -9676,13 +9676,20 @@ impl InteractiveMode {
         ));
     }
 
-    async fn flush_compaction_queue(&self, will_retry: bool) {
+    /// Remove the queued batch and its preview before returning the asynchronous delivery.
+    fn flush_compaction_queue(self: &Rc<Self>, will_retry: bool) -> impl std::future::Future<Output = ()> + 'static {
         let queued = std::mem::take(&mut *self.compaction_queued_messages.borrow_mut());
+        if !queued.is_empty() {
+            self.update_pending_messages_display();
+        }
+        let mode = Rc::clone(self);
+        async move { mode.deliver_compaction_queue(queued, will_retry).await }
+    }
+
+    async fn deliver_compaction_queue(&self, queued: Vec<CompactionQueuedMessage>, will_retry: bool) {
         if queued.is_empty() {
             return;
         }
-        self.update_pending_messages_display();
-
         if will_retry {
             self.deliver_compaction_queue_on_retry(&queued).await;
             self.update_pending_messages_display();
@@ -10879,10 +10886,7 @@ impl InteractiveMode {
             Ok(result) if result.cancelled => {
                 self.show_status("Navigation cancelled");
             }
-            Ok(result) => {
-                self.show_tree_navigation_result(result.editor_text)?;
-                self.flush_compaction_queue(false).await;
-            }
+            Ok(result) => self.show_tree_navigation_result(result.editor_text)?,
             Err(error) => self.show_error(error.message()),
         }
 
@@ -12923,6 +12927,9 @@ impl InteractiveMode {
             self.editor().borrow_mut().set_text(&editor_text)?;
         }
         self.show_status("Navigated to selected point");
+        if let Some(mode) = with_mode(self.ui_id.get(), |mode| mode) {
+            tokio::task::spawn_local(mode.flush_compaction_queue(false));
+        }
         Ok(())
     }
 
@@ -12948,10 +12955,6 @@ impl InteractiveMode {
             Ok(result) if result.cancelled => Ok(SessionTransitionResult { cancelled: true }),
             Ok(result) => {
                 self.show_tree_navigation_result(result.editor_text)?;
-                let mode_id = self.ui_id.get();
-                with_mode(mode_id, |mode| {
-                    tokio::task::spawn_local(async move { mode.flush_compaction_queue(false).await });
-                });
                 Ok(SessionTransitionResult { cancelled: false })
             }
             Err(error) => Err(CallbackError::from(error)),
@@ -20429,6 +20432,159 @@ mod ui_tests {
                     .first()
                     .is_some_and(|child| Rc::ptr_eq(child, &mode.editor_handle.borrow()));
                 assert!(editor_restored, "selection restores the editor");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    async fn blocked_prompt_input_loader(
+        prompt: &'static str,
+        started: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    ) -> Arc<StaticResourceLoader> {
+        use crate::core::extensions::{ExtensionContext, ExtensionFactory, InputEvent, InputEventResult};
+
+        let factory: ExtensionFactory = Arc::new(move |api| {
+            let started = Arc::clone(&started);
+            let release = Arc::clone(&release);
+            api.on_input(
+                move |event: InputEvent,
+                      _: ExtensionContext|
+                      -> BoxFuture<'static, Result<Option<InputEventResult>, HandlerError>> {
+                    let started = Arc::clone(&started);
+                    let release = Arc::clone(&release);
+                    Box::pin(async move {
+                        if event.text == prompt {
+                            started.notify_one();
+                            release.notified().await;
+                        }
+                        Ok(Some(InputEventResult::Continue))
+                    })
+                },
+            )
+            .unwrap();
+            Box::pin(async { Ok(()) })
+        });
+        let runtime = crate::core::extensions::create_extension_runtime();
+        let extension = crate::core::extensions::load_extension_from_factory(
+            factory,
+            &"/tmp".into(),
+            Arc::new(crate::core::event_bus::EventBusController::new()),
+            runtime.clone(),
+            &"/tmp/tree-queued-prompt".into(),
+        )
+        .await
+        .unwrap();
+        Arc::new(StaticResourceLoader {
+            extensions: Some(crate::core::extensions::LoadExtensionsResult {
+                extensions: vec![extension],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        })
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn branch_summary_cleanup_does_not_wait_for_queued_prompt_preflight() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                const QUEUED_PROMPT: &str = "Queued during branch summary";
+                let input_started = Arc::new(tokio::sync::Notify::new());
+                let release_input = Arc::new(tokio::sync::Notify::new());
+                let loader =
+                    blocked_prompt_input_loader(QUEUED_PROMPT, input_started.clone(), release_input.clone()).await;
+                let (mode, terminal, faux, _temp) = build_mode_with_loader(loader, None).await;
+                let mut events = start(&mode).await;
+                let session = mode.session();
+                session
+                    .prompt("Earlier branch", PromptOptions::default())
+                    .await
+                    .unwrap();
+                session.wait_for_idle().await;
+                pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("hello from faux")
+                })
+                .await;
+                let selected_id = session.get_user_messages_for_forking()[0].entry_id.clone();
+
+                let summary_started = Arc::new(tokio::sync::Notify::new());
+                let release_summary = Arc::new(tokio::sync::Notify::new());
+                let started = summary_started.clone();
+                let release = release_summary.clone();
+                faux.set_responses(vec![
+                    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+                        let started = started.clone();
+                        let release = release.clone();
+                        Box::pin(async move {
+                            started.notify_one();
+                            release.notified().await;
+                            Ok(faux_assistant_message("Abandoned branch summary", Default::default()))
+                        })
+                    })),
+                    faux_assistant_message("Queued prompt answered", Default::default()).into(),
+                ]);
+                let escape_called = Rc::new(Cell::new(false));
+                mode.default_editor.borrow_mut().on_escape = Some(Rc::new({
+                    let escape_called = escape_called.clone();
+                    move || escape_called.set(true)
+                }));
+
+                mode.show_tree_selector(Some(selected_id), Some(TreeFilterMode::Default));
+                terminal.borrow_mut().send_input("\r");
+                pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Summarize branch?")
+                })
+                .await;
+                terminal.borrow_mut().send_input("\x1b[B");
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                tokio::time::timeout(Duration::from_secs(5), summary_started.notified())
+                    .await
+                    .expect("branch summarization should start");
+                assert!(status_text(&mode).contains("Summarizing branch..."));
+                mode.submit(QUEUED_PROMPT.into()).await.unwrap();
+                let pending = JsString::join(mode.pending_messages_container.borrow_mut().render(100), "\n");
+                assert!(pending.contains(QUEUED_PROMPT), "{pending:?}");
+
+                release_summary.notify_one();
+                tokio::time::timeout(Duration::from_secs(5), input_started.notified())
+                    .await
+                    .expect("queued prompt should enter input preflight");
+                assert!(chat_text(&mode).contains("Navigated to selected point"));
+                let status = status_text(&mode);
+                assert!(
+                    !status.contains("Summarizing branch..."),
+                    "summary loader remains: {status:?}"
+                );
+                assert!(
+                    !mode
+                        .interaction
+                        .prompt_activity_sources
+                        .borrow()
+                        .contains(&PromptActivitySource::BranchSummary),
+                    "branch-summary activity must end before queued preflight finishes"
+                );
+                terminal.borrow_mut().send_input("\x1b");
+                mode.ui.process_events();
+                assert!(
+                    escape_called.get(),
+                    "Escape must use its previous handler during queued preflight"
+                );
+
+                release_input.notify_one();
+                pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Queued prompt answered")
+                })
+                .await;
+                session.wait_for_idle().await;
+                assert_eq!(session.get_last_assistant_text(), Some("Queued prompt answered".into()));
+                assert!(
+                    session
+                        .get_user_messages_for_forking()
+                        .iter()
+                        .any(|message| message.text == QUEUED_PROMPT)
+                );
                 mode.stop().unwrap();
             })
             .await;
