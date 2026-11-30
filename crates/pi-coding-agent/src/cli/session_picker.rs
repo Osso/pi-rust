@@ -16,7 +16,7 @@ use pi_js_compat::js_json::JsString;
 use pi_tui::terminal::Terminal;
 use pi_tui::tui::{Component, ComponentRef, Focusable, TuiExt};
 
-use crate::cli::startup_ui::{clear_startup_tui, create_startup_tui, start_startup_tui};
+use crate::cli::startup_ui::{create_startup_tui, start_startup_tui};
 use crate::core::keybindings::KeybindingsManager;
 use crate::core::resident_session::is_resident_session;
 use crate::core::session_manager::SessionInfo;
@@ -218,7 +218,6 @@ pub async fn select_session(
             Err(TryRecvError::Disconnected) => break SelectSessionOutcome::Cancelled,
         }
     };
-    clear_startup_tui(&ui);
     ui.stop()?;
     Ok(outcome)
 }

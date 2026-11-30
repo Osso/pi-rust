@@ -376,6 +376,10 @@ fn session_picker_ui_probe_child() {
             pi_js_compat::js_json::encode_node_utf8(&JsString::join(terminal.borrow().output.iter(), ""))
         );
         assert!(!terminal.borrow().active);
+        let output = JsString::join(terminal.borrow().output.iter(), "").to_utf8_lossy();
+        // Frozen picker stops without clearing: the last selector frame stays on screen.
+        let after_last_frame = &output[output.rfind("path (off)").expect("picker frame")..];
+        assert!(!after_last_frame.contains("\x1b[2K"), "{after_last_frame:?}");
         if matches!(selected, SelectSessionOutcome::Selected(_)) {
             let output = JsString::join(terminal.borrow().output.iter(), "");
             assert!(output.to_utf8().unwrap().contains("Selection blocked once"));
