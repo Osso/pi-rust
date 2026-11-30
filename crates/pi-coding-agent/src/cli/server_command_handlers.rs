@@ -12,15 +12,19 @@ use crate::cli::server_command::{
     SharedWorker, Subscription, Worker, WorkerProcess,
 };
 use crate::cli::server_hub::ServerHub;
+use crate::cli::server_move_source::handle_move_session;
+use crate::cli::server_move_target::handle_move_session_receive;
 use crate::cli::server_question_handlers::handle_answer_question;
 use crate::cli::server_question_utils::{WorkerQuestionView, question_store_host, question_summaries};
 use crate::cli::server_restore::{
     forget_owned_session, owned_sessions_path, read_owned_sessions, remember_owned_session,
 };
-use crate::cli::server_session_admin::{handle_archive_session, handle_rename_session};
+use crate::cli::server_session_admin::{
+    handle_archive_session, handle_list_archived_sessions, handle_rename_session, handle_unarchive_session,
+};
 use crate::cli::server_worker::{
-    control_db_path, rpc_command, rpc_command_until_exit, session_path_for_id, session_summaries, start_worker,
-    write_worker_line,
+    control_db_path, end_worker, rpc_command, rpc_command_until_exit, session_path_for_id, session_summaries,
+    start_worker, write_worker_line,
 };
 use crate::core::session_control_db::ControlDbError;
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
@@ -102,6 +106,10 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         "delete_session" => handle_delete_session(context).await,
         "rename_session" => handle_rename_session(context).await,
         "archive_session" => handle_archive_session(context).await,
+        "list_archived_sessions" => handle_list_archived_sessions(context).await,
+        "unarchive_session" => handle_unarchive_session(context).await,
+        "move_session" => handle_move_session(context).await,
+        "move_session_receive" => handle_move_session_receive(context).await,
         "attach_session" => handle_attach_session(context).await,
         "detach_session" => handle_detach_session(context),
         "session_rpc" => handle_session_rpc(context).await,
@@ -531,19 +539,14 @@ async fn handle_stop_session(context: &mut CommandContext<'_>) -> Result<(), JsS
         context.fail("not_managed", "Session is not owned by this server");
         return Ok(());
     };
-    let (session_id, runtime_id, process) = worker_details(&worker);
+    let (session_id, runtime_id, _) = worker_details(&worker);
     if context.frame.get("runtimeInstanceId") != Some(&JsValue::String(runtime_id)) {
         context.fail("stale_runtime", "Runtime instance ID does not match");
         return Ok(());
     }
 
     let running = find_session_summary(context.state, &session_id, true)?;
-    {
-        let mut workers = context.state.workers.lock().expect("server worker map lock");
-        workers.shift_remove(&session_id);
-        forget_owned_session(&owned_sessions_path()?, &session_id)?;
-    }
-    close_worker_input_and_wait(&worker, process).await;
+    end_worker(&worker, context.state).await?;
     let ended = find_session_summary(context.state, &session_id, false)?;
     respond_stopped_session(context, running, ended);
     Ok(())
@@ -556,13 +559,6 @@ fn worker_details(worker: &SharedWorker) -> (JsString, JsString, Option<Arc<Work
         worker.runtime_instance_id.clone(),
         worker.child.clone(),
     )
-}
-
-async fn close_worker_input_and_wait(worker: &SharedWorker, process: Option<Arc<WorkerProcess>>) {
-    worker.lock().expect("worker state lock").stdin.take();
-    if let Some(process) = process {
-        let _ = process.wait_exit().await;
-    }
 }
 
 fn respond_stopped_session(context: &CommandContext<'_>, running: Option<JsObject>, ended: Option<JsObject>) {

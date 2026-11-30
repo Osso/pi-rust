@@ -10,8 +10,10 @@ use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_command::{
-    AnsweredDirectQuestion, BufferedEvent, Client, ClientSend, DirectQuestion, SharedWorker, Worker, WorkerProcess,
+    AnsweredDirectQuestion, BufferedEvent, Client, ClientSend, DirectQuestion, ServerState, SharedWorker, Worker,
+    WorkerProcess,
 };
+use crate::cli::server_restore::{forget_owned_session, owned_sessions_path};
 use crate::cli::server_session_agents::read_active_session_agents;
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_control_db::{
@@ -623,6 +625,25 @@ fn append_worker_stderr(worker: &mut Worker, text: &str) {
 
 fn now_iso() -> JsString {
     JsString::from(format_iso_millis(pi_js_compat::date::js_now_millis() as i64))
+}
+
+/// Removes a worker from server ownership, forgets its restart record, and waits for its stdin-closed exit.
+pub async fn end_worker(worker: &SharedWorker, state: &ServerState) -> Result<(), JsString> {
+    let (session_id, process) = {
+        let worker = worker.lock().expect("worker state lock");
+        (worker.session_id.clone(), worker.child.clone())
+    };
+    state
+        .workers
+        .lock()
+        .expect("server worker map lock")
+        .shift_remove(&session_id);
+    forget_owned_session(&owned_sessions_path()?, &session_id)?;
+    worker.lock().expect("worker state lock").stdin.take();
+    if let Some(process) = process {
+        let _ = process.wait_exit().await;
+    }
+    Ok(())
 }
 
 pub(crate) fn control_db_path() -> Result<JsString, ControlDbError> {

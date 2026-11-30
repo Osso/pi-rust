@@ -58,6 +58,7 @@ struct Machine {
     engine: Engine,
     host: &'static str,
     settings: Value,
+    move_full_copy_max_bytes: Option<String>,
 }
 
 impl Machine {
@@ -81,6 +82,7 @@ impl Machine {
             engine,
             host,
             settings,
+            move_full_copy_max_bytes: None,
         };
         machine.write_settings();
         machine.write_model(provider);
@@ -94,6 +96,10 @@ impl Machine {
 
     fn socket_path(&self) -> PathBuf {
         self.path("run/pi/server.sock")
+    }
+
+    fn set_move_limit(&mut self, limit: &str) {
+        self.move_full_copy_max_bytes = Some(limit.to_owned());
     }
 
     fn connector_argv(&self) -> Vec<String> {
@@ -156,6 +162,9 @@ impl Machine {
             .env("PI_OFFLINE", "1")
             .env("PI_TELEMETRY", "0")
             .env("NO_COLOR", "1");
+        if let Some(limit) = &self.move_full_copy_max_bytes {
+            command.env("PI_SERVER_MOVE_FULL_COPY_MAX_BYTES", limit);
+        }
         command
     }
 
@@ -407,6 +416,428 @@ async fn wait_online(hub: &mut Client, host: &str) {
     })
     .await
     .expect("spoke connected to hub");
+}
+
+fn seed_movable_session(machine: &Machine, id: &str, first_message: &str) -> PathBuf {
+    seed_movable_session_at(machine, id, first_message, &machine.path("work"))
+}
+
+fn seed_movable_session_at(machine: &Machine, id: &str, first_message: &str, cwd_path: &Path) -> PathBuf {
+    let timestamp = "2026-11-30T12:00:00.000Z";
+    let session_path = machine.path(&format!("sessions/{timestamp}_{id}.jsonl"));
+    let cwd = path_text(cwd_path);
+    let transcript = [
+        json!({"type":"session","version":3,"id":id,"timestamp":timestamp,"cwd":cwd}),
+        json!({"type":"message","id":"e1","parentId":null,"timestamp":timestamp,"message":{"role":"user","content":[{"type":"text","text":first_message}],"timestamp":1796040000000_i64}}),
+        json!({"type":"message","id":"e2","parentId":"e1","timestamp":timestamp,"message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"api":"headless-faux","provider":"headless-faux","model":"headless-faux-1","timestamp":1796040000000_i64,"stopReason":"stop"}}),
+    ]
+    .iter()
+    .map(Value::to_string)
+    .collect::<Vec<_>>()
+    .join("\n")
+        + "\n";
+    std::fs::write(&session_path, transcript).expect("write movable session transcript");
+    pi_coding_agent::core::session_control_db::write_session_metadata(
+        pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&machine.path("state"))),
+        &pi_coding_agent::core::session_control_db::WritableSessionMetadata {
+            session_path: path_text(&session_path).into(),
+            id: id.into(),
+            cwd: cwd.into(),
+            name: Some("Moved fixture".into()),
+            parent_session_path: None,
+            archived_at: None,
+            is_archived: None,
+            is_subagent: Some(false),
+            subagent_name: None,
+            model_provider: Some("headless-faux".to_owned()),
+            model_id: Some("headless-faux-1".to_owned()),
+            thinking_level: Some("off".to_owned()),
+            created_at: timestamp.into(),
+            modified_at: timestamp.into(),
+            message_count: 2,
+            first_message: first_message.into(),
+        },
+    )
+    .expect("index movable session");
+    session_path
+}
+
+fn seed_movable_subagent(machine: &Machine, id: &str, parent_path: &Path) -> PathBuf {
+    let timestamp = "2026-11-30T12:00:01.000Z";
+    let session_path = machine.path(&format!("sessions/{timestamp}_{id}.jsonl.zst"));
+    let cwd = path_text(&machine.path("work"));
+    let transcript = format!(
+        "{}\n{}\n",
+        json!({"type":"session","version":3,"id":id,"timestamp":timestamp,"cwd":cwd,"parentSession":path_text(parent_path)}),
+        json!({"type":"message","id":"a1","parentId":null,"timestamp":timestamp,"message":{"role":"user","content":[{"type":"text","text":"helper work"}],"timestamp":1796040001000_i64}})
+    );
+    let compressed = zstd::stream::encode_all(transcript.as_bytes(), 0).expect("compress sub-agent transcript");
+    std::fs::write(&session_path, compressed).expect("write sub-agent transcript");
+    pi_coding_agent::core::session_control_db::write_session_metadata(
+        pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&machine.path("state"))),
+        &pi_coding_agent::core::session_control_db::WritableSessionMetadata {
+            session_path: path_text(&session_path).into(),
+            id: id.into(),
+            cwd: cwd.into(),
+            name: None,
+            parent_session_path: Some(path_text(parent_path).into()),
+            archived_at: None,
+            is_archived: None,
+            is_subagent: Some(true),
+            subagent_name: Some("helper".into()),
+            model_provider: Some("headless-faux".to_owned()),
+            model_id: Some("headless-faux-1".to_owned()),
+            thinking_level: Some("off".to_owned()),
+            created_at: timestamp.into(),
+            modified_at: timestamp.into(),
+            message_count: 1,
+            first_message: "helper work".into(),
+        },
+    )
+    .expect("index sub-agent transcript");
+    session_path
+}
+
+async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
+    let model = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = model.local_addr().unwrap();
+    let hub_machine = Machine::new(hub_engine, "hub-id", endpoint, None);
+    let spoke_machine = Machine::new(spoke_engine, "spoke-id", endpoint, Some(&hub_machine));
+    let padding = "x".repeat(1_100_000);
+    let hub_path = seed_movable_session(&hub_machine, "123e4567-e89b-12d3-a456-426614174001", &padding);
+    let hub_transcript = std::fs::read_to_string(&hub_path).expect("read source transcript fixture");
+    let hub_child_path = seed_movable_subagent(&hub_machine, "123e4567-e89b-12d3-a456-426614174003", &hub_path);
+    let spoke_path = seed_movable_session(&spoke_machine, "123e4567-e89b-12d3-a456-426614174002", "from spoke");
+    let (hub, mut hub_client) = hub_machine.start_daemon().await;
+    let (spoke, spoke_client) = spoke_machine.start_daemon().await;
+    wait_online(&mut hub_client, "spoke-id").await;
+    let previous = Session {
+        id: "123e4567-e89b-12d3-a456-426614174001".to_owned(),
+        runtime: String::new(),
+        path: path_text(&hub_path),
+    };
+    let _worker_session = Session::resume(&mut hub_client, &previous, &hub_machine.path("work")).await;
+
+    let dry_run = hub_client
+        .checked(
+            "move_session",
+            json!({"sessionId":"123e4567-e89b-12d3-a456-426614174001","toHostId":"spoke-id","dryRun":true}),
+        )
+        .await;
+    assert_eq!(dry_run["dryRun"], true);
+    assert_eq!(dry_run["mode"], "full");
+    assert!(hub_path.exists());
+
+    let outbound = hub_client
+        .checked(
+            "move_session",
+            json!({"sessionId":"123e4567-e89b-12d3-a456-426614174001","toHostId":"spoke-id"}),
+        )
+        .await;
+    let outbound_path = PathBuf::from(outbound["targetSessionPath"].as_str().expect("target path"));
+    assert!(outbound_path.exists());
+    assert!(std::fs::read(&outbound_path).expect("read moved transcript") == hub_transcript.as_bytes());
+    assert!(!hub_path.exists());
+    assert!(PathBuf::from(format!("{}.zst", hub_path.display())).exists());
+    assert_eq!(
+        spoke_machine.live_sessions(),
+        vec![json!("123e4567-e89b-12d3-a456-426614174001")]
+    );
+    let spoke_db =
+        pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&spoke_machine.path("state")));
+    let child_paths = pi_coding_agent::core::session_control_db::list_descendant_session_paths(
+        spoke_db.clone(),
+        path_text(&outbound_path),
+    )
+    .expect("list moved sub-agent transcript");
+    assert_eq!(child_paths.len(), 1);
+    assert!(child_paths[0].ends_with("123e4567-e89b-12d3-a456-426614174003.jsonl.zst"));
+    let compressed =
+        std::fs::read(PathBuf::from(child_paths[0].to_utf8_lossy().into_owned())).expect("read compressed child");
+    let child_text = zstd::stream::decode_all(compressed.as_slice()).expect("decompress moved child");
+    let child_header: Value =
+        serde_json::from_slice(child_text.split(|byte| *byte == b'\n').next().unwrap()).expect("parse child header");
+    assert_eq!(child_header["parentSession"], path_text(&outbound_path));
+    let child_metadata =
+        pi_coding_agent::core::session_control_db::read_session_metadata(spoke_db, child_paths[0].clone())
+            .expect("read child metadata")
+            .expect("moved child metadata");
+    assert_eq!(child_metadata.is_subagent, Some(true));
+    assert_eq!(child_metadata.subagent_name, Some("helper".into()));
+    assert!(hub_child_path.exists());
+
+    let returned = hub_client
+        .checked(
+            "move_session",
+            json!({"hostId":"spoke-id","sessionId":"123e4567-e89b-12d3-a456-426614174001","toHostId":"hub-id"}),
+        )
+        .await;
+    let returned_path = PathBuf::from(returned["targetSessionPath"].as_str().expect("returned target path"));
+    assert!(returned_path.exists());
+    assert!(std::fs::read(&returned_path).expect("read returned transcript") == hub_transcript.as_bytes());
+    let stale_archive = PathBuf::from(format!("{}.zst", hub_path.display()));
+    assert!(!stale_archive.exists());
+    let hub_db = pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&hub_machine.path("state")));
+    assert!(
+        pi_coding_agent::core::session_control_db::read_session_metadata(
+            hub_db.clone(),
+            path_text(&stale_archive).into(),
+        )
+        .expect("read replaced archive metadata")
+        .is_none()
+    );
+    let returned_metadata =
+        pi_coding_agent::core::session_control_db::read_session_metadata(hub_db, path_text(&returned_path).into())
+            .expect("read returned session metadata")
+            .expect("returned session metadata");
+    assert_eq!(returned_metadata.id, "123e4567-e89b-12d3-a456-426614174001");
+    assert_eq!(returned_metadata.name, Some("Moved fixture".into()));
+    assert!(!outbound_path.exists());
+    assert!(PathBuf::from(format!("{}.zst", outbound_path.display())).exists());
+    let archived = hub_client.checked("list_archived_sessions", json!({})).await;
+    assert!(
+        archived["sessions"]
+            .as_array()
+            .expect("archived sessions")
+            .iter()
+            .all(|entry| entry["sessionId"] != "123e4567-e89b-12d3-a456-426614174001")
+    );
+
+    let inbound = hub_client
+        .checked(
+            "move_session",
+            json!({"hostId":"spoke-id","sessionId":"123e4567-e89b-12d3-a456-426614174002","toHostId":"hub-id"}),
+        )
+        .await;
+    let inbound_path = PathBuf::from(inbound["targetSessionPath"].as_str().expect("returned target path"));
+    assert!(inbound_path.exists());
+    assert!(!spoke_path.exists());
+    assert!(PathBuf::from(format!("{}.zst", spoke_path.display())).exists());
+    let missing_cwd = hub_machine.path("scratch/notes");
+    let missing_session = seed_movable_session_at(
+        &hub_machine,
+        "123e4567-e89b-12d3-a456-426614174004",
+        "empty folder move",
+        &missing_cwd,
+    );
+    assert!(!missing_cwd.exists());
+    let created = hub_client
+        .checked(
+            "move_session",
+            json!({"sessionId":"123e4567-e89b-12d3-a456-426614174004","toHostId":"spoke-id"}),
+        )
+        .await;
+    assert_eq!(created["folder"]["action"], "create");
+    assert_eq!(
+        created["folder"]["message"],
+        format!("Created {}; the folder is empty.", missing_cwd.display())
+    );
+    assert!(missing_cwd.is_dir());
+    assert!(!missing_session.exists());
+    assert!(PathBuf::from(format!("{}.zst", missing_session.display())).exists());
+    let duplicate_id = "123e4567-e89b-12d3-a456-426614174005";
+    let source_duplicate = seed_movable_session(&hub_machine, duplicate_id, "source copy");
+    let target_duplicate = seed_movable_session(&spoke_machine, duplicate_id, "target copy");
+    let duplicate = hub_client
+        .request("move_session", json!({"sessionId":duplicate_id,"toHostId":"spoke-id"}))
+        .await;
+    assert_eq!(duplicate["success"], false);
+    assert_eq!(duplicate["error"]["code"], "already_exists");
+    assert!(source_duplicate.exists());
+    assert!(target_duplicate.exists());
+    assert_eq!(hub_machine.live_sessions(), Vec::<Value>::new());
+
+    drop(hub_client);
+    drop(spoke_client);
+    spoke.stop().await;
+    hub.stop().await;
+}
+
+#[tokio::test]
+async fn native_hub_moves_to_frozen_spoke_and_frozen_spoke_moves_back_to_native_hub() {
+    mixed_move(Engine::Native, Engine::Frozen).await;
+}
+
+#[tokio::test]
+async fn frozen_hub_moves_to_native_spoke_and_native_spoke_moves_back_to_frozen_hub() {
+    mixed_move(Engine::Frozen, Engine::Native).await;
+}
+
+#[tokio::test]
+async fn a_running_turn_is_not_moved() {
+    for hub_engine in [Engine::Native, Engine::Frozen] {
+        let mut model = Model::new().await;
+        let hub_machine = Machine::new(hub_engine, "hub-id", model.endpoint, None);
+        let spoke_engine = match hub_engine {
+            Engine::Native => Engine::Frozen,
+            Engine::Frozen => Engine::Native,
+        };
+        let spoke_machine = Machine::new(spoke_engine, "spoke-id", model.endpoint, Some(&hub_machine));
+        let (hub, mut hub_client) = hub_machine.start_daemon().await;
+        let (spoke, spoke_client) = spoke_machine.start_daemon().await;
+        wait_online(&mut hub_client, "spoke-id").await;
+        let session = Session::start(&mut hub_client, json!(hub_machine.path("work")), false).await;
+        let mut move_client = Client::new(
+            UnixStream::connect(hub_machine.socket_path())
+                .await
+                .expect("move client socket"),
+        );
+        let session_id = session.id.clone();
+        let runtime_id = session.runtime.clone();
+        let prompt = tokio::spawn(async move {
+            hub_client
+                .request(
+                    "session_rpc",
+                    json!({"sessionId":session_id,"runtimeInstanceId":runtime_id,"command":{"type":"prompt","message":"hold this turn"}}),
+                )
+                .await
+        });
+        let pending = model.next().await;
+        let refused = move_client
+            .request("move_session", json!({"sessionId":session.id,"toHostId":"spoke-id"}))
+            .await;
+        assert_eq!(refused["success"], false);
+        assert_eq!(refused["error"]["code"], "not_idle");
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("a turn is running")
+        );
+        assert!(spoke_machine.live_sessions().is_empty());
+
+        pending.respond(None, "end_turn", json!({"reason":"done"})).await;
+        assert_eq!(prompt.await.expect("prompt task")["success"], true);
+        session.stop(&mut move_client).await;
+        drop(move_client);
+        drop(spoke_client);
+        spoke.stop().await;
+        hub.stop().await;
+    }
+}
+
+fn seed_compacted_session(machine: &Machine, id: &str, old_text: &str) -> PathBuf {
+    let timestamp = "2026-11-30T13:00:00.000Z";
+    let session_path = machine.path(&format!("sessions/{timestamp}_{id}.jsonl"));
+    let cwd = path_text(&machine.path("work"));
+    let entries = [
+        json!({"type":"session","version":3,"id":id,"timestamp":timestamp,"cwd":cwd}),
+        json!({"type":"message","id":"e1","parentId":null,"timestamp":timestamp,"message":{"role":"user","content":[{"type":"text","text":old_text}],"timestamp":1796043600000_i64}}),
+        json!({"type":"message","id":"e2","parentId":"e1","timestamp":timestamp,"message":{"role":"assistant","content":[{"type":"text","text":"Old answer"}],"api":"headless-faux","provider":"headless-faux","model":"headless-faux-1","timestamp":1796043600000_i64,"stopReason":"stop"}}),
+        json!({"type":"message","id":"e3","parentId":"e2","timestamp":timestamp,"message":{"role":"user","content":[{"type":"text","text":"Kept question"}],"timestamp":1796043600000_i64}}),
+        json!({"type":"message","id":"e4","parentId":"e3","timestamp":timestamp,"message":{"role":"assistant","content":[{"type":"text","text":"Kept answer"}],"api":"headless-faux","provider":"headless-faux","model":"headless-faux-1","timestamp":1796043600000_i64,"stopReason":"stop"}}),
+        json!({"type":"compaction","id":"e5","parentId":"e4","timestamp":timestamp,"summary":"Summary of old work","firstKeptEntryId":"e3","tokensBefore":1000}),
+        json!({"type":"message","id":"e6","parentId":"e5","timestamp":timestamp,"message":{"role":"user","content":[{"type":"text","text":"New question"}],"timestamp":1796043600000_i64}}),
+        json!({"type":"message","id":"e7","parentId":"e6","timestamp":timestamp,"message":{"role":"assistant","content":[{"type":"text","text":"New answer"}],"api":"headless-faux","provider":"headless-faux","model":"headless-faux-1","timestamp":1796043600000_i64,"stopReason":"stop"}}),
+    ];
+    let transcript = entries.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n";
+    std::fs::write(&session_path, transcript).expect("write compacted transcript");
+    pi_coding_agent::core::session_control_db::write_session_metadata(
+        pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&machine.path("state"))),
+        &pi_coding_agent::core::session_control_db::WritableSessionMetadata {
+            session_path: path_text(&session_path).into(),
+            id: id.into(),
+            cwd: cwd.into(),
+            name: Some("Compacted fixture".into()),
+            parent_session_path: None,
+            archived_at: None,
+            is_archived: None,
+            is_subagent: Some(false),
+            subagent_name: None,
+            model_provider: Some("headless-faux".to_owned()),
+            model_id: Some("headless-faux-1".to_owned()),
+            thinking_level: Some("off".to_owned()),
+            created_at: timestamp.into(),
+            modified_at: timestamp.into(),
+            message_count: entries.len() as i64 - 1,
+            first_message: old_text.into(),
+        },
+    )
+    .expect("index compacted transcript");
+    session_path
+}
+
+async fn mixed_tail_move(hub_engine: Engine, spoke_engine: Engine) {
+    let model = Model::new().await;
+    let mut hub_machine = Machine::new(hub_engine, "hub-id", model.endpoint, None);
+    hub_machine.set_move_limit("2000");
+    let spoke_machine = Machine::new(spoke_engine, "spoke-id", model.endpoint, Some(&hub_machine));
+    let old_text = format!("Old question {}", "x".repeat(3000));
+    let compacted_path = seed_compacted_session(&hub_machine, "123e4567-e89b-12d3-a456-426614174006", &old_text);
+    let uncompacted_path = seed_movable_session(
+        &hub_machine,
+        "123e4567-e89b-12d3-a456-426614174007",
+        &format!("Long question {}", "x".repeat(3000)),
+    );
+    let (hub, mut client) = hub_machine.start_daemon().await;
+    let (spoke, spoke_client) = spoke_machine.start_daemon().await;
+    wait_online(&mut client, "spoke-id").await;
+
+    let moved = client
+        .checked(
+            "move_session",
+            json!({"sessionId":"123e4567-e89b-12d3-a456-426614174006","toHostId":"spoke-id"}),
+        )
+        .await;
+    assert_eq!(moved["mode"], "tail");
+    assert_eq!(moved["olderHistory"]["hostId"], "hub-id");
+    assert_eq!(
+        moved["olderHistory"]["sessionId"],
+        "123e4567-e89b-12d3-a456-426614174006"
+    );
+    assert_eq!(
+        moved["olderHistory"]["sessionPath"],
+        format!("{}.zst", compacted_path.display())
+    );
+    let target_path = PathBuf::from(moved["targetSessionPath"].as_str().expect("tail target path"));
+    let target_text = std::fs::read_to_string(&target_path).expect("read moved tail");
+    let entries = target_text
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("tail entry JSON"))
+        .collect::<Vec<_>>();
+    assert_eq!(entries[0]["id"], "123e4567-e89b-12d3-a456-426614174006");
+    assert_eq!(entries[1]["type"], "custom");
+    assert_eq!(entries[1]["customType"], "older_history");
+    assert_eq!(entries[1]["data"]["hostId"], "hub-id");
+    assert_eq!(entries[2]["id"], "e3");
+    assert_eq!(entries[2]["parentId"], entries[1]["id"]);
+    assert_eq!(
+        entries
+            .iter()
+            .filter_map(|entry| entry["id"].as_str())
+            .skip(2)
+            .collect::<Vec<_>>(),
+        vec!["e3", "e4", "e5", "e6", "e7"]
+    );
+    assert!(target_text.contains("Summary of old work"));
+    assert!(target_text.contains("Kept question"));
+    assert!(!target_text.contains("Old question"));
+
+    let refused = client
+        .request(
+            "move_session",
+            json!({"sessionId":"123e4567-e89b-12d3-a456-426614174007","toHostId":"spoke-id"}),
+        )
+        .await;
+    assert_eq!(refused["success"], false);
+    assert_eq!(refused["error"]["code"], "no_compaction");
+    assert!(uncompacted_path.exists());
+
+    drop(client);
+    drop(spoke_client);
+    spoke.stop().await;
+    hub.stop().await;
+    drop(model);
+}
+
+#[tokio::test]
+async fn native_large_session_moves_from_its_latest_compaction_and_requires_compaction() {
+    mixed_tail_move(Engine::Native, Engine::Frozen).await;
+}
+
+#[tokio::test]
+async fn frozen_large_session_moves_from_its_latest_compaction_and_requires_compaction() {
+    mixed_tail_move(Engine::Frozen, Engine::Native).await;
 }
 
 fn tool_text(result: &Value) -> String {

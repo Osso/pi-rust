@@ -1826,6 +1826,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        hub_request: Mutex::new(None),
     };
     let (worker, runtime_id) = start_and_attach_dispatch_worker(&state, &client, &sent, &session_id, cwd).await;
 

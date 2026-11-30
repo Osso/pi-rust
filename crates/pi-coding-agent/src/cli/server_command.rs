@@ -9,6 +9,7 @@ use tokio::process::ChildStdin;
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_hub::{HubClient, ServerHub};
+use crate::cli::server_hub_requests::HubRequest;
 
 pub type ClientSend = Arc<dyn Fn(JsValue) + Send + Sync>;
 pub type SharedClient = Arc<Mutex<Client>>;
@@ -82,6 +83,7 @@ pub struct ServerState {
     pub revisions: Arc<Mutex<RevisionCounters>>,
     pub publish_updates: PublishUpdates,
     pub hub: Mutex<Option<ServerHub>>,
+    pub hub_request: Mutex<Option<HubRequest>>,
 }
 
 pub struct CommandContext<'a> {

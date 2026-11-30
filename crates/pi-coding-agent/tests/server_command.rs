@@ -67,6 +67,7 @@ async fn restore_keeps_a_session_already_reserved_by_a_client() {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        hub_request: Mutex::new(None),
     };
     restore_owned_sessions(&state).await.unwrap();
     assert!(Arc::ptr_eq(state.workers.lock().unwrap().get("s1").unwrap(), &worker));
@@ -392,6 +393,7 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
             count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }),
         hub: Mutex::new(None),
+        hub_request: Mutex::new(None),
     };
     let JsValueParts::Object(frame) = frame.into_parts() else {
         unreachable!();
@@ -622,6 +624,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        hub_request: Mutex::new(None),
     };
 
     handle_command(
@@ -699,6 +702,7 @@ async fn remote_dispatch_forwards_only_when_the_spoke_is_online() {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(Some(hub)),
+        hub_request: Mutex::new(None),
     };
 
     handle_command(parse_frame(source_frame), Arc::clone(&client), &state).await;
@@ -901,6 +905,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
         })),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(Some(hub)),
+        hub_request: Mutex::new(None),
     };
     handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
 
@@ -1096,6 +1101,7 @@ async fn list_questions_merges_local_and_cached_spoke_summaries() {
         })),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(Some(hub)),
+        hub_request: Mutex::new(None),
     };
     handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
     let actual = stringify_lossless(&JsValue::object([
@@ -1179,6 +1185,7 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(Some(hub)),
+        hub_request: Mutex::new(None),
     };
     handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
     let actual = stringify_lossless(&JsValue::object([
@@ -1285,6 +1292,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
         })),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        hub_request: Mutex::new(None),
     };
     handle_command(frame, client, &state).await;
     let responses = output.lock().expect("output lock").clone();
@@ -1345,6 +1353,8 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         json!({"id":"rename","type":"rename_session","sessionId":"rename-session","name":"  New title  "}),
         json!({"id":"rename-clear","type":"rename_session","sessionId":"rename-session","name":""}),
         json!({"id":"archive","type":"archive_session","sessionId":"archive-session"}),
+        json!({"id":"archived-list","type":"list_archived_sessions"}),
+        json!({"id":"unarchive","type":"unarchive_session","sessionId":"archive-session"}),
         json!({"id":"delete","type":"delete_session","sessionId":"delete-session"}),
         json!({"id":"answer-retry","type":"answer_question","questionId":"a1","answers":{"Name":"Alice"}}),
         json!({"id":"answer-conflict","type":"answer_question","questionId":"a1","answers":{"Name":"Bob"}}),
@@ -1353,7 +1363,10 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         let actual = run_command(frame.clone(), None).await;
         let expected = expected.get("result").expect("oracle result");
         let expected = stringify_lossless(expected);
-        let expected = if frame["type"] == "list_sessions" {
+        let expected = if matches!(
+            frame["type"].as_str(),
+            Some("list_sessions" | "list_archived_sessions" | "unarchive_session")
+        ) {
             expected.replace(
                 &source_state.path().display().to_string(),
                 &native_state.path().display().to_string(),
@@ -1367,7 +1380,7 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
             assert_agent_answer_result(&actual, accepted_answers);
             continue;
         }
-        if frame["type"] == "list_sessions" {
+        if matches!(frame["type"].as_str(), Some("list_sessions" | "list_archived_sessions")) {
             continue;
         }
         assert_admin_metadata(
@@ -1380,7 +1393,76 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         );
     }
     assert!(!native_state.path().join("sessions/delete-session.jsonl").exists());
-    assert!(native_state.path().join("sessions/archive-session.jsonl.zst").exists());
+    assert!(native_state.path().join("sessions/archive-session.jsonl").exists());
+    assert!(!native_state.path().join("sessions/archive-session.jsonl.zst").exists());
+}
+
+#[tokio::test]
+async fn archived_session_listing_omits_empty_and_resident_sessions() {
+    let source_state = tempfile::tempdir().expect("source state directory");
+    let source_agent = tempfile::tempdir().expect("source agent directory");
+    let native_state = tempfile::tempdir().expect("native state directory");
+    let native_agent = tempfile::tempdir().expect("native agent directory");
+    let settings = r#"{"supervisor":{"sessionId":"supervisor-local"}}"#;
+    for agent in [source_agent.path(), native_agent.path()] {
+        std::fs::write(agent.join("settings.json"), settings).expect("write resident session settings");
+    }
+    for root in [source_state.path(), native_state.path()] {
+        seed_ended_session(root, "archived-session");
+        seed_ended_session(root, "empty-archived-session");
+        seed_ended_session(root, "supervisor-local");
+        let db = get_control_db_path(root.display().to_string());
+        Connection::open(db.to_utf8_lossy())
+            .expect("open session database")
+            .execute(
+                "UPDATE session_metadata SET message_count = 0 WHERE session_path = ?1",
+                params![root.join("sessions/empty-archived-session.jsonl").display().to_string()],
+            )
+            .expect("mark empty archived fixture");
+        for id in ["archived-session", "empty-archived-session", "supervisor-local"] {
+            pi_coding_agent::core::session_archive_storage::archive_persisted_session(
+                &db,
+                &JsString::from(root.join(format!("sessions/{id}.jsonl")).display().to_string()),
+            )
+            .expect("archive listing fixture");
+        }
+    }
+
+    let state_env_name = pi_coding_agent::config::env_state_dir();
+    let agent_env_name = pi_coding_agent::config::env_agent_dir();
+    let source_env = [
+        (
+            state_env_name.as_str(),
+            OsString::from(source_state.path().display().to_string()),
+        ),
+        (
+            agent_env_name.as_str(),
+            OsString::from(source_agent.path().display().to_string()),
+        ),
+    ];
+    let native_env = [
+        (state_env_name, native_state.path().display().to_string()),
+        (agent_env_name, native_agent.path().display().to_string()),
+    ];
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let _environment = EnvironmentGuard::new(&native_env);
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    let frame = json!({"id":"archived-list","type":"list_archived_sessions"});
+    let expected = source_request(&mut source, &json!({"id":1,"frame":frame}));
+    let expected = stringify_lossless(expected.get("result").expect("oracle result"));
+    let expected = expected.replace(
+        &source_state.path().display().to_string(),
+        &native_state.path().display().to_string(),
+    );
+    let actual = run_command(frame, None).await;
+    assert_eq!(actual, expected);
+    let value: Value = serde_json::from_str(&actual).expect("decode archived list response");
+    assert_eq!(value["data"]["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(value["data"]["sessions"][0]["sessionId"], "archived-session");
 }
 
 fn assert_admin_metadata(
@@ -1401,6 +1483,11 @@ fn assert_admin_metadata(
             "archive-session",
             source_state.join("sessions/archive-session.jsonl.zst"),
             native_state.join("sessions/archive-session.jsonl.zst"),
+        ),
+        "unarchive_session" => (
+            "archive-session",
+            source_state.join("sessions/archive-session.jsonl"),
+            native_state.join("sessions/archive-session.jsonl"),
         ),
         _ => (
             "delete-session",
@@ -1498,6 +1585,8 @@ async fn session_admin_error_responses_match_frozen_handlers() {
     );
     for frame in [
         json!({"id":"invalid-name","type":"rename_session","sessionId":"missing","name":42}),
+        json!({"id":"invalid-unarchive","type":"unarchive_session","sessionId":42}),
+        json!({"id":"missing-unarchive","type":"unarchive_session","sessionId":"missing"}),
         json!({"id":"missing-rename","type":"rename_session","sessionId":"missing","name":"Title"}),
         json!({"id":"missing-archive","type":"archive_session","sessionId":"missing"}),
         json!({"id":"db-rename-failure","type":"rename_session","sessionId":"rename-db-failure","name":"Title"}),

@@ -13,4 +13,13 @@ Frozen contract: `4f9e6f8a4` plus deleted-control-data delta `04c240459`, `sessi
 
 Deletion diagnostics match Node's Linux executable handling, including executable text without a shebang. Stderr is capped at 200 UTF-16 units before trimming/first-line selection. Public error values and JSON serialization preserve lone surrogate units; only final terminal stderr encoding replaces them as Node does.
 
-Proof and remaining limits: [archive trace](../porting/traceability/session-archive.md), [delete trace](../porting/traceability/session-delete.md).
+## Server archived-session administration
+
+- [ ] `list_archived_sessions` returns at most 500 archived sessions with messages, in frozen order and shape; it excludes resident sessions, empty sessions, and IDs already visible in the active session inventory.
+- [ ] Archived summaries include health defaults, `ended` status, `eligibleToReceive: false`, `owner: external`, and no attachment.
+- [ ] `unarchive_session` validates `sessionId`, reports `not_found` for an unavailable archived ID, restores the transcript and metadata, publishes updates, and returns the restored session summary.
+- [ ] Unarchive failures return `unarchive_failed` without claiming success.
+
+Tests: `crates/pi-coding-agent/tests/server_command.rs` compares frozen command frames and metadata for archive/list/unarchive, and covers list filtering and unarchive validation.
+
+Proof and remaining limits: [archive trace](../porting/traceability/session-archive.md), [server admin trace](../porting/traceability/server-session-admin.md), [delete trace](../porting/traceability/session-delete.md).
