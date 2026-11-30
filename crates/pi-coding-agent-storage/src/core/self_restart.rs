@@ -260,6 +260,23 @@ fn report_systemd_environment_error(error: impl std::fmt::Display) {
     ));
 }
 
+/// Frozen default `env = process.env`: consumes the request and deletes its keys from the
+/// process environment, so children of the restarted Pi do not inherit the handoff.
+pub fn consume_process_self_restart_request(current_pid: u32, parent_pid: u32) -> Option<SelfRestartHandoff> {
+    let mut env: BTreeMap<String, String> = pi_js_compat::process_env::vars().into_iter().collect();
+    let handoff = consume_self_restart_request(&mut env, current_pid, parent_pid);
+    for key in [
+        ENV_SELF_RESTART_REQUEST,
+        ENV_SELF_RESTART_SESSION,
+        ENV_SELF_RESTART_PROMPT,
+        ENV_SELF_RESTART_OLD_PID,
+        ENV_SELF_RESTART_INTERRUPTED_RUN,
+    ] {
+        pi_js_compat::process_env::remove(key);
+    }
+    handoff
+}
+
 /// Reads and removes the self-restart request from the environment.
 pub fn consume_self_restart_request(
     env: &mut BTreeMap<String, String>,

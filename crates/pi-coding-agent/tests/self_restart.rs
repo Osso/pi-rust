@@ -1,4 +1,6 @@
 //! `core/self-restart.ts` behavioral tests.
+#[path = "support/env_probe.rs"]
+mod env_probe;
 
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use std::collections::BTreeMap;
@@ -13,8 +15,8 @@ use pi_coding_agent::core::self_restart::{
     ENV_SELF_RESTART_INTERRUPTED_RUN, ENV_SELF_RESTART_OLD_PID, ENV_SELF_RESTART_PROMPT, ENV_SELF_RESTART_REQUEST,
     ENV_SELF_RESTART_SESSION, RestartEnvironment, SelfRestartDependencies, SelfRestartHandoff, SelfRestartRequest,
     SelfRestartWaitDependencies, append_self_restart_notice, apply_self_restart_request, build_self_restart_env,
-    consume_self_restart_request, get_self_restart_args, parse_systemd_environment, restart_current_process,
-    spawn_self_restart, wait_for_self_restart_parent_exit,
+    consume_process_self_restart_request, consume_self_restart_request, get_self_restart_args,
+    parse_systemd_environment, restart_current_process, spawn_self_restart, wait_for_self_restart_parent_exit,
 };
 use pi_coding_agent::core::session_manager::{SessionManager, load_entries_from_file};
 
@@ -712,3 +714,43 @@ async fn can_return_immediately_after_spawning_the_restarted_child() {
 // Shared support is compiled once per integration target.
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;
+
+/// Frozen `consumeSelfRestartRequest()` deletes the keys from `process.env`, so children of the
+/// restarted Pi (shell tools, subagents) never inherit the handoff.
+#[test]
+fn consuming_the_process_request_removes_it_from_the_child_environment() {
+    // The process environment overlay is global; mutate it only inside an isolated child.
+    env_probe::run_probe(
+        "process_restart_request_probe_child",
+        &[] as &[(&str, std::ffi::OsString)],
+    );
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn process_restart_request_probe_child() {
+    use pi_js_compat::process_env;
+    if !env_probe::in_probe() {
+        return;
+    }
+    let session = "/tmp/restart-session.jsonl";
+    process_env::set("PI_SELF_RESTART_REQUEST", "1");
+    process_env::set("PI_SELF_RESTART_SESSION", session);
+    process_env::set("PI_SELF_RESTART_PROMPT", "continue");
+    process_env::set("PI_SELF_RESTART_OLD_PID", "4242");
+    process_env::set("PI_SELF_RESTART_INTERRUPTED_RUN", "1");
+
+    let handoff = consume_process_self_restart_request(4242, 1).expect("own restart handoff");
+
+    assert_eq!(handoff.session_file, session);
+    for key in [
+        "PI_SELF_RESTART_REQUEST",
+        "PI_SELF_RESTART_SESSION",
+        "PI_SELF_RESTART_PROMPT",
+        "PI_SELF_RESTART_OLD_PID",
+        "PI_SELF_RESTART_INTERRUPTED_RUN",
+    ] {
+        assert_eq!(process_env::get(key), None, "{key}");
+        assert!(!process_env::vars().iter().any(|(name, _)| name == key), "{key}");
+    }
+}

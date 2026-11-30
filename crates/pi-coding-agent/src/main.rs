@@ -72,7 +72,7 @@ use crate::core::resource_loader::{DefaultResourceLoaderOptions, InlineExtension
 use crate::core::sdk::{CreateAgentSessionOptions, NoTools};
 use crate::core::self_restart::{
     SelfRestartHandoff, SelfRestartWaitDependencies, append_self_restart_notice, apply_self_restart_request,
-    consume_self_restart_request, resolve_restart_interrupted_tool_calls, wait_for_self_restart_parent_exit,
+    consume_process_self_restart_request, resolve_restart_interrupted_tool_calls, wait_for_self_restart_parent_exit,
 };
 use crate::core::session_control_db::{
     claim_latest_incoming_message, get_control_db_path, prepare_control_db_for_self_restart,
@@ -2192,11 +2192,10 @@ async fn handle_main_cli_commands(
 
 async fn prepare_restart_handoff(args: &[String]) -> Result<(Args, Option<SelfRestartHandoff>), CallbackError> {
     let mut parsed = parse_args(args);
-    let mut env: BTreeMap<String, String> = pi_js_compat::process_env::vars().into_iter().collect();
     let handoff = if parsed.no_supervisor == Some(true) {
         None
     } else {
-        consume_self_restart_request(&mut env, std::process::id(), parent_process_id())
+        consume_process_self_restart_request(std::process::id(), parent_process_id())
     };
     apply_self_restart_request(&mut parsed, handoff.as_ref());
     wait_for_self_restart_parent_exit(handoff.as_ref(), &SelfRestartWaitDependencies::default()).await;
