@@ -32,3 +32,5 @@ The TS now checks `child.pid` immediately after `spawn()` and logs a failure if 
 ## Re-pin `e731bb033` audit (2026-11-26)
 
 **VERIFIED (frozen source diff + Rust tests):** session shutdown returns when `getSessionFile()` is absent or `existsSync(sessionFile)` is false. Rust checks the transcript path before it calls the indexer. `skips_missing_transcripts_and_launches_for_existing_files` passes and records zero launches for a missing file and one for an existing file; `claude_memory_session_end_skips_ephemeral_sessions` passes 1/1.
+
+Bug hunt 2026-11-29: (1) the index helper is reaped off-thread after it exits (Node child watcher), so no zombie stays. Proof: `reaps_the_index_helper_after_it_exits`. (2) With XDG_CACHE_HOME unset, the log directory comes from `os.homedir()` (HOME, else passwd). Covered by node_os homedir tests. Gap: the frozen synchronous "spawn ... started no process" log line is a Node pid quirk. The Rust log keeps only the ENOENT spawn error.

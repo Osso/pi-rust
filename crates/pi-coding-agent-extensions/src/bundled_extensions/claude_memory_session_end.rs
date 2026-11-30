@@ -2,7 +2,7 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use pi_js_compat::js_format;
@@ -69,9 +69,14 @@ fn launch_index_if_transcript_exists(
 }
 
 fn launch_index(session_path: &JsString) -> Result<(), HandlerError> {
-    let cache_home = process_env::get("XDG_CACHE_HOME")
-        .unwrap_or_else(|| format!("{}/.cache", pi_js_compat::process_env::get("HOME").unwrap_or_default()));
-    let log_path = Path::new(&cache_home).join("claude-memory").join("pi-index.log");
+    let cache_home = match process_env::get("XDG_CACHE_HOME") {
+        Some(cache_home) => PathBuf::from(cache_home),
+        None => {
+            let home = pi_js_compat::node_os::homedir().map_err(|error| HandlerError::new(error.message.clone()))?;
+            PathBuf::from(encode_node_utf8(&home)).join(".cache")
+        }
+    };
+    let log_path = cache_home.join("claude-memory").join("pi-index.log");
     launch_index_with(session_path, CLAUDE_MEMORY, &log_path)
 }
 
@@ -104,8 +109,9 @@ fn launch_index_with(session_path: &JsString, executable: &str, log_path: &Path)
             .spawn()
     };
     match spawn {
-        Ok(child) => {
-            drop(child);
+        Ok(mut child) => {
+            // Node's child watcher reaps an unref'd child when it exits; wait off-thread so it never lingers as a zombie.
+            std::thread::spawn(move || child.wait());
             Ok(())
         }
         Err(error) => {
@@ -172,6 +178,26 @@ mod tests {
         let log = fs::read_to_string(&log_path).unwrap();
         assert!(log.contains("starting index-file for session /tmp/pi fixture/session.jsonl"));
         assert!(log.contains("] starting index-file"));
+    }
+
+    #[test]
+    fn reaps_the_index_helper_after_it_exits() {
+        let temp = TempDir::new().unwrap();
+        let pid_path = temp.path().join("pid");
+        let script = write_script(temp.path(), &format!("#!/bin/sh\necho $$ > '{}'\n", pid_path.display()));
+        let log_path = temp.path().join("claude-memory/pi-index.log");
+
+        launch_index_with(&"/tmp/session.jsonl".into(), &script, &log_path).unwrap();
+
+        let reaped = (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            let Ok(pid) = fs::read_to_string(&pid_path) else {
+                return false;
+            };
+            // A zombie keeps its /proc entry; only a reaped child disappears.
+            !Path::new(&format!("/proc/{}", pid.trim())).exists()
+        });
+        assert!(reaped, "exited index helper must not remain a zombie");
     }
 
     #[test]

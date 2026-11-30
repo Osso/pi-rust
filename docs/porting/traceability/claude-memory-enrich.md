@@ -27,3 +27,5 @@ The TS delta changes type-import ordering and block formatting only; output chun
 ## Re-pin e731bb033 delta
 
 **VERIFIED (pinned source diff + AGENTS.md parity bar):** e731bb033 adds a child-stdin error listener to record `EPIPE`; OS/runtime pipe failures remain an approved gap, so this edge is not ported.
+
+Bug hunt 2026-11-29: helper stdout is trimmed with JS `trim()`, so BOM-prefixed JSON parses. Proof: `bom_prefixed_enrichment_json_is_trimmed_like_js`.

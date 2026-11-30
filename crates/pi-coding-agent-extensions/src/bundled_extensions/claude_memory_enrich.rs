@@ -103,7 +103,7 @@ fn is_hook_output(value: &Value) -> bool {
 
 /// `parseAdditionalContext`.
 pub fn parse_additional_context(stdout: &str) -> Result<Option<JsString>, HandlerError> {
-    let trimmed = stdout.trim();
+    let trimmed = pi_js_compat::string::js_trim(stdout);
     if trimmed.is_empty() {
         return Ok(None);
     }
@@ -239,6 +239,16 @@ fn spawn_error_message(command: &str, error: &std::io::Error) -> pi_js_compat::j
 #[cfg(test)]
 mod lossless_tests {
     use super::*;
+    #[test]
+    fn bom_prefixed_enrichment_json_is_trimmed_like_js() {
+        let extra = parse_additional_context(
+            "\u{feff}{\"hookSpecificOutput\":{\"additionalContext\":\"Project uses Rust\"}}\n",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(extra, "Project uses Rust");
+    }
+
     #[test]
     fn enrichment_json_and_prompt_injection_retain_raw_units() {
         let extra = parse_additional_context(r#"{"hookSpecificOutput":{"additionalContext":"x\ud800"}}"#)
