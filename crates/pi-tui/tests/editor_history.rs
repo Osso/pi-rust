@@ -405,3 +405,22 @@ fn undo_after_accepting_an_identical_match_restores_the_draft_cursor() {
     assert_eq!(editor.get_text(), "abc");
     assert_eq!(cursor(&editor), (0, 2));
 }
+
+/// Frozen `cancelHistorySearch` restores the draft without installing the selected entry.
+#[test]
+fn cancelling_reverse_search_reports_only_the_restored_draft() {
+    let (mut editor, _) = editor();
+    editor.add_to_history("!echo hello");
+    let changes = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let seen = std::rc::Rc::clone(&changes);
+    editor.on_change = Some(std::rc::Rc::new(move |text: &JsString| {
+        seen.borrow_mut().push(text.to_utf8_lossy())
+    }));
+    send(&mut editor, "\x12");
+    send(&mut editor, "e");
+    changes.borrow_mut().clear();
+    send(&mut editor, "\x1b");
+    assert!(!editor.is_history_search_active());
+    assert_eq!(editor.get_text(), "");
+    assert_eq!(*changes.borrow(), vec![String::new()]);
+}

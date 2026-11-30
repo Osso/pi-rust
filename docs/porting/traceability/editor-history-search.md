@@ -19,3 +19,4 @@ Source: `packages/tui/src/components/editor-history-search.ts` (29 lines). Rust:
 | Empty/no match leaves text unchanged | Return owned input unchanged | highlight tests |
 
 Rust uses `JsString` so slice offsets and ANSI output retain UTF-16 behavior. Case conversion uses Rust Unicode lowercase, not JavaScript locale services; see the editor traceability note on locale folding.
+- Bug-hunt fix (w47): cancelling reverse search restores the draft without first installing the selected entry (one `onChange`). Test `cancelling_reverse_search_reports_only_the_restored_draft`.

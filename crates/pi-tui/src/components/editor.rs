@@ -723,8 +723,9 @@ impl Editor {
     }
 
     fn cancel_history_search(&mut self) {
-        let draft = self.history_search_draft.take();
-        self.accept_history_search();
+        let draft = self.history_search_draft.clone();
+        self.exit_history_search();
+        self.tui.request_render();
         if let Some(draft) = draft {
             self.state = draft;
             self.preferred_visual_col = None;
