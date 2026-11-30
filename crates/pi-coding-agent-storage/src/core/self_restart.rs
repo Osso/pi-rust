@@ -3,6 +3,7 @@
 use pi_ai::request::CallbackError;
 use pi_js_compat::js_json::{JsObject, JsValue};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
+use pi_js_compat::number::is_safe_integer;
 mod native_execve;
 
 use std::collections::BTreeMap;
@@ -310,11 +311,6 @@ pub fn consume_self_restart_request(
         old_pid,
         interrupted_run: Some(interrupted_run),
     })
-}
-
-fn is_safe_integer(value: f64) -> bool {
-    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-    value.is_finite() && value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER
 }
 
 /// Wait dependencies for [`wait_for_self_restart_parent_exit`].

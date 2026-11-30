@@ -1,6 +1,7 @@
 //! Port of `packages/coding-agent/src/architect/main.ts`.
 //!
 
+use pi_js_compat::number::is_safe_integer;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -192,10 +193,6 @@ pub fn complete_sent_architect_request(
         return Ok(());
     }
     observer.complete_request(request_id as i64, &input.to_session_id)
-}
-
-fn is_safe_integer(value: f64) -> bool {
-    value.is_finite() && value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0
 }
 
 /// One outbound session message observed by the mailbox extension.

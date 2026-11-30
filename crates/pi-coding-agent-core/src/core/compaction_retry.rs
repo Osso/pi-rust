@@ -97,7 +97,10 @@ fn parse_retry_hint_after_prefix(units: &[u16], mut index: usize) -> Option<(f64
 }
 
 fn skip_js_whitespace(units: &[u16], mut index: usize) -> usize {
-    while units.get(index).is_some_and(|unit| is_js_whitespace(*unit)) {
+    while units
+        .get(index)
+        .is_some_and(|unit| pi_js_compat::string::is_js_whitespace_unit(*unit))
+    {
         index += 1;
     }
     index
@@ -123,14 +126,6 @@ fn ascii_lowercase(unit: u16) -> u16 {
 
 fn is_ascii_digit_or_dot(unit: u16) -> bool {
     (u16::from(b'0')..=u16::from(b'9')).contains(&unit) || unit == u16::from(b'.')
-}
-
-fn is_js_whitespace(unit: u16) -> bool {
-    matches!(
-        unit,
-        0x0009..=0x000D | 0x0020 | 0x00A0 | 0x1680 | 0x2000..=0x200A | 0x2028 | 0x2029 | 0x202F | 0x205F
-            | 0x3000 | 0xFEFF
-    )
 }
 
 fn parse_js_decimal(units: &[u16]) -> f64 {

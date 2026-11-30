@@ -1,3 +1,4 @@
+use pi_js_compat::number::is_safe_integer;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -395,10 +396,6 @@ fn positive_integer(value: f64) -> Option<f64> {
         return None;
     }
     Some(value)
-}
-
-fn is_safe_integer(value: f64) -> bool {
-    value.is_finite() && value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER
 }
 
 fn positive_counter(value: u64) -> Option<f64> {

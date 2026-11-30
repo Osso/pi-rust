@@ -1,5 +1,6 @@
 //! Coding-agent prompt templates (`core/prompt-templates.ts`).
 
+use pi_js_compat::string::is_js_whitespace_unit;
 use std::fs;
 
 use pi_js_compat::js_json::{JsValue, encode_node_utf8};
@@ -49,7 +50,7 @@ pub fn parse_command_args(args_string: impl Into<JsString>) -> Vec<JsString> {
                 quote = Some(unit);
                 in_arg = true;
             }
-            None if char::from_u32(u32::from(unit)).is_some_and(is_js_whitespace) => {
+            None if is_js_whitespace_unit(unit) => {
                 if in_arg {
                     args.push(std::mem::take(&mut current));
                     in_arg = false;
@@ -86,23 +87,6 @@ fn has_matching_quote(units: &[u16], opening_index: usize, quote: u16) -> bool {
         index += 1;
     }
     false
-}
-
-fn is_js_whitespace(character: char) -> bool {
-    matches!(
-        character,
-        '\u{0009}'..='\u{000D}'
-            | '\u{0020}'
-            | '\u{00A0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202F}'
-            | '\u{205F}'
-            | '\u{3000}'
-            | '\u{FEFF}'
-    )
 }
 
 /// Substitutes `$1`, `$@`, `$ARGUMENTS`, defaults, and bash-style slices.
@@ -409,7 +393,7 @@ pub fn expand_prompt_template(text: impl Into<JsString>, templates: &[PromptTemp
     let end = units
         .iter()
         .skip(1)
-        .position(|unit| char::from_u32(u32::from(*unit)).is_some_and(is_js_whitespace))
+        .position(|unit| is_js_whitespace_unit(*unit))
         .map_or(units.len(), |index| index + 1);
     let name = JsString::from_utf16(units[1..end].to_vec());
     let Some(template) = templates.iter().find(|template| name == template.name) else {

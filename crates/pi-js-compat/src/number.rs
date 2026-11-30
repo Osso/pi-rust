@@ -25,6 +25,11 @@ pub fn js_slice_index(index: f64, length: usize) -> usize {
     js_math_max(0.0, js_math_min(relative, length as f64)) as usize
 }
 
+/// ECMAScript `Number.isSafeInteger`.
+pub fn is_safe_integer(value: f64) -> bool {
+    value.is_finite() && value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0
+}
+
 /// ECMAScript Math.round: ties toward +Infinity, preserving negative zero.
 pub fn math_round(value: f64) -> f64 {
     if !value.is_finite() || value == 0.0 {
