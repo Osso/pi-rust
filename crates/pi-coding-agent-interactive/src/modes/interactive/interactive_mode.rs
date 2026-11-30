@@ -20613,8 +20613,43 @@ mod ui_tests {
             .await;
     }
 
+    /// Runs in a child with a private TMPDIR, so share tests in other processes cannot
+    /// make the leaked-directory check race.
+    #[cfg(unix)]
+    #[test]
+    fn share_command_creates_a_gist_and_reports_the_viewer_url() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "modes::interactive::interactive_mode::ui_tests::share_command_viewer_url_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("PI_SHARE_URL_CHILD", "1")
+            .env("TMPDIR", sandbox.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "stdout {}\nstderr {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let leaked: Vec<_> = std::fs::read_dir(sandbox.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("pi-share-"))
+            .collect();
+        assert!(leaked.is_empty(), "share temp directories remain: {leaked:?}");
+    }
+
     #[tokio::test(flavor = "current_thread")]
-    async fn share_command_creates_a_gist_and_reports_the_viewer_url() {
+    #[ignore = "child process probe"]
+    async fn share_command_viewer_url_child() {
+        if std::env::var_os("PI_SHARE_URL_CHILD").is_none() {
+            return;
+        }
         let local = tokio::task::LocalSet::new();
         local
             .run_until(async {
@@ -20654,13 +20689,6 @@ mod ui_tests {
                     rendered.contains("Gist: https://gist.github.com/alice/abc123"),
                     "{rendered:?}"
                 );
-                let temp_dir = encode_node_utf8(&pi_js_compat::node_os::tmpdir());
-                let leaked: Vec<_> = std::fs::read_dir(temp_dir)
-                    .unwrap()
-                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                    .filter(|name| name.starts_with("pi-share-"))
-                    .collect();
-                assert!(leaked.is_empty(), "share temp directories remain: {leaked:?}");
             })
             .await;
     }
