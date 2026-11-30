@@ -8157,6 +8157,12 @@ impl InteractiveMode {
             }
         });
 
+        if !self.options.migrated_providers.is_empty() {
+            self.show_warning(
+                JsString::from("Migrated credentials to auth.json: ")
+                    + JsString::join(self.options.migrated_providers.iter().cloned(), ", "),
+            );
+        }
         if let Some(message) = self
             .options
             .model_fallback_message

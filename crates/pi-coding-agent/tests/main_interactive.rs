@@ -259,6 +259,28 @@ fn interactive_startup_shows_unrestorable_model_reason() {
 }
 
 #[test]
+fn interactive_startup_reports_migrated_credentials() {
+    let fixture = fixture();
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        r#"{"apiKeys":{"openai":"sk-old","anthropic":"sk-ant-old"}}"#,
+    )
+    .expect("legacy settings");
+    let outcome = run_under_pty(
+        &fixture,
+        &[],
+        &agent_environment(&fixture),
+        &double_ctrl_c("to show full startup help and loaded resources."),
+    );
+    let text = visible(&outcome.stdout);
+    assert_eq!(outcome.code, 0, "stdout:\n{text:?}");
+    assert!(
+        text.contains("Migrated credentials to auth.json: openai, anthropic"),
+        "stdout:\n{text:?}"
+    );
+}
+
+#[test]
 fn interactive_mode_starts_the_tui_and_exits_on_double_ctrl_c() {
     let fixture = fixture();
     let outcome = run_under_pty(
