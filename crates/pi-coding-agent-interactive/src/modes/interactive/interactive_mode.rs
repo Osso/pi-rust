@@ -59,8 +59,10 @@ use crate::core::model_resolver::{find_exact_model_reference_match, resolve_mode
 use crate::core::multi_agent_store::{AgentLifecycle, AgentSnapshot, MultiAgentStore, lifecycle_name};
 use crate::core::permissions::presets::{SandboxProfileName, SandboxProfileScope};
 use crate::core::runtime_message_markers::{RuntimeMessageMarker, is_duplicate_turn_assistant_message};
+use crate::core::session_archive_storage::is_archived_session_file;
 use crate::core::session_control_db::{ControlDbError, ControlDbErrorKind};
 use crate::core::session_manager::{CompactionEntry, KnownSessionEntry, SessionEntry, SessionManager};
+use crate::core::session_transcript::read_session_transcript_path;
 use crate::core::settings_manager::TreeFilterMode;
 use crate::core::source_info::{SourceInfo, SourceScope};
 use crate::core::trust_manager::ProjectTrustStore;
@@ -3222,10 +3224,11 @@ fn is_complete_jsonl_file(path: &JsString) -> std::io::Result<bool> {
 
 /// Reads a child agent transcript for the selected-agent view.
 pub fn read_child_transcript(path: &JsString, session_dir: &JsString) -> Option<Vec<AgentMessage>> {
-    if !std::path::Path::new(&encode_node_utf8(path)).exists() {
+    let path = read_session_transcript_path(path);
+    if !Path::new(&encode_node_utf8(&path)).exists() {
         return None;
     }
-    let manager = SessionManager::open(path, Some(session_dir), None).ok()?;
+    let manager = SessionManager::open_read_only(&path, Some(session_dir)).ok()?;
     Some(manager.build_session_context().messages)
 }
 
@@ -4282,7 +4285,12 @@ impl InteractiveMode {
 
     /// `openChildAgentView`.
     fn open_child_agent_view(&self, agent: &AgentSnapshot) -> Result<bool, CallbackError> {
-        let transcript_path = agent.transcript.as_ref().and_then(|transcript| transcript.path.clone());
+        let transcript_path = agent
+            .transcript
+            .as_ref()
+            .and_then(|transcript| transcript.path.as_ref())
+            .filter(|path| !path.is_empty())
+            .map(read_session_transcript_path);
         self.clear_child_agent_view();
         let live_session = self.find_live_child_agent_session(&agent.id)?;
         let live_event_subscription = live_session.as_ref().and_then(|session| {
@@ -4323,7 +4331,7 @@ impl InteractiveMode {
             return Ok(true);
         }
         let session_dir = self.session().session_manager().get_session_dir().to_owned();
-        match SessionManager::open(path, Some(&session_dir), None) {
+        match SessionManager::open_read_only(path, Some(&session_dir)) {
             Ok(manager) => {
                 if let Some(view) = self.child_view.borrow_mut().as_mut() {
                     view.session_manager = Some(Arc::new(std::sync::Mutex::new(manager)));
@@ -4462,12 +4470,11 @@ impl InteractiveMode {
         if self.child_view.borrow().is_none() || !self.selected_child_view_matches() {
             return Ok(());
         }
-        let Some(path) = self
-            .child_view
-            .borrow()
-            .as_ref()
-            .and_then(|view| view.transcript_path.clone())
-        else {
+        let Some(path) = self.child_view.borrow_mut().as_mut().and_then(|view| {
+            let path = read_session_transcript_path(view.transcript_path.as_ref()?);
+            view.transcript_path = Some(path.clone());
+            Some(path)
+        }) else {
             return Ok(());
         };
         if !Path::new(&encode_node_utf8(&path)).exists() {
@@ -4481,12 +4488,12 @@ impl InteractiveMode {
             }
             return Ok(());
         }
-        if !is_complete_jsonl_file(&path).unwrap_or(false) {
+        if !is_archived_session_file(&path) && !is_complete_jsonl_file(&path).unwrap_or(false) {
             self.retry_selected_agent_transcript_reload();
             return Ok(());
         }
         let session_dir = self.session().session_manager().get_session_dir().to_owned();
-        let Ok(manager) = SessionManager::open(&path, Some(&session_dir), None) else {
+        let Ok(manager) = SessionManager::open_read_only(&path, Some(&session_dir)) else {
             self.retry_selected_agent_transcript_reload();
             return Ok(());
         };
@@ -22401,6 +22408,126 @@ mod ui_tests {
                 assert!(mode.transcript_tail_container.borrow().children().is_empty());
                 assert_eq!(mode.chat_container.borrow().children().len(), 1);
                 assert!(chat_text(&mode).contains("streamed answer"));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn child_transcript_view_leaves_legacy_jsonl_unchanged() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = test_store();
+                let (mode, _terminal, _faux, temp) = build_mode_with_store(Arc::clone(&store)).await;
+                let path = temp.path().join("legacy-child.jsonl");
+                let timestamp = "2026-06-27T00:00:00.000Z";
+                let header = serde_json::json!({
+                    "type": "session", "version": 2, "id": "00000000-0000-7000-8000-000000000001",
+                    "timestamp": timestamp, "cwd": temp.path(),
+                });
+                let entry = |id: &str, parent_id: Option<&str>, text: &str| {
+                    serde_json::json!({
+                        "type": "message", "id": id, "parentId": parent_id, "timestamp": timestamp,
+                        "message": {"role": "user", "content": text, "timestamp": 0},
+                    })
+                };
+                let original = format!("{header}\n{}\n", entry("abcdef12", None, "legacy child prompt"));
+                std::fs::write(&path, &original).expect("write legacy child transcript");
+                spawn_agent(&store, "Child", Some(1), Some(&js_path(&path)), None);
+                let _events = start(&mode).await;
+
+                assert!(mode.select_agent_slot(1).unwrap());
+                let chat = chat_text(&mode);
+                assert!(chat.contains("legacy child prompt"), "{chat:?}");
+                assert_eq!(
+                    std::fs::read_to_string(&path).unwrap(),
+                    original,
+                    "opening the view rewrote the transcript"
+                );
+
+                let updated = format!(
+                    "{original}{}\n",
+                    entry("abcdef13", Some("abcdef12"), "updated child prompt")
+                );
+                std::fs::write(&path, &updated).expect("update legacy child transcript");
+                mode.reload_selected_agent_transcript().unwrap();
+                let chat = chat_text(&mode);
+                assert!(chat.contains("updated child prompt"), "{chat:?}");
+                assert_eq!(
+                    std::fs::read_to_string(&path).unwrap(),
+                    updated,
+                    "reloading the view rewrote the transcript"
+                );
+
+                let messages =
+                    read_child_transcript(&js_path(&path), &js_path(temp.path())).expect("read child transcript");
+                assert_eq!(messages.len(), 2);
+                assert_eq!(
+                    std::fs::read_to_string(&path).unwrap(),
+                    updated,
+                    "reading child messages rewrote the transcript"
+                );
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn child_transcript_view_resolves_archived_jsonl() {
+        use crate::core::session_archive_storage::{archive_session_file, restore_archived_session_file};
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let temp = tempfile::tempdir().expect("temp dir");
+                let (path, session_dir) =
+                    write_child_session(temp.path(), &js_path(temp.path()), &["archived child prompt"]);
+                let archived = archive_session_file(&path).expect("archive child transcript");
+                let plain_file = encode_node_utf8(&path);
+                let archive_file = encode_node_utf8(&archived);
+                let original = std::fs::read(&archive_file).expect("archived bytes");
+                let store = test_store();
+                spawn_agent(&store, "Child", Some(1), Some(&path), None);
+                let (mode, _terminal, _faux, _temp) = build_mode_with_store(Arc::clone(&store)).await;
+                let _events = start(&mode).await;
+
+                assert!(mode.select_agent_slot(1).unwrap());
+                let chat = chat_text(&mode);
+                assert!(chat.contains("archived child prompt"), "{chat:?}");
+                assert_eq!(
+                    read_child_transcript(&path, &session_dir)
+                        .expect("read archived child")
+                        .len(),
+                    2
+                );
+                assert!(!Path::new(&plain_file).exists());
+                assert_eq!(std::fs::read(&archive_file).unwrap(), original);
+
+                assert!(mode.select_agent_view(&"main".into()).unwrap());
+                assert_eq!(
+                    restore_archived_session_file(&archived).expect("restore child for update"),
+                    path
+                );
+                assert!(mode.select_agent_slot(1).unwrap());
+                let mut manager = SessionManager::open(&path, Some(&session_dir), None).expect("open child for update");
+                manager
+                    .append_message(AgentMessage::User(pi_ai::types::UserMessage {
+                        role: pi_ai::types::UserRole::Tag,
+                        content: pi_ai::types::UserContent::Text("newly archived child prompt".into()),
+                        input_source: None,
+                        provider_native: None,
+                        timestamp: 0.0,
+                    }))
+                    .expect("append child message");
+                manager.persist_for_recovery().expect("persist child");
+                drop(manager);
+                assert_eq!(archive_session_file(&path).expect("archive updated child"), archived);
+                let updated = std::fs::read(&archive_file).expect("updated archive bytes");
+
+                mode.reload_selected_agent_transcript().unwrap();
+                let chat = chat_text(&mode);
+                assert!(chat.contains("newly archived child prompt"), "{chat:?}");
+                assert!(!Path::new(&plain_file).exists());
+                assert_eq!(std::fs::read(&archive_file).unwrap(), updated);
+                mode.stop().unwrap();
             })
             .await;
     }
