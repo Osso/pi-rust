@@ -121,7 +121,7 @@ impl ProviderDiagnosticsLogger {
     }
 
     fn write_line(&self, line: &str) -> io::Result<()> {
-        fs::create_dir_all(&self.directory)?;
+        create_private_directory(&self.directory)?;
         set_directory_mode(&self.directory)?;
         let mut options = OpenOptions::new();
         options.create(true).append(true);
@@ -132,8 +132,7 @@ impl ProviderDiagnosticsLogger {
         }
         let mut file = options.open(&self.file)?;
         set_file_mode(&file)?;
-        file.write_all(line.as_bytes())?;
-        file.write_all(b"\n")
+        file.write_all(format!("{line}\n").as_bytes())
     }
 
     fn warn_once(&self) {
@@ -505,6 +504,17 @@ fn failure_kind(kind: ProviderDiagnosticFailureKind) -> &'static str {
 fn current_timestamp_ms() -> Option<f64> {
     let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
     Some(elapsed.as_millis() as f64)
+}
+
+fn create_private_directory(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
 }
 
 fn set_directory_mode(path: &Path) -> io::Result<()> {
@@ -893,6 +903,26 @@ mod tests {
             .is_err()
         );
         assert_eq!(callback_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn first_append_creates_private_log_directories_like_node_mkdir_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().expect("temporary agent directory should exist");
+        let agent_dir = JsString::from(directory.path().to_str().expect("temporary path must be UTF-8"));
+        let logger = ProviderDiagnosticsLogger::new(&agent_dir, |_| {});
+        logger.append_error(
+            &error_event(),
+            &model("openai-codex-responses", "openai-codex", "codex-model"),
+            &context("session-42", 1),
+        );
+        let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(directory.path().join("logs")), 0o700);
+        assert_eq!(mode(directory.path().join("logs/provider-diagnostics")), 0o700);
+        let written = fs::read_to_string(directory.path().join("logs/provider-diagnostics/codex.jsonl")).unwrap();
+        assert_eq!(written.lines().count(), 1);
+        assert!(written.ends_with("}\n"));
     }
 
     #[test]

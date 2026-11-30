@@ -63,3 +63,5 @@ Native: `crates/pi-coding-agent-core/src/core/provider_diagnostics.rs`.
 - The SDK provider-diagnostics test was rerun after narrowing retained request state to `api`, `provider`, `id`, and context. Logs: `/tmp/pi-rust-repin2/settings-perm/provider-diagnostics-tests-identity-final.log` and `provider-diagnostics-sdk-identity-final.log`.
 - `cargo clippy -p pi-coding-agent-core --all-targets -- -D warnings` and the matching `pi-coding-agent` command pass after that change.
 - Earlier module, SDK, and serializer-oracle logs remain under `/tmp/pi-rust-repin2/settings-perm/provider-*-final.log`.
+
+Bug hunt 2026-11-29: the first append creates `logs` and `logs/provider-diagnostics` with mode 0700, like Node `mkdirSync({recursive, mode})`. Each record and its newline go out in one append write, like `writeFileSync`. Proof: `first_append_creates_private_log_directories_like_node_mkdir_mode`.
