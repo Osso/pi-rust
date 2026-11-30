@@ -646,9 +646,16 @@ impl QuestionsApp {
 
     /// Yields to the runtime between UI polls so spawned work (remote session-name lookups) runs.
     async fn run(&mut self) {
+        let ui = Rc::clone(&self.ui);
         while !self.closed {
-            self.ui.process_events();
+            ui.base().process_events_with(|| {
+                self.poll_events();
+                !self.closed
+            });
             self.poll_events();
+            if self.closed {
+                break;
+            }
             self.refresh_list_if_due();
             self.flush_pending_render();
             tokio::time::sleep(UI_POLL_INTERVAL).await;
@@ -667,7 +674,8 @@ impl QuestionsApp {
 
     fn flush_pending_render(&self) {
         self.ui
-            .flush_pending()
+            .base()
+            .flush_pending_renders()
             .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
     }
 
@@ -928,8 +936,13 @@ fn parse_manual_target(value: &JsString) -> SessionAddress {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pi_tui::terminal::TerminalEvent;
+    use std::collections::VecDeque;
 
-    struct SilentTerminal;
+    #[derive(Default)]
+    struct SilentTerminal {
+        input_batches: VecDeque<Vec<TerminalEvent>>,
+    }
 
     impl Terminal for SilentTerminal {
         fn start(&mut self) -> Result<(), CallbackError> {
@@ -957,6 +970,9 @@ mod tests {
         fn clear_screen(&mut self) {}
         fn set_title(&mut self, _title: &JsString) {}
         fn set_progress(&mut self, _active: bool) {}
+        fn poll_events(&mut self) -> Vec<TerminalEvent> {
+            self.input_batches.pop_front().unwrap_or_default()
+        }
     }
 
     /// `pi` runs on a current-thread runtime: the UI loop must yield so tasks it spawns (remote
@@ -972,7 +988,7 @@ mod tests {
             runtime.block_on(async {
                 crate::modes::interactive::theme::init_theme(None, false).unwrap();
                 let directory = tempfile::tempdir().unwrap();
-                let terminal: Rc<RefCell<dyn Terminal>> = Rc::new(RefCell::new(SilentTerminal));
+                let terminal: Rc<RefCell<dyn Terminal>> = Rc::new(RefCell::new(SilentTerminal::default()));
                 let center = QuestionCenter {
                     control_db_path: directory
                         .path()
@@ -998,6 +1014,95 @@ mod tests {
         done_receiver
             .recv_timeout(Duration::from_secs(10))
             .expect("the UI loop processed the spawned task's event");
+    }
+
+    #[tokio::test]
+    async fn batched_keys_follow_question_screen_transitions() {
+        use crate::core::session_control_db::list_user_questions;
+        use crate::questions::question_center::read_question_entry;
+
+        crate::modes::interactive::theme::init_theme(None, false).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let center = QuestionCenter {
+            control_db_path: directory.path().join("control.sqlite").to_str().unwrap().into(),
+            supervisor_session_id: Some("supervisor-local".into()),
+        };
+        let request_id = post_open_agent_question(&center);
+
+        // Answer the selected question, then ask a new question through the manual target input.
+        // Each batch reaches the terminal event dispatcher in a single poll.
+        let input_batches = ["\ryes\r", "\x0e\rworker-two\rWhat next?\r", "\x1b", "\x1b"]
+            .into_iter()
+            .map(|batch| {
+                batch
+                    .chars()
+                    .map(|key| TerminalEvent::Input(key.to_string().into()))
+                    .collect()
+            })
+            .collect();
+        let terminal: Rc<RefCell<dyn Terminal>> = Rc::new(RefCell::new(SilentTerminal { input_batches }));
+        let keybindings = KeybindingsManager::new(Default::default(), None);
+        keybindings.clone().install();
+        let mut app = QuestionsApp::new(pi_tui::TUI::new(terminal), center.clone(), keybindings);
+        app.show_list(false);
+        tokio::time::timeout(Duration::from_secs(5), app.run())
+            .await
+            .expect("Escape returns from the question center");
+
+        let QuestionEntry::Agent(answered) = read_question_entry(&center, &js_format!("a{}", request_id)).unwrap()
+        else {
+            panic!("expected the stored agent question");
+        };
+        assert_eq!(
+            answered
+                .answers
+                .as_ref()
+                .and_then(|answers| answers.get("Continue?"))
+                .and_then(JsValue::as_string),
+            Some(&JsString::from("yes"))
+        );
+        assert_eq!(answered.state, AgentQuestionState::Answered);
+        let asked = list_user_questions(center.control_db_path.clone()).unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].target_session_id, "worker-two");
+        assert_eq!(asked[0].question, "What next?");
+    }
+
+    fn post_open_agent_question(center: &QuestionCenter) -> i64 {
+        use crate::core::session_control_db::{
+            PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, claim_next_supervisor_request,
+            complete_supervisor_request, post_supervisor_request,
+        };
+        use pi_js_compat::js_json;
+
+        let payload = js_json::parse_lossless(r#"{"questions":[{"question":"Continue?"}]}"#).unwrap();
+        let route = SupervisorReplyRoute {
+            session_id: "worker-one".into(),
+            agent_id: None,
+            request_id: "request-one".into(),
+            host: None,
+        };
+        let path = &center.control_db_path;
+        let id = post_supervisor_request(
+            path.clone(),
+            &PostSupervisorRequestInput {
+                sender_session_id: route.session_id.clone(),
+                project_id: "test-project".into(),
+                kind: SupervisorRequestKind::Question,
+                payload: payload.as_object().unwrap().clone(),
+                reply_to: Some(js_json::to_value(&route).unwrap()),
+                deadline_at: "9999-12-31T23:59:59.999Z".to_owned(),
+            },
+        )
+        .unwrap();
+        let token = "claim-token".into();
+        assert_eq!(
+            claim_next_supervisor_request(path.clone(), &token).unwrap().unwrap().id,
+            id
+        );
+        let escalation = js_json::parse_lossless(r#"{"kind":"escalate","reason":"User decides."}"#).unwrap();
+        complete_supervisor_request(path.clone(), id, &token, &escalation).unwrap();
+        id
     }
 
     fn agent_entry(state: AgentQuestionState) -> Box<AgentQuestionEntry> {
