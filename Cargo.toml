@@ -37,6 +37,12 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+opt-level = 2
+
+# JS string/JSON compatibility is the hot path for every large-payload test;
+# unoptimized it dominates test wall time (e.g. daemon snapshots of MB-sized messages).
+[profile.dev.package.pi-js-compat]
+opt-level = 2
 [workspace.lints.rust]
 # `deny`, not `forbid`: the one allowed site is `pi_js_compat::node_child_process::set_node_detached`
 # (user decision 2026-11-30). Every other `unsafe` still fails the build.

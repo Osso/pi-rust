@@ -43,3 +43,7 @@ The later rapid A/B touch and behavior-preserving body-edit comparisons do not d
 
 - `profile.dev.debug=0` was measured, not kept: initial build 5m03s, runtime/tools touches 1m13s/1m17s, at load approximately 87–96. Different host load prevents a causal comparison; there is no evidence to justify removing existing line-table diagnostics.
 - No external package/version upgrades, linker changes, test-layout changes or product behavior changes are included in this lane.
+
+## Dev-profile optimization (2026-11-30)
+
+`[profile.dev.package."*"]` and `pi-js-compat` build at `opt-level = 2`. The unoptimized JS string/JSON layer made MB-sized payload tests exceed their timeouts (daemon `repin5_server_attach…`: 132 s timeout → 9.6 s). Workspace crates other than `pi-js-compat` stay unoptimized for build speed. The workspace suite runs under `cargo nextest`.
