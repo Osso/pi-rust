@@ -397,13 +397,6 @@ async fn read_content(
         .await
         .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
 
-    let model = match context {
-        Some(context) => context.model().map_err(|error| ToolError::new(error.message))?,
-        None => None,
-    };
-    let unsupported_image_model = model
-        .filter(|model| !model.input.contains(&pi_ai::types::Modality::Image))
-        .map(|model| JsString::from(model.id));
     match mime_type.filter(|mime| !mime.is_empty()) {
         Some(mime_type) => {
             read_image(
@@ -411,7 +404,7 @@ async fn read_content(
                 absolute_path,
                 &mime_type,
                 tool.auto_resize_images,
-                unsupported_image_model,
+                context.as_ref(),
             )
             .await
         }
@@ -474,7 +467,7 @@ async fn read_image(
     absolute_path: &JsString,
     mime_type: &str,
     auto_resize_images: bool,
-    unsupported_image_model: Option<JsString>,
+    context: Option<&crate::core::extensions::types::ExtensionContext>,
 ) -> Result<(Vec<TextOrImageContent>, Option<Value>), ToolError> {
     let buffer = operations
         .read_file(absolute_path)
@@ -489,6 +482,16 @@ async fn read_image(
         }),
     )
     .await;
+    // Frozen read.ts consults the live context model only after the image is processed successfully.
+    let model = match context {
+        Some(context) if matches!(processed, ProcessImageResult::Processed { .. }) => {
+            context.model().map_err(|error| ToolError::new(error.message))?
+        }
+        _ => None,
+    };
+    let unsupported_image_model = model
+        .filter(|model| !model.input.contains(&pi_ai::types::Modality::Image))
+        .map(|model| JsString::from(model.id));
     Ok(render_image_result(processed, mime_type, unsupported_image_model))
 }
 

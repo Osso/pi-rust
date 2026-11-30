@@ -114,7 +114,7 @@ pub struct TestContextBuilder {
     multi_agent_store: Option<Arc<pi_coding_agent::core::multi_agent_store::MultiAgentStore>>,
     model_registry: Option<Arc<ModelRegistry>>,
     provider_actions: Option<ProviderActions>,
-    model: Option<pi_ai::types::Model>,
+    model: Arc<Mutex<Option<pi_ai::types::Model>>>,
     settings_manager: Option<Arc<Mutex<SettingsManager>>>,
 }
 
@@ -132,7 +132,7 @@ impl TestContextBuilder {
             multi_agent_store: None,
             model_registry: None,
             provider_actions: None,
-            model: None,
+            model: Arc::default(),
             settings_manager: None,
         }
     }
@@ -177,8 +177,14 @@ impl TestContextBuilder {
         self
     }
 
-    pub fn model(mut self, model: pi_ai::types::Model) -> Self {
-        self.model = Some(model);
+    pub fn model(self, model: pi_ai::types::Model) -> Self {
+        *self.model.lock().unwrap() = Some(model);
+        self
+    }
+
+    /// The context reads the current model from `handle` on every lookup.
+    pub fn model_handle(mut self, handle: Arc<Mutex<Option<pi_ai::types::Model>>>) -> Self {
+        self.model = handle;
         self
     }
 
@@ -284,11 +290,11 @@ fn context_actions(
     agent_id: Option<JsString>,
     requires_agent_id: bool,
     no_supervisor: bool,
-    model: Option<pi_ai::types::Model>,
+    model: Arc<Mutex<Option<pi_ai::types::Model>>>,
     multi_agent_store: Option<Arc<pi_coding_agent::core::multi_agent_store::MultiAgentStore>>,
 ) -> ExtensionContextActions {
     ExtensionContextActions {
-        get_model: Arc::new(move || model.clone()),
+        get_model: Arc::new(move || model.lock().unwrap().clone()),
         get_thinking_level: None,
         set_thinking_level: None,
         get_scoped_models: None,

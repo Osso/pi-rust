@@ -78,3 +78,5 @@ Lane artifacts are under `/tmp/pi-rust-repin-core-tools/`. Read production behav
 | config-all-consumer-carriers-green.log; config-helper-workspace-35.log | Config consumer native identity/UTF-16 follow-up passed; workspace all-target check warning-free at db3ad23a |
 
 No unimplemented read.ts export or branch remains under the approved POSIX/typed-API/owned-value contracts. Workspace milestone lint/readability/independent gates are parent-owned, not implied by this module's behavioral proof.
+
+Bug hunt 2026-11-30: the image-model note reads the live context model after the image is read and successfully processed (frozen read.ts:577), not before the read; text reads and omitted images no longer consult the model. Proof: `read_image_note_uses_the_model_selected_when_the_image_finishes_processing`.
