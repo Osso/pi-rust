@@ -12,6 +12,7 @@ use crate::core::extensions::types::HandlerError;
 use crate::core::multi_agent_store::AgentModel;
 use crate::core::session_control_db::{SessionMetadata, list_active_session_metadata, read_session_metadata};
 use crate::core::session_manager::SessionInfo;
+use crate::core::tools::path_utils::path_exists_sync;
 
 const SESSION_FILE_SUFFIX: &str = ".jsonl";
 
@@ -59,17 +60,13 @@ fn read_matching_session_metadata(
         if !session.id.starts_with(session_id) {
             continue;
         }
-        if !session_transcript_exists(&session.session_path) {
+        if !path_exists_sync(&session.session_path) {
             continue;
         }
         let session = attach_session_info_from_metadata(session);
         sessions.insert(session.path.clone(), session);
     }
     Ok(sessions)
-}
-
-fn session_transcript_exists(session_path: &JsString) -> bool {
-    Path::new(&js_json::encode_node_utf8(session_path)).exists()
 }
 
 fn list_candidate_session_directories(custom_dir: Option<&JsString>) -> Result<Vec<JsString>, HandlerError> {
