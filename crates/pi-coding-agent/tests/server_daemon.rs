@@ -1589,7 +1589,7 @@ async fn hub_acknowledges_one_link_and_rejects_a_live_duplicate_host() {
         r#"{"type":"link_hello","version":2,"hostId":"other-host","serverInstanceId":"other-instance"}"#,
     )
     .expect("invalid-version link hello is valid JSON");
-    assert_link_rejection(&socket_path, &invalid, "hub accepts an invalid link request", "invalid link hello writes", r#"{"type":"link_hello_rejected","error":{"code":"invalid_link_hello","message":"version 1, hostId, and serverInstanceId are required"}}"#).await;
+    assert_link_rejection(&socket_path, &invalid, "hub accepts an invalid link request", "invalid link hello writes", r#"{"type":"link_hello_rejected","error":{"code":"invalid_link_hello","message":"version 1, hostId, and serverInstanceId are required; home is a string"}}"#).await;
 
     let self_link = parse_lossless(format!(
         r#"{{"type":"link_hello","version":1,"hostId":"{host_id}","serverInstanceId":"self-instance"}}"#
