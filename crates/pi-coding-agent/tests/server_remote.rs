@@ -552,8 +552,7 @@ async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
     .expect("list moved sub-agent transcript");
     assert_eq!(child_paths.len(), 1);
     assert!(child_paths[0].ends_with("123e4567-e89b-12d3-a456-426614174003.jsonl.zst"));
-    let compressed =
-        std::fs::read(PathBuf::from(child_paths[0].to_utf8_lossy().into_owned())).expect("read compressed child");
+    let compressed = std::fs::read(PathBuf::from(child_paths[0].to_utf8_lossy())).expect("read compressed child");
     let child_text = zstd::stream::decode_all(compressed.as_slice()).expect("decompress moved child");
     let child_header: Value =
         serde_json::from_slice(child_text.split(|byte| *byte == b'\n').next().unwrap()).expect("parse child header");
