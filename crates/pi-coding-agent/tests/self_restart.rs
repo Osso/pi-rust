@@ -754,3 +754,61 @@ fn process_restart_request_probe_child() {
         assert!(!process_env::vars().iter().any(|(name, _)| name == key), "{key}");
     }
 }
+
+/// Frozen `execFileSync("systemctl", ...)` failure text: `Command failed: <command>` plus the
+/// child's stderr on the next line.
+#[test]
+fn failing_systemd_user_manager_reports_the_node_exec_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let systemctl = directory.path().join("systemctl");
+    fs::write(
+        &systemctl,
+        "#!/bin/sh\nprintf 'Failed to connect to bus: No medium found\\n' >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(
+        &systemctl,
+        <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
+    )
+    .unwrap();
+    let path = format!("{}:/usr/bin:/bin", directory.path().display());
+    let output = env_probe::run_probe(
+        "systemd_environment_failure_probe_child",
+        &[("PATH", std::ffi::OsString::from(path))],
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains(
+            "Pi restart: could not read the systemd user environment: Command failed: systemctl --user \
+             show-environment\nFailed to connect to bus: No medium found\n"
+        ),
+        "{stderr:?}"
+    );
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn systemd_environment_failure_probe_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let exit_code = runtime
+        .block_on(spawn_self_restart(
+            &SelfRestartRequest {
+                session_file: "/tmp/unused-restart-session.jsonl".into(),
+                prompt: None,
+                old_pid: None,
+                interrupted_run: None,
+            },
+            &SelfRestartDependencies {
+                argv: Some(vec!["ignored".into(), "--exact".into(), "no_such_test_filter".into()]),
+                ..Default::default()
+            },
+        ))
+        .expect("spawn");
+    assert_eq!(exit_code, 0.0);
+}

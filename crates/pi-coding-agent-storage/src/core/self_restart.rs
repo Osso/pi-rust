@@ -222,31 +222,29 @@ async fn read_systemd_user_environment() -> RestartEnvironment {
         command.output(),
     )
     .await;
+    // Node `execFileSync` error messages: spawn failures and the timeout are `spawnSync <file> <code>`,
+    // a failing status is `Command failed: <file> <args>` plus `\n<stderr>` when stderr is not empty.
     let output = match output {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {
-            report_systemd_environment_error(error);
+            report_systemd_environment_error(format!(
+                "spawnSync systemctl {}",
+                pi_js_compat::node_fs::node_error_code(&error)
+            ));
             return RestartEnvironment::new();
         }
         Err(_) => {
-            report_systemd_environment_error(format!(
-                "systemctl --user show-environment timed out after {SYSTEMD_USER_ENVIRONMENT_TIMEOUT_MS} ms"
-            ));
+            report_systemd_environment_error("spawnSync systemctl ETIMEDOUT");
             return RestartEnvironment::new();
         }
     };
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr = stderr.trim_end();
-        let reason = if stderr.is_empty() {
-            format!("systemctl --user show-environment exited with {}", output.status)
-        } else {
-            format!(
-                "systemctl --user show-environment exited with {}: {stderr}",
-                output.status
-            )
-        };
-        report_systemd_environment_error(reason);
+        let mut message = String::from("Command failed: systemctl --user show-environment");
+        if !output.stderr.is_empty() {
+            message.push('\n');
+            message.push_str(&String::from_utf8_lossy(&output.stderr));
+        }
+        report_systemd_environment_error(message);
         return RestartEnvironment::new();
     }
     // Node's `encoding: "utf8"` decoding also replaces invalid output bytes.
