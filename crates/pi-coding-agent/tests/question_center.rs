@@ -206,20 +206,8 @@ fn agent_question_entries_keep_blocking_and_fall_back_to_the_entry_reference() {
     assert_eq!(source_id, 1);
 }
 
-fn assert_question_entry_reads_match_source(
-    path: &str,
-    ts: &mut oracle::TsOracle,
-    source_agent_id: i64,
-    native_agent_id: i64,
-    source_user_id: i64,
-    native_user_id: i64,
-) {
-    for reference in [
-        format!("a{source_agent_id}"),
-        format!("a{native_agent_id}"),
-        format!("u{source_user_id}"),
-        format!("u{native_user_id}"),
-    ] {
+fn assert_question_entry_reads_match_source(path: &str, ts: &mut oracle::TsOracle, references: [String; 4]) {
+    for reference in references {
         let native = read_question_entry(&center(path), &JsString::from(reference.as_str()))
             .unwrap()
             .to_js_value();
@@ -330,10 +318,12 @@ fn question_entry_listing_and_reference_reads_match_frozen_source() {
     assert_question_entry_reads_match_source(
         &path,
         &mut ts,
-        source_agent_id,
-        native_agent_id,
-        source_user_id,
-        native_user_id,
+        [
+            format!("a{source_agent_id}"),
+            format!("a{native_agent_id}"),
+            format!("u{source_user_id}"),
+            format!("u{native_user_id}"),
+        ],
     );
 
     assert_eq!(
