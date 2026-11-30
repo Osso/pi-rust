@@ -10738,18 +10738,7 @@ impl InteractiveMode {
                 self.show_status("Navigation cancelled");
             }
             Ok(result) => {
-                *self.pending_compaction_summary_edit_id.borrow_mut() = None;
-                self.live_compaction_display.borrow_mut().take();
-                self.chat_container.borrow_mut().clear();
-                self.render_initial_messages();
-                if let Some(editor_text) = &result.editor_text
-                    && self.editor().borrow().get_text()?.trim().is_empty()
-                {
-                    self.editor()
-                        .borrow_mut()
-                        .set_text(&JsString::from(&(editor_text).clone()))?;
-                }
-                self.show_status("Navigated to selected point");
+                self.show_tree_navigation_result(result.editor_text)?;
                 self.flush_compaction_queue(false).await;
             }
             Err(error) => self.show_error(error.message()),
@@ -12719,6 +12708,21 @@ impl InteractiveMode {
         Ok(())
     }
 
+    /// Re-renders the chat after a tree navigation and offers the navigated-from text in an empty editor.
+    fn show_tree_navigation_result(&self, editor_text: Option<JsString>) -> Result<(), CallbackError> {
+        self.pending_compaction_summary_edit_id.borrow_mut().take();
+        self.live_compaction_display.borrow_mut().take();
+        self.chat_container.borrow_mut().clear();
+        self.render_initial_messages();
+        if let Some(editor_text) = editor_text.filter(|text| !text.is_empty())
+            && self.editor().borrow().get_text()?.trim().is_empty()
+        {
+            self.editor().borrow_mut().set_text(&editor_text)?;
+        }
+        self.show_status("Navigated to selected point");
+        Ok(())
+    }
+
     async fn runtime_navigate_tree_request(
         &self,
         entry_id: JsString,
@@ -12740,16 +12744,7 @@ impl InteractiveMode {
         let transition = (|| match result {
             Ok(result) if result.cancelled => Ok(SessionTransitionResult { cancelled: true }),
             Ok(result) => {
-                self.pending_compaction_summary_edit_id.borrow_mut().take();
-                self.live_compaction_display.borrow_mut().take();
-                self.chat_container.borrow_mut().clear();
-                self.render_initial_messages();
-                if let Some(editor_text) = result.editor_text.filter(|text| !text.is_empty())
-                    && self.editor().borrow().get_text()?.trim().is_empty()
-                {
-                    self.editor().borrow_mut().set_text(&editor_text)?;
-                }
-                self.show_status("Navigated to selected point");
+                self.show_tree_navigation_result(result.editor_text)?;
                 let mode_id = self.ui_id.get();
                 with_mode(mode_id, |mode| {
                     tokio::task::spawn_local(async move { mode.flush_compaction_queue(false).await });
@@ -19648,6 +19643,27 @@ mod ui_tests {
                 assert!(output.contains("Navigated to selected point"));
                 assert_eq!(mode.session().messages().len(), 2);
                 assert_eq!(mode.session().get_last_assistant_text(), Some("hello from faux".into()));
+            })
+            .await;
+    }
+
+    /// Frozen `editorText && ...`: an image-only prompt yields no text and keeps a whitespace draft.
+    #[tokio::test(flavor = "current_thread")]
+    async fn tree_navigation_with_empty_editor_text_keeps_a_whitespace_draft() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                init_dark_theme();
+                let (mode, _terminal, _faux, _temp) = build_mode_with_settings(
+                    StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                    None,
+                    SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                )
+                .await;
+                mode.editor().borrow_mut().set_text(&"    ".into()).unwrap();
+                mode.show_tree_navigation_result(Some(JsString::default())).unwrap();
+                assert_eq!(mode.editor().borrow().get_text().unwrap(), "    ");
+                mode.show_tree_navigation_result(Some("restored".into())).unwrap();
+                assert_eq!(mode.editor().borrow().get_text().unwrap(), "restored");
             })
             .await;
     }
