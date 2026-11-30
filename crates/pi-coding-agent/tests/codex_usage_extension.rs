@@ -934,6 +934,53 @@ async fn usage_deepseek_reads_each_pool_provider_and_keeps_partial_errors() {
     assert_eq!(fetch.requests().len(), 11);
 }
 
+/// Frozen `orgId ? ... : ""`: an empty organization ID sends no `orgId` selector.
+#[tokio::test]
+async fn usage_deepseek_omits_an_empty_command_code_org_id() {
+    let fetch = Arc::new(RoutedFetch::new(vec![
+        json_route("https://api.commandcode.ai/alpha/whoami", json!({"org": {"id": ""}})),
+        json_route(
+            "https://api.commandcode.ai/alpha/billing/credits",
+            json!({"credits":{"monthlyCredits":5.0}}),
+        ),
+        json_route(
+            "https://api.commandcode.ai/alpha/billing/subscriptions",
+            json!({"data":{"currentPeriodStart":"2026-11-04T21:58:11.000Z"}}),
+        ),
+        json_route(
+            "https://api.commandcode.ai/alpha/usage/summary?since=2026-11-04T21%3A58%3A11.000Z",
+            json!({"totalMonthlyCredits":1.0}),
+        ),
+    ]));
+    let runtime = create_extension_runtime();
+    let fetch_trait: Arc<dyn Fetch> = fetch.clone();
+    let extension = load_with_fetch(&runtime, fetch_trait, None).await;
+    let mut options = HarnessOptions::new("/repo");
+    options.auth = api_key_auth(&[("commandcode", "command-key")]);
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let handler = extension.read().commands["usage"].handler.clone();
+
+    handler("deepseek".into(), harness.command_context())
+        .await
+        .expect("DeepSeek report");
+
+    let urls = fetch
+        .requests()
+        .into_iter()
+        .map(|request| request.url)
+        .filter(|url| url.starts_with("https://api.commandcode.ai/"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        urls,
+        [
+            "https://api.commandcode.ai/alpha/whoami",
+            "https://api.commandcode.ai/alpha/billing/credits",
+            "https://api.commandcode.ai/alpha/billing/subscriptions",
+            "https://api.commandcode.ai/alpha/usage/summary?since=2026-11-04T21%3A58%3A11.000Z",
+        ]
+    );
+}
+
 #[tokio::test]
 async fn usage_openai_scope_reads_account_and_admin_keys_for_platform_spend() {
     let directory = tempfile::tempdir().expect("temporary agent directory");
