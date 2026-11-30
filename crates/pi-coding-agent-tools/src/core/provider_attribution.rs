@@ -61,7 +61,8 @@ fn get_default_attribution_headers(model: &Model, settings_manager: &SettingsMan
 }
 
 fn get_session_headers(model: &Model, session_id: Option<&JsString>) -> Option<ProviderHeaders> {
-    let session_id = session_id?;
+    // Frozen `if (!sessionId)`: an empty id is no session.
+    let session_id = session_id.filter(|id| !id.is_empty())?;
     if model.provider != "opencode" && model.provider != "opencode-go" && !matches_host(&model.base_url, OPENCODE_HOST)
     {
         return None;

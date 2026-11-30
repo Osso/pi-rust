@@ -307,6 +307,8 @@ fn opencode_session_headers_are_added_and_overridable() {
 fn session_headers_are_limited_to_opencode_providers_and_hosts() {
     let anthropic = model("anthropic", "https://api.anthropic.com", "claude");
     assert_eq!(merged(&anthropic, &settings(true), Some("session"), &[]), None);
+    let opencode = model("opencode", "https://opencode.ai/zen/v1", "opencode-model");
+    assert_eq!(merged(&opencode, &settings(true), Some(""), &[]), None);
 
     let custom = model("custom", "https://opencode.ai/zen/v1", "custom-model");
     let headers = merged(&custom, &settings(true), Some("session"), &[]).unwrap();

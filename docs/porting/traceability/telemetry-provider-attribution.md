@@ -44,3 +44,5 @@ Attribution helpers take native session IDs; only construction of the concrete
 ProviderHeaders value encodes x-opencode-session. Raw-unit header fixture written
 but unexecuted while coding compilation is blocked. SDK no longer projects a
 native session ID to scalar text before calling attribution helpers.
+
+Bug hunt 2026-11-30: an empty session id adds no OpenCode session headers (frozen `if (!sessionId)`). Proof: `session_headers_are_limited_to_opencode_providers_and_hosts`.
