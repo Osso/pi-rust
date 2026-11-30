@@ -24,3 +24,5 @@ Proof: real process tests in `crates/pi-coding-agent/tests/exec.rs` through `sui
 ## Discrepancies
 
 - GAP (VERIFIED against frozen source and Rust error handling): if a pipe read fails after partial output, TypeScript retains captured stdout/stderr and uses `error.message` when stderr is empty; Rust's shared wait returns only the read error, so `exec_command` returns an error-only result. This is an approved OS/runtime stream-fault gap.
+
+Bug hunt 2026-11-30: `killProcess` parity: a timeout/abort sets `killed` before signalling, and an already-exited child (pipes still draining from a background writer) is not signalled (Node `proc.kill` is a no-op; Rust also avoided signalling a reaped, possibly reused pid). Rust reported `killed=false` there. Proof: `timeout_during_the_post_exit_pipe_drain_reports_killed`.

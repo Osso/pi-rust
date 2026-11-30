@@ -115,6 +115,27 @@ async fn terminates_when_the_signal_aborts_during_the_run() {
     assert_eq!(result.code, 143);
 }
 
+/// Frozen `killProcess` sets `killed` even when the shell already exited and only a background
+/// writer keeps the inherited pipes draining; the exited shell is not signalled.
+#[tokio::test]
+async fn timeout_during_the_post_exit_pipe_drain_reports_killed() {
+    let result = exec_command(
+        "sh",
+        &[
+            "-c",
+            "(for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo x; sleep 0.02; done) & exit 0",
+        ],
+        &cwd(),
+        &ExecOptions {
+            timeout: Some(100),
+            ..ExecOptions::default()
+        },
+    )
+    .await;
+    assert_eq!(result.code, 0, "the shell itself exited successfully");
+    assert!(result.killed);
+}
+
 #[tokio::test]
 async fn ignores_non_positive_timeouts() {
     let result = exec_command(

@@ -120,7 +120,7 @@ fn start_terminator(
     let signal = options.signal.clone();
     let timeout = options.timeout.filter(|timeout| *timeout > 0);
     if signal.as_ref().is_some_and(AbortSignal::aborted) {
-        terminate(pid, &killed);
+        terminate(pid, &killed, &process_exited);
         return Some(tokio::spawn(kill_after_grace_if_running(pid, process_exited)));
     }
     if signal.is_none() && timeout.is_none() {
@@ -128,7 +128,7 @@ fn start_terminator(
     }
     Some(tokio::spawn(async move {
         wait_for_termination(signal, timeout).await;
-        terminate(pid, &killed);
+        terminate(pid, &killed, &process_exited);
         kill_after_grace_if_running(pid, process_exited).await;
     }))
 }
@@ -163,11 +163,14 @@ fn rustix_process_pid(child_id: u32) -> Option<Pid> {
     i32::try_from(child_id).ok().and_then(Pid::from_raw)
 }
 
-fn terminate(pid: u32, killed: &AtomicBool) {
-    let Some(pid) = rustix_process_pid(pid) else {
+/// Frozen `killProcess`: `killed` is set before `proc.kill`, which is a no-op once the child has
+/// exited (its pipes may still be draining); a reaped pid is never signalled.
+fn terminate(pid: u32, killed: &AtomicBool, process_exited: &AtomicBool) {
+    killed.store(true, Ordering::SeqCst);
+    if process_exited.load(Ordering::SeqCst) {
         return;
-    };
-    if kill_process(pid, Signal::TERM).is_ok() {
-        killed.store(true, Ordering::SeqCst);
+    }
+    if let Some(pid) = rustix_process_pid(pid) {
+        let _ = kill_process(pid, Signal::TERM);
     }
 }
