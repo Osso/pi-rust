@@ -429,42 +429,7 @@ fn append_content_stream_scenarios(scenarios: &mut Vec<Value>) {
     ));
 }
 
-fn append_stop_reason_and_error_scenarios(scenarios: &mut Vec<Value>) {
-    for (index, finish_reason) in [
-        "stop",
-        "length",
-        "model_length",
-        "tool_calls",
-        "error",
-        "unmapped_error",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        scenarios.push(scenario(
-            10 + index,
-            model("devstral-medium-latest", false),
-            json!({"messages": [user(json!("hello"))]}),
-            json!({"apiKey": "test"}),
-            json!({"chunks": sse(&[terminal(json!(finish_reason))])}),
-        ));
-    }
-    scenarios.push(scenario(
-        16,
-        model("devstral-medium-latest", false),
-        json!({"messages": [user(json!("hello"))]}),
-        json!({"apiKey": "test"}),
-        json!({"chunks": sse(&[terminal(Value::Null)])}),
-    ));
-    // Connection drops after the final event's data line, before its blank-line delimiter.
-    scenarios.push(scenario(
-        17,
-        model("devstral-medium-latest", false),
-        json!({"messages": [user(json!("hello"))]}),
-        json!({"apiKey": "test"}),
-        json!({"chunks": [format!("data: {}", terminal(json!("stop")))]}),
-    ));
-
+fn append_http_error_scenarios(scenarios: &mut Vec<Value>) {
     scenarios.push(scenario(
         20,
         model("mistral-large-latest", false),
@@ -503,6 +468,45 @@ fn append_stop_reason_and_error_scenarios(scenarios: &mut Vec<Value>) {
         json!({"apiKey": "test"}),
         json!({"headers": {"content-type": "Text/Event-Stream; charset=utf-8"}, "chunks": sse(&[terminal(json!("stop"))])}),
     ));
+}
+
+fn append_stop_reason_and_error_scenarios(scenarios: &mut Vec<Value>) {
+    for (index, finish_reason) in [
+        "stop",
+        "length",
+        "model_length",
+        "tool_calls",
+        "error",
+        "unmapped_error",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        scenarios.push(scenario(
+            10 + index,
+            model("devstral-medium-latest", false),
+            json!({"messages": [user(json!("hello"))]}),
+            json!({"apiKey": "test"}),
+            json!({"chunks": sse(&[terminal(json!(finish_reason))])}),
+        ));
+    }
+    scenarios.push(scenario(
+        16,
+        model("devstral-medium-latest", false),
+        json!({"messages": [user(json!("hello"))]}),
+        json!({"apiKey": "test"}),
+        json!({"chunks": sse(&[terminal(Value::Null)])}),
+    ));
+    // Connection drops after the final event's data line, before its blank-line delimiter.
+    scenarios.push(scenario(
+        17,
+        model("devstral-medium-latest", false),
+        json!({"messages": [user(json!("hello"))]}),
+        json!({"apiKey": "test"}),
+        json!({"chunks": [format!("data: {}", terminal(json!("stop")))]}),
+    ));
+
+    append_http_error_scenarios(scenarios);
 
     scenarios.push(scenario(
         30,
