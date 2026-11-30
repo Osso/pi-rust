@@ -79,9 +79,7 @@ use crate::core::session_control_db::{
 use crate::core::session_cwd::{MissingSessionCwdError, get_missing_session_cwd_issue, reopen_session_with_cwd};
 use crate::core::session_directory::{SessionDirectoryOptions, reconcile_session_runtime_bindings};
 use crate::core::session_manager::SessionManagerError;
-use crate::core::session_manager::{
-    NewSessionOptions, SessionInfo, SessionManager, assert_valid_session_id, get_default_session_dir,
-};
+use crate::core::session_manager::{NewSessionOptions, SessionInfo, SessionManager, assert_valid_session_id};
 use crate::core::settings_manager::{DefaultProjectTrust, SettingsManager, SettingsManagerCreateOptions};
 use crate::core::timings::{TimingLabel, print_timings, reset_timings, time};
 use crate::core::trust_manager::{ProjectTrustDecision, ProjectTrustStore, has_trust_requiring_project_resources};
@@ -1796,11 +1794,6 @@ pub fn resolve_cli_paths(cwd: &JsString, paths: Option<&[String]>) -> Result<Opt
 /// `normalizePath` for the `--session-dir` argument.
 pub fn normalize_session_dir(value: &str) -> Result<JsString, JsString> {
     normalize_path(value, &PathInputOptions::default()).map_err(|error| error.message().clone())
-}
-
-/// Default session directory for a cwd (`getDefaultSessionDir`).
-pub fn default_session_dir(cwd: &JsString, agent_dir: Option<&JsString>) -> Result<JsString, CallbackError> {
-    get_default_session_dir(cwd, agent_dir).map_err(Into::into)
 }
 
 /// `ListModels` search text (`None` means all models).

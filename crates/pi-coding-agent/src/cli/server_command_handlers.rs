@@ -1,6 +1,5 @@
 //! Protocol dispatch mapped from `server-command.ts`.
 
-use std::fs;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -12,6 +11,7 @@ use crate::cli::server_command::{
     SharedWorker, Subscription, Worker,
 };
 use crate::cli::server_hub::ServerHub;
+use crate::cli::server_move_folder::is_directory;
 use crate::cli::server_move_source::handle_move_session;
 use crate::cli::server_move_target::handle_move_session_receive;
 use crate::cli::server_question_handlers::handle_answer_question;
@@ -354,10 +354,6 @@ fn find_resume_path(context: &CommandContext<'_>, session_id: &JsString) -> Resu
         return Ok(None);
     }
     Ok(Some(path))
-}
-
-fn is_directory(path: &JsString) -> bool {
-    fs::metadata(encode_node_utf8(path)).is_ok_and(|metadata| metadata.is_dir())
 }
 
 fn refuse_remote_execution(context: &CommandContext<'_>) -> bool {

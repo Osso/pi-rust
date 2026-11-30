@@ -9,9 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
 
 use crate::cli::server_command::CommandContext;
-use crate::cli::server_move_folder::{
-    MoveError, folder_plan_from_frame, is_directory, prepare_folder, target_folder_path,
-};
+use crate::cli::server_move_folder::{MoveError, folder_plan_from_frame, is_directory, prepare_folder, target_folder};
 use crate::cli::server_worker::control_db_path;
 use crate::core::session_archive_storage::ARCHIVED_SESSION_SUFFIX;
 use crate::core::session_control_db::{
@@ -255,10 +253,7 @@ fn probe(context: &CommandContext<'_>) -> ReceiveResult {
     };
     let existing = existing_session_path(&session_id)?;
     let mut result = JsObject::new();
-    result.insert(
-        "cwdExists".into(),
-        JsValue::Bool(is_directory(&target_folder_path(&cwd))),
-    );
+    result.insert("cwdExists".into(), JsValue::Bool(is_directory(&target_folder(&cwd))));
     result.insert(
         "existingSession".into(),
         existing.map(JsValue::String).unwrap_or(JsValue::Null),

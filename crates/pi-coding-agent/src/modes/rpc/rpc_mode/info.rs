@@ -2,6 +2,8 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use super::lock;
+
 use indexmap::IndexMap;
 use pi_agent_core::agent::types::AgentEvent;
 use pi_ai::request::CallbackError;
@@ -451,8 +453,4 @@ struct RpcScopedModel {
 #[serde(rename_all = "camelCase")]
 struct ScopedModelsData {
     models: Vec<RpcScopedModel>,
-}
-
-fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    value.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }

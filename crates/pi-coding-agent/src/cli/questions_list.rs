@@ -68,11 +68,6 @@ impl QuestionListComponent {
         }
     }
 
-    pub fn update_session_names(&mut self, names: IndexMap<JsString, JsString>) {
-        self.options.session_names = names;
-        self.rows = build_rows(&self.options);
-    }
-
     pub fn update(&mut self, entries: Vec<QuestionEntry>, names: IndexMap<JsString, JsString>, now_ms: i64) {
         let selected_ref = self
             .options

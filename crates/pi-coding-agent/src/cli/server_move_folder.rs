@@ -245,7 +245,7 @@ pub async fn plan_missing_folder(cwd: &JsString) -> Result<FolderPlan, MoveError
     })
 }
 
-fn target_folder(path: &JsString) -> JsString {
+pub(crate) fn target_folder(path: &JsString) -> JsString {
     pi_js_compat::process_env::get("PI_SERVER_MOVE_TARGET_ROOT")
         .filter(|root| !root.is_empty())
         .map(|root| node_join(root, path))
@@ -338,10 +338,6 @@ pub async fn prepare_folder(cwd: &JsString, plan: &FolderPlan) -> Result<JsStrin
             ))
         }
     }
-}
-
-pub fn target_folder_path(path: &JsString) -> JsString {
-    target_folder(path)
 }
 
 pub fn folder_plan_to_frame(plan: &FolderPlan) -> JsValue {
