@@ -17,7 +17,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Support the local socket daemon and the `--stdio` / `--link` stream connectors; close the connector when either the socket closes or the client closes stdin or stdout.
 
 ### Protocol and sessions
-- [x] Require protocol version 1 in `hello`; return the frozen host, instance, feature, and question-store fields.
+- [x] Require protocol version 1 in `hello`; return the frozen host, home, instance, feature, and question-store fields.
 - [ ] Complete frozen success/error branch proof for session listing, start, stop, delete, rename, archive, attach, detach, and RPC commands.
 - [ ] Verify worker and attachment cleanup across client disconnect, worker exit, and daemon shutdown.
 - [x] Record owned sessions and cwd in `server-sessions.json`; reopen those still ended on server startup, continue interrupted turns, and forget sessions explicitly stopped or that exit normally. Invalid owned-session files warn and act as empty until the next change.
@@ -31,6 +31,10 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] A question posted to the Supervisor has `review:"supervisor"` in the originating session's direct entry. Only `none` and `escalated` are user inbox entries; answering through `session_rpc` removes the direct entry and publishes the change.
 - [x] Accept safe retries of identical direct answers and reject conflicting answers.
 - [x] Route commands and events between hub clients and linked spokes.
+- [x] Report each machine's `home` in `hello`, `list_machines`, and `machine_updated`; a spoke includes its home in `link_hello`, and the hub keeps that value while the spoke is offline.
+- [x] `list_directory { hostId?, path }` lists one absolute directory level on the selected machine, includes hidden entries, sorts by UTF-16 code units, follows directory symlinks, and returns at most 500 entries. Missing paths use `not_found`; non-directories use `not_a_directory`; relative paths use `invalid_request`.
+- [x] `server.allowRemoteExecution` defaults to true. When false on a spoke, reject hub-link `start_session` requests with `toolSession: true` or a `parent` field using `remote_execution_refused` and `<hostId> refuses remote tools and sub-agents (server.allowRemoteExecution is false)`. Local tool sessions and normal remote sessions remain allowed.
+- [x] On Linux, report whole-percent CPU and memory load in machine entries, send spoke `link_load` frames on link acceptance and every five seconds, and omit load for offline spokes.
 - [x] Remote child workers start, attach, accept one prompt, report `agent_settled`, and stop when complete. Parent restart reattaches a live worker without sending a second prompt.
 - [x] Remote tool workers use `start_session` with `toolSession: true`, control attachment and `session_rpc` `call_tool`. Cache them by caller session/agent, host and cwd. Main shutdown or an aborted/failed remote request closes them. They do not appear in ordinary session summaries or updates, and are not reopened after a daemon restart. Start, attach and stop replies retain their worker summaries; cwd `~` resolves to the target's home.
 - [x] Keep last-known spoke snapshots while offline, mark their entries stale, and request a refresh after reconnection.
@@ -41,6 +45,8 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [Server launch trace](../porting/traceability/server-launch.md)
 - [Server worker trace](../porting/traceability/server-worker.md)
 - [Server hub trace](../porting/traceability/server-hub.md)
+- [Server list-directory trace](../porting/traceability/server-list-directory.md)
+- [Server load trace](../porting/traceability/server-load.md)
 - [Server command trace](../porting/traceability/server-command.md)
 - [Server question-handler trace](../porting/traceability/server-question-handlers.md)
 - [Server session-admin trace](../porting/traceability/server-session-admin.md)
@@ -51,7 +57,9 @@ Pi server provides a local session host and an optional hub for remote machines.
 ## Implementation inventory
 - `crates/pi-coding-agent-base/src/server_wire.rs`: shared JSONL framing, host ID, and socket path.
 - `crates/pi-coding-agent/src/cli/server_launch.rs`: worker arguments and stale-socket handling.
-- `crates/pi-coding-agent/src/cli/server_hub.rs`: spoke snapshots, request routing, and hub events.
+- `crates/pi-coding-agent/src/cli/server_hub.rs`: spoke snapshots, request routing, machine metadata/load, and hub events.
+- `crates/pi-coding-agent/src/cli/server_list_directory.rs`: local and remote directory listing.
+- `crates/pi-coding-agent/src/cli/server_load.rs` and `crates/pi-js-compat/src/node_os.rs`: host load sampling.
 - `crates/pi-coding-agent/src/cli/server_command.rs` and `crates/pi-coding-agent/src/cli/server_command_handlers.rs`: protocol state, command dispatch, hub forwarding, session lifecycle, attachments, and RPC policy.
 - `crates/pi-coding-agent/src/cli/server_daemon.rs`: socket daemon and stream connectors.
 - `crates/pi-coding-agent/src/cli/server_worker.rs`: RPC worker lifecycle and session summaries.
@@ -67,9 +75,13 @@ Pi server provides a local session host and an optional hub for remote machines.
 - `crates/pi-coding-agent/tests/server_worker.rs`
 - `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs`
 - `crates/pi-coding-agent/tests/server_hub.rs`
+- `crates/pi-coding-agent/tests/server_list_directory.rs`
+- `crates/pi-coding-agent/tests/server_load.rs`
 - `crates/pi-coding-agent/tests/server_question_utils.rs`
+- `crates/pi-coding-agent/tests/server_remote.rs`
 
 ## Known gaps (current cycle)
+- Linux procfs load sampling is not implemented on non-Linux platforms.
 - [ ] Finish the remaining command and session-admin branch proof.
 - [ ] Add a process-level comparison for local session/question update polling, revision increments, and cancellation events.
 

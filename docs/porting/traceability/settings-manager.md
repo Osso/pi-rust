@@ -43,6 +43,10 @@ VERIFIED (2026-11-26): the changed source tests are `packages/coding-agent/test/
 
 VERIFIED (2026-11-26): RED differentials captured all three mismatches before the fix (`/tmp/pi-rust-repin3/core-modes/settings-manager-default-sandbox-red.log`, `settings-manager-threshold-red.log`, `settings-manager-load-order-red.log`). Current proof passes: `differential_settings_manager` 7/7 (`settings-manager-differential-green.log`), native `settings_manager` 41/41 (`settings-manager-native-final.log`), and touched-crate Clippy for `pi-coding-agent-settings` and `pi-coding-agent` (`settings-manager-clippy.log`). Native test `removed_compaction_percentage_is_reported_when_trusted_and_on_reload` checks exact messages and scope order. `rust-code-analysis-cli` is unavailable; manual review of changed Rust lines found no readability issues.
 
+## Re-pin 0da55c1d3 — server.allowRemoteExecution
+
+The pinned `Settings.server` type adds optional `allowRemoteExecution`. Rust `Settings` is the existing ordered lossless `JsObject`, so no settings schema or persistence change is required. `server_daemon::load_server_settings` reads literal `false` and defaults all other values to true. The bidirectional native/frozen process test `server_remote::server_allow_remote_execution_refusal_interoperates_in_both_directions` proves the persisted setting controls the remote refusal while local and normal remote sessions remain available. No settings file outside private test fixtures is read or changed.
+
 ## Exported types / lifecycle
 
 | Frozen export | Literal Rust representation | Proof / explicit boundary |

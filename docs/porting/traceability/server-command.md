@@ -2,7 +2,7 @@
 
 Re-pin `da40d2590`, `1297a20c6`: `start_session` resolves exactly `~` using the target host's home, stores the true-only `toolSession` flag, and returns its summary even though ordinary listing/update excludes it. Attach and stop also return the hidden worker's summary. `install_started_worker` excludes tool workers from restart ownership; the mixed native/frozen `tool_session_is_excluded_from_owned_session_restart` materializes both worker transcripts, compares the owned-session rows, restarts each daemon, requires the ordinary worker to reopen, and verifies the tool worker cannot attach. See `server_remote` and [server-worker](server-worker.md).
 
-Source: `packages/coding-agent/src/cli/server-command.ts` at pin `4d836f6c5`.
+Source: `packages/coding-agent/src/cli/server-command.ts` at pin `0da55c1d3`.
 
 ## Coverage matrix
 
@@ -22,6 +22,12 @@ Source: `packages/coding-agent/src/cli/server-command.ts` at pin `4d836f6c5`.
 `194742613` remembers registered workers, removes normal-exit/stopped workers, and restores the previously owned ended sessions; `30241e444` skips client-reopened or reserved IDs, retaining the record when a concurrent client already has ownership. `47edaf1ed` reports a restore-loop failure rather than letting it escape. See [server restoration](server-restore.md) for the persistence proof.
 
 `164a0b228` uses unbounded `get_state` only for worker registration. `c0b408438` removes an answered direct question from the worker's pending map and immediately publishes after successfully writing `extension_ui_response`; the frozen handler differential checks the forwarded response, removal and publish count. `293fea626` adds the Supervisor review marker to direct questions.
+
+## Re-pin 0da55c1d3 — home, directory listing, and remote execution
+
+- `handleHello` reports `home` from `pi_js_compat::node_os::homedir`; the frozen daemon hello comparison checks the exact response.
+- `list_directory` dispatches to `cli::server_list_directory::list_directory`; its command test compares complete local responses and filesystem errors with the pinned command oracle. The daemon process test covers hub-to-spoke forwarding and the returned `hostId`.
+- `server.allowRemoteExecution` is read by `server_daemon::load_server_settings` with the frozen `!== false` default, then stored in `ServerState`. `handle_start_session` refuses only hub-link tool sessions and requests with a `parent` field. The native command differential compares the exact refusal frames; `server_remote::server_allow_remote_execution_refusal_interoperates_in_both_directions` exercises the real process boundary with a native/frozen hub and spoke pair, normal remote sessions, and local tool sessions.
 
 ## Test files
 

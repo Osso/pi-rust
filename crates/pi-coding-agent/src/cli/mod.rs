@@ -20,6 +20,8 @@ pub mod server_command_handlers;
 pub mod server_daemon;
 pub mod server_hub;
 pub mod server_launch;
+pub mod server_list_directory;
+pub mod server_load;
 pub mod server_question_handlers;
 pub mod server_question_utils;
 pub mod server_relay;

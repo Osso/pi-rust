@@ -26,6 +26,7 @@ use crate::cli::server_command::{
 use crate::cli::server_command_handlers::{handle_command, release_client, restore_owned_sessions};
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_launch::remove_stale_socket;
+use crate::cli::server_load::{LOAD_INTERVAL, parse_load};
 use crate::cli::server_question_utils::{WorkerQuestionView, question_updates};
 use crate::cli::server_relay::{LinkRelay, start_link_relay};
 use crate::cli::server_spoke_link::start_spoke_link;
@@ -60,6 +61,7 @@ struct UpdateSnapshots {
 struct ServerSettings {
     hub: Option<JsString>,
     hub_command: Option<Vec<JsString>>,
+    allow_remote_execution: bool,
 }
 
 /// Handles the `server` command before normal CLI startup.
@@ -209,6 +211,7 @@ async fn run_server() -> Result<(), JsString> {
     let listener = bind_server_listener(&path).await?;
     let (shutdown_sender, _shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
+    let load_task = tokio::spawn(load_timer(Arc::clone(&state)));
     let restore_task = tokio::spawn(reopen_server_sessions(Arc::clone(&state)));
     let spoke_link = launch_configured_spoke(&settings, &host_id, &state, &clients)?;
 
@@ -218,6 +221,7 @@ async fn run_server() -> Result<(), JsString> {
         let _ = task.await;
     }
     update_task.abort();
+    load_task.abort();
     restore_task.abort();
     let _ = restore_task.await;
     terminate_workers(&state.workers).await;
@@ -246,6 +250,7 @@ fn initialize_server_state(
     let revisions = Arc::new(Mutex::new(RevisionCounters::default()));
     let publish_updates = create_update_publisher(Arc::clone(&workers), Arc::clone(clients), Arc::clone(&revisions));
     if let Some(hub) = hub.as_mut() {
+        hub.sample_initial_load()?;
         let clients = Arc::clone(clients);
         hub.add_listener(Arc::new(move |frame| {
             if let Some(subscription) = hub_event_scope(&frame) {
@@ -262,6 +267,7 @@ fn initialize_server_state(
         revisions,
         publish_updates,
         hub: Mutex::new(hub),
+        allow_remote_execution: settings.allow_remote_execution,
     }))
 }
 
@@ -294,11 +300,13 @@ fn launch_configured_spoke(
         .hub_command
         .clone()
         .unwrap_or_else(|| default_hub_command(hub_name));
+    let home = pi_js_compat::node_os::homedir().map_err(|error| error.message)?;
     let hello = frame_object([
         ("type", JsValue::String("link_hello".into())),
         ("version", JsValue::Number(PROTOCOL_VERSION as f64)),
         ("hostId", JsValue::String(host_id.clone())),
         ("serverInstanceId", JsValue::String(state.server_instance_id.clone())),
+        ("home", JsValue::String(home)),
     ]);
     start_spoke_link(command, hello, Arc::clone(state), Arc::clone(clients)).map(Some)
 }
@@ -325,22 +333,32 @@ fn load_server_settings() -> Result<ServerSettings, JsString> {
         .and_then(|server| server.get("hub"))
         .and_then(JsValue::as_string)
         .cloned();
-    let hub_command = match server.and_then(|server| server.get("hubCommand")) {
-        None | Some(JsValue::Null) => None,
-        Some(JsValue::Array(command)) => Some(
-            command
-                .iter()
-                .map(|argument| {
-                    argument
-                        .as_string()
-                        .cloned()
-                        .ok_or_else(|| JsString::from("server.hubCommand must be an array of strings"))
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
-        Some(_) => return Err(JsString::from("server.hubCommand must be an array of strings")),
-    };
-    Ok(ServerSettings { hub, hub_command })
+    let allow_remote_execution = !server
+        .and_then(|server| server.get("allowRemoteExecution"))
+        .is_some_and(|value| value == &JsValue::Bool(false));
+    let hub_command = load_server_hub_command(server)?;
+    Ok(ServerSettings {
+        hub,
+        hub_command,
+        allow_remote_execution,
+    })
+}
+
+fn load_server_hub_command(server: Option<&JsObject>) -> Result<Option<Vec<JsString>>, JsString> {
+    match server.and_then(|server| server.get("hubCommand")) {
+        None | Some(JsValue::Null) => Ok(None),
+        Some(JsValue::Array(command)) => command
+            .iter()
+            .map(|argument| {
+                argument
+                    .as_string()
+                    .cloned()
+                    .ok_or_else(|| JsString::from("server.hubCommand must be an array of strings"))
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some),
+        Some(_) => Err("server.hubCommand must be an array of strings".into()),
+    }
 }
 
 #[cfg(unix)]
@@ -503,6 +521,7 @@ fn create_socket_client(output: &FrameWriteQueue, state: &ServerState, clients: 
         attachments: Mutex::new(IndexMap::new()),
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client,
+        via_hub_link: false,
     }));
     clients.lock().expect("server clients lock").push(Arc::clone(&client));
     client
@@ -580,15 +599,29 @@ fn dispatch_socket_frame(
 
 #[cfg(unix)]
 fn dispatch_link_frame(frame: &JsValue, state: &ServerState, token: &HubLinkToken, relay: Option<&LinkRelay>) {
-    let is_relay = frame
-        .get("type")
-        .and_then(JsValue::as_string)
-        .is_some_and(|kind| kind == "relay");
-    if is_relay {
+    let kind = frame.get("type").and_then(JsValue::as_string);
+    if kind.is_some_and(|kind| kind == "relay") {
         if let Some(relay) = relay {
             relay.receive(frame);
         }
-    } else if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+        return;
+    }
+    if kind.is_some_and(|kind| kind == "link_load") {
+        let load = parse_load(frame.get("load"));
+        if let Some(load) = load {
+            if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+                hub.set_load(token, load);
+            }
+        } else {
+            let value = frame
+                .get("load")
+                .map(stringify_lossless)
+                .unwrap_or_else(|| "undefined".into());
+            eprintln!("pi server hub: invalid link_load from {}: {}", token.host_id(), value);
+        }
+        return;
+    }
+    if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
         hub.accept(token, frame);
     }
 }
@@ -640,11 +673,16 @@ fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState)
     let Some(hub) = guard.as_mut() else {
         return reject_link_hello(output, "not_hub", "This server is not the hub");
     };
-    let (host_id, server_instance_id) = match validate_link_hello(frame, &hub.host_id) {
+    let (host_id, server_instance_id, home) = match validate_link_hello(frame, &hub.host_id) {
         Ok(identity) => identity,
         Err(message) => return reject_link_hello(output, "invalid_link_hello", message),
     };
-    let Some(link) = hub.register(host_id.clone(), server_instance_id.clone(), queue_frame_sender(output)) else {
+    let Some(link) = hub.register(
+        host_id.clone(),
+        server_instance_id.clone(),
+        queue_frame_sender(output),
+        home.cloned(),
+    ) else {
         return reject_link_hello(
             output,
             "duplicate_host",
@@ -664,20 +702,25 @@ fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState)
 fn validate_link_hello<'a>(
     frame: &'a JsValue,
     hub_host_id: &JsString,
-) -> Result<(&'a JsString, &'a JsString), &'static str> {
+) -> Result<(&'a JsString, &'a JsString, Option<&'a JsString>), &'static str> {
     let version_valid = frame.get("version").and_then(JsValue::as_f64) == Some(PROTOCOL_VERSION as f64);
     let host_id = frame
         .get("hostId")
         .and_then(JsValue::as_string)
         .filter(|host| !host.is_empty());
     let server_instance_id = frame.get("serverInstanceId").and_then(JsValue::as_string);
+    let home = match frame.get("home") {
+        None => None,
+        Some(JsValue::String(home)) => Some(home),
+        Some(_) => return Err("version 1, hostId, and serverInstanceId are required; home is a string"),
+    };
     let (true, Some(host_id), Some(server_instance_id)) = (version_valid, host_id, server_instance_id) else {
-        return Err("version 1, hostId, and serverInstanceId are required");
+        return Err("version 1, hostId, and serverInstanceId are required; home is a string");
     };
     if host_id == hub_host_id {
         return Err("A spoke cannot use the hub's host ID");
     }
-    Ok((host_id, server_instance_id))
+    Ok((host_id, server_instance_id, home))
 }
 
 #[cfg(unix)]
@@ -929,6 +972,27 @@ async fn update_timer(state: Arc<ServerState>) {
     loop {
         interval.tick().await;
         (state.publish_updates)();
+    }
+}
+
+#[cfg(unix)]
+async fn load_timer(state: Arc<ServerState>) {
+    if state.hub.lock().expect("server hub lock").is_none() {
+        return;
+    }
+    let first_tick = tokio::time::Instant::now() + LOAD_INTERVAL;
+    let mut interval = tokio::time::interval_at(first_tick, LOAD_INTERVAL);
+    loop {
+        interval.tick().await;
+        let result = state
+            .hub
+            .lock()
+            .expect("server hub lock")
+            .as_mut()
+            .map(ServerHub::sample_and_publish_load);
+        if let Some(Err(error)) = result {
+            eprintln!("pi server: machine load sampling failed: {}", encode_node_utf8(&error));
+        }
     }
 }
 

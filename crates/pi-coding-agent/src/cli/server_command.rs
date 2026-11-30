@@ -61,6 +61,8 @@ pub struct Client {
     pub attachments: Mutex<IndexMap<JsString, Attachment>>,
     pub subscriptions: Mutex<IndexSet<Subscription>>,
     pub hub_client: Option<HubClient>,
+    /// True when this client receives commands from another machine's hub link.
+    pub via_hub_link: bool,
 }
 
 /// One worker process and the server-owned question and attachment state associated with it.
@@ -82,6 +84,8 @@ pub struct ServerState {
     pub revisions: Arc<Mutex<RevisionCounters>>,
     pub publish_updates: PublishUpdates,
     pub hub: Mutex<Option<ServerHub>>,
+    /// `server.allowRemoteExecution`; false rejects remote tool sessions and sub-agents.
+    pub allow_remote_execution: bool,
 }
 
 pub struct CommandContext<'a> {
