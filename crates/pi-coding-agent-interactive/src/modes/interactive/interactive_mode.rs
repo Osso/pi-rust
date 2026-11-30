@@ -5086,6 +5086,24 @@ impl InteractiveMode {
         })
     }
 
+    /// Frozen `setHiddenThinkingLabel`: relabels every displayed assistant message and the streaming one.
+    fn apply_hidden_thinking_label(&self, label: Option<JsString>) {
+        let label = label.unwrap_or_else(|| "Thinking...".into());
+        *self.interaction.hidden_thinking_label.borrow_mut() = label.clone();
+        let children = self.chat_container.borrow().children().to_vec();
+        let streaming = self.interaction.streaming_component.borrow().clone();
+        for child in children.iter().chain(streaming.iter()) {
+            if let Some(component) = child
+                .borrow_mut()
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<AssistantMessageComponent>())
+            {
+                component.set_hidden_thinking_label(label.clone());
+            }
+        }
+        self.ui.request_render();
+    }
+
     fn update_output_padding(&self, padding: u8) {
         let output_pad = padding as usize;
         self.settings_mut(|settings| settings.set_output_pad(padding));
@@ -12540,10 +12558,7 @@ impl InteractiveMode {
             }
             UiRequest::SetWorkingVisible(visible) => self.set_working_visible(visible),
             UiRequest::SetWorkingIndicator(options) => self.set_working_indicator(options),
-            UiRequest::SetHiddenThinkingLabel(label) => {
-                *self.interaction.hidden_thinking_label.borrow_mut() = label.unwrap_or_else(|| "Thinking...".into());
-                self.ui.request_render();
-            }
+            UiRequest::SetHiddenThinkingLabel(label) => self.apply_hidden_thinking_label(label),
             UiRequest::SetWidget {
                 key,
                 content,
@@ -22923,6 +22938,37 @@ mod ui_tests {
                 let footer =
                     pi_tui::utils::strip_terminal_sequences(JsString::join(mode.footer.borrow_mut().render(200), "\n"));
                 assert!(footer.contains("faux-1"), "{footer:?}");
+            })
+            .await;
+    }
+
+    /// Frozen `setHiddenThinkingLabel`: already displayed assistant messages take the new label.
+    #[tokio::test(flavor = "current_thread")]
+    async fn hidden_thinking_label_relabels_displayed_messages() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                mode.interaction.hide_thinking_block.set(true);
+                let mut message = faux_assistant_message("Done.", Default::default());
+                message.content.insert(
+                    0,
+                    pi_ai::types::AssistantContent::Thinking(pi_ai::types::ThinkingContent::new("secret plan")),
+                );
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
+                    message: AgentMessage::Assistant(Box::new(message.clone())),
+                }))
+                .await;
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd {
+                    message: AgentMessage::Assistant(Box::new(message)),
+                }))
+                .await;
+                assert!(chat_text(&mode).contains("Thinking..."), "{:?}", chat_text(&mode));
+                mode.handle_ui_request(UiRequest::SetHiddenThinkingLabel(Some("Reviewing...".into())))
+                    .await;
+                let chat = chat_text(&mode);
+                assert!(chat.contains("Reviewing..."), "{chat:?}");
+                assert!(!chat.contains("Thinking..."), "{chat:?}");
             })
             .await;
     }
