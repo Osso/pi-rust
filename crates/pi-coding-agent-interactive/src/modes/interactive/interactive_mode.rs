@@ -13587,6 +13587,7 @@ impl InteractiveMode {
                 true,
                 None,
             );
+            self.ui.request_render();
         }
     }
 
@@ -24503,6 +24504,40 @@ mod ui_tests {
                 mode.render_session_entries(&entries);
                 let chat = chat_text(&mode);
                 assert!(chat.contains("replayed tool output"), "{chat:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn text_only_partial_tool_result_requests_render_before_the_next_event() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let args = JsValue::Object(JsObject::default());
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ToolExecutionStart {
+                    tool_call_id: "partial-call".to_owned(),
+                    tool_name: "stream_text".to_owned(),
+                    args: args.clone(),
+                    started_at: mode.now_millis(),
+                }))
+                .await;
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                terminal.borrow_mut().writes.clear();
+
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ToolExecutionUpdate {
+                    tool_call_id: "partial-call".to_owned(),
+                    tool_name: "stream_text".to_owned(),
+                    args,
+                    partial_result: pi_agent_core::agent::types::AgentToolResult::text("fresh partial result"),
+                }))
+                .await;
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                let output = terminal.borrow().output();
+                assert!(output.contains("fresh partial result"), "{output:?}");
+                mode.stop().unwrap();
             })
             .await;
     }
