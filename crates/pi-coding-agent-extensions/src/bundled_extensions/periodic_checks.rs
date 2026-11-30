@@ -582,7 +582,7 @@ fn format_remaining_time(remaining: Duration) -> String {
 fn read_checklist_interval(checklist: &Path) -> Result<u64, String> {
     let path = checklist.display().to_string();
     let content = std::fs::read(checklist)
-        .map_err(|error| error.to_string())
+        .map_err(|error| pi_js_compat::node_fs::node_read_error(&error, &JsString::from(path.as_str())).to_utf8_lossy())
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     let result = content.and_then(|content| parse_checklist_interval(&content));
     result.map_err(|reason| format!("Invalid periodic checks metadata at {path}: {reason}"))

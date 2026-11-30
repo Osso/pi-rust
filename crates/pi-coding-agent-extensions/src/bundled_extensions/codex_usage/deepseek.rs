@@ -390,8 +390,8 @@ async fn read_provider_usage(
 async fn read_openrouter_usage(fetch: &dyn Fetch, api_key: &JsString) -> Result<DeepseekUsageData, HandlerError> {
     let key = fetch_usage_json(fetch, OPENROUTER_KEY_URL, api_key, "OpenRouter");
     let credits = fetch_usage_json(fetch, OPENROUTER_CREDITS_URL, api_key, "OpenRouter");
-    let (key, credits) = futures_util::join!(key, credits);
-    Ok(map_openrouter_usage(&key?, &credits?))
+    let (key, credits) = futures_util::try_join!(key, credits)?;
+    Ok(map_openrouter_usage(&key, &credits))
 }
 
 async fn read_command_code_usage(fetch: &dyn Fetch, api_key: &JsString) -> Result<DeepseekUsageData, HandlerError> {
@@ -409,8 +409,7 @@ async fn read_command_code_usage(fetch: &dyn Fetch, api_key: &JsString) -> Resul
     let subscription_path = format!("/alpha/billing/subscriptions{org_query}");
     let credits = fetch_command_code_json(fetch, &credits_path, api_key);
     let subscription = fetch_command_code_json(fetch, &subscription_path, api_key);
-    let (credits, subscription) = futures_util::join!(credits, subscription);
-    let (credits, subscription) = (credits?, subscription?);
+    let (credits, subscription) = futures_util::try_join!(credits, subscription)?;
     let period_start = subscription
         .get("data")
         .and_then(|value| value.get("currentPeriodStart"))

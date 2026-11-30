@@ -316,6 +316,26 @@ async fn invalid_late_metadata_stays_disabled_after_repair() {
     assert_eq!(harness.call_count(), 0);
 }
 
+#[tokio::test]
+async fn checklist_directory_reports_the_node_read_error() {
+    let directory = TempDir::new().unwrap();
+    init_git(directory.path());
+    let harness = PeriodicHarness::load(
+        directory.path(),
+        ExtensionMode::Tui,
+        Some(Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()))),
+        &["spawn_agent", "send_agent_message"],
+    )
+    .await;
+    harness.start(SessionStartReason::Startup).await.unwrap();
+    std::fs::create_dir(directory.path().join("periodic-checks.md")).unwrap();
+    let message = harness.command("status").await.unwrap_err().message.to_utf8().unwrap();
+    assert!(
+        message.ends_with("periodic-checks.md: EISDIR: illegal operation on a directory, read"),
+        "{message}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn only_supported_main_runtime_with_store_and_both_tools_arms() {
     let directory = project_with_checklist(60);

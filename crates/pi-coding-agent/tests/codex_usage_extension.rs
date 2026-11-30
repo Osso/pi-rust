@@ -939,7 +939,8 @@ async fn usage_openai_scope_reads_account_and_admin_keys_for_platform_spend() {
     let directory = tempfile::tempdir().expect("temporary agent directory");
     let agent_dir = directory.path();
     let models_path = write_openai_models(agent_dir);
-    std::fs::write(agent_dir.join("openai-admin.key"), "sk-admin-test\n").expect("write admin key");
+    // Editors may save the key with a UTF-8 BOM; JS trim() removes U+FEFF.
+    std::fs::write(agent_dir.join("openai-admin.key"), "\u{feff}sk-admin-test\n").expect("write admin key");
     let now_seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system clock after epoch")
@@ -1345,4 +1346,53 @@ async fn assert_openai_platform_usage_matches_frozen(
     assert!(table.contains("$0.50"), "today's spend: {table}");
     assert!(table.contains("$2.50"), "monthly spend: {table}");
     assert_eq!(normalized_fetch_requests(&platform_fetch), expected[1]["requests"]);
+}
+
+struct PendingCreditsFetch(RoutedFetch);
+
+impl Fetch for PendingCreditsFetch {
+    fn fetch(
+        &self,
+        request: HttpRequest,
+        signal: Option<pi_js_compat::abort::AbortSignal>,
+    ) -> FetchFuture<'_, Result<HttpResponse, CallbackError>> {
+        if request.url == "https://openrouter.ai/api/v1/credits" {
+            return Box::pin(std::future::pending());
+        }
+        self.0.fetch(request, signal)
+    }
+}
+
+#[tokio::test]
+async fn usage_deepseek_reports_a_failed_openrouter_key_request_without_waiting_for_credits() {
+    let fetch: Arc<dyn Fetch> = Arc::new(PendingCreditsFetch(RoutedFetch::new(vec![(
+        "https://openrouter.ai/api/v1/key".to_owned(),
+        503,
+        "Service Unavailable".to_owned(),
+        "busy".to_owned(),
+    )])));
+    let runtime = create_extension_runtime();
+    let extension = load_with_fetch(&runtime, fetch, None).await;
+    let mut options = HarnessOptions::new("/repo");
+    options.auth = api_key_auth(&[("openrouter", "router-key")]);
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let handler = extension.read().commands["usage"].handler.clone();
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        handler("deepseek".into(), harness.command_context()),
+    )
+    .await
+    .expect("a failed key request settles the row like Promise.all")
+    .expect("DeepSeek report");
+
+    let messages = harness.actions.messages.lock().unwrap();
+    let CustomMessageContent::Text(text) = &messages[0].content else {
+        panic!("text report expected");
+    };
+    let report = text.to_utf8().unwrap();
+    assert!(
+        report.contains("error: OpenRouter usage request failed (503): busy"),
+        "{report}"
+    );
 }

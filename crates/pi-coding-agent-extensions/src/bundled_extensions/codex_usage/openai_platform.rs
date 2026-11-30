@@ -161,13 +161,17 @@ async fn read_openai_api_key(ctx: &ExtensionCommandContext, provider: &str) -> R
 
 fn read_optional_text(path: &JsString) -> Result<Option<JsString>, HandlerError> {
     let path = encode_node_utf8(path);
-    match std::fs::read_to_string(Path::new(&path)) {
-        Ok(value) => {
-            let value = value.trim();
+    match std::fs::read(Path::new(&path)) {
+        Ok(bytes) => {
+            let value = String::from_utf8_lossy(&bytes);
+            let value = pi_js_compat::string::js_trim(&value);
             Ok((!value.is_empty()).then(|| JsString::from(value)))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(HandlerError::new(error.to_string())),
+        Err(error) => Err(HandlerError::new(pi_js_compat::node_fs::node_promises_read_error(
+            &error,
+            &JsString::from(path.as_str()),
+        ))),
     }
 }
 
