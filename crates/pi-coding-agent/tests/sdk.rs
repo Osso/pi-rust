@@ -148,12 +148,10 @@ async fn default_loader_factories_run_before_persisted_session_settings_restore_
 }
 
 #[tokio::test]
-async fn historical_model_entries_do_not_override_settings_without_persisted_metadata() {
+async fn assistant_transcript_model_overrides_settings_without_persisted_metadata() {
     use pi_coding_agent::core::settings_manager::SettingsManager;
     let temp = tempfile::tempdir().unwrap();
     let root: JsString = temp.path().to_str().unwrap().into();
-    let mut oracle = oracle::TsOracle::spawn("sdk-no-model-oracle.ts", "packages/coding-agent/src/core/sdk.ts");
-    let expected = oracle.request(&json!({"id":101,"operation":"legacy_model","root":root}));
     let faux = faux_provider(RegisterFauxProviderOptions {
         provider: Some("faux".into()),
         models: Some(
@@ -178,8 +176,9 @@ async fn historical_model_entries_do_not_override_settings_without_persisted_met
         Default::default(),
     );
     let mut manager = SessionManager::in_memory(Some(&root), None).unwrap();
+    let assistant = AssistantMessage::empty("faux", "faux", "historical", 1.0);
     manager
-        .append_model_change(&"faux".into(), &"historical".into())
+        .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
         .unwrap();
     let result = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
         cwd: Some(root.clone()),
@@ -192,9 +191,82 @@ async fn historical_model_entries_do_not_override_settings_without_persisted_met
     })
     .await
     .unwrap();
+    assert_eq!(result.session.model().id, "historical");
+    assert!(result.model_fallback_message.is_none());
+    result.session.dispose();
+}
+
+#[tokio::test]
+async fn unavailable_assistant_transcript_model_is_not_replaced_by_default() {
+    use pi_coding_agent::core::settings_manager::SettingsManager;
+    let temp = tempfile::tempdir().unwrap();
+    let root: JsString = temp.path().to_str().unwrap().into();
+    let faux = faux();
+    let registry = faux_runtime(&faux).await;
+    let settings = SettingsManager::in_memory(
+        serde_json::from_value(json!({"defaultProvider":"faux","defaultModel":"faux-1"})).unwrap(),
+        Default::default(),
+    );
+    let mut manager = SessionManager::in_memory(Some(&root), None).unwrap();
+    let assistant = AssistantMessage::empty("faux", "faux", "retired", 1.0);
+    manager
+        .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
+        .unwrap();
+    let result = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(root.clone()),
+        agent_dir: Some(root),
+        model_registry: Some(registry),
+        settings_manager: Some(Arc::new(Mutex::new(settings))),
+        session_manager: Some(manager),
+        resource_loader: Some(StaticResourceLoader::new()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert!(!result.session.has_model());
     assert_eq!(
-        json!({"id":101,"model":result.session.model().id,"fallback":result.model_fallback_message}),
-        expected
+        result.model_fallback_message,
+        Some(JsString::from(
+            "Could not restore model faux/retired: it is not in the model registry. Select a model."
+        ))
+    );
+    result.session.dispose();
+}
+
+#[tokio::test]
+async fn transcript_model_without_provider_auth_is_not_replaced_by_default() {
+    use pi_coding_agent::core::settings_manager::SettingsManager;
+    let temp = tempfile::tempdir().unwrap();
+    let root: JsString = temp.path().to_str().unwrap().into();
+    let faux = faux();
+    let registry = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
+    scripted_registry::register_scripted_provider(&registry, Arc::clone(&faux.provider));
+    let settings = SettingsManager::in_memory(
+        serde_json::from_value(json!({"defaultProvider":"faux","defaultModel":"faux-1"})).unwrap(),
+        Default::default(),
+    );
+    let mut manager = SessionManager::in_memory(Some(&root), None).unwrap();
+    let assistant = AssistantMessage::empty("faux", "faux", "faux-1", 1.0);
+    manager
+        .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
+        .unwrap();
+    let result = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(root.clone()),
+        agent_dir: Some(root),
+        model_registry: Some(registry),
+        settings_manager: Some(Arc::new(Mutex::new(settings))),
+        session_manager: Some(manager),
+        resource_loader: Some(StaticResourceLoader::new()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert!(!result.session.has_model());
+    assert_eq!(
+        result.model_fallback_message,
+        Some(JsString::from(
+            "Could not restore model faux/faux-1: its provider has no configured auth or is disabled. Select a model."
+        ))
     );
     result.session.dispose();
 }

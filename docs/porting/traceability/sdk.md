@@ -7,7 +7,7 @@ Q18: convert-to-LLM callback propagates native AgentError from core conversion b
 
 | TS | Rust | Tests |
 | --- | --- | --- |
-| `createAgentSession` | `create_agent_session` | `tests/sdk.rs` (4), `tests/differential_agent_session.rs` |
+| `createAgentSession` | `create_agent_session` | `tests/sdk.rs`, `tests/differential_agent_session.rs` |
 | `createAgentSessionWithInternalOptions` | same | — |
 | `CreateAgentSessionOptions` | same, plus Rust-native `base_tool_definitions`, `custom_tool_definitions`, `multi_agent_store`, `disable_runtime_coordination_inbound` carriers | `create_agent_session_forwards_observer_coordination_options` |
 | `CreateAgentSessionResult` | same (`extensions_result: LoadExtensionsResult`) | export/runtime tests |
@@ -17,10 +17,7 @@ Q18: convert-to-LLM callback propagates native AgentError from core conversion b
 
 ## Behavior
 
-- Model resolution: explicit model, persisted session settings, then
-  `find_initial_model`. A missing model yields `modelFallbackMessage` and an `unknown`
-  default model with `thinkingLevel: "off"`; prompting then fails on authentication,
-  matching TS (`create_agent_session_keeps_running_without_models`).
+- Model resolution: explicit model, persisted session settings, then the active transcript model, then `find_initial_model`. The transcript model is its latest `model_change` or assistant-message model. A recorded model that cannot be restored leaves the session model-less and reports the reason; it does not fall through to another model. When no model is recorded, a continuing session may use its configured default, but it does not select an arbitrary available model if that default is unavailable. A model-less SDK session retains the `unknown` placeholder with `thinkingLevel: "off"`.
 - `DefaultResourceLoader` is created and reloaded when `resourceLoader` is omitted;
   `extensionFactories` and `rulesScope` are forwarded. Child maps to SubAgent,
   Observer maps to Shared, and a main runtime maps to Supervisor only when its
@@ -65,9 +62,13 @@ Parent requested an absent-model representation only if actual frozen startup/pe
 
 Frozen reloads default resources, builds existing-session context, then restores persisted settings. Native restored settings before extension factories ran, so factories saw an already-cleared session sandbox override. Moved the existing restoration block to frozen order. RED `/tmp/ext-api2-sdk-order-red2.log`: native factory sees null, frozen sees full-access; both end at null. The actual default resource loader and inline extension factory are exercised, not a mock ordering assertion. GREEN pending.
 
-## Historical model restoration audit (2026-10-25)
+## Historical model restoration audit (2026-10-25; superseded by 9f50456b3)
 
-Whole-module comparison found an old-only fallback from persisted metadata to the session context's last `model_change`. Frozen SDK restores only metadata; historical entries without metadata must use configured defaults. Removed that fallback. Actual frozen/native RED `/tmp/ext-api3-sdk-legacy-red.log` selects `preferred` versus native `historical` from the same two-model catalog and session entry. `historical_model_entries_do_not_override_settings_without_persisted_metadata` covers the ordinary in-memory/imported-session boundary; post-commit GREEN pending.
+This audit described the 4f9e6f8a4 pin: it ignored transcript models when session metadata had no model. Re-pin 9f50456b3 changes that contract. The old `historical_model_entries_do_not_override_settings_without_persisted_metadata` test was replaced because its expected default-model selection is no longer current.
+
+## Re-pin 9f50456b3: transcript model restoration
+
+When metadata has no model, restore the active transcript's latest model from a `model_change` or assistant message. If that model is absent from the registry or its provider has no configured auth, keep the session model-less and report the exact failure; do not select the configured default instead. When no transcript model exists, initial selection uses the configured default and returns a fallback reason instead of picking an arbitrary available model if the session is continuing. Tests: `assistant_transcript_model_overrides_settings_without_persisted_metadata`, `unavailable_assistant_transcript_model_is_not_replaced_by_default`, `transcript_model_without_provider_auth_is_not_replaced_by_default`, and `continuing_session_does_not_choose_an_arbitrary_available_model`. Post-commit focused results pending.
 
 ## Re-pin 258073c32: runtime rules scope
 
