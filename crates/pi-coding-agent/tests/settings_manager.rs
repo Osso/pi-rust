@@ -467,6 +467,28 @@ fn project_approval_preset_writes_project_settings_only() {
 }
 
 #[test]
+fn project_settings_directory_blocked_by_a_file_reports_the_node_mkdir_error() {
+    let workspace = Workspace::new();
+    let dot_pi = workspace.project_dir.join(".pi");
+    fs::remove_dir(&dot_pi).unwrap();
+    fs::write(&dot_pi, "not a directory").unwrap();
+    let mut manager = workspace.manager();
+    manager.drain_errors();
+
+    manager
+        .set_approval_preset(ApprovalPresetName::NeverAskDeny, SettingsScope::Project)
+        .unwrap();
+    manager.flush();
+
+    let errors = manager.drain_errors();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].message,
+        format!("EEXIST: file already exists, mkdir '{}'", dot_pi.display()).as_str()
+    );
+}
+
+#[test]
 fn sandbox_profile_precedence_and_persistence() {
     let manager = SettingsManager::in_memory(Settings::new(), SettingsManagerCreateOptions::default());
     assert_eq!(manager.get_sandbox_profile(), SandboxProfileName::WorkspaceWrite);

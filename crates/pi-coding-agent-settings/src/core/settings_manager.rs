@@ -255,9 +255,18 @@ impl FileSettingsStorage {
         if next.is_none() {
             return Ok(());
         }
-        if !dir.exists() {
-            fs::create_dir_all(dir).map_err(|error| SettingsFailure::new(error.to_string()))?;
-        }
+        // `mkdirSync(dirname(path), { recursive: true })` runs unconditionally: an existing
+        // non-directory reports EEXIST here instead of failing later at the lock.
+        fs::create_dir_all(dir).map_err(|error| {
+            SettingsFailure::new(
+                pi_js_compat::node_fs::node_fs_error(
+                    &error,
+                    "mkdir",
+                    &pi_js_compat::node_fs::decode_node_path(dir.as_os_str()),
+                )
+                .to_utf8_lossy(),
+            )
+        })?;
         if release.is_none() {
             *release = Some(Self::acquire_lock_sync_with_retry(path)?);
             if path.exists() {
