@@ -22,3 +22,4 @@ Tests: exercised by `crates/pi-ai/tests/images.rs` (`dispatches_through_the_regi
 
 ## Discrepancies
 - None.
+- Bug-hunt fix (w38): the images API registry is seeded with `openrouter-images` at initialization (import side effect), so an application registration before the first generation is not overwritten. Test `application_registration_replaces_the_bundled_openrouter_images_api`.
