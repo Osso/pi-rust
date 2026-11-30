@@ -80,6 +80,18 @@ pub trait DesktopNotifier: Send + Sync {
     ) -> Result<Option<Box<dyn DesktopNotificationHandle>>, CallbackError>;
 }
 
+/// Frozen `sendDesktopNotification` as a notifier: the live session label comes from the provider slot.
+pub struct SystemDesktopNotifier;
+
+impl DesktopNotifier for SystemDesktopNotifier {
+    fn notify(
+        &self,
+        notification: &DesktopNotification,
+    ) -> Result<Option<Box<dyn DesktopNotificationHandle>>, CallbackError> {
+        Ok(send_desktop_notification(notification, None))
+    }
+}
+
 /// Frozen catches log the original throw; native errors omit V8 stacks.
 pub fn report_callback_error(prefix: impl Into<JsString>, error: &CallbackError) {
     use pi_js_compat::abort::AbortReason;

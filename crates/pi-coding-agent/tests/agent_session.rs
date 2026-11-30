@@ -6,6 +6,8 @@ mod bash_parity;
 mod before_agent_start;
 #[path = "agent_session_effort_prefix.rs"]
 mod effort_prefix;
+#[path = "support/env_probe.rs"]
+mod env_probe;
 #[path = "agent_session_extension_sends.rs"]
 mod extension_sends;
 #[path = "agent_session_headless_lifecycle.rs"]
@@ -4381,6 +4383,69 @@ async fn permission_prompt_tool_updates_input_before_execution() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0]["tool_name"], JsValue::from(json!("echo")));
     assert_eq!(calls[0]["input"]["text"], JsValue::from(json!("original")));
+}
+
+/// Frozen tool approval passes `sendDesktopNotification` to the permission prompt handler.
+#[test]
+fn permission_prompt_sends_a_desktop_notification() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().expect("probe directory");
+    let bin = directory.path().join("bin");
+    std::fs::create_dir(&bin).expect("probe bin directory");
+    let script = bin.join("notify-send");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nprintf '%s\\n' \"$5\" >> \"$PI_NOTIFY_LOG\"\nprintf '42\\n'\n",
+    )
+    .expect("fake notify-send");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    let log = directory.path().join("notify.log");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    env_probe::run_probe(
+        "permission_prompt_notification_probe_child",
+        &[("PATH", path.into()), ("PI_NOTIFY_LOG", log.clone().into_os_string())],
+    );
+    let titles = std::fs::read_to_string(&log).expect("notify-send ran");
+    assert!(titles.contains("Pi permission approval needed"), "{titles:?}");
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn permission_prompt_notification_probe_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    runtime.block_on(async {
+        let approval = Arc::new(ApprovalPromptTool {
+            name: "mcp__approval__prompt".to_owned(),
+            calls: Arc::new(std::sync::Mutex::new(Vec::new())),
+            response: json!({"behavior":"allow","updatedInput":{"text":"approved"}}),
+        });
+        let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+        settings.insert(
+            JsString::from("permissionPromptTool"),
+            JsValue::from(json!("mcp__approval__prompt")),
+        );
+        let fixture = permission_fixture(
+            settings,
+            vec![
+                Arc::new(PermissionEchoTool {
+                    executed: Arc::new(std::sync::Mutex::new(Vec::new())),
+                }),
+                approval,
+            ],
+        )
+        .await;
+        fixture
+            .session
+            .prompt("hi", PromptOptions::default())
+            .await
+            .expect("prompt");
+    });
 }
 
 #[tokio::test]

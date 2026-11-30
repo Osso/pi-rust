@@ -27,7 +27,7 @@ use super::dispatch_runtime::{
 use super::lifecycle_runtime::{create_lifecycle_coordinator, publish_coordinator_snapshot};
 use super::mailbox_runtime::RuntimeLifecycleMirror;
 use super::runtime::{
-    MultiAgentExtensionOptions, MultiAgentRuntimeHandles, NoopDesktopNotifier, assert_no_wait_agents_params,
+    MultiAgentExtensionOptions, MultiAgentRuntimeHandles, assert_no_wait_agents_params,
     create_multi_agent_runtime_handles, format_agent_status, jobs_command, resolve_multi_agent_store, wait_agents,
 };
 use super::runtime_utils::abort_agent_handle_safely;
@@ -92,7 +92,7 @@ fn create_registration_context(options: &MultiAgentExtensionOptions) -> AgentsCo
         desktop_notifier: options
             .desktop_notifier
             .clone()
-            .unwrap_or_else(|| Arc::new(NoopDesktopNotifier)),
+            .unwrap_or_else(|| Arc::new(crate::core::desktop_notification::SystemDesktopNotifier)),
         ownerships,
         runtime_lifecycle_mirror: RuntimeLifecycleMirror::new(Arc::clone(&store)),
         runtime_handles,

@@ -2453,7 +2453,7 @@ impl AgentSession {
                         permission_prompt_tool,
                         cwd,
                         call_tool,
-                        desktop_notifier: None,
+                        desktop_notifier: Some(Arc::new(crate::core::desktop_notification::SystemDesktopNotifier)),
                         rule_store: Some(Arc::clone(&session.inner.permission_rule_store)),
                     },
                 );

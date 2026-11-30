@@ -17,7 +17,7 @@ use pi_js_compat::{
 };
 
 use crate::core::assistant_narration::{get_assistant_content_text, get_raw_assistant_content_text};
-use crate::core::desktop_notification::{DesktopNotifier, send_desktop_notification};
+use crate::core::desktop_notification::{DesktopNotifier, SystemDesktopNotifier};
 use crate::core::extensions::types::{
     ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError, NotifyType, ToolDefinition,
 };
@@ -83,20 +83,6 @@ pub fn default_browser_agent_config_root() -> Result<&'static JsString, pi_js_co
         })
         .as_ref()
         .map_err(Clone::clone)
-}
-
-pub(crate) struct NoopDesktopNotifier;
-
-impl DesktopNotifier for NoopDesktopNotifier {
-    fn notify(
-        &self,
-        notification: &crate::core::desktop_notification::DesktopNotification,
-    ) -> Result<
-        Option<Box<dyn crate::core::desktop_notification::DesktopNotificationHandle>>,
-        pi_js_compat::callback_error::CallbackError,
-    > {
-        Ok(send_desktop_notification(notification, None))
-    }
 }
 
 pub type SharedDispatch = Shared<BoxFuture<'static, Result<AgentSnapshot, pi_js_compat::js_json::JsString>>>;
@@ -455,7 +441,7 @@ pub fn create_multi_agent_pi_request_handler(options: &MultiAgentExtensionOption
             desktop_notifier: options
                 .desktop_notifier
                 .clone()
-                .unwrap_or_else(|| Arc::new(NoopDesktopNotifier)),
+                .unwrap_or_else(|| Arc::new(SystemDesktopNotifier)),
             options: options.clone(),
             runtime_handles,
             store,

@@ -25,3 +25,5 @@ Whole-module audit is closed. The deadline regression passes 1/1; authority test
 ## Gaps
 
 No discrepancies or approved gaps remain in this module slice. Other session-runtime rows remain open.
+
+Bug hunt 2026-11-30: tool approval passes the system desktop notifier (frozen `desktopNotifier: sendDesktopNotification`) to the MCP permission prompt handler; Rust passed none, so no "Pi permission approval needed" notification. The agents-core misnamed `NoopDesktopNotifier` (it sent notifications) became the shared `SystemDesktopNotifier`. Proof: `permission_prompt_sends_a_desktop_notification`.
