@@ -95,8 +95,8 @@ use crate::modes::print_mode::{PrintMode, PrintModeOptions, run_print_mode};
 use crate::modes::rpc::rpc_mode::{RpcAgentControls, run_rpc_mode};
 use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
 use crate::package_manager_cli::{
-    CommandOutcome, DefaultPackageCommandEffects, DefaultProjectTrustExtensionsLoader, execute_config_command,
-    execute_package_command,
+    CommandOutcome, DefaultPackageCommandEffects, DefaultProjectTrustExtensionsLoader, PackageCommandOutput,
+    execute_config_command, execute_package_command,
 };
 use crate::utils::chalk::Chalk;
 use crate::utils::git_project::read_git_common_directory;
@@ -2139,9 +2139,7 @@ async fn handle_main_cli_commands(
     agent_dir: &JsString,
 ) -> Result<Option<Option<i32>>, CallbackError> {
     let command_args: Vec<JsString> = args.iter().map(|arg| JsString::from(arg.as_str())).collect();
-    if let Some(outcome) = execute_package_command(&command_args, package_effects).await? {
-        print_command_outcome(&outcome);
-        let code = outcome.exit_code.unwrap_or(0);
+    if let Some(code) = execute_package_command(&command_args, package_effects, &PackageCommandOutput::stdio()).await? {
         return Ok(Some(Some(code)));
     }
     if let Some(outcome) = execute_config_command(&command_args, package_effects).await? {

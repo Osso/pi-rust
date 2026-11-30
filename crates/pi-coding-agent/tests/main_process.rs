@@ -1328,6 +1328,72 @@ fn cli_thinking_without_a_model_is_not_saved_to_the_session() {
     assert!(levels.iter().all(Option::is_none), "{levels:?} {}", output.stderr);
 }
 
+#[tokio::test]
+async fn package_progress_precedes_the_package_manager_output() {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+
+    let fixture = fixture(&source_lock());
+    let npm = fixture.work.join("npm");
+    crate::shared_executable_script::write_executable_script(
+        &npm,
+        "#!/bin/sh\nprintf 'npm child running\\n'\nread -r input || :\n",
+    );
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        serde_json::json!({"npmCommand": [npm]}).to_string(),
+    )
+    .unwrap();
+
+    for (command, progress, completed) in [
+        ("install", "Installing", "Installed"),
+        ("update", "Updating", "Updated"),
+        ("remove", "Removing", "Removed"),
+    ] {
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+            .args([command, "npm:progress-demo", "--approve"])
+            .envs(environment(&fixture, &fixture.package_dir))
+            .env("PI_OFFLINE", "0")
+            .env_remove("NO_COLOR")
+            .env("FORCE_COLOR", "1")
+            .current_dir(&fixture.work)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let prefix = tokio::time::timeout(Duration::from_secs(20), async {
+            let mut text = String::new();
+            while stdout.read_line(&mut text).await.unwrap() != 0 {
+                if text.ends_with("npm child running\n") {
+                    break;
+                }
+            }
+            text
+        })
+        .await;
+        // The fake npm cannot finish until the test releases its input pipe.
+        drop(stdin);
+        let (remainder, output) = tokio::time::timeout(Duration::from_secs(20), async {
+            let mut remainder = String::new();
+            stdout.read_to_string(&mut remainder).await.unwrap();
+            (remainder, child.wait_with_output().await.unwrap())
+        })
+        .await
+        .expect("package command must exit after npm finishes");
+        assert!(output.status.success(), "{command}: {output:?}");
+        assert_eq!(
+            prefix.expect("npm must start while stdin is open"),
+            format!("\x1b[2m{progress} npm:progress-demo...\x1b[22m\n\x1b[2m\x1b[22mnpm child running\n"),
+            "{command}: progress before npm completes"
+        );
+        assert_eq!(remainder, format!("\x1b[32m{completed} npm:progress-demo\x1b[39m\n"));
+    }
+}
+
 /// `pi install` records the package in settings.json before the process exits (frozen Node keeps
 /// running until the queued settings write finishes). The write used to race process exit and was
 /// lost in about a third of runs, so repeat the install.

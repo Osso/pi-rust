@@ -1069,8 +1069,50 @@ pub struct SelectConfigRequest {
     pub agent_dir: JsString,
 }
 
-/// Progress sink: one line per `start` event.
+/// Progress sink: one message per `start` event.
 pub type PackageProgressSink = Arc<dyn Fn(JsString) + Send + Sync>;
+
+/// Immediate stdout/stderr writes for package command execution.
+pub struct PackageCommandOutput {
+    pub stdout: Arc<dyn Fn(JsString) + Send + Sync>,
+    pub stderr: Arc<dyn Fn(JsString) + Send + Sync>,
+}
+
+impl PackageCommandOutput {
+    pub fn stdio() -> Self {
+        Self {
+            stdout: Arc::new(pi_coding_agent_base::console::write_stdout),
+            stderr: Arc::new(pi_coding_agent_base::console::write_stderr),
+        }
+    }
+
+    fn log(&self, line: JsString) {
+        (self.stdout)(line + "\n");
+    }
+
+    fn error(&self, line: JsString) {
+        (self.stderr)(line + "\n");
+    }
+
+    fn log_lines(&self, lines: Vec<JsString>) {
+        for line in lines {
+            self.log(line);
+        }
+    }
+
+    fn error_lines(&self, lines: Vec<JsString>) {
+        for line in lines {
+            self.error(line);
+        }
+    }
+
+    fn progress_sink(&self) -> PackageProgressSink {
+        let stdout = Arc::clone(&self.stdout);
+        let chalk = Chalk::stdout();
+        // Frozen progress uses stdout.write(chalk.dim(message + "\n")), not console.log.
+        Arc::new(move |message| stdout(chalk.dim(message + "\n")))
+    }
+}
 
 /// Non-`Send` future used by effects that wrap `DefaultPackageManager::update`
 /// (the package manager's own fan-out futures are not `Send`).
@@ -1125,17 +1167,21 @@ pub trait PackageCommandEffects {
 
 /// `executePackageCommand`: the execution half of `handlePackageCommand`.
 ///
+/// Writes output immediately and returns the exit code, or `None` for an unhandled command.
 /// `Err` carries an exception that escapes the TypeScript function (settings
 /// creation and trust-store failures).
 pub async fn execute_package_command(
     args: &[JsString],
     effects: &dyn PackageCommandEffects,
-) -> Result<Option<CommandOutcome>, CallbackError> {
-    let Some(mut outcome) = handle_package_command(args) else {
+    output: &PackageCommandOutput,
+) -> Result<Option<i32>, CallbackError> {
+    let Some(outcome) = handle_package_command(args) else {
         return Ok(None);
     };
-    let Some(action) = outcome.action.take() else {
-        return Ok(Some(outcome));
+    let Some(action) = outcome.action else {
+        output.log_lines(outcome.stdout);
+        output.error_lines(outcome.stderr);
+        return Ok(Some(outcome.exit_code.unwrap_or(0)));
     };
     let chalk_out = Chalk::stdout();
     let chalk_err = Chalk::stdout();
@@ -1157,20 +1203,13 @@ pub async fn execute_package_command(
             startup_ui: None,
         })
         .await?;
-    outcome
-        .stderr
-        .extend(report_project_trust_warnings_lines(&settings.project_trust_warnings));
+    output.error_lines(report_project_trust_warnings_lines(&settings.project_trust_warnings));
     let trusted = settings.store.with(|manager| manager.is_project_trusted());
     if !trusted && writes_project_package_config {
-        outcome
-            .stderr
-            .push(chalk_err.red("Project is not trusted. Use --approve to modify local package config."));
-        outcome.exit_code = Some(1);
-        return Ok(Some(outcome));
+        output.error(chalk_err.red("Project is not trusted. Use --approve to modify local package config."));
+        return Ok(Some(1));
     }
-    outcome
-        .stderr
-        .extend(report_settings_errors(&settings.store, "package command"));
+    output.error_lines(report_settings_errors(&settings.store, "package command"));
     let npm_command: Option<Vec<JsString>> = settings.store.with(|manager| {
         manager
             .get_global_settings()
@@ -1178,70 +1217,69 @@ pub async fn execute_package_command(
             .and_then(|value| pi_js_compat::js_json::from_value(value).ok())
     });
 
-    match action {
+    let exit_code = match action {
         PackageAction::Install { source, local } => {
-            let (progress, buffer) = progress_buffer();
             let result = effects
-                .install_packages(&settings.store, &source, local, progress)
+                .install_packages(&settings.store, &source, local, output.progress_sink())
                 .await;
-            outcome.stdout.extend(drain_progress(&buffer));
             match result {
-                Ok(()) => outcome
-                    .stdout
-                    .push(chalk_out.green(&pi_js_compat::js_format!("Installed {}", source))),
-                Err(message) => package_error(&mut outcome, &message),
+                Ok(()) => {
+                    output.log(chalk_out.green(&pi_js_compat::js_format!("Installed {}", source)));
+                    0
+                }
+                Err(message) => package_error(output, &message),
             }
         }
         PackageAction::Remove { source, local } => {
-            let (progress, buffer) = progress_buffer();
-            let result = effects.remove_packages(&settings.store, &source, local, progress).await;
-            outcome.stdout.extend(drain_progress(&buffer));
+            let result = effects
+                .remove_packages(&settings.store, &source, local, output.progress_sink())
+                .await;
             match result {
-                Ok(true) => outcome
-                    .stdout
-                    .push(chalk_out.green(&pi_js_compat::js_format!("Removed {}", source))),
-                Ok(false) => {
-                    outcome
-                        .stderr
-                        .push(chalk_err.red(&pi_js_compat::js_format!("No matching package found for {}", source)));
-                    outcome.exit_code = Some(1);
+                Ok(true) => {
+                    output.log(chalk_out.green(&pi_js_compat::js_format!("Removed {}", source)));
+                    0
                 }
-                Err(message) => package_error(&mut outcome, &message),
+                Ok(false) => {
+                    output.error(chalk_err.red(&pi_js_compat::js_format!("No matching package found for {}", source)));
+                    1
+                }
+                Err(message) => package_error(output, &message),
             }
         }
         PackageAction::List => match effects.list_packages(&settings.store) {
-            Ok(packages) => outcome.stdout.push(format_package_list(&packages)),
-            Err(message) => package_error(&mut outcome, &message),
+            Ok(packages) => {
+                output.log(format_package_list(&packages));
+                0
+            }
+            Err(message) => package_error(output, &message),
         },
         action @ PackageAction::Update { .. } => {
             execute_update_package_action(
-                &mut outcome,
+                output,
                 effects,
                 &settings.store,
-                &agent_dir,
                 npm_command.as_deref(),
                 action,
                 &chalk_out,
             )
-            .await;
+            .await
         }
-        PackageAction::Config => {}
-    }
+        PackageAction::Config => 0,
+    };
     // Node stays alive until queued settings writes finish; the detached drain worker does not
     // keep this process alive, so settle the queue before the command returns.
     settings.store.with(SettingsManager::flush);
-    Ok(Some(outcome))
+    Ok(Some(exit_code))
 }
 
 async fn execute_update_package_action(
-    outcome: &mut CommandOutcome,
+    output: &PackageCommandOutput,
     effects: &dyn PackageCommandEffects,
     settings: &Arc<SettingsManagerStore>,
-    agent_dir: &JsString,
     npm_command: Option<&[JsString]>,
     action: PackageAction,
     chalk_out: &Chalk,
-) {
+) -> i32 {
     let PackageAction::Update {
         target,
         force,
@@ -1251,7 +1289,7 @@ async fn execute_update_package_action(
         unreachable!("update action")
     };
     if show_extensions_skipped_note {
-        outcome.stdout.push(chalk_out.dim(&pi_js_compat::js_format!(
+        output.log(chalk_out.dim(&pi_js_compat::js_format!(
             "Extensions are skipped. Run {} update --extensions to update extensions.",
             config::package_config().app_name
         )));
@@ -1261,79 +1299,47 @@ async fn execute_update_package_action(
             UpdateTarget::Extensions { source } => source.clone(),
             _ => None,
         };
-        let (progress, buffer) = progress_buffer();
         let result = effects
-            .update_packages(settings, update_source.as_ref(), progress)
+            .update_packages(settings, update_source.as_ref(), output.progress_sink())
             .await;
-        outcome.stdout.extend(drain_progress(&buffer));
         match result {
             Ok(()) => match &update_source {
-                Some(source) => outcome
-                    .stdout
-                    .push(chalk_out.green(&pi_js_compat::js_format!("Updated {}", source))),
-                None => outcome.stdout.push(chalk_out.green("Updated packages")),
+                Some(source) => output.log(chalk_out.green(&pi_js_compat::js_format!("Updated {}", source))),
+                None => output.log(chalk_out.green("Updated packages")),
             },
-            Err(message) => {
-                package_error(outcome, &message);
-                return;
-            }
+            Err(message) => return package_error(output, &message),
         }
     }
-    if update_target_includes_self(&target)
-        && let Err(message) = run_self_update_target(outcome, effects, agent_dir, force, npm_command).await
-    {
-        package_error(outcome, &message);
+    if update_target_includes_self(&target) {
+        return run_self_update_target(output, effects, force, npm_command)
+            .await
+            .unwrap_or_else(|message| package_error(output, &message));
     }
+    0
 }
 
-fn progress_buffer() -> (PackageProgressSink, Arc<Mutex<Vec<JsString>>>) {
-    let lines: Arc<Mutex<Vec<JsString>>> = Arc::new(Mutex::new(Vec::new()));
-    let sink_lines = Arc::clone(&lines);
-    let chalk = Chalk::stdout();
-    let sink: PackageProgressSink = Arc::new(move |message: JsString| {
-        sink_lines.lock().unwrap().push(chalk.dim(&message));
-    });
-    (sink, lines)
-}
-
-fn drain_progress(lines: &Arc<Mutex<Vec<JsString>>>) -> Vec<JsString> {
-    lines.lock().unwrap().drain(..).collect()
-}
-
-fn package_error(outcome: &mut CommandOutcome, message: &JsString) {
-    outcome
-        .stderr
-        .push(Chalk::stdout().red(&pi_js_compat::js_format!("Error: {}", message)));
-    outcome.exit_code = Some(1);
+fn package_error(output: &PackageCommandOutput, message: &JsString) -> i32 {
+    output.error(Chalk::stdout().red(&pi_js_compat::js_format!("Error: {}", message)));
+    1
 }
 
 async fn run_self_update_target(
-    outcome: &mut CommandOutcome,
+    output: &PackageCommandOutput,
     effects: &dyn PackageCommandEffects,
-    _agent_dir: &JsString,
     force: bool,
     npm_command: Option<&[JsString]>,
-) -> Result<(), JsString> {
+) -> Result<i32, JsString> {
     let chalk_out = Chalk::stdout();
     let chalk_err = Chalk::stdout();
     let current_version = config::package_config().version.clone();
-    let release = match effects.latest_release().await {
-        Ok(release) => release,
-        Err(message) => {
-            outcome
-                .stderr
-                .push(chalk_err.red(&pi_js_compat::js_format!("Error: {}", message)));
-            outcome.exit_code = Some(1);
-            return Ok(());
-        }
-    };
+    let release = effects.latest_release().await?;
     let (plan, up_to_date_line) = self_update_plan(force, &release, &JsString::from(&current_version));
     if let Some(line) = up_to_date_line {
-        outcome.stdout.push(line);
-        return Ok(());
+        output.log(line);
+        return Ok(0);
     }
     if !plan.should_run {
-        return Ok(());
+        return Ok(0);
     }
     let install_context = effects.install_context();
     let install_method = config::detect_install_method(&install_context);
@@ -1341,17 +1347,16 @@ async fn run_self_update_target(
         && install_method != config::InstallMethod::Npm
         && install_method != config::InstallMethod::Pnpm
     {
-        outcome.stderr.push(chalk_err.red(&pi_js_compat::js_format!(
+        output.error(chalk_err.red(&pi_js_compat::js_format!(
             "{} self-update on Windows is only supported for npm and pnpm installs.",
             config::package_config().app_name
         )));
-        outcome.stderr.push(chalk_err.dim(&pi_js_compat::js_format!(
+        output.error(chalk_err.dim(&pi_js_compat::js_format!(
             "Detected install method: {}. Update {} manually.",
             install_method.as_str(),
             config::package_config().app_name
         )));
-        outcome.exit_code = Some(1);
-        return Ok(());
+        return Ok(1);
     }
     let package_name = config::package_config().package_name.clone();
     let target = config::SelfUpdatePackageTarget {
@@ -1362,47 +1367,44 @@ async fn run_self_update_target(
         config::get_self_update_command(&install_context, &package_name.clone(), npm_command, Some(&target))
             .map_err(|error| error.message().clone())?
     else {
-        outcome.stderr.extend(self_update_unavailable_lines(
+        output.error_lines(self_update_unavailable_lines(
             &install_context,
             npm_command,
             &target,
             effects.entrypoint().as_ref(),
         )?);
-        outcome.exit_code = Some(1);
-        return Ok(());
+        return Ok(1);
     };
     if let Some(note) = &plan.note {
-        outcome
-            .stdout
-            .extend(self_update_note_lines(note, effects.stdout_columns()));
+        output.log_lines(self_update_note_lines(note, effects.stdout_columns()));
     }
     if install_method == config::InstallMethod::Npm {
         prepare_windows_npm_self_update(&install_context).map_err(|error| error.message().clone())?;
     }
-    outcome.stdout.push(chalk_out.dim(&pi_js_compat::js_format!(
+    output.log(chalk_out.dim(&pi_js_compat::js_format!(
         "Updating {} with {}...",
         config::package_config().app_name,
         command.display
     )));
     match effects.run_self_update(&command).await {
-        Ok(()) => outcome.stdout.push(chalk_out.green(&pi_js_compat::js_format!(
-            "Updated {} from {} to {}",
-            config::package_config().app_name,
-            current_version,
-            plan.version
-        ))),
+        Ok(()) => {
+            output.log(chalk_out.green(&pi_js_compat::js_format!(
+                "Updated {} from {} to {}",
+                config::package_config().app_name,
+                current_version,
+                plan.version
+            )));
+            Ok(0)
+        }
         Err(message) => {
-            outcome
-                .stderr
-                .push(chalk_err.red(&pi_js_compat::js_format!("Error: {}", message)));
+            output.error(chalk_err.red(&pi_js_compat::js_format!("Error: {}", message)));
             if install_method == config::InstallMethod::Pnpm {
-                outcome.stderr.extend(pnpm_self_update_metadata_hint_lines());
+                output.error_lines(pnpm_self_update_metadata_hint_lines());
             }
-            outcome.stderr.push(self_update_fallback_line(&command));
-            outcome.exit_code = Some(1);
+            output.error(self_update_fallback_line(&command));
+            Ok(1)
         }
     }
-    Ok(())
 }
 
 /// `prepareWindowsNpmSelfUpdate`: no-op outside Windows.

@@ -16,9 +16,10 @@ use pi_coding_agent::core::settings_manager::SettingsManager;
 use pi_coding_agent::core::trust_manager::{ProjectTrustDecision, ProjectTrustStore};
 use pi_coding_agent::package_manager_cli::{
     CommandSettings, CreateCommandSettingsOptions, DefaultPackageCommandEffects, LocalBoxFuture, PackageCommandEffects,
-    PackageProgressSink, ProjectTrustExtensionsLoader, SelectConfigRequest, command_app_mode,
-    create_command_settings_manager, execute_config_command, execute_package_command, format_package_list,
-    get_self_update_plan, pnpm_self_update_metadata_hint_lines, report_project_trust_warnings_lines, run_self_update,
+    PackageCommandOutput, PackageProgressSink, ProjectTrustExtensionsLoader, SelectConfigRequest, command_app_mode,
+    create_command_settings_manager, execute_config_command,
+    execute_package_command as execute_package_command_with_output, format_package_list, get_self_update_plan,
+    pnpm_self_update_metadata_hint_lines, report_project_trust_warnings_lines, run_self_update,
     self_update_fallback_line, self_update_note_lines, self_update_plan, self_update_unavailable_lines,
 };
 use pi_coding_agent::utils::chalk::Chalk;
@@ -121,6 +122,29 @@ fn bun_binary_install_context(root: &Path) -> InstallContext {
     }
 }
 
+#[derive(Default)]
+struct CapturedOutput {
+    stdout: Mutex<Vec<JsString>>,
+    stderr: Mutex<Vec<JsString>>,
+}
+
+impl CapturedOutput {
+    fn writer(self: &Arc<Self>) -> PackageCommandOutput {
+        let stdout = Arc::clone(self);
+        let stderr = Arc::clone(self);
+        PackageCommandOutput {
+            stdout: Arc::new(move |text| stdout.stdout.lock().unwrap().push(text)),
+            stderr: Arc::new(move |text| stderr.stderr.lock().unwrap().push(text)),
+        }
+    }
+}
+
+struct CapturedCommandOutcome {
+    stdout: Vec<JsString>,
+    stderr: Vec<JsString>,
+    exit_code: i32,
+}
+
 struct FakeEffects {
     cwd: JsString,
     agent_dir: JsString,
@@ -137,6 +161,9 @@ struct FakeEffects {
     progress_messages: Vec<JsString>,
     config_requests: Mutex<Vec<ResolvedPaths>>,
     calls: Mutex<Vec<JsString>>,
+    output: Arc<CapturedOutput>,
+    stdout_before_release: Mutex<Vec<JsString>>,
+    stdout_before_self_update: Mutex<Vec<JsString>>,
 }
 
 impl FakeEffects {
@@ -161,6 +188,9 @@ impl FakeEffects {
             progress_messages: Vec::new(),
             config_requests: Mutex::new(Vec::new()),
             calls: Mutex::new(Vec::new()),
+            output: Arc::new(CapturedOutput::default()),
+            stdout_before_release: Mutex::new(Vec::new()),
+            stdout_before_self_update: Mutex::new(Vec::new()),
         }
     }
 
@@ -203,6 +233,7 @@ impl PackageCommandEffects for FakeEffects {
 
     fn latest_release<'a>(&'a self) -> LocalBoxFuture<'a, Result<LatestPiRelease, JsString>> {
         self.calls.lock().unwrap().push("latest_release".into());
+        *self.stdout_before_release.lock().unwrap() = self.output.stdout.lock().unwrap().clone();
         let result = self.release.clone();
         Box::pin(async move { result })
     }
@@ -212,6 +243,7 @@ impl PackageCommandEffects for FakeEffects {
             .lock()
             .unwrap()
             .push(pi_js_compat::js_format!("self_update:{}", &command.display));
+        *self.stdout_before_self_update.lock().unwrap() = self.output.stdout.lock().unwrap().clone();
         let result = self.self_update.clone();
         Box::pin(async move { result })
     }
@@ -285,6 +317,24 @@ impl PackageCommandEffects for FakeEffects {
     }
 }
 
+// Capture the same immediate writes that the CLI sends to the console.
+async fn execute_package_command(
+    args: &[JsString],
+    effects: &FakeEffects,
+) -> Result<Option<CapturedCommandOutcome>, CallbackError> {
+    let output = effects.output.writer();
+    let code = execute_package_command_with_output(args, effects, &output).await?;
+    Ok(code.map(|exit_code| CapturedCommandOutcome {
+        stdout: std::mem::take(&mut *effects.output.stdout.lock().unwrap()),
+        stderr: std::mem::take(&mut *effects.output.stderr.lock().unwrap()),
+        exit_code,
+    }))
+}
+
+fn console_lines<T: Into<JsString>>(lines: impl IntoIterator<Item = T>) -> Vec<JsString> {
+    lines.into_iter().map(|line| line.into() + "\n").collect()
+}
+
 fn args(values: &[&str]) -> Vec<JsString> {
     values.iter().map(|value| JsString::from(*value)).collect()
 }
@@ -312,12 +362,12 @@ async fn install_prints_progress_then_the_installed_line() {
     assert_eq!(
         outcome.stdout,
         vec![
-            chalk.dim("Installing npm:@foo/bar"),
-            chalk.green("Installed npm:@foo/bar"),
+            chalk.dim("Installing npm:@foo/bar\n"),
+            chalk.green("Installed npm:@foo/bar") + "\n",
         ]
     );
     assert!(outcome.stderr.is_empty());
-    assert_eq!(outcome.exit_code, None);
+    assert_eq!(outcome.exit_code, 0);
     assert_eq!(effects.calls(), vec!["install:npm:@foo/bar:true"]);
 }
 
@@ -333,8 +383,11 @@ async fn install_failure_prints_the_error_and_sets_exit_code() {
         .expect("install is handled");
 
     assert!(outcome.stdout.is_empty());
-    assert_eq!(outcome.stderr, vec![Chalk::stdout().red("Error: network down")]);
-    assert_eq!(outcome.exit_code, Some(1));
+    assert_eq!(
+        outcome.stderr,
+        console_lines([Chalk::stdout().red("Error: network down")])
+    );
+    assert_eq!(outcome.exit_code, 1);
 }
 
 #[tokio::test]
@@ -352,9 +405,9 @@ async fn local_writes_require_trust() {
 
     assert_eq!(
         outcome.stderr,
-        vec![Chalk::stdout().red("Project is not trusted. Use --approve to modify local package config.")]
+        console_lines([Chalk::stdout().red("Project is not trusted. Use --approve to modify local package config.")])
     );
-    assert_eq!(outcome.exit_code, Some(1));
+    assert_eq!(outcome.exit_code, 1);
     assert!(effects.calls().is_empty());
 }
 
@@ -371,7 +424,7 @@ async fn approved_local_install_runs_even_with_project_resources() {
         .unwrap()
         .expect("install is handled");
 
-    assert_eq!(outcome.exit_code, None);
+    assert_eq!(outcome.exit_code, 0);
     assert_eq!(effects.calls(), vec!["install:npm:x:true"]);
 }
 
@@ -388,9 +441,9 @@ async fn remove_reports_missing_packages() {
 
     assert_eq!(
         outcome.stderr,
-        vec![Chalk::stdout().red("No matching package found for npm:x")]
+        console_lines([Chalk::stdout().red("No matching package found for npm:x")])
     );
-    assert_eq!(outcome.exit_code, Some(1));
+    assert_eq!(outcome.exit_code, 1);
 }
 
 #[tokio::test]
@@ -403,7 +456,7 @@ async fn remove_success_prints_the_removed_line() {
         .unwrap()
         .expect("uninstall is handled");
 
-    assert_eq!(outcome.stdout, vec![Chalk::stdout().green("Removed npm:x")]);
+    assert_eq!(outcome.stdout, console_lines([Chalk::stdout().green("Removed npm:x")]));
     assert_eq!(effects.calls(), vec!["remove:npm:x:false"]);
 }
 
@@ -431,7 +484,7 @@ async fn list_prints_the_configured_package_table() {
         .unwrap()
         .expect("list is handled");
 
-    assert_eq!(outcome.stdout, vec![format_package_list(&effects.packages)]);
+    assert_eq!(outcome.stdout, console_lines([format_package_list(&effects.packages)]));
 }
 
 #[tokio::test]
@@ -455,19 +508,29 @@ async fn default_update_notes_skipped_extensions_and_runs_self_update() {
         calls[1],
         "self_update:bun install -g --ignore-scripts --minimum-release-age=0 @earendil-works/pi-coding-agent@9.9.9"
     );
+    let skipped = chalk.dim(format!(
+        "Extensions are skipped. Run {app} update --extensions to update extensions."
+    ));
+    let updating = chalk.dim(format!(
+        "Updating {app} with bun install -g --ignore-scripts --minimum-release-age=0 @earendil-works/pi-coding-agent@9.9.9..."
+    ));
+    assert_eq!(
+        *effects.stdout_before_release.lock().unwrap(),
+        console_lines([skipped.clone()])
+    );
+    assert_eq!(
+        *effects.stdout_before_self_update.lock().unwrap(),
+        console_lines([skipped.clone(), updating.clone()])
+    );
     assert_eq!(
         outcome.stdout,
-        vec![
-            chalk.dim(format!(
-                "Extensions are skipped. Run {app} update --extensions to update extensions."
-            )),
-            chalk.dim(format!(
-                "Updating {app} with bun install -g --ignore-scripts --minimum-release-age=0 @earendil-works/pi-coding-agent@9.9.9..."
-            )),
+        console_lines([
+            skipped,
+            updating,
             chalk.green(format!("Updated {app} from {} to 9.9.9", current_version())),
-        ]
+        ])
     );
-    assert_eq!(outcome.exit_code, None);
+    assert_eq!(outcome.exit_code, 0);
 }
 
 #[tokio::test]
@@ -491,12 +554,12 @@ async fn up_to_date_release_prints_the_up_to_date_line() {
         .expect("fixture app name is scalar");
     assert_eq!(
         outcome.stdout,
-        vec![
+        console_lines([
             Chalk::stdout().dim(format!(
                 "Extensions are skipped. Run {app} update --extensions to update extensions."
             )),
             Chalk::stdout().green(format!("{app} is already up to date (v{})", current_version())),
-        ]
+        ])
     );
     assert_eq!(effects.calls(), vec!["latest_release"]);
 }
@@ -522,13 +585,13 @@ async fn force_runs_the_self_update_even_when_current() {
         .expect("fixture app name is scalar");
     assert_eq!(
         outcome.stdout,
-        vec![
+        console_lines([
             Chalk::stdout().dim(format!(
                 "Updating {app} with bun install -g --ignore-scripts --minimum-release-age=0 @earendil-works/pi-coding-agent@{}...",
                 current_version()
             )),
             Chalk::stdout().green(format!("Updated {app} from {0} to {0}", current_version())),
-        ]
+        ])
     );
 }
 
@@ -547,21 +610,21 @@ async fn self_update_failure_prints_the_fallback_hint() {
         .app_name
         .to_utf8()
         .expect("fixture app name is scalar");
-    assert_eq!(outcome.exit_code, Some(1));
+    assert_eq!(outcome.exit_code, 1);
     assert_eq!(
         outcome.stderr,
-        vec![
+        console_lines([
             Chalk::stdout().red("Error: bun install -g exited with code 1"),
             Chalk::stdout().dim(
                 "If this keeps failing, run this command yourself: bun install -g --ignore-scripts --minimum-release-age=0 @earendil-works/pi-coding-agent@9.9.9"
             ),
-        ]
+        ])
     );
     assert_eq!(
         outcome.stdout,
-        vec![Chalk::stdout().dim(format!(
+        console_lines([Chalk::stdout().dim(format!(
             "Updating {app} with bun install -g --ignore-scripts --minimum-release-age=0 @earendil-works/pi-coding-agent@9.9.9..."
-        ))]
+        ))])
     );
 }
 
@@ -579,13 +642,13 @@ async fn bun_binary_install_reports_the_download_instruction() {
         .app_name
         .to_utf8()
         .expect("fixture app name is scalar");
-    assert_eq!(outcome.exit_code, Some(1));
+    assert_eq!(outcome.exit_code, 1);
     assert_eq!(
         outcome.stderr,
-        vec![
+        console_lines([
             format!("error: {app} cannot self-update this installation."),
             "Download from: https://github.com/earendil-works/pi-mono/releases/latest".to_owned(),
-        ]
+        ])
     );
     assert!(effects.calls().iter().all(|call| call == "latest_release"));
 }
@@ -603,9 +666,9 @@ async fn release_lookup_failure_sets_exit_code() {
 
     assert_eq!(
         outcome.stderr,
-        vec![Chalk::stdout().red("Error: Could not determine latest pi version.")]
+        console_lines([Chalk::stdout().red("Error: Could not determine latest pi version.")])
     );
-    assert_eq!(outcome.exit_code, Some(1));
+    assert_eq!(outcome.exit_code, 1);
 }
 
 #[tokio::test]
@@ -618,14 +681,15 @@ async fn extension_updates_print_the_updated_line() {
         .unwrap()
         .expect("update is handled");
 
-    assert_eq!(outcome.stdout, vec![Chalk::stdout().green("Updated npm:x")]);
+    assert_eq!(outcome.stdout, console_lines([Chalk::stdout().green("Updated npm:x")]));
     assert_eq!(effects.calls(), vec!["update:npm:x"]);
 }
 
 #[tokio::test]
 async fn all_updates_extensions_then_self() {
     let root = temp_dir("all");
-    let effects = FakeEffects::new(&root, &agent_dir("all"), bun_install_context(&root));
+    let mut effects = FakeEffects::new(&root, &agent_dir("all"), bun_install_context(&root));
+    effects.release.as_mut().unwrap().note = Some("Read me".into());
 
     let outcome = execute_package_command(&args(&["update", "--all"]), &effects)
         .await
@@ -644,16 +708,25 @@ async fn all_updates_extensions_then_self() {
             "self_update:bun install -g --ignore-scripts --minimum-release-age=0 @earendil-works/pi-coding-agent@9.9.9",
         ]
     );
+    let chalk = Chalk::stdout();
+    let updated_packages = chalk.green("Updated packages");
     assert_eq!(
-        outcome.stdout,
-        vec![
-            Chalk::stdout().green("Updated packages"),
-            Chalk::stdout().dim(format!(
-                "Updating {app} with bun install -g --ignore-scripts --minimum-release-age=0 @earendil-works/pi-coding-agent@9.9.9..."
-            )),
-            Chalk::stdout().green(format!("Updated {app} from {} to 9.9.9", current_version())),
-        ]
+        *effects.stdout_before_release.lock().unwrap(),
+        console_lines([updated_packages.clone()])
     );
+    let mut expected_stdout = console_lines([
+        updated_packages,
+        JsString::default(),
+        chalk.bold(chalk.yellow("Update note")),
+        "Read me".into(),
+        JsString::default(),
+        chalk.dim(format!(
+            "Updating {app} with bun install -g --ignore-scripts --minimum-release-age=0 @earendil-works/pi-coding-agent@9.9.9..."
+        )),
+    ]);
+    assert_eq!(*effects.stdout_before_self_update.lock().unwrap(), expected_stdout);
+    expected_stdout.push(chalk.green(format!("Updated {app} from {} to 9.9.9", current_version())) + "\n");
+    assert_eq!(outcome.stdout, expected_stdout);
 }
 
 #[tokio::test]
@@ -665,7 +738,7 @@ async fn help_and_validation_stay_synchronous() {
         .await
         .unwrap()
         .expect("update is handled");
-    assert_eq!(outcome.exit_code, Some(1));
+    assert_eq!(outcome.exit_code, 1);
     assert!(effects.calls().is_empty());
 
     let outcome = execute_package_command(&args(&["update", "--help"]), &effects)
@@ -710,7 +783,7 @@ async fn saved_project_trust_is_used_for_updates() {
 
     // Trusted via the saved store, so the update proceeds to the release check.
     assert_eq!(effects.calls()[0], "latest_release");
-    assert_eq!(outcome.exit_code, None);
+    assert_eq!(outcome.exit_code, 0);
 }
 
 #[tokio::test]
@@ -730,14 +803,8 @@ async fn extension_load_errors_become_trust_warnings() {
         .unwrap()
         .expect("list is handled");
 
-    assert!(
-        outcome
-            .stderr
-            .iter()
-            .any(|line| line == &Chalk::stdout().yellow("Warning: Failed to load extension \"/ext/broken.ts\": boom")),
-        "{:?}",
-        outcome.stderr
-    );
+    let warning = Chalk::stdout().yellow("Warning: Failed to load extension \"/ext/broken.ts\": boom") + "\n";
+    assert!(outcome.stderr.contains(&warning), "{:?}", outcome.stderr);
 }
 
 #[tokio::test]
@@ -946,10 +1013,10 @@ async fn list_failure_is_reported_as_a_package_error() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(outcome.exit_code, Some(1));
+    assert_eq!(outcome.exit_code, 1);
     assert_eq!(
         outcome.stderr,
-        vec![Chalk::stdout().red(&(JsString::from("Error: ") + error))]
+        console_lines([Chalk::stdout().red(&(JsString::from("Error: ") + error))])
     );
 }
 
