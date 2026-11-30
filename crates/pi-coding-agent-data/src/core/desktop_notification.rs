@@ -233,23 +233,23 @@ impl DesktopNotificationHandle for PendingNotification {
 fn close_desktop_notification(notification_id: u32) {
     // `detached: true` + `unref()`: a new session that outlives this call. Node still reaps the
     // exited child, so a background thread waits for it instead of leaving a zombie.
-    let child = Command::new("setsid")
-        .arg("busctl")
-        .args([
-            "--user",
-            "call",
-            "org.freedesktop.Notifications",
-            "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
-            "CloseNotification",
-            "u",
-        ])
+    let mut command = Command::new("busctl");
+    command.args([
+        "--user",
+        "call",
+        "org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+        "CloseNotification",
+        "u",
+    ]);
+    command
         .arg(notification_id.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-    if let Ok(mut child) = child {
+        .stderr(Stdio::null());
+    pi_js_compat::node_child_process::set_node_detached(&mut command);
+    if let Ok(mut child) = command.spawn() {
         std::thread::spawn(move || child.wait());
     }
 }

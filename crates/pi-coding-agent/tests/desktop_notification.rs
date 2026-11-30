@@ -36,7 +36,6 @@ fn probe_with_sessions(
         &bin.join("notify-send"),
         "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PI_NOTIFY_LOG\"\nprintf ' 42\\n'\n",
     );
-    write_script(&bin.join("setsid"), "#!/bin/sh\nexec \"$@\"\n");
     write_script(
         &bin.join("busctl"),
         "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$PI_NOTIFY_LOG.busctl\"\n",

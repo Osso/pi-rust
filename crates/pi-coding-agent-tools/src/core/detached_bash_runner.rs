@@ -313,7 +313,7 @@ pub fn get_detached_bash_runner_invocation(
     Ok(DetachedBashRunnerInvocation { args, executable })
 }
 
-/// `launchDetachedBashRunner`. `setsid(1)` replaces Node's `detached: true`.
+/// `launchDetachedBashRunner`.
 pub fn launch_detached_bash_runner(
     manifest_path: &JsString,
     cgroup: Option<&str>,
@@ -338,9 +338,9 @@ pub fn launch_detached_bash_runner(
         .collect();
     let env = runner_env_outside_service(minimal_env, &cgroup, &source_env);
     let directory = node_dirname(manifest_path);
-    let mut command = Command::new("setsid");
+    let mut command = Command::new(encode_node_utf8(&invocation.executable));
+    pi_js_compat::node_child_process::set_node_detached(&mut command);
     command
-        .arg(encode_node_utf8(&invocation.executable))
         .args(invocation.args.iter().map(encode_node_utf8))
         .current_dir(encode_node_utf8(&directory))
         .env_clear()
@@ -348,8 +348,11 @@ pub fn launch_detached_bash_runner(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let child = command.spawn()?;
-    Ok(child.id())
+    let mut child = command.spawn()?;
+    let pid = child.id();
+    // `unref()`: Node still reaps the exited runner, so wait off-thread instead of leaving a zombie.
+    std::thread::spawn(move || child.wait());
+    Ok(pid)
 }
 
 /// `runDetachedBashRunner`.

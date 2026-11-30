@@ -8,7 +8,6 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 
 use crate::utils::paths::node_dirname;
@@ -94,10 +93,9 @@ pub fn spawn_gated_detached_payload(
     input: &GatedDetachedPayloadInput<'_>,
 ) -> Result<GatedDetachedPayload, DetachedPayloadError> {
     let output = open_shared_output_file(input.stdout_path, input.stderr_path)?;
-    let setsid = find_setsid().ok_or_else(|| DetachedPayloadError::SpawnFailed(input.command.to_owned()))?;
-    let mut command = Command::new(setsid);
+    let mut command = Command::new("/bin/sh");
+    pi_js_compat::node_child_process::set_node_detached(&mut command);
     command
-        .arg("/bin/sh")
         .arg("-c")
         .arg(PAYLOAD_GATE_SCRIPT)
         .arg("pi-detached-gate")
@@ -183,20 +181,6 @@ fn exit_of(status: ExitStatus) -> GatedDetachedPayloadExit {
         exit_code: status.code(),
         signal: status.signal(),
     }
-}
-
-/// `setsid(1)` is a Rust-side launch mechanism, so it is located on this process's `PATH`;
-/// the payload's `PATH` (the manifest env) must not decide whether the launcher exists.
-fn find_setsid() -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let path = pi_js_compat::process_env::get("PATH")?;
-    std::env::split_paths(&path)
-        .map(|directory| directory.join("setsid"))
-        .find(|candidate| {
-            std::fs::metadata(candidate)
-                .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-        })
 }
 
 fn open_shared_output_file(stdout_path: &JsString, stderr_path: &JsString) -> Result<File, DetachedPayloadError> {
