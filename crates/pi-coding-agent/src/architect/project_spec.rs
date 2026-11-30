@@ -13,9 +13,8 @@ const SPEC_INDEX_PATH: [&str; 3] = ["docs", "specs", "README.md"];
 
 /// `readProjectSpec`: reads a Markdown spec under `<projectRoot>/docs/specs`.
 pub async fn read_project_spec(project_cwd: &str, spec_path: &str) -> Result<String, HandlerError> {
-    let project_root = std::fs::canonicalize(find_project_root(project_cwd).await?).map_err(project_io_error)?;
-    let specs_root =
-        std::fs::canonicalize(project_root.join(Path::new("docs").join("specs"))).map_err(project_io_error)?;
+    let project_root = realpath(&find_project_root(project_cwd).await?).await?;
+    let specs_root = realpath(&project_root.join(Path::new("docs").join("specs"))).await?;
     let specs_relative_path = relative_path(&project_root, &specs_root);
     if specs_relative_path.starts_with("..") || specs_relative_path.is_absolute() {
         return Err(HandlerError::new(
@@ -33,7 +32,7 @@ pub async fn read_project_spec(project_cwd: &str, spec_path: &str) -> Result<Str
             "Architect project spec path must reference a relative Markdown file inside docs/specs",
         ));
     }
-    let canonical_path = std::fs::canonicalize(&requested_path).map_err(project_io_error)?;
+    let canonical_path = realpath(&requested_path).await?;
     let relative_path = relative_path(&specs_root, &canonical_path);
     if relative_path.starts_with("..") || relative_path.is_absolute() {
         return Err(HandlerError::new(
@@ -41,12 +40,20 @@ pub async fn read_project_spec(project_cwd: &str, spec_path: &str) -> Result<Str
         ));
     }
     // readFile(canonicalPath, "utf8")
-    let bytes = tokio::fs::read(&canonical_path).await.map_err(project_io_error)?;
+    let bytes = tokio::fs::read(&canonical_path).await.map_err(|error| {
+        HandlerError::from(pi_js_compat::node_fs::node_read_error(
+            &error,
+            &pi_js_compat::node_fs::decode_node_path(canonical_path.as_os_str()),
+        ))
+    })?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn project_io_error(error: std::io::Error) -> HandlerError {
-    pi_ai::request::CallbackError::from_error(pi_js_compat::js_json::JsString::from(error.to_string()), error).into()
+/// `fs.promises.realpath` with Node's error message.
+async fn realpath(path: &Path) -> Result<PathBuf, HandlerError> {
+    let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
+    let canonical = pi_js_compat::node_fs::realpath(&path).await?;
+    Ok(PathBuf::from(pi_js_compat::js_json::encode_node_utf8(&canonical)))
 }
 
 async fn find_project_root(start_cwd: &str) -> Result<PathBuf, HandlerError> {

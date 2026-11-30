@@ -72,3 +72,4 @@ Proof logs `/tmp/runtime-successor-{architect-final,architect-cycle-final,archit
 
 - DISCREPANCY (preserved frozen catalog bug): the default tracked model catalog has no `openai-codex/gpt-5.6-sol`, so default service startup rejects with `Pi Architect requires openai-codex/gpt-5.6-sol`. A user models.json can supply it. No model fallback or catalog supplementation is added.
 - Bug-hunt fix (w49): `readProjectSpec` canonicalizes the discovered project root like frozen `realpath(findProjectRoot())`, so a symlinked project cwd reads its specs. Test `project_spec_reads_through_a_symlinked_project_cwd`.
+- Bug-hunt fix (w50): `readProjectSpec` realpath/readFile failures use the Node fs error text (`ENOENT: no such file or directory, realpath '<path>'`) via `pi_js_compat::node_fs`. Test `project_spec_reports_a_missing_spec_like_node_realpath`.

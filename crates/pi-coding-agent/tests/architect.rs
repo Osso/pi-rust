@@ -434,6 +434,20 @@ fn project_spec_reads_through_a_symlinked_project_cwd() {
 }
 
 #[test]
+fn project_spec_reports_a_missing_spec_like_node_realpath() {
+    let temp = TempDir::new().unwrap();
+    let specs = temp.path().join("docs/specs");
+    std::fs::create_dir_all(&specs).unwrap();
+    std::fs::write(specs.join("README.md"), "index").unwrap();
+    let error = futures_block(read_project_spec(&temp.path().display().to_string(), "obsolete.md")).unwrap_err();
+    let canonical = std::fs::canonicalize(&specs).unwrap().join("obsolete.md");
+    assert_eq!(
+        error.message,
+        format!("ENOENT: no such file or directory, realpath '{}'", canonical.display()).as_str()
+    );
+}
+
+#[test]
 fn project_spec_reports_a_missing_spec_index() {
     let temp = TempDir::new().unwrap();
     let error = futures_block(read_project_spec(&temp.path().display().to_string(), "README.md")).unwrap_err();
