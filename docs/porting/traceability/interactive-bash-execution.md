@@ -52,3 +52,5 @@ Proof artifacts:
 ## Q18 native UTF-16
 
 Command/output, truncation preview, loader/status/path labels and cached visual lines use `JsString`. No encoding at component construction. `raw_error_consumer_components::bash_execution_keeps_raw_command_and_streamed_output` written **unexecuted**, coding-agent blocked.
+
+Bug hunt 2026-11-30: the initial command header uses the border color (dim for `!!` commands) as in the frozen constructor; later display rebuilds use bashMode. Proof: `excluded_command_header_starts_in_the_dim_border_color`.

@@ -77,10 +77,7 @@ impl BashExecutionComponent {
         container.add_child(component(Spacer::new(1)));
         container.add_child(component(DynamicBorder::new(Rc::clone(&border_color))));
 
-        let content_container = component(Container::new());
-        container.add_child(Rc::clone(&content_container));
-
-        let loader = Loader::new(
+        let loader = component(Loader::new(
             Rc::clone(&request_render),
             Rc::new(move |text: &JsString| with_theme(|theme| theme.fg(color_key, text))),
             Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
@@ -89,15 +86,24 @@ impl BashExecutionComponent {
                 frames: Some(Vec::new()),
                 interval_ms: None,
             }),
-        );
-        let loader = component(loader);
+        ));
+        // Frozen constructor: the first header uses the border color; display rebuilds use bashMode.
+        let mut content = Container::new();
+        content.add_child(component(Text::new(
+            with_theme(|theme| theme.fg(color_key, theme.bold(&js_format!("$ {}", &command)))),
+            1,
+            0,
+        )));
+        content.add_child(Rc::clone(&loader));
+        let content_container = component(content);
+        container.add_child(Rc::clone(&content_container));
 
         container.add_child(component(DynamicBorder::new(border_color)));
 
         let started_at = Instant::now();
         let next_timer_tick = show_elapsed.then(|| started_at + Duration::from_millis(BASH_TIMER_INTERVAL_MS));
 
-        let mut component = Self {
+        Self {
             command,
             output_lines: Vec::new(),
             status: BashStatus::Running,
@@ -113,9 +119,7 @@ impl BashExecutionComponent {
             request_render,
             show_elapsed,
             container,
-        };
-        component.update_display();
-        component
+        }
     }
 
     pub fn set_expanded(&mut self, expanded: bool) {
