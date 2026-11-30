@@ -204,7 +204,7 @@ fn skill_invocation_message_uses_the_theme_active_when_it_rebuilds() {
     set_theme_instance(switched.clone());
     component.invalidate();
 
-    let rendered = JsString::join(&component.render(80), "\n");
+    let rendered = JsString::join(component.render(80), "\n");
     assert!(
         rendered.contains(switched.get_bg_ansi(ThemeBg::CustomMessageBg)),
         "{rendered:?}"

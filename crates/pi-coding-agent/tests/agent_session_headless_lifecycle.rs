@@ -1,6 +1,5 @@
+use super::env_probe;
 use super::*;
-#[path = "support/env_probe.rs"]
-mod env_probe;
 
 #[test]
 fn headless_start_reports_ready_and_waits_for_parent_release_before_session_start() {

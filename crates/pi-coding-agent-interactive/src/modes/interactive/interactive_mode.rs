@@ -8817,7 +8817,7 @@ impl InteractiveMode {
                     .select_agent_view(&agent_id)
                     .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                 if selected {
-                    mode.show_status(&if agent_id == "main" {
+                    mode.show_status(if agent_id == "main" {
                         JsString::from("Main thread selected")
                     } else {
                         js_format!("Agent selected: {}", agent_id)
@@ -8832,7 +8832,9 @@ impl InteractiveMode {
         let mode = self.ui_id.get();
         let on_inactive: Rc<dyn Fn(AgentSnapshot)> = Rc::new(move |agent| {
             with_mode(mode, |mode| {
-                mode.show_status(&crate::core::multi_agent_store::format_inactive_agent_selection_message(&agent));
+                mode.show_status(crate::core::multi_agent_store::format_inactive_agent_selection_message(
+                    &agent,
+                ));
             });
         });
         let switcher = AgentSwitcherComponent::new(agents, selected, on_select, on_cancel, on_inactive);
