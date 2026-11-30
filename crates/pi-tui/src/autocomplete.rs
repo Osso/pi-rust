@@ -235,7 +235,11 @@ impl CombinedAutocompleteProvider {
             .iter()
             .map(|command| {
                 let (description, hint) = match command {
-                    CommandEntry::Command(command) => (command.description.as_ref(), command.argument_hint.as_ref()),
+                    // Frozen `cmd.argumentHint ? … : undefined`: an empty hint counts as absent.
+                    CommandEntry::Command(command) => (
+                        command.description.as_ref(),
+                        command.argument_hint.as_ref().filter(|hint| !hint.is_empty()),
+                    ),
                     CommandEntry::Item(item) => (item.description.as_ref(), None),
                 };
                 let description = description.cloned().unwrap_or_default();

@@ -224,3 +224,20 @@ async fn readdir_os_bytes_match_node_filename_decoding() {
         parse_lossless(expected["json"].as_str().unwrap()).unwrap()
     );
 }
+
+#[tokio::test]
+async fn empty_argument_hint_adds_no_description_separator() {
+    let command = pi_tui::autocomplete::SlashCommand {
+        description: Some("Say hello".into()),
+        argument_hint: Some(JsString::default()),
+        ..pi_tui::autocomplete::SlashCommand::new("hello")
+    };
+    let provider =
+        CombinedAutocompleteProvider::new(vec![pi_tui::autocomplete::CommandEntry::Command(command)], ".", None);
+    let lines = vec![JsString::from("/hel")];
+    let suggestions = provider
+        .get_suggestions(&lines, 0, 4, pi_tui::autocomplete::SuggestionsOptions::default())
+        .await
+        .expect("command suggestions");
+    assert_eq!(suggestions.items[0].description, Some(JsString::from("Say hello")));
+}
