@@ -1110,7 +1110,7 @@ where
     }
 
     let id = random_uuid()?;
-    let (sender, receiver) = oneshot::channel();
+    let (sender, mut receiver) = oneshot::channel();
     dialogs.register(id.clone(), sender);
     let abort_subscription = subscribe_dialog_abort(dialogs, &id, signal.as_ref());
     let timer = schedule_dialog_timeout(dialogs, &id, timeout);
