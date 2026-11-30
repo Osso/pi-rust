@@ -10227,7 +10227,7 @@ impl InteractiveMode {
             self.show_status("Import cancelled");
             return Ok(());
         }
-        self.clear_import_status();
+        self.clear_session_transition_status();
         match self.runtime.import_from_jsonl(&path, None).await {
             Ok(result) => self.show_import_result(&path, result.cancelled),
             Err(error) => self.handle_import_rejection(&path, error).await?,
@@ -10235,7 +10235,7 @@ impl InteractiveMode {
         Ok(())
     }
 
-    fn clear_import_status(&self) {
+    fn clear_session_transition_status(&self) {
         if let Some(loader) = self.loading_animation.borrow_mut().take()
             && let Some(loader) = loader
                 .borrow_mut()
@@ -11316,7 +11316,13 @@ impl InteractiveMode {
         }));
         let mode = Rc::clone(self);
         let continuation = tokio::task::spawn_local(async move {
-            mode.continue_interrupted_resumed_session().await;
+            if let Err(error) = mode.continue_interrupted_resumed_session().await {
+                let message = match error.thrown_value() {
+                    AbortReason::Error(error) | AbortReason::DomException(error) => error.message,
+                    AbortReason::Value(_) => "Unknown error occurred".into(),
+                };
+                mode.show_error(message);
+            }
         });
         // The source returns on AgentStart while the continuation promise keeps running.
         tokio::select! {
@@ -11326,24 +11332,15 @@ impl InteractiveMode {
         session.unsubscribe(subscription);
     }
 
-    async fn continue_interrupted_resumed_session(&self) {
-        let extension_requested_continuation = self.session().consume_resume_continuation_request();
+    async fn continue_interrupted_resumed_session(&self) -> Result<(), CallbackError> {
+        let session = self.session();
+        let extension_requested_continuation = session.consume_resume_continuation_request();
         if !extension_requested_continuation
-            && !crate::core::agent_session::should_continue_interrupted_session(&self.session().messages())
+            && !crate::core::agent_session::should_continue_interrupted_session(&session.messages())
         {
-            return;
+            return Ok(());
         }
-        if let Err(error) = self.session().continue_run().await {
-            self.show_error(error.message());
-        }
-    }
-
-    fn is_session_open_elsewhere_error(error: &CallbackError) -> bool {
-        error
-            .original
-            .as_ref()
-            .and_then(|source| source.downcast_ref::<ControlDbError>())
-            .is_some_and(|source| source.kind() == ControlDbErrorKind::SessionOpenElsewhere)
+        session.continue_run().await.map_err(CallbackError::from)
     }
 
     async fn handle_resume_session(
@@ -11351,84 +11348,91 @@ impl InteractiveMode {
         session_path: &JsString,
         options: Option<crate::core::extensions::types::SwitchSessionOptions>,
     ) -> Result<SessionTransitionResult, CallbackError> {
-        self.status_container.borrow_mut().clear();
+        self.clear_session_transition_status();
         let with_session = options
             .and_then(|options| options.with_session)
             .map(crate::modes::extension_actions::adapt_with_session);
-        let switched = {
-            let runtime = self.runtime.clone();
-            match runtime
-                .switch_session(
-                    session_path,
-                    crate::core::agent_session_runtime::SwitchSessionOptions {
-                        with_session: with_session.clone(),
-                        project_trust_context_factory: Some(self.project_trust_context_factory()),
-                        ..Default::default()
-                    },
-                )
-                .await
-            {
-                Ok(result) if result.cancelled => return Ok(SessionTransitionResult { cancelled: true }),
-                Ok(_) => Ok(()),
-                Err(error) => Err(error),
-            }
-        };
-        match switched {
-            Ok(()) => {
-                self.continue_interrupted_resumed_session().await;
-                self.show_status("Resumed session");
-            }
-            Err(error) => {
-                if Self::is_session_open_elsewhere_error(&error) {
-                    return Err(error);
-                }
-                let issue = error
-                    .original
-                    .as_ref()
-                    .and_then(|error| error.downcast_ref::<crate::core::session_cwd::MissingSessionCwdError>())
-                    .map(|error| error.issue.clone());
-                let Some(issue) = issue else {
-                    self.handle_fatal_runtime_error(&JsString::from("Failed to resume session"), error);
-                };
-                let confirmed = self
-                    .show_extension_confirm(
-                        &JsString::from("Session cwd not found"),
-                        &crate::core::session_cwd::format_missing_session_cwd_prompt(&issue),
-                    )
-                    .await;
-                if !confirmed {
-                    self.show_status("Resume cancelled");
-                    return Ok(SessionTransitionResult { cancelled: true });
-                }
-                let switched = {
-                    let runtime = self.runtime.clone();
-                    match runtime
-                        .switch_session(
-                            session_path,
-                            crate::core::agent_session_runtime::SwitchSessionOptions {
-                                cwd_override: Some(issue.fallback_cwd.clone()),
-                                with_session,
-                                project_trust_context_factory: Some(self.project_trust_context_factory()),
-                            },
-                        )
-                        .await
-                    {
-                        Ok(result) if result.cancelled => return Ok(SessionTransitionResult { cancelled: true }),
-                        Ok(_) => Ok(()),
-                        Err(error) => Err(error),
-                    }
-                };
-                match switched {
-                    Ok(()) => {
-                        self.continue_interrupted_resumed_session().await;
-                        self.show_status("Resumed session in current cwd");
-                    }
-                    Err(error) if Self::is_session_open_elsewhere_error(&error) => return Err(error),
-                    Err(error) => self.handle_fatal_runtime_error(&JsString::from("Failed to resume session"), error),
-                }
-            }
+        match self
+            .switch_and_continue_resumed_session(session_path, with_session.clone(), None)
+            .await
+        {
+            Ok(result) => Ok(result),
+            Err(error) => self.handle_resume_rejection(session_path, with_session, error).await,
         }
-        Ok(SessionTransitionResult { cancelled: false })
+    }
+
+    async fn switch_and_continue_resumed_session(
+        &self,
+        session_path: &JsString,
+        with_session: Option<crate::core::agent_session_runtime::ReplacedSessionCallback>,
+        cwd_override: Option<JsString>,
+    ) -> Result<SessionTransitionResult, CallbackError> {
+        let status = if cwd_override.is_some() {
+            "Resumed session in current cwd"
+        } else {
+            "Resumed session"
+        };
+        let result = self
+            .runtime
+            .switch_session(
+                session_path,
+                crate::core::agent_session_runtime::SwitchSessionOptions {
+                    cwd_override,
+                    with_session,
+                    project_trust_context_factory: Some(self.project_trust_context_factory()),
+                },
+            )
+            .await?;
+        if !result.cancelled {
+            self.continue_interrupted_resumed_session().await?;
+            self.show_status(status);
+        }
+        Ok(SessionTransitionResult {
+            cancelled: result.cancelled,
+        })
+    }
+
+    // A continuation can wrap a runtime rejection in AgentSessionError. Retain the original error class.
+    fn resume_error_source<E: std::error::Error + 'static>(error: &CallbackError) -> Option<&E> {
+        let mut source = std::error::Error::source(error);
+        while let Some(current) = source {
+            if let Some(original) = current.downcast_ref::<E>() {
+                return Some(original);
+            }
+            source = current.source();
+        }
+        None
+    }
+
+    async fn handle_resume_rejection(
+        &self,
+        session_path: &JsString,
+        with_session: Option<crate::core::agent_session_runtime::ReplacedSessionCallback>,
+        error: CallbackError,
+    ) -> Result<SessionTransitionResult, CallbackError> {
+        if Self::resume_error_source::<ControlDbError>(&error)
+            .is_some_and(|source| source.kind() == ControlDbErrorKind::SessionOpenElsewhere)
+        {
+            return Err(error);
+        }
+        let issue = Self::resume_error_source::<crate::core::session_cwd::MissingSessionCwdError>(&error)
+            .map(|error| &error.issue);
+        let Some(issue) = issue else {
+            self.handle_fatal_runtime_error(&JsString::from("Failed to resume session"), error);
+        };
+        let confirmed = self
+            .show_extension_confirm(
+                &JsString::from("Session cwd not found"),
+                &crate::core::session_cwd::format_missing_session_cwd_prompt(issue),
+            )
+            .await;
+        if !confirmed || issue.fallback_cwd.is_empty() {
+            self.show_status("Resume cancelled");
+            return Ok(SessionTransitionResult { cancelled: true });
+        }
+        // The frozen retry is inside the catch, so neither switch nor continuation errors are caught again.
+        self.switch_and_continue_resumed_session(session_path, with_session, Some(issue.fallback_cwd.clone()))
+            .await
     }
 
     async fn show_extension_confirm(&self, title: &JsString, message: &JsString) -> bool {
@@ -12883,6 +12887,7 @@ impl InteractiveMode {
         options: Option<crate::core::extensions::types::NewSessionOptions>,
         respond: tokio::sync::oneshot::Sender<Result<SessionTransitionResult, CallbackError>>,
     ) {
+        self.clear_session_transition_status();
         let options = options.map(|options| {
             let setup = options.setup.map(crate::modes::extension_actions::adapt_session_setup);
             let with_session = options
@@ -20098,6 +20103,398 @@ mod ui_tests {
                 mode.stop().unwrap();
             })
             .await;
+    }
+
+    fn write_resume_test_session(cwd: &JsString, session_dir: &JsString, interrupted: bool) -> JsString {
+        let mut target = SessionManager::create(cwd, Some(session_dir), None).unwrap();
+        target
+            .append_message(AgentMessage::User(pi_ai::types::UserMessage {
+                role: pi_ai::types::UserRole::Tag,
+                content: pi_ai::types::UserContent::Text("resume target request".into()),
+                input_source: None,
+                provider_native: None,
+                timestamp: 1.0,
+            }))
+            .unwrap();
+        if !interrupted {
+            target
+                .append_message(AgentMessage::Assistant(Box::new(faux_assistant_message(
+                    "finished response",
+                    Default::default(),
+                ))))
+                .unwrap();
+        }
+        target.persist_for_recovery().unwrap();
+        target.get_session_file().unwrap().clone()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn session_transition_resume_failure_uses_frozen_catch_boundaries() {
+        const CHILD: &str = "PI_TEST_RESUME_FAILURE_CASE";
+        if let Ok(case) = std::env::var(CHILD) {
+            tokio::task::LocalSet::new().run_until(resume_failure_case(&case)).await;
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let mut failures = Vec::new();
+        for (case, exit_code) in [
+            ("selector", 1),
+            ("extension", 1),
+            ("tool", 1),
+            ("retry-selector", 0),
+            ("retry-extension", 0),
+            ("retry-tool", 0),
+            ("retry-switch-error", 0),
+            ("startup", 0),
+        ] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "modes::interactive::interactive_mode::ui_tests::session_transition_resume_failure_uses_frozen_catch_boundaries",
+                    "--nocapture",
+                ])
+                .env(CHILD, case)
+                .env("TMPDIR", temp.path())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let fatal_message = "Error: Failed to resume session: No API key found for faux.";
+            let correct_fatal_chat =
+                stdout.contains("STOP_CHAT:") && stdout.contains(fatal_message) && !stdout.contains("Resumed session");
+            if output.status.code() != Some(exit_code) || (exit_code == 1 && !correct_fatal_chat) {
+                failures.push(format!(
+                    "{case}: expected exit {exit_code}, got {}\n{stdout}\n{}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    async fn resume_failure_case(case: &str) {
+        let (mode, terminal, _faux, temp) = build_mode_with_persisted_session().await;
+        let mut events = start(&mode).await;
+        let initial_cwd = mode.cwd();
+        let initial_id = mode.session().session_id();
+        let retry = case.starts_with("retry-");
+        let switch_error = case == "retry-switch-error";
+        let entry = case.strip_prefix("retry-").unwrap_or(case);
+        let target_cwd = if retry {
+            js_path(&temp.path().join("missing"))
+        } else {
+            initial_cwd.clone()
+        };
+        let session_dir = mode.session().session_manager().get_session_dir().clone();
+        let target = write_resume_test_session(&target_cwd, &session_dir, true);
+
+        // The fixture registers both credentials and a provider-level key. Remove both before resuming.
+        let registry = mode.session().model_registry().clone();
+        registry.auth_storage().logout("faux").unwrap();
+        registry.unregister_provider("faux").unwrap();
+        let expected_error = crate::core::auth_guidance::format_no_api_key_found_message("faux").unwrap();
+        assert_eq!(
+            mode.session()
+                .validate_model_authentication()
+                .await
+                .unwrap_err()
+                .message(),
+            &expected_error
+        );
+
+        // A fatal path exits the process; record the outgoing chat when the real TUI stops.
+        let weak_mode = Rc::downgrade(&mode);
+        terminal.borrow_mut().lifecycle_observer = Some(Rc::new(move |event| {
+            if event == "stop" {
+                println!(
+                    "STOP_CHAT:\n{}",
+                    encode_node_utf8(&chat_text(&weak_mode.upgrade().unwrap()))
+                );
+            }
+            Ok(())
+        }));
+
+        match entry {
+            "startup" => {
+                let result = mode.runtime.switch_session(&target, Default::default()).await.unwrap();
+                assert!(!result.cancelled);
+                mode.start_resumed_run_at_startup().await;
+                assert!(chat_text(&mode).contains("Error: No API key found for faux."));
+            }
+            "selector" => {
+                select_resume_test_session(&mode, &mut events, &terminal, &target, retry).await;
+                if retry {
+                    confirm_resume_test_cwd(&mode, &mut events, &terminal, Some(&target)).await;
+                }
+                pump(&mode, &mut events, &terminal, |_| {
+                    chat_text(&mode).contains("Error: No API key found for faux.")
+                })
+                .await;
+            }
+            "switch-error" => {
+                use crate::core::session_cwd::{SessionCwdIssue, format_missing_session_cwd_error};
+                let transition = invoke_resume_test_context(&mode, &target, "extension");
+                confirm_resume_test_cwd(&mode, &mut events, &terminal, None).await;
+                pump(&mode, &mut events, &terminal, |_| transition.is_finished()).await;
+                let expected = format_missing_session_cwd_error(&SessionCwdIssue {
+                    session_file: Some(target.clone()),
+                    session_cwd: target_cwd,
+                    fallback_cwd: initial_cwd,
+                });
+                assert_eq!(transition.await.unwrap(), Err(expected));
+                assert_eq!(mode.session().session_id(), initial_id);
+            }
+            _ => {
+                let transition = invoke_resume_test_context(&mode, &target, entry);
+                if retry {
+                    confirm_resume_test_cwd(&mode, &mut events, &terminal, Some(&target)).await;
+                }
+                pump(&mode, &mut events, &terminal, |_| transition.is_finished()).await;
+                let result = transition.await.unwrap();
+                if retry {
+                    assert_eq!(result, Err(expected_error));
+                    assert_eq!(mode.cwd(), initial_cwd);
+                } else {
+                    println!("Resume returned instead of exiting: {result:?}");
+                }
+            }
+        }
+        if !switch_error {
+            assert_eq!(mode.session().session_file().as_ref(), Some(&target));
+        }
+        let chat = chat_text(&mode);
+        if retry || entry == "startup" {
+            assert!(!chat.contains("Resumed session"), "{chat:?}");
+            assert!(!chat.contains("Failed to resume session"), "{chat:?}");
+        }
+        mode.stop().unwrap();
+    }
+
+    async fn select_resume_test_session(
+        mode: &Rc<InteractiveMode>,
+        events: &mut tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent>,
+        terminal: &Rc<RefCell<CaptureTerminal>>,
+        target: &JsString,
+        all_sessions: bool,
+    ) {
+        mode.show_session_selector();
+        pump(mode, events, terminal, |output| output.contains("Resume Session")).await;
+        if all_sessions {
+            terminal.borrow_mut().send_input("\t");
+        }
+        terminal.borrow_mut().send_input("resume target request");
+        pump(mode, events, terminal, |_| {
+            mode.active_session_selector.borrow().as_ref().is_some_and(|selector| {
+                selector
+                    .try_lock()
+                    .is_ok_and(|selector| selector.session_list().borrow().get_selected_session_path() == Some(target))
+            })
+        })
+        .await;
+        terminal.borrow_mut().send_input("\r");
+    }
+
+    async fn confirm_resume_test_cwd(
+        mode: &Rc<InteractiveMode>,
+        events: &mut tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent>,
+        terminal: &Rc<RefCell<CaptureTerminal>>,
+        corrected_target: Option<&JsString>,
+    ) {
+        pump(mode, events, terminal, |output| {
+            output.contains("Session cwd not found")
+        })
+        .await;
+        if let Some(target) = corrected_target {
+            // The frozen switch restores persisted cwd metadata even when given an override.
+            // Correct it while the dialog is open so this case reaches the automatic continuation.
+            let control_db = mode
+                .session()
+                .session_manager()
+                .get_metadata_control_db_path()
+                .unwrap()
+                .clone();
+            let cwd = mode.cwd();
+            let mut manager = SessionManager::open(target, None, Some(&cwd)).unwrap();
+            manager
+                .set_metadata_control_db_path(
+                    Some(&control_db),
+                    crate::core::session_manager::SetMetadataControlDbPathOptions {
+                        cwd_override: Some(cwd),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        terminal.borrow_mut().send_input("\r");
+    }
+
+    fn invoke_resume_test_context(
+        mode: &Rc<InteractiveMode>,
+        target: &JsString,
+        entry: &str,
+    ) -> tokio::task::JoinHandle<Result<(), JsString>> {
+        use crate::core::extensions::types::ContextTool;
+        use crate::core::tools::resume_session::ResumeSessionTool;
+        let runner = mode.session().extension_runner();
+        match entry {
+            "extension" => {
+                let transition = runner.create_command_context().switch_session(target.clone(), None);
+                tokio::task::spawn_local(async move { transition.await.map(|_| ()).map_err(|error| error.message) })
+            }
+            "tool" => {
+                let transition = ResumeSessionTool::new().execute(
+                    "resume-test".to_owned(),
+                    pi_js_compat::js_json!({"path":target}),
+                    None,
+                    None,
+                    Some(runner.create_context()),
+                    None,
+                );
+                tokio::task::spawn_local(async move { transition.await.map(|_| ()).map_err(|error| error.message) })
+            }
+            _ => panic!("invalid test entry: {entry}"),
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn session_transition_stops_outgoing_working_loader() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let mut observations = Vec::new();
+                for resume in [false, true] {
+                    let switch_entered = Arc::new(tokio::sync::Notify::new());
+                    let switch_release = Arc::new(tokio::sync::Notify::new());
+                    let loader = held_session_switch_loader(switch_entered.clone(), switch_release.clone()).await;
+                    let (mode, terminal, faux, temp) = build_mode_with_loader(loader, None).await;
+                    let mut events = start(&mode).await;
+                    let model_entered = Arc::new(tokio::sync::Notify::new());
+                    let model_release = Arc::new(tokio::sync::Notify::new());
+                    faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new({
+                        let entered = model_entered.clone();
+                        let release = model_release.clone();
+                        move |_, _, _, _| {
+                            let entered = entered.clone();
+                            let release = release.clone();
+                            Box::pin(async move {
+                                entered.notify_one();
+                                release.notified().await;
+                                Ok(faux_assistant_message("outgoing response", Default::default()))
+                            })
+                        }
+                    }))]);
+                    let outgoing = mode.session();
+                    let outgoing_id = outgoing.session_id();
+                    let ctx = outgoing.extension_runner().create_command_context();
+                    let prompt = tokio::task::spawn_local(async move {
+                        outgoing.prompt("start working", PromptOptions::default()).await
+                    });
+                    tokio::time::timeout(Duration::from_secs(5), model_entered.notified())
+                        .await
+                        .unwrap();
+                    pump(&mode, &mut events, &terminal, |_| {
+                        status_text(&mode).contains("Thinking...")
+                    })
+                    .await;
+                    assert!(mode.session().is_streaming());
+                    let working_loader = mode.loading_animation.borrow().as_ref().unwrap().clone();
+                    assert_eq!(working_loader_state(&mode, &working_loader), (false, false, false));
+
+                    let transition = if resume {
+                        let target =
+                            write_resume_test_session(&mode.cwd(), &js_path(&temp.path().join("targets")), false);
+                        ctx.switch_session(target, None)
+                    } else {
+                        ctx.new_session(None)
+                    };
+                    let transition = tokio::task::spawn_local(transition);
+                    mode.handle_ui_requests().await;
+                    tokio::time::timeout(Duration::from_secs(5), switch_entered.notified())
+                        .await
+                        .unwrap();
+                    assert_eq!(mode.session().session_id(), outgoing_id);
+                    let before = working_loader_state(&mode, &working_loader);
+                    switch_release.notify_one();
+                    pump(&mode, &mut events, &terminal, |_| transition.is_finished()).await;
+                    assert!(!transition.await.unwrap().unwrap().cancelled);
+                    assert_ne!(mode.session().session_id(), outgoing_id);
+                    assert!(!mode.session().is_streaming());
+                    let after = working_loader_state(&mode, &working_loader);
+                    observations.push((if resume { "resume" } else { "new" }, before, after));
+
+                    model_release.notify_one();
+                    let _outgoing_result = tokio::time::timeout(Duration::from_secs(5), prompt)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    mode.stop().unwrap();
+                }
+                let cleared = (true, true, true);
+                assert_eq!(
+                    observations,
+                    [("new", cleared, cleared), ("resume", cleared, cleared)],
+                    "status empty, loader stopped, reference cleared, before and after transition"
+                );
+            })
+            .await;
+    }
+
+    fn working_loader_state(mode: &Rc<InteractiveMode>, loader: &ComponentRef) -> (bool, bool, bool) {
+        let running = loader
+            .borrow_mut()
+            .as_any_mut()
+            .unwrap()
+            .downcast_ref::<Loader>()
+            .unwrap()
+            .is_running();
+        (
+            status_text(mode).trim().is_empty(),
+            !running,
+            mode.loading_animation.borrow().is_none(),
+        )
+    }
+
+    async fn held_session_switch_loader(
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    ) -> Arc<StaticResourceLoader> {
+        use crate::core::extensions::{ExtensionContext, SessionBeforeSwitchEvent, SessionBeforeSwitchResult};
+        let runtime = crate::core::extensions::create_extension_runtime();
+        let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
+            let entered = entered.clone();
+            let release = release.clone();
+            api.on_session_before_switch(
+                move |_: SessionBeforeSwitchEvent,
+                      _: ExtensionContext|
+                      -> BoxFuture<'static, Result<Option<SessionBeforeSwitchResult>, HandlerError>> {
+                    let entered = entered.clone();
+                    let release = release.clone();
+                    Box::pin(async move {
+                        entered.notify_one();
+                        release.notified().await;
+                        Ok(None)
+                    })
+                },
+            )
+            .unwrap();
+            Box::pin(async { Ok(()) })
+        });
+        let extension = crate::core::extensions::load_extension_from_factory(
+            factory,
+            &"/tmp".into(),
+            Arc::new(crate::core::event_bus::EventBusController::new()),
+            runtime.clone(),
+            &"/tmp/held-session-switch".into(),
+        )
+        .await
+        .unwrap();
+        Arc::new(StaticResourceLoader {
+            extensions: Some(crate::core::extensions::LoadExtensionsResult {
+                extensions: vec![extension],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        })
     }
 
     #[tokio::test(flavor = "current_thread")]
