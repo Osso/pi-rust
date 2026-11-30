@@ -1758,7 +1758,10 @@ pub fn load_entries_from_file(file_path: &JsString) -> Result<Vec<FileEntry>, Se
                 entries.push(entry);
             }
         }
-        if entries.first().is_some_and(|e| !matches!(e, FileEntry::Header(_))) {
+        // Frozen header check: `type === "session"` and a string `id`.
+        if entries.first().is_some_and(|entry| {
+            !matches!(entry, FileEntry::Header(header) if header.fields.get("id").and_then(JsValue::as_string).is_some())
+        }) {
             entries.clear();
         }
         Ok(entries)

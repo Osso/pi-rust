@@ -424,6 +424,20 @@ fn reads_files_and_headers() {
             .is_empty()
     );
 
+    // Frozen loadEntriesFromFile also requires a string header `id`.
+    let no_id = dir.join("no-id.jsonl");
+    fs::write(
+        &no_id,
+        "{\"type\":\"session\",\"cwd\":\"/tmp\",\"timestamp\":\"2025-01-01T00:00:00Z\"}\n\
+         {\"type\":\"message\",\"id\":\"1\",\"parentId\":null,\"timestamp\":\"2025-01-01T00:00:01Z\",\"message\":{\"role\":\"user\",\"content\":\"hi\",\"timestamp\":1}}\n",
+    )
+    .unwrap();
+    assert!(
+        load_entries_from_file(&JsString::from(&no_id.display().to_string()))
+            .unwrap()
+            .is_empty()
+    );
+
     let malformed = dir.join("malformed.jsonl");
     fs::write(&malformed, "not json\n").unwrap();
     assert!(
