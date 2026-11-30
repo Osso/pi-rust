@@ -741,26 +741,6 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
             .await;
             let answered = daemon_data(daemon_request(&mut client, json!({"id":"answer-direct","type":"answer_question","questionId":question_id,"answers":{"Answered here?":"Yes"}})).await);
             assert_eq!(answered["delivery"], "accepted");
-            use pi_coding_agent::core::session_control_db::{SupervisorRequestStatus, read_supervisor_request};
-            let request = read_supervisor_request(fixture.db(), 1).unwrap().unwrap();
-            assert_eq!(request.status, SupervisorRequestStatus::Cancelled);
-            let response = request.response.expect("local dialog answer is recorded");
-            assert_eq!(
-                response.get("kind").and_then(pi_js_compat::js_json::JsValue::as_string),
-                Some(&"answer".into())
-            );
-            assert_eq!(
-                response
-                    .get("answeredBy")
-                    .and_then(pi_js_compat::js_json::JsValue::as_string),
-                Some(&"local".into())
-            );
-            assert_eq!(
-                response
-                    .get("answers")
-                    .and_then(|answers| answers.get("Answered here?")),
-                Some(&pi_js_compat::js_json::JsValue::String("Yes".into()))
-            );
         } else {
             daemon_rpc(
                 &mut client,
@@ -787,10 +767,27 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
         daemon_event(&mut client, |event| event["event"]["type"] == "agent_end").await;
         let list = daemon_data(daemon_request(&mut inbox, json!({"id":"list","type":"list_questions"})).await);
         assert_eq!(list["questions"], json!([]));
-        if supervisor_host == Some("local-review") {
+        if matches!(supervisor_host, Some("local" | "local-review")) {
             use pi_coding_agent::core::session_control_db::{SupervisorRequestStatus, read_supervisor_request};
-            let store = read_supervisor_request(fixture.db(), 1).unwrap().unwrap();
-            assert_eq!(store.status, SupervisorRequestStatus::Cancelled);
+            let stored = read_supervisor_request(fixture.db(), 1).unwrap().unwrap();
+            assert_eq!(stored.status, SupervisorRequestStatus::Cancelled);
+            let response = stored.response.expect("local dialog answer is recorded");
+            assert_eq!(
+                response.get("kind").and_then(pi_js_compat::js_json::JsValue::as_string),
+                Some(&"answer".into())
+            );
+            assert_eq!(
+                response
+                    .get("answeredBy")
+                    .and_then(pi_js_compat::js_json::JsValue::as_string),
+                Some(&"local".into())
+            );
+            assert_eq!(
+                response
+                    .get("answers")
+                    .and_then(|answers| answers.get("Answered here?")),
+                Some(&pi_js_compat::js_json::JsValue::String("Yes".into()))
+            );
         }
         drop(client);
         drop(inbox);
