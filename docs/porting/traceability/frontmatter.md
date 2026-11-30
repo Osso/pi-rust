@@ -39,3 +39,4 @@ unpaired UTF-16 units (literal or escaped) fails explicitly in
 `parse_yaml_frontmatter`. No replacement, silent omission, or partial YAML. This
 is an approved parity gap, not pending interim behavior. Native body text outside
 YAML remains lossless.
+- Recorded gap (w31 review): serde_yaml_ng resolves plain leading-zero decimals (`0123`, `012.5`) as strings where `yaml@2.9.0` returns numbers, and rejects unknown local tags (`!custom x`) where `yaml` warns and returns the untagged value. Both need a YAML 1.2 core-schema resolver; not realistic frontmatter.
