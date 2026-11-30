@@ -265,10 +265,11 @@ async fn proxy_events(
         body: Some(body),
     };
 
+    // Frozen catch: `error instanceof Error ? error.message : String(error)`.
     let mut response = fetch
         .fetch(request, options.signal.clone())
         .await
-        .map_err(|error| error.message)?;
+        .map_err(|error| error.error_or_string_message().unwrap_or_else(|error| error.message))?;
 
     read_proxy_error_body(
         response.status,
@@ -368,7 +369,9 @@ fn authorization_header(token: &JsString) -> Result<String, JsString> {
 
 fn proxy_error_message(status: u16, status_text: &str, body: &[u8]) -> JsString {
     let fallback = format!("Proxy error: {status} {status_text}");
-    let parsed: Option<pi_js_compat::js_json::JsValue> = serde_json::from_slice(body).ok();
+    // `Response.json()` decodes UTF-8 with BOM removal before `JSON.parse`.
+    let body = body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(body);
+    let parsed = pi_js_compat::js_json::parse_lossless(String::from_utf8_lossy(body).as_ref()).ok();
     parsed
         .as_ref()
         .and_then(|value| value.get("error"))

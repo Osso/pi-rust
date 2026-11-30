@@ -356,6 +356,63 @@ async fn empty_proxy_error_uses_status_message() {
 }
 
 #[tokio::test]
+async fn proxy_error_body_with_utf8_bom_reports_the_server_error() {
+    let fetch = Arc::new(ScriptedFetch {
+        status: 503,
+        status_text: "Service Unavailable".into(),
+        chunks: vec![b"\xEF\xBB\xBF{\"error\":\"Maintenance until 15:00\"}".to_vec()],
+        requests: Arc::new(Mutex::new(Vec::new())),
+        honour_cancel: false,
+    });
+    let (_, message) = collect(stream_proxy(
+        model(),
+        Context {
+            system_prompt: None,
+            messages: Vec::new(),
+            tools: None,
+        },
+        options(fetch, None),
+    ))
+    .await;
+    assert_eq!(
+        message.error_message.as_ref(),
+        Some(&JsString::from("Proxy error: Maintenance until 15:00"))
+    );
+}
+
+/// Fetch rejecting with a non-Error abort reason, as `controller.abort({ reason })` does.
+struct RejectingFetch;
+
+impl Fetch for RejectingFetch {
+    fn fetch(
+        &self,
+        _request: pi_ai::request::HttpRequest,
+        _signal: Option<AbortSignal>,
+    ) -> pi_ai::request::BoxFuture<'_, Result<pi_ai::request::HttpResponse, pi_ai::request::CallbackError>> {
+        Box::pin(async {
+            Err(pi_ai::request::CallbackError::from_rejection(
+                pi_js_compat::abort::AbortReason::Value(serde_json::json!({"reason": "navigation"}).into()),
+            ))
+        })
+    }
+}
+
+#[tokio::test]
+async fn non_error_fetch_rejection_is_stringified_like_js() {
+    let (_, message) = collect(stream_proxy(
+        model(),
+        Context {
+            system_prompt: None,
+            messages: Vec::new(),
+            tools: None,
+        },
+        options(Arc::new(RejectingFetch), None),
+    ))
+    .await;
+    assert_eq!(message.error_message.as_ref(), Some(&JsString::from("[object Object]")));
+}
+
+#[tokio::test]
 async fn reports_proxy_error_body_message() {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let fetch = Arc::new(ScriptedFetch {
