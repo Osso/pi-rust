@@ -58,12 +58,6 @@ fn error(code: &str, message: impl Into<JsString>) -> MoveError {
     MoveError::new(code, message)
 }
 
-fn trace_move(message: &str) {
-    if pi_js_compat::process_env::get("PI_MOVE_TRACE").as_deref() == Some("1") {
-        eprintln!("pi server move: {message}");
-    }
-}
-
 fn parse_move_request(frame: &Frame, host_id: &JsString) -> Result<MoveRequest, MoveError> {
     let session_id = frame.get("sessionId").and_then(JsValue::as_string).cloned();
     let to_host_id = frame.get("toHostId").and_then(JsValue::as_string).cloned();
@@ -292,13 +286,7 @@ async fn target_call(
     for (key, value) in fields {
         frame.insert(key, value);
     }
-    trace_move(&format!("sending {step} to {}", to_host_id.to_utf8_lossy()));
     let response = request.request(frame).await;
-    trace_move(&format!(
-        "received {step} from {}: success={:?}",
-        to_host_id.to_utf8_lossy(),
-        response.get("success").and_then(JsValue::as_bool)
-    ));
     if response.get("success").and_then(JsValue::as_bool) != Some(true) {
         let code = response
             .get("error")
@@ -591,7 +579,6 @@ async fn execute_move(context: &mut CommandContext<'_>) -> Result<(), MoveError>
     };
     let target_session_path =
         move_files(&request, &request_args.to_host_id, &session, plan.mode, &older_history).await?;
-    trace_move("target committed");
     let db = control_db_path().map_err(|cause| error("move_failed", cause.message().clone()))?;
     if let Err(error_value) = archive_persisted_session(&db, &session.session_path) {
         return Err(error(
@@ -604,7 +591,6 @@ async fn execute_move(context: &mut CommandContext<'_>) -> Result<(), MoveError>
             ),
         ));
     }
-    trace_move("source archived");
     context.publish_updates();
     described.insert(
         "folder".into(),

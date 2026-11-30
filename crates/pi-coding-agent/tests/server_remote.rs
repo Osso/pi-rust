@@ -159,7 +159,6 @@ impl Machine {
             .env("PI_CODING_AGENT_STATE_DIR", self.path("state"))
             .env("PI_CODING_AGENT_SESSION_DIR", self.path("sessions"))
             .env("PI_SERVER_HOST_ID", self.host)
-            .env("PI_MOVE_TRACE", "1")
             .env("PI_OFFLINE", "1")
             .env("PI_TELEMETRY", "0")
             .env("NO_COLOR", "1");
@@ -277,12 +276,6 @@ impl Client {
     }
 
     async fn request(&mut self, command: &str, fields: Value) -> Value {
-        self.request_with_timeout(command, fields, TIMEOUT)
-            .await
-            .unwrap_or_else(|error| panic!("{error}"))
-    }
-
-    async fn request_with_timeout(&mut self, command: &str, fields: Value, timeout: Duration) -> Result<Value, String> {
         self.next_id += 1;
         let id = format!("fixture-{}", self.next_id);
         let mut fields = fields.as_object().unwrap().clone();
@@ -293,7 +286,7 @@ impl Client {
             .write_all(format!("{}\n", Value::Object(fields)).as_bytes())
             .await
             .unwrap();
-        tokio::time::timeout(timeout, async {
+        tokio::time::timeout(TIMEOUT, async {
             loop {
                 let mut line = String::new();
                 assert_ne!(
@@ -308,7 +301,7 @@ impl Client {
             }
         })
         .await
-        .map_err(|_| format!("server timed out during {command}"))
+        .unwrap_or_else(|_| panic!("server timed out during {command}"))
     }
 
     async fn checked(&mut self, command: &str, fields: Value) -> Value {
@@ -505,22 +498,6 @@ fn seed_movable_subagent(machine: &Machine, id: &str, parent_path: &Path) -> Pat
     session_path
 }
 
-async fn checked_move(client: &mut Client, frame: Value, stage: &str, hub: &Machine, spoke: &Machine) -> Value {
-    let response = match client
-        .request_with_timeout("move_session", frame, Duration::from_secs(45))
-        .await
-    {
-        Ok(response) => response,
-        Err(error) => {
-            let hub_stderr = std::fs::read_to_string(hub.path("daemon.stderr")).unwrap_or_default();
-            let spoke_stderr = std::fs::read_to_string(spoke.path("daemon.stderr")).unwrap_or_default();
-            panic!("{stage}: {error}; hub stderr: {hub_stderr}; spoke stderr: {spoke_stderr}");
-        }
-    };
-    assert_eq!(response["success"], true, "{stage}: {response}");
-    response["data"].clone()
-}
-
 async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
     let model = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = model.local_addr().unwrap();
@@ -541,26 +518,22 @@ async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
     };
     let _worker_session = Session::resume(&mut hub_client, &previous, &hub_machine.path("work")).await;
 
-    let dry_run = checked_move(
-        &mut hub_client,
-        json!({"sessionId":"123e4567-e89b-12d3-a456-426614174001","toHostId":"spoke-id","dryRun":true}),
-        "dry run",
-        &hub_machine,
-        &spoke_machine,
-    )
-    .await;
+    let dry_run = hub_client
+        .checked(
+            "move_session",
+            json!({"sessionId":"123e4567-e89b-12d3-a456-426614174001","toHostId":"spoke-id","dryRun":true}),
+        )
+        .await;
     assert_eq!(dry_run["dryRun"], true);
     assert_eq!(dry_run["mode"], "full");
     assert!(hub_path.exists());
 
-    let outbound = checked_move(
-        &mut hub_client,
-        json!({"sessionId":"123e4567-e89b-12d3-a456-426614174001","toHostId":"spoke-id"}),
-        "outbound move",
-        &hub_machine,
-        &spoke_machine,
-    )
-    .await;
+    let outbound = hub_client
+        .checked(
+            "move_session",
+            json!({"sessionId":"123e4567-e89b-12d3-a456-426614174001","toHostId":"spoke-id"}),
+        )
+        .await;
     let outbound_path = PathBuf::from(outbound["targetSessionPath"].as_str().expect("target path"));
     assert!(outbound_path.exists());
     assert!(std::fs::read(&outbound_path).expect("read moved transcript") == hub_transcript.as_bytes());
@@ -595,14 +568,12 @@ async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
     assert_eq!(child_metadata.subagent_name, Some("helper".into()));
     assert!(hub_child_path.exists());
 
-    let returned = checked_move(
-        &mut hub_client,
-        json!({"hostId":"spoke-id","sessionId":"123e4567-e89b-12d3-a456-426614174001","toHostId":"hub-id"}),
-        "return move",
-        &hub_machine,
-        &spoke_machine,
-    )
-    .await;
+    let returned = hub_client
+        .checked(
+            "move_session",
+            json!({"hostId":"spoke-id","sessionId":"123e4567-e89b-12d3-a456-426614174001","toHostId":"hub-id"}),
+        )
+        .await;
     let returned_path = PathBuf::from(returned["targetSessionPath"].as_str().expect("returned target path"));
     assert!(returned_path.exists());
     assert!(std::fs::read(&returned_path).expect("read returned transcript") == hub_transcript.as_bytes());
@@ -631,14 +602,12 @@ async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
             .all(|entry| entry["sessionId"] != "123e4567-e89b-12d3-a456-426614174001")
     );
 
-    let inbound = checked_move(
-        &mut hub_client,
-        json!({"hostId":"spoke-id","sessionId":"123e4567-e89b-12d3-a456-426614174002","toHostId":"hub-id"}),
-        "inbound move",
-        &hub_machine,
-        &spoke_machine,
-    )
-    .await;
+    let inbound = hub_client
+        .checked(
+            "move_session",
+            json!({"hostId":"spoke-id","sessionId":"123e4567-e89b-12d3-a456-426614174002","toHostId":"hub-id"}),
+        )
+        .await;
     let inbound_path = PathBuf::from(inbound["targetSessionPath"].as_str().expect("returned target path"));
     assert!(inbound_path.exists());
     assert!(!spoke_path.exists());
@@ -651,14 +620,12 @@ async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
         &missing_cwd,
     );
     assert!(!missing_cwd.exists());
-    let created = checked_move(
-        &mut hub_client,
-        json!({"sessionId":"123e4567-e89b-12d3-a456-426614174004","toHostId":"spoke-id"}),
-        "missing-folder move",
-        &hub_machine,
-        &spoke_machine,
-    )
-    .await;
+    let created = hub_client
+        .checked(
+            "move_session",
+            json!({"sessionId":"123e4567-e89b-12d3-a456-426614174004","toHostId":"spoke-id"}),
+        )
+        .await;
     assert_eq!(created["folder"]["action"], "create");
     assert_eq!(
         created["folder"]["message"],

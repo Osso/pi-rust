@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::{IndexMap, IndexSet};
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsObject, JsString, JsValue, stringify_lossless};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use tokio::sync::oneshot;
 
 use crate::cli::server_command::{Client, ClientSend, ServerState, SharedClient, Subscription};
@@ -57,12 +57,6 @@ fn response_id(frame: &JsValue) -> Option<JsString> {
         JsValue::String(id) => id.clone(),
         other => pi_js_compat::js_json::to_js_string(other).unwrap_or_default(),
     })
-}
-
-fn trace_link(message: &str) {
-    if pi_js_compat::process_env::get("PI_MOVE_TRACE").as_deref() == Some("1") {
-        eprintln!("pi server link request: {message}");
-    }
 }
 
 /// Creates the hub-local request path. Each request still uses ordinary hub forwarding and response correlation.
@@ -160,24 +154,19 @@ impl LinkRequester {
     }
 
     pub fn receive(&self, envelope: &JsValue) {
-        trace_link(&format!("received envelope={}", stringify_lossless(envelope)));
         let Some(frame) = envelope.get("frame").and_then(JsValue::as_object) else {
-            trace_link("link reply has no frame object");
             return;
         };
         let Some(id) = response_id(&JsValue::Object(frame.clone())) else {
             return;
         };
-        let request = self
+        if let Some(request) = self
             .pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&id);
-        if let Some(request) = request {
-            trace_link(&format!("received response id={}", id.to_utf8_lossy()));
+            .remove(&id)
+        {
             let _ = request.sender.send(JsValue::Object(frame.clone()));
-        } else {
-            trace_link(&format!("received unmatched response id={}", id.to_utf8_lossy()));
         }
     }
 
@@ -192,14 +181,6 @@ impl LinkRequester {
         };
         let id: JsString = format!("link-{}", self.next.fetch_add(1, Ordering::Relaxed).wrapping_add(1)).into();
         frame.insert("id".into(), JsValue::String(id.clone()));
-        trace_link(&format!(
-            "sending request id={} type={:?}",
-            id.to_utf8_lossy(),
-            frame
-                .get("type")
-                .and_then(JsValue::as_string)
-                .map(JsString::to_utf8_lossy)
-        ));
         let (sender, receiver) = oneshot::channel();
         self.pending
             .lock()
