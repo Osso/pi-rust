@@ -256,9 +256,32 @@ async fn configured_supervisor_model_matches_frozen_selection_and_auth_errors() 
     let expected = source.request(&json!({"id":3,"operation":"evaluateInstructions","agentDir":agent_dir,
         "instructions":"Review the configured model.","responses":[],"aborted":false,"abortDuringStream":false,
     }));
-    let actual = create_supervisor_instruction_evaluator(model_registry(&agent_dir), agent_dir.clone(), agent_dir)
-        .err()
-        .expect("configured model without auth must fail");
+    let actual =
+        create_supervisor_instruction_evaluator(model_registry(&agent_dir), agent_dir.clone(), agent_dir.clone())
+            .err()
+            .expect("configured model without auth must fail");
     assert_eq!(json!({"result":null,"error":actual,"calls":[]}), expected["output"]);
+
+    // A cleared (empty) override uses the authenticated default Supervisor model.
+    std::fs::write(&settings_path, r#"{"supervisorModel":""}"#).unwrap();
+    let responses = json!([{"stopReason":"stop","content":[{"type":"text","text":"ACCEPT"}]}]);
+    let expected = source.request(&json!({"id":4,"operation":"evaluateInstructions","agentDir":agent_dir,
+        "instructions":"Review the default model.","responses":responses,"aborted":false,"abortDuringStream":false,
+    }));
+    {
+        let mut script = script.lock().unwrap();
+        script.responses = responses.as_array().unwrap().iter().cloned().collect();
+        script.calls.clear();
+        script.started = now_millis();
+        script.controller = controller.clone();
+    }
+    let evaluate = create_supervisor_instruction_evaluator(model_registry(&agent_dir), agent_dir.clone(), agent_dir)
+        .expect("empty supervisorModel falls back to the default model");
+    let result = evaluate("Review the default model.".into(), controller.signal()).await;
+    let calls = script.lock().unwrap().calls.clone();
+    assert_eq!(
+        json!({"result":result.unwrap(),"error":null,"calls":calls}),
+        expected["output"]
+    );
     unregister_api_providers("supervisor-review-test");
 }

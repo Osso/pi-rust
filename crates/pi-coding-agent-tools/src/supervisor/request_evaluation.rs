@@ -101,7 +101,8 @@ fn require_supervisor_models(registry: &ModelRegistry, agent_dir: &JsString) -> 
         SettingsManagerCreateOptions { project_trusted: None },
     )
     .map_err(|error| error.message().clone())?;
-    if let Some(configured) = model_settings.get_supervisor_model() {
+    // Frozen `if (configured)`: an empty setting falls back to the default models.
+    if let Some(configured) = model_settings.get_supervisor_model().filter(|model| !model.is_empty()) {
         return require_configured_supervisor_model(registry, configured);
     }
 
