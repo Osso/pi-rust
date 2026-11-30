@@ -1061,6 +1061,12 @@ impl TuiBase {
 
     /// Drain queued terminal events and dispatch them to listeners/components.
     pub fn process_events(&self) {
+        self.process_events_with(|| true);
+    }
+
+    /// Apply caller actions after each dispatch, once the component borrow has ended.
+    /// A false return stops dispatch of the remaining events when the caller closes its UI.
+    pub fn process_events_with(&self, mut after_event: impl FnMut() -> bool) {
         let events = self.inner.terminal.borrow_mut().poll_events();
         for event in events {
             match event {
@@ -1072,6 +1078,9 @@ impl TuiBase {
                     self.request_render(false);
                 }
             }
+            if !after_event() {
+                break;
+            }
         }
         self.settle_terminal_queries();
     }
@@ -1079,6 +1088,11 @@ impl TuiBase {
     /// Run all pending renders (the deterministic replacement for nextTick timers).
     pub fn flush_pending(&self) -> Result<(), CallbackError> {
         self.process_events();
+        self.flush_pending_renders()
+    }
+
+    /// Run pending renders without polling for more terminal input.
+    pub fn flush_pending_renders(&self) -> Result<(), CallbackError> {
         loop {
             if self.inner.immediate_render_scheduled.get() {
                 self.inner.immediate_render_scheduled.set(false);
