@@ -3857,6 +3857,17 @@ impl InteractiveMode {
                 loader.poll(Instant::now());
             }
         }
+        // Frozen BashExecutionComponent runs its own one-second elapsed-time interval.
+        let active_bash = self.active_bash_components.borrow().clone();
+        for bash in active_bash {
+            if let Some(bash) = bash
+                .borrow_mut()
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<BashExecutionComponent>())
+            {
+                bash.poll_timer(Instant::now());
+            }
+        }
     }
 
     /// `getWorkingLoaderIndicator`.
@@ -21259,6 +21270,31 @@ mod ui_tests {
                 assert!(mode.select_agent_slot(2).unwrap());
                 assert_eq!(store.get_selected_agent_id().as_ref(), Some(&active));
                 assert!(!mode.select_agent_slot(5).unwrap());
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn silent_user_bash_updates_its_elapsed_time_label() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let bash = component(BashExecutionComponent::new(
+                    "sleep 10",
+                    Rc::new(|| {}),
+                    false,
+                    BashExecutionOptions { show_elapsed: None },
+                ));
+                mode.chat_container.borrow_mut().add_child(Rc::clone(&bash));
+                mode.active_bash_components.borrow_mut().push(bash);
+                assert!(chat_text(&mode).contains("Running..."), "{:?}", chat_text(&mode));
+
+                std::thread::sleep(Duration::from_millis(1_100));
+                mode.poll_timers();
+                let chat = chat_text(&mode);
+                assert!(chat.contains("Running 1s..."), "{chat:?}");
             })
             .await;
     }
