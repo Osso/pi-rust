@@ -84,3 +84,5 @@ VERIFIED (pinned source diff): `index.ts` removes input/output token totals and 
 - `background_compaction_status_lifecycle_matches_frozen` now dispatches every registered handler in the frozen oracle.
 
 Delta audit 2026-11-29: the footer redraws when agent lifecycle counts change (c22a79b33) and session_tree resets the cost cache (2f11e3bf6; module-global epoch mirrors the frozen module-level WeakMap). Proof: `footer_redraws_when_agent_counts_change`, `footer_cost_recounts_every_entry_after_tree_navigation`.
+
+Bug hunt 2026-11-29: a branch change during a read no longer queues an extra read. Like frozen `refresh()`, only the finishing read retries when the branch differs. Proof: `returning_to_the_read_branch_during_a_read_does_not_queue_another_read`.

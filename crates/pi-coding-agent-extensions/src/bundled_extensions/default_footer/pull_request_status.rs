@@ -287,7 +287,11 @@ impl PullRequestStatus {
 
     pub(super) fn branch_changed(&self) {
         self.observe_branch(current_pull_request_branch((self.get_branch)()));
-        self.refresh_requested.notify_one();
+        // Like frozen `refresh()`, a change during a read does not queue another read;
+        // the finishing read retries if the branch still differs.
+        if !self.lock_state().reading {
+            self.refresh_requested.notify_one();
+        }
     }
 
     pub(super) fn dispose(&self) {
@@ -589,6 +593,42 @@ mod tests {
             ["feature-a", "feature-a", "feature-b"]
         );
         assert_eq!(changes.load(Ordering::SeqCst), 2);
+        status.dispose();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn returning_to_the_read_branch_during_a_read_does_not_queue_another_read() {
+        let (sender, receiver) = oneshot::channel();
+        let reader = Arc::new(PendingReader {
+            calls: AtomicUsize::new(1),
+            pending: Mutex::new(Some(receiver)),
+            branches: Mutex::new(Vec::new()),
+        });
+        let branch = Arc::new(Mutex::new(Some("feature-a".into())));
+        let status = status(branch.clone(), reader.clone(), Arc::new(AtomicUsize::new(0)));
+        status.start();
+        for _ in 0..20 {
+            if reader.calls.load(Ordering::SeqCst) == 2 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        *branch.lock().unwrap() = Some("feature-b".into());
+        status.branch_changed();
+        *branch.lock().unwrap() = Some("feature-a".into());
+        status.branch_changed();
+        sender.send(Ok(Some(open_pull_request()))).expect("read is pending");
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+
+        assert_eq!(status.get(), Some(open_pull_request()));
+        assert_eq!(reader.branches.lock().unwrap().as_slice(), ["feature-a"]);
+        tokio::time::advance(REFRESH_INTERVAL).await;
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(reader.branches.lock().unwrap().len(), 2);
         status.dispose();
     }
 
