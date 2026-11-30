@@ -59,6 +59,12 @@ fn response_id(frame: &JsValue) -> Option<JsString> {
     })
 }
 
+fn trace_link(message: &str) {
+    if pi_js_compat::process_env::get("PI_MOVE_TRACE").as_deref() == Some("1") {
+        eprintln!("pi server link request: {message}");
+    }
+}
+
 /// Creates the hub-local request path. Each request still uses ordinary hub forwarding and response correlation.
 pub fn create_local_hub_request(state: &Arc<ServerState>) -> Option<HubRequest> {
     let pending = Arc::new(Mutex::new(IndexMap::<JsString, oneshot::Sender<JsValue>>::new()));
@@ -160,13 +166,16 @@ impl LinkRequester {
         let Some(id) = response_id(&JsValue::Object(frame.clone())) else {
             return;
         };
-        if let Some(request) = self
+        let request = self
             .pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&id)
-        {
+            .remove(&id);
+        if let Some(request) = request {
+            trace_link(&format!("received response id={id}"));
             let _ = request.sender.send(JsValue::Object(frame.clone()));
+        } else {
+            trace_link(&format!("received unmatched response id={id}"));
         }
     }
 
@@ -181,6 +190,10 @@ impl LinkRequester {
         };
         let id: JsString = format!("link-{}", self.next.fetch_add(1, Ordering::Relaxed).wrapping_add(1)).into();
         frame.insert("id".into(), JsValue::String(id.clone()));
+        trace_link(&format!(
+            "sending request id={id} type={:?}",
+            frame.get("type").and_then(JsValue::as_string)
+        ));
         let (sender, receiver) = oneshot::channel();
         self.pending
             .lock()

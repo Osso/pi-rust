@@ -159,6 +159,7 @@ impl Machine {
             .env("PI_CODING_AGENT_STATE_DIR", self.path("state"))
             .env("PI_CODING_AGENT_SESSION_DIR", self.path("sessions"))
             .env("PI_SERVER_HOST_ID", self.host)
+            .env("PI_MOVE_TRACE", "1")
             .env("PI_OFFLINE", "1")
             .env("PI_TELEMETRY", "0")
             .env("NO_COLOR", "1");
