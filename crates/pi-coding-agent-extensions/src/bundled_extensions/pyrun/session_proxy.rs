@@ -775,14 +775,20 @@ async fn read_pyrun_session_replies(
     let failure = Arc::new(Mutex::new(None));
     let read_replies =
         read_pyrun_session_until_final(reader, &writer, on_progress.as_ref(), on_pi_request.as_ref(), &failure);
-    if let Some(signal) = signal {
+    let result = if let Some(signal) = signal {
         tokio::select! {
             result = read_replies => result,
             _ = signal.wait() => Err("Pyrun evaluation aborted".into()),
         }
     } else {
         read_replies.await
+    };
+    if result.is_err() {
+        // Frozen `fail` destroys the socket; pending Pi replies must not keep it open, or the
+        // proxy never sees the close that cancels the Python evaluation.
+        let _closed = writer.lock().await.shutdown().await;
     }
+    result
 }
 
 async fn read_pyrun_session_until_final(
@@ -903,5 +909,43 @@ mod idle_env_tests {
         assert_eq!(idle_ms_from_env(Some("0")), DEFAULT_IDLE_EXIT_MS);
         assert_eq!(idle_ms_from_env(Some("soon")), DEFAULT_IDLE_EXIT_MS);
         assert_eq!(idle_ms_from_env(None), DEFAULT_IDLE_EXIT_MS);
+    }
+}
+
+#[cfg(test)]
+mod abort_close_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn abort_closes_the_connection_while_a_pi_request_is_pending() {
+        let (client, server) = tokio::net::UnixStream::pair().unwrap();
+        let (reader, writer) = client.into_split();
+        let (server_reader, mut server_writer) = server.into_split();
+        let pending: PiRequestHandler = Arc::new(|_| Box::pin(std::future::pending()));
+        let controller = AbortController::new();
+        let signal = controller.signal();
+        let replies = tokio::spawn(read_pyrun_session_replies(
+            reader,
+            writer,
+            None,
+            Some(signal),
+            Some(pending),
+        ));
+        server_writer
+            .write_all(b"{\"type\":\"pi_request\",\"method\":\"ask\",\"params\":{}}\n")
+            .await
+            .unwrap();
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        controller.abort(None);
+
+        assert_eq!(replies.await.unwrap().unwrap_err(), "Pyrun evaluation aborted");
+        let mut lines = BufReader::new(server_reader);
+        let mut line = String::new();
+        let read = tokio::time::timeout(Duration::from_secs(5), lines.read_line(&mut line))
+            .await
+            .expect("the proxy side sees the connection close");
+        assert_eq!(read.unwrap(), 0);
     }
 }
