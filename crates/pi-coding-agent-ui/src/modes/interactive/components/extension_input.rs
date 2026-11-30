@@ -170,6 +170,10 @@ impl Component for ExtensionInputComponent {
     fn invalidate(&mut self) {
         self.container.invalidate();
     }
+
+    fn as_focusable_mut(&mut self) -> Option<&mut dyn Focusable> {
+        Some(self)
+    }
 }
 
 impl Focusable for ExtensionInputComponent {

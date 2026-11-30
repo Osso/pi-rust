@@ -165,3 +165,5 @@ Sources (all under `packages/coding-agent/src/modes/interactive/`):
 Frozen4f9e6f8a4 search text: id/name/firstMessage/cwd, never subsequent messages. differential_session_search fixture now supplies firstMessage to actual pinned module and covers exclusion of obsolete later-message text (RED before production).
 
 Bounded merged evidence and unresolved consumer/classification limits: [session storage integration](session-storage-integration.md). No fresh gate or whole-module promotion.
+
+Bug hunt 2026-11-30: the extension selector no longer underflows on Down with no options (panic in debug), and Enter on an empty option string selects nothing (frozen `if (selected)`). Proof: `extension_selector_ignores_empty_lists_and_empty_option_strings`.

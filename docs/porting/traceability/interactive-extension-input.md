@@ -28,3 +28,5 @@ Tests: `interactive_components_c.rs::extension_input_*`, differential `extension
 ## Discrepancies
 
 None found.
+
+Bug hunt 2026-11-30: the extension input exposes `as_focusable_mut`, so TUI focus reaches its inner input and the hardware cursor marker is emitted (IME positioning). Proof: `extension_input_receives_tui_focus_and_shows_the_cursor_marker`.

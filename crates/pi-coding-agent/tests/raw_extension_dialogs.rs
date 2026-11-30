@@ -235,3 +235,58 @@ fn extension_dialogs_preserve_native_titles_options_and_submitted_values() {
         assert!(input.render(40).iter().any(|line| line.contains(&raw)));
     }
 }
+
+/// The TUI focuses dialogs through `Component::as_focusable_mut`; the extension input must pass
+/// focus to its inner input, which then emits the hardware cursor marker (IME positioning).
+#[test]
+fn extension_input_receives_tui_focus_and_shows_the_cursor_marker() {
+    initialize_theme();
+    let input: Rc<RefCell<dyn Component>> = Rc::new(RefCell::new(ExtensionInputComponent::new(
+        &JsString::from("Name"),
+        None,
+        Rc::new(|_| {}),
+        Rc::new(|| {}),
+        ExtensionInputOptions::default(),
+    )));
+
+    input
+        .borrow_mut()
+        .as_focusable_mut()
+        .expect("extension input is focusable")
+        .set_focused(true);
+
+    let lines = input.borrow_mut().render(40);
+    assert!(lines.iter().any(|line| line.contains(pi_tui::tui::CURSOR_MARKER)));
+}
+
+/// Frozen extension-selector.ts:112-117: Down on an empty list and Enter on an empty option string
+/// select nothing.
+#[test]
+fn extension_selector_ignores_empty_lists_and_empty_option_strings() {
+    initialize_theme();
+    let selected = Rc::new(RefCell::new(Vec::<JsString>::new()));
+    let captured = Rc::clone(&selected);
+    let mut empty = ExtensionSelectorComponent::new(
+        &JsString::from("Pick"),
+        Vec::new(),
+        Rc::new(move |value| captured.borrow_mut().push(value)),
+        Rc::new(|| {}),
+        ExtensionSelectorOptions::default(),
+    );
+    empty.handle_input(&JsString::from("j"));
+    empty.handle_input(&JsString::from("\r"));
+
+    let captured = Rc::clone(&selected);
+    let mut blank = ExtensionSelectorComponent::new(
+        &JsString::from("Pick"),
+        vec![JsString::default(), JsString::from("real")],
+        Rc::new(move |value| captured.borrow_mut().push(value)),
+        Rc::new(|| {}),
+        ExtensionSelectorOptions::default(),
+    );
+    blank.handle_input(&JsString::from("\r"));
+    blank.handle_input(&JsString::from("j"));
+    blank.handle_input(&JsString::from("\r"));
+
+    assert_eq!(*selected.borrow(), vec![JsString::from("real")]);
+}
