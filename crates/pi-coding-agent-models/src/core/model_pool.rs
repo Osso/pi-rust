@@ -460,31 +460,27 @@ fn default_member_stream() -> PoolMemberStream {
                 return Err(CallbackError::new("Pool member auth was not resolved"));
             };
             options.stream.request.api_key = api_key;
-            options.stream.request.headers = merge_headers(headers, options.stream.request.headers.take());
-            options.stream.request.env = merge_env(env, options.stream.request.env.take());
+            options.stream.request.headers = merge_member_map(headers, options.stream.request.headers.take());
+            options.stream.request.env = merge_member_map(env, options.stream.request.env.take());
             compat::stream_simple(model, context, options)
         })
     })
 }
 
-fn merge_headers(member: Option<ProviderHeaders>, caller: Option<ProviderHeaders>) -> Option<ProviderHeaders> {
-    let mut merged = member.unwrap_or_default();
-    if let Some(caller) = caller {
-        for (name, value) in caller {
-            merged.insert(name, value);
+/// Frozen `auth.x || options?.x ? { ...auth.x, ...options?.x } : undefined`: caller entries win,
+/// and an empty map that either side supplied is kept.
+fn merge_member_map<V>(
+    member: Option<IndexMap<String, V>>,
+    caller: Option<IndexMap<String, V>>,
+) -> Option<IndexMap<String, V>> {
+    match (member, caller) {
+        (None, None) => None,
+        (member, caller) => {
+            let mut merged = member.unwrap_or_default();
+            merged.extend(caller.unwrap_or_default());
+            Some(merged)
         }
     }
-    (!merged.is_empty()).then_some(merged)
-}
-
-fn merge_env(member: Option<ProviderEnv>, caller: Option<ProviderEnv>) -> Option<ProviderEnv> {
-    let mut merged = member.unwrap_or_default();
-    if let Some(caller) = caller {
-        for (name, value) in caller {
-            merged.insert(name, value);
-        }
-    }
-    (!merged.is_empty()).then_some(merged)
 }
 
 fn subscribe_abort(

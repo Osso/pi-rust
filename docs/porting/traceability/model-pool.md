@@ -40,3 +40,5 @@ Bug hunt 2026-11-29: pool member resolution follows frozen `getApiKeyAndHeaders`
 Bug hunt 2026-11-29: pool error events use integer `Date.now()` milliseconds (`pi_ai::request::now_millis`). Proof: `pool_without_authenticated_members_returns_a_clear_error` timestamp assertion.
 
 Bug hunt 2026-11-29: the all-rate-limited pool error carries an integer `retryAfterMs` (ceiling of the remaining cooldown), like frozen integer `Date.now()` differences. Proof: `pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_limited`.
+
+Bug hunt 2026-11-30: direct pool dispatch keeps a caller-supplied empty `headers`/`env` map (frozen model-pool.ts:118-124 builds the object when either side supplies one); one generic merge replaces the two map-specific helpers. Proof: `pool_stream_passes_caller_supplied_empty_headers_and_env_to_the_member`.

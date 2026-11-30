@@ -4,6 +4,7 @@
 #[path = "support/env_probe.rs"]
 mod env_probe;
 
+use indexmap::IndexMap;
 use pi_js_compat::js_json::JsString;
 use std::fs;
 use std::path::PathBuf;
@@ -418,6 +419,7 @@ fn pool_stream_cases_run_in_isolated_processes() {
         "pool_stream_without_runtime_returns_a_clear_error",
         "pool_without_authenticated_members_returns_a_clear_error",
         "pool_stream_skips_a_member_whose_auth_resolution_fails",
+        "pool_stream_passes_caller_supplied_empty_headers_and_env_to_the_member",
     ] {
         let _output = env_probe::run_probe(test_name, &[]);
     }
@@ -497,6 +499,60 @@ async fn pool_stream_rotates_on_quota_and_rate_limit_then_skips_cooling_members(
             ("pool-third".to_owned(), Some("third-member-key".into())),
         ]
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Frozen model-pool.ts:118-124 spreads into a new object when either side supplied one, so a
+/// caller's empty `headers`/`env` reach the member stream as empty maps.
+#[tokio::test]
+#[ignore = "child process probe"]
+async fn pool_stream_passes_caller_supplied_empty_headers_and_env_to_the_member() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    const API: &str = "pool-empty-maps-fixture-api";
+    let (dir, registry) = registry_with_pool_members(
+        "pool-empty-maps",
+        API,
+        &[("pool-third", "third-model", "third-member-key")],
+    )
+    .await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&seen);
+    registry
+        .register_provider(
+            "pool-empty-maps-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, options| {
+                    let request = &options.as_ref().expect("member options").stream.request;
+                    captured.lock().unwrap().push((
+                        request.headers.as_ref().map(IndexMap::len),
+                        request.env.as_ref().map(IndexMap::len),
+                    ));
+                    let message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    sender.push(AssistantMessageEvent::Done {
+                        reason: DoneReason::Stop,
+                        message,
+                    });
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut options = SimpleStreamOptions::default();
+    options.stream.request.headers = Some(IndexMap::new());
+    options.stream.request.env = Some(IndexMap::new());
+
+    stream_pool(registry.find("pool", "flash").unwrap(), options)
+        .result()
+        .await
+        .unwrap();
+
+    assert_eq!(*seen.lock().unwrap(), vec![(Some(0), Some(0))]);
     fs::remove_dir_all(dir).unwrap();
 }
 
