@@ -383,16 +383,8 @@ fn restore_session_model(
     model_registry: &ModelRegistry,
     session_model: &SessionModel,
 ) -> Result<(Option<Model>, Option<JsString>), CallbackError> {
-    let provider = session_model
-        .provider
-        .to_utf8()
-        .map_err(|_| JsString::from("Session provider ID contains unpaired UTF-16 units"))?;
-    let model_id = session_model
-        .model_id
-        .to_utf8()
-        .map_err(|_| JsString::from("Session model ID contains unpaired UTF-16 units"))?;
     let label = pi_js_compat::js_format!("{}/{}", &session_model.provider, &session_model.model_id);
-    let Some(model) = model_registry.find(&provider, &model_id) else {
+    let Some(model) = model_registry.find(&session_model.provider, &session_model.model_id) else {
         return Ok((
             None,
             Some(pi_js_compat::js_format!(
