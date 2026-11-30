@@ -93,10 +93,16 @@ fn now_millis() -> u128 {
         .map_or(0, |duration| duration.as_millis())
 }
 
-fn session_socket_path(target: &PyrunSessionProxyTarget) -> Result<PathBuf, JsString> {
-    let runtime_directory = pi_js_compat::process_env::get("XDG_RUNTIME_DIR")
+/// `process.env.XDG_RUNTIME_DIR || tmpdir()`: an empty value falls back too.
+fn runtime_directory(xdg_runtime_dir: Option<String>) -> PathBuf {
+    xdg_runtime_dir
+        .filter(|directory| !directory.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+        .unwrap_or_else(|| PathBuf::from(js_json::encode_node_utf8(&pi_js_compat::node_os::tmpdir())))
+}
+
+fn session_socket_path(target: &PyrunSessionProxyTarget) -> Result<PathBuf, JsString> {
+    let runtime_directory = runtime_directory(pi_js_compat::process_env::get("XDG_RUNTIME_DIR"));
     let directory = runtime_directory.join(format!("pi-pyrun-{}", rustix::process::getuid()));
     ensure_private_socket_directory(&directory)?;
     let key = js_json::to_value(&json!([
@@ -383,10 +389,16 @@ fn read_pyrun_session_proxy_config(config_text: &str) -> Result<PyrunSessionProx
 }
 
 fn read_pyrun_session_idle_ms() -> u64 {
-    pi_js_compat::process_env::get("PI_PYRUN_SESSION_IDLE_MS")
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|value| *value != 0)
-        .unwrap_or(DEFAULT_IDLE_EXIT_MS)
+    idle_ms_from_env(pi_js_compat::process_env::get("PI_PYRUN_SESSION_IDLE_MS").as_deref())
+}
+
+/// `Number(value) || DEFAULT_IDLE_EXIT_MS`, as whole milliseconds for the `elapsed < idle` check.
+fn idle_ms_from_env(value: Option<&str>) -> u64 {
+    let idle = value.map_or(f64::NAN, pi_js_compat::number::parse_number);
+    if idle.is_nan() || idle == 0.0 {
+        return DEFAULT_IDLE_EXIT_MS;
+    }
+    idle.ceil().max(0.0) as u64
 }
 
 fn bind_pyrun_session_listener(socket_path: &Path) -> Result<tokio::net::UnixListener, JsString> {
@@ -866,4 +878,30 @@ fn is_final_pyrun_session_reply(message: &Value) -> bool {
         message.get("type").and_then(Value::as_string),
         Some(kind) if kind == "completed" || kind == "error" || kind == "needs_approval"
     )
+}
+
+#[cfg(test)]
+mod idle_env_tests {
+    use super::{DEFAULT_IDLE_EXIT_MS, idle_ms_from_env, runtime_directory};
+
+    #[test]
+    fn empty_runtime_directory_falls_back_to_tmpdir() {
+        let tmpdir =
+            std::path::PathBuf::from(pi_js_compat::js_json::encode_node_utf8(&pi_js_compat::node_os::tmpdir()));
+        assert_eq!(runtime_directory(Some(String::new())), tmpdir);
+        assert_eq!(runtime_directory(None), tmpdir);
+        assert_eq!(
+            runtime_directory(Some("/run/user/1000".into())),
+            std::path::PathBuf::from("/run/user/1000")
+        );
+    }
+
+    #[test]
+    fn idle_timeout_uses_js_number_conversion() {
+        assert_eq!(idle_ms_from_env(Some("1e3")), 1_000);
+        assert_eq!(idle_ms_from_env(Some(" 2500 ")), 2_500);
+        assert_eq!(idle_ms_from_env(Some("0")), DEFAULT_IDLE_EXIT_MS);
+        assert_eq!(idle_ms_from_env(Some("soon")), DEFAULT_IDLE_EXIT_MS);
+        assert_eq!(idle_ms_from_env(None), DEFAULT_IDLE_EXIT_MS);
+    }
 }
