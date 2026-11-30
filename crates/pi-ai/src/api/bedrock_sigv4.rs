@@ -151,7 +151,7 @@ fn find_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a st
         .map(|(_, value)| value.as_str())
 }
 
-fn set_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
+pub(super) fn set_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
     if let Some(header) = headers.iter_mut().find(|(key, _)| key.eq_ignore_ascii_case(name)) {
         header.0 = name.to_owned();
         header.1 = value.to_owned();

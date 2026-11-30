@@ -10,15 +10,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use pi_js_compat::abort::AbortSignal;
-use pi_js_compat::js_json::{JsObject, JsValue};
+use pi_js_compat::js_json::JsValue;
 use serde_json::Value;
 
 use crate::api::transform_messages::transform_messages_with;
 use crate::models::calculate_cost;
 use crate::request::BoxFuture;
 use crate::types::{
-    AssistantContent, AssistantMessage, AssistantMessageEvent, CompatFields, Context, DoneReason, ImageContent,
-    Message, Model, ProviderNativeFormat, StopReason, TextContent, TextSignatureV1, TextSignatureVersion,
+    AssistantContent, AssistantMessage, AssistantMessageEvent, CompatFields, Context, ImageContent, Message, Model,
+    ModelThinkingLevel, ProviderNativeFormat, StopReason, TextContent, TextSignatureV1, TextSignatureVersion,
     ThinkingContent, Tool, ToolCall, Usage, UsageCost,
 };
 use crate::utils::event_stream::AssistantMessageEventSender;
@@ -96,14 +96,6 @@ impl ResponsesEventSource for VecResponsesEventSource {
 // =============================================================================
 // Utilities
 // =============================================================================
-
-fn object(entries: Vec<(&str, JsValue)>) -> JsValue {
-    let mut map = JsObject::new();
-    for (key, value) in entries {
-        map.insert(key.into(), value);
-    }
-    JsValue::Object(map)
-}
 
 fn js_string(value: Option<&JsValue>) -> String {
     match value {
@@ -210,13 +202,13 @@ fn convert_tool_result_output(model: &Model, content: &[crate::types::TextOrImag
 
     let mut output = Vec::new();
     if has_text {
-        output.push(object(vec![
+        output.push(JsValue::object(vec![
             ("type", JsValue::String("input_text".into())),
             ("text", JsValue::String(sanitize_surrogates(&text_result).into())),
         ]));
     }
     for image in images {
-        output.push(object(vec![
+        output.push(JsValue::object(vec![
             ("type", JsValue::String("input_image".into())),
             ("detail", JsValue::String("auto".into())),
             (
@@ -509,7 +501,7 @@ pub fn convert_responses_messages(
         } else {
             "system"
         };
-        messages.push(object(vec![
+        messages.push(JsValue::object(vec![
             ("role", JsValue::String(role.into())),
             ("content", JsValue::String(sanitize_surrogates(system_prompt).into())),
         ]));
@@ -549,7 +541,7 @@ pub fn convert_responses_messages(
                 }
                 let output = convert_tool_result_output(model, &result.content);
 
-                messages.push(object(vec![
+                messages.push(JsValue::object(vec![
                     ("type", JsValue::String("function_call_output".into())),
                     ("call_id", JsValue::String(call_id.into())),
                     ("output", output),
@@ -565,11 +557,11 @@ pub fn convert_responses_messages(
 fn append_responses_user_message(user: &crate::types::UserMessage, messages: &mut Vec<JsValue>) -> bool {
     match &user.content {
         crate::types::UserContent::Text(text) => {
-            messages.push(object(vec![
+            messages.push(JsValue::object(vec![
                 ("role", JsValue::String("user".into())),
                 (
                     "content",
-                    JsValue::Array(vec![object(vec![
+                    JsValue::Array(vec![JsValue::object(vec![
                         ("type", JsValue::String("input_text".into())),
                         ("text", JsValue::String(sanitize_surrogates(text).into())),
                     ])]),
@@ -580,11 +572,11 @@ fn append_responses_user_message(user: &crate::types::UserMessage, messages: &mu
             let content = blocks
                 .iter()
                 .map(|block| match block {
-                    crate::types::TextOrImageContent::Text(text) => object(vec![
+                    crate::types::TextOrImageContent::Text(text) => JsValue::object(vec![
                         ("type", JsValue::String("input_text".into())),
                         ("text", JsValue::String(sanitize_surrogates(&text.text).into())),
                     ]),
-                    crate::types::TextOrImageContent::Image(image) => object(vec![
+                    crate::types::TextOrImageContent::Image(image) => JsValue::object(vec![
                         ("type", JsValue::String("input_image".into())),
                         ("detail", JsValue::String("auto".into())),
                         (
@@ -597,7 +589,7 @@ fn append_responses_user_message(user: &crate::types::UserMessage, messages: &mu
             if content.is_empty() {
                 return false;
             }
-            messages.push(object(vec![
+            messages.push(JsValue::object(vec![
                 ("role", JsValue::String("user".into())),
                 ("content", JsValue::Array(content)),
             ]));
@@ -651,7 +643,7 @@ fn convert_responses_assistant_message(
                     ),
                     ("status", JsValue::String("completed".into())),
                 ];
-                let mut item = object(entries);
+                let mut item = JsValue::object(entries);
                 if let JsValue::Object(map) = &mut item
                     && map.get("id") == Some(&JsValue::Null)
                 {
@@ -687,12 +679,12 @@ fn responses_text_item(text: &TextContent, msg_index: i32, text_block_index: &mu
         }
         Some(parsed) => parsed.id.clone(),
     };
-    let mut message = object(vec![
+    let mut message = JsValue::object(vec![
         ("type", JsValue::String("message".into())),
         ("role", JsValue::String("assistant".into())),
         (
             "content",
-            JsValue::Array(vec![object(vec![
+            JsValue::Array(vec![JsValue::object(vec![
                 ("type", JsValue::String("output_text".into())),
                 ("text", JsValue::String(sanitize_surrogates(&text.text).into())),
                 ("annotations", JsValue::Array(Vec::new())),
@@ -723,7 +715,7 @@ pub fn convert_responses_tools(tools: &[Tool], options: Option<&ConvertResponses
     let converted = tools
         .iter()
         .map(|tool| {
-            object(vec![
+            JsValue::object(vec![
                 ("type", JsValue::String("function".into())),
                 ("name", JsValue::String(tool.name.clone().into())),
                 ("description", JsValue::String(tool.description.clone())),
@@ -1159,15 +1151,6 @@ fn map_stop_reason(status: Option<&str>) -> Result<MappedStopReason, String> {
             return Err(format!("Unhandled stop reason: {other}"));
         }
     })
-}
-
-fn done_reason(stop_reason: StopReason) -> Option<DoneReason> {
-    match stop_reason {
-        StopReason::Stop => Some(DoneReason::Stop),
-        StopReason::Length => Some(DoneReason::Length),
-        StopReason::ToolUse => Some(DoneReason::ToolUse),
-        StopReason::Error | StopReason::Aborted => None,
-    }
 }
 
 fn validate_response_item_metadata(item: &JsValue) -> Result<(), String> {
@@ -1686,7 +1669,7 @@ fn join_message_content(content: Option<&JsValue>) -> pi_js_compat::js_json::JsS
 
 /// Push the terminal `done` event for a processed message.
 pub fn push_responses_done(sender: &AssistantMessageEventSender, output: &AssistantMessage) -> Result<(), String> {
-    let Some(reason) = done_reason(output.stop_reason) else {
+    let Some(reason) = super::success_done_reason(output.stop_reason) else {
         return Err("OpenAI Responses stream ended without a stop reason".to_owned());
     };
     sender.push(AssistantMessageEvent::Done {
@@ -1713,6 +1696,18 @@ pub(crate) fn mapped_effort(model: &crate::types::Model, effort: &str) -> pi_js_
                 .flatten()
         })
         .unwrap_or_else(|| effort.into())
+}
+
+/// Responses `reasoning.effort` for thinking off: the model's `off` mapping, else `"none"`; an explicit null omits it.
+pub(crate) fn off_effort(model: &Model) -> Option<JsString> {
+    let Some(map) = model.thinking_level_map.as_ref() else {
+        return Some("none".into());
+    };
+    match map.get(&ModelThinkingLevel::Off) {
+        Some(Some(value)) => Some(value.clone()),
+        Some(None) => None,
+        None => Some("none".into()),
+    }
 }
 
 #[cfg(test)]

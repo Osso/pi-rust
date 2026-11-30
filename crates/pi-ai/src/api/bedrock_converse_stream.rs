@@ -548,7 +548,7 @@ fn convert_messages(
                 }
                 index = next - 1;
                 let content = convert_tool_result_group(&grouped_results, model)?;
-                result.push(object(vec![
+                result.push(JsValue::object(vec![
                     ("role", pi_js_compat::js_json!("user")),
                     ("content", JsValue::Array(content)),
                 ]));
@@ -591,7 +591,7 @@ fn convert_user_message(message: &crate::types::UserMessage) -> Result<JsValue, 
             content
         }
     };
-    Ok(object(vec![
+    Ok(JsValue::object(vec![
         ("role", pi_js_compat::js_json!("user")),
         ("content", JsValue::Array(content)),
     ]))
@@ -606,7 +606,7 @@ fn convert_assistant_message(message: &AssistantMessage, model: &Model) -> Optio
     if content.is_empty() {
         return None;
     }
-    Some(object(vec![
+    Some(JsValue::object(vec![
         ("role", pi_js_compat::js_json!("assistant")),
         ("content", JsValue::Array(content)),
     ]))
@@ -615,9 +615,9 @@ fn convert_assistant_message(message: &AssistantMessage, model: &Model) -> Optio
 fn convert_assistant_content_block(block: &AssistantContent, model: &Model) -> Option<JsValue> {
     match block {
         AssistantContent::Text(text) => non_blank_text_block(&text.text),
-        AssistantContent::ToolCall(tool_call) => Some(object(vec![(
+        AssistantContent::ToolCall(tool_call) => Some(JsValue::object(vec![(
             "toolUse",
-            object(vec![
+            JsValue::object(vec![
                 ("toolUseId", pi_js_compat::js_json!(tool_call.id)),
                 ("name", pi_js_compat::js_json!(tool_call.name)),
                 ("input", JsValue::Object(tool_call.arguments.clone())),
@@ -636,9 +636,9 @@ fn convert_thinking_block(thinking: &ThinkingContent, model: &Model) -> Option<J
 
 fn convert_redacted_thinking_block(thinking: &ThinkingContent) -> Option<JsValue> {
     let bytes = decode_redacted_content(thinking.thinking_signature.as_deref())?;
-    Some(object(vec![(
+    Some(JsValue::object(vec![(
         "reasoningContent",
-        object(vec![("redactedContent", JsValue::String(base64::btoa(&bytes).into()))]),
+        JsValue::object(vec![("redactedContent", JsValue::String(base64::btoa(&bytes).into()))]),
     )]))
 }
 
@@ -661,33 +661,33 @@ fn convert_text_thinking_block(thinking: &ThinkingContent, model: &Model) -> Opt
 fn build_thinking_content(text: String, signature: Option<&str>, supports_signature: bool) -> JsValue {
     if supports_signature {
         match signature {
-            Some(signature) => object(vec![(
+            Some(signature) => JsValue::object(vec![(
                 "reasoningContent",
-                object(vec![(
+                JsValue::object(vec![(
                     "reasoningText",
-                    object(vec![
+                    JsValue::object(vec![
                         ("text", pi_js_compat::js_json!(text)),
                         ("signature", pi_js_compat::js_json!(signature)),
                     ]),
                 )]),
             )]),
-            None => object(vec![("text", pi_js_compat::js_json!(text))]),
+            None => JsValue::object(vec![("text", pi_js_compat::js_json!(text))]),
         }
     } else {
-        object(vec![(
+        JsValue::object(vec![(
             "reasoningContent",
-            object(vec![(
+            JsValue::object(vec![(
                 "reasoningText",
-                object(vec![("text", pi_js_compat::js_json!(text))]),
+                JsValue::object(vec![("text", pi_js_compat::js_json!(text))]),
             )]),
         )])
     }
 }
 
 fn convert_tool_result(message: &ToolResultMessage) -> Result<JsValue, BedrockError> {
-    Ok(object(vec![(
+    Ok(JsValue::object(vec![(
         "toolResult",
-        object(vec![
+        JsValue::object(vec![
             ("toolUseId", pi_js_compat::js_json!(message.tool_call_id)),
             (
                 "content",
@@ -728,7 +728,7 @@ fn build_system_prompt(
     env: Option<&ProviderEnv>,
 ) -> Option<Vec<JsValue>> {
     let system_prompt = system_prompt.filter(|prompt| !prompt.is_empty())?;
-    let mut blocks = vec![object(vec![(
+    let mut blocks = vec![JsValue::object(vec![(
         "text",
         pi_js_compat::js_json!(sanitize_surrogates(system_prompt)),
     )])];
@@ -744,7 +744,7 @@ fn cache_point(cache_retention: CacheRetention) -> JsValue {
     if cache_retention == CacheRetention::Long {
         point.insert("ttl".into(), pi_js_compat::js_json!("1h"));
     }
-    object(vec![("cachePoint", JsValue::Object(point))])
+    JsValue::object(vec![("cachePoint", JsValue::Object(point))])
 }
 
 fn non_blank_text_block(text: impl Into<JsString>) -> Option<JsValue> {
@@ -752,7 +752,7 @@ fn non_blank_text_block(text: impl Into<JsString>) -> Option<JsValue> {
     if sanitized.trim().is_empty() {
         None
     } else {
-        Some(object(vec![("text", pi_js_compat::js_json!(sanitized))]))
+        Some(JsValue::object(vec![("text", pi_js_compat::js_json!(sanitized))]))
     }
 }
 
@@ -761,7 +761,7 @@ fn required_text_block(text: impl Into<JsString>) -> JsValue {
 }
 
 fn placeholder_text_block() -> JsValue {
-    object(vec![("text", pi_js_compat::js_json!(EMPTY_TEXT_PLACEHOLDER))])
+    JsValue::object(vec![("text", pi_js_compat::js_json!(EMPTY_TEXT_PLACEHOLDER))])
 }
 
 fn normalize_tool_call_id(id: &str) -> String {
@@ -782,18 +782,18 @@ fn convert_tool_config(tools: Option<&[Tool]>, tool_choice: Option<&BedrockToolC
         spec.insert("name".into(), pi_js_compat::js_json!(tool.name));
         spec.insert(
             "inputSchema".into(),
-            object(vec![("json", tool.parameters.clone().into())]),
+            JsValue::object(vec![("json", tool.parameters.clone().into())]),
         );
         spec.insert("description".into(), pi_js_compat::js_json!(tool.description));
-        bedrock_tools.push(object(vec![("toolSpec", JsValue::Object(spec))]));
+        bedrock_tools.push(JsValue::object(vec![("toolSpec", JsValue::Object(spec))]));
     }
 
     let bedrock_tool_choice = match tool_choice {
-        Some(BedrockToolChoice::Auto) => Some(object(vec![("auto", pi_js_compat::js_json!({}))])),
-        Some(BedrockToolChoice::Any) => Some(object(vec![("any", pi_js_compat::js_json!({}))])),
-        Some(BedrockToolChoice::Tool { name }) => Some(object(vec![(
+        Some(BedrockToolChoice::Auto) => Some(JsValue::object(vec![("auto", pi_js_compat::js_json!({}))])),
+        Some(BedrockToolChoice::Any) => Some(JsValue::object(vec![("any", pi_js_compat::js_json!({}))])),
+        Some(BedrockToolChoice::Tool { name }) => Some(JsValue::object(vec![(
             "tool",
-            object(vec![("name", pi_js_compat::js_json!(name))]),
+            JsValue::object(vec![("name", pi_js_compat::js_json!(name))]),
         )])),
         Some(BedrockToolChoice::None) | None => None,
     };
@@ -815,24 +815,16 @@ fn create_image_block(mime_type: &str, data: &str) -> Result<JsValue, BedrockErr
         other => return Err(BedrockError::other(format!("Unknown image type: {other}"))),
     };
     let bytes = base64::atob(&JsString::from(data)).map_err(|error| BedrockError::other(error.message()))?;
-    Ok(object(vec![(
+    Ok(JsValue::object(vec![(
         "image",
-        object(vec![
+        JsValue::object(vec![
             ("format", pi_js_compat::js_json!(format)),
             (
                 "source",
-                object(vec![("bytes", pi_js_compat::js_json!(base64::btoa(&bytes)))]),
+                JsValue::object(vec![("bytes", pi_js_compat::js_json!(base64::btoa(&bytes)))]),
             ),
         ]),
     )]))
-}
-
-fn object(entries: Vec<(&str, JsValue)>) -> JsValue {
-    let mut map = JsObject::new();
-    for (key, value) in entries {
-        map.insert(key.into(), value);
-    }
-    JsValue::Object(map)
 }
 
 fn is_anthropic_claude_model(model: &Model) -> bool {
@@ -965,7 +957,7 @@ fn build_additional_model_request_fields(model: &Model, options: &BedrockOptions
         fields.insert("thinking".into(), JsValue::Object(thinking));
         fields.insert(
             "output_config".into(),
-            object(vec![(
+            JsValue::object(vec![(
                 "effort",
                 JsValue::String(map_thinking_level_to_effort(model, Some(reasoning))),
             )]),
@@ -1641,7 +1633,7 @@ async fn execute_request(
 
     let mut attempt = 1usize;
     loop {
-        set_header(
+        super::bedrock_sigv4::set_header(
             &mut headers,
             "amz-sdk-request",
             &format!("attempt={attempt}; max={MAX_ATTEMPTS}"),
@@ -1751,15 +1743,6 @@ fn apply_custom_headers(
 fn is_reserved_header(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
     lower.starts_with("x-amz-") || lower == "authorization" || lower == "host"
-}
-
-fn set_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
-    if let Some(header) = headers.iter_mut().find(|(key, _)| key.eq_ignore_ascii_case(name)) {
-        header.0 = name.to_owned();
-        header.1 = value.to_owned();
-    } else {
-        headers.push((name.to_owned(), value.to_owned()));
-    }
 }
 
 fn set_header_exact(headers: &mut Vec<(String, String)>, name: &str, value: &str) {

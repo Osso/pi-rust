@@ -22,7 +22,7 @@ use crate::models::{calculate_cost, clamp_thinking_level};
 use crate::request::{BoxFuture, CallbackError, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis};
 use crate::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, CacheControlFormat, CacheRetention, CompatFields,
-    Context, DoneReason, ErrorReason, ImageContent, MaxTokensField, Message, Model, ModelCompat, ModelThinkingLevel,
+    Context, ErrorReason, ImageContent, MaxTokensField, Message, Model, ModelCompat, ModelThinkingLevel,
     OpenAICompletionsCompat, ProviderHeaders, ProviderResponse, StopReason, TextContent, ThinkingBudgets,
     ThinkingContent, ThinkingFormat, Tool, ToolCall, Usage, UsageCost, spread_compat_properties,
 };
@@ -1669,15 +1669,6 @@ fn map_stop_reason(reason: &str) -> MappedStopReason {
     }
 }
 
-fn done_reason(stop_reason: StopReason) -> Option<DoneReason> {
-    match stop_reason {
-        StopReason::Stop => Some(DoneReason::Stop),
-        StopReason::Length => Some(DoneReason::Length),
-        StopReason::ToolUse => Some(DoneReason::ToolUse),
-        StopReason::Error | StopReason::Aborted => None,
-    }
-}
-
 // =============================================================================
 // Stream entry points
 // =============================================================================
@@ -1766,7 +1757,7 @@ async fn run_stream(
             "Stream ended without finish_reason".to_owned().into(),
         ));
     }
-    let Some(reason) = done_reason(output.stop_reason) else {
+    let Some(reason) = super::success_done_reason(output.stop_reason) else {
         return Err(CompletionsFailure::Message(
             "Stream ended without finish_reason".to_owned().into(),
         ));

@@ -26,9 +26,9 @@ use crate::request::{
     CallbackError, Fetch, HttpRequest, HttpResponse, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis,
 };
 use crate::types::{
-    AssistantContent, AssistantMessage, AssistantMessageEvent, CacheRetention, Context, DoneReason, ErrorReason,
-    ImageContent, Message, Modality, Model, ModelThinkingLevel, ProviderHeaders, StopReason, TextContent,
-    ThinkingContent, Tool, ToolCall, ToolResultContent, UserContent,
+    AssistantContent, AssistantMessage, AssistantMessageEvent, CacheRetention, Context, ErrorReason, ImageContent,
+    Message, Modality, Model, ModelThinkingLevel, ProviderHeaders, StopReason, TextContent, ThinkingContent, Tool,
+    ToolCall, ToolResultContent, UserContent,
 };
 use crate::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
@@ -220,7 +220,7 @@ async fn produce_stream(
         return Err(MistralError::message("Mistral stream ended without finish_reason"));
     }
 
-    let reason = done_reason(output.stop_reason)
+    let reason = super::success_done_reason(output.stop_reason)
         .ok_or_else(|| MistralError::message("Mistral stream ended without a finish reason"))?;
     sender.push(AssistantMessageEvent::Done {
         reason,
@@ -241,15 +241,6 @@ fn required_api_key<'a>(model: &Model, options: &'a StreamOptions) -> Result<&'a
 
 fn user_aborted(options: &MistralOptions) -> bool {
     options.stream.request.signal.as_ref().is_some_and(AbortSignal::aborted)
-}
-
-fn done_reason(reason: StopReason) -> Option<DoneReason> {
-    match reason {
-        StopReason::Stop => Some(DoneReason::Stop),
-        StopReason::Length => Some(DoneReason::Length),
-        StopReason::ToolUse => Some(DoneReason::ToolUse),
-        StopReason::Error | StopReason::Aborted => None,
-    }
 }
 
 /// Maps provider-agnostic `SimpleStreamOptions` to Mistral options.

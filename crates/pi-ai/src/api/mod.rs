@@ -26,3 +26,15 @@ pub mod openrouter_images_lazy;
 pub mod simple_options;
 mod stainless_fetch;
 pub mod transform_messages;
+
+use crate::types::{DoneReason, StopReason};
+
+/// `done` reason for a successful stop; `error`/`aborted` end through the error path.
+pub(crate) fn success_done_reason(stop_reason: StopReason) -> Option<DoneReason> {
+    match stop_reason {
+        StopReason::Stop => Some(DoneReason::Stop),
+        StopReason::Length => Some(DoneReason::Length),
+        StopReason::ToolUse => Some(DoneReason::ToolUse),
+        StopReason::Error | StopReason::Aborted => None,
+    }
+}

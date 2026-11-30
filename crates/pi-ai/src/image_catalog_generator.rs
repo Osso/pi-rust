@@ -72,14 +72,6 @@ fn property<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
         _ => None,
     }
 }
-fn object(entries: impl IntoIterator<Item = (&'static str, JsValue)>) -> JsValue {
-    JsValue::Object(
-        entries
-            .into_iter()
-            .map(|(key, value)| (JsString::from(key), value))
-            .collect(),
-    )
-}
 fn text(value: &str) -> JsValue {
     JsValue::String(JsString::from(value))
 }
@@ -106,7 +98,7 @@ fn parse_openrouter_image_models(payload: &JsValue) -> Result<Vec<JsValue>, Gene
             input.push(text("text"));
         }
         let pricing = nullable_object_field(model, "pricing")?;
-        let cost = object([
+        let cost = JsValue::object([
             ("input", price(pricing, "prompt")?),
             ("output", price(pricing, "completion")?),
             ("cacheRead", price(pricing, "input_cache_read")?),
@@ -202,7 +194,7 @@ pub fn generate_image_models_file(models: &[JsValue]) -> Result<String, Generato
             entries.insert(key, materialize_source_literal(model));
         }
     }
-    Ok(js_json::stringify_lossless_pretty(&object([(
+    Ok(js_json::stringify_lossless_pretty(&JsValue::object([(
         "openrouter",
         JsValue::Object(entries),
     )])))

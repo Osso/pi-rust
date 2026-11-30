@@ -644,7 +644,7 @@ fn build_request_body(
     body.insert("input".into(), JsValue::Array(messages));
     body.insert(
         "text".into(),
-        object(vec![(
+        JsValue::object(vec![(
             "verbosity",
             JsValue::String(
                 options
@@ -685,7 +685,7 @@ fn build_request_body(
         if let Some(effort) = reasoning_effort_value(model, reasoning_effort) {
             body.insert(
                 "reasoning".into(),
-                object(vec![
+                JsValue::object(vec![
                     ("effort", JsValue::String(effort)),
                     (
                         "summary",
@@ -703,7 +703,10 @@ fn build_request_body(
     } else if model.reasoning
         && let Some(effort) = off_reasoning_effort_value(model)
     {
-        body.insert("reasoning".into(), object(vec![("effort", JsValue::String(effort))]));
+        body.insert(
+            "reasoning".into(),
+            JsValue::object(vec![("effort", JsValue::String(effort))]),
+        );
     }
 
     Ok(JsValue::Object(body))
@@ -769,14 +772,6 @@ fn resolve_codex_service_tier<'a>(
         return request_service_tier;
     }
     response_service_tier.or(request_service_tier)
-}
-
-fn object(entries: Vec<(&str, JsValue)>) -> JsValue {
-    let mut map = JsObject::new();
-    for (key, value) in entries {
-        map.insert(key.into(), value);
-    }
-    JsValue::Object(map)
 }
 
 fn codex_tool_call_providers() -> std::collections::BTreeSet<String> {

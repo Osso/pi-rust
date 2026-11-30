@@ -162,17 +162,6 @@ fn resolve_azure_config(
 }
 
 // Frozen288-290: explicit null disables; absent off defaults to "none".
-fn off_effort(model: &Model) -> Option<JsString> {
-    let Some(map) = model.thinking_level_map.as_ref() else {
-        return Some("none".into());
-    };
-    match map.get(&ModelThinkingLevel::Off) {
-        Some(Some(value)) => Some(value.clone()),
-        Some(None) => None,
-        None => Some("none".into()),
-    }
-}
-
 pub fn build_params(
     model: &Model,
     context: &Context,
@@ -234,7 +223,7 @@ pub fn build_params(
                 "include".into(),
                 JsValue::Array(vec![JsValue::String("reasoning.encrypted_content".into())]),
             );
-        } else if let Some(effort) = off_effort(model) {
+        } else if let Some(effort) = super::openai_responses_shared::off_effort(model) {
             params.insert(
                 "reasoning".into(),
                 JsValue::object(vec![("effort", JsValue::String(effort))]),
