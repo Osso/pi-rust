@@ -3889,6 +3889,28 @@ impl InteractiveMode {
                 bash.poll_timer(Instant::now());
             }
         }
+        self.poll_extension_dialog_countdowns(Instant::now());
+    }
+
+    fn poll_extension_dialog_countdowns(&self, now: Instant) {
+        // Expiry can close a dialog (including one covered by another dialog).
+        let dialogs: Vec<_> = self
+            .extension_editor_dialogs
+            .borrow()
+            .iter()
+            .map(|dialog| Rc::clone(&dialog.component))
+            .collect();
+        for dialog in dialogs {
+            let mut dialog = dialog.borrow_mut();
+            let Some(component) = dialog.as_any_mut() else {
+                continue;
+            };
+            if let Some(selector) = component.downcast_mut::<ExtensionSelectorComponent>() {
+                selector.poll_countdown(now);
+            } else if let Some(input) = component.downcast_mut::<ExtensionInputComponent>() {
+                input.poll_countdown(now);
+            }
+        }
     }
 
     /// `getWorkingLoaderIndicator`.
@@ -18824,6 +18846,79 @@ mod ui_tests {
                 assert!(chat_text(&mode).contains("collapsed tool output"));
                 dialog.borrow_mut().handle_input(&"\r".into());
                 assert!(result.await.unwrap());
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn timed_extension_dialogs_count_down_and_expire_without_input() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let editor = mode.ui.get_focused_component().unwrap();
+                mode.editor().borrow_mut().set_text(&"original draft".into()).unwrap();
+                let ui = mode.ui_context();
+                let timeout = |millis| ExtensionUiDialogOptions {
+                    timeout: Some(millis),
+                    ..Default::default()
+                };
+
+                let input = ui.input(&"Timed input".into(), None, Some(&timeout(1_000.0)));
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                assert!(terminal.borrow().output().contains("Timed input (1s)"));
+
+                let confirm = ui.confirm(&"Timed confirm".into(), &"Continue?".into(), Some(&timeout(3_000.0)));
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                assert!(terminal.borrow().output().contains("Continue? (3s)"));
+
+                let select = ui.select(&"Timed select".into(), &["one".into()], Some(&timeout(2_000.0)));
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                assert!(terminal.borrow().output().contains("Timed select (2s)"));
+                let select_dialog = mode.ui.get_focused_component().unwrap();
+                terminal.borrow_mut().writes.clear();
+
+                tokio::time::sleep(Duration::from_millis(1_050)).await;
+                mode.poll_timers();
+                mode.ui.flush_pending().unwrap();
+                assert!(terminal.borrow().output().contains("Timed select (1s)"));
+                assert!(Rc::ptr_eq(&select_dialog, &mode.ui.get_focused_component().unwrap()));
+                assert_eq!(
+                    tokio::time::timeout(Duration::ZERO, input)
+                        .await
+                        .expect("covered input must expire")
+                        .unwrap(),
+                    None
+                );
+                terminal.borrow_mut().writes.clear();
+
+                tokio::time::sleep(Duration::from_millis(1_050)).await;
+                mode.poll_timers();
+                mode.ui.flush_pending().unwrap();
+                assert!(terminal.borrow().output().contains("Continue? (1s)"));
+                assert_eq!(
+                    tokio::time::timeout(Duration::ZERO, select)
+                        .await
+                        .expect("selector must expire")
+                        .unwrap(),
+                    None
+                );
+
+                tokio::time::sleep(Duration::from_millis(1_050)).await;
+                mode.poll_timers();
+                mode.ui.flush_pending().unwrap();
+                assert!(
+                    !tokio::time::timeout(Duration::ZERO, confirm)
+                        .await
+                        .expect("confirmation must expire")
+                        .unwrap()
+                );
+                assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+                assert_eq!(mode.editor().borrow().get_text().unwrap(), "original draft");
                 mode.stop().unwrap();
             })
             .await;

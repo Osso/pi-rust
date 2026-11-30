@@ -10,3 +10,5 @@ Rust: `crates/pi-coding-agent-ui/src/modes/interactive/components/countdown_time
 | `dispose` clears the interval, lines 34–38 | Clears the next deadline | Same differential: active and retired timer state |
 
 `interactive-mode.ts:3967–3989` composes `Loader` with `CountdownTimer` for retry status. The differential compares that composition against the pinned TUI `Loader` and `CountdownTimer`; it drives interval callbacks deterministically and does not sleep.
+
+Bug hunt 2026-11-30: the interactive timer driver polls every open extension select/confirm/input countdown (including covered dialogs), updates titles and cancels expired dialogs; `timed_extension_dialogs_count_down_and_expire_without_input` covers the countdown, cancellation results, and editor restoration.

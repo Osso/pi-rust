@@ -1,6 +1,7 @@
 //! Ported from `packages/coding-agent/src/modes/interactive/components/extension-selector.ts`.
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use pi_js_compat::{js_format, js_json::JsString};
 
@@ -140,6 +141,12 @@ impl ExtensionSelectorComponent {
         }
     }
 
+    pub fn poll_countdown(&mut self, now: Instant) {
+        if let Some(countdown) = &mut self.countdown {
+            countdown.poll(now);
+        }
+    }
+
     pub fn dispose(&mut self) {
         if let Some(countdown) = &mut self.countdown {
             countdown.dispose();
@@ -162,6 +169,10 @@ fn set_text(target: &ComponentRef, text: JsString) {
 }
 
 impl Component for ExtensionSelectorComponent {
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn dispose(&mut self) {
         ExtensionSelectorComponent::dispose(self);
     }
