@@ -267,3 +267,5 @@ Copied imports remove stale destination metadata after copying; lexically identi
 return before copy/removal. Forks reset name state rather than inheriting a parent name.
 Proof: `agent_session_runtime::import_does_not_inherit_stale_metadata_or_historical_jsonl_names`,
 `fork_does_not_inherit_the_parent_session_name`, existing lexical/symlink import test.
+
+Bug hunt 2026-11-30: session teardown (dispose, switch, quit) settles the queued settings writes after auth storage settles. The drain worker is a detached thread, so one-shot modes (print, json, rpc) could exit before a write queued just before shutdown (for example an extension model change) reached disk; Node waits for it. Proof: `dispose_settles_queued_settings_writes_before_returning`.

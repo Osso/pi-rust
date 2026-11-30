@@ -2590,3 +2590,43 @@ async fn construction_activates_tools_registered_at_extension_load() {
     assert!(active.contains(&"hello".into()), "{active:?}");
     assert!(active.contains(&"read".into()), "{active:?}");
 }
+
+/// Records the global settings text the manager persists.
+struct RecordingSettingsStorage(Arc<Mutex<Option<String>>>);
+
+impl pi_coding_agent::core::settings_manager::SettingsStorage for RecordingSettingsStorage {
+    fn with_lock(
+        &mut self,
+        scope: pi_coding_agent::core::settings_manager::SettingsScope,
+        apply: &mut dyn FnMut(Option<&str>) -> Option<String>,
+    ) -> Result<(), pi_coding_agent::core::settings_manager::SettingsFailure> {
+        if scope == pi_coding_agent::core::settings_manager::SettingsScope::Global {
+            let mut stored = self.0.lock().unwrap();
+            if let Some(next) = apply(stored.as_deref()) {
+                *stored = Some(next);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Node keeps running until a queued settings write finishes, so a write queued before shutdown
+/// reaches storage once runtime disposal returns (one-shot modes exit right after it).
+#[tokio::test]
+async fn dispose_settles_queued_settings_writes_before_returning() {
+    let harness = build_harness(false, false).await;
+    let stored = Arc::new(Mutex::new(None));
+    let settings = harness.runtime.services().settings_manager;
+    *settings.lock().unwrap() = SettingsManager::from_storage(
+        Box::new(RecordingSettingsStorage(Arc::clone(&stored))),
+        SettingsManagerCreateOptions::default(),
+    );
+    // A raw lock queues the write without scheduling the background drain.
+    settings.lock().unwrap().set_theme(&"light".into());
+
+    harness.runtime.dispose().await.unwrap();
+
+    let stored = stored.lock().unwrap().clone().expect("global settings written");
+    let stored: serde_json::Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored["theme"], "light");
+}

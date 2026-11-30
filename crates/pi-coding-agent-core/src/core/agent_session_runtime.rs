@@ -561,8 +561,11 @@ impl AgentSessionRuntime {
             target_session_file.as_ref(),
         )?;
         session.dispose();
-        let auth_storage = self.services().auth_storage;
-        auth_storage.settled().await;
+        let services = self.services();
+        services.auth_storage.settled().await;
+        // Node keeps running until queued settings writes finish; the detached drain worker does
+        // not keep this process alive, so settle the queue before a shutdown can exit.
+        crate::core::settings_manager::lock_settings_manager(&services.settings_manager).flush();
         Ok(())
     }
 
