@@ -406,10 +406,6 @@ impl AgentSwitcherComponent {
 
         Self { container, list }
     }
-
-    pub fn get_list(&self) -> ComponentRef {
-        Rc::clone(&self.list)
-    }
 }
 
 fn dynamic_border_with_accent() -> pi_tui::components::dynamic_border::DynamicBorder {

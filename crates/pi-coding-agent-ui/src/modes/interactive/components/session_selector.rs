@@ -63,7 +63,7 @@ fn selector_border() -> ComponentRef {
     })))
 }
 
-fn truncate(text: &JsString, width: usize, ellipsis: &str) -> JsString {
+pub(super) fn truncate(text: &JsString, width: usize, ellipsis: &str) -> JsString {
     truncate_to_width_with(text, width, ellipsis, false)
 }
 
@@ -74,7 +74,7 @@ fn now_millis() -> i64 {
         .unwrap_or_default()
 }
 
-fn shorten_path(path: &JsString) -> Result<JsString, pi_js_compat::node_error::NativeNodeError> {
+pub(super) fn shorten_path(path: &JsString) -> Result<JsString, pi_js_compat::node_error::NativeNodeError> {
     let home = pi_js_compat::node_os::homedir()?;
     Ok(shorten_home_path(path, &home))
 }
@@ -586,10 +586,6 @@ impl SessionList {
         if let Some(callback) = &self.callbacks.on_delete_confirmation_change {
             callback(path);
         }
-    }
-
-    pub fn search_value(&self) -> &JsString {
-        self.search_input.get_value()
     }
 
     fn filter_sessions(&mut self, query: &JsString) {

@@ -129,7 +129,7 @@ impl ExtensionInputComponent {
     }
 }
 
-fn set_text(target: &ComponentRef, text: JsString) {
+pub(super) fn set_text(target: &ComponentRef, text: JsString) {
     if let Some(text_component) = target
         .borrow_mut()
         .as_any_mut()

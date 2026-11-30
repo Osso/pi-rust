@@ -1,5 +1,6 @@
 //! Ported from `coding-agent/src/modes/interactive/components/tree-selector.ts`.
 
+use super::session_selector::{shorten_path, truncate};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -21,7 +22,7 @@ use pi_tui::components::spacer::Spacer;
 use pi_tui::components::text::Text;
 use pi_tui::keybindings::{KeybindingsManager, get_keybindings};
 use pi_tui::tui::{Component, Container, Focusable, component};
-use pi_tui::utils::{slice_by_column, truncate_to_width_with, visible_width, wrap_text_with_ansi};
+use pi_tui::utils::{slice_by_column, visible_width, wrap_text_with_ansi};
 
 use super::dynamic_border::dynamic_border;
 use super::keybinding_hints::{format_key_text, key_hint};
@@ -31,7 +32,6 @@ use crate::core::session_manager::{
     KnownSessionEntry, LeafSelection, SessionEntry, SessionTreeNode, build_context_entries,
 };
 use crate::modes::interactive::theme::{ThemeBg, ThemeColor, with_theme};
-use crate::utils::paths::shorten_home_path;
 
 /// Called with `(entryId, label)` when a label is edited.
 pub type LabelEditHandler = Rc<dyn Fn(&JsString, Option<&JsString>)>;
@@ -41,10 +41,6 @@ const MIN_VISIBLE_ANCHOR_CONTENT_WIDTH: usize = 4;
 const MAX_VISIBLE_ANCHOR_CONTENT_WIDTH: usize = 20;
 const MIN_ANCHOR_CONTEXT_WIDTH: usize = 2;
 const MAX_ANCHOR_CONTEXT_WIDTH: usize = 12;
-
-fn truncate(text: &JsString, width: usize, ellipsis: &str) -> JsString {
-    truncate_to_width_with(text, width, ellipsis, false)
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GutterInfo {
@@ -200,11 +196,6 @@ fn extract_custom_message_content(content: &CustomMessageContent) -> JsString {
     }
 }
 
-fn read_home_and_shorten_path(path: &JsString) -> Result<JsString, NativeNodeError> {
-    let home = pi_js_compat::node_os::homedir()?;
-    Ok(shorten_home_path(path, &home))
-}
-
 #[cfg(test)]
 mod js_value_tests {
     use super::*;
@@ -279,7 +270,7 @@ fn format_read_path(args: &JsValue, mut path: JsString) -> JsString {
 fn format_tool_call(name: &str, args: &JsValue) -> Result<JsString, NativeNodeError> {
     let label = match name {
         "read" | "write" | "edit" => {
-            let path = read_home_and_shorten_path(&stringify_first_truthy(args, &["path", "file_path"], ""))?;
+            let path = shorten_path(&stringify_first_truthy(args, &["path", "file_path"], ""))?;
             let path = if name == "read" {
                 format_read_path(args, path)
             } else {
@@ -293,7 +284,7 @@ fn format_tool_call(name: &str, args: &JsValue) -> Result<JsString, NativeNodeEr
             js_format!("[bash: {}{}]", command, if raw.len() > 50 { "..." } else { "" })
         }
         "grep" | "find" | "ls" => {
-            let path = read_home_and_shorten_path(&stringify_first_truthy(args, &["path"], "."))?;
+            let path = shorten_path(&stringify_first_truthy(args, &["path"], "."))?;
             if name == "ls" {
                 js_format!("[ls: {}]", path)
             } else {

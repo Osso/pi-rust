@@ -1,5 +1,6 @@
 //! Ported from `packages/coding-agent/src/modes/interactive/components/extension-selector.ts`.
 
+use super::extension_input::set_text;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -155,16 +156,6 @@ impl ExtensionSelectorComponent {
 
     pub fn base_title(&self) -> &JsString {
         &self.base_title
-    }
-}
-
-fn set_text(target: &ComponentRef, text: JsString) {
-    if let Some(text_component) = target
-        .borrow_mut()
-        .as_any_mut()
-        .and_then(|any| any.downcast_mut::<Text>())
-    {
-        text_component.set_text(text);
     }
 }
 

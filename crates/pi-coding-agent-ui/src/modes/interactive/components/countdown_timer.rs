@@ -58,10 +58,6 @@ impl CountdownTimer {
         self.deadline
     }
 
-    pub fn remaining_seconds(&self) -> f64 {
-        self.remaining_seconds
-    }
-
     pub fn dispose(&mut self) {
         self.deadline = None;
     }

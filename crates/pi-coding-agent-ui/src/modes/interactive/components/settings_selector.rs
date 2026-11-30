@@ -363,10 +363,6 @@ impl SelectSubmenu {
             select_list,
         }
     }
-
-    pub fn select_list_mut(&mut self) -> RefMut<'_, SelectList> {
-        self.select_list.borrow_mut()
-    }
 }
 
 impl Component for SelectSubmenu {
