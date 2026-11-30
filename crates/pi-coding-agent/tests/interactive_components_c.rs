@@ -1327,6 +1327,21 @@ fn build_tree(entries: Vec<SessionEntry>) -> Vec<SessionTreeNode> {
     result
 }
 
+fn tree_selector_from_tree(tree: Vec<SessionTreeNode>, leaf: &str) -> TreeSelectorComponent {
+    TreeSelectorComponent::new(
+        tree,
+        Some(JsString::from(leaf.to_owned())),
+        24.0,
+        std::rc::Rc::new(|_, _filter_mode| {}),
+        std::rc::Rc::new(|| {}),
+        None,
+        pi_coding_agent::modes::interactive::components::tree_selector::TreeSelectorOptions {
+            initial_selected_id: None,
+            initial_filter_mode: None,
+        },
+    )
+}
+
 fn tree_selector(entries: Vec<SessionEntry>, leaf: &str, filter: Option<FilterMode>) -> TreeSelectorComponent {
     TreeSelectorComponent::new(
         build_tree(entries),
@@ -1368,6 +1383,32 @@ fn tree_selector_focuses_nearest_visible_ancestor_for_metadata_leaf() {
     ];
     let selector = tree_selector(entries, "thinking-1", None);
     assert_eq!(selected_id(&selector), Some(JsString::from("user-2")));
+}
+
+/// Rows hold their own node, not a copy of every descendant: a long linear session stays linear.
+#[test]
+fn tree_selector_opens_a_long_linear_session_without_copying_subtrees() {
+    theme();
+    let text = "x".repeat(1024);
+    // Built leaf-first: the recursive fixture builder would exhaust the test thread stack.
+    let mut chain: Option<SessionTreeNode> = None;
+    for index in (0..3000).rev() {
+        let id = format!("user-{index}");
+        let parent = (index > 0).then(|| format!("user-{}", index - 1));
+        chain = Some(SessionTreeNode {
+            entry: user_entry(&id, parent.as_deref(), &text),
+            children: chain.into_iter().collect(),
+            label: None,
+            label_timestamp: None,
+        });
+    }
+    let tree = vec![chain.expect("chain root")];
+    let started = std::time::Instant::now();
+    let selector = tree_selector_from_tree(tree, "user-2999");
+    let elapsed = started.elapsed();
+    assert_eq!(selected_id(&selector), Some(JsString::from("user-2999")));
+    // Copying each subtree per row is ~4.5M node copies (seconds and gigabytes); one copy per row is milliseconds.
+    assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
 }
 
 #[test]

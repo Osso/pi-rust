@@ -54,6 +54,7 @@ pub struct GutterInfo {
 
 #[derive(Clone, Debug)]
 pub struct FlatNode {
+    /// The row's node without its children.
     pub node: SessionTreeNode,
     pub indent: usize,
     pub show_connector: bool,
@@ -637,8 +638,14 @@ impl TreeList {
                 }
             }
 
+            // Rows never read `children`; a full clone would copy each subtree once per row.
             result.push(FlatNode {
-                node: node.clone(),
+                node: SessionTreeNode {
+                    entry: node.entry.clone(),
+                    children: Vec::new(),
+                    label: node.label.clone(),
+                    label_timestamp: node.label_timestamp.clone(),
+                },
                 indent,
                 show_connector,
                 is_last,
