@@ -57,3 +57,4 @@ Tests: covered indirectly by `crates/pi-ai/tests/differential_openai_responses.r
 `SdkClientConfig` keeps API key, base URL, Azure API version and default-header values as `JsString`. `send_raw` converts URL/header values through shared `request_url`/`header_value` while constructing `HttpRequest`, returning their `CallbackError` through `ProviderRequestError::Other`.
 
 [Focused public-provider runtime proof](lossless-sdk-boundaries.md) records exact covered cases, revisions and remaining acceptance limits.
+- Bug-hunt fix (w35): requests carry `OpenAI-Organization`/`OpenAI-Project` from trimmed `OPENAI_ORG_ID`/`OPENAI_PROJECT_ID` like the SDK constructor defaults. Test `openai_sdk_requests_carry_organization_and_project_from_process_env`. Gap: an abort during SDK retry backoff ends the wait at once; the SDK finishes its sleep and then reports the abort (same error, earlier).

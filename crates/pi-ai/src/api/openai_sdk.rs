@@ -273,6 +273,15 @@ impl SdkClient {
         set_header(&mut headers, "x-stainless-arch", platform_arch());
         set_header(&mut headers, "x-stainless-runtime", "node");
         set_header(&mut headers, "x-stainless-runtime-version", "unknown");
+        // SDK constructor defaults `organization`/`project` from `readEnv` (trimmed process env).
+        for (env_name, header) in [
+            ("OPENAI_ORG_ID", "openai-organization"),
+            ("OPENAI_PROJECT_ID", "openai-project"),
+        ] {
+            if let Some(value) = pi_js_compat::process_env::get_native(env_name) {
+                set_header(&mut headers, header, value.trim());
+            }
+        }
         if self.config.azure.is_some() {
             set_header(&mut headers, "api-key", &self.config.api_key);
         } else {
