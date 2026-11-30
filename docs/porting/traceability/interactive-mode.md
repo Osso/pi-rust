@@ -5,6 +5,9 @@ Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_
 ## Re-pin 0da55c1d3: tree navigation queue flush
 
 Frozen `interactive-mode.ts:5757–5784, 6005–6013` starts queue delivery from the successful navigation-result handler without waiting for it. Rust now removes the queued batch and its preview synchronously in that shared path, then starts delivery as a local task, so the tree selector stops the branch-summary loader, clears its activity, and restores Escape without waiting for prompt preflight. `branch_summary_cleanup_does_not_wait_for_queued_prompt_preflight` selects an earlier tree entry, queues a message during real branch summarization, blocks its extension input preflight, checks those controls, then releases the preflight and checks delivery. RED: the old code still displayed the branch-summary loader (`/tmp/claude-tree-flush-red-native.log`).
+## Pin 0da55c1d3: queued retry abort text
+
+VERIFIED: `abort_during_auto_retry_shows_retry_count_in_chat` reproduced `Operation aborted` after a faux provider error, automatic retry, and Escape, with the session counter reset before the UI drains its events; it now displays `Aborted after 1 retry attempt`. The listener formats the cloned aborted message using the emitting session's retry count, matching frozen `subscribeToAgent`/`handleEvent` (3507–3510, 3766–3769); persisted messages and RPC events are unchanged. RED and GREEN logs: `/tmp/pi-rust-fix-retry-abort-msg-red.log`, `/tmp/pi-rust-fix-retry-abort-msg-green.log` (4 retry-filtered tests passed).
 
 ## Re-pin e731bb033: compaction queue delivery
 
