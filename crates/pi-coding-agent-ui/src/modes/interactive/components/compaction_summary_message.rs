@@ -125,6 +125,10 @@ fn format_compaction_duration(duration_ms: f64) -> Option<JsString> {
 }
 
 impl Component for CompactionSummaryMessageComponent {
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn render(&mut self, width: usize) -> Vec<JsString> {
         self.container.render(width)
     }

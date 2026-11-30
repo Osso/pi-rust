@@ -30,3 +30,5 @@ None found.
 ## Q18 native UTF-16
 
 Native render/style callbacks and summary composition; `raw_error_consumer_components::compaction_expanded_summary_keeps_raw_units` passes (verified 2026-10-26 at `11aa7a810`, `suite_core_4`, 19/19 in that module); the shared core message summary is native. No internal encoding.
+
+Bug-hunt fix (w53): expose `as_any_mut` so the existing global `setToolsExpanded` dispatch expands and collapses a mounted compaction summary as in 0da55c1d3; test `tool_output_shortcut_toggles_mounted_skill_and_summary_messages`.

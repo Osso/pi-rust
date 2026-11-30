@@ -21873,6 +21873,55 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tool_output_shortcut_toggles_mounted_skill_and_summary_messages() {
+        use crate::core::messages::{create_branch_summary_message, create_compaction_summary_message};
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let timestamp = "2026-11-30T00:00:00.000Z";
+                let messages = [
+                    AgentMessage::User(pi_ai::types::UserMessage {
+                        role: pi_ai::types::UserRole::Tag,
+                        content: pi_ai::types::UserContent::Text(
+                            "<skill name=\"demo\" location=\"/skills/demo/SKILL.md\">\nSkill body marker\n</skill>"
+                                .into(),
+                        ),
+                        input_source: None,
+                        provider_native: None,
+                        timestamp: 1.0,
+                    }),
+                    create_compaction_summary_message("Compaction body marker", 2000.0, timestamp, &Default::default()),
+                    create_branch_summary_message("Branch body marker", &"branch-from".into(), timestamp),
+                ];
+                for message in &messages {
+                    mode.add_message_to_chat(message, false);
+                }
+
+                let bodies = ["Skill body marker", "Compaction body marker", "Branch body marker"];
+                let collapsed = encode_node_utf8(&chat_text(&mode));
+                for label in ["[skill]", "[compaction]", "[branch]"] {
+                    assert!(collapsed.contains(label), "{collapsed}");
+                }
+                assert!(collapsed.contains("to expand"), "{collapsed}");
+                assert_eq!(bodies.map(|body| collapsed.contains(body)), [false; 3], "{collapsed}");
+
+                terminal.borrow_mut().send_input("\x0f");
+                mode.ui.process_events();
+                let expanded = encode_node_utf8(&chat_text(&mode));
+                assert_eq!(bodies.map(|body| expanded.contains(body)), [true; 3], "{expanded}");
+                assert!(!expanded.contains("to expand"), "{expanded}");
+
+                terminal.borrow_mut().send_input("\x0f");
+                mode.ui.process_events();
+                assert_eq!(encode_node_utf8(&chat_text(&mode)), collapsed);
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn retry_loader_counts_down_and_reports_final_failure() {
         let local = tokio::task::LocalSet::new();
         local
