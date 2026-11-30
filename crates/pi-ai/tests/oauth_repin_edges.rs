@@ -624,3 +624,26 @@ async fn invalid_token_json_keeps_syntax_error_identity() {
             .into_message()
     );
 }
+
+#[test]
+fn pasted_query_string_with_leading_question_mark_yields_code_and_state() {
+    let parsed = parse_authorization_input(&"?code=example-code&state=abc".into());
+    assert_eq!(parsed.code, Some("example-code".into()));
+    assert_eq!(parsed.state, Some("abc".into()));
+}
+
+/// Fetch `Response#text`/`json` drop a leading UTF-8 BOM before parsing a token response.
+#[tokio::test]
+async fn anthropic_token_response_with_utf8_bom_is_accepted() {
+    let _port = lock_callback_port().await;
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::json(
+        200,
+        "\u{feff}{\"access_token\":\"a\",\"refresh_token\":\"r\",\"expires_in\":60}",
+    )]);
+    let interaction = TestInteraction::new(vec![PromptAnswer::Text("code".into())]);
+    let credential = AnthropicOAuth::with_runtime(runtime(fetch, 1000.0))
+        .login(interaction)
+        .await
+        .unwrap();
+    assert_eq!(credential.access, "a");
+}

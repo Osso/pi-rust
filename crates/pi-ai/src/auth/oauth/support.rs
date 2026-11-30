@@ -178,7 +178,7 @@ pub async fn send(
     let status = response.status;
     let status_text = response.status_text;
     let body = collect_body(response.body).await?;
-    let body = String::from_utf8_lossy(&body).into_owned();
+    let body = pi_js_compat::text_decoder::decode_utf8_body(&body);
     let json = serde_json::from_str(&body).ok();
     Ok(OAuthHttpResponse {
         status,
@@ -284,7 +284,10 @@ pub fn parse_authorization_input(input: &pi_js_compat::js_json::JsString) -> Aut
     if value.contains("code=") {
         let mut code = None;
         let mut state = None;
-        for (name, value) in url::form_urlencoded::parse(pi_js_compat::js_json::encode_node_utf8(&value).as_bytes()) {
+        // `new URLSearchParams(value)` drops one leading `?`.
+        let query = pi_js_compat::js_json::encode_node_utf8(&value);
+        let query = query.strip_prefix('?').unwrap_or(&query);
+        for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
             match name.as_ref() {
                 "code" if code.is_none() => code = Some(value.into_owned().into()),
                 "state" if state.is_none() => state = Some(value.into_owned().into()),

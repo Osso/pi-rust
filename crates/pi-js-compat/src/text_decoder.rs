@@ -2,6 +2,13 @@
 
 const REPLACEMENT_CHARACTER: char = '\u{FFFD}';
 
+/// WHATWG "UTF-8 decode" of a complete body (`Response#text`, `TextDecoder#decode`): invalid
+/// sequences become U+FFFD and one leading byte order mark is removed.
+pub fn decode_utf8_body(bytes: &[u8]) -> String {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 /// Streaming UTF-8 decoder matching Node's `TextDecoder` with `{ stream: true }`.
 #[derive(Debug, Default)]
 pub struct Utf8StreamDecoder {
@@ -96,4 +103,16 @@ fn decode_scalar(bytes: &[u8]) -> (String, usize) {
 
 fn is_continuation(byte: u8) -> bool {
     (byte & 0xC0) == 0x80
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_utf8_body;
+
+    #[test]
+    fn body_decode_drops_one_leading_bom_and_replaces_invalid_bytes() {
+        assert_eq!(decode_utf8_body(b"\xEF\xBB\xBF{\"a\":1}"), "{\"a\":1}");
+        assert_eq!(decode_utf8_body(b"\xEF\xBB\xBF\xEF\xBB\xBFx"), "\u{FEFF}x");
+        assert_eq!(decode_utf8_body(b"a\xFFb"), "a\u{FFFD}b");
+    }
 }
