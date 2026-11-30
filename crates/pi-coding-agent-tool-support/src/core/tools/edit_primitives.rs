@@ -589,9 +589,19 @@ struct LineSpan {
     end: usize,
 }
 
+/// Frozen `getLineSpans` parts: `split("\n")` with endings restored, keeping a final part even
+/// when empty, so a normalized whitespace-only last line still counts as a line.
+fn split_line_parts(content: &JsString) -> Vec<JsString> {
+    let mut parts: Vec<JsString> = content.split_inclusive('\n').collect();
+    if parts.last().is_none_or(|last| last.ends_with("\n")) {
+        parts.push(JsString::default());
+    }
+    parts
+}
+
 fn get_line_spans(content: &JsString) -> Vec<LineSpan> {
     let mut offset = 0;
-    split_lines_with_endings(content)
+    split_line_parts(content)
         .into_iter()
         .map(|line| {
             let span = LineSpan {
@@ -647,7 +657,7 @@ fn apply_matched_replacements_preserving_unchanged_lines(
     base_content: &JsString,
     replacements: &[MatchedEdit],
 ) -> Result<(JsString, Vec<AffectedLineGroup>), EditError> {
-    let original_lines = split_lines_with_endings(original_content);
+    let original_lines = split_line_parts(original_content);
     let original_spans = get_line_spans(original_content);
     let base_spans = get_line_spans(base_content);
     ensure_matching_line_counts(original_lines.len(), base_spans.len())?;

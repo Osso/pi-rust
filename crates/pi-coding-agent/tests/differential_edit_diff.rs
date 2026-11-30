@@ -258,6 +258,8 @@ fn targeted_cases(cwd: &str, dir: &std::path::Path) -> Vec<Case> {
             &[("\treturn value;", "\treturn changed;")],
         ),
         apply("keep  \nsay \u{201C}hi\u{201D}  \nkeep2\n", &[("say \"hi\"", "say \"bye\"")]),
+        apply("smart \u{201C}quote\u{201D}\n   ", &[("smart \"quote\"", "changed")]),
+        apply("x\nsmart \u{201C}quote\u{201D}\n", &[("smart \"quote\"", "changed")]),
         apply("a\r\nb\r\n", &[("b", "B")]),
         apply("line\n".repeat(8).as_str(), &[("line", "LINE")]),
         apply("\u{1F600}\n\u{1F600}\n", &[("\u{1F600}", "star")]),

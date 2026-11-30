@@ -108,3 +108,5 @@ The TypeScript baseline is `4f9e6f8a4`. The current implementation places edit a
 Proof logs under `/tmp/pi-rust-repin2/tools2/`: `edit-diff-red2.log`, `edit-diff-final.log`, `edit-filesystem-final.log`, and `edit-filesystem-differential-final.log`.
 
 Source guards for sparse diff arrays and the mocked `generateDiffString` throw are not reproducible with Rust's dense `Vec<Part>` and infallible pure diff function. Rust still computes the diff and patch before the write. These injected/adversarial failure cases are outside realistic-input parity.
+
+Bug hunt 2026-11-29: line spans follow frozen `split("\n")` (a final part is kept even when empty), so a fuzzy edit in a file that ends with an unterminated whitespace-only line keeps that line and does not fail the line-count check. Proof: `differential_edit_diff` cases `smart “quote”\n   ` and `x\nsmart “quote”\n`.
