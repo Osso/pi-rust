@@ -320,6 +320,7 @@ pub fn parse_worker_line(worker: &mut Worker, line: &str) {
         return;
     }
     update_direct_question_state(worker, &frame, &frame_type);
+    update_pending_dialog_state(worker, &frame, &frame_type);
     forward_worker_event(worker, frame);
 }
 
@@ -358,7 +359,46 @@ fn update_direct_question_state(worker: &mut Worker, frame: &JsValue, frame_type
         worker
             .direct_questions
             .shift_remove(&question_key(&worker.session_id, dialog_id));
+        return;
     }
+    if frame_type == "extension_ui_update"
+        && frame.get("review").and_then(JsValue::as_string) == Some(&JsString::from("escalated"))
+        && let Some(dialog_id) = frame.get("id").and_then(JsValue::as_string)
+        && let Some(question) = worker
+            .direct_questions
+            .get_mut(&question_key(&worker.session_id, dialog_id))
+    {
+        question.supervisor_review = false;
+        question.supervisor_escalated = true;
+    }
+}
+
+fn update_pending_dialog_state(worker: &mut Worker, frame: &JsValue, frame_type: &JsString) {
+    if frame_type == "extension_ui_request" {
+        let Some(method) = frame.get("method").and_then(JsValue::as_string) else {
+            return;
+        };
+        if !is_pending_dialog_method(method) {
+            return;
+        }
+        let Some(dialog_id) = frame.get("id").and_then(JsValue::as_string) else {
+            return;
+        };
+        worker.pending_dialogs.insert(dialog_id.clone(), frame.clone());
+        return;
+    }
+    if frame_type == "extension_ui_dismiss" {
+        let Some(dialog_id) = frame.get("id").and_then(JsValue::as_string) else {
+            return;
+        };
+        worker.pending_dialogs.shift_remove(dialog_id);
+    }
+}
+
+fn is_pending_dialog_method(method: &JsString) -> bool {
+    ["select", "confirm", "input", "editor"]
+        .iter()
+        .any(|candidate| method == *candidate)
 }
 
 fn is_direct_question_request(frame_type: &JsString, frame: &JsValue) -> bool {
@@ -380,6 +420,7 @@ fn store_direct_question(worker: &mut Worker, frame: &JsValue, dialog_id: &JsStr
         created_at: now_iso(),
         questions: frame.get("questions").cloned().expect("validated question array"),
         supervisor_review: frame.get("review").and_then(JsValue::as_string) == Some(&"supervisor".into()),
+        supervisor_escalated: false,
     };
     worker
         .direct_questions
@@ -556,6 +597,7 @@ fn build_worker_state(
         pending: IndexMap::new(),
         clients: Vec::new(),
         direct_questions: IndexMap::new(),
+        pending_dialogs: IndexMap::new(),
         answered_direct_questions: IndexMap::<JsString, AnsweredDirectQuestion>::new(),
         stderr,
         tool_session: false,
@@ -634,6 +676,7 @@ fn spawn_exit_watcher(
         };
         let mut worker = worker.lock().expect("worker state lock");
         worker.stdin = None;
+        worker.pending_dialogs.clear();
         let response = worker_exit_response(&worker.stderr);
         for (_, pending) in std::mem::take(&mut worker.pending) {
             let _ = pending.send(response.clone());
@@ -828,6 +871,14 @@ mod tests {
                 .and_then(JsValue::as_string),
             Some(&JsString::from("server-2"))
         );
+        {
+            let mut worker = worker.lock().expect("worker state lock");
+            super::parse_worker_line(
+                &mut worker,
+                r#"{"type":"extension_ui_request","method":"input","id":"exit-dialog"}"#,
+            );
+            assert_eq!(worker.pending_dialogs.len(), 1);
+        }
 
         let child = worker
             .lock()
@@ -847,7 +898,9 @@ mod tests {
         );
         assert_eq!(response.get("success").and_then(JsValue::as_bool), Some(false));
         assert!(response.get("error").is_some());
-        assert!(worker.lock().expect("worker state lock").pending.is_empty());
+        let worker = worker.lock().expect("worker state lock");
+        assert!(worker.pending.is_empty());
+        assert!(worker.pending_dialogs.is_empty());
     }
 
     #[tokio::test(start_paused = true)]

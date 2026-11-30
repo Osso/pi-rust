@@ -29,7 +29,7 @@ fn direct_questions(worker: &Worker) -> Vec<Value> {
                     "blocking": question.blocking,
                     "createdAt": encode_node_utf8(&question.created_at),
                     "questions": wire(&question.questions),
-                    "review": if question.supervisor_review { "supervisor" } else { "none" },
+                    "review": if question.supervisor_escalated { "escalated" } else if question.supervisor_review { "supervisor" } else { "none" },
                 }
             ])
         })
@@ -63,6 +63,7 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
         pending,
         clients: vec![buffered_client.clone(), live_client],
         direct_questions: IndexMap::new(),
+        pending_dialogs: IndexMap::new(),
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
         tool_session: false,
@@ -78,31 +79,7 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
         &mut worker,
         r#"{"type":"response","command":"get_state","success":true}"#,
     );
-    parse_worker_line(
-        &mut worker,
-        r#"{"type":"extension_ui_request","method":"questions","id":"dialog-1","toolCallId":"tool-1","blocking":true,"questions":[{"id":"q1","type":"text","message":"Continue?"}]}"#,
-    );
-    parse_worker_line(
-        &mut worker,
-        r#"{"type":"extension_ui_request","method":"questions","id":"dialog-2","questions":[{"id":"q2","type":"text","message":"Next?"}],"review":"supervisor"}"#,
-    );
-    let direct_questions_after_request = direct_questions(&worker);
-    let fallback_question = worker
-        .direct_questions
-        .get("session-1:dialog-2")
-        .expect("question without a tool call id is retained");
-    assert_eq!(fallback_question.tool_call_id, JsString::from("dialog-2"));
-    assert!(!fallback_question.blocking);
-    assert!(fallback_question.supervisor_review);
-    assert!(
-        !worker
-            .direct_questions
-            .get("session-1:dialog-1")
-            .unwrap()
-            .supervisor_review
-    );
-    parse_worker_line(&mut worker, r#"{"type":"extension_ui_dismiss","id":"dialog-1"}"#);
-    parse_worker_line(&mut worker, "{bad frame");
+    let (direct_questions_after_request, pending_dialogs_after_request) = parse_worker_dialog_fixture(&mut worker);
 
     let buffered_events = buffered_worker_events(&buffered_client);
     let actual = json!({
@@ -111,6 +88,8 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
         "sequence": worker.sequence,
         "directQuestionsAfterRequest": direct_questions_after_request,
         "directQuestions": direct_questions(&worker),
+        "pendingDialogsAfterRequest": pending_dialogs_after_request,
+        "pendingDialogs": worker.pending_dialogs.values().map(wire).collect::<Vec<_>>(),
         "bufferedEvents": buffered_events,
         "sent": sent.lock().expect("sent frames lock").iter().map(wire).collect::<Vec<_>>(),
         "stderr": encode_node_utf8(&worker.stderr),
@@ -121,6 +100,7 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
             actual["directQuestionsAfterRequest"][index][1]["createdAt"].clone();
     }
     expected["directQuestions"][0][1]["createdAt"] = actual["directQuestions"][0][1]["createdAt"].clone();
+    assert_eq!(actual["directQuestions"][0][1]["review"], "escalated");
     assert_eq!(actual, expected);
 
     let sent = sent.lock().expect("sent frames lock");
@@ -266,6 +246,7 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
         pending: IndexMap::new(),
         clients: Vec::new(),
         direct_questions: IndexMap::new(),
+        pending_dialogs: IndexMap::new(),
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
         tool_session: false,
@@ -481,6 +462,61 @@ fn assert_tool_session_is_hidden(source: &mut oracle::TsOracle, workers: &IndexM
             .iter()
             .all(|summary| summary["sessionId"] != "s-owned")
     );
+}
+
+fn parse_worker_dialog_fixture(worker: &mut Worker) -> (Vec<Value>, Vec<Value>) {
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"questions","id":"dialog-1","toolCallId":"tool-1","blocking":true,"questions":[{"id":"q1","type":"text","message":"Continue?"}]}"#,
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"questions","id":"dialog-2","questions":[{"id":"q2","type":"text","message":"Next?"}],"review":"supervisor"}"#,
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"select","id":"dialog-select","title":"Choose"}"#,
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"confirm","id":"dialog-confirm","title":"Confirm"}"#,
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"input","id":"dialog-input","title":"Enter"}"#,
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"editor","id":"dialog-editor","title":"Edit"}"#,
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"alert","id":"dialog-alert","title":"Alert"}"#,
+    );
+    let direct_questions_after_request = direct_questions(worker);
+    let pending_dialogs_after_request = worker.pending_dialogs.values().map(wire).collect::<Vec<_>>();
+    let fallback_question = worker
+        .direct_questions
+        .get("session-1:dialog-2")
+        .expect("question without a tool call id is retained");
+    assert_eq!(fallback_question.tool_call_id, JsString::from("dialog-2"));
+    assert!(!fallback_question.blocking);
+    assert!(fallback_question.supervisor_review);
+    assert!(
+        !worker
+            .direct_questions
+            .get("session-1:dialog-1")
+            .unwrap()
+            .supervisor_review
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_update","id":"dialog-2","review":"escalated"}"#,
+    );
+    parse_worker_line(worker, r#"{"type":"extension_ui_dismiss","id":"dialog-confirm"}"#);
+    parse_worker_line(worker, r#"{"type":"extension_ui_dismiss","id":"dialog-1"}"#);
+    parse_worker_line(worker, "{bad frame");
+    (direct_questions_after_request, pending_dialogs_after_request)
 }
 
 fn seed_summary_metadata(control_db_path: &JsString) {

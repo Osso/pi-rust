@@ -223,7 +223,7 @@ fn answer_open_question(
 
 fn find_agent_question<'a>(entries: &'a [QuestionEntry], question_id: &JsString) -> Option<&'a AgentQuestionEntry> {
     entries.iter().find_map(|entry| match entry {
-        QuestionEntry::Agent(entry) if &entry.ref_id == question_id => Some(entry.as_ref()),
+        QuestionEntry::Agent(entry) if entry.inbox && &entry.ref_id == question_id => Some(entry.as_ref()),
         _ => None,
     })
 }

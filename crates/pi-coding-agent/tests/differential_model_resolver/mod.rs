@@ -216,6 +216,42 @@ impl ModelResolverRegistry for StubRuntime {
     }
 }
 
+#[tokio::test]
+async fn continuing_session_does_not_choose_an_arbitrary_available_model() {
+    let available_model = model("opencode-go", "kimi-k2.6", "Kimi K2.6", true);
+    let registry = StubRuntime {
+        models: vec![available_model.clone()],
+        available: vec![available_model],
+        authenticated: vec!["opencode-go".to_owned()],
+    };
+    for (default_provider, default_model_id, expected_message) in [
+        (
+            None,
+            None,
+            "Could not restore a model: the session records none and no default model is set. Select a model.",
+        ),
+        (
+            Some("proxy".to_owned()),
+            Some("gpt-6.2-sol".to_owned()),
+            "Could not restore a model: the session records none and the default model proxy/gpt-6.2-sol is not available. Select a model.",
+        ),
+    ] {
+        let result = find_initial_model(
+            &FindInitialModelOptions {
+                is_continuing: true,
+                default_provider,
+                default_model_id,
+                ..Default::default()
+            },
+            &registry,
+        )
+        .await
+        .unwrap();
+        assert!(result.model.is_none());
+        assert_eq!(result.fallback_message, Some(JsString::from(expected_message)));
+    }
+}
+
 type CliCase = (
     &'static str,
     Option<&'static str>,

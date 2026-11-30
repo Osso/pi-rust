@@ -1011,7 +1011,27 @@ pub struct InitialModelResult {
     pub fallback_message: Option<JsString>,
 }
 
-/// Picks the initial model: CLI flags, scoped models, saved default, first available.
+fn continuing_session_fallback_message(options: &FindInitialModelOptions) -> JsString {
+    let configured_default = options
+        .default_provider
+        .as_deref()
+        .filter(|provider| !provider.is_empty())
+        .zip(
+            options
+                .default_model_id
+                .as_deref()
+                .filter(|model_id| !model_id.is_empty()),
+        );
+    let reason = match configured_default {
+        Some((provider, model_id)) => format!("the default model {provider}/{model_id} is not available"),
+        None => "no default model is set".to_owned(),
+    };
+    JsString::from(format!(
+        "Could not restore a model: the session records none and {reason}. Select a model."
+    ))
+}
+
+/// Picks a CLI, scoped, or saved-default model; only new sessions may use any available model.
 ///
 /// The TypeScript source calls `process.exit(1)` on a CLI resolution error;
 /// Rust returns that message as `Err` so the CLI owns process termination.
@@ -1065,6 +1085,14 @@ pub async fn find_initial_model(
             model: Some(found),
             thinking_level: options.default_thinking_level.unwrap_or(DEFAULT_THINKING_LEVEL),
             fallback_message: None,
+        });
+    }
+
+    if options.is_continuing {
+        return Ok(InitialModelResult {
+            model: None,
+            thinking_level: DEFAULT_THINKING_LEVEL,
+            fallback_message: Some(continuing_session_fallback_message(options)),
         });
     }
 

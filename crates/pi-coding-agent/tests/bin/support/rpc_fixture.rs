@@ -33,6 +33,7 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
     let questions_probe = config.get("questionsProbe").and_then(JsValue::as_bool) == Some(true);
     let questions_timeout = config.get("questionsTimeout").and_then(JsValue::as_f64);
     let questions_review = config.get("questionsReview").and_then(JsValue::as_bool) == Some(true);
+    let questions_escalate = config.get("questionsEscalate").and_then(JsValue::as_bool) == Some(true);
     let state_probe = config.get("stateProbe").and_then(JsValue::as_bool) == Some(true);
     let fire_probe = config.get("fireProbe").and_then(JsValue::as_bool) == Some(true);
     let shutdown_command = config.get("shutdownCommand").and_then(JsValue::as_bool) == Some(true);
@@ -60,7 +61,14 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
         register_rpc_selector_probes(api, approval_selector_probe, sandbox_selector_probe);
         register_rpc_ui_probe(api, &root, ui_probe, ui_timeout);
         register_rpc_state_probe(api, state_probe);
-        register_rpc_questions_probe(api, &root, questions_probe, questions_timeout, questions_review);
+        register_rpc_questions_probe(
+            api,
+            &root,
+            questions_probe,
+            questions_timeout,
+            questions_review,
+            questions_escalate,
+        );
         register_rpc_shutdown_trace(api, &root, early_signal, pending_shutdown);
         register_rpc_bash_probe(
             api,
@@ -403,6 +411,7 @@ fn register_rpc_questions_probe(
     questions_probe: bool,
     questions_timeout: Option<f64>,
     questions_review: bool,
+    questions_escalate: bool,
 ) {
     if questions_probe {
         let root = root.to_path_buf();
@@ -426,12 +435,24 @@ fn register_rpc_questions_probe(
                         ]),
                         multi_select: Some(false),
                     }];
+                    let escalated = if questions_escalate {
+                        let signal = Arc::new(tokio::sync::Notify::new());
+                        let notify = Arc::clone(&signal);
+                        tokio::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                            notify.notify_one();
+                        });
+                        Some(signal)
+                    } else {
+                        None
+                    };
                     let options = pi_coding_agent::core::extensions::types::ExtensionUiDialogOptions {
                         timeout: questions_timeout,
                         blocking: Some(true),
                         tool_call_id: Some("tool-42".into()),
                         review: questions_review
                             .then_some(pi_coding_agent::core::extensions::types::ExtensionUiQuestionReview::Supervisor),
+                        escalated,
                         ..Default::default()
                     };
                     let result = ui

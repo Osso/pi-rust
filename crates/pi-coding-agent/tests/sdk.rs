@@ -147,13 +147,36 @@ async fn default_loader_factories_run_before_persisted_session_settings_restore_
     result.session.dispose();
 }
 
+async fn prompt_with_restored_model(session: &AgentSession, faux: &FauxProviderHandle) -> String {
+    let captured = Arc::new(Mutex::new(None));
+    let request_model = Arc::clone(&captured);
+    faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+        move |_, _, _, model| {
+            *request_model.lock().unwrap() = Some(model.id);
+            Box::pin(async {
+                Ok(faux_assistant_message(
+                    "Second answer",
+                    FauxAssistantMessageOptions::default(),
+                ))
+            })
+        },
+    ))]);
+    session
+        .prompt("second question", PromptOptions::default())
+        .await
+        .unwrap();
+    captured
+        .lock()
+        .unwrap()
+        .take()
+        .expect("restored session provider request")
+}
+
 #[tokio::test]
-async fn historical_model_entries_do_not_override_settings_without_persisted_metadata() {
+async fn transcript_model_overrides_settings_without_persisted_metadata() {
     use pi_coding_agent::core::settings_manager::SettingsManager;
     let temp = tempfile::tempdir().unwrap();
     let root: JsString = temp.path().to_str().unwrap().into();
-    let mut oracle = oracle::TsOracle::spawn("sdk-no-model-oracle.ts", "packages/coding-agent/src/core/sdk.ts");
-    let expected = oracle.request(&json!({"id":101,"operation":"legacy_model","root":root}));
     let faux = faux_provider(RegisterFauxProviderOptions {
         provider: Some("faux".into()),
         models: Some(
@@ -173,13 +196,62 @@ async fn historical_model_entries_do_not_override_settings_without_persisted_met
         ..Default::default()
     });
     let registry = faux_runtime(&faux).await;
+    let mut oracle = oracle::TsOracle::spawn("sdk-no-model-oracle.ts", "packages/coding-agent/src/core/sdk.ts");
+    for (id, assistant) in [(101, false), (102, true)] {
+        let expected = oracle.request(&json!({"id":id,"operation":"legacy_model","root":root,"assistant":assistant}));
+        let settings = SettingsManager::in_memory(
+            serde_json::from_value(json!({"defaultProvider":"faux","defaultModel":"preferred"})).unwrap(),
+            Default::default(),
+        );
+        let mut manager = SessionManager::in_memory(Some(&root), None).unwrap();
+        if assistant {
+            let message = AssistantMessage::empty("faux", "faux", "historical", 1.0);
+            manager
+                .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(message)))
+                .unwrap();
+        } else {
+            manager
+                .append_model_change(&"faux".into(), &"historical".into())
+                .unwrap();
+        }
+        let result = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
+            cwd: Some(root.clone()),
+            agent_dir: Some(root.clone()),
+            model_registry: Some(registry.clone()),
+            settings_manager: Some(Arc::new(Mutex::new(settings))),
+            session_manager: Some(manager),
+            resource_loader: Some(StaticResourceLoader::new()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.session.model().id, "historical");
+        assert!(result.model_fallback_message.is_none());
+        let request_model = prompt_with_restored_model(&result.session, &faux).await;
+        assert_eq!(request_model, "historical");
+        assert_eq!(
+            json!({"id":id,"model":result.session.model().id,"fallback":result.model_fallback_message,"requestModel":request_model}),
+            expected
+        );
+        result.session.dispose();
+    }
+}
+
+#[tokio::test]
+async fn unavailable_assistant_transcript_model_is_not_replaced_by_default() {
+    use pi_coding_agent::core::settings_manager::SettingsManager;
+    let temp = tempfile::tempdir().unwrap();
+    let root: JsString = temp.path().to_str().unwrap().into();
+    let faux = faux();
+    let registry = faux_runtime(&faux).await;
     let settings = SettingsManager::in_memory(
-        serde_json::from_value(json!({"defaultProvider":"faux","defaultModel":"preferred"})).unwrap(),
+        serde_json::from_value(json!({"defaultProvider":"faux","defaultModel":"faux-1"})).unwrap(),
         Default::default(),
     );
     let mut manager = SessionManager::in_memory(Some(&root), None).unwrap();
+    let assistant = AssistantMessage::empty("faux", "faux", "retired", 1.0);
     manager
-        .append_model_change(&"faux".into(), &"historical".into())
+        .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
         .unwrap();
     let result = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
         cwd: Some(root.clone()),
@@ -192,9 +264,58 @@ async fn historical_model_entries_do_not_override_settings_without_persisted_met
     })
     .await
     .unwrap();
+    assert!(!result.session.has_model());
     assert_eq!(
-        json!({"id":101,"model":result.session.model().id,"fallback":result.model_fallback_message}),
-        expected
+        result.model_fallback_message,
+        Some(JsString::from(
+            "Could not restore model faux/retired: it is not in the model registry. Select a model."
+        ))
+    );
+    result.session.dispose();
+}
+
+#[tokio::test]
+async fn transcript_model_without_provider_auth_is_not_replaced_by_default() {
+    use pi_coding_agent::core::settings_manager::SettingsManager;
+    let temp = tempfile::tempdir().unwrap();
+    let root: JsString = temp.path().to_str().unwrap().into();
+    let mut auth = serde_json::Map::new();
+    auth.insert("openai".to_owned(), json!({"type":"api_key","key":"fixture"}));
+    let registry = ModelRegistry::in_memory(AuthStorage::in_memory(auth)).unwrap();
+    let transcript_model = registry
+        .find("anthropic", "claude-sonnet-4-5")
+        .expect("transcript model is in the catalog");
+    let settings = SettingsManager::in_memory(
+        serde_json::from_value(json!({"defaultProvider":"openai","defaultModel":"gpt-4o"})).unwrap(),
+        Default::default(),
+    );
+    let mut manager = SessionManager::in_memory(Some(&root), None).unwrap();
+    let assistant = AssistantMessage::empty(
+        transcript_model.api.clone(),
+        transcript_model.provider.clone(),
+        transcript_model.id.clone(),
+        1.0,
+    );
+    manager
+        .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
+        .unwrap();
+    let result = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(root.clone()),
+        agent_dir: Some(root),
+        model_registry: Some(registry),
+        settings_manager: Some(Arc::new(Mutex::new(settings))),
+        session_manager: Some(manager),
+        resource_loader: Some(StaticResourceLoader::new()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert!(!result.session.has_model());
+    assert_eq!(
+        result.model_fallback_message,
+        Some(JsString::from(
+            "Could not restore model anthropic/claude-sonnet-4-5: its provider has no configured auth or is disabled. Select a model."
+        ))
     );
     result.session.dispose();
 }
@@ -1102,6 +1223,7 @@ fn create_header_pool_registry(directory: &std::path::Path, api: &str) -> ModelR
 }
 
 async fn retry_cap_pool_session(
+    api: &str,
     calls: &Arc<Mutex<Vec<String>>>,
 ) -> (
     tempfile::TempDir,
@@ -1109,7 +1231,6 @@ async fn retry_cap_pool_session(
     pi_coding_agent::core::agent_session::AgentSession,
 ) {
     use pi_coding_agent::core::settings_manager::SettingsManager;
-    const API: &str = "sdk-pool-retry-cap-api";
     let temp = tempfile::tempdir().unwrap();
     let cwd = JsString::from(temp.path().to_str().unwrap());
     let models_path = temp.path().join("models.json");
@@ -1118,12 +1239,12 @@ async fn retry_cap_pool_session(
         json!({
             "providers": {
                 "pool-first": {
-                    "api": API,
+                    "api": api,
                     "baseUrl": "https://first.example.test/v1",
                     "models": [{"id": "first-model"}]
                 },
                 "pool-second": {
-                    "api": API,
+                    "api": api,
                     "baseUrl": "https://second.example.test/v1",
                     "models": [{"id": "second-model"}]
                 }
@@ -1138,7 +1259,7 @@ async fn retry_cap_pool_session(
         ("pool-second".to_owned(), json!({"type":"api_key","key":"second-key"})),
     ]));
     let registry = ModelRegistry::create(auth_storage, Some(models_path.to_str().unwrap().into())).unwrap();
-    register_retry_cap_pool(&registry, API, calls);
+    register_retry_cap_pool(&registry, api, calls);
     let pool = registry.find("pool", "retry-cap").unwrap();
     let settings = SettingsManager::in_memory(
         serde_json::from_value(json!({"retry":{"provider":{"maxRetryDelayMs":20}}})).unwrap(),
@@ -1164,7 +1285,7 @@ async fn retry_cap_pool_session(
 #[tokio::test]
 async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let (_temp, _pool, session) = retry_cap_pool_session(&calls).await;
+    let (_temp, _pool, session) = retry_cap_pool_session("sdk-pool-prompt-retry-cap-api", &calls).await;
 
     session.prompt("first request", PromptOptions::default()).await.unwrap();
     let first_prompt_calls = calls.lock().unwrap().clone();
@@ -1209,7 +1330,7 @@ async fn sdk_stream_fn_applies_the_pool_retry_cap_without_caller_options() {
     use pi_ai::types::Context;
 
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let (_temp, pool, session) = retry_cap_pool_session(&calls).await;
+    let (_temp, pool, session) = retry_cap_pool_session("sdk-pool-stream-retry-cap-api", &calls).await;
     let stream_fn = session.agent().stream_fn();
     let context = Context {
         system_prompt: None,

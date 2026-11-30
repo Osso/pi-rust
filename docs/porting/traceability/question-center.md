@@ -10,4 +10,8 @@ Pinned source: `packages/coding-agent/src/questions/question-center.ts` at `4d83
 | `askAgent` and follow-up target inheritance | `ask_agent` trims the question and uses the stored parent target for follow-ups. **VERIFIED:** `asking_and_following_up_preserves_the_stored_target` compares frozen/native entry reads and asserts the original host/session and queued mailbox target. |
 | `listAskTargets`, `listSessionNames`, and `lookupQuestionSessionNames` | `list_ask_targets`, `list_session_names`, and `lookup_question_session_names` use eligible local sessions and question-associated remote sessions only. **VERIFIED:** local name keys compare with frozen output; the remote name-only request/reply and temporary-route cleanup pass in `supervisor_mail::remote_session_name_lookup_filters_and_cleans_temporary_route`. |
 
+## Re-pin 2e79847ce — TUI inbox marker
+
+`AgentQuestionEntry.inbox` is true only when the stored request payload has literal boolean `inbox: true`; its serialized question-center entry includes the boolean. The current-source listing/reference test includes both marked and unmarked requests and compares their ordered serialized entries. VERIFIED (2026-11-30): `suite_core_4 question_center::` passes 5/5 (`/tmp/pi-rust-repin6/session/final-question-center.log`).
+
 No new dependency was added. The service uses the existing session-control DB, user-question delivery, question-answer mail, and inspection-name relay APIs.

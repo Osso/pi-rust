@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as SchemaValue;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 pub const NAME: &str = "ask_questions";
 pub const LABEL: &str = "ask_questions";
@@ -795,6 +795,17 @@ impl ContextTool<Option<ExtensionContext>> for AskQuestionsTool {
         })
     }
 }
+fn find_question_ui(
+    context: &ExtensionContext,
+    mode: ExtensionMode,
+) -> Result<Option<Arc<dyn ExtensionUiContext>>, CallbackError> {
+    if mode == ExtensionMode::Tui {
+        return Ok(None);
+    }
+    let ui = context.ui().map_err(|error| CallbackError::new(error.message))?;
+    Ok(ui.supports_questions().then_some(ui))
+}
+
 fn execute_questions(
     tool_call_id: String,
     params: JsValue,
@@ -814,12 +825,8 @@ fn execute_questions(
             return Ok(unavailable_result(&params));
         }
         let mode = context.mode().map_err(|error| CallbackError::new(error.message))?;
-        let question_ui = if mode == ExtensionMode::Tui {
-            None
-        } else {
-            Some(context.ui().map_err(|error| CallbackError::new(error.message))?)
-        };
-        if mode != ExtensionMode::Tui && !question_ui.as_ref().is_some_and(|ui| ui.supports_questions()) {
+        let question_ui = find_question_ui(&context, mode)?;
+        if mode != ExtensionMode::Tui && question_ui.is_none() {
             return Ok(unavailable_result(&params));
         }
         validate_questions(&parsed.questions).map_err(|error| CallbackError::new(error.message))?;
@@ -851,17 +858,21 @@ fn execute_questions(
                 ..ExtensionUiDialogOptions::default()
             })
         };
+        let escalated = Arc::new(Notify::new());
         let supervisor = super::ask_questions_supervisor::ask_supervisor_questions(
             &context,
             &request,
             &params,
             Arc::clone(&race),
+            mode == ExtensionMode::Tui,
+            Arc::clone(&escalated),
             ui.clone(),
         )?;
         if supervisor.is_some()
             && let Some(options) = dialog_options.as_mut()
         {
             options.review = Some(crate::core::extensions::types::ExtensionUiQuestionReview::Supervisor);
+            options.escalated = Some(escalated);
         }
         let (queue, pending) = queue_questions(
             ui.clone(),

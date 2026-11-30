@@ -467,6 +467,7 @@ fn line_capture_worker(
         pending: IndexMap::new(),
         clients: Vec::new(),
         direct_questions: IndexMap::new(),
+        pending_dialogs: IndexMap::new(),
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
         tool_session: false,
@@ -610,8 +611,10 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
                 created_at: now_iso_string().into(),
                 questions: JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
                 supervisor_review: false,
+                supervisor_escalated: false,
             },
         )]),
+        pending_dialogs: IndexMap::new(),
         answered_direct_questions: IndexMap::new(),
         stderr: JsString::default(),
         tool_session: false,
@@ -1126,10 +1129,13 @@ async fn list_questions_merges_local_and_cached_spoke_summaries() {
     handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
     let (actual, expected) = server_command_wires(&output, &expected, source_state.path(), native_state.path());
     assert_eq!(actual, expected);
+    assert_questions_subscription(&client);
+}
+
+fn assert_questions_subscription(client: &Arc<Mutex<Client>>) {
+    let client = client.lock().expect("client lock");
     assert!(
         client
-            .lock()
-            .expect("client lock")
             .subscriptions
             .lock()
             .expect("subscriptions lock")
@@ -1999,10 +2005,13 @@ fn seed_open_agent_question(root: &std::path::Path, created_at: &str) -> i64 {
             sender_session_id: "requester-session".into(),
             project_id: "server-command-tests".into(),
             kind: SupervisorRequestKind::Question,
-            payload: IndexMap::from([(
-                JsString::from("questions"),
-                JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
-            )]),
+            payload: IndexMap::from([
+                (
+                    JsString::from("questions"),
+                    JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+                ),
+                (JsString::from("inbox"), JsValue::Bool(true)),
+            ]),
             reply_to: Some(js_json::to_value(&route).expect("serialize reply route")),
             deadline_at: "9999-12-31T23:59:59.999Z".to_owned(),
         },
@@ -2082,10 +2091,13 @@ fn seed_answered_agent_question(root: &std::path::Path, created_at: &str, revise
             sender_session_id: "requester-session".into(),
             project_id: "server-command-tests".into(),
             kind: SupervisorRequestKind::Question,
-            payload: IndexMap::from([(
-                JsString::from("questions"),
-                JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
-            )]),
+            payload: IndexMap::from([
+                (
+                    JsString::from("questions"),
+                    JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+                ),
+                (JsString::from("inbox"), JsValue::Bool(true)),
+            ]),
             reply_to: Some(js_json::to_value(&route).expect("serialize reply route")),
             deadline_at: "9999-12-31T23:59:59.999Z".to_owned(),
         },
@@ -2217,6 +2229,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
                 created_at: "2026-11-27T12:00:00.000Z".into(),
                 questions: JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
                 supervisor_review: false,
+                supervisor_escalated: false,
             },
         );
     }
@@ -2233,6 +2246,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         pending: IndexMap::new(),
         clients: Vec::new(),
         direct_questions,
+        pending_dialogs: IndexMap::new(),
         answered_direct_questions: answered_direct_question_state(setup),
         stderr: JsString::default(),
         tool_session: false,

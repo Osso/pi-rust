@@ -47,7 +47,6 @@ use crate::core::agent_session_services::{
     AgentSessionRuntimeDiagnostic, AgentSessionServices, CreateAgentSessionFromServicesOptions,
     CreateAgentSessionServicesOptions, create_agent_session_from_services, create_agent_session_services,
 };
-use crate::core::auth_guidance::format_no_models_available_message;
 use crate::core::export_html::{ExportOptions, export_from_file};
 use crate::core::extensions::loader::{ExtensionFactory, ExtensionRegistry};
 use crate::core::extensions::types::{SessionStartEvent, SessionStartReason};
@@ -613,7 +612,7 @@ async fn create_runtime(
     }
 
     let model_fallback_message = result.model_fallback_message;
-    if let Some(diagnostic) = model_fallback_diagnostic(model_fallback_message.as_ref()) {
+    if !is_initial_runtime && let Some(diagnostic) = model_fallback_diagnostic(model_fallback_message.as_ref()) {
         diagnostics.push(diagnostic);
     }
     Ok(CreateAgentSessionRuntimeResult {
@@ -1040,15 +1039,6 @@ fn model_fallback_diagnostic(fallback_message: Option<&JsString>) -> Option<Agen
         diagnostic_type: "warning".to_owned(),
         message: fallback_message?.clone(),
     })
-}
-
-fn interactive_model_fallback_message(
-    fallback_message: Option<&JsString>,
-    no_models_message: &JsString,
-) -> Option<JsString> {
-    fallback_message
-        .filter(|message| *message == no_models_message)
-        .cloned()
 }
 
 // =============================================================================
@@ -2757,13 +2747,11 @@ async fn dispatch_main_mode(
         control_message,
         runtime,
     } = started;
-    let no_models_message = format_no_models_available_message()?;
     if app_mode != AppMode::Interactive
-        && model_fallback_message
-            .as_ref()
-            .is_some_and(|message| *message == no_models_message)
+        && app_mode != AppMode::Rpc
+        && let Some(message) = model_fallback_message.as_ref()
     {
-        console_error(Chalk::stdout().red(&no_models_message));
+        console_error(Chalk::stdout().red(message));
         return Ok(Some(1));
     }
 
@@ -2795,10 +2783,7 @@ async fn dispatch_main_mode(
         };
         let options = InteractiveModeOptions {
             migrated_providers: migrations.migrated_auth_providers.clone(),
-            model_fallback_message: interactive_model_fallback_message(
-                model_fallback_message.as_ref(),
-                &no_models_message,
-            ),
+            model_fallback_message: model_fallback_message.clone(),
             auto_trust_on_reload_cwd,
             initial_message: initial.initial_message.clone(),
             initial_images: initial.initial_images.clone(),
@@ -2896,10 +2881,7 @@ async fn run_main_interactive(
 
 #[cfg(test)]
 mod main_pin_behavior_tests {
-    use super::{
-        AgentSessionRuntimeDiagnostic, format_no_models_available_message, interactive_model_fallback_message,
-        model_fallback_diagnostic, offline_argument_is_enabled,
-    };
+    use super::{AgentSessionRuntimeDiagnostic, model_fallback_diagnostic, offline_argument_is_enabled};
     use pi_js_compat::js_json::JsString;
 
     #[test]
@@ -2939,31 +2921,16 @@ mod main_pin_behavior_tests {
     }
 
     #[test]
-    fn fallback_messages_are_reported_and_no_model_guidance_is_filtered_for_interactive() {
-        let no_models_message = format_no_models_available_message().unwrap();
-        let fallback_message = JsString::from("Could not restore model old/provider. Using new/provider");
+    fn model_fallback_messages_are_reported_as_runtime_warnings() {
+        let fallback_message =
+            JsString::from("Could not restore model old/provider: it is not in the model registry. Select a model.");
         assert!(model_fallback_diagnostic(None).is_none());
-        assert_eq!(
-            model_fallback_diagnostic(Some(&no_models_message)),
-            Some(AgentSessionRuntimeDiagnostic {
-                diagnostic_type: "warning".to_owned(),
-                message: no_models_message.clone(),
-            })
-        );
         assert_eq!(
             model_fallback_diagnostic(Some(&fallback_message)),
             Some(AgentSessionRuntimeDiagnostic {
                 diagnostic_type: "warning".to_owned(),
-                message: fallback_message.clone(),
+                message: fallback_message,
             })
-        );
-        assert_eq!(
-            interactive_model_fallback_message(Some(&no_models_message), &no_models_message),
-            Some(no_models_message)
-        );
-        assert_eq!(
-            interactive_model_fallback_message(Some(&fallback_message), &JsString::from("No models available")),
-            None
         );
     }
 }

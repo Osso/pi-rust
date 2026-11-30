@@ -12,6 +12,7 @@ Port the selection rules of `packages/coding-agent/src/core/model-resolver.ts` a
 - [x] Use available models for normal scope resolution and allow callers to include unauthenticated models.
 - [x] Return not-found for explicitly disabled model references.
 - [x] Apply frozen CLI and initial-model selection, including continuation and configured default rules.
+- [x] For a continuing session with no recorded model, use the configured default when available. If it is unavailable, return no model with `Could not restore a model: the session records none and <reason>. Select a model.` Do not choose an arbitrary available model.
 - [x] Verify the CLI `--api-key` path selects a scoped model that has no stored authentication.
 - [x] When an inline CLI key is present, do not use configured auth to choose among providers; report that `--api-key` does not choose a provider for an ambiguous model ID.
 
@@ -30,7 +31,7 @@ Port the selection rules of `packages/coding-agent/src/core/model-resolver.ts` a
 
 - `crates/pi-coding-agent/tests/model_resolver.rs`, included by `tests/suite_modes.rs`.
 - `crates/pi-coding-agent/tests/main.rs` — isolated `create_runtime_factory` probe with empty stored auth and `--api-key`.
-- `crates/pi-coding-agent/tests/differential_model_resolver.rs` and `tests/differential_model_resolver/mod.rs`, using `oracle/model-resolver-oracle.ts`.
+- `crates/pi-coding-agent/tests/differential_model_resolver.rs` and `tests/differential_model_resolver/mod.rs`, using `oracle/model-resolver-oracle.ts`; `continuing_session_does_not_choose_an_arbitrary_available_model` checks the re-pin rule.
 
 ## Known gaps (current cycle)
 

@@ -17,4 +17,6 @@ VERIFIED (source `3d0c17ea7`): the changed TypeScript tests are `test/suite/supe
 
 VERIFIED (e731bb033 Rust): `repin_control_question_requests` passed 3/3, `repin_control_requests` 8/8, `supervisor_mail` 7/7, local-answer withdrawal 1/1, and tools `ask_questions` 6/6. In this core-tools slice, the changed ask-question integration passed 16/16, the Supervisor helper unit passed 1/1, strict Clippy and cargo check remain required after the latest edits.
 
+VERIFIED (re-pin `2e79847ce`): a TUI-originated Supervisor question stores `inbox: true`; RPC-originated requests omit it. The `local_answer_withdraws_the_supervisor_question_request` test checks the TUI payload. `actual_ask_questions_dialog_marks_review_and_session_answers_remove_the_entry` checks omission from the RPC payload, direct-dialog escalation and persisted local answer; see the [server question trace](server-question-handlers.md) and [RPC differential](rpc-mode.md). VERIFIED (2026-11-30): ask-questions filter 18/18 (one ignored child probe), question-queue differential 8/8 (one ignored child probe), real daemon 23/23.
+
 CROSS-LANE GAP: the Rust Supervisor reply dispatcher and Supervisor-session panel still require `Completed` instead of `Escalated`, and model-produced answers still lack `answeredBy: supervisor`; cli-ext owns these changes.

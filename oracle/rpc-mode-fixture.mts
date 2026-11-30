@@ -97,6 +97,7 @@ export async function configureRpcResources(
 		questionsProbe?: boolean;
 		questionsTimeout?: number;
 		questionsReview?: boolean;
+		questionsEscalate?: boolean;
 		stateProbe?: boolean;
 		fireProbe?: boolean;
 		shutdownCommand?: boolean;
@@ -231,6 +232,9 @@ export async function configureRpcResources(
 			if (config.questionsProbe)
 				api.registerCommand("rpc-questions-fixture", {
 					handler: async (_args, context) => {
+						const escalated = config.questionsEscalate
+							? new Promise<void>((resolve) => setTimeout(resolve, 10))
+							: undefined;
 						const result = await context.ui.questions(
 							[
 								{
@@ -240,7 +244,13 @@ export async function configureRpcResources(
 									multiSelect: false,
 								},
 							],
-							{ blocking: true, toolCallId: "tool-42", timeout: config.questionsTimeout, ...(config.questionsReview ? { review: "supervisor" as const } : {}) },
+							{
+								blocking: true,
+								toolCallId: "tool-42",
+								timeout: config.questionsTimeout,
+								...(config.questionsReview ? { review: "supervisor" as const } : {}),
+								...(escalated ? { escalated } : {}),
+							},
 						);
 						writeFileSync(join(root, "questions-report.json"), JSON.stringify(result));
 					},

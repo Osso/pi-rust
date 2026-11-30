@@ -17,7 +17,7 @@ async function main(): Promise<void> {
 		const request = JSON.parse(line);
 		const cwd = request.root;
 		if (request.operation === "legacy_model") {
-			const { createFauxCore } = await load(
+			const { createFauxCore, fauxAssistantMessage } = await load(
 				"../../../ai/src/providers/faux.ts",
 			);
 			const faux = createFauxCore({
@@ -36,7 +36,16 @@ async function main(): Promise<void> {
 				defaultModel: "preferred",
 			});
 			const manager = SessionManager.inMemory(cwd);
-			manager.appendModelChange("faux", "historical");
+			if (request.assistant === true) {
+				manager.appendMessage({
+					...fauxAssistantMessage("First answer", { timestamp: 1 }),
+					api: faux.api,
+					provider: "faux",
+					model: "historical",
+				});
+			} else {
+				manager.appendModelChange("faux", "historical");
+			}
 			const resourceLoader = new DefaultResourceLoader({
 				cwd,
 				agentDir: cwd,
@@ -50,8 +59,16 @@ async function main(): Promise<void> {
 				settingsManager: settings,
 				resourceLoader,
 			});
+			let requestModel: string | null = null;
+			faux.setResponses([
+				(_context: unknown, _options: unknown, _state: unknown, model: { id: string }) => {
+					requestModel = model.id;
+					return fauxAssistantMessage("Second answer");
+				},
+			]);
+			await session.prompt("second question");
 			process.stdout.write(
-				`${JSON.stringify({ id: request.id, model: session.model.id, fallback: modelFallbackMessage ?? null })}\n`,
+				`${JSON.stringify({ id: request.id, model: session.model.id, fallback: modelFallbackMessage ?? null, requestModel })}\n`,
 			);
 			await session.dispose();
 			continue;

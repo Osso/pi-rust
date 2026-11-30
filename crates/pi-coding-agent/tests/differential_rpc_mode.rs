@@ -147,6 +147,45 @@ impl Session {
 }
 
 #[test]
+fn rpc_missing_transcript_model_error_and_recovery_match_frozen() {
+    const ERROR: &str = "Could not restore model faux/retired: it is not in the model registry. Select a model.";
+    let (mut session, _root) = Session::start_with(&[("PI_HARNESS_TRANSCRIPT_MODEL", "retired")]);
+    let (source, native) = session.command(json!({"id":"state","type":"get_state"}));
+    session.assert_same(&source, &native);
+    let response: Value = serde_json::from_str(&source).unwrap();
+    assert_eq!(response["success"], true);
+    assert_eq!(response["data"]["modelError"], ERROR);
+    assert!(response["data"].get("model").is_none());
+
+    let (source, native) = session.command(json!({"id":"blocked","type":"prompt","message":"second question"}));
+    session.assert_same(&source, &native);
+    assert_eq!(
+        serde_json::from_str::<Value>(&source).unwrap(),
+        json!({
+            "id":"blocked","type":"response","command":"prompt","success":false,"error":ERROR
+        })
+    );
+
+    let (source, native) =
+        session.command(json!({"id":"select","type":"set_model","provider":"faux","modelId":"faux-1"}));
+    session.assert_same(&source, &native);
+    assert_eq!(serde_json::from_str::<Value>(&source).unwrap()["success"], true);
+    let (source, native) = session.command(json!({"id":"selected","type":"get_state"}));
+    session.assert_same(&source, &native);
+    let state: Value = serde_json::from_str(&source).unwrap();
+    assert_eq!(state["data"]["model"]["id"], "faux-1");
+    assert!(state["data"].get("modelError").is_none());
+
+    let (source, native) = session.command(json!({"id":"accepted","type":"prompt","message":"second question"}));
+    session.assert_same(&source, &native);
+    assert_eq!(serde_json::from_str::<Value>(&source).unwrap()["success"], true);
+    let settled = |line: &str| line.contains("\"type\":\"agent_settled\"");
+    let source = session.ts.wait_for(settled);
+    let native = session.rust.wait_for(settled);
+    session.assert_same(&source, &native);
+}
+
+#[test]
 fn repin5_rpc_detachment_idle_matches_frozen() {
     let (mut session, _root) = Session::start();
     let (source, native) = session.command(json!({"id":"detach","type":"detach_running_tool"}));
@@ -1312,6 +1351,47 @@ fn rpc_supervisor_question_review_matches_frozen_dialog_wire() {
                 .to_string(),
         );
     }
+    let (source, native) = session.response("question");
+    session.assert_same(&source, &native);
+}
+
+#[test]
+fn rpc_supervisor_escalation_updates_the_open_dialog_like_frozen() {
+    let (mut session, _root) = Session::start_with(&[(
+        "PI_HARNESS_RPC_FIXTURE",
+        r#"{"questionsProbe":true,"questionsReview":true,"questionsEscalate":true}"#,
+    )]);
+    session.send_both(r#"{"id":"question","type":"prompt","message":"/rpc-questions-fixture"}"#);
+    let is_request = |line: &str| {
+        serde_json::from_str::<Value>(line)
+            .is_ok_and(|value| value["type"] == "extension_ui_request" && value["method"] == "questions")
+    };
+    let source_request = session.ts.wait_for(is_request);
+    let native_request = session.rust.wait_for(is_request);
+    session.assert_same(&source_request, &native_request);
+
+    let is_escalation = |line: &str| {
+        serde_json::from_str::<Value>(line)
+            .is_ok_and(|value| value["type"] == "extension_ui_update" && value["review"] == "escalated")
+    };
+    let source_update = session.ts.wait_for(is_escalation);
+    let native_update = session.rust.wait_for(is_escalation);
+    session.assert_same(&source_update, &native_update);
+
+    let source_request: Value = serde_json::from_str(&source_request).expect("source questions request");
+    let native_request: Value = serde_json::from_str(&native_request).expect("native questions request");
+    let source_update: Value = serde_json::from_str(&source_update).expect("source escalation update");
+    let native_update: Value = serde_json::from_str(&native_update).expect("native escalation update");
+    assert_eq!(source_update["id"], source_request["id"]);
+    assert_eq!(native_update["id"], native_request["id"]);
+    session.ts.send(
+        &json!({"type":"extension_ui_response","id":source_request["id"],"answers":{"Favorite color?":"Blue"}})
+            .to_string(),
+    );
+    session.rust.send(
+        &json!({"type":"extension_ui_response","id":native_request["id"],"answers":{"Favorite color?":"Blue"}})
+            .to_string(),
+    );
     let (source, native) = session.response("question");
     session.assert_same(&source, &native);
 }

@@ -6,7 +6,7 @@ The question center reads and updates agent questions and user questions through
 
 ### Stored questions
 
-- [x] List agent and user questions newest first, preserve optional fields, and address entries as `a<id>` or `u<id>`.
+- [x] List agent and user questions newest first, preserve optional fields, and address entries as `a<id>` or `u<id>`. Agent entries include `inbox`, true only when the request payload contains literal `inbox: true`.
 - [x] Include each agent question's `toolCallId` from its reply route or `a<id>` fallback, and set `blocking` only when stored as literal `true`.
 - [x] Read an entry by reference and reject invalid, missing, or wrong-kind references.
 - [x] Answer an open agent question, revise an answered question, or answer a cancelled question late; require a nonblank answer for every exact question key.

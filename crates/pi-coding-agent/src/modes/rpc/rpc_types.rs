@@ -453,6 +453,8 @@ pub struct RpcSessionSummary {
 pub struct RpcSessionState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<Model>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_error: Option<JsString>,
     pub thinking_level: ThinkingLevel,
     pub is_streaming: bool,
     pub is_compacting: bool,
@@ -497,6 +499,14 @@ pub struct RpcExtensionUiDismiss {
     #[serde(rename = "type")]
     pub kind: &'static str,
     pub id: JsString,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RpcExtensionUiUpdate {
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub id: JsString,
+    pub review: &'static str,
 }
 
 /// `type` discriminator of an RPC response line.

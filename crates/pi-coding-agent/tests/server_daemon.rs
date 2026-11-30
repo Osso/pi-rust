@@ -130,6 +130,38 @@ async fn daemon_request(
     .expect("daemon responds")
 }
 
+async fn daemon_request_with_event(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    request: serde_json::Value,
+    matches_event: impl Fn(&serde_json::Value) -> bool,
+) -> (serde_json::Value, serde_json::Value) {
+    client
+        .get_mut()
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        let mut response = None;
+        let mut event = None;
+        while response.is_none() || event.is_none() {
+            let mut line = String::new();
+            assert_ne!(client.read_line(&mut line).await.unwrap(), 0);
+            let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if frame["type"] == "response" && frame["id"] == request["id"] {
+                response = Some(frame);
+            } else if matches_event(&frame) {
+                event = Some(frame);
+            }
+        }
+        (
+            response.expect("daemon response"),
+            event.expect("matching daemon event"),
+        )
+    })
+    .await
+    .expect("daemon response and event arrive")
+}
+
 fn daemon_data(response: serde_json::Value) -> serde_json::Value {
     assert_eq!(response["success"], true, "{response}");
     response["data"].clone()
@@ -729,23 +761,26 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
         let questions = list["questions"].as_array().unwrap();
         assert_eq!(questions.len(), 1, "{questions:?}");
         assert_eq!(questions[0]["review"], expected_review);
-        if supervisor_host == Some("local") {
-            let escalated_id = assert_one_escalated_inbox_entry(&fixture, &mut inbox, &session, &question_id).await;
-            let answered = daemon_data(daemon_request(&mut client, json!({"id":"answer-stored","type":"answer_question","questionId":escalated_id,"answers":{"Answered here?":"Yes"}})).await);
-            assert_eq!(answered["delivery"], "delivered");
-        } else {
-            daemon_rpc(
-                &mut client,
-                &session,
-                json!({"type":"extension_ui_response","id":dialog["id"],"answers":{"Answered here?":"Yes"}}),
-            )
-            .await;
-        }
+        answer_question_dialog(
+            &fixture,
+            &mut inbox,
+            &mut client,
+            &session,
+            &question_id,
+            &dialog["id"],
+            supervisor_host,
+        )
+        .await;
         let changed = daemon_event(&mut inbox, |event| {
             event["question"]["questionId"] == question_id && event["question"]["state"] != "pending"
         })
         .await;
-        assert_eq!(changed["question"]["review"], expected_review);
+        let expected_final_review = if supervisor_host == Some("local") {
+            "escalated"
+        } else {
+            expected_review
+        };
+        assert_eq!(changed["question"]["review"], expected_final_review);
         let (request, context) = provider.request().await;
         assert!(context.to_string().contains("Answered here?"));
         reply_with_tool(
@@ -759,15 +794,278 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
         daemon_event(&mut client, |event| event["event"]["type"] == "agent_end").await;
         let list = daemon_data(daemon_request(&mut inbox, json!({"id":"list","type":"list_questions"})).await);
         assert_eq!(list["questions"], json!([]));
-        if supervisor_host == Some("local-review") {
-            use pi_coding_agent::core::session_control_db::{SupervisorRequestStatus, read_supervisor_request};
-            let store = read_supervisor_request(fixture.db(), 1).unwrap().unwrap();
-            assert_eq!(store.status, SupervisorRequestStatus::Cancelled);
+        if matches!(supervisor_host, Some("local" | "local-review")) {
+            assert_supervisor_question_answer_recorded(&fixture);
         }
         drop(client);
         drop(inbox);
         fixture.stop(&mut server).await;
     }
+}
+
+async fn answer_question_dialog(
+    fixture: &RealDaemonFixture,
+    inbox: &mut tokio::io::BufReader<UnixStream>,
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+    question_id: &serde_json::Value,
+    dialog_id: &serde_json::Value,
+    supervisor_host: Option<&str>,
+) {
+    use serde_json::json;
+    if supervisor_host == Some("local") {
+        assert_escalated_dialog_is_the_only_listed_question(fixture, inbox, client, session, question_id, dialog_id)
+            .await;
+        let answered = daemon_data(daemon_request(client, json!({"id":"answer-direct","type":"answer_question","questionId":question_id,"answers":{"Answered here?":"Yes"}})).await);
+        assert_eq!(answered["delivery"], "accepted");
+    } else {
+        daemon_rpc(
+            client,
+            session,
+            json!({"type":"extension_ui_response","id":dialog_id,"answers":{"Answered here?":"Yes"}}),
+        )
+        .await;
+    }
+}
+
+fn assert_supervisor_question_answer_recorded(fixture: &RealDaemonFixture) {
+    use pi_coding_agent::core::session_control_db::{SupervisorRequestStatus, read_supervisor_request};
+    let stored = read_supervisor_request(fixture.db(), 1).unwrap().unwrap();
+    assert_eq!(stored.status, SupervisorRequestStatus::Cancelled);
+    let response = stored.response.expect("local dialog answer is recorded");
+    assert_eq!(
+        response.get("kind").and_then(pi_js_compat::js_json::JsValue::as_string),
+        Some(&"answer".into())
+    );
+    assert_eq!(
+        response
+            .get("answeredBy")
+            .and_then(pi_js_compat::js_json::JsValue::as_string),
+        Some(&"local".into())
+    );
+    let answer = response
+        .get("answers")
+        .and_then(|answers| answers.get("Answered here?"))
+        .expect("local answer is stored");
+    assert_eq!(
+        answer.get("answer"),
+        Some(&pi_js_compat::js_json::JsValue::String("Yes".into()))
+    );
+    assert_eq!(answer.get("reason"), Some(&JsValue::String("".into())));
+}
+
+#[tokio::test]
+async fn late_attaching_client_receives_pending_secret_dialog_and_answer_removes_it() {
+    use serde_json::json;
+    const SECRET: &str = "late-attach-secret-97e2";
+
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let destination = fixture.path("work/deploy.token");
+    let prompt = "Store the deployment token.";
+    daemon_rpc(&mut client, &session, json!({"type":"prompt","message":prompt})).await;
+    let (request, context) = provider.request().await;
+    assert!(context.to_string().contains(prompt));
+    let detached = daemon_request(
+        &mut client,
+        json!({"id":"detach-before-dialog","type":"detach_session","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"]}),
+    )
+    .await;
+    assert_eq!(detached["success"], true);
+    reply_with_tool(
+        request,
+        "secret-call",
+        "ask_secret",
+        json!({"path":destination.display().to_string(),"label":"Deploy token"}),
+        None,
+    )
+    .await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), provider.request())
+            .await
+            .is_err(),
+        "ask_secret must wait for its pending input dialog"
+    );
+
+    let socket_path = fixture.path("runtime/pi/server.sock");
+    let mut late_client = tokio::io::BufReader::new(UnixStream::connect(&socket_path).await.unwrap());
+    let attached = attach_until_pending_dialog(&mut late_client, &session).await;
+    let dialogs = attached["snapshot"]["pending_dialogs"].clone();
+    assert_eq!(dialogs.as_array().expect("pending dialog list").len(), 1);
+    assert_eq!(dialogs[0]["type"], "extension_ui_request");
+    assert_eq!(dialogs[0]["method"], "input");
+    assert_eq!(dialogs[0]["title"], "Deploy token");
+    assert_eq!(dialogs[0]["secret"], true);
+
+    let mut source = oracle::TsOracle::spawn(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+    );
+    let expected_dialogs = source_pending_dialog_snapshot(&mut source, &fixture, &session, "control", &dialogs);
+    assert_eq!(dialogs, expected_dialogs);
+    daemon_rpc(
+        &mut late_client,
+        &session,
+        json!({"type":"extension_ui_response","id":dialogs[0]["id"],"value":SECRET}),
+    )
+    .await;
+    let (follow_up, context) = provider.request().await;
+    assert!(context.to_string().contains("Saved secret to"));
+    assert_eq!(std::fs::read_to_string(&destination).unwrap(), format!("{SECRET}\n"));
+    reply_with_tool(
+        follow_up,
+        "finish",
+        "end_turn",
+        json!({"reason":"secret saved"}),
+        Some("Saved."),
+    )
+    .await;
+    daemon_event(&mut late_client, |frame| frame["event"]["type"] == "agent_end").await;
+
+    let mut observer = tokio::io::BufReader::new(UnixStream::connect(socket_path).await.unwrap());
+    let observed = daemon_data(
+        daemon_request(
+            &mut observer,
+            json!({"id":"attach-after-answer","type":"attach_session","sessionId":session["sessionId"],"mode":"observe"}),
+        )
+        .await,
+    );
+    let remaining = observed["snapshot"]["pending_dialogs"].clone();
+    assert_eq!(remaining, json!([]));
+    assert_eq!(
+        remaining,
+        source_pending_dialog_snapshot(&mut source, &fixture, &session, "observe", &remaining)
+    );
+    drop((observer, late_client, client));
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn dismissed_dialog_is_not_replayed_to_a_late_attacher() {
+    use serde_json::json;
+
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    daemon_rpc(
+        &mut client,
+        &session,
+        json!({"type":"prompt","message":"Request a secret."}),
+    )
+    .await;
+    let (request, _) = provider.request().await;
+    reply_with_tool(
+        request,
+        "dismissed-secret-call",
+        "ask_secret",
+        json!({"path":fixture.path("work/never.token").display().to_string(),"label":"Deploy token"}),
+        None,
+    )
+    .await;
+    let dialog = daemon_event(&mut client, |frame| frame["event"]["method"] == "input").await["event"].clone();
+    let (aborted, dismissed) = daemon_request_with_event(
+        &mut client,
+        json!({
+            "id":"abort-dismissed-dialog",
+            "type":"session_rpc",
+            "sessionId":session["sessionId"],
+            "runtimeInstanceId":session["runtimeInstanceId"],
+            "command":{"type":"abort"}
+        }),
+        |frame| {
+            frame["type"] == "session_event"
+                && frame["event"]["type"] == "extension_ui_dismiss"
+                && frame["event"]["id"] == dialog["id"]
+        },
+    )
+    .await;
+    assert_eq!(aborted["success"], true);
+    assert_eq!(dismissed["event"]["id"], dialog["id"]);
+
+    let socket_path = fixture.path("runtime/pi/server.sock");
+    let mut observer = tokio::io::BufReader::new(UnixStream::connect(&socket_path).await.unwrap());
+    let observed = daemon_data(
+        daemon_request(
+            &mut observer,
+            json!({"id":"attach-after-dismiss","type":"attach_session","sessionId":session["sessionId"],"mode":"observe"}),
+        )
+        .await,
+    );
+    let remaining = observed["snapshot"]["pending_dialogs"].clone();
+    assert_eq!(remaining, json!([]));
+    let mut source = oracle::TsOracle::spawn(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+    );
+    assert_eq!(
+        remaining,
+        source_pending_dialog_snapshot(&mut source, &fixture, &session, "observe", &remaining)
+    );
+    drop((observer, client));
+    fixture.stop(&mut server).await;
+}
+
+async fn attach_until_pending_dialog(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+) -> serde_json::Value {
+    use serde_json::json;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut attempt = 0;
+    loop {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "pending dialog was not in an attach snapshot"
+        );
+        attempt += 1;
+        let data = daemon_data(
+            daemon_request(
+                client,
+                json!({"id":format!("attach-late-{attempt}"),"type":"attach_session","sessionId":session["sessionId"],"mode":"control"}),
+            )
+            .await,
+        );
+        if data["snapshot"]["pending_dialogs"]
+            .as_array()
+            .is_some_and(|dialogs| !dialogs.is_empty())
+        {
+            return data;
+        }
+        let detached = daemon_request(
+            client,
+            json!({"id":format!("detach-late-{attempt}"),"type":"detach_session","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"]}),
+        )
+        .await;
+        assert_eq!(detached["success"], true);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn source_pending_dialog_snapshot(
+    source: &mut oracle::TsOracle,
+    fixture: &RealDaemonFixture,
+    session: &serde_json::Value,
+    mode: &str,
+    pending_dialogs: &serde_json::Value,
+) -> serde_json::Value {
+    use serde_json::json;
+    let response = source.request(&json!({
+        "id":1,
+        "frame":{"id":"attach-fixture","type":"attach_session","sessionId":session["sessionId"],"mode":mode},
+        "worker":{
+            "sessionId":session["sessionId"],
+            "runtimeInstanceId":session["runtimeInstanceId"],
+            "sessionPath":session["sessionPath"],
+            "cwd":fixture.path("work").display().to_string(),
+            "attachmentMode":mode,
+            "pendingDialogs":pending_dialogs,
+            "rpcResponses":["get_state","get_messages","get_agents"]
+        }
+    }));
+    response["result"]["responses"][0]["data"]["snapshot"]["pending_dialogs"].clone()
 }
 
 fn configure_supervisor_fixture(fixture: &RealDaemonFixture, host: &str) {
@@ -782,17 +1080,23 @@ fn configure_supervisor_fixture(fixture: &RealDaemonFixture, host: &str) {
     std::fs::write(path, settings.to_string()).unwrap();
 }
 
-async fn assert_one_escalated_inbox_entry(
+async fn assert_escalated_dialog_is_the_only_listed_question(
     fixture: &RealDaemonFixture,
     inbox: &mut tokio::io::BufReader<UnixStream>,
+    client: &mut tokio::io::BufReader<UnixStream>,
     session: &serde_json::Value,
     direct_id: &serde_json::Value,
-) -> serde_json::Value {
-    use pi_coding_agent::core::session_control_db::{claim_next_supervisor_request, complete_supervisor_request};
+    dialog_id: &serde_json::Value,
+) {
+    use pi_coding_agent::core::session_control_db::{
+        SupervisorReplyRoute, claim_next_supervisor_request, complete_supervisor_request,
+    };
+    use pi_coding_agent::supervisor::mail::send_supervisor_reply;
     use serde_json::json;
     let db = fixture.db();
     let claim = "test-claim".into();
     let request = claim_next_supervisor_request(&db, &claim).unwrap().unwrap();
+    assert!(request.payload.get("inbox").is_none());
     complete_supervisor_request(
         &db,
         request.id,
@@ -800,22 +1104,57 @@ async fn assert_one_escalated_inbox_entry(
         &json!({"kind":"escalate","reason":"Ask the user"}).into(),
     )
     .unwrap();
+    let reply_to = request.reply_to.as_ref().expect("question stores its reply route");
+    let route: SupervisorReplyRoute = pi_js_compat::js_json::from_value(reply_to).expect("decode question reply route");
+    let reply = pi_js_compat::js_json::parse_lossless(
+        json!({"requestKind":"question","response":{"kind":"escalate","reason":"Ask the user"}}).to_string(),
+    )
+    .expect("serialize Supervisor reply")
+    .as_object()
+    .expect("Supervisor reply is an object")
+    .clone();
+    send_supervisor_reply(&db, &"fixture-supervisor".into(), &route, &reply).unwrap();
+
+    let update = tokio::time::timeout(
+        Duration::from_secs(10),
+        daemon_event(client, |event| event["event"]["type"] == "extension_ui_update"),
+    )
+    .await
+    .expect("RPC escalation update reaches the session client");
+    assert_eq!(
+        update["event"],
+        json!({"type":"extension_ui_update","id":dialog_id,"review":"escalated"})
+    );
+    let changed = tokio::time::timeout(
+        Duration::from_secs(10),
+        daemon_event(inbox, |event| {
+            event["type"] == "question_updated"
+                && event["question"]["questionId"].as_str() == direct_id.as_str()
+                && event["question"]["review"] == "escalated"
+        }),
+    )
+    .await
+    .expect("server publishes the escalated direct-question summary");
+    assert_eq!(changed["question"]["sessionId"], session["sessionId"]);
+
     let list = daemon_data(daemon_request(inbox, json!({"id":"list","type":"list_questions"})).await);
     let questions = list["questions"].as_array().unwrap();
-    assert_eq!(questions.len(), 2);
-    let visible: Vec<_> = questions
-        .iter()
-        .filter(|question| question["review"] != "supervisor")
-        .collect();
-    assert_eq!(visible.len(), 1);
-    assert_eq!(visible[0]["review"], "escalated");
-    assert_eq!(visible[0]["sessionId"], session["sessionId"]);
-    assert!(
-        questions
-            .iter()
-            .any(|q| &q["questionId"] == direct_id && q["review"] == "supervisor")
-    );
-    visible[0]["questionId"].clone()
+    assert_eq!(questions.len(), 1, "{questions:?}");
+    assert_eq!(questions[0]["questionId"].as_str(), direct_id.as_str());
+    assert_eq!(questions[0]["review"], "escalated");
+    assert_eq!(questions[0]["sessionId"], session["sessionId"]);
+    let stored_answer = daemon_request(
+        client,
+        json!({
+            "id":"answer-store",
+            "type":"answer_question",
+            "questionId":format!("a{}",request.id),
+            "answers":{"Answered here?":"No"}
+        }),
+    )
+    .await;
+    assert_eq!(stored_answer["success"], false);
+    assert_eq!(stored_answer["error"]["code"], "not_found");
 }
 
 #[tokio::test]

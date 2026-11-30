@@ -52,7 +52,8 @@ use crate::modes::interactive::interactive_mode::SteerMultiAgent;
 use crate::modes::rpc::jsonl::{JsonlLineReader, attach_jsonl_line_reader_with_end, serialize_json_line};
 use crate::modes::rpc::rpc_types::{
     ExtensionUiRequestTag, RpcAgentUpdatedEvent, RpcExtensionUiDismiss, RpcExtensionUiRequest,
-    RpcExtensionUiRequestPayload, RpcResponse, RpcSessionState, RpcSlashCommand, RpcWorkingStatusEvent,
+    RpcExtensionUiRequestPayload, RpcExtensionUiUpdate, RpcResponse, RpcSessionState, RpcSlashCommand,
+    RpcWorkingStatusEvent,
 };
 use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
 use crate::utils::shell::{kill_tracked_detached_children, shutdown_signals, signal_exit_code};
@@ -82,6 +83,10 @@ impl DialogBroker {
 
     fn input_closed(&self) -> bool {
         self.input_closed.load(Ordering::SeqCst)
+    }
+
+    fn is_pending(&self, id: &str) -> bool {
+        lock(&self.pending).contains_key(id)
     }
 
     fn register(&self, id: String, sender: PendingSender) {
@@ -153,6 +158,14 @@ struct RpcState {
 impl RpcState {
     fn current_session(&self) -> AgentSession {
         lock(&self.session).clone()
+    }
+
+    fn model_error(&self, session: &AgentSession) -> Option<JsString> {
+        if session.has_model() {
+            None
+        } else {
+            self.runtime.model_fallback_message()
+        }
     }
 
     fn clear_subscriptions(&self) {
@@ -329,9 +342,14 @@ fn to_session_streaming_behavior(behavior: crate::core::extensions::types::Strea
     }
 }
 
-fn session_state(session: &AgentSession, extension_statuses: &JsObject) -> RpcSessionState {
+fn session_state(
+    session: &AgentSession,
+    extension_statuses: &JsObject,
+    model_error: Option<JsString>,
+) -> RpcSessionState {
     RpcSessionState {
-        model: Some(session.model()),
+        model: model_error.is_none().then(|| session.model()),
+        model_error,
         thinking_level: session.thinking_level(),
         is_streaming: session.is_streaming(),
         is_compacting: session.is_compacting(),
@@ -1096,16 +1114,16 @@ where
     P: FnOnce(&JsValue) -> T,
     F: Fn(&JsValue),
 {
-    let (signal, timeout) = match opts {
-        Some(opts) => (opts.signal, opts.timeout),
-        None => (None, None),
+    let (signal, timeout, escalated) = match opts {
+        Some(opts) => (opts.signal, opts.timeout, opts.escalated),
+        None => (None, None, None),
     };
     if signal.as_ref().is_some_and(AbortSignal::aborted) || dialogs.input_closed() {
         return Ok(default);
     }
 
     let id = random_uuid()?;
-    let (sender, receiver) = oneshot::channel();
+    let (sender, mut receiver) = oneshot::channel();
     dialogs.register(id.clone(), sender);
     let abort_subscription = subscribe_dialog_abort(dialogs, &id, signal.as_ref());
     let timer = schedule_dialog_timeout(dialogs, &id, timeout);
@@ -1116,9 +1134,29 @@ where
     };
     emit(&js_json::to_value(&request).expect("extension UI request must serialize"));
 
-    let response = receiver
-        .await
-        .expect("pending dialog retains its sender until settlement");
+    let response = if let Some(escalated) = escalated {
+        let notified = escalated.notified();
+        tokio::pin!(notified);
+        tokio::select! {
+            response = &mut receiver => response,
+            _ = &mut notified => {
+                if dialogs.is_pending(&id) {
+                    let update = RpcExtensionUiUpdate {
+                        kind: "extension_ui_update",
+                        id: id.clone().into(),
+                        review: "escalated",
+                    };
+                    let update = js_json::to_value(&update)
+                        .map_err(|error| CallbackError::new(error.to_string()))?;
+                    emit(&update);
+                }
+                receiver.await
+            }
+        }
+    } else {
+        receiver.await
+    }
+    .expect("pending dialog retains its sender until settlement");
     drop(abort_subscription);
     if let Some(timer) = timer {
         timer.abort();

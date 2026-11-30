@@ -293,10 +293,20 @@ async function main(): Promise<void> {
 		cwd,
 		sessionDir,
 	);
+	const transcriptModel = optionalEnv("PI_HARNESS_TRANSCRIPT_MODEL");
+	if (transcriptModel !== undefined) {
+		sessionManager.appendMessage({
+			...ai.fauxAssistantMessage("First answer", { timestamp: 1 }),
+			api: "faux",
+			provider: "faux",
+			model: transcriptModel,
+		});
+	}
+	const explicitModel = transcriptModel === undefined ? faux.getModel() : undefined;
 	const created = await servicesModule.createAgentSessionFromServices({
 		services,
 		sessionManager,
-		model: faux.getModel(),
+		model: explicitModel,
 		thinkingLevel: "off",
 		tools: harnessTools(),
 		customTools: [endTurnTool() as never],
@@ -331,7 +341,7 @@ async function main(): Promise<void> {
 		const nextSession = await servicesModule.createAgentSessionFromServices({
 			services: nextServices,
 			sessionManager: options.sessionManager,
-			model: faux.getModel(),
+			model: explicitModel,
 			thinkingLevel: "off",
 			tools: harnessTools(),
 			customTools: [endTurnTool() as never],
@@ -369,6 +379,7 @@ async function main(): Promise<void> {
 		services,
 		createRuntime,
 		runtimeDiagnostics,
+		created.modelFallbackMessage,
 	);
 
 	// main.ts:1294 initializes the theme for every app mode before running it.

@@ -33,7 +33,7 @@ use crate::core::resource_loader::{
     DefaultResourceLoader, DefaultResourceLoaderOptions, InlineExtension, ResourceLoader,
 };
 use crate::core::rules_scope::RulesScope;
-use crate::core::session_manager::{SessionManager, get_default_session_dir};
+use crate::core::session_manager::{SessionManager, SessionModel, get_default_session_dir};
 use crate::core::settings_manager::SettingsManager;
 use crate::core::tools::DEFAULT_ACTIVE_TOOL_NAMES;
 use crate::utils::paths::{PathInputOptions, node_join, resolve_path};
@@ -191,6 +191,7 @@ async fn create_agent_session_internal(
         &settings_manager,
         &session_manager,
         &model_registry,
+        existing_session.model.as_ref(),
         has_existing_session,
     )
     .await?;
@@ -378,11 +379,116 @@ async fn load_session_resources(
     })
 }
 
+fn restore_session_model(
+    model_registry: &ModelRegistry,
+    session_model: &SessionModel,
+) -> Result<(Option<Model>, Option<JsString>), CallbackError> {
+    let label = pi_js_compat::js_format!("{}/{}", &session_model.provider, &session_model.model_id);
+    let Some(model) = model_registry.find(&session_model.provider, &session_model.model_id) else {
+        return Ok((
+            None,
+            Some(pi_js_compat::js_format!(
+                "Could not restore model {}: it is not in the model registry. Select a model.",
+                label
+            )),
+        ));
+    };
+    if !model_registry.has_configured_auth(&model)? {
+        return Ok((
+            None,
+            Some(pi_js_compat::js_format!(
+                "Could not restore model {}: its provider has no configured auth or is disabled. Select a model.",
+                label
+            )),
+        ));
+    }
+    Ok((Some(model), None))
+}
+
+fn build_initial_model_options(
+    settings_manager: &Mutex<SettingsManager>,
+    has_existing_session: bool,
+) -> Result<FindInitialModelOptions, CallbackError> {
+    let settings = lock(settings_manager);
+    Ok(FindInitialModelOptions {
+        scoped_models: Vec::new(),
+        is_continuing: has_existing_session,
+        default_provider: settings
+            .get_default_provider()
+            .map(|value| {
+                value
+                    .to_utf8()
+                    .map_err(|_| JsString::from("Default provider ID contains unpaired UTF-16 units"))
+            })
+            .transpose()?,
+        default_model_id: settings
+            .get_default_model()
+            .map(|value| {
+                value
+                    .to_utf8()
+                    .map_err(|_| JsString::from("Default model ID contains unpaired UTF-16 units"))
+            })
+            .transpose()?,
+        default_thinking_level: settings.get_default_thinking_level(),
+        ..Default::default()
+    })
+}
+
+async fn select_session_model(
+    explicit_model: Option<Model>,
+    saved_model: Option<SessionModel>,
+    settings_manager: &Mutex<SettingsManager>,
+    model_registry: &ModelRegistry,
+    has_existing_session: bool,
+) -> Result<(Option<Model>, Option<JsString>), CallbackError> {
+    if let Some(model) = explicit_model {
+        return Ok((Some(model), None));
+    }
+    if let Some(session_model) = saved_model {
+        return restore_session_model(model_registry, &session_model);
+    }
+
+    let options = build_initial_model_options(settings_manager, has_existing_session)?;
+    let result = find_initial_model(&options, model_registry).await?;
+    let fallback_message = if result.model.is_none() {
+        Some(match result.fallback_message {
+            Some(message) => message,
+            None => format_no_models_available_message().map_err(CallbackError::from)?,
+        })
+    } else {
+        None
+    };
+    Ok((result.model, fallback_message))
+}
+
+fn resolve_session_thinking_level(
+    options: &CreateAgentSessionOptions,
+    persisted_level: Option<&JsString>,
+    default_level: Option<ThinkingLevel>,
+    model: Option<&Model>,
+) -> ThinkingLevel {
+    let persisted_level =
+        persisted_level.and_then(|level| serde_json::from_value::<ThinkingLevel>(serde_json::json!(level)).ok());
+    let thinking_level = options
+        .thinking_level
+        .or(persisted_level)
+        .or(default_level)
+        .unwrap_or(DEFAULT_THINKING_LEVEL);
+    match model {
+        Some(model) => thinking_level_from_model(pi_ai::models::clamp_thinking_level(
+            model,
+            model_thinking_level(thinking_level),
+        )),
+        None => ThinkingLevel::Off,
+    }
+}
+
 async fn resolve_session_model(
     options: &CreateAgentSessionOptions,
     settings_manager: &Mutex<SettingsManager>,
     session_manager: &SessionManager,
     model_registry: &ModelRegistry,
+    existing_session_model: Option<&SessionModel>,
     has_existing_session: bool,
 ) -> Result<(Option<Model>, ThinkingLevel, Option<JsString>), CallbackError> {
     let persisted_settings = session_manager
@@ -394,89 +500,33 @@ async fn resolve_session_model(
             .and_then(|settings| settings.sandbox_profile),
     );
 
-    let mut model = options.model.clone();
-    let mut model_fallback_message: Option<JsString> = None;
-
     let saved_model = persisted_settings
         .as_ref()
         .and_then(|settings| settings.model.as_ref())
-        .map(|model| (model.provider.clone(), model.model_id.clone()));
-    if model.is_none()
-        && let Some((saved_provider, saved_model_id)) = saved_model
-    {
-        let restored = model_registry.find(&saved_provider, &saved_model_id);
-        if let Some(restored) = restored
-            && model_registry.has_configured_auth(&restored)?
-        {
-            model = Some(restored);
-        }
-        if model.is_none() {
-            model_fallback_message = Some(pi_js_compat::js_format!(
-                "Could not restore model {}/{}",
-                &saved_provider,
-                &saved_model_id
-            ));
-        }
-    }
-
-    if model.is_none() {
-        let initial_model_options = {
-            let settings = lock(settings_manager);
-            FindInitialModelOptions {
-                scoped_models: Vec::new(),
-                is_continuing: has_existing_session,
-                default_provider: settings
-                    .get_default_provider()
-                    .map(|value| {
-                        value
-                            .to_utf8()
-                            .map_err(|_| JsString::from("Default provider ID contains unpaired UTF-16 units"))
-                    })
-                    .transpose()?,
-                default_model_id: settings
-                    .get_default_model()
-                    .map(|value| {
-                        value
-                            .to_utf8()
-                            .map_err(|_| JsString::from("Default model ID contains unpaired UTF-16 units"))
-                    })
-                    .transpose()?,
-                default_thinking_level: settings.get_default_thinking_level(),
-                ..Default::default()
-            }
-        };
-        let result = find_initial_model(&initial_model_options, model_registry).await?;
-        model = result.model;
-        match &model {
-            Some(model) => {
-                if let Some(message) = model_fallback_message.as_mut() {
-                    *message = message.clone() + pi_js_compat::js_format!(". Using {}/{}", &model.provider, &model.id);
-                }
-            }
-            None => {
-                model_fallback_message =
-                    Some(format_no_models_available_message().map_err(pi_ai::request::CallbackError::from)?)
-            }
-        }
-    }
+        .map(|model| SessionModel {
+            provider: model.provider.clone(),
+            model_id: model.model_id.clone(),
+        })
+        .or_else(|| existing_session_model.cloned());
+    let (model, model_fallback_message) = select_session_model(
+        options.model.clone(),
+        saved_model,
+        settings_manager,
+        model_registry,
+        has_existing_session,
+    )
+    .await?;
 
     let default_thinking_level = lock(settings_manager).get_default_thinking_level();
     let persisted_thinking_level = persisted_settings
         .as_ref()
-        .and_then(|settings| settings.thinking_level.as_ref())
-        .and_then(|level| serde_json::from_value::<ThinkingLevel>(serde_json::json!(level)).ok());
-    let mut thinking_level = options
-        .thinking_level
-        .or(persisted_thinking_level)
-        .or(default_thinking_level)
-        .unwrap_or(DEFAULT_THINKING_LEVEL);
-    thinking_level = match &model {
-        Some(model) => thinking_level_from_model(pi_ai::models::clamp_thinking_level(
-            model,
-            model_thinking_level(thinking_level),
-        )),
-        None => ThinkingLevel::Off,
-    };
+        .and_then(|settings| settings.thinking_level.as_ref());
+    let thinking_level = resolve_session_thinking_level(
+        options,
+        persisted_thinking_level,
+        default_thinking_level,
+        model.as_ref(),
+    );
 
     Ok((model, thinking_level, model_fallback_message))
 }

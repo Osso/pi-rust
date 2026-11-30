@@ -8,7 +8,7 @@ type DirectQuestion = {
 	blocking: boolean;
 	createdAt: string;
 	questions: unknown[];
-	review: "none" | "supervisor";
+	review: "none" | "supervisor" | "escalated";
 };
 type Worker = {
 	sessionId: string;

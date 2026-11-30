@@ -290,6 +290,7 @@ fn serializes_command_bodies_with_ts_field_order_and_omits_undefined_fields() {
 fn serializes_session_state_in_ts_field_order_and_omits_undefined_fields() {
     let full = RpcSessionState {
         model: Some(model()),
+        model_error: None,
         thinking_level: ThinkingLevel::Medium,
         is_streaming: false,
         is_compacting: true,
@@ -345,6 +346,23 @@ fn serializes_session_state_in_ts_field_order_and_omits_undefined_fields() {
     assert!(value.get("model").is_none());
     assert!(value.get("sessionFile").is_none());
     assert!(value.get("sessionName").is_none());
+
+    let model_less = RpcSessionState {
+        model: None,
+        model_error: Some(JsString::from(
+            "Could not restore model gone/missing-model: it is not in the model registry. Select a model.",
+        )),
+        ..minimal
+    };
+    let value: Value = serde_json::to_value(&model_less).expect("model-less state must serialize");
+    let keys: Vec<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys.first(), Some(&"modelError"));
+    assert_eq!(
+        value["modelError"],
+        json!("Could not restore model gone/missing-model: it is not in the model registry. Select a model.")
+    );
+    assert!(value.get("model").is_none());
+    assert_eq!(serde_json::from_value::<RpcSessionState>(value).unwrap(), model_less);
 }
 
 #[test]

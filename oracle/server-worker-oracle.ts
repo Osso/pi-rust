@@ -13,6 +13,7 @@ type Worker = {
 	}>;
 	directQuestions: Map<string, unknown>;
 	answeredDirectQuestions: Map<string, unknown>;
+	pendingDialogs: Map<string, Record<string, unknown>>;
 	stderr: string;
 	toolSession?: boolean;
 };
@@ -22,7 +23,7 @@ type ServerWorkerApi = {
 	sessionSummaries: (workers: Map<string, Worker>) => unknown[];
 	sessionSummaryForId: (workers: Map<string, Worker>, sessionId: string) => unknown;
 };
-type Request = { id: number; operation: string; sessionId?: string; toolSession?: boolean; includeToolSessions?: boolean };
+type Request = { id: number; operation: string; sessionId?: string; toolSession?: boolean };
 
 const RealDate = Date;
 const FrozenDate = class extends RealDate {
@@ -61,6 +62,7 @@ function runParse(api: ServerWorkerApi): Record<string, unknown> {
 		]),
 		directQuestions: new Map(),
 		answeredDirectQuestions: new Map(),
+		pendingDialogs: new Map(),
 		stderr: "",
 	};
 
@@ -77,7 +79,15 @@ function runParse(api: ServerWorkerApi): Record<string, unknown> {
 		worker,
 		'{"type":"extension_ui_request","method":"questions","id":"dialog-2","questions":[{"id":"q2","type":"text","message":"Next?"}],"review":"supervisor"}',
 	);
-	const directQuestionsAfterRequest = [...worker.directQuestions];
+	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"select","id":"dialog-select","title":"Choose"}');
+	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"confirm","id":"dialog-confirm","title":"Confirm"}');
+	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"input","id":"dialog-input","title":"Enter"}');
+	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"editor","id":"dialog-editor","title":"Edit"}');
+	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"alert","id":"dialog-alert","title":"Alert"}');
+	const directQuestionsAfterRequest = structuredClone([...worker.directQuestions]);
+	const pendingDialogsAfterRequest = [...worker.pendingDialogs.values()];
+	api.parseWorkerLine(worker, '{"type":"extension_ui_update","id":"dialog-2","review":"escalated"}');
+	api.parseWorkerLine(worker, '{"type":"extension_ui_dismiss","id":"dialog-confirm"}');
 	api.parseWorkerLine(worker, '{"type":"extension_ui_dismiss","id":"dialog-1"}');
 	api.parseWorkerLine(worker, '{bad frame');
 
@@ -87,6 +97,8 @@ function runParse(api: ServerWorkerApi): Record<string, unknown> {
 		sequence: worker.sequence,
 		directQuestionsAfterRequest,
 		directQuestions: [...worker.directQuestions],
+		pendingDialogsAfterRequest,
+		pendingDialogs: [...worker.pendingDialogs.values()],
 		bufferedEvents,
 		sent,
 		stderr: worker.stderr,
@@ -104,6 +116,7 @@ async function runRpc(api: ServerWorkerApi): Promise<Record<string, unknown>> {
 		clients: new Set(),
 		directQuestions: new Map(),
 		answeredDirectQuestions: new Map(),
+		pendingDialogs: new Map(),
 		stderr: "",
 		child: {
 			stdin: {
@@ -129,6 +142,15 @@ async function runRpc(api: ServerWorkerApi): Promise<Record<string, unknown>> {
 	return { sent, response };
 }
 
+function summaryWorkerMap(request: Request): Map<string, Worker> {
+	const worker = {
+		sessionId: "s-owned",
+		runtimeInstanceId: "r-owned",
+		toolSession: request.toolSession ?? false,
+	} as Worker;
+	return new Map([[worker.sessionId, worker]]);
+}
+
 async function runOperation(api: ServerWorkerApi, request: Request): Promise<unknown> {
 	switch (request.operation) {
 		case "parse":
@@ -136,9 +158,11 @@ async function runOperation(api: ServerWorkerApi, request: Request): Promise<unk
 		case "rpc":
 			return runRpc(api);
 		case "summaries":
-			return api.sessionSummaries(new Map([["worker", { sessionId: "s-owned", runtimeInstanceId: "r-owned", toolSession: request.toolSession } as Worker]]));
+			return api.sessionSummaries(summaryWorkerMap(request));
 		case "summaryForId":
 			return api.sessionSummaryForId(new Map(), request.sessionId ?? "");
+		case "summary":
+			return api.sessionSummaryForId(summaryWorkerMap(request), request.sessionId ?? "");
 		default:
 			throw new Error(`unknown operation: ${request.operation}`);
 	}

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinHandle;
 
 use crate::core::extensions::types::{ExtensionContext, ExtensionUiContext, NotifyType};
@@ -131,13 +131,15 @@ pub(super) fn ask_supervisor_questions(
     request_id: &JsString,
     params: &JsValue,
     race: Arc<QuestionRace>,
+    from_tui_session: bool,
+    escalated: Arc<Notify>,
     ui: Arc<dyn ExtensionUiContext>,
 ) -> Result<Option<SupervisorQuestionHandle>, CallbackError> {
     let settings = read_supervisor_settings(context)?;
     let Some(target) = find_supervisor_question_target(context, request_id, &settings)? else {
         return Ok(None);
     };
-    let request = build_supervisor_question_request(params, &target)?;
+    let request = build_supervisor_question_request(params, &target, from_tui_session)?;
 
     // Register the reply route before posting, so an immediate answer is not lost.
     let watcher = watch_supervisor_replies(&target.control_db_path, &target.route)
@@ -145,7 +147,7 @@ pub(super) fn ask_supervisor_questions(
     submit_supervisor_request(&target.control_db_path, &target.supervisor, &request)
         .map_err(|error| CallbackError::new(error.message().clone()))?;
 
-    let watcher_task = tokio::spawn(watch_question_replies(watcher, race, ui));
+    let watcher_task = tokio::spawn(watch_question_replies(watcher, race, escalated, ui));
     Ok(Some(SupervisorQuestionHandle {
         state: Arc::new(Mutex::new(SupervisorQuestionState {
             control_db_path: target.control_db_path,
@@ -253,6 +255,7 @@ fn read_supervisor_project_id(context: &ExtensionContext) -> Result<JsString, Ca
 fn build_supervisor_question_request(
     params: &JsValue,
     target: &SupervisorQuestionTarget,
+    from_tui_session: bool,
 ) -> Result<SupervisorRequestInput, CallbackError> {
     let blocking = params
         .get("blocking")
@@ -265,6 +268,9 @@ fn build_supervisor_question_request(
     let mut payload = JsObject::new();
     payload.insert("blocking".into(), blocking);
     payload.insert("questions".into(), questions);
+    if from_tui_session {
+        payload.insert("inbox".into(), JsValue::Bool(true));
+    }
     Ok(SupervisorRequestInput {
         deadline_at: NO_DEADLINE.to_owned(),
         kind: SupervisorRequestKind::Question,
@@ -277,6 +283,7 @@ fn build_supervisor_question_request(
 async fn watch_question_replies(
     mut watcher: SupervisorReplyWatcher,
     race: Arc<QuestionRace>,
+    escalated: Arc<Notify>,
     ui: Arc<dyn ExtensionUiContext>,
 ) {
     while let Some(reply) = watcher.recv().await {
@@ -286,7 +293,10 @@ async fn watch_question_replies(
                     ui.request_render();
                 }
             }
-            Ok(None) => notify_escalation(&ui, &reply),
+            Ok(None) => {
+                notify_escalation(&ui, &reply);
+                escalated.notify_one();
+            }
             Err(error) => crate::core::desktop_notification::report_callback_error(
                 "Failed to read ask_questions Supervisor reply",
                 &error,

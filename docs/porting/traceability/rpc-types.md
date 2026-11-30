@@ -32,3 +32,11 @@ Historical proof ledger: `/tmp/pi-rust-repin-lossless-interactive/rpc-client-pro
 
 ## Re-pin 293fea626 (RPC lane: 58ecce8b0, 5a1081110)
 New no-args `detach_running_tool` command; success data has `detached: boolean`. Input requests optionally include `secret`; the server emits it only when true. Native command/UTF-16 request roundtrip tests and mode/client differentials cover the changes.
+
+## Re-pin 180e365a9
+
+`RpcSessionState.model_error` is an optional `JsString` serialized as `modelError` immediately after `model`. A missing-model state omits `model`, not JSON null; a selected-model state omits `modelError`. `serializes_session_state_in_ts_field_order_and_omits_undefined_fields` checks serialization and typed decoding; the [RPC state differential](rpc-session-state.md) compares actual current-pin process frames. VERIFIED (2026-11-30): `suite_modes rpc_types::` passes 16/16 (`/tmp/pi-rust-repin6/session/final-rpc-types.log`); both model-error and escalation process differentials pass in the 58/58 RPC filter.
+
+## Re-pin 2e79847ce
+
+`RpcExtensionUiUpdate` serializes the Supervisor escalation event in key order `type`, `id`, `review`; the actual-source RPC process differential compares this frame against the pinned mode.
