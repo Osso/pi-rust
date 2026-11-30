@@ -42,7 +42,7 @@ impl BashOperations for RegistryOperations {
 }
 
 // Frozen bash.ts:364-387: static lifecycle works without getLifecycle; restored
-// terminal states bypass launch/timeout validation and propagate output read failures.
+// terminal states bypass launch validation (not timeout validation) and propagate output read failures.
 #[tokio::test]
 async fn restored_bash_status_output_read_errors_and_optional_lifecycle_match_frozen() {
     let temp = tempfile::tempdir().unwrap();
@@ -64,6 +64,10 @@ async fn restored_bash_status_output_read_errors_and_optional_lifecycle_match_fr
         expected["output"][7],
         json!({"ok":false,"error":"Invalid timeout: must be a finite number of seconds"}),
         "lost_runtime must resume the launch path, not settle the failed restored record"
+    );
+    assert_eq!(
+        expected["output"][9],
+        json!({"ok":false,"error":"Invalid timeout: must be a finite number of seconds"})
     );
     assert_eq!(
         expected["output"][6],
@@ -108,6 +112,8 @@ fn restored_bash_cases(
     lost_runtime["timeout"] = json!(0);
     cases.push(lost_runtime);
     cases.push(json!({"agent":cases[0]["agent"],"registry":true}));
+    // Frozen evaluates `resolveTimeoutMs(timeout)` as an argument, before any restored-job lookup.
+    cases.push(json!({"agent":cases[0]["agent"],"timeout":0}));
     cases
 }
 

@@ -1350,6 +1350,8 @@ async fn execute_runner_owned_bash(
     cwd: &JsString,
     options: RunnerOwnedOptions,
 ) -> Result<BashRunnerResult, ToolError> {
+    // Frozen evaluates `resolveTimeoutMs(timeout)` as an argument before the runner call.
+    let timeout_ms = resolve_timeout_ms(options.timeout)?;
     let shell =
         get_shell_config(options.shell_path.as_ref()).map_err(|error| ToolError::new(error.message().clone()))?;
     if shell.command_transport == CommandTransport::Stdin {
@@ -1372,7 +1374,7 @@ async fn execute_runner_owned_bash(
                 .into_iter()
                 .filter_map(|(name, value)| value.as_ref().map(|value| (name.clone(), value.clone())))
                 .collect(),
-            timeout_ms: resolve_timeout_ms(options.timeout)?,
+            timeout_ms,
             tool_call_id: Some(options.tool_call_id.clone().into()),
         })
         .map_err(|error| ToolError::new(error.to_string()))?;
