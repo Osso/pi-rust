@@ -44,7 +44,7 @@ pub fn cpu_times() -> io::Result<Option<CpuTimes>> {
     #[cfg(target_os = "linux")]
     {
         let proc_stat = std::fs::read_to_string("/proc/stat")?;
-        return parse_cpu_times(&proc_stat).map(Some);
+        parse_cpu_times(&proc_stat).map(Some)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -61,7 +61,7 @@ pub fn memory_info() -> io::Result<Option<MemoryInfo>> {
         let proc_meminfo = std::fs::read_to_string("/proc/meminfo")?;
         let total = memory_info_value(&proc_meminfo, "MemTotal")?;
         let available = memory_info_value(&proc_meminfo, "MemAvailable")?;
-        return Ok(Some(MemoryInfo { total, available }));
+        Ok(Some(MemoryInfo { total, available }))
     }
     #[cfg(not(target_os = "linux"))]
     {
