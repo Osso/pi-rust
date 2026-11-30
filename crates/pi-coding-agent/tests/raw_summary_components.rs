@@ -67,7 +67,6 @@ fn raw_branch_and_skill_text_reaches_actual_markdown_and_box_without_encoding() 
                 user_message: None,
             },
             Rc::new(Plain),
-            theme.clone(),
         );
         let mut snapshots = Vec::new();
         for width in [4, 12, 40] {

@@ -15,3 +15,5 @@ No differential: the source constructs a `MultiAgentStore` with its own runtime;
 ## Q18 native UTF-16
 
 Render/input, labels, IDs and selection callbacks use `JsString`; preview normalization and ID truncation operate on UTF-16 units. Tests in `raw_error_consumer_components` written **unexecuted**, library compiler-blocked. No internal Node UTF-8 encoding.
+
+Bug hunt 2026-11-30: the banner reads the current global theme on each render and clips with an empty ellipsis (frozen `truncateToWidth(label, width, "")`). It held the theme from construction and appended `...`. Proof: `agent_selection_banner_clips_without_ellipsis_and_follows_theme_changes`.

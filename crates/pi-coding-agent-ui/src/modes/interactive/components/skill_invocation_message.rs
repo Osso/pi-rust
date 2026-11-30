@@ -4,7 +4,6 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use pi_tui::components::r#box::BoxComponent;
 use pi_tui::components::text::StyleFn;
@@ -14,32 +13,30 @@ use pi_tui::{Component, Markdown, MarkdownOptions, MarkdownTheme, Text};
 use crate::ParsedSkillBlock;
 use crate::modes::interactive::components::keybinding_hints::key_text;
 
-use crate::modes::interactive::theme::{Theme, ThemeBg, ThemeColor};
+use crate::modes::interactive::theme::{ThemeBg, ThemeColor, with_theme};
 
 /// Renders a skill invocation block, collapsed or expanded.
 pub struct SkillInvocationMessageComponent {
     expanded: bool,
     skill_block: ParsedSkillBlock,
     markdown_theme: Rc<dyn MarkdownTheme>,
-    theme: Arc<Theme>,
     container: BoxComponent,
 }
 
 impl SkillInvocationMessageComponent {
-    pub fn new(skill_block: ParsedSkillBlock, markdown_theme: Rc<dyn MarkdownTheme>, theme: Arc<Theme>) -> Self {
+    /// Colors come from the current global theme on every rebuild, as in frozen `theme.*` calls.
+    pub fn new(skill_block: ParsedSkillBlock, markdown_theme: Rc<dyn MarkdownTheme>) -> Self {
         let container = BoxComponent::new(
             1,
             1,
-            Some({
-                let theme = theme.clone();
-                Rc::new(move |text: &JsString| theme.bg(ThemeBg::CustomMessageBg, text))
-            }),
+            Some(Rc::new(|text: &JsString| {
+                with_theme(|theme| theme.bg(ThemeBg::CustomMessageBg, text))
+            })),
         );
         let mut component = Self {
             expanded: false,
             skill_block,
             markdown_theme,
-            theme,
             container,
         };
         component.update_display();
@@ -58,15 +55,11 @@ impl SkillInvocationMessageComponent {
     fn update_display(&mut self) {
         self.container.clear();
         if self.expanded {
-            let label = self
-                .theme
-                .fg(ThemeColor::CustomMessageLabel, "\u{1b}[1m[skill]\u{1b}[22m");
+            let label = with_theme(|theme| theme.fg(ThemeColor::CustomMessageLabel, "\u{1b}[1m[skill]\u{1b}[22m"));
             self.container.add_child(component(Text::new(label, 0, 0)));
             let header = JsString::from("**") + &self.skill_block.name + "**\n\n";
-            let color: StyleFn = {
-                let theme = self.theme.clone();
-                Rc::new(move |text: &JsString| theme.fg(ThemeColor::CustomMessageText, text))
-            };
+            let color: StyleFn =
+                Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::CustomMessageText, text)));
             let markdown = Markdown::with_shared_theme(
                 header + &self.skill_block.content,
                 0,
@@ -80,14 +73,14 @@ impl SkillInvocationMessageComponent {
             );
             self.container.add_child(component(markdown));
         } else {
-            let line = self
-                .theme
-                .fg(ThemeColor::CustomMessageLabel, "\u{1b}[1m[skill]\u{1b}[22m ")
-                + &self.theme.fg(ThemeColor::CustomMessageText, &self.skill_block.name)
-                + &self.theme.fg(
-                    ThemeColor::Dim,
-                    &js_format!(" ({} to expand)", key_text("app.tools.expand")),
-                );
+            let line = with_theme(|theme| {
+                theme.fg(ThemeColor::CustomMessageLabel, "\u{1b}[1m[skill]\u{1b}[22m ")
+                    + &theme.fg(ThemeColor::CustomMessageText, &self.skill_block.name)
+                    + &theme.fg(
+                        ThemeColor::Dim,
+                        &js_format!(" ({} to expand)", key_text("app.tools.expand")),
+                    )
+            });
             self.container.add_child(component(Text::new(line, 0, 0)));
         }
     }

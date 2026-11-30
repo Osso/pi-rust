@@ -3,11 +3,12 @@
 use pi_js_compat::{js_format, js_json::JsString};
 use std::sync::Arc;
 
-use pi_tui::{Component, truncate_to_width};
+use pi_tui::Component;
+use pi_tui::utils::truncate_to_width_with;
 
 use crate::core::multi_agent_store::{MultiAgentStore, lifecycle_name};
 
-use crate::modes::interactive::theme::{Theme, ThemeColor};
+use crate::modes::interactive::theme::{ThemeColor, with_theme};
 
 fn format_lifecycle(lifecycle: &str) -> String {
     lifecycle.replace('_', " ")
@@ -27,12 +28,11 @@ fn selected_agent_text(store: &MultiAgentStore) -> Option<JsString> {
 /// Banner showing the currently selected child agent.
 pub struct AgentSelectionBannerComponent {
     store: Option<Arc<MultiAgentStore>>,
-    theme: Arc<Theme>,
 }
 
 impl AgentSelectionBannerComponent {
-    pub fn new(store: Option<Arc<MultiAgentStore>>, theme: Arc<Theme>) -> Self {
-        Self { store, theme }
+    pub fn new(store: Option<Arc<MultiAgentStore>>) -> Self {
+        Self { store }
     }
 }
 
@@ -44,8 +44,9 @@ impl Component for AgentSelectionBannerComponent {
         let Some(text) = selected_agent_text(store) else {
             return Vec::new();
         };
-        let label = self.theme.fg(ThemeColor::Accent, self.theme.bold(&text));
-        vec![truncate_to_width(&label, width)]
+        // Frozen: the current global theme, clipped without an ellipsis.
+        let label = with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold(&text)));
+        vec![truncate_to_width_with(&label, width, "", false)]
     }
 
     fn wants_input(&self) -> bool {

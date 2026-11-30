@@ -5211,11 +5211,7 @@ impl InteractiveMode {
                 let is_skill_block = skill_block.is_some();
                 if let Some(skill_block) = skill_block {
                     let user_message = skill_block.user_message.clone();
-                    let mut skill = SkillInvocationMessageComponent::new(
-                        skill_block,
-                        self.markdown_theme(),
-                        crate::modes::interactive::theme::current_theme(),
-                    );
+                    let mut skill = SkillInvocationMessageComponent::new(skill_block, self.markdown_theme());
                     skill.set_expanded(self.tool_output_expanded.get());
                     self.chat_container.borrow_mut().add_child(component(skill));
                     if let Some(user_message) = user_message {
@@ -6447,14 +6443,11 @@ impl InteractiveMode {
             true,
         );
         if let Some(store) = self.multi_agent_store.as_ref()
-            && let Some(theme) = crate::modes::interactive::theme::current_theme_if_initialized()
+            && crate::modes::interactive::theme::current_theme_if_initialized().is_some()
         {
             self.widget_container_above
                 .borrow_mut()
-                .add_child(component(AgentSelectionBannerComponent::new(
-                    Some(Arc::clone(store)),
-                    theme,
-                )));
+                .add_child(component(AgentSelectionBannerComponent::new(Some(Arc::clone(store)))));
         }
         self.render_widget_container(
             &self.widget_container_below,

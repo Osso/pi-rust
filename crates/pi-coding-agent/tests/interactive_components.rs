@@ -146,7 +146,7 @@ fn agent_selection_banner_renders_the_selected_agent() {
     store.select_agent_view(&JsString::from("agent-1"));
 
     let theme = theme();
-    let mut banner = AgentSelectionBannerComponent::new(Some(Arc::new(store)), theme.clone());
+    let mut banner = AgentSelectionBannerComponent::new(Some(Arc::new(store)));
     assert_eq!(
         banner.render(200),
         vec![theme.fg(
@@ -155,8 +155,62 @@ fn agent_selection_banner_renders_the_selected_agent() {
         )]
     );
 
-    let mut empty_banner = AgentSelectionBannerComponent::new(None, theme.clone());
+    let mut empty_banner = AgentSelectionBannerComponent::new(None);
     assert!(empty_banner.render(200).is_empty());
+}
+
+/// A second theme whose every color differs from `install_theme`'s.
+fn alternate_theme() -> Arc<Theme> {
+    let colors: Vec<(JsString, ColorValue)> = REQUIRED_COLORS
+        .iter()
+        .map(|key| (JsString::from(*key), ColorValue::Text(JsString::from("#fefdfc"))))
+        .collect();
+    Arc::new(Theme::new(&colors, &colors, ColorMode::Truecolor, None, None).expect("alternate theme"))
+}
+
+#[test]
+fn agent_selection_banner_clips_without_ellipsis_and_follows_theme_changes() {
+    let store = MultiAgentStore::new(MultiAgentStoreOptions {
+        now: Some(Arc::new(|| Ok("2026-01-01T00:00:00.000Z".into()))),
+    });
+    store
+        .publish_lifecycle_coordinator_snapshot(&agent("agent-1", "Scout", AgentLifecycle::Running))
+        .unwrap();
+    store.select_agent_view(&JsString::from("agent-1"));
+    theme();
+    let mut banner = AgentSelectionBannerComponent::new(Some(Arc::new(store)));
+
+    assert_eq!(plain(&banner.render(12)), "Agent agent-");
+
+    let switched = alternate_theme();
+    set_theme_instance(switched.clone());
+    assert_eq!(
+        banner.render(200),
+        vec![switched.fg(ThemeColor::Accent, switched.bold("Agent agent-1: Scout (running)"))]
+    );
+}
+
+#[test]
+fn skill_invocation_message_uses_the_theme_active_when_it_rebuilds() {
+    let block = ParsedSkillBlock {
+        name: JsString::from("code-review"),
+        location: JsString::from("/skills/code-review"),
+        content: JsString::from("Review the diff."),
+        user_message: None,
+    };
+    theme();
+    let mut component = SkillInvocationMessageComponent::new(block, Rc::new(PlainMarkdownTheme));
+    let switched = alternate_theme();
+    set_theme_instance(switched.clone());
+    component.invalidate();
+
+    let rendered = JsString::join(&component.render(80), "\n");
+    assert!(
+        rendered.contains(switched.get_bg_ansi(ThemeBg::CustomMessageBg)),
+        "{rendered:?}"
+    );
+    let label = switched.fg(ThemeColor::CustomMessageLabel, "\u{1b}[1m[skill]\u{1b}[22m ");
+    assert!(rendered.contains(&label), "{rendered:?}");
 }
 
 #[test]
@@ -168,7 +222,7 @@ fn skill_invocation_message_switches_between_collapsed_and_expanded() {
         user_message: None,
     };
     let theme = theme();
-    let mut component = SkillInvocationMessageComponent::new(block, Rc::new(PlainMarkdownTheme), theme.clone());
+    let mut component = SkillInvocationMessageComponent::new(block, Rc::new(PlainMarkdownTheme));
 
     let collapsed = component.render(80);
     let collapsed_raw = JsString::join(&collapsed, "\n");

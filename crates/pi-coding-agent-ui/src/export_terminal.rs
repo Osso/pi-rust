@@ -28,7 +28,7 @@ use crate::modes::interactive::components::tool_execution::{
     ToolExecutionComponent, ToolExecutionOptions, ToolExecutionResult,
 };
 use crate::modes::interactive::components::user_message::UserMessageComponent;
-use crate::modes::interactive::theme::{current_theme, get_markdown_theme};
+use crate::modes::interactive::theme::get_markdown_theme;
 use crate::utils::ansi::strip_ansi;
 use crate::utils::shell::sanitize_binary_output;
 
@@ -91,7 +91,6 @@ fn add_user_message(chat: &mut Container, content: UserContent) {
         chat.add_child(component(SkillInvocationMessageComponent::new(
             skill,
             Rc::from(get_markdown_theme()),
-            current_theme(),
         )));
         if let Some(user_message) = user_message.filter(|message| !message.is_empty()) {
             chat.add_child(component(Spacer::new(1)));
