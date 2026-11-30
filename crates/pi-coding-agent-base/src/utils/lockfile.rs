@@ -493,7 +493,13 @@ fn locked_error(lockfile_path: &Path) -> LockError {
 }
 
 fn io_error(error: &std::io::Error, operation: &str, path: &Path) -> LockError {
-    LockError::new(LockErrorCode::Io, format!("{error}: {operation} '{}'", path.display())).for_file(path)
+    // Node fs error text, e.g. `ENOTDIR: not a directory, mkdir '/repo/.pi/settings.json.lock'`.
+    let message = pi_js_compat::node_fs::node_fs_error(
+        error,
+        operation,
+        &pi_js_compat::node_fs::decode_node_path(path.as_os_str()),
+    );
+    LockError::new(LockErrorCode::Io, message.to_utf8_lossy()).for_file(path)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

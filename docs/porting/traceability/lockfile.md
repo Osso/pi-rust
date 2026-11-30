@@ -62,3 +62,5 @@ Focused tests: `crates/pi-coding-agent/tests/lockfile.rs` (7 cases).
 
 - Focused cases: 7.
 - Cross-implementation cases: 2 scenarios, 3 protocol directions.
+
+Bug hunt 2026-11-29: I/O failures use the Node fs message (`ENOTDIR: not a directory, mkdir ...`) in place of Rust io text. Proof: `lock_directory_failure_reports_the_node_fs_error`.

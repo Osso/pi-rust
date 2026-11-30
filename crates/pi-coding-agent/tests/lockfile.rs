@@ -46,6 +46,25 @@ fn acquire_creates_a_lock_directory_and_release_removes_it() {
 }
 
 #[test]
+fn lock_directory_failure_reports_the_node_fs_error() {
+    let dir = temp_dir("io-error");
+    fs::write(dir.join(".pi"), "a file, not a directory").unwrap();
+    let target = dir.join(".pi/settings.json");
+    let options = LockOptions {
+        realpath: false,
+        ..LockOptions::default()
+    };
+
+    let error = acquire_sync(&target, &options).unwrap_err();
+
+    assert_eq!(error.code, LockErrorCode::Io);
+    assert_eq!(
+        error.message,
+        format!("ENOTDIR: not a directory, mkdir '{}'", lock_path(&target).display())
+    );
+}
+
+#[test]
 fn a_held_lock_reports_elocked_and_keeps_the_directory() {
     let dir = temp_dir("held");
     let target = dir.join("trust.json");
