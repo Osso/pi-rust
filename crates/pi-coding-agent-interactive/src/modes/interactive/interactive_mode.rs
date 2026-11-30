@@ -4851,13 +4851,23 @@ impl InteractiveMode {
             let Some(store) = self.multi_agent_store.as_ref() else {
                 continue;
             };
-            if store.get_selected_agent_id().as_ref() != Some(&current.id) {
-                continue;
-            }
-            if matches!(
+            let selected_agent_id = store.get_selected_agent_id();
+            let terminal = matches!(
                 current.lifecycle,
                 AgentLifecycle::Completed | AgentLifecycle::Failed | AgentLifecycle::Aborted
-            ) {
+            );
+            // The store clears terminal selection after notification, before the UI drains the queue.
+            let cleared_terminal_view = terminal
+                && selected_agent_id.is_none()
+                && self
+                    .child_view
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|view| view.agent_id == current.id);
+            if selected_agent_id.as_ref() != Some(&current.id) && !cleared_terminal_view {
+                continue;
+            }
+            if terminal {
                 self.select_agent_view(&"main".into())
                     .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                 continue;
@@ -22408,6 +22418,96 @@ mod ui_tests {
                 assert!(mode.transcript_tail_container.borrow().children().is_empty());
                 assert_eq!(mode.chat_container.borrow().children().len(), 1);
                 assert!(chat_text(&mode).contains("streamed answer"));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn child_view_returns_to_main_on_terminal_update() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = test_store();
+                let (mode, terminal, faux, temp) = build_mode_with_store(Arc::clone(&store)).await;
+                let mut events = start(&mode).await;
+                let entered = Arc::new(tokio::sync::Notify::new());
+                let release = Arc::new(tokio::sync::Notify::new());
+                let response_entered = Arc::clone(&entered);
+                let response_release = Arc::clone(&release);
+                faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                    move |_, _, _, _| {
+                        let entered = Arc::clone(&response_entered);
+                        let release = Arc::clone(&response_release);
+                        Box::pin(async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            Ok(faux_assistant_message("Parent finished", Default::default()))
+                        })
+                    },
+                ))]);
+                let session = mode.session();
+                let prompt = tokio::task::spawn_local(async move {
+                    session.prompt("parent transcript only", PromptOptions::default()).await
+                });
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("main response should start");
+                pump(&mode, &mut events, &terminal, |output| {
+                    mode.session().is_streaming() && output.contains("parent transcript only")
+                })
+                .await;
+                mode.apply_extension_ui_request(UiRequest::SetWorkingMessage(Some("parent working".into())))
+                    .unwrap();
+                let footer = || {
+                    pi_tui::utils::strip_terminal_sequences(JsString::join(mode.footer.borrow_mut().render(200), "\n"))
+                };
+                assert!(status_text(&mode).contains("parent working"));
+
+                for lifecycle in [
+                    AgentLifecycle::Completed,
+                    AgentLifecycle::Failed,
+                    AgentLifecycle::Aborted,
+                ] {
+                    let (path, _) = write_child_session(temp.path(), &js_path(temp.path()), &["child transcript only"]);
+                    let child_id = spawn_agent(&store, "Child", Some(1), Some(&path), None);
+                    mode.poll_multi_agent_updates();
+                    assert!(mode.select_agent_view(&child_id).unwrap());
+                    assert!(chat_text(&mode).contains("child transcript only"));
+                    assert!(footer().contains("faux-2"));
+                    assert!(status_text(&mode).contains("Working..."));
+                    assert!(!status_text(&mode).contains("parent working"));
+
+                    let mut child = store.get_agent(&child_id).expect("live child");
+                    child.lifecycle = lifecycle;
+                    child.revision += 1;
+                    store.publish_terminal_outbox_snapshot(&child).unwrap();
+                    assert_eq!(store.get_selected_agent_id(), None);
+                    mode.poll_multi_agent_updates();
+
+                    let chat = chat_text(&mode);
+                    assert!(
+                        chat.contains("parent transcript only"),
+                        "{lifecycle:?}: {:?}",
+                        chat.to_utf8()
+                    );
+                    assert!(!chat.contains("child transcript only"));
+                    assert!(footer().contains("faux-1"));
+                    assert!(!footer().contains("faux-2"));
+                    assert!(status_text(&mode).contains("parent working"));
+                    assert!(!status_text(&mode).contains("Working..."));
+                    assert!(mode.child_view.borrow().is_none());
+                }
+
+                release.notify_one();
+                pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("Parent finished")
+                })
+                .await;
+                tokio::time::timeout(Duration::from_secs(5), prompt)
+                    .await
+                    .expect("main response should settle")
+                    .expect("prompt task")
+                    .expect("prompt result");
+                mode.stop().unwrap();
             })
             .await;
     }
