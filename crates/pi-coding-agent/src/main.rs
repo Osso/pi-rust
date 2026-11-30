@@ -2680,11 +2680,12 @@ async fn handle_runtime_metadata_commands(
     }
 
     if parsed.list_tools == Some(true) || parsed.list_extensions == Some(true) {
-        write_diagnostics_to_stderr(&take_unreported_diagnostics(runtime));
         session
             .bind_extensions(ExtensionBindings::default())
             .await
             .map_err(CallbackError::from)?;
+        // After binding, like frozen main.ts: binding can report diagnostics too.
+        write_diagnostics_to_stderr(&take_unreported_diagnostics(runtime));
         if parsed.list_tools == Some(true) {
             let tools: Vec<crate::core::extensions::types::ToolInfo> = session
                 .get_all_tools()

@@ -88,3 +88,4 @@ Verifier follow-up: the save requires a session model (frozen `created.session.m
 Bug hunt 2026-11-29: string flags `--fork`, `--session`, `--export`, `--api-key` and `--permission-prompt-tool` use JS truthiness (an empty value is absent), and `--name` uses JS `trim`. Proof: `empty_session_and_fork_values_are_absent_like_js_truthiness`.
 
 Bug hunt 2026-11-30: runtime factory startup trust consults the saved trust decision before the no-resources default (frozen `cached ?? override ?? trustStore.get(cwd) ?? !hasTrustRequiringResources`); a saved "Do not trust" for a resource-free project was ignored. Proof: `startup_trust_honors_a_saved_decision_for_a_resource_free_project`.
+- w28 alignment: `--list-tools`/`--list-extensions` bind extensions before writing unreported diagnostics (frozen main.ts:1264-1265). Runtime diagnostics are fixed at runtime creation, so the order is observable only when binding throws (frozen then prints nothing); no dedicated test.
