@@ -336,3 +336,23 @@ fn rounds_dimension_scale_like_javascript_to_fixed() {
     let note = format_dimension_note(&resized).expect("dimension note");
     assert!(note.contains("Multiply coordinates by 1.13"), "{note}");
 }
+
+#[test]
+fn formats_the_scale_from_the_binary64_quotient() {
+    // 201 / 200 is stored as 1.00499999..., so JavaScript toFixed(2) prints "1.00".
+    let resized = resize_image_in_process(
+        &image_fixtures::checker_png(201, 201),
+        "image/png",
+        Some(ImageResizeOptions {
+            max_width: Some(200),
+            max_height: Some(200),
+            max_bytes: Some(1024 * 1024),
+            jpeg_quality: None,
+        }),
+    )
+    .unwrap();
+
+    assert_eq!(resized.width, 200);
+    let note = format_dimension_note(&resized).expect("dimension note");
+    assert!(note.contains("Multiply coordinates by 1.00"), "{note}");
+}

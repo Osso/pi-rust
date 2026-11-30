@@ -26,3 +26,4 @@ Differential proof: request `27106` processes 8 fixtures (BMP with and without a
 
 - Focused cases: 8.
 - Differential request: `27106` (8 fixtures).
+- Bug-hunt fix (w31): an empty source MIME type adds no conversion hint (frozen truthiness); test `converts_without_a_hint_when_the_source_mime_type_is_empty`.

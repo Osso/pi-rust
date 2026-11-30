@@ -121,6 +121,7 @@ fn base_mime_type(mime_type: &str) -> String {
 }
 
 fn conversion_hint(from: Option<&str>, to: &str) -> Option<String> {
-    let from = from?;
+    // Frozen truthiness: an empty source MIME type adds no hint.
+    let from = from.filter(|from| !from.is_empty())?;
     (from != to).then(|| format!("[Image converted from {from} to {to}.]"))
 }

@@ -44,12 +44,7 @@ pub fn format_dimension_note(result: &ResizedImage) -> Option<String> {
     ))
 }
 
-/// `(originalWidth / width).toFixed(2)`.
-///
-/// Computed with integer arithmetic: ECMAScript rounds to the nearest
-/// hundredth and picks the larger value on an exact tie, which Rust's
-/// half-to-even `{:.2}` formatting does not do (for example `9 / 8`).
+/// `(originalWidth / width).toFixed(2)` on the binary64 quotient (`2010 / 2000` is `1.00`).
 fn scale_factor(original_width: u32, width: u32) -> String {
-    let hundredths = (200 * u64::from(original_width) + u64::from(width)) / (2 * u64::from(width));
-    format!("{}.{:02}", hundredths / 100, hundredths % 100)
+    pi_js_compat::number::to_fixed(f64::from(original_width) / f64::from(width), 2)
 }

@@ -29,3 +29,4 @@ The pinned source now awaits `worker.terminate()` and formats distinct horizonta
 
 - Focused cases: 16 shared image-resize tests.
 - Differential request: `27104` (15 fixtures), plus `27105` for dimension notes.
+- Bug-hunt fix (w31): the dimension note scale uses JS `toFixed(2)` on the binary64 quotient (`201/200` → `1.00`); test `formats_the_scale_from_the_binary64_quotient`.

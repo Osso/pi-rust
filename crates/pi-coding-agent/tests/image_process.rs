@@ -44,6 +44,26 @@ async fn converts_bmp_to_png_when_auto_resize_is_disabled() {
 }
 
 #[tokio::test]
+async fn converts_without_a_hint_when_the_source_mime_type_is_empty() {
+    let result = process_image(
+        &bmp_1x1_red_24bpp(),
+        "",
+        Some(ProcessImageOptions {
+            auto_resize_images: Some(false),
+            resize_options: None,
+        }),
+    )
+    .await;
+
+    let ProcessImageResult::Processed { data, mime_type, hints } = result else {
+        panic!("expected a processed image");
+    };
+    assert_eq!(mime_type, "image/png");
+    assert!(hints.is_empty(), "{hints:?}");
+    expect_png_magic(&data);
+}
+
+#[tokio::test]
 async fn converts_bmp_before_auto_resizing() {
     let result = process_image(&bmp_1x1_red_24bpp(), "image/bmp", None).await;
 
