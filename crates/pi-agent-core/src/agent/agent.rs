@@ -1334,7 +1334,9 @@ impl Agent {
                 .scope(scope, async { listener(event.clone(), signal.clone()).await })
                 .await
             {
-                eprintln!("Agent event listener error ({}): {error}", event.kind());
+                // Frozen `console.error(label, error)` inspects the Error as `Error: <message>`;
+                // the stack is omitted (approved deviation).
+                eprintln!("Agent event listener error ({}): Error: {error}", event.kind());
             }
         }
         Ok(())

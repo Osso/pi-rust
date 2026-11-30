@@ -767,10 +767,11 @@ async fn consume_assistant_stream(
                 }
                 partial_message = Some(partial.clone());
                 handle_stream_update(context, partial, &event, emit).await?;
-                let should_interrupt = should_interrupt_after_block
-                    .as_ref()
-                    .is_some_and(|should_interrupt| should_interrupt());
-                if should_interrupt && let Some(interrupted_content) = interrupted_content_after_block(&event, partial)
+                // Frozen order: the hook runs only once a block boundary yields interrupted content.
+                if let Some(interrupted_content) = interrupted_content_after_block(&event, partial)
+                    && should_interrupt_after_block
+                        .as_ref()
+                        .is_some_and(|should_interrupt| should_interrupt())
                 {
                     request_controller.abort(None);
                     let mut interrupted = partial.clone();

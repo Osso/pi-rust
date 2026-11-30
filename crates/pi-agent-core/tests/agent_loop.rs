@@ -2333,3 +2333,60 @@ async fn aborted_tool_batches_emit_results_for_every_call() {
     ended.sort();
     assert_eq!(ended, vec!["tool-1", "tool-2", "tool-3"]);
 }
+
+#[tokio::test]
+async fn interrupt_hook_is_checked_only_at_block_boundaries() {
+    let checks = Arc::new(AtomicUsize::new(0));
+    let hook_checks = Arc::clone(&checks);
+    let mut cfg = config();
+    cfg.should_interrupt_after_block = Some(Arc::new(move || {
+        hook_checks.fetch_add(1, Ordering::SeqCst);
+        false
+    }));
+    let done = text_assistant("Hello world");
+    let mut open = done.clone();
+    open.content = vec![AssistantContent::Text(TextContent {
+        r#type: Default::default(),
+        text: "Hello".into(),
+        text_signature: None,
+        index: None,
+    })];
+    let events = vec![
+        AssistantMessageEvent::Start { partial: open.clone() },
+        AssistantMessageEvent::TextStart {
+            content_index: 0,
+            partial: open.clone(),
+        },
+        AssistantMessageEvent::TextDelta {
+            content_index: 0,
+            delta: "Hello".into(),
+            partial: open.clone(),
+        },
+        AssistantMessageEvent::TextDelta {
+            content_index: 0,
+            delta: " world".into(),
+            partial: done.clone(),
+        },
+        AssistantMessageEvent::TextEnd {
+            content_index: 0,
+            content: "Hello world".into(),
+            partial: done.clone(),
+        },
+        AssistantMessageEvent::Done {
+            reason: pi_ai::types::DoneReason::Stop,
+            message: done,
+        },
+    ];
+    let stream = agent_loop(
+        vec![agent_message(user("start"))],
+        context(Vec::new(), Vec::new()),
+        cfg,
+        None,
+        Some(scripted_stream_fn(vec![Script::Events(events)])),
+    );
+
+    let (_, result) = collect_events(stream).await;
+
+    assert!(result.is_ok());
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
+}

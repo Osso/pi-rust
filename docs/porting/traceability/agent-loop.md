@@ -48,3 +48,4 @@ Typed boundaries retain owned native UTF-16 messages and arbitrary argument/deta
 | The continuation reminder allows more work when the current request is incomplete | `END_TURN_CONTINUATION_INSTRUCTION` | `agent_loop::continues_after_assistant_text_until_terminating_tool_result` |
 
 The focused `agent_loop::` suite passes 51 tests; all 3 `differential_agent_loop::` tests pass against the pinned source. Detailed module exports for the two extracted helpers: [steering interruption](steering-interruption.md) and [tool result cap](tool-result-cap.md).
+- Bug-hunt fix (w35): `shouldInterruptAfterBlock` runs only when a block-end event yields interrupted content, as frozen. Test `interrupt_hook_is_checked_only_at_block_boundaries`.

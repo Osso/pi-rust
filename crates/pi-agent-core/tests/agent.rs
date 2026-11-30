@@ -232,6 +232,26 @@ async fn subscriptions_use_live_set_iteration_and_deduplicate_listeners() {
     assert_eq!(*observed.lock().unwrap(), vec!["added"]);
 }
 
+/// The child run's stderr carries the frozen `console.error(label, error)` text (stack omitted).
+#[test]
+fn listener_errors_are_reported_on_stderr_like_console_error() {
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--exact",
+            "agent::listener_errors_do_not_interrupt_other_listeners_or_the_run",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .output()
+        .expect("child test run");
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Agent event listener error (agent_start): Error: listener rejected\n"),
+        "{stderr}"
+    );
+}
+
 #[tokio::test]
 async fn listener_errors_do_not_interrupt_other_listeners_or_the_run() {
     let agent = Agent::new(AgentOptions {
