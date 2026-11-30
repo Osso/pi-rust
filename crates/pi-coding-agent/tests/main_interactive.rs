@@ -277,6 +277,59 @@ fn interactive_mode_starts_the_tui_and_exits_on_double_ctrl_c() {
     assert!(!text.contains("Interactive mode is not ported"));
 }
 
+fn write_scoped_model_config(path: &Path, second_model_name: &str) {
+    let config = serde_json::json!({
+        "providers": {
+            "scope-fixture": {
+                "api": "openai-completions",
+                "apiKey": "fixture-only",
+                "baseUrl": "https://fixture.invalid/v1",
+                "models": [
+                    {"id": "scope-a", "name": "Scope A"},
+                    {"id": "scope-b", "name": second_model_name},
+                    {"id": "scope-c", "name": "Scope C"}
+                ]
+            }
+        }
+    });
+    std::fs::write(path, config.to_string()).expect("models.json");
+}
+
+#[test]
+fn scoped_models_selector_cycles_to_refreshed_model_metadata() {
+    let fixture = fixture();
+    let models_path = fixture.agent_dir.join("models.json");
+    write_scoped_model_config(&models_path, "Scope B old");
+    let mut child = crate::shared_pty::spawn(
+        Path::new(env!("CARGO_BIN_EXE_pi")),
+        &["--no-extensions", "--provider", "scope-fixture", "--model", "scope-a"],
+        &agent_environment(&fixture),
+        &fixture.work,
+    );
+    let timeout = Duration::from_secs(20);
+    child.wait_for("to show full startup help and loaded resources.", timeout);
+    child.write_input("/scoped-models\r");
+    child.wait_for("Model Name: Scope A", timeout);
+    child.write_input("\x1b[B");
+    child.wait_for("Model Name: Scope B old", timeout);
+
+    write_scoped_model_config(&models_path, "Scope B new");
+    child.write_input("\r");
+    child.wait_for("1/3", timeout);
+    child.write_input("\x1b[B");
+    child.wait_for("Model Name: Scope C", timeout);
+    child.write_input("\r");
+    child.wait_for("2/3", timeout);
+
+    child.write_input("\x03\x10"); // Close the selector and cycle forward (Ctrl+P).
+    child.wait_for("Switched to ", timeout);
+    child.write_input("\x03\x03");
+    let code = child.wait(timeout);
+    let text = visible(&child.output());
+    assert_eq!(code, 0, "stdout:\n{text:?}");
+    assert!(text.contains("Switched to Scope B new"), "stdout:\n{text:?}");
+}
+
 #[test]
 fn resume_flag_opens_the_session_picker_and_cancels_with_escape() {
     let fixture = fixture();

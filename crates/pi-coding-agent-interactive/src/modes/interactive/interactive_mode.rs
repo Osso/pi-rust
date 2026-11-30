@@ -8941,7 +8941,6 @@ impl InteractiveMode {
         let pattern_mapper = Rc::new(create_scoped_model_pattern_mapper(current_scope.as_deref()));
         let mode_id = self.ui_id.get();
         let available_model_count = available_models.len();
-        let callback_models = available_models.clone();
         let change_pattern_mapper = Rc::clone(&pattern_mapper);
         let persist_pattern_mapper = Rc::clone(&pattern_mapper);
         let callbacks = ModelsCallbacks {
@@ -8949,7 +8948,11 @@ impl InteractiveMode {
                 let enabled_patterns = change_pattern_mapper(enabled_ids);
                 let scoped_models = match enabled_patterns {
                     Some(patterns) if !patterns.is_empty() && patterns.len() < available_model_count => {
-                        resolve_model_scope_from_models(&patterns, &callback_models).scoped_models
+                        let models = session
+                            .model_registry()
+                            .get_available()
+                            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error.into()));
+                        resolve_model_scope_from_models(&patterns, &models).scoped_models
                     }
                     _ => Vec::new(),
                 };
