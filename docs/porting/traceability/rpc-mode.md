@@ -4,6 +4,10 @@
 
 `30241e444` adds `toolCallStarts` to `get_messages` ([trace](rpc-messages.md)). `29a53ec38` detaches all running tools before killing tracked detached children and disposing on the first POSIX shutdown signal. `293fea626` passes optional question review metadata in question UI requests; `rpc_supervisor_question_review_matches_frozen_dialog_wire` compares the exact request and answer flow.
 
+## Re-pin 180e365a9: missing-model RPC startup
+
+`get_state` omits the internal placeholder and includes `modelError` while the runtime has a missing-model restoration reason and the session has no model. A `prompt` fails with that reason after message and streaming-behavior validation and before preflight. Selecting a model clears the observable error; runtime replacement supplies its own reason. See [session state](rpc-session-state.md). The actual-pinned process differential `rpc_missing_transcript_model_error_and_recovery_match_frozen` compares state, rejected prompt, model selection, selected state, and an accepted faux-provider turn; `main_process::rpc_keeps_running_without_a_restorable_model_until_set_model` exercises the real CLI. Focused results pending.
+
 ## Re-pin 2e79847ce: Supervisor escalation update
 
 `ExtensionUiDialogOptions.escalated` carries the signal that the open question dialog was escalated. `RpcUiContext.questions` emits `{type:"extension_ui_update", id, review:"escalated"}` only while that dialog is pending. `rpc_supervisor_escalation_updates_the_open_dialog_like_frozen` compares the actual pinned TypeScript and Rust process frames, then answers the still-open dialog.

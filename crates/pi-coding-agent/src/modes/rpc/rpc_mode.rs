@@ -160,6 +160,14 @@ impl RpcState {
         lock(&self.session).clone()
     }
 
+    fn model_error(&self, session: &AgentSession) -> Option<JsString> {
+        if session.has_model() {
+            None
+        } else {
+            self.runtime.model_fallback_message()
+        }
+    }
+
     fn clear_subscriptions(&self) {
         let subscriptions = lock(&self.subscriptions).take();
         if let Some(subscriptions) = subscriptions {
@@ -334,9 +342,14 @@ fn to_session_streaming_behavior(behavior: crate::core::extensions::types::Strea
     }
 }
 
-fn session_state(session: &AgentSession, extension_statuses: &JsObject) -> RpcSessionState {
+fn session_state(
+    session: &AgentSession,
+    extension_statuses: &JsObject,
+    model_error: Option<JsString>,
+) -> RpcSessionState {
     RpcSessionState {
-        model: Some(session.model()),
+        model: model_error.is_none().then(|| session.model()),
+        model_error,
         thinking_level: session.thinking_level(),
         is_streaming: session.is_streaming(),
         is_compacting: session.is_compacting(),

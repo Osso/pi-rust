@@ -14,7 +14,8 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 - [x] Select runtime rule directories through the [rules-scope contract](rules-scope.md).
 - [x] Register first-party extensions in pinned order, including `claude-bridge`, `exit-command`, `periodic-checks`, `supervisor-session`, and `t3-code`.
 - [x] Reject a nonempty `--provider` without a nonempty `--model`; resolve file arguments from the startup working directory after worktree selection.
-- [x] Report runtime diagnostics once, including model-registry errors before `--list-models`; the list command must not print a duplicate warning. Show no-model login guidance only when no model was restored.
+- [x] Report runtime diagnostics once, including model-registry errors before `--list-models`; the list command must not print a duplicate warning.
+- [ ] Report the missing-model restoration reason in interactive mode or in RPC state/prompt responses. In print and JSON modes, exit with code 1 and the reason on stderr, before emitting session output. Replacement sessions report the missing-model reason as a runtime warning.
 - [x] Dispatch `pi server` before question and control commands.
 - [ ] Pass the first-party multi-agent store and steering callback to RPC mode when orchestration is available; use the runtime's current session ID when callbacks run.
 

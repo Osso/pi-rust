@@ -335,6 +335,17 @@ fn build_timed_session(
     .unwrap()
 }
 
+fn seed_transcript_model(manager: &mut SessionManager, model_id: &str) {
+    let mut assistant = faux_assistant_message("First answer", FauxAssistantMessageOptions::default());
+    assistant.api = "faux".to_owned();
+    assistant.provider = "faux".to_owned();
+    assistant.model = model_id.to_owned();
+    assistant.timestamp = 1.0;
+    manager
+        .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
+        .expect("transcript model fixture");
+}
+
 async fn build_runtime(
     handle: &FauxProviderHandle,
     cwd: &JsString,
@@ -362,22 +373,29 @@ async fn build_runtime(
     .await
     .expect("services");
     let tools = harness_tools(cwd);
-    let session_manager = SessionManager::create(cwd, Some(session_dir), None).expect("session manager");
-    let session = if let Some(timeout) = optional_env("PI_HARNESS_THINKING_TIMEOUT_MS") {
-        build_timed_session(
-            &services,
-            session_manager,
-            model.clone(),
-            tools.2.clone(),
+    let mut session_manager = SessionManager::create(cwd, Some(session_dir), None).expect("session manager");
+    let transcript_model = optional_env("PI_HARNESS_TRANSCRIPT_MODEL");
+    if let Some(model_id) = &transcript_model {
+        seed_transcript_model(&mut session_manager, model_id);
+    }
+    let (session, model_fallback_message) = if let Some(timeout) = optional_env("PI_HARNESS_THINKING_TIMEOUT_MS") {
+        (
+            build_timed_session(
+                &services,
+                session_manager,
+                model.clone(),
+                tools.2.clone(),
+                None,
+                timeout.parse().unwrap(),
+            ),
             None,
-            timeout.parse().unwrap(),
         )
     } else {
-        create_agent_session_from_services(CreateAgentSessionFromServicesOptions {
+        let created = create_agent_session_from_services(CreateAgentSessionFromServicesOptions {
             no_supervisor: None,
             services: services.clone(),
             session_manager,
-            model: Some(model.clone()),
+            model: transcript_model.is_none().then(|| model.clone()),
             thinking_level: Some(ThinkingLevel::Off),
             scoped_models: Vec::new(),
             tools: Some(tools.0.clone()),
@@ -393,8 +411,8 @@ async fn build_runtime(
             session_start_event: None,
         })
         .await
-        .expect("session")
-        .session
+        .expect("session");
+        (created.session, created.model_fallback_message)
     };
 
     if let Some(messages) = optional_env("PI_HARNESS_INITIAL_MESSAGES") {
@@ -413,7 +431,7 @@ async fn build_runtime(
         services,
         factory,
         runtime_diagnostics_from_env("PI_HARNESS_RUNTIME_DIAGNOSTICS"),
-        None,
+        model_fallback_message,
     )
 }
 
@@ -483,44 +501,48 @@ fn replacement_runtime_factory(
                 resource_loader_reload_options: None,
             })
             .await?;
-            let session = if let Some(timeout) = optional_env("PI_HARNESS_THINKING_TIMEOUT_MS") {
-                build_timed_session(
-                    &services,
-                    options.session_manager,
-                    model.clone(),
-                    tools.2.clone(),
-                    options.session_start_event,
-                    timeout.parse().unwrap(),
-                )
-            } else {
-                create_agent_session_from_services(CreateAgentSessionFromServicesOptions {
-                    no_supervisor: None,
-                    services: services.clone(),
-                    session_manager: options.session_manager,
-                    model: Some(model),
-                    thinking_level: Some(ThinkingLevel::Off),
-                    scoped_models: Vec::new(),
-                    tools: Some(tools.0.clone()),
-                    exclude_tools: None,
-                    no_tools: None,
-                    permission_prompt_tool: None,
-                    multi_agent_runtime_role: None,
-                    multi_agent_execution_capability: None,
-                    custom_tools: tools.2.clone(),
-                    base_tools: tools.1.clone(),
-                    multi_agent_store: None,
-                    on_shared_channel_message_delivered: None,
-                    session_start_event: options.session_start_event,
-                })
-                .await?
-                .session
-            };
+            let (session, model_fallback_message) =
+                if let Some(timeout) = optional_env("PI_HARNESS_THINKING_TIMEOUT_MS") {
+                    (
+                        build_timed_session(
+                            &services,
+                            options.session_manager,
+                            model.clone(),
+                            tools.2.clone(),
+                            options.session_start_event,
+                            timeout.parse().unwrap(),
+                        ),
+                        None,
+                    )
+                } else {
+                    let created = create_agent_session_from_services(CreateAgentSessionFromServicesOptions {
+                        no_supervisor: None,
+                        services: services.clone(),
+                        session_manager: options.session_manager,
+                        model: optional_env("PI_HARNESS_TRANSCRIPT_MODEL").is_none().then_some(model),
+                        thinking_level: Some(ThinkingLevel::Off),
+                        scoped_models: Vec::new(),
+                        tools: Some(tools.0.clone()),
+                        exclude_tools: None,
+                        no_tools: None,
+                        permission_prompt_tool: None,
+                        multi_agent_runtime_role: None,
+                        multi_agent_execution_capability: None,
+                        custom_tools: tools.2.clone(),
+                        base_tools: tools.1.clone(),
+                        multi_agent_store: None,
+                        on_shared_channel_message_delivered: None,
+                        session_start_event: options.session_start_event,
+                    })
+                    .await?;
+                    (created.session, created.model_fallback_message)
+                };
             print_fixture::observe_replacement(&session);
             Ok(CreateAgentSessionRuntimeResult {
                 session,
                 services,
                 diagnostics: runtime_diagnostics_from_env("PI_HARNESS_REPLACEMENT_DIAGNOSTICS"),
-                model_fallback_message: None,
+                model_fallback_message,
             })
         })
     })

@@ -306,6 +306,9 @@ fn dispatch_start_prompt(state: &Arc<RpcState>, command: &JsValue) -> Result<(),
             )
         })
         .transpose()?;
+    if let Some(error) = state.model_error(&state.current_session()) {
+        return Err(error.into());
+    }
     start_prompt(
         state,
         command.get("id").cloned(),
@@ -680,7 +683,8 @@ fn dispatch_query(
     let data = match tag {
         "get_state" => {
             let statuses = lock(&state.extension_statuses).clone();
-            js_json::to_value(&session_state(session, &statuses)).expect("state must serialize")
+            let model_error = state.model_error(session);
+            js_json::to_value(&session_state(session, &statuses, model_error)).expect("state must serialize")
         }
         "get_session_stats" => js_json::to_value(&session.get_session_stats()).expect("stats must serialize"),
         "get_fork_messages" => {

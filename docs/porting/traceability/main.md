@@ -80,7 +80,7 @@ Debug REPL remains the existing approved gap; Windows-only branches and adversar
 
 Bug hunt 2026-11-28: empty `--session-dir`/`PI_CODING_AGENT_SESSION_DIR` fall through to settings.sessionDir (frozen main.ts:1027-1031 truthiness). Proof: `empty_session_dir_flag_and_env_fall_through_to_the_configured_directory_like_frozen`.
 
-The no-model fallback warning stays: the frozen CLI prints it (differential `provider_without_model_error_matches_pinned_cli`); a bug-hunt claim to the contrary was refuted 2026-11-28.
+Re-pin 9f50456b3 / 180e365a9 supersedes the previous no-model warning rule. Startup's missing-model reason is reported by the mode: interactive gets the exact fallback message, RPC starts and reports it in state and prompt replies, and print/JSON exit 1 with the exact reason before emitting output. Replacement sessions add a runtime warning; initial startup does not add a duplicate warning. `main_process::rpc_keeps_running_without_a_restorable_model_until_set_model`, `print_mode_exits_with_unrestorable_model_error`, and `json_mode_exits_without_emitting_output_for_unrestorable_model` cover the real CLI. `runtime_factory_creates_services_and_reports_missing_models` checks that startup supplies the reason without the duplicate diagnostic. Focused results pending.
 
 Delta audit 2026-11-29: an explicit startup thinking level (--thinking or a model suffix) is written to session metadata even when unchanged (88cd3c867). Proof: `cli_model_thinking_suffix_is_saved_to_the_session`.
 Verifier follow-up: the save requires a session model (frozen `created.session.model &&`); `AgentSession::has_model` treats the agent `unknown` placeholder as no model. Proof: `cli_thinking_without_a_model_is_not_saved_to_the_session`.

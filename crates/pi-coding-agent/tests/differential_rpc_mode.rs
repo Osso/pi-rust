@@ -147,6 +147,45 @@ impl Session {
 }
 
 #[test]
+fn rpc_missing_transcript_model_error_and_recovery_match_frozen() {
+    const ERROR: &str = "Could not restore model faux/retired: it is not in the model registry. Select a model.";
+    let (mut session, _root) = Session::start_with(&[("PI_HARNESS_TRANSCRIPT_MODEL", "retired")]);
+    let (source, native) = session.command(json!({"id":"state","type":"get_state"}));
+    session.assert_same(&source, &native);
+    let response: Value = serde_json::from_str(&source).unwrap();
+    assert_eq!(response["success"], true);
+    assert_eq!(response["data"]["modelError"], ERROR);
+    assert!(response["data"].get("model").is_none());
+
+    let (source, native) = session.command(json!({"id":"blocked","type":"prompt","message":"second question"}));
+    session.assert_same(&source, &native);
+    assert_eq!(
+        serde_json::from_str::<Value>(&source).unwrap(),
+        json!({
+            "id":"blocked","type":"response","command":"prompt","success":false,"error":ERROR
+        })
+    );
+
+    let (source, native) =
+        session.command(json!({"id":"select","type":"set_model","provider":"faux","modelId":"faux-1"}));
+    session.assert_same(&source, &native);
+    assert_eq!(serde_json::from_str::<Value>(&source).unwrap()["success"], true);
+    let (source, native) = session.command(json!({"id":"selected","type":"get_state"}));
+    session.assert_same(&source, &native);
+    let state: Value = serde_json::from_str(&source).unwrap();
+    assert_eq!(state["data"]["model"]["id"], "faux-1");
+    assert!(state["data"].get("modelError").is_none());
+
+    let (source, native) = session.command(json!({"id":"accepted","type":"prompt","message":"second question"}));
+    session.assert_same(&source, &native);
+    assert_eq!(serde_json::from_str::<Value>(&source).unwrap()["success"], true);
+    let settled = |line: &str| line.contains("\"type\":\"agent_settled\"");
+    let source = session.ts.wait_for(settled);
+    let native = session.rust.wait_for(settled);
+    session.assert_same(&source, &native);
+}
+
+#[test]
 fn repin5_rpc_detachment_idle_matches_frozen() {
     let (mut session, _root) = Session::start();
     let (source, native) = session.command(json!({"id":"detach","type":"detach_running_tool"}));
