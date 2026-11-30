@@ -745,7 +745,8 @@ fn insert_system_param(params: &mut JsObject, context: &Context, is_oauth: bool,
     if is_oauth {
         system.push(text_block(CLAUDE_CODE_IDENTITY, cache_control));
     }
-    if let Some(prompt) = &context.system_prompt {
+    // Frozen truthiness check: an empty system prompt adds no block.
+    if let Some(prompt) = context.system_prompt.as_ref().filter(|prompt| !prompt.is_empty()) {
         system.push(text_block(&sanitize_surrogates(prompt), cache_control));
     }
     if !system.is_empty() {
@@ -932,7 +933,7 @@ async fn drive_stream(
         .flatten();
     let client = create_client_headers(model, context, options, anthropic, api_key, is_oauth, session_id);
     let params = build_params(model, context, is_oauth, anthropic, options)?;
-    let params = match &options.request.on_payload {
+    let mut params = match &options.request.on_payload {
         Some(on_payload) => match on_payload(params.clone(), model.clone()).await {
             Ok(Some(next)) => next,
             Ok(None) => params,
@@ -945,6 +946,10 @@ async fn drive_stream(
         },
         None => params,
     };
+    // Frozen `client.messages.create({ ...params, stream: true })`.
+    if let JsValue::Object(params) = &mut params {
+        params.insert("stream".into(), JsValue::Bool(true));
+    }
     let request: SdkRequest =
         anthropic_sdk::build_request(model, &params, client.auth, &client.headers, options.request.timeout_ms)
             .map_err(|error| anthropic_sdk::append_callback_cause(&error.error_or_json_message(), &error))?;

@@ -1080,3 +1080,39 @@ async fn assistant_content_round_trips_as_expected_types() {
     assert_eq!(result["stopReason"], json!("stop"));
     assert_ne!(result["stopReason"], json!(StopReason::Error));
 }
+
+#[tokio::test]
+async fn empty_system_prompt_adds_no_system_block() {
+    let (_events, _result, requests) = run_stream(
+        model("anthropic", "claude-haiku-4-5", None),
+        context(json!([user(json!("hi"))]), Some(""), None),
+        api_key(),
+        vec![sse_response(sse(&minimal_events(None)))],
+        None,
+    )
+    .await;
+    let body: Value = serde_json::from_str(requests[0]["body"].as_str().expect("body")).expect("json");
+    assert!(body.get("system").is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn payload_replacement_keeps_streaming_enabled() {
+    let fetch = RecordingFetch::new(vec![sse_response(sse(&minimal_events(None)))]);
+    let mut options = stream_options(&api_key(), fetch.clone(), None);
+    options.request.on_payload = Some(Arc::new(|_payload, _model| {
+        Box::pin(async {
+            Ok(Some(
+                json!({"model": "claude-haiku-4-5", "max_tokens": 64,
+                    "messages": [{"role": "user", "content": "rebuilt"}]})
+                .into(),
+            ))
+        })
+    }));
+    let model: Model = serde_json::from_value(model("anthropic", "claude-haiku-4-5", None)).expect("model");
+    let context = serde_json::from_value(context(json!([user(json!("hi"))]), None, None)).expect("context");
+    let (_events, result) = collect(stream(model, context, options)).await;
+    let body: Value =
+        serde_json::from_str(requests_json(&fetch.requests())[0]["body"].as_str().expect("body")).expect("json");
+    assert_eq!(body["stream"], json!(true));
+    assert_eq!(message_json(&result)["content"][0]["text"], json!("Hello"));
+}
