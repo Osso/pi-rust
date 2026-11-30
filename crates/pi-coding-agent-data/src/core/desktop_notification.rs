@@ -231,8 +231,9 @@ impl DesktopNotificationHandle for PendingNotification {
 }
 
 fn close_desktop_notification(notification_id: u32) {
-    // `detached: true` + `unref()`: a new session that outlives this call.
-    let _ = Command::new("setsid")
+    // `detached: true` + `unref()`: a new session that outlives this call. Node still reaps the
+    // exited child, so a background thread waits for it instead of leaving a zombie.
+    let child = Command::new("setsid")
         .arg("busctl")
         .args([
             "--user",
@@ -248,4 +249,7 @@ fn close_desktop_notification(notification_id: u32) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+    if let Ok(mut child) = child {
+        std::thread::spawn(move || child.wait());
+    }
 }

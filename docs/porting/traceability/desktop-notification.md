@@ -46,3 +46,5 @@ argv sees Node UTF-8 replacement. VERIFIED (2026-11-26):
 `notification_encodes_raw_title_and_body_only_at_notify_send_argv` passes in the
 9/9 `desktop_notification` target at
 `/tmp/pi-rust-repin3/core-modes/desktop_notification-f0577fe43.log`.
+
+Bug hunt 2026-11-30: the detached `busctl CloseNotification` child is reaped by a background wait thread; dropping the `Child` left one zombie per closed notification until Pi exited (Node reaps unref-ed children). Proof: the probe child asserts no zombie children after close (`defers_close_until_the_notification_id_resolves`).

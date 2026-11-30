@@ -330,7 +330,28 @@ fn desktop_notification_probe_child() {
     wait_for_file(Path::new(&log), close_immediately.then_some(Path::new(&busctl_log)));
     let notify = fs::read_to_string(&log).unwrap_or_default();
     let busctl = fs::read_to_string(&busctl_log).unwrap_or_default();
+    // Node reaps its detached close child; exited helpers must not stay as zombies.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while zombie_children() > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(zombie_children(), 0, "exited notification helpers were not reaped");
     println!("{PREFIX}{}", serde_json::json!({"notify": notify, "busctl": busctl}));
+}
+
+/// Zombie processes whose parent is this process, from `/proc/<pid>/stat` (`pid (comm) state ppid ...`).
+fn zombie_children() -> usize {
+    let own = std::process::id().to_string();
+    fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| fs::read_to_string(entry.ok()?.path().join("stat")).ok())
+        .filter(|stat| {
+            let fields: Vec<&str> = stat
+                .rsplit_once(')')
+                .map_or(Vec::new(), |(_, rest)| rest.split_whitespace().collect());
+            fields.first() == Some(&"Z") && fields.get(1) == Some(&own.as_str())
+        })
+        .count()
 }
 
 fn serialize_session(session: &DesktopNotificationSession) -> String {
