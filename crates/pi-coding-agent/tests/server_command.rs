@@ -1453,6 +1453,11 @@ async fn archived_session_listing_omits_empty_and_resident_sessions() {
     );
     let frame = json!({"id":"archived-list","type":"list_archived_sessions"});
     let expected = source_request(&mut source, &json!({"id":1,"frame":frame}));
+    assert!(
+        expected.get("result").is_some(),
+        "archived list oracle response: {}",
+        stringify_lossless(&expected)
+    );
     let expected = stringify_lossless(expected.get("result").expect("oracle result"));
     let expected = expected.replace(
         &source_state.path().display().to_string(),
