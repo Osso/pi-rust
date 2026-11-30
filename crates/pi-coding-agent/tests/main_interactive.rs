@@ -554,6 +554,27 @@ fn kill_group(group: u32) {
 }
 
 #[test]
+fn ctrl_z_stops_the_foreground_job() {
+    let fixture = fixture();
+    let binary = env!("CARGO_BIN_EXE_pi");
+    // A job-control shell gives pi its own foreground process group, like a login terminal.
+    let command_line = format!("bash --norc --noprofile -ic '{binary}; echo PI-JOB-STATUS=$?; kill -KILL %1'");
+    let (mut child, output, reader) = spawn_pty_command(&fixture, &command_line, &agent_environment(&fixture));
+
+    wait_for_marker(&output, "to show full startup help and loaded resources.");
+    let mut stdin = child.stdin.take().expect("pty stdin");
+    stdin.write_all(b"\x1a").expect("send Ctrl+Z");
+    stdin.flush().expect("flush Ctrl+Z");
+    // 148 = 128 + SIGTSTP: the shell regained control because the job stopped.
+    wait_for_marker(&output, "PI-JOB-STATUS=148");
+
+    // The shell kills the stopped job (`kill -KILL %1`) and exits.
+    drop(stdin);
+    wait_with_timeout(&mut child, Duration::from_secs(20));
+    reader.join().expect("pty reader");
+}
+
+#[test]
 fn sigterm_shuts_down_interactive_mode_gracefully() {
     let fixture = fixture();
     let pidfile = fixture._temp.path().join("pi.pid");

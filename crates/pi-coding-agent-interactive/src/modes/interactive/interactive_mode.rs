@@ -6843,14 +6843,8 @@ impl InteractiveMode {
             self.ui
                 .stop()
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-            let Some(pid) = rustix::process::Pid::from_raw(0) else {
-                self.show_error("Could not suspend the process group");
-                self.ui
-                    .start()
-                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-                return;
-            };
-            if let Err(error) = rustix::process::kill_process_group(pid, rustix::process::Signal::TSTP) {
+            // `process.kill(0, "SIGTSTP")`: pid 0 is the caller's process group.
+            if let Err(error) = rustix::process::kill_current_process_group(rustix::process::Signal::TSTP) {
                 self.show_error(std::io::Error::from(error).to_string());
                 self.ui
                     .start()
