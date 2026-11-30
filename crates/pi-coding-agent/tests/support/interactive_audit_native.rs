@@ -495,6 +495,132 @@ fn bash_rejection_fixture(
     factory
 }
 
+const STARTUP_CONTROL_ERROR: &str = "Error: Cannot submit control message without a control DB path";
+const STARTUP_MIGRATION_WARNING: &str = "Warning: Migrated credentials to auth.json: openai";
+const STARTUP_FALLBACK_WARNING: &str = "Warning: Using fixture fallback model";
+
+fn startup_notice_options() -> InteractiveModeOptions {
+    // The missing DB path makes the start of control-message processing visible
+    // without submitting a model request.
+    InteractiveModeOptions {
+        migrated_providers: vec!["openai".into()],
+        model_fallback_message: Some("Using fixture fallback model".into()),
+        control_message: Some(crate::core::session_control_db::IncomingControlMessage {
+            id: 1,
+            content: "Startup control message".into(),
+        }),
+        ..Default::default()
+    }
+}
+
+async fn start_mode_through_notices(
+    mode: &Rc<InteractiveMode>,
+    terminal: &RefCell<CaptureTerminal>,
+) -> tokio::task::JoinHandle<Result<(), CallbackError>> {
+    let run = tokio::task::spawn_local(Rc::clone(mode).run());
+    assert!(
+        wait_for_terminal_text(terminal, STARTUP_CONTROL_ERROR).await,
+        "startup output: {:?}",
+        terminal.borrow().output()
+    );
+    run
+}
+
+async fn stop_startup_notice_mode(
+    mode: &InteractiveMode,
+    run: tokio::task::JoinHandle<Result<(), CallbackError>>,
+) {
+    mode.shutdown_requested.set(true);
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("interactive shutdown")
+        .expect("interactive task")
+        .expect("interactive result");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_audit_startup_anthropic_subscription_warning_precedes_control_message() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let credentials = serde_json::json!({
+                "anthropic": {"type":"oauth", "access":"fixture", "refresh":"fixture", "expires":0}
+            });
+            let (mode, terminal, _faux, _temp) = build_mode_with_extra_providers(
+                StaticResourceLoader::new(),
+                None,
+                SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                vec![pi_ai::providers::anthropic::anthropic_provider()],
+                credentials.as_object().unwrap().clone(),
+                false,
+                TestModeSetup {
+                    interactive_options: startup_notice_options(),
+                    ..Default::default()
+                },
+            )
+            .await;
+            let model = mode
+                .session()
+                .model_registry()
+                .get_all()
+                .into_iter()
+                .find(|model| model.provider == "anthropic")
+                .expect("Anthropic model");
+            mode.session().agent().set_model(model);
+
+            let run = start_mode_through_notices(&mode, &terminal).await;
+            let chat = chat_text(&mode);
+            stop_startup_notice_mode(&mode, run).await;
+            let fallback = chat.find(STARTUP_FALLBACK_WARNING).expect("fallback warning");
+            let warning = chat
+                .find("Warning: Anthropic subscription auth is active.")
+                .unwrap_or_else(|| panic!("missing Anthropic warning: {chat:?}"));
+            let control = chat.find(STARTUP_CONTROL_ERROR).expect("control-message error");
+            assert!(fallback < warning && warning < control, "{chat:?}");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_audit_startup_models_file_error_precedes_keybindings_error() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let agent_dir = tempfile::tempdir().unwrap();
+            let models_path = agent_dir.path().join("models.json");
+            std::fs::write(&models_path, "{").unwrap();
+            std::fs::write(agent_dir.path().join("keybindings.json"), "{").unwrap();
+            let credentials = serde_json::json!({"faux":{"type":"api_key","key":"faux-key"}});
+            let storage = AuthStorage::in_memory(credentials.as_object().unwrap().clone());
+            let registry = ModelRegistry::create(storage, Some(js_path(&models_path))).unwrap();
+            let (mode, terminal, _faux, _temp) = build_mode_with_extra_providers(
+                StaticResourceLoader::new(),
+                None,
+                SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                Vec::new(),
+                serde_json::Map::new(),
+                false,
+                TestModeSetup {
+                    interactive_options: startup_notice_options(),
+                    model_registry: Some(registry),
+                    cwd: Some(agent_dir.path().display().to_string()),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+            let run = start_mode_through_notices(&mode, &terminal).await;
+            let chat = chat_text(&mode);
+            stop_startup_notice_mode(&mode, run).await;
+            let migration = chat.find(STARTUP_MIGRATION_WARNING).expect("migration warning");
+            let models_error = chat
+                .find("Error: models.json error: Failed to parse models.json:")
+                .unwrap_or_else(|| panic!("missing models.json error: {chat:?}"));
+            assert!(chat.contains(js_format!("File: {}", js_path(&models_path))), "{chat:?}");
+            let keybindings_error = chat.find("Error: keybindings.json error:").expect("keybindings error");
+            assert!(migration < models_error && models_error < keybindings_error, "{chat:?}");
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn native_audit_keybindings_file_errors_show_on_startup_and_reload() {
     tokio::task::LocalSet::new()
@@ -503,10 +629,11 @@ async fn native_audit_keybindings_file_errors_show_on_startup_and_reload() {
             let keybindings_path = agent_dir.path().join("keybindings.json");
             std::fs::write(&keybindings_path, r#"{ "app.model.select": "ctrl+y", }"#).unwrap();
             let setup = TestModeSetup {
+                interactive_options: startup_notice_options(),
                 cwd: Some(agent_dir.path().display().to_string()),
                 ..Default::default()
             };
-            let (mode, _, _, _mode_temp) = build_mode_with_extra_providers(
+            let (mode, terminal, _, _mode_temp) = build_mode_with_extra_providers(
                 StaticResourceLoader::new(),
                 None,
                 SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
@@ -535,7 +662,18 @@ async fn native_audit_keybindings_file_errors_show_on_startup_and_reload() {
                 JsString::join(messages, " ")
             };
 
-            mode.init().await.unwrap();
+            let user: AgentMessage = pi_js_compat::js_json::from_value(
+                &pi_js_compat::js_json!({"role":"user","content":"Restored startup history","timestamp":1}),
+            )
+            .unwrap();
+            let assistant = faux_assistant_message("Restored answer", Default::default()).into();
+            let messages = vec![user, assistant];
+            for message in &messages {
+                mode.session().session_manager().append_message(message.clone()).unwrap();
+            }
+            mode.session().agent().set_messages(messages);
+
+            let run = start_mode_through_notices(&mode, &terminal).await;
             let startup = render_chat();
             assert!(startup.contains("keybindings.json error:"), "{startup:?}");
             assert!(startup.contains("using default keybindings"), "{startup:?}");
@@ -559,7 +697,13 @@ async fn native_audit_keybindings_file_errors_show_on_startup_and_reload() {
             assert_eq!(mode.keybindings.get_keys("app.model.select"), vec!["ctrl+y"]);
             let recovered = render_chat();
             assert!(!recovered.contains("keybindings.json error:"), "{recovered:?}");
-            mode.stop().unwrap();
+            stop_startup_notice_mode(&mode, run).await;
+
+            let history = startup.find("Restored startup history").expect("restored history");
+            let migration = startup.find(STARTUP_MIGRATION_WARNING).expect("migration warning");
+            let keybindings_error = startup.find("Error: keybindings.json error:").expect("keybindings error");
+            let fallback = startup.find(STARTUP_FALLBACK_WARNING).expect("fallback warning");
+            assert!(history < migration && migration < keybindings_error && keybindings_error < fallback, "{startup:?}");
         })
         .await;
 }
