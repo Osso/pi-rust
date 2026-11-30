@@ -86,3 +86,5 @@ Delta audit 2026-11-29: an explicit startup thinking level (--thinking or a mode
 Verifier follow-up: the save requires a session model (frozen `created.session.model &&`); `AgentSession::has_model` treats the agent `unknown` placeholder as no model. Proof: `cli_thinking_without_a_model_is_not_saved_to_the_session`.
 
 Bug hunt 2026-11-29: string flags `--fork`, `--session`, `--export`, `--api-key` and `--permission-prompt-tool` use JS truthiness (an empty value is absent), and `--name` uses JS `trim`. Proof: `empty_session_and_fork_values_are_absent_like_js_truthiness`.
+
+Bug hunt 2026-11-30: runtime factory startup trust consults the saved trust decision before the no-resources default (frozen `cached ?? override ?? trustStore.get(cwd) ?? !hasTrustRequiringResources`); a saved "Do not trust" for a resource-free project was ignored. Proof: `startup_trust_honors_a_saved_decision_for_a_resource_free_project`.

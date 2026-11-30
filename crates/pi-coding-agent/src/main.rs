@@ -482,11 +482,25 @@ fn create_interactive_orchestration_controls(
     }
 }
 
-fn trust_decision_is_trusted(store: &ProjectTrustStore, cwd: &JsString) -> Result<bool, JsString> {
-    store
-        .get(cwd)
-        .map(|decision| decision == ProjectTrustDecision::Trusted)
-        .map_err(|error| error.message().clone())
+/// Frozen `shouldResolve ? false : (cached ?? override ?? trustStore.get(cwd) ?? !hasTrustRequiringResources)`.
+fn startup_project_trusted(
+    store: &ProjectTrustStore,
+    cwd: &JsString,
+    should_resolve_project_trust: bool,
+    preset: Option<bool>,
+    has_trust_requiring_resources: bool,
+) -> Result<bool, JsString> {
+    if should_resolve_project_trust {
+        return Ok(false);
+    }
+    if let Some(trusted) = preset {
+        return Ok(trusted);
+    }
+    match store.get(cwd).map_err(|error| error.message().clone())? {
+        ProjectTrustDecision::Trusted => Ok(true),
+        ProjectTrustDecision::Untrusted => Ok(false),
+        ProjectTrustDecision::Unknown => Ok(!has_trust_requiring_resources),
+    }
 }
 
 fn project_trust_context(
@@ -647,14 +661,13 @@ async fn load_runtime_services(
     let has_trust_requiring_resources = has_trust_requiring_project_resources(cwd).map_err(CallbackError::from)?;
     let should_resolve_project_trust =
         parsed.project_trust_override.is_none() && cached_project_trust.is_none() && has_trust_requiring_resources;
-    let project_trusted = match (
+    let project_trusted = startup_project_trusted(
+        &options.trust_store,
+        cwd,
         should_resolve_project_trust,
         cached_project_trust.or(parsed.project_trust_override),
-    ) {
-        (true, _) => false,
-        (false, Some(trusted)) => trusted,
-        (false, None) => !has_trust_requiring_resources || trust_decision_is_trusted(&options.trust_store, cwd)?,
-    };
+        has_trust_requiring_resources,
+    )?;
 
     let runtime_settings_manager = SettingsManager::create(
         cwd,
@@ -2907,6 +2920,18 @@ mod main_pin_behavior_tests {
                 .unwrap(),
             Some(JsString::from("/tmp/cli-sessions"))
         );
+    }
+
+    #[test]
+    fn startup_trust_honors_a_saved_decision_for_a_resource_free_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = JsString::from(dir.path().canonicalize().unwrap().to_str().unwrap());
+        let store = super::ProjectTrustStore::new(&JsString::from(dir.path().join("agent").to_str().unwrap())).unwrap();
+        assert!(super::startup_project_trusted(&store, &cwd, false, None, false).unwrap());
+        store.set(&cwd, super::ProjectTrustDecision::Untrusted).unwrap();
+        assert!(!super::startup_project_trusted(&store, &cwd, false, None, false).unwrap());
+        assert!(super::startup_project_trusted(&store, &cwd, false, Some(true), false).unwrap());
+        assert!(!super::startup_project_trusted(&store, &cwd, true, Some(true), true).unwrap());
     }
 
     #[test]
