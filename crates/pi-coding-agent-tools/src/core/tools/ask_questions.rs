@@ -794,6 +794,17 @@ impl ContextTool<Option<ExtensionContext>> for AskQuestionsTool {
         })
     }
 }
+fn find_question_ui(
+    context: &ExtensionContext,
+    mode: ExtensionMode,
+) -> Result<Option<ExtensionUiContext>, CallbackError> {
+    if mode == ExtensionMode::Tui {
+        return Ok(None);
+    }
+    let ui = context.ui().map_err(|error| CallbackError::new(error.message))?;
+    Ok(ui.supports_questions().then_some(ui))
+}
+
 fn execute_questions(
     tool_call_id: String,
     params: JsValue,
@@ -813,12 +824,8 @@ fn execute_questions(
             return Ok(unavailable_result(&params));
         }
         let mode = context.mode().map_err(|error| CallbackError::new(error.message))?;
-        let question_ui = if mode == ExtensionMode::Tui {
-            None
-        } else {
-            Some(context.ui().map_err(|error| CallbackError::new(error.message))?)
-        };
-        if mode != ExtensionMode::Tui && !question_ui.as_ref().is_some_and(|ui| ui.supports_questions()) {
+        let question_ui = find_question_ui(&context, mode)?;
+        if mode != ExtensionMode::Tui && question_ui.is_none() {
             return Ok(unavailable_result(&params));
         }
         validate_questions(&parsed.questions).map_err(|error| CallbackError::new(error.message))?;
