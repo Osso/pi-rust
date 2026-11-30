@@ -46,3 +46,4 @@ The re-pin adds account-credit and subscription quota phrases, distinguishes per
 ## Re-pin delta (e731bb033)
 
 The pinned classifier adds Qwen/OpenAI rate-throttle wording, admission-ceiling and Cloudflare 525 transient errors, temporary provider-unavailable and Anthropic `api_error` bodies, several gateway/OpenRouter mid-stream failure phrases, unprefixed Daybreak Blue errors, and “repeat the request later”. `retry::classifies_new_pinned_transient_provider_messages` asserts each added class; the current-source differential exercises the same messages.
+- Bug-hunt fix (w41): pattern case folding keeps escapes (`\S` stays non-space), so node-fetch `request to <url> failed, reason:` is transient. Test `classifies_node_fetch_request_failures_as_transient`.
