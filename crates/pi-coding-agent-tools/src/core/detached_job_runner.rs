@@ -141,6 +141,8 @@ pub enum DetachedJobError {
     ControlDb(JsString),
     InvalidJobId,
     Launch(JsString),
+    /// Node-formatted filesystem error (`EACCES: permission denied, mkdir '<path>'`).
+    Fs(JsString),
     Serialization(String),
     Io(std::io::Error),
 }
@@ -151,7 +153,7 @@ impl DetachedJobError {
             Self::ArtifactExists(directory) => {
                 js_format!("Detached job artifact directory already exists: {}", directory)
             }
-            Self::ControlDb(message) | Self::Launch(message) => message.clone(),
+            Self::ControlDb(message) | Self::Launch(message) | Self::Fs(message) => message.clone(),
             Self::InvalidJobId => "Detached job ID must be one path segment".into(),
             Self::Serialization(message) => message.into(),
             Self::Io(source) => source.to_string().into(),
@@ -190,16 +192,24 @@ impl From<crate::core::sqlite::ControlDbError> for DetachedJobError {
     }
 }
 
+fn make_private_directory(path: &JsString, recursive: bool) -> std::io::Result<()> {
+    DirBuilder::new()
+        .recursive(recursive)
+        .mode(0o700)
+        .create(encode_node_utf8(path))
+}
+
+fn mkdir_error(error: &std::io::Error, path: &JsString) -> DetachedJobError {
+    DetachedJobError::Fs(pi_js_compat::node_fs::node_fs_error(error, "mkdir", path))
+}
+
 /// `createDetachedJobArtifacts`.
 pub fn create_detached_job_artifacts(
     root_directory: impl Into<JsString>,
     job_id: impl Into<JsString>,
 ) -> Result<DetachedJobArtifacts, DetachedJobError> {
     let directory = detached_job_directory(root_directory, job_id)?;
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(encode_node_utf8(&directory))?;
+    make_private_directory(&directory, true).map_err(|error| mkdir_error(&error, &directory))?;
     Ok(DetachedJobArtifacts {
         output_path: node_join(&directory, "output.log"),
         directory,
@@ -213,16 +223,13 @@ pub fn reserve_detached_job_artifacts(
 ) -> Result<DetachedJobArtifacts, DetachedJobError> {
     let root_directory = root_directory.into();
     let directory = detached_job_directory(&root_directory, job_id)?;
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(encode_node_utf8(&root_directory))?;
-    match DirBuilder::new().mode(0o700).create(encode_node_utf8(&directory)) {
+    make_private_directory(&root_directory, true).map_err(|error| mkdir_error(&error, &root_directory))?;
+    match make_private_directory(&directory, false) {
         Ok(()) => {}
-        Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             return Err(DetachedJobError::ArtifactExists(directory));
         }
-        Err(source) => return Err(DetachedJobError::Io(source)),
+        Err(error) => return Err(mkdir_error(&error, &directory)),
     }
     Ok(DetachedJobArtifacts {
         output_path: node_join(&directory, "output.log"),
