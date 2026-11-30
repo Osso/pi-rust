@@ -1,6 +1,7 @@
 //! Port of `packages/ai/src/api/openai-completions.ts` (+ `.lazy.ts`).
 
 use crate::api::openai_sdk::ingress_metadata_text;
+use crate::utils::retry_after::{get_error_retry_after_ms, get_retry_after_ms_from_text};
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::js_json::{JsObject, JsValue};
@@ -84,7 +85,6 @@ pub struct ResolvedOpenAICompletionsCompat {
 fn detect_compat(model: &Model) -> ResolvedOpenAICompletionsCompat {
     let provider = model.provider.as_str();
     let base_url = &model.base_url;
-    let lower_base_url = base_url.to_lowercase();
 
     let is_zai = provider == "zai"
         || provider == "zai-coding-cn"
@@ -99,7 +99,7 @@ fn detect_compat(model: &Model) -> ResolvedOpenAICompletionsCompat {
         provider == "cloudflare-ai-gateway" || base_url.contains("gateway.ai.cloudflare.com");
     let is_nvidia = provider == "nvidia" || base_url.contains("integrate.api.nvidia.com");
     let is_ant_ling = provider == "ant-ling" || base_url.contains("api.ant-ling.com");
-    let is_deep_seek = provider == "deepseek" || lower_base_url.contains("deepseek.com");
+    let is_deep_seek = provider == "deepseek" || base_url.contains("deepseek.com");
 
     let is_non_standard = is_nvidia
         || provider == "cerebras"
@@ -108,7 +108,8 @@ fn detect_compat(model: &Model) -> ResolvedOpenAICompletionsCompat {
         || base_url.contains("api.x.ai")
         || is_together
         || base_url.contains("chutes.ai")
-        || is_deep_seek
+        // Frozen: only the URL marks DeepSeek non-standard; `isDeepSeek` also matches the provider name.
+        || base_url.contains("deepseek.com")
         || is_zai
         || is_moonshot
         || provider == "opencode"
@@ -735,7 +736,7 @@ fn apply_anthropic_cache_control(messages: &mut [JsValue], tools: &mut Option<Js
         if message
             .get("role")
             .and_then(JsValue::as_string)
-            .is_some_and(|role| role == "user" || role == "assistant" || role == "tool")
+            .is_some_and(|role| role == "user" || role == "assistant")
             && add_cache_control_to_text_content(message, cache_control)
         {
             break;
@@ -1162,6 +1163,26 @@ impl CompletionsFailure {
             Self::Request(error) => format_request_error(&error, None),
             Self::Message(message) => message,
             Self::Callback(error) => super::openai_sdk::format_callback_error(&error, None),
+        }
+    }
+
+    /// Frozen `getErrorRetryAfterMs(error)`; the caller falls back to the formatted message text.
+    fn retry_after_ms(&self) -> Option<f64> {
+        match self {
+            Self::Sdk(SdkError::Provider(error)) => {
+                get_error_retry_after_ms(Some(&error.headers), Some(&error.message))
+            }
+            Self::Sdk(SdkError::Message(message)) | Self::Message(message) => {
+                get_error_retry_after_ms(None, Some(message))
+            }
+            Self::Request(error) => match error.as_ref() {
+                ProviderRequestError::Provider(error) => {
+                    get_error_retry_after_ms(Some(&error.headers), Some(&error.message))
+                }
+                ProviderRequestError::RetryDelayLimit(error) => get_error_retry_after_ms(None, Some(&error.message())),
+                ProviderRequestError::Other(_) | ProviderRequestError::Abort(_) => None,
+            },
+            Self::Callback(_) => None,
         }
     }
 
@@ -1787,7 +1808,9 @@ fn run_and_emit(
                 StopReason::Error
             };
             let raw_metadata = failure.raw_metadata();
+            let retry_after_ms = failure.retry_after_ms();
             let mut message = failure.format();
+            output.retry_after_ms = retry_after_ms.or_else(|| get_retry_after_ms_from_text(Some(&message)));
             if let Some(raw) = raw_metadata
                 && !message.contains(&raw)
             {
@@ -1917,7 +1940,9 @@ mod tests {
         assert_eq!(openai.max_tokens_field, MaxTokensField::MaxCompletionTokens);
 
         let deepseek = get_compat(&model("deepseek", "deepseek-chat"));
-        assert!(!deepseek.supports_store);
+        // Frozen: provider `deepseek` alone (custom base URL) is not non-standard; only the URL is.
+        assert!(deepseek.supports_store);
+        assert!(deepseek.supports_developer_role);
         assert_eq!(deepseek.max_tokens_field, MaxTokensField::MaxCompletionTokens);
         assert_eq!(deepseek.thinking_format, ThinkingFormat::Deepseek);
         assert!(deepseek.requires_reasoning_content_on_assistant_messages);

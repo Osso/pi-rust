@@ -3,6 +3,9 @@ use pi_ai::request::StreamOptions;
 use pi_ai::types::{CacheRetention, Context, Model, ModelThinkingLevel};
 use pi_js_compat::js_json::JsValue;
 use serde_json::{Value, json};
+use std::sync::Arc;
+
+use crate::shared_recording_fetch::{RecordingFetch, ScriptedResponse};
 
 fn model(provider: &str, id: &str, base_url: &str, reasoning: bool) -> Model {
     serde_json::from_value(json!({
@@ -320,4 +323,63 @@ fn old_thinking_budget_options_do_not_add_frozen_request_fields() {
     );
     assert!(params.get("thinking_token_budget").is_none());
     assert_eq!(params["max_completion_tokens"].as_f64(), Some(2000.0));
+}
+
+#[test]
+fn cache_control_skips_a_trailing_tool_result_for_the_last_conversation_message() {
+    let model = serde_json::from_value::<Model>(json!({
+        "id": "anthropic/claude", "name": "claude", "api": "openai-completions",
+        "provider": "openrouter", "baseUrl": "https://openrouter.ai/api/v1",
+        "reasoning": false, "input": ["text"],
+        "cost": {"input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0},
+        "contextWindow": 128000, "maxTokens": 4096
+    }))
+    .expect("model");
+    let context = context(json!({
+        "messages": [
+            {"role": "user", "content": "read it", "timestamp": 1},
+            assistant(json!([{"type": "toolCall", "id": "call_1", "name": "read", "arguments": {}}]), "openrouter", "anthropic/claude"),
+            {"role": "toolResult", "toolCallId": "call_1", "toolName": "read",
+                "content": [{"type": "text", "text": "file body"}], "isError": false, "timestamp": 3}
+        ]
+    }));
+    let params = build_params(
+        &model,
+        &context,
+        &StreamOptions::default(),
+        &OpenAICompletionsOptions::default(),
+        &get_compat(&model),
+        CacheRetention::Short,
+    );
+    let messages = params["messages"].as_array().expect("messages");
+    assert_eq!(messages[2]["role"], JsValue::String("tool".into()));
+    assert_eq!(messages[2]["content"], JsValue::String("file body".into()));
+    assert_eq!(
+        messages[0]["content"][0]["cache_control"]["type"],
+        JsValue::String("ephemeral".into())
+    );
+}
+
+#[tokio::test]
+async fn http_error_retry_after_header_reaches_the_error_message() {
+    let fetch = RecordingFetch::new(vec![
+        ScriptedResponse::json(429, r#"{"error":{"message":"rate limited"}}"#).with_header("retry-after", "7"),
+    ]);
+    let result = pi_ai::api::openai_completions::stream(
+        model("openai", "gpt-4o", "https://api.openai.com/v1", false),
+        context(json!({"messages": [{"role": "user", "content": "hi", "timestamp": 1}]})),
+        StreamOptions {
+            request: pi_ai::request::ProviderRequestOptions {
+                api_key: Some("test-key".into()),
+                fetch: Some(fetch.clone() as Arc<dyn pi_ai::request::Fetch>),
+                max_retries: Some(0.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .result()
+    .await
+    .expect("stream result");
+    assert_eq!(result.retry_after_ms, Some(7000.0));
 }
