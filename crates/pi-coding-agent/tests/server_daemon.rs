@@ -850,6 +850,12 @@ async fn late_attaching_client_receives_pending_secret_dialog_and_answer_removes
         None,
     )
     .await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), provider.request())
+            .await
+            .is_err(),
+        "ask_secret must wait for its pending input dialog"
+    );
 
     let socket_path = fixture.path("runtime/pi/server.sock");
     let mut late_client = tokio::io::BufReader::new(UnixStream::connect(&socket_path).await.unwrap());
