@@ -3172,6 +3172,35 @@ fn agent_event(event: &AgentSessionEvent) -> Option<&AgentEvent> {
     }
 }
 
+fn format_aborted_message(retry_attempt: u64) -> JsString {
+    if retry_attempt == 0 {
+        return JsString::from("Operation aborted");
+    }
+    js_format!(
+        "Aborted after {} retry attempt{}",
+        retry_attempt,
+        if retry_attempt > 1 { "s" } else { "" }
+    )
+}
+
+/// Capture the retry count in the UI-only message before the session resets it.
+fn snapshot_session_event_for_display(event: &AgentSessionEvent, retry_attempt: u64) -> AgentSessionEvent {
+    let mut snapshot = event.clone();
+    let agent_event = match &mut snapshot {
+        AgentSessionEvent::Agent(event) => Some(event),
+        AgentSessionEvent::Message(message) => Some(&mut message.event),
+        _ => None,
+    };
+    if let Some(AgentEvent::MessageEnd {
+        message: AgentMessage::Assistant(assistant),
+    }) = agent_event
+        && assistant.stop_reason == pi_ai::types::StopReason::Aborted
+    {
+        assistant.error_message = Some(format_aborted_message(retry_attempt));
+    }
+    snapshot
+}
+
 /// Selected child agent transcript shown in place of the main conversation.
 struct ChildAgentView {
     transcript_path: Option<JsString>,
@@ -5726,16 +5755,7 @@ impl InteractiveMode {
                         pi_ai::types::StopReason::Aborted | pi_ai::types::StopReason::Error
                     ) {
                         let error_message = if assistant.stop_reason == pi_ai::types::StopReason::Aborted {
-                            let retry_attempt = self.session().retry_attempt();
-                            if retry_attempt > 0 {
-                                js_format!(
-                                    "Aborted after {} retry attempt{}",
-                                    retry_attempt,
-                                    if retry_attempt > 1 { "s" } else { "" }
-                                )
-                            } else {
-                                JsString::from("Operation aborted")
-                            }
+                            format_aborted_message(self.session().retry_attempt())
                         } else {
                             assistant
                                 .error_message
@@ -8123,9 +8143,10 @@ impl InteractiveMode {
             return;
         };
         let session = self.session();
-        let id = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
-            let _ = sender.send(event.clone());
-        }));
+        let id = session.subscribe_with_session(move |session, event| {
+            let snapshot = snapshot_session_event_for_display(event, session.retry_attempt());
+            let _ = sender.send(snapshot);
+        });
         *self.unsubscribe.borrow_mut() = Some((session, id));
     }
 
@@ -13484,13 +13505,15 @@ impl InteractiveMode {
         }
     }
 
-    fn complete_streaming_tool_display(&self, assistant: &AssistantMessage, error_message: Option<JsString>) {
+    fn complete_streaming_tool_display(&self, assistant: &AssistantMessage) {
         if matches!(
             assistant.stop_reason,
             pi_ai::types::StopReason::Aborted | pi_ai::types::StopReason::Error
         ) {
-            let error_message = error_message
-                .or_else(|| assistant.error_message.clone().filter(|error| !error.is_empty()))
+            let error_message = assistant
+                .error_message
+                .clone()
+                .filter(|error| !error.is_empty())
                 .unwrap_or_else(|| JsString::from("Error"));
             for component in self.pending_tools.borrow().values() {
                 if let Some(component_value) = component
@@ -13548,21 +13571,7 @@ impl InteractiveMode {
         if let AgentMessage::Assistant(assistant) = &message
             && self.interaction.streaming_component.borrow().is_some()
         {
-            let mut assistant = (**assistant).clone();
-            let mut error_message = None;
-            if assistant.stop_reason == pi_ai::types::StopReason::Aborted {
-                let retry_attempt = self.session().retry_attempt();
-                error_message = Some(if retry_attempt > 0 {
-                    js_format!(
-                        "Aborted after {} retry attempt{}",
-                        retry_attempt,
-                        if retry_attempt > 1 { "s" } else { "" }
-                    )
-                } else {
-                    JsString::from("Operation aborted")
-                });
-                assistant.error_message = error_message.clone();
-            }
+            let assistant = (**assistant).clone();
             *self.interaction.streaming_message.borrow_mut() = Some(assistant.clone());
             if let Some(streaming) = self.interaction.streaming_component.borrow().as_ref()
                 && let Some(component_value) = streaming
@@ -13576,7 +13585,7 @@ impl InteractiveMode {
             self.move_streaming_component_to_chat();
             self.add_completed_thinking_duration_before_tool_call(&assistant);
 
-            self.complete_streaming_tool_display(&assistant, error_message);
+            self.complete_streaming_tool_display(&assistant);
             *self.interaction.streaming_component.borrow_mut() = None;
             *self.interaction.streaming_message.borrow_mut() = None;
         }
@@ -22242,6 +22251,87 @@ mod ui_tests {
                 terminal.borrow_mut().send_input("\x0f");
                 mode.ui.process_events();
                 assert_eq!(encode_node_utf8(&chat_text(&mode)), collapsed);
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn abort_during_auto_retry_shows_retry_count_in_chat() {
+        use pi_ai::providers::faux::{FauxAssistantMessageOptions, FauxResponseStep};
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let settings = SettingsManager::in_memory(
+                    serde_json::from_value(serde_json::json!({
+                        "retry": {"enabled": true, "maxRetries": 1, "baseDelayMs": 0},
+                        "compaction": {"enabled": false}
+                    }))
+                    .unwrap(),
+                    SettingsManagerCreateOptions::default(),
+                );
+                let (mode, terminal, faux, _temp) =
+                    build_mode_with_settings(StaticResourceLoader::new(), None, settings).await;
+                let mut events = start(&mode).await;
+                let retry_started = Arc::new(tokio::sync::Notify::new());
+                let started = Arc::clone(&retry_started);
+                faux.set_responses(vec![
+                    faux_assistant_message(
+                        "",
+                        FauxAssistantMessageOptions {
+                            stop_reason: Some(pi_ai::types::StopReason::Error),
+                            error_message: Some("overloaded_error: server overloaded".into()),
+                            ..Default::default()
+                        },
+                    )
+                    .into(),
+                    FauxResponseStep::Factory(Arc::new(move |_, options, _, _| {
+                        let started = Arc::clone(&started);
+                        Box::pin(async move {
+                            let signal = options.unwrap().stream.request.signal.unwrap();
+                            started.notify_one();
+                            signal.wait().await;
+                            Ok(faux_assistant_message(
+                                "",
+                                FauxAssistantMessageOptions {
+                                    stop_reason: Some(pi_ai::types::StopReason::Aborted),
+                                    ..Default::default()
+                                },
+                            ))
+                        })
+                    })),
+                ]);
+                let session = mode.session();
+                let prompt =
+                    tokio::task::spawn_local(async move { session.prompt("retry me", PromptOptions::default()).await });
+                tokio::time::timeout(Duration::from_secs(5), retry_started.notified())
+                    .await
+                    .expect("retry provider request starts");
+                while let Ok(event) = events.try_recv() {
+                    mode.handle_event(event).await;
+                }
+                assert_eq!(mode.session().retry_attempt(), 1);
+                assert!(mode.session().is_streaming());
+
+                terminal.borrow_mut().send_input("\x1b");
+                mode.ui.process_events();
+                // The session can finish handling the abort before the UI task wakes to consume its events.
+                tokio::time::timeout(Duration::from_secs(5), prompt)
+                    .await
+                    .expect("aborted retry finishes")
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(mode.session().retry_attempt(), 0);
+                while let Ok(event) = events.try_recv() {
+                    mode.handle_event(event).await;
+                }
+
+                let chat = encode_node_utf8(&chat_text(&mode));
+                assert!(
+                    chat.lines().any(|line| line.trim() == "Aborted after 1 retry attempt"),
+                    "{chat}"
+                );
+                assert!(!chat.contains("Operation aborted"), "{chat}");
                 mode.stop().unwrap();
             })
             .await;

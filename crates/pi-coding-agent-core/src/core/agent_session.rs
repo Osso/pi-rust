@@ -6673,6 +6673,16 @@ impl AgentSession {
         id
     }
 
+    /// Subscribes with access to the emitting session, without retaining it in the listener.
+    pub fn subscribe_with_session(&self, listener: impl Fn(&Self, &AgentSessionEvent) + Send + Sync + 'static) -> u64 {
+        let weak = Arc::downgrade(&self.inner);
+        self.subscribe(Arc::new(move |event| {
+            if let Some(inner) = weak.upgrade() {
+                listener(&Self { inner }, event);
+            }
+        }))
+    }
+
     pub fn unsubscribe(&self, id: u64) {
         lock(&self.inner.event_listeners).retain(|(listener_id, _)| *listener_id != id);
     }

@@ -2,6 +2,10 @@
 
 Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`.
 
+## Pin 0da55c1d3: queued retry abort text
+
+VERIFIED: `abort_during_auto_retry_shows_retry_count_in_chat` reproduced `Operation aborted` after a faux provider error, automatic retry, and Escape, with the session counter reset before the UI drains its events; it now displays `Aborted after 1 retry attempt`. The listener formats the cloned aborted message using the emitting session's retry count, matching frozen `subscribeToAgent`/`handleEvent` (3507–3510, 3766–3769); persisted messages and RPC events are unchanged. RED and GREEN logs: `/tmp/pi-rust-fix-retry-abort-msg-red.log`, `/tmp/pi-rust-fix-retry-abort-msg-green.log` (4 retry-filtered tests passed).
+
 ## Re-pin e731bb033: compaction queue delivery
 
 VERIFIED: each queued delivery error is reported without dropping adjacent messages. An ordinary prompt that rejects before acceptance is reported and skipped; a prompt that fails after acceptance restores the original compaction batch and clears the session queue. The Rust helper also handles prompt completion without a preflight callback, as the frozen promise handlers do. `rejected_prompts_and_failed_deliveries_do_not_drop_later_messages`, `accepted_prompt_failure_is_reported_after_following_messages_are_delivered`, `native_audit_compaction_flush_delivers_after_a_rejected_command`, and `native_audit_compaction_flush_reports_prompt_rejected_before_acceptance` cover these branches. See [compaction queue delivery trace](compaction-queue-delivery.md).
