@@ -13986,7 +13986,7 @@ fn is_compaction_timeout(error_message: &JsString) -> bool {
 }
 
 fn format_compaction_save_impact(reason: &JsString) -> JsString {
-    if reason == "manual" {
+    if reason == "manual" || reason == "idle" {
         "No compaction was saved; context remains unchanged.".into()
     } else {
         "No compaction was saved; the previous context is still too large.".into()
@@ -22100,6 +22100,16 @@ mod ui_tests {
                 "The compaction request did not finish before the timeout.",
                 "No compaction was saved; the previous context is still too large.",
                 "Original error: Turn prefix summarization failed: Request timed out.",
+            ]
+            .join("\n")
+        );
+        assert_eq!(
+            format_compaction_failure_message("Compaction failed: Request timed out.", &JsString::from("idle"), None),
+            [
+                "Compaction failed after timeout.",
+                "The compaction request did not finish before the timeout.",
+                "No compaction was saved; context remains unchanged.",
+                "Original error: Request timed out.",
             ]
             .join("\n")
         );
