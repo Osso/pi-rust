@@ -20,10 +20,12 @@ type Worker = {
 type ServerWorkerApi = {
 	parseWorkerLine: (worker: Worker, line: string) => void;
 	rpcCommand: (worker: Worker, command: Record<string, unknown>) => Promise<unknown>;
-	sessionSummaries: (workers: Map<string, Worker>, options?: { includeToolSessions?: boolean }) => unknown[];
-	sessionSummaryForId: (workers: Map<string, Worker>, sessionId: string) => { sessionPath: string } | undefined;
+	sessionSummaries: (workers: Map<string, Worker>) => unknown[];
+	sessionSummaryForId: (workers: Map<string, Worker>, sessionId: string) =>
+		| { sessionPath: string; owner: string; runtimeInstanceId?: string }
+		| undefined;
 };
-type Request = { id: number; operation: string; sessionId?: string; toolSession?: boolean; includeToolSessions?: boolean };
+type Request = { id: number; operation: string; sessionId?: string; toolSession?: boolean };
 
 const RealDate = Date;
 const FrozenDate = class extends RealDate {
@@ -141,6 +143,15 @@ async function runRpc(api: ServerWorkerApi): Promise<Record<string, unknown>> {
 	return { sent, response };
 }
 
+function summaryWorkerMap(request: Request): Map<string, Worker> {
+	const worker = {
+		sessionId: "s-owned",
+		runtimeInstanceId: "r-owned",
+		toolSession: request.toolSession ?? false,
+	} as Worker;
+	return new Map([[worker.sessionId, worker]]);
+}
+
 async function runOperation(api: ServerWorkerApi, request: Request): Promise<unknown> {
 	switch (request.operation) {
 		case "parse":
@@ -148,7 +159,9 @@ async function runOperation(api: ServerWorkerApi, request: Request): Promise<unk
 		case "rpc":
 			return runRpc(api);
 		case "summaries":
-			return api.sessionSummaries(new Map([["worker", { sessionId: "s-owned", runtimeInstanceId: "r-owned", toolSession: request.toolSession } as Worker]]), { includeToolSessions: request.includeToolSessions });
+			return api.sessionSummaries(summaryWorkerMap(request));
+		case "summary":
+			return api.sessionSummaryForId(summaryWorkerMap(request), request.sessionId ?? "");
 		case "path": {
 			const summary = api.sessionSummaryForId(new Map<string, Worker>(), request.sessionId ?? "");
 			return summary?.sessionPath;

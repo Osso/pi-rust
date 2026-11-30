@@ -428,26 +428,37 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
     );
     assert_eq!(expected_path["result"], "/sessions/resumable.jsonl");
     workers.values().next().unwrap().lock().unwrap().tool_session = true;
-    for include in [false, true] {
-        let expected: Value =
-            source.request(&json!({"id":5,"operation":"summaries","toolSession":true,"includeToolSessions":include}));
-        let actual = session_summaries(&workers, include).expect("session summaries");
-        let actual_json = actual
-            .iter()
-            .map(|summary| {
-                serde_json::from_str::<Value>(&stringify_lossless(&JsValue::Object(summary.clone())))
-                    .expect("summary JSON")
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(actual_json, expected["result"].as_array().unwrap().clone());
-        assert_eq!(
-            actual.iter().any(|summary| summary
-                .get("sessionId")
-                .and_then(JsValue::as_string)
-                .is_some_and(|id| id == "s-owned")),
-            include
-        );
-    }
+    let expected_tool_summaries: Value = source.request(&json!({
+        "id":5,
+        "operation":"summaries",
+        "toolSession":true
+    }));
+    let visible_tool_summaries = session_summaries(&workers, false).expect("default summaries");
+    let visible_tool_summaries = visible_tool_summaries
+        .iter()
+        .map(|summary| {
+            serde_json::from_str::<Value>(&stringify_lossless(&JsValue::Object(summary.clone()))).expect("summary JSON")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible_tool_summaries,
+        expected_tool_summaries["result"].as_array().unwrap().clone()
+    );
+    let expected_owned_summary: Value = source.request(&json!({
+        "id":6,
+        "operation":"summary",
+        "sessionId":"s-owned",
+        "toolSession":true
+    }));
+    let all_tool_summaries = session_summaries(&workers, true).expect("include tool summaries");
+    let owned_summary = all_tool_summaries
+        .iter()
+        .find(|summary| summary.get("sessionId").and_then(JsValue::as_string) == Some(&"s-owned".into()))
+        .expect("tool session summary");
+    assert_eq!(
+        stringify_lossless(&JsValue::Object(owned_summary.clone())),
+        stringify_lossless(&expected_owned_summary["result"])
+    );
     assert!(actual_summaries.iter().any(|summary| {
         summary["sessionId"] == "s-supervisor" && summary["name"] == "Supervisor" && summary["supervisor"] == true
     }));
