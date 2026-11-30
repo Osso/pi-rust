@@ -1782,9 +1782,57 @@ async fn ordered_header_extension(
 use crate::shared_scripted_registry as scripted_registry;
 
 // Shared support is compiled once per integration target.
+#[path = "support/env_probe.rs"]
+mod env_probe;
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;
 #[path = "support/scripted_registry.rs"]
 pub mod shared_scripted_registry;
+
+/// Frozen `options.agentDir ? resolvePath(...) : getDefaultAgentDir()`: an empty string is the default.
+#[test]
+fn empty_agent_dir_option_uses_the_default_agent_directory() {
+    let agent = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let output = env_probe::run_probe(
+        "empty_agent_dir_probe_child",
+        &[
+            ("PI_CODING_AGENT_DIR", agent.path().as_os_str().to_owned()),
+            ("PI_SDK_PROBE_CWD", project.path().as_os_str().to_owned()),
+            ("PI_CODING_AGENT_STATE_DIR", agent.path().join("state").into_os_string()),
+            ("HOME", agent.path().as_os_str().to_owned()),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let session_dir = stdout
+        .lines()
+        .find_map(|line| line.split_once("SESSION_DIR=").map(|(_, dir)| dir))
+        .expect("probe prints the session dir");
+    assert!(
+        session_dir.starts_with(&agent.path().join("sessions").display().to_string()),
+        "{session_dir}"
+    );
+}
+
+#[ignore = "child process probe"]
+#[tokio::test]
+async fn empty_agent_dir_probe_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let cwd = std::env::var("PI_SDK_PROBE_CWD").expect("probe cwd");
+    let result = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(JsString::from(cwd.as_str())),
+        agent_dir: Some(JsString::default()),
+        resource_loader: Some(StaticResourceLoader::new()),
+        ..Default::default()
+    })
+    .await
+    .expect("session");
+    println!(
+        "SESSION_DIR={}",
+        encode_node_utf8(result.session.session_manager().get_session_dir())
+    );
+}

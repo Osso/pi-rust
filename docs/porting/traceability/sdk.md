@@ -107,3 +107,4 @@ Default provider/model IDs read native Settings and reject unpaired units
 explicitly before the approved scalar metadata contract. Provider attribution
 receives native stream session IDs without an intermediate encoded copy.
 Coding-library compilation still blocks runtime fixtures; no PASS claimed.
+- Bug-hunt fix (w37): an empty `agentDir` selects the default agent directory and default auth/models paths (frozen truthiness). Test `empty_agent_dir_option_uses_the_default_agent_directory`.

@@ -2211,8 +2211,9 @@ fn contains_component(root: &ComponentRef, target: &ComponentRef) -> bool {
     }
     let children = {
         let mut root = root.borrow_mut();
-        if let Some(container) = root.as_container() {
-            Some(container.children().to_vec())
+        // Shared-handle adapters expose their children only through `render_region_children`.
+        if let Some(children) = root.render_region_children() {
+            Some(children)
         } else {
             root.as_any_mut()
                 .and_then(|component| component.downcast_ref::<RootCompositor>())
@@ -4130,5 +4131,32 @@ mod kitty_header_tests {
         let header = parse_kitty_image_header(&"\x1b_Gi=1.5,r=0,j=4294967296;payload".into()).expect("header");
         assert!(header.ids.is_empty());
         assert_eq!(header.rows, 1);
+    }
+}
+
+#[cfg(test)]
+mod mounted_component_tests {
+    use super::*;
+
+    /// Shared-handle adapter that exposes its children only through `render_region_children`.
+    struct SharedChildren(Rc<RefCell<Container>>);
+
+    impl Component for SharedChildren {
+        fn render(&mut self, width: usize) -> Vec<JsString> {
+            self.0.borrow_mut().render(width)
+        }
+
+        fn render_region_children(&self) -> Option<Vec<ComponentRef>> {
+            Some(self.0.borrow().children().to_vec())
+        }
+    }
+
+    #[test]
+    fn children_of_shared_container_adapters_count_as_mounted() {
+        let control = component(crate::components::spacer::Spacer::new(1));
+        let shared = Rc::new(RefCell::new(Container::new()));
+        shared.borrow_mut().add_child(Rc::clone(&control));
+        let root = component(SharedChildren(shared));
+        assert!(contains_component(&root, &control));
     }
 }

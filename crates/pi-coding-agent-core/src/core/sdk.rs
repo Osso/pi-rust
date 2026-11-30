@@ -307,14 +307,16 @@ async fn load_session_resources(
         .unwrap_or_else(|| process_cwd.clone());
     let cwd = resolve_path(&cwd_input, &process_cwd, &PathInputOptions::default())
         .map_err(pi_ai::request::CallbackError::from)?;
-    let agent_dir = match options.agent_dir.as_ref() {
+    // Frozen truthiness: an empty `agentDir` selects the default agent directory.
+    let explicit_agent_dir = options.agent_dir.as_ref().filter(|dir| !dir.is_empty());
+    let agent_dir = match explicit_agent_dir {
         Some(dir) => resolve_path(dir, &process_cwd, &PathInputOptions::default())
             .map_err(pi_ai::request::CallbackError::from)?,
         None => get_agent_dir().map_err(pi_ai::request::CallbackError::from)?,
     };
 
-    let auth_path = options.agent_dir.as_ref().map(|_| node_join(&agent_dir, "auth.json"));
-    let models_path = options.agent_dir.as_ref().map(|_| node_join(&agent_dir, "models.json"));
+    let auth_path = explicit_agent_dir.map(|_| node_join(&agent_dir, "auth.json"));
+    let models_path = explicit_agent_dir.map(|_| node_join(&agent_dir, "models.json"));
     let auth_storage = options
         .auth_storage
         .take()
