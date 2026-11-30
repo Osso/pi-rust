@@ -238,15 +238,23 @@ async fn transcript_model_without_provider_auth_is_not_replaced_by_default() {
     use pi_coding_agent::core::settings_manager::SettingsManager;
     let temp = tempfile::tempdir().unwrap();
     let root: JsString = temp.path().to_str().unwrap().into();
-    let faux = faux();
-    let registry = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
-    scripted_registry::register_scripted_provider(&registry, Arc::clone(&faux.provider));
+    let mut auth = serde_json::Map::new();
+    auth.insert("openai".to_owned(), json!({"type":"api_key","key":"fixture"}));
+    let registry = ModelRegistry::in_memory(AuthStorage::in_memory(auth)).unwrap();
+    let transcript_model = registry
+        .find("anthropic", "claude-sonnet-4-5")
+        .expect("transcript model is in the catalog");
     let settings = SettingsManager::in_memory(
-        serde_json::from_value(json!({"defaultProvider":"faux","defaultModel":"faux-1"})).unwrap(),
+        serde_json::from_value(json!({"defaultProvider":"openai","defaultModel":"gpt-4o"})).unwrap(),
         Default::default(),
     );
     let mut manager = SessionManager::in_memory(Some(&root), None).unwrap();
-    let assistant = AssistantMessage::empty("faux", "faux", "faux-1", 1.0);
+    let assistant = AssistantMessage::empty(
+        transcript_model.api.clone(),
+        transcript_model.provider.clone(),
+        transcript_model.id.clone(),
+        1.0,
+    );
     manager
         .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
         .unwrap();
@@ -265,7 +273,7 @@ async fn transcript_model_without_provider_auth_is_not_replaced_by_default() {
     assert_eq!(
         result.model_fallback_message,
         Some(JsString::from(
-            "Could not restore model faux/faux-1: its provider has no configured auth or is disabled. Select a model."
+            "Could not restore model anthropic/claude-sonnet-4-5: its provider has no configured auth or is disabled. Select a model."
         ))
     );
     result.session.dispose();
