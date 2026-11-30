@@ -724,13 +724,17 @@ impl Drop for Model {
 }
 
 async fn wait_agent(parent: &Session, client: &mut Client, lifecycle: &str) -> Value {
+    wait_agent_named(parent, client, "remote-child", lifecycle).await
+}
+
+async fn wait_agent_named(parent: &Session, client: &mut Client, display_name: &str, lifecycle: &str) -> Value {
     tokio::time::timeout(TIMEOUT, async {
         loop {
             let data = parent.rpc_data(client, json!({"type":"get_agents"})).await;
             let agents = data["agents"].as_array().unwrap();
             if let Some(agent) = agents
                 .iter()
-                .find(|agent| agent["displayName"] == "remote-child" && agent["lifecycle"] == lifecycle)
+                .find(|agent| agent["displayName"] == display_name && agent["lifecycle"] == lifecycle)
             {
                 return agent.clone();
             }
@@ -838,6 +842,129 @@ async fn mixed_child(hub_engine: Engine, spoke_engine: Engine) {
     drop(spoke_client);
     spoke.stop().await;
     hub.stop().await;
+}
+
+fn assert_session_is_not_listed(sessions: &Value, session_id: &str, message: &str) {
+    let sessions = sessions.as_array().expect("listed sessions");
+    assert!(
+        sessions.iter().all(|session| session["sessionId"] != session_id),
+        "{message}: {sessions:?}"
+    );
+}
+
+fn configure_local_child_model(machine: &mut Machine, endpoint: std::net::SocketAddr) {
+    let model_path = machine.path("agent/models.json");
+    let mut models: Value = serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
+    models["providers"]["child-fixture"] = json!({
+        "baseUrl":format!("http://{endpoint}/v1"), "api":"openai-completions", "apiKey":"fixture-only",
+        "models":[{"id":"child-model","name":"Child fixture","reasoning":false,"input":["text"],"contextWindow":64000,"maxTokens":4096,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}}]
+    });
+    std::fs::write(model_path, models.to_string()).unwrap();
+    machine.settings["agents"] = json!({"implement":{"model":"child-fixture/child-model","thinkingLevel":"off"}});
+    machine.write_settings();
+}
+
+#[tokio::test]
+async fn local_host_spawn_stays_a_subagent_across_daemon_restart() {
+    let mut parent_model = Model::new().await;
+    let mut child_model = Model::new().await;
+    let mut machine = Machine::new(Engine::Native, "hub-id", parent_model.endpoint, None);
+    configure_local_child_model(&mut machine, child_model.endpoint);
+    let child_cwd = machine.path("work/local-child");
+    std::fs::create_dir_all(&child_cwd).unwrap();
+    let (daemon, mut client) = machine.start_daemon().await;
+    let parent = Session::start(&mut client, json!(machine.path("work")), false).await;
+    let assignment = "Inspect the local child directory.";
+    parent
+        .rpc_data(&mut client, json!({"type":"prompt","message":"Start a local child"}))
+        .await;
+    parent_model
+        .next()
+        .await
+        .respond(
+            None,
+            "spawn_agent",
+            json!({
+                "agentType":"implement",
+                "host": machine.host,
+                "cwd": child_cwd,
+                "context": "fresh",
+                "displayName": "local-child",
+                "prompt": assignment
+            }),
+        )
+        .await;
+
+    let child_request = child_model.next().await;
+    assert!(child_request.body["messages"].to_string().contains(assignment));
+    let child = wait_agent_named(&parent, &mut client, "local-child", "running").await;
+    let child_id = child["id"].as_str().unwrap().to_owned();
+    let transcript = child["transcript"].clone();
+    let transcript_id = transcript["sessionId"].as_str().expect("local transcript session ID");
+    assert!(
+        transcript.get("host").is_none(),
+        "local child transcript must not name a remote host"
+    );
+    assert!(
+        transcript["path"]
+            .as_str()
+            .expect("local transcript path")
+            .contains(transcript_id)
+    );
+
+    let listed = client.checked("list_sessions", json!({})).await;
+    assert_session_is_not_listed(
+        &listed["sessions"],
+        transcript_id,
+        "a local sub-agent transcript must not be listed as a main session",
+    );
+    drop(client);
+    daemon.stop().await;
+    drop(child_request);
+
+    let (daemon, mut client) = machine.start_daemon().await;
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let listed = client.checked("list_sessions", json!({})).await;
+            if listed["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|session| session["sessionId"] == parent.id && session["owner"] == "server")
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("parent session recovers after daemon restart");
+    let parent = Session::attach(&mut client, parent.id.clone(), parent.path.clone()).await;
+    let recovered = wait_agent_named(&parent, &mut client, "local-child", "running").await;
+    assert_eq!(recovered["id"], child_id);
+    assert_eq!(recovered["transcript"], transcript);
+
+    let resumed_request = child_model.next().await;
+    assert!(resumed_request.body["messages"].to_string().contains(assignment));
+    resumed_request
+        .respond(
+            Some("The local child directory is empty."),
+            "end_turn",
+            json!({"reason":"Local child completed"}),
+        )
+        .await;
+    let completed = wait_agent_named(&parent, &mut client, "local-child", "completed").await;
+    assert_eq!(completed["id"], child_id);
+    assert_eq!(completed["transcript"], transcript);
+    let listed = client.checked("list_sessions", json!({})).await;
+    assert_session_is_not_listed(
+        &listed["sessions"],
+        transcript_id,
+        "a recovered local sub-agent transcript must stay out of main-session listings",
+    );
+    parent.stop(&mut client).await;
+    drop(client);
+    daemon.stop().await;
 }
 
 async fn assert_remote_assignment_persisted_once(spoke_client: &mut Client, transcript: &Value) {

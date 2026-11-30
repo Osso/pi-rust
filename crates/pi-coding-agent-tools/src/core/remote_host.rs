@@ -343,7 +343,7 @@ async fn watch_hub_writer(
 }
 
 /// Trims a supplied host and retains the tool-specific validation message.
-pub fn normalize_remote_host(host: Option<&JsValue>, caller: &str) -> Result<Option<JsString>, JsString> {
+fn normalize_remote_host(host: Option<&JsValue>, caller: &str) -> Result<Option<JsString>, JsString> {
     host.map(|host| {
         host.as_string()
             .map(JsString::trim)
@@ -351,6 +351,12 @@ pub fn normalize_remote_host(host: Option<&JsValue>, caller: &str) -> Result<Opt
             .ok_or_else(|| js_format!("{} host must be a non-empty pi server host ID", caller))
     })
     .transpose()
+}
+
+/// Resolves the hub target, or returns `None` when the host names this machine.
+pub fn remote_host_target(host: Option<&JsValue>, caller: &str) -> Result<Option<JsString>, JsString> {
+    let target = normalize_remote_host(host, caller)?;
+    Ok(target.filter(|target| target != &server_host_id()))
 }
 
 #[derive(Clone)]
@@ -553,8 +559,7 @@ pub async fn run_remote_tool(
     params: JsValue,
     signal: Option<&AbortSignal>,
 ) -> Result<Option<AgentToolResult>, HandlerError> {
-    let target = normalize_remote_host(host, tool_name).map_err(HandlerError::new)?;
-    let Some(target) = target.filter(|target| target != &server_host_id()) else {
+    let Some(target) = remote_host_target(host, tool_name).map_err(HandlerError::new)? else {
         return Ok(None);
     };
     if signal.is_some_and(AbortSignal::aborted) {
