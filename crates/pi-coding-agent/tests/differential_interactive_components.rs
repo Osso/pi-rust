@@ -454,6 +454,7 @@ fn diff_cases() -> Vec<(Value, Value)> {
         " 1 same\n-2\n+2\n 3 end",
         "-2 line\u{2028}old\n+2 line\u{2028}new",
         "-2 line\u{2029}old\n+2 line\u{2029}new",
+        "- 123\n+  42 kept\n  7",
         "",
     ];
     let output: Vec<JsString> = cases.iter().map(|value| render_diff(&JsString::from(*value))).collect();

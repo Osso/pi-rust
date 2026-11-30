@@ -41,7 +41,8 @@ fn find_diff_separator(units: &[u16]) -> Option<usize> {
             .count();
     let separator = if units.get(digits_end).is_some_and(|unit| is_js_whitespace_unit(*unit)) {
         digits_end
-    } else if digits_end == whitespace_end && whitespace_end > 1 {
+    } else if whitespace_end > 1 {
+        // Regex backtracking: the last space of the run becomes the separator and the line number is empty.
         whitespace_end - 1
     } else {
         return None;
