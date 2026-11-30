@@ -288,6 +288,46 @@ async fn additional_theme_paths_receive_default_source_metadata_like_frozen() {
 }
 
 #[tokio::test]
+async fn unreadable_theme_directory_reports_the_node_scandir_error() {
+    use pi_coding_agent::core::resource_loader::{DefaultResourceLoader, DefaultResourceLoaderOptions};
+    use pi_coding_agent::core::settings_manager::SettingsManager;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Arc, Mutex};
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("shared-themes");
+    std::fs::create_dir(&directory).unwrap();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o300)).unwrap();
+    if std::fs::read_dir(&directory).is_ok() {
+        return; // Running with CAP_DAC_OVERRIDE; the directory stays listable.
+    }
+    let loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+        cwd: root.path().to_str().unwrap().into(),
+        agent_dir: root.path().to_str().unwrap().into(),
+        settings_manager: Some(Arc::new(Mutex::new(SettingsManager::in_memory(
+            Default::default(),
+            Default::default(),
+        )))),
+        no_extensions: true,
+        no_skills: true,
+        no_prompt_templates: true,
+        no_themes: true,
+        no_context_files: true,
+        additional_theme_paths: vec![directory.to_str().unwrap().into()],
+        ..Default::default()
+    })
+    .unwrap();
+    loader.reload().await.unwrap();
+    let diagnostics = loader.get_themes().diagnostics;
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(
+        diagnostics[0].message,
+        format!("EACCES: permission denied, scandir '{}'", directory.display())
+    );
+}
+
+#[tokio::test]
 async fn append_prompt_override_reads_the_new_system_prompt_like_frozen() {
     use pi_coding_agent::core::resource_loader::{DefaultResourceLoader, DefaultResourceLoaderOptions};
     use pi_coding_agent::core::settings_manager::SettingsManager;

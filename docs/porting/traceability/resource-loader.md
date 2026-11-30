@@ -92,3 +92,6 @@ Prior common-pin results for `lossless_resource_loader`, the resource-loader beh
 - Gap: adversarial shapes, exceptional filesystem failures/races, runtime oddities and numeric extremes are outside the current parity bar; ordinary read/path diagnostics remain exact.
 
 Constructor error identity contract: [spec](../../specs/resource-loader-constructor-errors.md). Existing constructor proof is `/tmp/pi-rust-repin-lossless-interactive/resource-loader-constructor-proof-ledger.md`; this closure does not rerun the fault-injection matrix.
+
+Bug hunt 2026-11-29: an unreadable theme directory reports the Node `readdirSync` error (`EACCES: permission denied, scandir ...`). Proof: `unreadable_theme_directory_reports_the_node_scandir_error`.
+Discrepancy (SHARED-TS, not ported) 2026-11-29: an inline factory enabled only by the trusted project settings is not loaded by the final trust pass (only filtered); TS behaves the same.

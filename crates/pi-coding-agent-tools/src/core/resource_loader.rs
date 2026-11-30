@@ -1647,14 +1647,17 @@ impl DefaultResourceLoader {
         if !path_exists(dir) {
             return;
         }
-        let Ok(entries) = fs::read_dir(encode_node_utf8(dir)) else {
-            diagnostics.push(ResourceDiagnostic {
-                diagnostic_type: ResourceDiagnosticType::Warning,
-                message: "failed to read theme directory".into(),
-                path: Some(dir.to_owned()),
-                collision: None,
-            });
-            return;
+        let entries = match fs::read_dir(encode_node_utf8(dir)) {
+            Ok(entries) => entries,
+            Err(error) => {
+                diagnostics.push(ResourceDiagnostic {
+                    diagnostic_type: ResourceDiagnosticType::Warning,
+                    message: pi_js_compat::node_fs::node_fs_error(&error, "scandir", dir),
+                    path: Some(dir.to_owned()),
+                    collision: None,
+                });
+                return;
+            }
         };
         let mut entries: Vec<_> = entries.flatten().collect();
         entries.sort_by(|left, right| {
