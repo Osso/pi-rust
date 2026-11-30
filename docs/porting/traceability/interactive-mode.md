@@ -2,6 +2,16 @@
 
 Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`.
 
+## Pin 0da55c1d3: session transition errors and status cleanup
+
+VERIFIED: `session_transition_resume_failure_uses_frozen_catch_boundaries` restores a persisted interrupted transcript without the model's credentials. The normal selector, extension switch, and `resume_session` tool now reach the fatal handler (chat error `Failed to resume session: No API key found for faux.`, TUI stop, exit 1), rather than report `Resumed session`. Startup still catches the continuation failure without exiting; the confirmed missing-CWD retry returns switch and continuation rejections to its caller (selector displays the error; extension and tool reject without a success status). These are the separate catch boundaries in frozen `interactive-mode.ts:5862–5865, 5923–5985`; the initial `SessionOpenElsewhereError` also remains a rejection, covered by `resume_open_elsewhere_error_is_returned_before_current_session_teardown`.
+
+Frozen discrepancy, retained: `agent-session-runtime.ts:315–317` binds metadata without forwarding `cwdOverride` to `setMetadataControlDbPath`; `session-manager.ts:1321–1340` restores the saved cwd, which can make the confirmed retry reject again. The regression covers that rejection and separately corrects metadata while the confirmation is open to exercise a retry that reaches the continuation; no storage/runtime behavior changed.
+
+VERIFIED: `session_transition_stops_outgoing_working_loader` holds a real model response and the `session_before_switch` hook, then exercises extension new and resume into an idle session. Both now stop and release the outgoing loader and clear its status region before the transition (frozen `interactive-mode.ts:1425–1432, 5946–5953`), as well as after it. RED: extension new retained the visible animation and resume detached it without stopping it. The existing import status cleanup is reused without changing its behavior.
+
+Proof: `/tmp/pi-rust-fix-session-switch-red-final.log` (both regressions failed on unchanged production code) and `/tmp/pi-rust-fix-session-switch-green.log` (both regressions and six existing controls passed).
+
 ## Re-pin 0da55c1d3: tree navigation queue flush
 
 Frozen `interactive-mode.ts:5757–5784, 6005–6013` starts queue delivery from the successful navigation-result handler without waiting for it. Rust now removes the queued batch and its preview synchronously in that shared path, then starts delivery as a local task, so the tree selector stops the branch-summary loader, clears its activity, and restores Escape without waiting for prompt preflight. `branch_summary_cleanup_does_not_wait_for_queued_prompt_preflight` selects an earlier tree entry, queues a message during real branch summarization, blocks its extension input preflight, checks those controls, then releases the preflight and checks delivery. RED: the old code still displayed the branch-summary loader (`/tmp/claude-tree-flush-red-native.log`).
