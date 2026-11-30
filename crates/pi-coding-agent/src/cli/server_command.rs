@@ -9,6 +9,7 @@ use tokio::process::ChildStdin;
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_hub::{HubClient, ServerHub};
+use crate::cli::server_hub_requests::HubRequest;
 
 pub type ClientSend = Arc<dyn Fn(JsValue) + Send + Sync>;
 pub type SharedClient = Arc<Mutex<Client>>;
@@ -86,6 +87,7 @@ pub struct ServerState {
     pub hub: Mutex<Option<ServerHub>>,
     /// `server.allowRemoteExecution`; false rejects remote tool sessions and sub-agents.
     pub allow_remote_execution: bool,
+    pub hub_request: Mutex<Option<HubRequest>>,
 }
 
 pub struct CommandContext<'a> {

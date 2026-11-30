@@ -25,6 +25,7 @@ use crate::cli::server_command::{
 };
 use crate::cli::server_command_handlers::{handle_command, release_client, restore_owned_sessions};
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
+use crate::cli::server_hub_requests::{LinkRequestHandler, LinkRequester, create_local_hub_request};
 use crate::cli::server_launch::remove_stale_socket;
 use crate::cli::server_load::{LOAD_INTERVAL, parse_load};
 use crate::cli::server_question_utils::{WorkerQuestionView, question_updates};
@@ -261,14 +262,18 @@ fn initialize_server_state(
     let server_instance_id = pi_ai::utils::random_uuid::random_uuid()
         .map(JsString::from)
         .map_err(|error| JsString::from(error.to_string()))?;
-    Ok(Arc::new(ServerState {
+    let state = Arc::new(ServerState {
         workers,
         server_instance_id,
         revisions,
         publish_updates,
         hub: Mutex::new(hub),
         allow_remote_execution: settings.allow_remote_execution,
-    }))
+        hub_request: Mutex::new(None),
+    });
+    let local_request = create_local_hub_request(&state);
+    *state.hub_request.lock().expect("hub request lock") = local_request;
+    Ok(state)
 }
 
 #[cfg(unix)]
@@ -308,7 +313,9 @@ fn launch_configured_spoke(
         ("serverInstanceId", JsValue::String(state.server_instance_id.clone())),
         ("home", JsValue::String(home)),
     ]);
-    start_spoke_link(command, hello, Arc::clone(state), Arc::clone(clients)).map(Some)
+    let requester = Arc::new(LinkRequester::default());
+    *state.hub_request.lock().expect("hub request lock") = Some(requester.hub_request());
+    start_spoke_link(command, hello, Arc::clone(state), Arc::clone(clients), requester).map(Some)
 }
 
 #[cfg(not(unix))]
@@ -471,11 +478,15 @@ fn log_connection_exit(outcome: &ConnectionExit) {
 struct SocketLink {
     token: Option<HubLinkToken>,
     relay: Option<LinkRelay>,
+    requests: Option<LinkRequestHandler>,
 }
 
 #[cfg(unix)]
 fn release_connection(mut link: SocketLink, client: &SharedClient, state: &ServerState, clients: &ServerClients) {
     drop(link.relay.take());
+    if let Some(requests) = link.requests.take() {
+        requests.close();
+    }
     let Some(link) = link.token else {
         release_protocol_client(client, state, clients);
         return;
@@ -579,7 +590,7 @@ fn dispatch_socket_frame(
         return ControlFlow::Continue(());
     };
     if let Some(token) = link.token.as_ref() {
-        dispatch_link_frame(&frame, state, token, link.relay.as_ref());
+        dispatch_link_frame(&frame, state, token, link.relay.as_ref(), link.requests.as_ref());
         return ControlFlow::Continue(());
     }
     let is_hello = frame
@@ -598,31 +609,45 @@ fn dispatch_socket_frame(
 }
 
 #[cfg(unix)]
-fn dispatch_link_frame(frame: &JsValue, state: &ServerState, token: &HubLinkToken, relay: Option<&LinkRelay>) {
-    let kind = frame.get("type").and_then(JsValue::as_string);
-    if kind.is_some_and(|kind| kind == "relay") {
-        if let Some(relay) = relay {
-            relay.receive(frame);
-        }
-        return;
-    }
-    if kind.is_some_and(|kind| kind == "link_load") {
-        let load = parse_load(frame.get("load"));
-        if let Some(load) = load {
-            if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
-                hub.set_load(token, load);
+fn dispatch_link_frame(
+    frame: &JsValue,
+    state: &ServerState,
+    token: &HubLinkToken,
+    relay: Option<&LinkRelay>,
+    requests: Option<&LinkRequestHandler>,
+) {
+    match frame.get("type").and_then(JsValue::as_string) {
+        Some(kind) if kind == "relay" => {
+            if let Some(relay) = relay {
+                relay.receive(frame);
             }
-        } else {
-            let value = frame
-                .get("load")
-                .map(stringify_lossless)
-                .unwrap_or_else(|| "undefined".into());
-            eprintln!("pi server hub: invalid link_load from {}: {}", token.host_id(), value);
         }
-        return;
+        Some(kind) if kind == "link_load" => receive_link_load(frame, state, token),
+        Some(kind) if kind == "link_request" => {
+            if let Some(requests) = requests {
+                requests.receive(frame);
+            }
+        }
+        _ => {
+            if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+                hub.accept(token, frame);
+            }
+        }
     }
+}
+
+#[cfg(unix)]
+fn receive_link_load(frame: &JsValue, state: &ServerState, token: &HubLinkToken) {
+    let Some(load) = parse_load(frame.get("load")) else {
+        let value = frame
+            .get("load")
+            .map(stringify_lossless)
+            .unwrap_or_else(|| "undefined".into());
+        eprintln!("pi server hub: invalid link_load from {}: {}", token.host_id(), value);
+        return;
+    };
     if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
-        hub.accept(token, frame);
+        hub.set_load(token, load);
     }
 }
 
@@ -631,7 +656,7 @@ fn accept_socket_link(
     frame: &JsValue,
     output: &FrameWriteQueue,
     client: &SharedClient,
-    state: &ServerState,
+    state: &Arc<ServerState>,
     clients: &ServerClients,
     link: &mut SocketLink,
 ) -> ControlFlow<()> {
@@ -643,6 +668,7 @@ fn accept_socket_link(
     match start_link_relay(RelayRole::Hub, peer, queue_frame_sender(output)) {
         Ok(relay) => {
             link.relay = Some(relay);
+            link.requests = LinkRequestHandler::new(state, queue_frame_sender(output));
             ControlFlow::Continue(())
         }
         Err(error) => {

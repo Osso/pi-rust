@@ -327,6 +327,14 @@ name = "server_remote"
 path = "tests/server_remote.rs"
 
 [[test]]
+name = "server_move_tail"
+path = "tests/server_move_tail.rs"
+
+[[test]]
+name = "server_move_folder"
+path = "tests/server_move_folder.rs"
+
+[[test]]
 name = "clipboard"
 path = "tests/clipboard.rs"
 

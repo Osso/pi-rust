@@ -29,6 +29,7 @@ async fn run_command(frame: Value) -> Value {
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
         allow_remote_execution: true,
+        hub_request: Mutex::new(None),
     };
     let frame = parse_lossless(frame.to_string())
         .expect("request frame parses")

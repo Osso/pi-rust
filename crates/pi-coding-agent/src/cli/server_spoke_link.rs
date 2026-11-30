@@ -14,6 +14,7 @@ use tokio::task::JoinHandle;
 
 use crate::cli::server_command::{Client, ClientSend, ServerClients, ServerState, SharedClient, SharedWorker};
 use crate::cli::server_command_handlers::{handle_command, release_client};
+use crate::cli::server_hub_requests::LinkRequester;
 use crate::cli::server_load::{LOAD_INTERVAL, MachineLoad, MachineLoadSampler, load_frame};
 use crate::cli::server_relay::{LinkRelay, start_link_relay};
 use crate::core::host_relay_store::RelayRole;
@@ -37,12 +38,13 @@ pub fn start_spoke_link(
     hello: JsValue,
     state: Arc<ServerState>,
     clients: ServerClients,
+    requester: Arc<LinkRequester>,
 ) -> Result<(watch::Sender<bool>, JoinHandle<()>), JsString> {
     if command.first().is_none_or(JsString::is_empty) {
         return Err(JsString::from("server.hubCommand must start with an executable"));
     }
     let (stop, receiver) = watch::channel(false);
-    let task = tokio::spawn(reconnect_loop(command, hello, state, clients, receiver));
+    let task = tokio::spawn(reconnect_loop(command, hello, state, clients, requester, receiver));
     Ok((stop, task))
 }
 
@@ -51,6 +53,7 @@ async fn reconnect_loop(
     hello: JsValue,
     state: Arc<ServerState>,
     clients: ServerClients,
+    requester: Arc<LinkRequester>,
     mut stop: watch::Receiver<bool>,
 ) {
     let mut attempt = 0;
@@ -58,7 +61,7 @@ async fn reconnect_loop(
         if *stop.borrow() {
             return;
         }
-        run_link_child(&command, &hello, &state, &clients, &mut stop, &mut attempt).await;
+        run_link_child(&command, &hello, &state, &clients, &requester, &mut stop, &mut attempt).await;
         if *stop.borrow() {
             return;
         }
@@ -82,6 +85,7 @@ async fn run_link_child(
     hello: &JsValue,
     state: &Arc<ServerState>,
     clients: &ServerClients,
+    requester: &Arc<LinkRequester>,
     stop: &mut watch::Receiver<bool>,
     attempt: &mut usize,
 ) {
@@ -94,7 +98,10 @@ async fn run_link_child(
         terminate_and_wait(&mut child).await;
         return;
     }
-    let mut link = SpokeLinkState::default();
+    let mut link = SpokeLinkState {
+        requester: Arc::clone(requester),
+        ..SpokeLinkState::default()
+    };
     let outcome = {
         let read = read_hub_output(stdout, &mut link, state, clients, &writer, attempt);
         tokio::pin!(read);
@@ -116,6 +123,7 @@ async fn run_link_child(
         drop_client(&client, clients, &state.workers);
     }
     drop(link.relay);
+    link.requester.close();
 }
 
 async fn spawn_link_child(command: &[JsString]) -> Option<(Child, ChildStdin, ChildStdout)> {
@@ -173,6 +181,7 @@ struct SpokeLinkState {
     clients: IndexMap<String, SharedClient>,
     relay: Option<LinkRelay>,
     load_task: Option<JoinHandle<()>>,
+    requester: Arc<LinkRequester>,
 }
 
 async fn read_hub_output(
@@ -242,6 +251,10 @@ fn dispatch_hub_object(
     match (kind.as_deref(), client_id) {
         (Some("link_hello_ack"), _) => acknowledge_hub_link(&body, link, writer, attempt),
         (Some("relay"), _) => receive_hub_relay(body, link),
+        (Some("link_reply"), _) => {
+            link.requester.receive(&JsValue::Object(body));
+            ControlFlow::Continue(())
+        }
         (Some("link_hello_rejected"), _) => reject_hub_link(&body),
         (Some("client_closed"), Some(id)) => close_hub_client(&id, link, clients, state),
         (_, Some(id)) => dispatch_hub_client_command(body, id, link, clients, writer, state),
@@ -366,13 +379,17 @@ fn open_link_relay(link: &mut SpokeLinkState, hello: &JsObject, writer: &FrameWr
         },
         None => "undefined".into(),
     };
-    let writer = writer.clone();
+    let relay_writer = writer.clone();
     let send: ClientSend = Arc::new(move |frame| {
-        let _ = writer.enqueue(&frame);
+        let _ = relay_writer.enqueue(&frame);
     });
     match start_link_relay(RelayRole::Spoke, peer, send) {
         Ok(relay) => {
             link.relay = Some(relay);
+            let writer = writer.clone();
+            link.requester.open(Arc::new(move |frame| {
+                let _ = writer.enqueue(&frame);
+            }));
             ControlFlow::Continue(())
         }
         Err(error) => {
