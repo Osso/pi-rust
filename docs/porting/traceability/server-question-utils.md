@@ -19,4 +19,4 @@ Pending direct summaries use `review:"supervisor"` when the RPC dialog was also 
 
 ## Re-pin 2e79847ce — one listed question ID
 
-Stored question summaries include only agent entries whose request payload has `inbox: true`; direct RPC dialogs remain listed separately. `stored_and_direct_question_updates_match_frozen_source` seeds both marked and unmarked records and compares update and pending arrays with the pinned module.
+Stored question summaries include only agent entries whose request payload has `inbox: true`; direct RPC dialogs remain listed separately. `stored_and_direct_question_updates_match_frozen_source` seeds both marked and unmarked escalations, plus direct `supervisor` and `escalated` dialogs, and compares the complete update and pending arrays with the pinned module. VERIFIED (2026-11-30): all three server-question utility differentials pass (`/tmp/pi-rust-repin6/session/final-escalated-worker-projection.log`).

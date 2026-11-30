@@ -12,6 +12,6 @@ Pinned source: `packages/coding-agent/src/questions/question-center.ts` at `4d83
 
 ## Re-pin 2e79847ce — TUI inbox marker
 
-`AgentQuestionEntry.inbox` is true only when the stored request payload has literal boolean `inbox: true`; its serialized question-center entry includes the boolean. The current-source listing/reference test includes both marked and unmarked requests and compares their ordered serialized entries.
+`AgentQuestionEntry.inbox` is true only when the stored request payload has literal boolean `inbox: true`; its serialized question-center entry includes the boolean. The current-source listing/reference test includes both marked and unmarked requests and compares their ordered serialized entries. VERIFIED (2026-11-30): `suite_core_4 question_center::` passes 5/5 (`/tmp/pi-rust-repin6/session/final-question-center.log`).
 
 No new dependency was added. The service uses the existing session-control DB, user-question delivery, question-answer mail, and inspection-name relay APIs.

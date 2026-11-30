@@ -17,7 +17,7 @@ event/API contracts are Rust-native; factories receive `ExtensionApi`.
 
 ## Re-pin 2e79847ce — escalation notification
 
-`ExtensionUiDialogOptions.escalated` is a shared native notification signal for the frozen optional `Promise<void>`. Supervisor escalation resolves it after the user notification; the RPC UI emits `extension_ui_update` for the same ID only while the dialog remains pending. The process-level frozen/native RPC differential covers request, update, and answer ordering.
+`ExtensionUiDialogOptions.escalated` is a shared native notification signal for the frozen optional `Promise<void>`. Supervisor escalation resolves it after the user notification; the RPC UI emits `extension_ui_update` for the same ID only while the dialog remains pending. The process-level frozen/native RPC differential covers request, update, and answer ordering. VERIFIED (2026-11-30): `rpc_supervisor_escalation_updates_the_open_dialog_like_frozen` passes within the complete 58/58 current-pin RPC filter ([trace](rpc-mode.md)).
 
 ## Re-pin 258073c32 audit (2026-11-25)
 

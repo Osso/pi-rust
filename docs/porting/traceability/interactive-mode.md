@@ -90,7 +90,7 @@ VERIFIED: pinned hunks 40 and 111 refresh `outputPad` from the current settings 
 
 ## Re-pin model restoration startup warning
 
-Frozen `interactive-mode.ts` at `0da55c1d3`:1133–1135 displays the supplied `modelFallbackMessage` before processing initial messages. The main CLI no longer emits a duplicate startup diagnostic (`9f50456b3`/`180e365a9`), so Rust `InteractiveMode::run` now renders its existing option through `show_warning`. `main_interactive::interactive_startup_shows_unrestorable_model_reason` reproduces the previously hidden message through a real PTY; focused GREEN pending.
+Frozen `interactive-mode.ts` at `0da55c1d3`:1133–1135 displays the supplied `modelFallbackMessage` before processing initial messages. The main CLI no longer emits a duplicate startup diagnostic (`9f50456b3`/`180e365a9`), so Rust `InteractiveMode::run` now renders its existing option through `show_warning`. `main_interactive::interactive_startup_shows_unrestorable_model_reason` reproduces the previously hidden message through a real PTY. VERIFIED (2026-11-30): RED and GREEN logs are `/tmp/pi-rust-repin6/session/{red,green}-interactive-model-warning.log`; the regression passes 1/1, and interactive/agent Clippy passes.
 
 ## Re-pin 258073c32: startup prompt steering
 
