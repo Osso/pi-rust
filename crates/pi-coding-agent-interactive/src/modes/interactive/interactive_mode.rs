@@ -6420,7 +6420,6 @@ impl InteractiveMode {
                     let on_escape = default_editor.on_escape.clone();
                     let on_ctrl_d = default_editor.on_ctrl_d.clone();
                     let on_paste_image = default_editor.on_paste_image.clone();
-                    let on_extension_shortcut = default_editor.on_extension_shortcut.clone();
                     let action_handlers = default_editor.action_handlers.clone();
                     drop(default_editor);
 
@@ -6445,7 +6444,11 @@ impl InteractiveMode {
                             custom.on_paste_image = on_paste_image;
                         }
                         if custom.on_extension_shortcut.is_none() {
-                            custom.on_extension_shortcut = on_extension_shortcut;
+                            let default_editor = Rc::clone(&self.default_editor);
+                            custom.on_extension_shortcut = Some(Rc::new(move |data| {
+                                let shortcut = default_editor.borrow().on_extension_shortcut.clone();
+                                shortcut.is_some_and(|shortcut| shortcut(data))
+                            }));
                         }
                         for (action, handler) in action_handlers {
                             custom.action_handlers.insert(action, handler);
@@ -6532,7 +6535,11 @@ impl InteractiveMode {
         for widget in widgets.values() {
             match widget {
                 ExtensionWidget::Lines(lines) => {
-                    container.add_child(component(Text::new(JsString::join(lines, "\n"), 1, 0)));
+                    let children = lines
+                        .iter()
+                        .map(|line| component(Text::new(line.clone(), 1, 0)))
+                        .collect();
+                    container.add_child(component(Container::with_children(children)));
                 }
                 ExtensionWidget::Component(widget) => container.add_child(Rc::clone(widget)),
             }
@@ -19094,6 +19101,30 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn extension_string_widgets_omit_blank_entries() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let lines = ["First", "", " \t", "Second\n\nThird", ""].map(JsString::from);
+                mode.ui_context()
+                    .set_widget(
+                        &"summary".into(),
+                        Some(&lines),
+                        Some(&ExtensionWidgetOptions {
+                            placement: Some(WidgetPlacement::BelowEditor),
+                        }),
+                    )
+                    .unwrap();
+                mode.handle_ui_requests().await;
+                assert_eq!(
+                    mode.widget_container_below.borrow_mut().render(10),
+                    [" First    ", " Second   ", "          ", " Third    "].map(JsString::from),
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn extension_component_widgets_render_factory_components() {
         let local = tokio::task::LocalSet::new();
         local
@@ -22524,6 +22555,74 @@ mod ui_tests {
                     !mode.actions.borrow().is_empty(),
                     "factory editor must inherit submit callback"
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn custom_editor_uses_live_default_extension_shortcuts() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                use crate::core::extensions::{ExtensionApi, ExtensionFactory, LoadExtensionsResult};
+
+                let runtime = crate::core::extensions::create_extension_runtime();
+                let api_slot = Arc::new(Mutex::new(None));
+                let factory: ExtensionFactory = Arc::new({
+                    let api_slot = Arc::clone(&api_slot);
+                    move |api: &ExtensionApi| {
+                        *api_slot.lock().unwrap() = Some(api.clone());
+                        Box::pin(async { Ok(()) })
+                    }
+                });
+                let extension = crate::core::extensions::load_extension_from_factory(
+                    factory,
+                    &"/tmp".into(),
+                    Arc::new(crate::core::event_bus::EventBusController::new()),
+                    runtime.clone(),
+                    &"/tmp/live-shortcuts".into(),
+                )
+                .await
+                .unwrap();
+                let loader = Arc::new(StaticResourceLoader {
+                    extensions: Some(LoadExtensionsResult {
+                        extensions: vec![extension],
+                        errors: Vec::new(),
+                        runtime,
+                    }),
+                    ..Default::default()
+                });
+                let (mode, terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
+                let mut events = start(&mode).await;
+                let ui = mode.session().extension_runner().create_context().ui().unwrap();
+                ui.set_editor_component(Some(Arc::new(|tui, theme, keybindings| {
+                    Rc::new(RefCell::new(
+                        CustomEditor::new(Rc::new(tui), theme, keybindings, Default::default()).unwrap(),
+                    ))
+                })));
+                mode.handle_ui_requests().await;
+                terminal.borrow_mut().send_input("ordinary input");
+                mode.ui.process_events();
+                assert_eq!(ui.get_editor_text().unwrap(), "ordinary input");
+
+                let api = api_slot.lock().unwrap().take().unwrap();
+                for text in ["first shortcut handler", "replacement shortcut handler"] {
+                    api.register_shortcut(
+                        "alt+q".into(),
+                        None,
+                        Arc::new(move |ctx| {
+                            Box::pin(async move {
+                                ctx.ui()?.set_editor_text(&text.into())?;
+                                Ok(())
+                            })
+                        }),
+                    )
+                    .unwrap();
+                    mode.setup_extension_shortcuts();
+                    terminal.borrow_mut().send_input("\x1bq");
+                    pump(&mode, &mut events, &terminal, |output| output.contains(text)).await;
+                    assert_eq!(ui.get_editor_text().unwrap(), text);
+                }
+                mode.stop().unwrap();
             })
             .await;
     }
