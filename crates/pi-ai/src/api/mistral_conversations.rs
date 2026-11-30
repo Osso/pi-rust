@@ -1085,9 +1085,7 @@ async fn consume_chat_stream(
         }
     }
 
-    if !sentinel && !buffer.trim().is_empty() {
-        process_mistral_event(model, output, sender, &mut state, &buffer)?;
-    }
+    // The SDK `EventStream` closes at EOF and drops an event without its blank-line delimiter.
 
     finish_current_block(output, sender, state.current_block.as_ref());
     finalize_tool_blocks(output, sender, &state.tool_blocks)?;

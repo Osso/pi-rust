@@ -454,6 +454,14 @@ fn append_stop_reason_and_error_scenarios(scenarios: &mut Vec<Value>) {
         json!({"apiKey": "test"}),
         json!({"chunks": sse(&[terminal(Value::Null)])}),
     ));
+    // Connection drops after the final event's data line, before its blank-line delimiter.
+    scenarios.push(scenario(
+        17,
+        model("devstral-medium-latest", false),
+        json!({"messages": [user(json!("hello"))]}),
+        json!({"apiKey": "test"}),
+        json!({"chunks": [format!("data: {}", terminal(json!("stop")))]}),
+    ));
 
     scenarios.push(scenario(
         20,
