@@ -49,6 +49,29 @@ fn is_designated_skill_file(path: &Path, read_only_skill: Option<&JsString>) -> 
     Path::new(&skill_path) == path
 }
 
+/// Node `fs.promises` error text for `syscall` on `path` (the frozen worker reports `error.message`).
+fn fs_error<'a>(syscall: &'static str, path: &'a Path) -> impl FnOnce(std::io::Error) -> String + 'a {
+    move |error| {
+        pi_js_compat::node_fs::node_fs_error(
+            &error,
+            syscall,
+            &pi_js_compat::node_fs::decode_node_path(path.as_os_str()),
+        )
+        .to_utf8_lossy()
+    }
+}
+
+/// Node `fs.promises.readFile` error text (directory reads keep the path).
+fn promises_read_error(path: &Path) -> impl FnOnce(std::io::Error) -> String + '_ {
+    move |error| {
+        pi_js_compat::node_fs::node_promises_read_error(
+            &error,
+            &pi_js_compat::node_fs::decode_node_path(path.as_os_str()),
+        )
+        .to_utf8_lossy()
+    }
+}
+
 fn read_nearest_existing_real_path(target: &Path) -> Result<PathBuf, String> {
     let mut current = target.parent().unwrap_or(target).to_path_buf();
     while current.parent().is_some() {
@@ -60,10 +83,10 @@ fn read_nearest_existing_real_path(target: &Path) -> Result<PathBuf, String> {
                 };
                 current = parent.to_path_buf();
             }
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err(fs_error("realpath", &current)(error)),
         }
     }
-    std::fs::canonicalize(&current).map_err(|error| error.to_string())
+    std::fs::canonicalize(&current).map_err(fs_error("realpath", &current))
 }
 
 fn resolve_workspace_path(
@@ -86,7 +109,7 @@ fn resolve_workspace_path(
     };
     let display = value.unwrap_or_default();
     if is_designated_skill_file(&resolved, read_only_skill) {
-        let metadata = std::fs::symlink_metadata(&resolved).map_err(|error| error.to_string())?;
+        let metadata = std::fs::symlink_metadata(&resolved).map_err(fs_error("lstat", &resolved))?;
         if metadata.is_file() {
             return Ok(resolved);
         }
@@ -94,7 +117,7 @@ fn resolve_workspace_path(
     if !is_inside_workspace(&resolved, workspace) {
         return Err(format!("sandbox path escapes workspace: {display}"));
     }
-    let real_workspace = std::fs::canonicalize(workspace).map_err(|error| error.to_string())?;
+    let real_workspace = std::fs::canonicalize(workspace).map_err(fs_error("realpath", workspace))?;
     match std::fs::canonicalize(&resolved) {
         Ok(real_target) => {
             if is_inside_workspace(&real_target, &real_workspace) {
@@ -105,7 +128,7 @@ fn resolve_workspace_path(
         }
         Err(error) => {
             if !allow_missing || !is_missing_path_error(&error) {
-                return Err(error.to_string());
+                return Err(fs_error("realpath", &resolved)(error));
             }
             let real_parent = read_nearest_existing_real_path(&resolved)?;
             if is_inside_workspace(&real_parent, &real_workspace) {
@@ -132,16 +155,16 @@ fn symlink_stays_in_workspace(link_path: &Path, workspace: &Path) -> bool {
 }
 
 fn read_visible_entries(root: &Path) -> Result<Vec<(PathBuf, std::fs::FileType)>, String> {
-    let entries = std::fs::read_dir(root).map_err(|error| error.to_string())?;
+    let entries = std::fs::read_dir(root).map_err(fs_error("scandir", root))?;
     let mut visible = entries
         .map(|entry| -> Result<Option<(PathBuf, std::fs::FileType)>, String> {
-            let entry = entry.map_err(|error| error.to_string())?;
+            let entry = entry.map_err(fs_error("scandir", root))?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name == ".git" || name == "node_modules" {
                 return Ok(None);
             }
-            let file_type = entry.file_type().map_err(|error| error.to_string())?;
+            let file_type = entry.file_type().map_err(fs_error("scandir", root))?;
             Ok(Some((entry.path(), file_type)))
         })
         .collect::<Result<Vec<_>, _>>()?
@@ -360,40 +383,39 @@ fn read_grep_lines(file_path: &Path) -> Result<Option<Vec<String>>, String> {
     match std::fs::read(file_path) {
         Ok(content) => Ok(Some(normalize_grep_lines(&String::from_utf8_lossy(&content)))),
         Err(error) if is_expected_grep_read_error(&error) => Ok(None),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(promises_read_error(file_path)(error)),
     }
 }
 
+/// Frozen `collectGrepResults` recursion, as a loop: files in order until the match limit.
 fn collect_grep_results(
     files: &[PathBuf],
     options: &GrepOptions,
     matcher: &LineMatcher,
-    file_index: usize,
-    match_count: usize,
 ) -> Result<(usize, bool, Vec<String>), JsString> {
-    if file_index >= files.len() || match_count >= options.limit {
-        return Ok((match_count, false, Vec::new()));
-    }
-    let file_path = &files[file_index];
-    let relative_path = relative_grep_path(file_path, options);
-    if let Some(glob) = &options.glob
-        && !matches_glob(&relative_path, glob)?
-    {
-        return collect_grep_results(files, options, matcher, file_index + 1, match_count);
-    }
-    let remaining_limit = options.limit - match_count;
-    let Some(lines) = read_grep_lines(file_path)? else {
-        return collect_grep_results(files, options, matcher, file_index + 1, match_count);
-    };
-    let file_result = format_grep_file(file_path, &lines, options, matcher, remaining_limit)?;
-    let (count, remaining_truncated, mut remaining_parts) =
-        collect_grep_results(files, options, matcher, file_index + 1, match_count + file_result.count)?;
+    let mut match_count = 0;
+    let mut lines_truncated = false;
     let mut text_parts = Vec::new();
-    if !file_result.text.is_empty() {
-        text_parts.push(file_result.text);
+    for file_path in files {
+        if match_count >= options.limit {
+            break;
+        }
+        if let Some(glob) = &options.glob
+            && !matches_glob(&relative_grep_path(file_path, options), glob)?
+        {
+            continue;
+        }
+        let Some(lines) = read_grep_lines(file_path)? else {
+            continue;
+        };
+        let file_result = format_grep_file(file_path, &lines, options, matcher, options.limit - match_count)?;
+        match_count += file_result.count;
+        lines_truncated |= file_result.lines_truncated;
+        if !file_result.text.is_empty() {
+            text_parts.push(file_result.text);
+        }
     }
-    text_parts.append(&mut remaining_parts);
-    Ok((count, file_result.lines_truncated || remaining_truncated, text_parts))
+    Ok((match_count, lines_truncated, text_parts))
 }
 
 fn payload_string(payload: &Value, key: &str) -> Option<JsString> {
@@ -435,7 +457,7 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
         }
         "readFile" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
-            let content = std::fs::read(&path).map_err(|error| error.to_string())?;
+            let content = std::fs::read(&path).map_err(promises_read_error(&path))?;
             Ok(json!({"data": pi_js_compat::base64::buffer_to_base64(&content)}))
         }
         "readRange" => {
@@ -443,7 +465,14 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
             let start = payload_usize(payload, "start").unwrap_or(0);
             let end = payload_usize(payload, "end").unwrap_or(0);
             let length = end.saturating_sub(start);
-            let content = std::fs::read(&path).map_err(|error| error.to_string())?;
+            // fs.open + handle.read: a directory opens, then `read` fails without a path.
+            let content = std::fs::read(&path).map_err(|error| {
+                pi_js_compat::node_fs::node_read_error(
+                    &error,
+                    &pi_js_compat::node_fs::decode_node_path(path.as_os_str()),
+                )
+                .to_utf8_lossy()
+            })?;
             let slice = content
                 .get(start..(start + length).min(content.len()))
                 .unwrap_or_default();
@@ -452,26 +481,26 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
         "writeFile" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, true, read_only_skill.as_ref())?;
             let content = payload_string(payload, "content").unwrap_or_default();
-            std::fs::write(&path, encode_node_utf8(&content)).map_err(|error| error.to_string())?;
+            std::fs::write(&path, encode_node_utf8(&content)).map_err(fs_error("open", &path))?;
             Ok(json!({"ok": true}))
         }
         "mkdir" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, true, read_only_skill.as_ref())?;
-            std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+            std::fs::create_dir_all(&path).map_err(fs_error("mkdir", &path))?;
             Ok(json!({"ok": true}))
         }
         "stat" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
-            let metadata = std::fs::metadata(&path).map_err(|error| error.to_string())?;
+            let metadata = std::fs::metadata(&path).map_err(fs_error("stat", &path))?;
             Ok(json!({"isDirectory": metadata.is_dir(), "size": metadata.len()}))
         }
         "readdir" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
             let mut entries = Vec::new();
-            for entry in std::fs::read_dir(&path).map_err(|error| error.to_string())? {
+            for entry in std::fs::read_dir(&path).map_err(fs_error("scandir", &path))? {
                 entries.push(
                     entry
-                        .map_err(|error| error.to_string())?
+                        .map_err(fs_error("scandir", &path))?
                         .file_name()
                         .to_string_lossy()
                         .into_owned(),
@@ -485,7 +514,7 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
         "readText" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
             // readFile(filePath, "utf8")
-            let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+            let bytes = std::fs::read(&path).map_err(promises_read_error(&path))?;
             let text = String::from_utf8_lossy(&bytes);
             Ok(json!({"text": text.as_ref()}))
         }
@@ -526,7 +555,7 @@ fn run_worker_grep(
 ) -> Result<Value, JsString> {
     let root_path = resolve_workspace_path(path_value, workspace, false, read_only_skill)?;
     let root_is_directory = std::fs::metadata(&root_path)
-        .map_err(|error| error.to_string())?
+        .map_err(fs_error("stat", &root_path))?
         .is_dir();
     let files = if root_is_directory {
         read_files_recursively(&root_path, workspace)?
@@ -551,7 +580,7 @@ fn run_worker_grep(
         root_path,
     };
     let matcher = compile_matcher(&options).map_err(|error| JsString::from("SyntaxError: ") + error)?;
-    let (count, lines_truncated, text_parts) = collect_grep_results(&files, &options, &matcher, 0, 0)?;
+    let (count, lines_truncated, text_parts) = collect_grep_results(&files, &options, &matcher)?;
     if count == 0 {
         return Ok(json!({"text": "No matches found"}));
     }

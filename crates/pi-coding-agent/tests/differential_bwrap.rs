@@ -284,6 +284,30 @@ fn worker_write_and_mkdir_round_trip() {
     assert!(Path::new(&workspace).join("another").is_dir());
 }
 
+#[test]
+fn worker_filesystem_errors_match_node_messages() {
+    let workspace = temp_dir("worker-errors");
+    std::fs::write(Path::new(&workspace).join("alpha.txt"), "one\n").unwrap();
+    std::fs::create_dir(Path::new(&workspace).join("sub")).unwrap();
+    let cases = [
+        ("readText", json!({"path": "missing.txt"})),
+        ("readFile", json!({"path": "missing.txt"})),
+        ("stat", json!({"path": "missing.txt"})),
+        ("grep", json!({"limit": 100, "path": "missing", "pattern": "x"})),
+        ("readText", json!({"path": "sub"})),
+        ("readFile", json!({"path": "sub"})),
+        ("readdir", json!({"path": "alpha.txt"})),
+        ("readRange", json!({"end": 2, "path": "sub", "start": 0})),
+        ("writeFile", json!({"content": "x", "path": "sub"})),
+        ("mkdir", json!({"path": "alpha.txt/child"})),
+    ];
+    for (operation, payload) in cases {
+        let (rust, node_stderr) = worker_error_pair(operation, &payload, &workspace);
+        let node_first_line = node_stderr.lines().next().unwrap_or_default();
+        assert_eq!(format!("Error: {rust}"), node_first_line, "{operation} {payload:?}");
+    }
+}
+
 fn worker_success_pair(operation: &str, payload: &Value, workspace: &str) -> (Value, Value) {
     let mut rust_payload = payload.clone();
     rust_payload["workspace"] = Value::String(workspace.into());
