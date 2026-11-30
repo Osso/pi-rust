@@ -114,6 +114,8 @@ pub mod session_message_route;
 pub mod shared_bundled;
 #[path = "support/catalog_fetch.rs"]
 pub mod shared_catalog_fetch;
+#[path = "support/env_probe.rs"]
+pub mod shared_env_probe;
 #[path = "support/executable_script.rs"]
 pub mod shared_executable_script;
 #[path = "support/extensions.rs"]

@@ -2,6 +2,8 @@
 
 #[path = "settings_manager_drain.rs"]
 pub mod settings_manager_drain;
+#[path = "support/env_probe.rs"]
+pub mod shared_env_probe;
 #[path = "shell.rs"]
 pub mod shell;
 #[path = "skill_block.rs"]

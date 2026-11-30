@@ -49,3 +49,5 @@ VERIFIED (behavioral proof): `suite_core_1 differential_changelog::` passes 4 te
 
 - Differential: 24 link requests + 1 parse + 3 comparisons + 4 new-entry queries.
 - Focused cases: 1 (multi-section parse, unversioned reset, missing file via differential).
+- Bug-hunt fix (w29): read failures print `Warning: Could not parse changelog: Error: <Node readFileSync message>`; test `unreadable_changelog_warns_with_the_node_read_error`.
+- Bug-hunt fix (w29): directory detection uses Node `path.posix.basename` (ignores trailing separators); link case `[Examples](docs\\v1.0\\)` in the differential.

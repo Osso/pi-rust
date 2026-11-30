@@ -1,4 +1,6 @@
-use pi_coding_agent::utils::terminal_current_directory::format_terminal_current_directory_sequence;
+use pi_coding_agent::utils::terminal_current_directory::{
+    file_url_hostname, format_terminal_current_directory_sequence,
+};
 use pi_js_compat::js_json::JsString;
 
 fn hostname() -> String {
@@ -67,4 +69,14 @@ fn encodes_lone_surrogates_in_the_cwd_as_replacement_character_bytes() {
             .unwrap(),
         format!("\x1b]7;file://{}/tmp/%EF%BF%BD/x\x1b\\", hostname())
     );
+}
+
+/// Node `pathToFileURL(cwd)` then `url.hostname = os.hostname()` (values from Node 26).
+#[test]
+fn hostname_is_normalized_like_the_url_hostname_setter() {
+    assert_eq!(file_url_hostname("localhost"), "");
+    assert_eq!(file_url_hostname("MYHOST"), "myhost");
+    assert_eq!(file_url_hostname("my_host"), "my_host");
+    assert_eq!(file_url_hostname("Bad Host"), "");
+    assert_eq!(file_url_hostname("café"), "xn--caf-dma");
 }

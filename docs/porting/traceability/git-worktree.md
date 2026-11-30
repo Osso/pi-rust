@@ -33,3 +33,4 @@ VERIFIED (behavioral proof): `suite_core_3 git_worktree::` passes 13 tests, incl
 
 - Focused cases: 12.
 - Differential request: `26011`, 10 cases.
+- Bug-hunt fix (w29): git spawn failures use the Node text `spawn git ENOENT`; test `spawn_failures_use_the_node_spawn_error_text`.

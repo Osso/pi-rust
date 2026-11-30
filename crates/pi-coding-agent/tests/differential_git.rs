@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 const REQUEST_ID: u64 = 26_008;
 
-const SOURCES: [&str; 55] = [
+const SOURCES: [&str; 56] = [
     "https://github.com/user/repo",
     "https://github.com/user/repo@v1.0.0",
     "https://github.com/user/repo.git",
@@ -36,6 +36,7 @@ const SOURCES: [&str; 55] = [
     "https://bitbucket.org/user/repo/get/main.tar.gz",
     "https://gist.github.com/user/abc123",
     "https://gist.github.com/abc123",
+    "https://gist.github.com/0123456789abcdef0123456789abcdef/",
     "https://gist.github.com/user/abc123/raw/file.txt",
     "https://git.sr.ht/~user/repo",
     "https://git.sr.ht/~user/repo/archive/main.tar.gz",

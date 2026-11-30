@@ -39,3 +39,4 @@ process signals; proven behaviorally at the real boundary.
 ## Proof inventory
 
 - Focused cases: 6 integration + 4 unit.
+- Bug-hunt fix: `getShellEnv` prepends the bin dir to PATH verbatim (empty entries kept; unchanged when present); `findBashOnPath` uses the 5000 ms spawnSync timeout. Test `shell_env_keeps_empty_path_entries`.

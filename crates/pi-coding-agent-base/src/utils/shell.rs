@@ -71,7 +71,11 @@ fn find_bash_on_path() -> Option<JsString> {
         ("which", vec!["bash"])
     };
     let arguments: Vec<_> = args.into_iter().map(JsString::from).collect();
-    let result = crate::utils::child_process::spawn_sync(&program.into(), &arguments, Default::default()).ok()?;
+    let options = crate::utils::child_process::SpawnSyncOptions {
+        timeout: Some(std::time::Duration::from_millis(5000)),
+        ..Default::default()
+    };
+    let result = crate::utils::child_process::spawn_sync(&program.into(), &arguments, options).ok()?;
     if result.error.is_some() || result.status != Some(0) {
         return None;
     }
@@ -170,14 +174,15 @@ pub fn get_shell_env() -> Result<BTreeMap<JsString, JsString>, crate::config::Co
         .unwrap_or_else(|| "PATH".into());
     let current_path = environment.get(&path_key).cloned().unwrap_or_default();
     let separator = if cfg!(windows) { ';' } else { ':' };
-    let entries: Vec<JsString> = current_path
-        .split(separator)
-        .filter(|entry| !entry.is_empty())
-        .collect();
-    let updated_path = if entries.contains(&bin_dir) {
+    let has_bin_dir = current_path.split(separator).any(|entry| entry == bin_dir);
+    // Frozen `[binDir, currentPath].filter(Boolean).join(delimiter)`: the original PATH stays
+    // verbatim, including empty (current-directory) entries.
+    let updated_path = if has_bin_dir {
         current_path
+    } else if current_path.is_empty() {
+        bin_dir
     } else {
-        JsString::join(std::iter::once(bin_dir).chain(entries), &separator.to_string())
+        bin_dir + &JsString::from(separator.to_string()) + &current_path
     };
     environment.insert(path_key, updated_path);
     Ok(environment)

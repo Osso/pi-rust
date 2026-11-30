@@ -1,5 +1,6 @@
 //! Differential proof for `utils/changelog.ts` plus focused parse tests.
 
+use crate::shared_env_probe as env_probe;
 use crate::shared_oracle as oracle;
 
 use std::fs;
@@ -37,7 +38,8 @@ fn entry_json(entry: &ChangelogEntry) -> Value {
     json!({"major": entry.major, "minor": entry.minor, "patch": entry.patch, "content": entry.content})
 }
 
-const LINK_CASES: [&str; 12] = [
+const LINK_CASES: [&str; 13] = [
+    "[Examples](docs\\v1.0\\)",
     "[Project Trust](README.md#project-trust)\n[Extensions](docs/extensions.md#project_trust)\n[Examples](examples/extensions/)\n[Root README](../../README.md#supply-chain-hardening)",
     "[#5167](https://github.com/earendil-works/pi-mono/pull/5167)\n[#4163](https://github.com/badlogic/pi-mono/issues/4163)\n[Agent README](https://github.com/badlogic/pi-mono/blob/main/packages/agent/README.md)\n[External](https://example.com/docs)\n[Local anchor](#settings)",
     "[Master](https://github.com/earendil-works/pi/tree/master/packages/coding-agent/docs)",
@@ -197,4 +199,39 @@ fn unpaired_suffix_does_not_change_the_leading_version() {
         .map(|entry| entry.content)
         .collect();
     assert_eq!(contents, vec!["new".to_owned()]);
+}
+
+/// Frozen `console.error(`Warning: Could not parse changelog: ${error}`)` prints the Node error.
+#[test]
+fn unreadable_changelog_warns_with_the_node_read_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir();
+    let path = dir.join("CHANGELOG.md");
+    fs::write(&path, "## 1.0.0\nInitial\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&path).is_ok() {
+        return; // running as root: the file stays readable
+    }
+    let output = env_probe::run_probe(
+        "differential_changelog::unreadable_changelog_probe_child",
+        &[("PI_TEST_CHANGELOG", path.clone().into_os_string())],
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains(&format!(
+            "Warning: Could not parse changelog: Error: EACCES: permission denied, open '{}'\n",
+            path.display()
+        )),
+        "{stderr:?}"
+    );
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn unreadable_changelog_probe_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let path = std::env::var("PI_TEST_CHANGELOG").unwrap();
+    assert!(parse_changelog(&path).is_empty());
 }

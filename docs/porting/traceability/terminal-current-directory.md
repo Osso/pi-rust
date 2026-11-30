@@ -19,3 +19,4 @@ Differential proof: request `26006` executes the real pinned module across 12 ab
 
 - Focused cases: 4.
 - Differential request: `26006`, 12 cases.
+- Bug-hunt fix (w29): OSC 7 hostname follows the WHATWG URL hostname setter (`localhost`/invalid → empty, lowercase, IDNA); test `hostname_is_normalized_like_the_url_hostname_setter`.

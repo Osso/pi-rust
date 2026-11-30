@@ -10,11 +10,22 @@ use crate::utils::paths::{PathError, node_resolve};
 pub fn format_terminal_current_directory_sequence(cwd: &JsString) -> Result<JsString, PathError> {
     let path = resolve_file_url_path(cwd)?;
     // The URL serializer encodes the path as UTF-8 (lone surrogates as U+FFFD).
+    let hostname = gethostname::gethostname();
     Ok(js_format!(
         "\x1b]7;file://{}{}\x1b\\",
-        pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str()),
+        file_url_hostname(&hostname.to_string_lossy()),
         encode_file_url_path(&encode_node_utf8(&path))
     ))
+}
+
+/// WHATWG `url.hostname = host` on a `file:` URL: hosts are lowercased/IDNA-encoded, `localhost`
+/// becomes the empty host, and an invalid host leaves the empty host unchanged.
+pub fn file_url_hostname(raw: &str) -> String {
+    url::Host::parse(raw)
+        .map(|host| host.to_string())
+        .ok()
+        .filter(|host| host != "localhost")
+        .unwrap_or_default()
 }
 
 /// `pathToFileURL`: `path.resolve(cwd)`, re-adding a trailing separator the input had.

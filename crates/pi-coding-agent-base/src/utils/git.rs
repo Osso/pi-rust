@@ -426,8 +426,9 @@ fn extract_gist(pathname: &str, hash: &str) -> Option<ExtractedSegments> {
     if segments.get(3).copied() == Some("raw") {
         return None;
     }
-    if project.is_none() {
-        project = Some(user?);
+    // hosted-git-info tests truthiness: an empty segment (trailing slash) is absent.
+    if project.is_none_or(str::is_empty) {
+        project = Some(user.filter(|user| !user.is_empty())?);
         user = None;
     }
     let project = project?;

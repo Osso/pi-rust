@@ -105,7 +105,9 @@ fn is_directory_target(original_path: &str, repository_path: &str) -> bool {
     if original_path.ends_with('/') {
         return true;
     }
-    let basename = repository_path.rsplit('/').next().unwrap_or(repository_path);
+    // Node `path.posix.basename` ignores trailing separators.
+    let trimmed = repository_path.trim_end_matches('/');
+    let basename = trimmed.rsplit('/').next().unwrap_or(trimmed);
     !basename.contains('.')
 }
 
@@ -284,7 +286,9 @@ fn read_changelog_file(changelog_path: &str) -> Option<String> {
     match std::fs::read(changelog_path) {
         Ok(content) => Some(String::from_utf8_lossy(&content).into_owned()),
         Err(error) => {
-            eprintln!("Warning: Could not parse changelog: {error}");
+            // `${error}` of the Node readFileSync error.
+            let message = pi_js_compat::node_fs::node_read_error(&error, &JsString::from(changelog_path));
+            eprintln!("Warning: Could not parse changelog: Error: {}", message.to_utf8_lossy());
             None
         }
     }

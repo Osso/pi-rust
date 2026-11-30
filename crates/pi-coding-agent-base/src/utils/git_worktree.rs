@@ -62,7 +62,7 @@ impl GitExec for ProcessGitExec {
             .stderr(Stdio::piped())
             .output()
             .map_err(|error| GitExecError {
-                message: error.to_string().into(),
+                message: crate::utils::child_process::node_spawn_error_message("spawn", &"git".into(), &error),
                 stderr: None,
                 stdout: None,
             })?;

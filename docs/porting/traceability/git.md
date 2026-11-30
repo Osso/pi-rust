@@ -43,3 +43,4 @@ non-percent units; invalid percent/UTF-8 runs reject the source explicitly.
 result to frozen utils/git.ts through the existing oracle. Written but unexecuted
 because the coding library is blocked. replacement-git-1:1728 total primaries,
 zero utils/git.rs primary diagnostics. No runtime PASS claimed.
+- Bug-hunt fix (w29): gist extractor treats empty segments as absent (hosted-git-info truthiness); differential source `https://gist.github.com/<id>/`.

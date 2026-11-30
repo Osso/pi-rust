@@ -421,3 +421,19 @@ fn process_exec_reports_non_zero_exit_status() {
         .expect_err("git failure");
     assert!(error.message.contains("git rev-parse"), "{:?}", error.message);
 }
+
+/// Frozen `execFile("git", ...)` rejects a spawn failure (here a vanished cwd) with Node's
+/// `spawn git ENOENT`, which startup reports after `Unable to find git repository: `.
+#[test]
+fn spawn_failures_use_the_node_spawn_error_text() {
+    let directory = TempDir::new().unwrap();
+    let missing = directory.path().join("removed-project");
+    let error = ProcessGitExec
+        .exec(
+            &["rev-parse".into(), "--show-toplevel".into()],
+            &JsString::from(missing.to_str().unwrap()),
+        )
+        .expect_err("cwd does not exist");
+    assert_eq!(error.message, "spawn git ENOENT");
+    assert_eq!(error.stderr, None);
+}

@@ -1,3 +1,5 @@
+use crate::shared_env_probe as env_probe;
+
 use pi_js_compat::js_json::JsString;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -120,4 +122,35 @@ fn tracked_detached_children_are_killed_together() {
         assert!(Instant::now() < deadline, "tracked child was not killed");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Frozen `getShellEnv`: the managed bin dir is prepended to the original PATH verbatim, keeping
+/// empty (current-directory) entries.
+#[test]
+fn shell_env_keeps_empty_path_entries() {
+    let output = env_probe::run_probe(
+        "shell::shell_env_probe_child",
+        &[
+            ("PATH", std::ffi::OsString::from("/usr/bin::/bin:")),
+            ("PI_CODING_AGENT_DIR", std::ffi::OsString::from("/srv/pi-agent")),
+        ],
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("SHELL_PATH=/srv/pi-agent/bin:/usr/bin::/bin:\n"),
+        "{stdout:?}"
+    );
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn shell_env_probe_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let env = pi_coding_agent::utils::shell::get_shell_env().unwrap();
+    println!(
+        "SHELL_PATH={}",
+        env.get(&JsString::from("PATH")).unwrap().to_utf8().unwrap()
+    );
 }
