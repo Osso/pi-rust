@@ -43,7 +43,7 @@ Cargo runs outside the runtime namespace; compiled tests enter the mandatory run
 
 ## Phase 0 proof boundary
 
-Focused infrastructure regressions pass; no acceptance, broad discovery, clippy or readability claim is made. Main owns one discovery after merge: `cargo test --workspace --all-targets --no-fail-fast` through the configured Cargo runner. [Coverage](coverage.md) retains pending proof labels and product deltas. Runtime path/import blockers are recorded in [re-pin infrastructure](repin-infra.md), not repaired through product semantic changes.
+Focused infrastructure regressions pass; no acceptance, broad discovery, clippy or readability claim is made. Main owns one discovery after merge: `cargo nextest run --workspace --all-targets --no-fail-fast` through the configured Cargo runner. [Coverage](coverage.md) retains pending proof labels and product deltas. Runtime path/import blockers are recorded in [re-pin infrastructure](repin-infra.md), not repaired through product semantic changes.
 
 
 ## Locked post-pin deltas

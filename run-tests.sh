@@ -65,7 +65,7 @@ case "${1:-all}" in
 		shift
 		node oracle/session-name-reference.mjs
 		typecheck_oracle
-		exec cargo test --workspace --all-targets "$@"
+		exec cargo nextest run --workspace --all-targets "$@"
 		;;
 	*)
 		echo "usage: ./run-tests.sh {focused|differential|oracle|all} [test arguments...]" >&2

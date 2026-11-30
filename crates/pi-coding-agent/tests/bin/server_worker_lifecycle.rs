@@ -28,7 +28,13 @@ use tokio::runtime::Builder;
 
 const POLLED_SESSION_PROMPT: &str = "Ask, then stop the source worker.";
 
+#[path = "../support/custom_harness.rs"]
+mod custom_harness;
+
 fn main() {
+    if custom_harness::answer_list_request("server_worker_lifecycle") {
+        return;
+    }
     let arguments = std::env::args().collect::<Vec<_>>();
     if arguments.iter().any(|argument| argument == "--mode") {
         run_worker();

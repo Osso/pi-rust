@@ -43,6 +43,10 @@ fn timings_probe_child() {
     if !env_probe::in_probe() {
         return;
     }
+    // An explicit reset keeps `ext-load` non-negative: implicit first use reads the
+    // clock twice (like frozen `time`), and a millisecond tick between the reads
+    // yields -1, which the printer drops.
+    reset_timings(TimingLabel::Extensions);
     time(&"ext-load".into(), TimingLabel::Extensions);
     reset_timings(TimingLabel::Main);
     time(&"first".into(), TimingLabel::Main);

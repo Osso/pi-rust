@@ -32,7 +32,13 @@ impl DetachedRunnerHost for RunnerHost {
     }
 }
 
+#[path = "../support/custom_harness.rs"]
+mod custom_harness;
+
 fn main() {
+    if custom_harness::answer_list_request("pyrun_detached_lifecycle") {
+        return;
+    }
     pi_coding_agent::utils::uncaught::install_uncaught_handler();
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args.first().map(String::as_str) == Some(PYRUN_SESSION_PROXY_MODE) {

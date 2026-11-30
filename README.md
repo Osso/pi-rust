@@ -16,11 +16,16 @@ Q3 adds the library-only `pi-orchestrator` workspace crate. Its frozen/delta IPC
 ./run-tests.sh focused
 ./run-tests.sh differential
 python3 scripts/test-sandbox.py -- ./run-tests.sh oracle
-cargo test --workspace --all-targets
+cargo nextest run --workspace --all-targets
 cargo fmt --check
 cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
+
+The workspace suite runs under `cargo-nextest`, which runs the ~400 test binaries
+in parallel (serial `cargo test` spends ~48 min of wall time in test execution alone).
+The `harness = false` targets answer nextest's `--list` through
+`tests/support/custom_harness.rs`.
 
 ## Test-process isolation
 

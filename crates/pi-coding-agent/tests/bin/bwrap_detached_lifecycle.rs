@@ -37,7 +37,13 @@ impl DetachedRunnerHost for RunnerHost {
     }
 }
 
+#[path = "../support/custom_harness.rs"]
+mod custom_harness;
+
 fn main() {
+    if custom_harness::answer_list_request("bwrap_detached_lifecycle") {
+        return;
+    }
     pi_coding_agent::utils::uncaught::install_uncaught_handler();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

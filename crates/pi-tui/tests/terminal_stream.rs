@@ -131,7 +131,13 @@ fn drive(command: Value, case: &Value) -> Value {
     serde_json::from_slice(&output.stdout).expect("PTY driver JSON")
 }
 
+#[path = "support_custom_harness.rs"]
+mod custom_harness;
+
 fn main() {
+    if custom_harness::answer_list_request("terminal_stream") {
+        return;
+    }
     if std::env::var_os("Q1_STREAM_CHILD").is_some() {
         run_child();
         return;

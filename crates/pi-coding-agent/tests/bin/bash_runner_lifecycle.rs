@@ -35,7 +35,13 @@ impl DetachedRunnerHost for RunnerHost {
         Box::pin(async { Err("Unexpected pyrun invocation in bash-only test target".into()) })
     }
 }
+#[path = "../support/custom_harness.rs"]
+mod custom_harness;
+
 fn main() {
+    if custom_harness::answer_list_request("bash_runner_lifecycle") {
+        return;
+    }
     pi_coding_agent::utils::uncaught::install_uncaught_handler();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
