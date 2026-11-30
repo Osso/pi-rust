@@ -313,6 +313,30 @@ fn startup_sweeps_missing_empty_sessions_before_name_validation_unless_standalon
     }
 }
 
+// Frozen output-guard redirects console.log to stderr once stdout is taken over, so the
+// commands/ → prompts/ migration notice never corrupts the RPC JSONL stream.
+#[test]
+fn migration_notice_goes_to_stderr_when_rpc_owns_stdout() {
+    let lock = source_lock();
+    verify_source_head(&lock);
+    let rust_fixture = fixture(&lock);
+    let source_fixture = fixture(&lock);
+    for fixture in [&rust_fixture, &source_fixture] {
+        std::fs::create_dir_all(fixture.agent_dir.join("commands")).expect("legacy commands dir");
+    }
+    let source = run_typescript(&lock, &source_fixture, &["--mode", "rpc"]);
+    let native = run_rust(&rust_fixture, &["--mode", "rpc"]);
+    for (label, output) in [("source", &source), ("native", &native)] {
+        assert!(
+            output.stderr.contains("Migrated Global commands/ → prompts/"),
+            "{label} stderr: {}",
+            output.stderr
+        );
+        assert!(!output.stdout.contains("Migrated"), "{label} stdout: {}", output.stdout);
+    }
+    assert!(rust_fixture.agent_dir.join("prompts").is_dir());
+}
+
 // Frozen main.ts:1086-1087 resolves the consumed restart batch before its
 // notice. Empty --name stops after this boundary, before any provider runs.
 #[test]

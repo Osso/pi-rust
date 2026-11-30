@@ -55,3 +55,5 @@ process environment. The no-argument wrappers (`run_migrations`,
 The differential snapshot sorts directory entries because directory order is
 filesystem-dependent (per-directory hash seeds). Every deterministic array
 (providers, warnings, console lines) is compared in source order.
+
+Bug hunt 2026-11-30: migration console lines go to stderr while stdout is taken over (frozen output-guard intercepts `console.log` in json/rpc/print modes); Rust queued them on raw stdout and corrupted the RPC/JSON stream. Proof: `migration_notice_goes_to_stderr_when_rpc_owns_stdout` (TS differential).

@@ -14,7 +14,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 use crate::config;
-use crate::core::output_guard::write_raw_stdout;
+use crate::core::output_guard::{is_stdout_taken_over, write_raw_stdout};
 use crate::utils::chalk::Chalk;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, encode_node_utf8};
@@ -45,9 +45,15 @@ impl MigrationOutput for StdoutOutput {
     }
 }
 
-/// `console.log(text)`: stdout is the UTF-8 boundary.
+/// `console.log(text)`: stdout is the UTF-8 boundary. While stdout is taken over (json/rpc/print
+/// modes) frozen output-guard routes console writes to stderr.
 fn write_console_line(text: &JsString) {
-    write_raw_stdout(&format!("{}\n", encode_node_utf8(text)));
+    let line = format!("{}\n", encode_node_utf8(text));
+    if is_stdout_taken_over() {
+        pi_coding_agent_base::console::write_stderr(line);
+    } else {
+        write_raw_stdout(&line);
+    }
 }
 
 /// `readFileSync(path, "utf-8")` followed by `JSON.parse`.
