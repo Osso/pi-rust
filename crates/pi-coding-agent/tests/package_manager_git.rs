@@ -177,14 +177,6 @@ fn update_resets_to_the_remote_head_and_cleans_untracked_files() {
 
     assert_eq!(fs::read_to_string(fixture.installed.join("ext.ts")).unwrap(), "v2");
     assert!(!fixture.installed.join("scratch.txt").exists());
-    assert!(
-        !fixture
-            .installed
-            .parent()
-            .unwrap()
-            .join(".extension.pi-update-incomplete")
-            .exists()
-    );
 }
 
 #[test]
@@ -345,17 +337,13 @@ fn retries_failed_git_dependency_install_when_head_is_already_current() {
 
     assert!(!update_error.to_string().is_empty());
     assert_eq!(fs::read_to_string(fixture.installed.join("ext.ts")).unwrap(), "v2");
-    let update_marker = fixture
-        .installed
-        .parent()
-        .unwrap()
-        .join(".extension.pi-update-incomplete");
-    assert!(update_marker.exists());
+    fs::write(fixture.installed.join("scratch.txt"), "keep").unwrap();
 
     block(manager.update(None)).expect("retry must install dependencies at the current HEAD");
 
     assert!(fixture.installed.join("node_modules/runtime-dep/package.json").exists());
-    assert!(!update_marker.exists());
+    // Frozen retry at the current HEAD only reinstalls; it does not clean again.
+    assert!(fixture.installed.join("scratch.txt").exists());
     let calls = fs::read_to_string(npm_log).unwrap();
     assert_eq!(calls.lines().count(), 2);
     assert!(calls.lines().all(|call| call.ends_with("|install")));

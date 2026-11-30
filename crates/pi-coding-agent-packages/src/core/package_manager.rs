@@ -2478,7 +2478,6 @@ impl DefaultPackageManager {
             self.ensure_git_ignore(git_root)?;
         }
         std::fs::create_dir_all(encode_node_utf8(&node_dirname(&target_dir)))?;
-        let _ = std::fs::remove_file(encode_node_utf8(&self.get_git_update_marker_path(&target_dir)));
 
         let result = async {
             self.run_command(
@@ -2559,46 +2558,6 @@ impl DefaultPackageManager {
         Ok(false)
     }
 
-    async fn repair_missing_git_dependencies(&self, target_dir: &JsString) -> Result<(), PackageManagerError> {
-        if !self.has_missing_git_dependencies(target_dir)? {
-            return Ok(());
-        }
-        let args = self.get_git_dependency_install_args();
-        self.run_npm_command(&args, Some(target_dir)).await
-    }
-
-    fn get_git_update_marker_path(&self, target_dir: &JsString) -> JsString {
-        let parent = node_dirname(target_dir);
-        let name = node_basename(target_dir);
-        node_join(parent, js_format!(".{}.pi-update-incomplete", name))
-    }
-
-    async fn clean_and_install_git_dependencies(
-        &self,
-        target_dir: &JsString,
-        marker_path: &JsString,
-    ) -> Result<(), PackageManagerError> {
-        if let Err(error) = self
-            .run_command(
-                &"git".into(),
-                &[JsString::from("clean"), JsString::from("-fdx")],
-                Some(target_dir),
-            )
-            .await
-        {
-            let _ = self.repair_missing_git_dependencies(target_dir).await;
-            return Err(error);
-        }
-
-        let package_json_path = node_join(target_dir, "package.json");
-        if path_exists(&package_json_path) {
-            let args = self.get_git_dependency_install_args();
-            self.run_npm_command(&args, Some(target_dir)).await?;
-        }
-        let _ = std::fs::remove_file(encode_node_utf8(marker_path));
-        Ok(())
-    }
-
     async fn ensure_git_ref(
         &self,
         target_dir: &JsString,
@@ -2626,22 +2585,30 @@ impl DefaultPackageManager {
                 &[],
             )
             .await?;
-        let marker_path = self.get_git_update_marker_path(target_dir);
-        if local_head.trim() == target_head.trim() {
-            if path_exists(&marker_path) {
-                return self.clean_and_install_git_dependencies(target_dir, &marker_path).await;
-            }
-            return self.repair_missing_git_dependencies(target_dir).await;
+        let current = local_head.trim() == target_head.trim();
+        if current && !self.has_missing_git_dependencies(target_dir)? {
+            return Ok(());
         }
-
-        std::fs::write(encode_node_utf8(&marker_path), "")?;
-        self.run_command(
-            &"git".into(),
-            &[JsString::from("reset"), JsString::from("--hard"), commit_ref],
-            Some(target_dir),
-        )
-        .await?;
-        self.clean_and_install_git_dependencies(target_dir, &marker_path).await
+        if !current {
+            self.run_command(
+                &"git".into(),
+                &[JsString::from("reset"), JsString::from("--hard"), commit_ref],
+                Some(target_dir),
+            )
+            .await?;
+            // Clean untracked files (extensions should be pristine)
+            self.run_command(
+                &"git".into(),
+                &[JsString::from("clean"), JsString::from("-fdx")],
+                Some(target_dir),
+            )
+            .await?;
+        }
+        if path_exists(&node_join(target_dir, "package.json")) {
+            let args = self.get_git_dependency_install_args();
+            self.run_npm_command(&args, Some(target_dir)).await?;
+        }
+        Ok(())
     }
 
     async fn refresh_temporary_git_source(&self, source: &GitSource, source_str: &JsString) {
@@ -2659,7 +2626,6 @@ impl DefaultPackageManager {
     /// `removeGit`: a checkout that cannot be deleted fails the removal (`rmSync` with `force` ignores only absence).
     fn remove_git(&self, source: &GitSource, scope: SourceScope) -> Result<(), PackageManagerError> {
         let target_dir = self.get_git_install_path(source, scope)?;
-        let _ = std::fs::remove_file(encode_node_utf8(&self.get_git_update_marker_path(&target_dir)));
         if !path_exists(&target_dir) {
             return Ok(());
         }
