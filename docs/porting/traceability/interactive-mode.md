@@ -2,6 +2,10 @@
 
 Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`.
 
+## Re-pin 0da55c1d3: tree navigation queue flush
+
+Frozen `interactive-mode.ts:5757–5784, 6005–6013` starts queue delivery from the successful navigation-result handler without waiting for it. Rust now removes the queued batch and its preview synchronously in that shared path, then starts delivery as a local task, so the tree selector stops the branch-summary loader, clears its activity, and restores Escape without waiting for prompt preflight. `branch_summary_cleanup_does_not_wait_for_queued_prompt_preflight` selects an earlier tree entry, queues a message during real branch summarization, blocks its extension input preflight, checks those controls, then releases the preflight and checks delivery. RED: the old code still displayed the branch-summary loader (`/tmp/claude-tree-flush-red-native.log`).
+
 ## Re-pin e731bb033: compaction queue delivery
 
 VERIFIED: each queued delivery error is reported without dropping adjacent messages. An ordinary prompt that rejects before acceptance is reported and skipped; a prompt that fails after acceptance restores the original compaction batch and clears the session queue. The Rust helper also handles prompt completion without a preflight callback, as the frozen promise handlers do. `rejected_prompts_and_failed_deliveries_do_not_drop_later_messages`, `accepted_prompt_failure_is_reported_after_following_messages_are_delivered`, `native_audit_compaction_flush_delivers_after_a_rejected_command`, and `native_audit_compaction_flush_reports_prompt_rejected_before_acceptance` cover these branches. See [compaction queue delivery trace](compaction-queue-delivery.md).
