@@ -26,7 +26,9 @@ use super::goal_presentation::{goal_startup_message, goal_system_block, goal_vie
 use super::goal_review_evidence::{
     ActiveAgentEvidenceReader, GoalReviewEvidenceController, create_goal_review_evidence_controller,
 };
-use super::goal_scheduling::{GoalScheduler, GoalSchedulingOptions, create_goal_scheduler, list_active_child_agents};
+use super::goal_scheduling::{
+    GoalScheduler, GoalSchedulingOptions, WeakGoalScheduler, create_goal_scheduler, list_active_child_agents,
+};
 use super::goal_state::{
     USER_PAUSE_REASON, clear_goal, create_goal, goal_matches_review, load_or_migrate_active_goal, load_or_migrate_goal,
     load_or_migrate_running_goal, load_previous_goal_file, mark_goal_complete, pause_goal, record_continuation_turn,
@@ -738,7 +740,7 @@ fn create_idle_goal_scheduler(
     mission: &MissionController,
     clear_schedules: Arc<dyn Fn(&JsString) + Send + Sync>,
 ) -> (GoalScheduler<Goal, ReviewedGoalResponse>, ApplyIdleDecision) {
-    let scheduler_slot = Arc::new(OnceLock::<GoalScheduler<Goal, ReviewedGoalResponse>>::new());
+    let scheduler_slot = Arc::new(OnceLock::<WeakGoalScheduler<Goal, ReviewedGoalResponse>>::new());
     let apply_slot = scheduler_slot.clone();
     let apply_evidence = evidence.clone();
     let apply_status = status.clone();
@@ -757,8 +759,8 @@ fn create_idle_goal_scheduler(
             clear(&ctx.session_manager()?.get_session_id());
             let scheduler = slot
                 .get()
-                .ok_or_else(|| HandlerError::new("Idle scheduler is not initialized"))?
-                .clone();
+                .and_then(WeakGoalScheduler::upgrade)
+                .ok_or_else(|| HandlerError::new("Idle scheduler is not initialized"))?;
             let display_id = reviewed.decision.display_id().cloned();
             let append = status.append_callback();
             let grouped: AppendSupervisorStatus =
@@ -834,7 +836,7 @@ fn create_idle_goal_scheduler(
         is_same_running_goal: Arc::new(|ctx, goal| same_running_goal(&ctx, &goal)),
         report_error: Arc::new(move |error, ctx| report_goal_scheduling_error(&append, error, ctx)),
     });
-    let _ = scheduler_slot.set(scheduler.clone());
+    let _ = scheduler_slot.set(scheduler.downgrade());
     (scheduler, apply_decision)
 }
 
@@ -884,13 +886,15 @@ fn create_goal_extension_runtime(
     let completion_scheduler = create_completion_scheduler(pi, review_goal, evidence, &status, &mission, &goal_work);
     let empty_for_clear = empty_response_scheduler.clone();
     let error_for_clear = error_status_scheduler.clone();
-    let scheduler_for_clear = scheduler.clone();
+    let scheduler_for_clear = scheduler.downgrade();
     let completion_for_clear = completion_scheduler.clone();
     let status_for_clear = Arc::clone(&status);
     let clear_goal_schedules: ClearSessionSchedules = Arc::new(move |session_id| {
         empty_for_clear.clear_session(session_id);
         error_for_clear.clear_session(session_id);
-        scheduler_for_clear.clear_session(session_id);
+        if let Some(scheduler) = scheduler_for_clear.upgrade() {
+            scheduler.clear_session(session_id);
+        }
         completion_for_clear.clear_session(session_id);
         status_for_clear.clear_session(session_id);
     });

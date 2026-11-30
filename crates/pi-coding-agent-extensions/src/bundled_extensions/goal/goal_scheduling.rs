@@ -1,7 +1,7 @@
 //! Port of `packages/coding-agent/extensions/goal/src/goal-scheduling.ts`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use pi_agent_core::AgentToolResult;
@@ -75,6 +75,14 @@ struct GoalSchedulerInner<TGoal, TDecision> {
 #[derive(Clone)]
 pub struct GoalScheduler<TGoal, TDecision> {
     inner: Arc<GoalSchedulerInner<TGoal, TDecision>>,
+}
+
+pub(super) struct WeakGoalScheduler<TGoal, TDecision>(Weak<GoalSchedulerInner<TGoal, TDecision>>);
+
+impl<TGoal, TDecision> WeakGoalScheduler<TGoal, TDecision> {
+    pub(super) fn upgrade(&self) -> Option<GoalScheduler<TGoal, TDecision>> {
+        self.0.upgrade().map(|inner| GoalScheduler { inner })
+    }
 }
 
 fn tool_error(result: &AgentToolResult, tool_name: &str) -> Option<HandlerError> {
@@ -197,6 +205,10 @@ where
     TGoal: Clone + Send + Sync + 'static,
     TDecision: Clone + Send + Sync + 'static,
 {
+    pub(super) fn downgrade(&self) -> WeakGoalScheduler<TGoal, TDecision> {
+        WeakGoalScheduler(Arc::downgrade(&self.inner))
+    }
+
     pub fn capture_epoch(&self, ctx: &ExtensionContext) -> Result<i64, HandlerError> {
         let session_id = session_id(ctx)?;
         let mut epochs = self

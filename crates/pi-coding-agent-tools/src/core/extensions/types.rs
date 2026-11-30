@@ -3093,6 +3093,31 @@ impl Extension {
     pub fn read(&self) -> std::sync::MutexGuard<'_, ExtensionState> {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+
+    /// A non-owning handle to this extension's shared registration state.
+    pub fn downgrade(&self) -> std::sync::Weak<Mutex<ExtensionState>> {
+        Arc::downgrade(&self.0)
+    }
+
+    pub(super) fn clear_registrations(&self) {
+        // Drop callbacks outside the registration lock; they may own this Extension.
+        let registrations = {
+            let mut state = self.read();
+            (
+                std::mem::take(&mut state.handlers),
+                std::mem::take(&mut state.approval_reviewers),
+                std::mem::take(&mut state.tool_gates),
+                state.tool_approval_authority.take(),
+                std::mem::take(&mut state.tools),
+                std::mem::take(&mut state.message_renderers),
+                state.entry_renderers.take(),
+                std::mem::take(&mut state.commands),
+                std::mem::take(&mut state.flags),
+                std::mem::take(&mut state.shortcuts),
+            )
+        };
+        drop(registrations);
+    }
 }
 
 /// Registration state. Never retained as a separate load-time copy.

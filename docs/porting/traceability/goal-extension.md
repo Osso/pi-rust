@@ -82,4 +82,4 @@ The goal renderer now matches the pinned no-spacer layout. The resident Supervis
 
 Proof: `/tmp/pi-rust-repin2/ext-b/goal-focused-tests-final3.log` (52 passed), `/tmp/pi-rust-repin2/ext-b/goal-clippy-final2.log`, and `/tmp/pi-rust-repin2/ext-b/goal-mission-differential-final.log`.
 
-Gap 2026-11-29 (not fixed): after an extension reload, the goal scheduler graph is not reclaimed. Every bundled extension handler captures `ExtensionApi`, whose `Extension` owns those handlers, so the Arc cycle is systemic. Discarded runtimes are invalidated (`assert_active`), not dropped. Breaking only the goal scheduler slots would not release the graph.
+Rust-only reload leak fixed: retiring the old registration graph and making the idle, session-clear and completion scheduler backreferences weak releases the old goal extension; `reload_releases_self_capturing_extensions_and_goal_schedulers` verifies release after real reload.

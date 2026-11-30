@@ -1,7 +1,9 @@
 //! Port of `packages/coding-agent/extensions/goal/src/completion-scheduling.ts`.
 
 use super::goal_review_evidence::GoalReviewEvidenceController;
-use super::goal_scheduling::{GoalScheduler, GoalSchedulingOptions, GoalWaitCallbacks, create_goal_scheduler};
+use super::goal_scheduling::{
+    GoalScheduler, GoalSchedulingOptions, GoalWaitCallbacks, WeakGoalScheduler, create_goal_scheduler,
+};
 use super::goal_state::{
     goal_matches_review, load_or_migrate_active_goal, load_or_migrate_running_goal, mark_goal_complete,
     record_continuation_turn,
@@ -169,7 +171,9 @@ pub fn create_completion_wait_scheduler(options: CompletionSchedulingOptions) ->
     let options = Arc::new(options);
     let review_options = options.clone();
     let apply_options = options.clone();
-    let scheduler_slot = Arc::new(std::sync::OnceLock::<GoalScheduler<CompletionWait, ReviewedGoalResponse>>::new());
+    let scheduler_slot = Arc::new(std::sync::OnceLock::<
+        WeakGoalScheduler<CompletionWait, ReviewedGoalResponse>,
+    >::new());
     let apply_slot = scheduler_slot.clone();
     let scheduler = create_goal_scheduler(GoalSchedulingOptions {
         pi: options.pi.clone(),
@@ -196,14 +200,15 @@ pub fn create_completion_wait_scheduler(options: CompletionSchedulingOptions) ->
             Box::pin(async move {
                 let scheduler = slot
                     .get()
+                    .and_then(WeakGoalScheduler::upgrade)
                     .ok_or_else(|| HandlerError::new("Completion scheduler is not initialized"))?;
-                apply_completion_decision(&options, scheduler, decision, waiting, ctx).await
+                apply_completion_decision(&options, &scheduler, decision, waiting, ctx).await
             })
         }),
         is_same_running_goal: options.is_same_goal.clone(),
         report_error: options.on_error.clone(),
     });
-    let _ = scheduler_slot.set(scheduler.clone());
+    let _ = scheduler_slot.set(scheduler.downgrade());
     CompletionWaitScheduler { options, scheduler }
 }
 
