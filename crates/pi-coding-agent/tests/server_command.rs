@@ -1441,8 +1441,8 @@ async fn archived_session_listing_omits_empty_and_resident_sessions() {
         ),
     ];
     let native_env = [
-        (state_env_name, native_state.path().display().to_string()),
-        (agent_env_name, native_agent.path().display().to_string()),
+        (state_env_name.clone(), native_state.path().display().to_string()),
+        (agent_env_name.clone(), native_agent.path().display().to_string()),
     ];
     let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let _environment = EnvironmentGuard::new(&native_env);
