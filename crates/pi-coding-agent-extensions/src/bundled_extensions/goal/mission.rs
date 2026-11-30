@@ -13,7 +13,6 @@ use crate::core::readonly_session_manager::ReadonlySessionManager;
 use crate::core::session_history::read_session_history_reverse;
 use crate::core::session_manager::KnownSessionEntry;
 
-use super::goal_args::split_js_whitespace;
 use super::goal_presentation::goal_footer_status;
 use super::goal_state::{
     USER_PAUSE_REASON, clear_goal, create_goal, load_or_migrate_active_goal, load_or_migrate_goal, pause_goal,
@@ -21,6 +20,7 @@ use super::goal_state::{
 };
 use super::goal_types::Goal;
 use super::goal_work::GoalWorkStarter;
+use pi_js_compat::string::split_js_whitespace;
 
 const MISSION_ENTRY_TYPE: &str = "mission";
 const MISSION_PAUSE_REASON: &str = "Mission paused by user.";

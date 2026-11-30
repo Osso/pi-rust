@@ -24,6 +24,15 @@ pub fn is_js_whitespace_char(character: char) -> bool {
     character.len_utf16() == 1 && is_js_whitespace_unit(character as u16)
 }
 
+/// ECMAScript `text.split(/\s+/).filter(Boolean)`: non-empty whitespace-separated parts.
+pub fn split_js_whitespace(text: &JsString) -> Vec<JsString> {
+    text.units()
+        .split(|unit| is_js_whitespace_unit(*unit))
+        .filter(|part| !part.is_empty())
+        .map(|part| JsString::from_utf16(part.to_vec()))
+        .collect()
+}
+
 /// ECMAScript `String.prototype.trim`.
 pub fn js_trim(value: &str) -> &str {
     value.trim_matches(is_js_whitespace_char)
