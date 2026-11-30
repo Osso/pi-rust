@@ -14259,6 +14259,16 @@ mod ui_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn streaming_submit_cleans_clipboard_file_after_agent_settlement() {
+        assert_streaming_submission_cleans_clipboard_file(false).await;
+    }
+
+    /// Alt+Enter follow-ups run the same frozen `cleanupReferencedIn(text, session)`.
+    #[tokio::test(flavor = "current_thread")]
+    async fn streaming_follow_up_cleans_clipboard_file_after_agent_settlement() {
+        assert_streaming_submission_cleans_clipboard_file(true).await;
+    }
+
+    async fn assert_streaming_submission_cleans_clipboard_file(follow_up: bool) {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let (mode, terminal, faux, temp) = build_mode().await;
@@ -14304,7 +14314,14 @@ mod ui_tests {
                 let prompt = js_format!("describe {}", js_path(&file));
                 let submit_mode = Rc::clone(&mode);
                 let submit_text = prompt.clone();
-                let submission = tokio::task::spawn_local(async move { submit_mode.submit(submit_text).await });
+                let submission = tokio::task::spawn_local(async move {
+                    if follow_up {
+                        submit_mode.editor().borrow_mut().set_text(&submit_text).unwrap();
+                        submit_mode.handle_follow_up().await
+                    } else {
+                        submit_mode.submit(submit_text).await
+                    }
+                });
                 pump(&mode, &mut events, &terminal, |_| submission.is_finished()).await;
                 submission.await.expect("streaming submission task").unwrap();
                 assert!(file.exists(), "the queued prompt still needs the clipboard file");
@@ -23554,6 +23571,51 @@ mod ui_tests {
             assert_eq!(editor.borrow().get_history(), vec![JsString::from("persist me")]);
             assert_eq!(connection.query_row("SELECT count(*) FROM prompt_history", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
         }).await;
+    }
+
+    /// Frozen `routePlainTextSubmission`: slash input never steers the selected child.
+    #[tokio::test(flavor = "current_thread")]
+    async fn unknown_slash_command_is_not_steered_to_the_selected_agent() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = test_store();
+                let id = spawn_agent(&store, "writer", Some(1), Some(&"/tmp/child.jsonl".into()), None);
+                let mut child = store.get_agent(&id).unwrap();
+                child.parent_id = Some("main".into());
+                child.revision += 1;
+                store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+                let steered = Arc::new(Mutex::new(Vec::<String>::new()));
+                let recorded = Arc::clone(&steered);
+                let (mode, _terminal, _faux, _temp) = build_mode_with_extra_providers(
+                    StaticResourceLoader::new(),
+                    None,
+                    SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                    Vec::new(),
+                    serde_json::Map::new(),
+                    false,
+                    TestModeSetup {
+                        multi_agent_store: Some(store.clone()),
+                        steer_multi_agent: Some(Arc::new(move |_, message, _| {
+                            recorded.lock().unwrap().push(format!("{message:?}"));
+                            Box::pin(async { Ok(()) })
+                        })),
+                        ..Default::default()
+                    },
+                )
+                .await;
+                assert!(matches!(
+                    store.select_agent_view_with_status(&id),
+                    crate::core::multi_agent_store::AgentViewSelectionResult::Ok(_)
+                ));
+                mode.submit("/madeup".into()).await.unwrap();
+                assert!(steered.lock().unwrap().is_empty());
+                assert!(
+                    chat_text(&mode).contains("Unknown slash command: /madeup"),
+                    "{:?}",
+                    chat_text(&mode)
+                );
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
