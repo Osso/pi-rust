@@ -21,7 +21,7 @@ use pi_agent_core::agent::types::{AgentEvent, AgentMessage};
 use pi_ai::auth::types::{AuthEvent, AuthInteraction, AuthPrompt, AuthPromptKind};
 use pi_ai::request::{CallbackError, Fetch, HttpRequest};
 use pi_ai::types::{AssistantMessage, ImageContent, Model};
-use pi_js_compat::abort::AbortReason;
+use pi_js_compat::abort::{AbortReason, AbortSignal, AbortSubscription};
 use pi_js_compat::date::js_now_millis;
 use pi_js_compat::js_format;
 use pi_js_compat::js_regex::JsRegex as Regex;
@@ -1926,12 +1926,14 @@ enum UiRequest {
         title: JsString,
         options: Vec<JsString>,
         timeout: Option<f64>,
+        signal: Option<AbortSignal>,
         respond: tokio::sync::oneshot::Sender<Option<JsString>>,
     },
     Confirm {
         title: JsString,
         message: JsString,
         timeout: Option<f64>,
+        signal: Option<AbortSignal>,
         respond: tokio::sync::oneshot::Sender<bool>,
     },
     Input {
@@ -1939,8 +1941,10 @@ enum UiRequest {
         placeholder: Option<JsString>,
         timeout: Option<f64>,
         secret: bool,
+        signal: Option<AbortSignal>,
         respond: tokio::sync::oneshot::Sender<Option<JsString>>,
     },
+    AbortExtensionDialog(Arc<()>),
     Editor {
         title: JsString,
         prefill: Option<JsString>,
@@ -2182,6 +2186,20 @@ impl InteractiveUiContext {
             // the source's noOpUIContext after shutdown.
         }
     }
+
+    fn request_abortable_dialog<T: Default + Send + 'static>(
+        &self,
+        opts: Option<&ExtensionUiDialogOptions>,
+        request: impl FnOnce(Option<AbortSignal>, tokio::sync::oneshot::Sender<T>) -> UiRequest,
+    ) -> BoxFuture<'_, Result<T, CallbackError>> {
+        let signal = opts.and_then(|opts| opts.signal.clone());
+        if signal.as_ref().is_some_and(AbortSignal::aborted) {
+            return Box::pin(async { Ok(T::default()) });
+        }
+        let (respond, receiver) = tokio::sync::oneshot::channel();
+        self.send(request(signal, respond));
+        Box::pin(async move { receiver.await.map_err(|error| CallbackError::new(error.to_string())) })
+    }
 }
 
 impl ExtensionUiContext for InteractiveUiContext {
@@ -2191,14 +2209,13 @@ impl ExtensionUiContext for InteractiveUiContext {
         options: &[JsString],
         opts: Option<&ExtensionUiDialogOptions>,
     ) -> BoxFuture<'a, Result<Option<JsString>, CallbackError>> {
-        let (respond, receiver) = tokio::sync::oneshot::channel();
-        self.send(UiRequest::Select {
+        self.request_abortable_dialog(opts, |signal, respond| UiRequest::Select {
             title: title.to_owned(),
             options: options.to_vec(),
             timeout: opts.and_then(|opts| opts.timeout),
+            signal,
             respond,
-        });
-        Box::pin(async move { receiver.await.map_err(|error| CallbackError::new(error.to_string())) })
+        })
     }
 
     fn confirm<'a>(
@@ -2207,14 +2224,13 @@ impl ExtensionUiContext for InteractiveUiContext {
         message: &JsString,
         opts: Option<&ExtensionUiDialogOptions>,
     ) -> BoxFuture<'a, Result<bool, CallbackError>> {
-        let (respond, receiver) = tokio::sync::oneshot::channel();
-        self.send(UiRequest::Confirm {
+        self.request_abortable_dialog(opts, |signal, respond| UiRequest::Confirm {
             title: title.to_owned(),
             message: message.to_owned(),
             timeout: opts.and_then(|opts| opts.timeout),
+            signal,
             respond,
-        });
-        Box::pin(async move { receiver.await.map_err(|error| CallbackError::new(error.to_string())) })
+        })
     }
 
     fn input<'a>(
@@ -2223,15 +2239,14 @@ impl ExtensionUiContext for InteractiveUiContext {
         placeholder: Option<&JsString>,
         opts: Option<&ExtensionUiDialogOptions>,
     ) -> BoxFuture<'a, Result<Option<JsString>, CallbackError>> {
-        let (respond, receiver) = tokio::sync::oneshot::channel();
-        self.send(UiRequest::Input {
+        self.request_abortable_dialog(opts, |signal, respond| UiRequest::Input {
             title: title.to_owned(),
             placeholder: placeholder.cloned(),
             timeout: opts.and_then(|opts| opts.timeout),
             secret: opts.and_then(|opts| opts.secret).unwrap_or(false),
+            signal,
             respond,
-        });
-        Box::pin(async move { receiver.await.map_err(|error| CallbackError::new(error.to_string())) })
+        })
     }
 
     fn notify(
@@ -2829,12 +2844,18 @@ struct ExtensionOverlayRegistration {
     component: Rc<dyn ExtensionUiComponent>,
 }
 
-type ExtensionDialogCallbacks = (Rc<()>, Rc<dyn Fn(JsString)>, Rc<dyn Fn()>);
+type ExtensionDialogCallbacks = (Arc<()>, Rc<dyn Fn(JsString)>, Rc<dyn Fn()>);
+
+struct ExtensionDialogAbort {
+    _subscription: AbortSubscription,
+    on_cancel: Rc<dyn Fn()>,
+}
 
 struct ExtensionEditorDialog {
-    token: Rc<()>,
+    token: Arc<()>,
     component: ComponentRef,
     dispose: Rc<dyn Fn()>,
+    abort: Option<ExtensionDialogAbort>,
 }
 
 #[derive(Clone)]
@@ -9671,7 +9692,7 @@ impl InteractiveMode {
         Ok(())
     }
 
-    fn open_extension_editor_dialog(&self, token: Rc<()>, component: ComponentRef, dispose: Rc<dyn Fn()>) {
+    fn open_extension_editor_dialog(&self, dialog: ExtensionEditorDialog) {
         if self.extension_editor_dialogs.borrow().is_empty() {
             let restore = crate::modes::interactive::editor_dialog_restore::capture_editor_dialog_restore(
                 Rc::clone(&self.editor_container),
@@ -9679,22 +9700,19 @@ impl InteractiveMode {
             );
             *self.interaction.restore_extension_editor_slot.borrow_mut() = Some(restore);
         }
-        self.extension_editor_dialogs.borrow_mut().push(ExtensionEditorDialog {
-            token,
-            component,
-            dispose,
-        });
+        self.extension_editor_dialogs.borrow_mut().push(dialog);
         self.show_top_extension_editor_dialog();
     }
 
-    fn close_extension_editor_dialog(&self, token: &Rc<()>) {
+    fn close_extension_editor_dialog(&self, token: &Arc<()>) {
         let dialog = {
             let mut dialogs = self.extension_editor_dialogs.borrow_mut();
-            let Some(index) = dialogs.iter().position(|dialog| Rc::ptr_eq(&dialog.token, token)) else {
+            let Some(index) = dialogs.iter().position(|dialog| Arc::ptr_eq(&dialog.token, token)) else {
                 return;
             };
             dialogs.remove(index)
         };
+        drop(dialog.abort);
         (dialog.dispose)();
         if self.extension_editor_dialogs.borrow().is_empty() {
             if let Some(restore) = self.interaction.restore_extension_editor_slot.borrow_mut().take() {
@@ -9705,9 +9723,23 @@ impl InteractiveMode {
         }
     }
 
+    fn abort_extension_editor_dialog(&self, token: &Arc<()>) {
+        let on_cancel = self
+            .extension_editor_dialogs
+            .borrow()
+            .iter()
+            .find(|dialog| Arc::ptr_eq(&dialog.token, token))
+            .and_then(|dialog| dialog.abort.as_ref())
+            .map(|abort| Rc::clone(&abort.on_cancel));
+        if let Some(on_cancel) = on_cancel {
+            on_cancel();
+        }
+    }
+
     fn clear_extension_editor_dialogs(&self) {
         let dialogs = std::mem::take(&mut *self.extension_editor_dialogs.borrow_mut());
         for dialog in dialogs.into_iter().rev() {
+            drop(dialog.abort);
             (dialog.dispose)();
         }
         if let Some(restore) = self.interaction.restore_extension_editor_slot.borrow_mut().take() {
@@ -10928,6 +10960,7 @@ impl InteractiveMode {
             title: title.to_owned(),
             options: options.to_vec(),
             timeout: None,
+            signal: None,
             respond,
         });
         receiver.await.ok().flatten()
@@ -11251,6 +11284,7 @@ impl InteractiveMode {
             title: title.to_owned(),
             message: message.to_owned(),
             timeout: None,
+            signal: None,
             respond,
         });
         receiver.await.unwrap_or(false)
@@ -12248,6 +12282,7 @@ impl InteractiveMode {
             | UiRequest::Confirm { .. }
             | UiRequest::Input { .. }
             | UiRequest::Editor { .. }) => self.show_ui_request_dialog(request),
+            UiRequest::AbortExtensionDialog(token) => self.abort_extension_editor_dialog(&token),
             UiRequest::Notify { message, notify_type } => match notify_type {
                 Some(NotifyType::Error) => self.show_error(&message),
                 Some(NotifyType::Warning) => self.show_warning(&message),
@@ -12312,21 +12347,24 @@ impl InteractiveMode {
                 title,
                 options,
                 timeout,
+                signal,
                 respond,
-            } => self.show_select_request(title, options, timeout, respond),
+            } => self.show_select_request(title, options, timeout, signal, respond),
             UiRequest::Confirm {
                 title,
                 message,
                 timeout,
+                signal,
                 respond,
-            } => self.show_confirm_request(title, message, timeout, respond),
+            } => self.show_confirm_request(title, message, timeout, signal, respond),
             UiRequest::Input {
                 title,
                 placeholder,
                 timeout,
                 secret,
+                signal,
                 respond,
-            } => self.show_input_request(title, placeholder, timeout, secret, respond),
+            } => self.show_input_request(title, placeholder, timeout, secret, signal, respond),
             UiRequest::Editor {
                 title,
                 prefill,
@@ -12463,23 +12501,76 @@ impl InteractiveMode {
         respond: tokio::sync::oneshot::Sender<T>,
         selected: impl Fn(JsString) -> T + 'static,
         cancelled: T,
+        signal: Option<AbortSignal>,
     ) -> ExtensionDialogCallbacks {
-        let dialog_token = Rc::new(());
+        let dialog_token = Arc::new(());
         let dialog_mode = self.ui_id.get();
         let respond = Rc::new(RefCell::new(Some(respond)));
         let select_respond = Rc::clone(&respond);
-        let select_token = Rc::clone(&dialog_token);
+        let select_token = Arc::clone(&dialog_token);
+        let select_cancelled = cancelled.clone();
         let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |option| {
+            // Terminal input can reach this callback before a queued abort request is drained.
+            let value = if signal.as_ref().is_some_and(AbortSignal::aborted) {
+                select_cancelled.clone()
+            } else {
+                selected(option)
+            };
             with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&select_token));
-            respond_once(&select_respond, selected(option));
+            respond_once(&select_respond, value);
         });
         let cancel_respond = Rc::clone(&respond);
-        let cancel_token = Rc::clone(&dialog_token);
+        let cancel_token = Arc::clone(&dialog_token);
         let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
             with_mode(dialog_mode, |mode| mode.close_extension_editor_dialog(&cancel_token));
             respond_once(&cancel_respond, cancelled.clone());
         });
         (dialog_token, on_select, on_cancel)
+    }
+
+    fn subscribe_extension_dialog_abort(
+        &self,
+        signal: Option<&AbortSignal>,
+        token: &Arc<()>,
+        on_cancel: &Rc<dyn Fn()>,
+    ) -> Result<Option<ExtensionDialogAbort>, AbortReason> {
+        let Some(signal) = signal else {
+            return Ok(None);
+        };
+        let sender = self.ui_sender.clone();
+        let token = Arc::clone(token);
+        let subscription = signal.subscribe(move |_| {
+            let _ = sender.send(UiRequest::AbortExtensionDialog(Arc::clone(&token)));
+        })?;
+        Ok(Some(ExtensionDialogAbort {
+            _subscription: subscription,
+            on_cancel: Rc::clone(on_cancel),
+        }))
+    }
+
+    fn open_standard_extension_dialog<T: Clone + 'static>(
+        &self,
+        signal: Option<AbortSignal>,
+        respond: tokio::sync::oneshot::Sender<T>,
+        selected: impl Fn(JsString) -> T + 'static,
+        cancelled: T,
+        create: impl FnOnce(Rc<dyn Fn(JsString)>, Rc<dyn Fn()>) -> ComponentRef,
+    ) {
+        let (token, on_select, on_cancel) =
+            self.extension_dialog_callbacks(respond, selected, cancelled, signal.clone());
+        let Ok(abort) = self.subscribe_extension_dialog_abort(signal.as_ref(), &token, &on_cancel) else {
+            // The signal may have aborted while the request was waiting for the TUI.
+            on_cancel();
+            return;
+        };
+        let component = create(on_select, on_cancel);
+        let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&component));
+        self.open_extension_editor_dialog(ExtensionEditorDialog {
+            token,
+            component,
+            dispose,
+            abort,
+        });
     }
 
     fn extension_selector_options(&self, timeout: Option<f64>) -> ExtensionSelectorOptions {
@@ -12502,19 +12593,18 @@ impl InteractiveMode {
         title: JsString,
         options: Vec<JsString>,
         timeout: Option<f64>,
+        signal: Option<AbortSignal>,
         respond: tokio::sync::oneshot::Sender<Option<JsString>>,
     ) {
-        let (dialog_token, on_select, on_cancel) = self.extension_dialog_callbacks(respond, Some, None);
-        let selector = ExtensionSelectorComponent::new(
-            &title,
-            options,
-            on_select,
-            on_cancel,
-            self.extension_selector_options(timeout),
-        );
-        let selector = component(selector);
-        let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&selector));
-        self.open_extension_editor_dialog(dialog_token, selector, dispose);
+        self.open_standard_extension_dialog(signal, respond, Some, None, |on_select, on_cancel| {
+            component(ExtensionSelectorComponent::new(
+                &title,
+                options,
+                on_select,
+                on_cancel,
+                self.extension_selector_options(timeout),
+            ))
+        });
     }
 
     fn show_confirm_request(
@@ -12522,20 +12612,24 @@ impl InteractiveMode {
         title: JsString,
         message: JsString,
         timeout: Option<f64>,
+        signal: Option<AbortSignal>,
         respond: tokio::sync::oneshot::Sender<bool>,
     ) {
-        let (dialog_token, on_select, on_cancel) =
-            self.extension_dialog_callbacks(respond, |option| option == "Yes", false);
-        let selector = ExtensionSelectorComponent::new(
-            &pi_js_compat::js_format!("{}\n{}", title, message),
-            vec!["Yes".into(), "No".into()],
-            on_select,
-            on_cancel,
-            self.extension_selector_options(timeout),
+        self.open_standard_extension_dialog(
+            signal,
+            respond,
+            |option| option == "Yes",
+            false,
+            |on_select, on_cancel| {
+                component(ExtensionSelectorComponent::new(
+                    &pi_js_compat::js_format!("{}\n{}", title, message),
+                    vec!["Yes".into(), "No".into()],
+                    on_select,
+                    on_cancel,
+                    self.extension_selector_options(timeout),
+                ))
+            },
         );
-        let selector = component(selector);
-        let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&selector));
-        self.open_extension_editor_dialog(dialog_token, selector, dispose);
     }
 
     fn show_input_request(
@@ -12544,26 +12638,25 @@ impl InteractiveMode {
         placeholder: Option<JsString>,
         timeout: Option<f64>,
         secret: bool,
+        signal: Option<AbortSignal>,
         respond: tokio::sync::oneshot::Sender<Option<JsString>>,
     ) {
-        let (dialog_token, on_submit, on_cancel) = self.extension_dialog_callbacks(respond, Some, None);
-        let input = ExtensionInputComponent::new(
-            &title,
-            placeholder.as_ref(),
-            on_submit,
-            on_cancel,
-            ExtensionInputOptions {
-                request_render: Some(Rc::new({
-                    let ui = Rc::clone(&self.ui);
-                    move || ui.request_render()
-                })),
-                timeout: timeout.map(|timeout| timeout as u64),
-                secret,
-            },
-        );
-        let input = component(input);
-        let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&input));
-        self.open_extension_editor_dialog(dialog_token, input, dispose);
+        self.open_standard_extension_dialog(signal, respond, Some, None, |on_submit, on_cancel| {
+            component(ExtensionInputComponent::new(
+                &title,
+                placeholder.as_ref(),
+                on_submit,
+                on_cancel,
+                ExtensionInputOptions {
+                    request_render: Some(Rc::new({
+                        let ui = Rc::clone(&self.ui);
+                        move || ui.request_render()
+                    })),
+                    timeout: timeout.map(|timeout| timeout as u64),
+                    secret,
+                },
+            ))
+        });
     }
 
     fn show_editor_request(
@@ -12572,22 +12665,20 @@ impl InteractiveMode {
         prefill: Option<JsString>,
         respond: tokio::sync::oneshot::Sender<Option<JsString>>,
     ) {
-        let (dialog_token, on_submit, on_cancel) = self.extension_dialog_callbacks(respond, Some, None);
-        let editor = ExtensionEditorComponent::new(
-            Rc::new(InteractiveTuiHost(Rc::clone(&self.ui))),
-            self.keybindings.clone(),
-            &title,
-            prefill.as_ref(),
-            on_submit,
-            on_cancel,
-            crate::modes::interactive::components::extension_editor::ExtensionEditorOptions {
-                editor: EditorOptions::default(),
-                external_editor_command: Some(self.settings(|settings| settings.get_external_editor_command())),
-            },
-        );
-        let editor = component(editor);
-        let dispose = Self::extension_editor_dialog_disposer(Rc::clone(&editor));
-        self.open_extension_editor_dialog(dialog_token, editor, dispose);
+        self.open_standard_extension_dialog(None, respond, Some, None, |on_submit, on_cancel| {
+            component(ExtensionEditorComponent::new(
+                Rc::new(InteractiveTuiHost(Rc::clone(&self.ui))),
+                self.keybindings.clone(),
+                &title,
+                prefill.as_ref(),
+                on_submit,
+                on_cancel,
+                crate::modes::interactive::components::extension_editor::ExtensionEditorOptions {
+                    editor: EditorOptions::default(),
+                    external_editor_command: Some(self.settings(|settings| settings.get_external_editor_command())),
+                },
+            ))
+        });
     }
 
     fn add_extension_terminal_input(&self, handler: TerminalInputHandler, respond: std::sync::mpsc::Sender<usize>) {
@@ -12892,8 +12983,8 @@ impl InteractiveMode {
         let done_respond = Arc::clone(&respond);
         let overlay_handle_slot = Rc::new(RefCell::new(None));
         let done_overlay_handle_slot = Rc::clone(&overlay_handle_slot);
-        let dialog_token = Rc::new(());
-        let done_dialog_token = Rc::clone(&dialog_token);
+        let dialog_token = Arc::new(());
+        let done_dialog_token = Arc::clone(&dialog_token);
         let mode = self.ui_id.get();
         let overlay = options.as_ref().and_then(|options| options.overlay).unwrap_or(false);
         let saved_text = self.editor().borrow().get_expanded_text()?;
@@ -12967,7 +13058,7 @@ impl InteractiveMode {
         &self,
         inner: Rc<dyn ExtensionUiComponent>,
         options: Option<ExtensionUiCustomOptions>,
-        dialog_token: Rc<()>,
+        dialog_token: Arc<()>,
         overlay_handle_slot: Rc<RefCell<Option<OverlayHandle>>>,
     ) {
         let overlay = options.as_ref().and_then(|options| options.overlay).unwrap_or(false);
@@ -13009,11 +13100,12 @@ impl InteractiveMode {
             }
         } else {
             let dispose_component = Rc::clone(&inner);
-            self.open_extension_editor_dialog(
-                dialog_token,
-                component_ref,
-                Rc::new(move || dispose_component.dispose()),
-            );
+            self.open_extension_editor_dialog(ExtensionEditorDialog {
+                token: dialog_token,
+                component: component_ref,
+                dispose: Rc::new(move || dispose_component.dispose()),
+                abort: None,
+            });
         }
     }
 
@@ -14692,6 +14784,7 @@ mod ui_tests {
                     placeholder: None,
                     timeout: None,
                     secret: false,
+                    signal: None,
                     respond,
                 })
                 .await;
@@ -18708,6 +18801,205 @@ mod ui_tests {
                 assert!(chat_text(&mode).contains("collapsed tool output"));
                 dialog.borrow_mut().handle_input(&"\r".into());
                 assert!(result.await.unwrap());
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    fn signal_dialog_options(controller: &pi_js_compat::abort::AbortController) -> ExtensionUiDialogOptions {
+        ExtensionUiDialogOptions {
+            signal: Some(controller.signal()),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn extension_dialog_signal_already_aborted_resolves_without_showing() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let editor = mode.ui.get_focused_component().unwrap();
+                let ui = mode.ui_context();
+                let controller = pi_js_compat::abort::AbortController::new();
+                controller.abort(None);
+                let options = signal_dialog_options(&controller);
+
+                let select = ui.select(&"Pick".into(), &["one".into()], Some(&options));
+                let confirm = ui.confirm(&"Confirm".into(), &"Continue?".into(), Some(&options));
+                let input = ui.input(&"Input".into(), None, Some(&options));
+                let (select, confirm, input) = tokio::join!(
+                    tokio::time::timeout(Duration::ZERO, select),
+                    tokio::time::timeout(Duration::ZERO, confirm),
+                    tokio::time::timeout(Duration::ZERO, input),
+                );
+                assert_eq!(
+                    select
+                        .expect("already-aborted select must resolve immediately")
+                        .unwrap(),
+                    None
+                );
+                assert!(
+                    !confirm
+                        .expect("already-aborted confirm must resolve immediately")
+                        .unwrap()
+                );
+                assert_eq!(
+                    input.expect("already-aborted input must resolve immediately").unwrap(),
+                    None
+                );
+                mode.handle_ui_requests().await;
+                assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+                assert!(Rc::ptr_eq(&editor, &mode.editor_container.borrow().children()[0]));
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn extension_dialog_signal_cancels_open_and_covered_dialogs() {
+        use pi_js_compat::abort::AbortController;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let editor = mode.ui.get_focused_component().unwrap();
+                mode.editor().borrow_mut().set_text(&"original draft".into()).unwrap();
+                let ui = mode.ui_context();
+
+                let select_abort = AbortController::new();
+                let select = ui.select(
+                    &"Pick".into(),
+                    &["one".into()],
+                    Some(&signal_dialog_options(&select_abort)),
+                );
+                mode.handle_ui_requests().await;
+                let select_dialog = mode.ui.get_focused_component().unwrap();
+                assert!(!Rc::ptr_eq(&editor, &select_dialog));
+
+                let input_abort = AbortController::new();
+                let input = ui.input(&"Input".into(), None, Some(&signal_dialog_options(&input_abort)));
+                mode.handle_ui_requests().await;
+                let input_dialog = mode.ui.get_focused_component().unwrap();
+                assert!(!Rc::ptr_eq(&select_dialog, &input_dialog));
+                input_dialog.borrow_mut().handle_input(&"partial answer".into());
+
+                let confirm_abort = AbortController::new();
+                let confirm = ui.confirm(
+                    &"Confirm".into(),
+                    &"Continue?".into(),
+                    Some(&signal_dialog_options(&confirm_abort)),
+                );
+                mode.handle_ui_requests().await;
+                let confirm_dialog = mode.ui.get_focused_component().unwrap();
+                assert!(!Rc::ptr_eq(&input_dialog, &confirm_dialog));
+
+                input_abort.abort(None);
+                mode.handle_ui_requests().await;
+                assert!(Rc::ptr_eq(&confirm_dialog, &mode.ui.get_focused_component().unwrap()));
+                assert_eq!(
+                    tokio::time::timeout(Duration::ZERO, input)
+                        .await
+                        .expect("covered input must cancel")
+                        .unwrap(),
+                    None
+                );
+
+                tokio::task::spawn_blocking(move || confirm_abort.abort(None))
+                    .await
+                    .unwrap();
+                mode.handle_ui_requests().await;
+                assert!(Rc::ptr_eq(&select_dialog, &mode.ui.get_focused_component().unwrap()));
+                assert!(
+                    !tokio::time::timeout(Duration::ZERO, confirm)
+                        .await
+                        .expect("open confirm must cancel")
+                        .unwrap()
+                );
+
+                select_abort.abort(None);
+                mode.handle_ui_requests().await;
+                assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+                assert!(Rc::ptr_eq(&editor, &mode.editor_container.borrow().children()[0]));
+                assert_eq!(
+                    tokio::time::timeout(Duration::ZERO, select)
+                        .await
+                        .expect("open selector must cancel")
+                        .unwrap(),
+                    None
+                );
+                assert_eq!(mode.editor().borrow().get_text().unwrap(), "original draft");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn extension_dialog_signal_respects_queue_and_settlement_order() {
+        use pi_js_compat::abort::AbortController;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let ui = mode.ui_context();
+                let editor = mode.ui.get_focused_component().unwrap();
+
+                let queued_abort = AbortController::new();
+                let queued = ui.confirm(
+                    &"Queued".into(),
+                    &"Continue?".into(),
+                    Some(&signal_dialog_options(&queued_abort)),
+                );
+                queued_abort.abort(None);
+                mode.handle_ui_requests().await;
+                assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+                assert!(
+                    !tokio::time::timeout(Duration::ZERO, queued)
+                        .await
+                        .expect("queued confirmation must cancel")
+                        .unwrap()
+                );
+
+                let previous_abort = AbortController::new();
+                let selected = ui.confirm(
+                    &"First".into(),
+                    &"Continue?".into(),
+                    Some(&signal_dialog_options(&previous_abort)),
+                );
+                mode.handle_ui_requests().await;
+                mode.ui
+                    .get_focused_component()
+                    .unwrap()
+                    .borrow_mut()
+                    .handle_input(&"\r".into());
+                assert!(selected.await.unwrap());
+
+                let active_abort = AbortController::new();
+                let active = ui.confirm(
+                    &"Second".into(),
+                    &"Continue?".into(),
+                    Some(&signal_dialog_options(&active_abort)),
+                );
+                mode.handle_ui_requests().await;
+                let active_dialog = mode.ui.get_focused_component().unwrap();
+                previous_abort.abort(None);
+                mode.handle_ui_requests().await;
+                assert!(Rc::ptr_eq(&active_dialog, &mode.ui.get_focused_component().unwrap()));
+
+                // A signal can fire before the TUI drains its request queue. A later Enter must not confirm.
+                active_abort.abort(None);
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                mode.handle_ui_requests().await;
+                assert!(
+                    !tokio::time::timeout(Duration::ZERO, active)
+                        .await
+                        .expect("aborted confirmation must cancel")
+                        .unwrap()
+                );
+                assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
                 mode.stop().unwrap();
             })
             .await;
@@ -23079,6 +23371,7 @@ mod ui_tests {
                     placeholder: None,
                     timeout: None,
                     secret: false,
+                    signal: None,
                     respond: first_send,
                 })
                 .await;
@@ -23090,6 +23383,7 @@ mod ui_tests {
                     placeholder: None,
                     timeout: None,
                     secret: false,
+                    signal: None,
                     respond: second_send,
                 })
                 .await;
