@@ -1,6 +1,7 @@
 //! Ported from `packages/coding-agent/src/modes/interactive/components/oauth-selector.ts`.
 
 use pi_js_compat::{js_format, js_json::JsString};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::core::auth_storage::AuthStorage;
@@ -96,6 +97,7 @@ pub enum AuthSelectorMode {
 /// Auth provider selector with a fuzzy search input.
 pub struct OAuthSelectorComponent {
     search_input: ComponentRef,
+    search_submitted: Rc<Cell<bool>>,
     list_container: Container,
     all_providers: Vec<AuthSelectorProvider>,
     filtered_providers: Vec<AuthSelectorProvider>,
@@ -136,10 +138,16 @@ impl OAuthSelectorComponent {
         ];
         let suffix_children = vec![component(Spacer::new(1)), component(dynamic_border())];
 
-        let search_input = component(Input::new(InputOptions::default()));
+        let search_submitted = Rc::new(Cell::new(false));
+        let mut search_input = Input::new(InputOptions::default());
+        search_input.on_submit = Some(Rc::new({
+            let search_submitted = Rc::clone(&search_submitted);
+            move |_: &JsString| search_submitted.set(true)
+        }));
 
         let mut selector = Self {
-            search_input,
+            search_input: component(search_input),
+            search_submitted,
             list_container: Container::new(),
             all_providers: providers,
             filtered_providers: Vec::new(),
@@ -280,6 +288,12 @@ impl Component for OAuthSelectorComponent {
             (self.on_cancel)();
         } else {
             self.search_input.borrow_mut().handle_input(key_data);
+            // Frozen `searchInput.onSubmit` selects the highlighted provider before refiltering.
+            if self.search_submitted.take()
+                && let Some(provider) = self.filtered_providers.get(self.selected_index)
+            {
+                (self.on_select)(provider.id.clone());
+            }
             self.refresh_search_value();
             let query = self.search_value.clone();
             self.filter_providers(&query);

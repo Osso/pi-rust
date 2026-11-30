@@ -192,9 +192,10 @@ async fn archiving_invalidates_the_all_scope_cache() {
     );
 }
 
-/// Frozen wires `tui.input.submit` through `Input.onSubmit` for both the search and rename inputs.
+/// Frozen wires `tui.input.submit` through `Input.onSubmit` for the session search and rename inputs
+/// and the auth provider search input.
 #[test]
-fn configured_input_submit_key_selects_and_saves_renames() {
+fn configured_input_submit_key_selects_and_saves_renames_in_selectors() {
     env_probe::run_probe("submit_key_probe", &[]);
 }
 
@@ -258,6 +259,28 @@ async fn submit_key_probe() {
     assert_eq!(renamed.borrow().len(), 1);
     // The rename input starts with the current name and the cursor at its start.
     assert_eq!(renamed.borrow()[0].1, Some(JsString::from("renamedroot")));
+
+    use pi_coding_agent::modes::interactive::components::oauth_selector::{
+        AuthSelectorMode, AuthSelectorProvider, OAuthSelectorComponent,
+    };
+    let providers = Rc::new(RefCell::new(Vec::<String>::new()));
+    let mut oauth = OAuthSelectorComponent::new(
+        AuthSelectorMode::Login,
+        pi_coding_agent::core::auth_storage::AuthStorage::in_memory([] as [(&str, Value); 0]),
+        vec![AuthSelectorProvider::new(
+            "fixture",
+            "Fixture",
+            pi_coding_agent::modes::interactive::login_options::LoginAuthType::ApiKey,
+        )],
+        Rc::new({
+            let providers = Rc::clone(&providers);
+            move |id| providers.borrow_mut().push(id)
+        }),
+        Rc::new(|| {}),
+        None,
+    );
+    oauth.handle_input(&JsString::from("\x1b[17~"));
+    assert_eq!(*providers.borrow(), ["fixture"]);
 }
 
 #[tokio::test(flavor = "current_thread")]
