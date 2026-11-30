@@ -1067,22 +1067,40 @@ impl TuiBase {
     /// Apply caller actions after each dispatch, once the component borrow has ended.
     /// A false return stops dispatch of the remaining events when the caller closes its UI.
     pub fn process_events_with(&self, mut after_event: impl FnMut() -> bool) {
-        let events = self.inner.terminal.borrow_mut().poll_events();
-        for event in events {
-            match event {
-                TerminalEvent::Input(data) => self.handle_terminal_input(&data),
-                TerminalEvent::Resize => {
-                    if let Some(renderer) = self.renderer() {
-                        renderer.mark_viewport_repaint_if_same_size();
-                    }
-                    self.request_render(false);
-                }
-            }
+        for event in self.poll_terminal_events() {
+            self.dispatch_terminal_event(event);
             if !after_event() {
                 break;
             }
         }
         self.settle_terminal_queries();
+    }
+
+    /// The same per-event boundary for callers whose UI actions require async work.
+    pub async fn process_events_with_async(&self, mut after_event: impl AsyncFnMut() -> bool) {
+        for event in self.poll_terminal_events() {
+            self.dispatch_terminal_event(event);
+            if !after_event().await {
+                break;
+            }
+        }
+        self.settle_terminal_queries();
+    }
+
+    fn poll_terminal_events(&self) -> Vec<TerminalEvent> {
+        self.inner.terminal.borrow_mut().poll_events()
+    }
+
+    fn dispatch_terminal_event(&self, event: TerminalEvent) {
+        match event {
+            TerminalEvent::Input(data) => self.handle_terminal_input(&data),
+            TerminalEvent::Resize => {
+                if let Some(renderer) = self.renderer() {
+                    renderer.mark_viewport_repaint_if_same_size();
+                }
+                self.request_render(false);
+            }
+        }
     }
 
     /// Run all pending renders (the deterministic replacement for nextTick timers).

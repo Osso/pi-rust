@@ -11,6 +11,16 @@ Frozen discrepancy, retained: `agent-session-runtime.ts:315–317` binds metadat
 VERIFIED: `session_transition_stops_outgoing_working_loader` holds a real model response and the `session_before_switch` hook, then exercises extension new and resume into an idle session. Both now stop and release the outgoing loader and clear its status region before the transition (frozen `interactive-mode.ts:1425–1432, 5946–5953`), as well as after it. RED: extension new retained the visible animation and resume detached it without stopping it. The existing import status cleanup is reused without changing its behavior.
 
 Proof: `/tmp/pi-rust-fix-session-switch-red-final.log` (both regressions failed on unchanged production code) and `/tmp/pi-rust-fix-session-switch-green.log` (both regressions and six existing controls passed).
+## Pin 0da55c1d3: batched terminal input
+
+Frozen `/settings` opens the selector before the next key (`interactive-mode.ts:3278–3294`). Provider selection mounts the API-key prompt before its first await (`login-flow.ts:144–164,305–323`). Rust now drains mode actions and UI requests after each terminal event. Queued async actions run on local tasks; the input loop waits for their first-poll acknowledgement, not their completion.
+
+| One terminal read | Native test | RED → GREEN |
+| --- | --- | --- |
+| Enter then Down after `/settings` | `batched_keys_after_settings_submit_move_the_selector` | First row → second row |
+| Enter then `a` on an API-key provider | `batched_keys_after_provider_selection_reach_the_api_key_prompt` | Empty prompt → `a` in the prompt and an empty main editor |
+
+Logs: `/tmp/fix-batched-keys-red-interactive.log`, `/tmp/fix-batched-keys-green-interactive-final.log`. The login test uses a faux provider and does not submit the prompt. Directly polling the action in the UI task overflowed the stack in `tree_selector_navigates_to_the_selected_entry`; the baseline passed, and the local-task first-poll acknowledgement preserves that pass (`/tmp/fix-batched-keys-baseline-tree.log`, `/tmp/fix-batched-keys-green-action.log`).
 
 ## Re-pin 0da55c1d3: tree navigation queue flush
 
@@ -655,10 +665,11 @@ not through a deterministic TypeScript oracle.
 
 ## Runtime loop
 
-`run` binds callbacks, subscribes to session events, calls `init`, processes the
-claimed control message, then prompts initial message/messages and loops:
-`process_events` -> `flush_pending` -> border color -> UI requests -> queued
-actions, breaking when shutdown is requested, then `shutdown`.
+`run` binds callbacks, subscribes to session events, calls `init`, and processes
+claimed and initial messages. Each loop dispatches terminal events with an action
+and UI-request drain between events, then flushes pending renders without another
+terminal poll. It also drains requests and actions when no input arrived, and
+runs `shutdown` when requested.
 
 `shutdown` mirrors the source: disable theme auto-sync, drain terminal input,
 `stop()`, dispose the runtime, then print

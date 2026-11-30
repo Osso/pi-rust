@@ -136,16 +136,25 @@ fn wait_for_close(
     receiver: &Receiver<SelectConfigOutcome>,
     settings_manager: &RefCell<SettingsManager>,
 ) -> SelectConfigOutcome {
+    let poll_close = || match receiver.try_recv() {
+        Ok(outcome) => Some(outcome),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(SelectConfigOutcome::Closed),
+    };
     loop {
-        ui.process_events();
-        // Frozen settings writes run from the write queue right after each key event.
+        let mut outcome = None;
+        ui.base().process_events_with(|| {
+            outcome = poll_close();
+            outcome.is_none()
+        });
+        // Persist writes from keys dispatched before close, but never dispatch keys after it.
         settings_manager.borrow_mut().flush();
-        ui.flush_pending()
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-        match receiver.try_recv() {
-            Ok(outcome) => return outcome,
-            Err(TryRecvError::Empty) => std::thread::sleep(POLL_INTERVAL),
-            Err(TryRecvError::Disconnected) => return SelectConfigOutcome::Closed,
+        if let Some(outcome) = outcome.or_else(poll_close) {
+            return outcome;
         }
+        ui.base()
+            .flush_pending_renders()
+            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+        std::thread::sleep(POLL_INTERVAL);
     }
 }

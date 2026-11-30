@@ -17,6 +17,7 @@ use std::sync::Mutex;
 
 use pi_coding_agent::cli::config_selector::{ConfigSelectorOptions, SelectConfigOutcome, select_config};
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
+use pi_tui::stdin_buffer::{StdinBuffer, StdinBufferEvent};
 use pi_tui::terminal::{Terminal, TerminalEvent};
 use serde_json::json;
 
@@ -24,17 +25,17 @@ const PROBE_KEY_ENV: &str = "PI_CONFIG_SELECTOR_KEY";
 const PROBE_ADAPTER_ENV: &str = "PI_CONFIG_SELECTOR_ADAPTER";
 const PROBE_AGENT_DIR_ENV: &str = "PI_CONFIG_SELECTOR_AGENT_DIR";
 const PROBE_OUT_ENV: &str = "PI_CONFIG_SELECTOR_OUT";
-const PROBE_TOGGLE_ENV: &str = "PI_CONFIG_SELECTOR_TOGGLE";
+const PROBE_RESOURCE_ENV: &str = "PI_CONFIG_SELECTOR_RESOURCE";
 
 struct ScriptedTerminal {
-    keys: Mutex<Vec<String>>,
+    reads: Mutex<Vec<String>>,
     writes: Mutex<Vec<String>>,
 }
 
 impl ScriptedTerminal {
-    fn new(keys: Vec<String>) -> Self {
+    fn new(reads: Vec<String>) -> Self {
         Self {
-            keys: Mutex::new(keys),
+            reads: Mutex::new(reads),
             writes: Mutex::new(Vec::new()),
         }
     }
@@ -87,11 +88,23 @@ impl Terminal for ScriptedTerminal {
     fn set_progress(&mut self, _active: bool) {}
 
     fn poll_events(&mut self) -> Vec<TerminalEvent> {
-        let mut keys = self.keys.lock().unwrap();
-        if keys.is_empty() {
+        let mut reads = self.reads.lock().unwrap();
+        if reads.is_empty() {
             return Vec::new();
         }
-        vec![TerminalEvent::Input(JsString::from(keys.remove(0)))]
+        let read = reads.remove(0);
+        let mut buffer = StdinBuffer::new();
+        let mut events = buffer.process_bytes(read.as_bytes());
+        if let Some(deadline) = buffer.next_deadline() {
+            events.extend(buffer.poll(deadline));
+        }
+        events
+            .into_iter()
+            .map(|event| match event {
+                StdinBufferEvent::Data(sequence) => TerminalEvent::Input(sequence),
+                StdinBufferEvent::Paste(_) => panic!("expected key input"),
+            })
+            .collect()
     }
 }
 
@@ -181,17 +194,17 @@ fn run_probe_with_agent_dir(key: &str, agent_dir: &std::path::Path) -> serde_jso
 }
 
 fn run_adapter_probe(key: &str) -> String {
-    run_adapter_probe_with(key, false)["outcome"]
+    run_adapter_probe_with(&[key], false)["outcome"]
         .as_str()
         .unwrap()
         .to_owned()
 }
 
-fn run_adapter_probe_with(key: &str, toggle: bool) -> serde_json::Value {
+fn run_adapter_probe_with(reads: &[&str], with_resource: bool) -> serde_json::Value {
     let dir = temp_dir("adapter-probe");
     let out = dir.join("outcome.json");
     let mut env_pairs = vec![
-        (PROBE_KEY_ENV, key.into()),
+        (PROBE_KEY_ENV, serde_json::to_string(reads).unwrap().into()),
         (PROBE_ADAPTER_ENV, "1".into()),
         (PROBE_OUT_ENV, out.as_os_str().to_owned()),
         (
@@ -199,8 +212,8 @@ fn run_adapter_probe_with(key: &str, toggle: bool) -> serde_json::Value {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).into_os_string(),
         ),
     ];
-    if toggle {
-        env_pairs.push((PROBE_TOGGLE_ENV, "1".into()));
+    if with_resource {
+        env_pairs.push((PROBE_RESOURCE_ENV, "1".into()));
     }
     let output = env_probe::run_probe("config_selector_probe_child", &env_pairs);
     assert!(
@@ -223,15 +236,10 @@ fn config_selector_probe_child() {
     let out = std::env::var(PROBE_OUT_ENV).expect("probe out path");
     if std::env::var(PROBE_ADAPTER_ENV).is_ok() {
         let dir = temp_dir("adapter");
-        let toggle = std::env::var(PROBE_TOGGLE_ENV).is_ok();
-        let keys = if toggle {
-            vec![" ".to_owned(), key.clone()]
-        } else {
-            vec![key.clone()]
-        };
-        let terminal = Rc::new(RefCell::new(ScriptedTerminal::new(keys)));
+        let reads = serde_json::from_str(&key).expect("scripted terminal reads");
+        let terminal = Rc::new(RefCell::new(ScriptedTerminal::new(reads)));
         let skill = dir.join("agent/skills/demo/SKILL.md");
-        let resolved_paths = if toggle {
+        let resolved_paths = if std::env::var(PROBE_RESOURCE_ENV).is_ok() {
             use pi_coding_agent::core::package_manager::{
                 MetadataOrigin, PathMetadata, ResolvedPaths, ResolvedResource, SourceScope,
             };
@@ -275,12 +283,17 @@ fn config_selector_probe_child() {
             .block_on(pi_coding_agent::package_manager_cli::ConfigSelector::select(
                 &selector, request,
             ));
-        let settings = fs::read_to_string(dir.join("agent/settings.json")).ok();
+        let settings = match fs::read_to_string(dir.join("agent/settings.json")) {
+            Ok(settings) => Some(settings),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => panic!("read settings: {error}"),
+        };
         let value = json!({
             "outcome": if outcome.is_ok() { "adapter-ok" } else { "adapter-error" },
             "settings": settings,
         });
         fs::write(out, serde_json::to_string(&value).unwrap()).unwrap();
+        fs::remove_dir_all(dir).unwrap();
         return;
     }
     let agent_dir = PathBuf::from(std::env::var(PROBE_AGENT_DIR_ENV).expect("probe agent dir"));
@@ -338,9 +351,20 @@ fn package_command_adapter_returns_ok_after_the_tui_closes() {
 /// toggle without any explicit save step.
 #[test]
 fn package_command_adapter_persists_a_resource_toggle() {
-    let value = run_adapter_probe_with("\u{1b}", true);
+    let value = run_adapter_probe_with(&[" ", "\u{1b}"], true);
     assert_eq!(value["outcome"], "adapter-ok");
     let settings: serde_json::Value =
         serde_json::from_str(value["settings"].as_str().expect("settings.json written")).unwrap();
     assert_eq!(settings["skills"], json!(["-skills/demo/SKILL.md"]), "{settings}");
+}
+
+#[test]
+fn batched_keys_after_config_close_do_not_persist_a_toggle() {
+    let value = run_adapter_probe_with(&["\x03 "], true);
+    assert_eq!(value["outcome"], "adapter-ok");
+    assert_eq!(
+        value["settings"],
+        serde_json::Value::Null,
+        "settings must remain unchanged"
+    );
 }
