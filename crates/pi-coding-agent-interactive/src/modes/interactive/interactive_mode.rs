@@ -3132,6 +3132,7 @@ pub struct InteractiveMode {
     active_selector_dispose: RefCell<Option<Rc<dyn Fn()>>>,
     active_bash_components: RefCell<Vec<ComponentRef>>,
     pending_bash_components: RefCell<Vec<ComponentRef>>,
+    active_daxnuts_animations: RefCell<Vec<Rc<RefCell<DaxnutsComponent>>>>,
     provisional_user_messages: RefCell<Vec<(AgentMessage, Vec<ComponentRef>)>>,
     auth_ui: RefCell<Option<AuthUiState>>,
 }
@@ -3397,6 +3398,7 @@ impl InteractiveMode {
             active_selector_dispose: RefCell::new(None),
             active_bash_components: RefCell::new(Vec::new()),
             pending_bash_components: RefCell::new(Vec::new()),
+            active_daxnuts_animations: RefCell::new(Vec::new()),
             provisional_user_messages: RefCell::new(Vec::new()),
             auth_ui: RefCell::new(None),
         })
@@ -3890,6 +3892,26 @@ impl InteractiveMode {
             }
         }
         self.poll_extension_dialog_countdowns(Instant::now());
+        self.poll_chat_animations(Instant::now());
+    }
+
+    fn poll_chat_animations(&self, now: Instant) {
+        // The frozen intervals retain animations until they stop, even if chat is cleared.
+        self.active_daxnuts_animations.borrow_mut().retain(|animation| {
+            let mut animation = animation.borrow_mut();
+            animation.poll(now);
+            animation.is_running()
+        });
+    }
+
+    fn next_timer_poll_delay(&self) -> Duration {
+        let now = Instant::now();
+        self.active_daxnuts_animations
+            .borrow()
+            .iter()
+            .filter_map(|animation| animation.borrow().next_deadline())
+            .map(|deadline| deadline.saturating_duration_since(now))
+            .fold(Duration::from_millis(PARTIAL_UPDATE_RENDER_THROTTLE_MS), Duration::min)
     }
 
     fn poll_extension_dialog_countdowns(&self, now: Instant) {
@@ -8130,14 +8152,14 @@ impl InteractiveMode {
                 Some(event) = event_receiver.recv() => {
                     self.handle_event(event).await;
                 }
-                _ = tokio::time::sleep(Duration::from_millis(PARTIAL_UPDATE_RENDER_THROTTLE_MS)) => {}
+                _ = tokio::time::sleep(self.next_timer_poll_delay()) => {}
             }
             self.ui.process_events();
             self.handle_terminal_errors();
+            self.poll_timers();
             self.ui
                 .flush_pending()
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-            self.poll_timers();
             self.poll_child_view_events();
             self.poll_multi_agent_updates();
             self.update_editor_border_color();
@@ -11838,9 +11860,9 @@ impl InteractiveMode {
             let ui = Rc::clone(&self.ui);
             move || ui.request_render()
         });
-        self.chat_container
-            .borrow_mut()
-            .add_child(component(DaxnutsComponent::new(request_render)));
+        let animation = Rc::new(RefCell::new(DaxnutsComponent::new(request_render)));
+        self.active_daxnuts_animations.borrow_mut().push(Rc::clone(&animation));
+        self.chat_container.borrow_mut().add_child(animation);
         self.ui.request_render();
     }
 
@@ -21406,6 +21428,36 @@ mod ui_tests {
                 other.id = "kimi-k2".to_owned();
                 mode.check_daxnuts_easter_egg(&other);
                 assert_eq!(mode.chat_container.borrow().children().len(), after);
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn daxnuts_animation_reveals_art_and_text_from_mode_timer() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                terminal.borrow_mut().rows = 60;
+                let _events = start(&mode).await;
+                let mut model = mode.session().model();
+                model.provider = "opencode".to_owned();
+                model.id = "kimi-k2.5-preview".to_owned();
+                mode.check_daxnuts_easter_egg(&model);
+                mode.ui.flush_pending().unwrap();
+                assert!(!terminal.borrow().output().contains("Free Kimi K2.5 via OpenCode Zen"));
+                terminal.borrow_mut().writes.clear();
+
+                for _ in 0..25 {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    mode.poll_timers();
+                    mode.ui.flush_pending().unwrap();
+                }
+
+                let output = terminal.borrow().output();
+                assert!(output.contains("▄"), "image rows must be revealed: {output:?}");
+                assert!(output.contains("Free Kimi K2.5 via OpenCode Zen"), "{output:?}");
+                assert!(output.contains("Try OpenCode"), "{output:?}");
+                mode.stop().unwrap();
             })
             .await;
     }

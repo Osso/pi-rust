@@ -33,3 +33,5 @@ Proof: `/tmp/pi-rust-repin2/interactive/daxnuts-timer-green.log` (2/2 animation 
 ## Q18 native UTF-16
 
 Animation grids/images and render caches use native `JsString`. Native composition retains units until terminal output. Cache/invalidation regression `raw_error_consumer_components::animation_leaf_caches_native_render_output` passed 1/1 in `/tmp/pi-rust-repin2/interactive/daxnuts-cache-green.log`.
+
+Bug hunt 2026-11-30: `InteractiveMode::poll_timers` drives retained Daxnuts animations to completion, with idle wakeups at their frame deadlines; `daxnuts_animation_reveals_art_and_text_from_mode_timer` covers terminal image and text reveals.
