@@ -193,3 +193,29 @@ fn explicit_stdio_sync_timeout_includes_blocked_input_write() {
     assert!(output.stdout.is_none());
     assert!(output.stderr.is_none());
 }
+
+/// Node spawnSync stops at the timeout even when an exited child left a background helper holding
+/// its output pipes.
+#[test]
+fn sync_timeout_returns_while_a_background_helper_keeps_the_pipes_open() {
+    let started = Instant::now();
+    let output = spawn_sync(
+        &"/bin/sh".into(),
+        &["-c".into(), "sleep 3 & exit 0".into()],
+        SpawnSyncOptions {
+            timeout: Some(Duration::from_millis(100)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "waited {:?} for the helper's pipe EOF",
+        started.elapsed()
+    );
+    assert_eq!(output.status, Some(0));
+    assert_eq!(
+        output.error.unwrap().value().get("code").unwrap(),
+        &pi_js_compat::js_json::JsValue::String("ETIMEDOUT".into())
+    );
+}

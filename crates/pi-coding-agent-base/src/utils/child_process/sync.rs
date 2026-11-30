@@ -238,23 +238,24 @@ fn capture_sync_child(
     let stderr = child.stderr.take();
     let stdin = child.stdin.take();
     let mut capture = SyncCapture::new(&options, Instant::now());
-    std::thread::scope(|scope| {
-        if let Some(stdout) = stdout {
-            let sender = sender.clone();
-            scope.spawn(move || read_pipe(stdout, Pipe::Stdout, sender));
-        }
-        if let Some(stderr) = stderr {
-            let sender = sender.clone();
-            scope.spawn(move || read_pipe(stderr, Pipe::Stderr, sender));
-        }
-        if let (Some(stdin), Some(input)) = (stdin, options.input) {
-            let sender = sender.clone();
-            scope.spawn(move || write_pipe(stdin, input, sender));
-        }
-        drop(sender);
-        let status = wait_sync_child(&mut child, &receiver, &mut capture, &options);
-        capture.into_result(pid, status, program, arguments)
-    })
+    // Detached I/O threads: after a timeout or maxBuffer kill, libuv closes the stdio pipes and
+    // returns even if a grandchild still holds them open; a blocked thread ends at that EOF later.
+    if let Some(stdout) = stdout {
+        let sender = sender.clone();
+        std::thread::spawn(move || read_pipe(stdout, Pipe::Stdout, sender));
+    }
+    if let Some(stderr) = stderr {
+        let sender = sender.clone();
+        std::thread::spawn(move || read_pipe(stderr, Pipe::Stderr, sender));
+    }
+    if let (Some(stdin), Some(input)) = (stdin, options.input) {
+        let sender = sender.clone();
+        let input = input.to_vec();
+        std::thread::spawn(move || write_pipe(stdin, &input, sender));
+    }
+    drop(sender);
+    let status = wait_sync_child(&mut child, &receiver, &mut capture, &options);
+    capture.into_result(pid, status, program, arguments)
 }
 
 fn wait_sync_child(
@@ -275,7 +276,7 @@ fn wait_sync_child(
                 }
             }
         }
-        if status.is_some() && capture.ended == capture.expected_ends {
+        if status.is_some() && (killed || capture.ended == capture.expected_ends) {
             return status;
         }
         capture.poll_timeout();
