@@ -3699,7 +3699,7 @@ impl InteractiveMode {
         if elapsed_ms < MIN_VISIBLE_ELAPSED_MS {
             return base_message;
         }
-        pi_js_compat::js_format!("{} Elapsed: {}", base_message, format_elapsed_duration(elapsed_ms))
+        pi_js_compat::js_format!("{} {}", base_message, format_elapsed_duration(elapsed_ms))
     }
 
     /// `setDefaultWorkingMessage`.
@@ -21343,7 +21343,7 @@ mod ui_tests {
                 clock.advance(2_000.0);
                 mode.poll_timers();
                 let status = status_text(&mode);
-                assert!(status.contains("Waiting for command... Elapsed: 2s"), "{status:?}");
+                assert!(status.contains("Waiting for command... 2s"), "{status:?}");
             })
             .await;
     }
@@ -21396,7 +21396,7 @@ mod ui_tests {
                 mode.poll_timers();
                 assert!(mode.select_agent_view(&"main".into()).unwrap());
                 let status = status_text(&mode);
-                assert!(status.contains("Waiting for command... Elapsed: 2s"), "{status:?}");
+                assert!(status.contains("Waiting for command... 2s"), "{status:?}");
 
                 release.notify_one();
                 pump(&mode, &mut events, &terminal, |output| output.contains("Finished")).await;
@@ -24066,7 +24066,7 @@ mod ui_tests {
                 clock.advance(2_000.0);
                 mode.poll_timers();
                 let active_status = status_text(&mode);
-                assert!(active_status.contains("Elapsed: 2s"), "{active_status:?}");
+                assert!(active_status.contains("Waiting for command... 2s"), "{active_status:?}");
                 let finished_at = clock.0.get();
                 mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ToolExecutionEnd {
                     tool_call_id: call_id.to_owned(),
