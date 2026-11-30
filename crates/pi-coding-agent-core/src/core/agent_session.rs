@@ -5283,14 +5283,19 @@ impl AgentSession {
         let Some(rest) = text.strip_prefix("/skill:") else {
             return text.to_owned();
         };
-        let (skill_name, args) = split_at_first_space(&rest);
-        let args = args.trim();
+        let name_end = rest
+            .units()
+            .iter()
+            .position(|unit| pi_js_compat::string::is_js_whitespace_unit(*unit))
+            .unwrap_or(rest.len());
+        let skill_name = rest.slice(0, name_end);
+        let args = rest.slice(name_end, rest.len()).trim();
         let skills = self.inner.resource_loader.get_skills().skills;
         let Some(skill) = skills.iter().find(|skill| skill_name == skill.name) else {
             return text.to_owned();
         };
         let result = std::fs::read(encode_node_utf8(&skill.file_path))
-            .map_err(|error| JsString::from(error.to_string()))
+            .map_err(|error| pi_js_compat::node_fs::node_read_error(&error, &skill.file_path))
             .and_then(|bytes| {
                 strip_frontmatter(JsString::from(String::from_utf8_lossy(&bytes).as_ref()))
                     .map_err(|error| error.message().clone())
