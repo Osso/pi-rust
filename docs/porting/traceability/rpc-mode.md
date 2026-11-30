@@ -4,6 +4,10 @@
 
 `30241e444` adds `toolCallStarts` to `get_messages` ([trace](rpc-messages.md)). `29a53ec38` detaches all running tools before killing tracked detached children and disposing on the first POSIX shutdown signal. `293fea626` passes optional question review metadata in question UI requests; `rpc_supervisor_question_review_matches_frozen_dialog_wire` compares the exact request and answer flow.
 
+## Re-pin 2e79847ce: Supervisor escalation update
+
+`ExtensionUiDialogOptions.escalated` carries the signal that the open question dialog was escalated. `RpcUiContext.questions` emits `{type:"extension_ui_update", id, review:"escalated"}` only while that dialog is pending. `rpc_supervisor_escalation_updates_the_open_dialog_like_frozen` compares the actual pinned TypeScript and Rust process frames, then answers the still-open dialog.
+
 ## Re-pin 4d836f6c5: multi-agent event API
 
 **VERIFIED (pinned source diff):** `rpc-mode.ts` accepts optional agent controls and subscribes to store updates after session binding, emitting `{type: "agent_updated", agent}` records.

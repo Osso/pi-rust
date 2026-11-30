@@ -16,3 +16,7 @@ The three tests pass with the pinned TypeScript module through `TsOracle`. The R
 ## Re-pin 293fea626 — server lane
 
 Pending direct summaries use `review:"supervisor"` when the RPC dialog was also sent to the Supervisor; otherwise `none`. Stored escalated entries still use `review:"escalated"`. The stored/direct local and remote-host comparison exercises the marker.
+
+## Re-pin 2e79847ce — one listed question ID
+
+Stored question summaries include only agent entries whose request payload has `inbox: true`; direct RPC dialogs remain listed separately. `stored_and_direct_question_updates_match_frozen_source` seeds both marked and unmarked records and compares update and pending arrays with the pinned module.

@@ -18,4 +18,6 @@ No new dependency or separate question store was added. Stored answer behavior i
 
 The direct answered summary preserves `review` from its shared direct-question projection, including Supervisor-posted dialogs.
 
+**VERIFIED (re-pin `2e79847ce`):** stored `a<id>` questions are answerable only when their request has `inbox: true`; an RPC session's escalated Supervisor store record returns `not_found`, while its direct dialog ID remains answerable. The real daemon test checks dialog answer acceptance and local-answer persistence.
+
 **VERIFIED:** native real-process direct answer, escalated delivery and under-review withdrawal pass; `server_command` comparison includes `session_rpc` pending removal and publish count.

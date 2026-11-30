@@ -48,6 +48,7 @@ pub struct AgentQuestionEntry {
     pub session: SessionAddress,
     pub tool_call_id: JsString,
     pub blocking: bool,
+    pub inbox: bool,
     /// Stored question payload kept losslessly for display and JSON output.
     pub questions: Option<JsValue>,
     pub state: AgentQuestionState,
@@ -428,6 +429,7 @@ fn agent_entry_to_value(agent: &AgentQuestionEntry) -> JsValue {
     entry.insert("session".into(), session_to_value(&agent.session));
     entry.insert("toolCallId".into(), JsValue::String(agent.tool_call_id.clone()));
     entry.insert("blocking".into(), JsValue::Bool(agent.blocking));
+    entry.insert("inbox".into(), JsValue::Bool(agent.inbox));
     if let Some(questions) = &agent.questions {
         entry.insert("questions".into(), questions.clone());
     }
@@ -528,6 +530,7 @@ fn to_agent_entry(request: &SupervisorRequest) -> Result<QuestionEntry, ControlD
             .and_then(JsValue::as_bool)
             .unwrap_or(false),
         questions: request.payload.get("questions").cloned(),
+        inbox: request.payload.get("inbox").and_then(JsValue::as_bool) == Some(true),
         state: agent_question_state(request.status, answered),
         answers,
         answered_by: response_field(response, answered, "answeredBy"),

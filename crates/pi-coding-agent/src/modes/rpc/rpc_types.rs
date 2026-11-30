@@ -499,6 +499,14 @@ pub struct RpcExtensionUiDismiss {
     pub id: JsString,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RpcExtensionUiUpdate {
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub id: JsString,
+    pub review: &'static str,
+}
+
 /// `type` discriminator of an RPC response line.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RpcResponseTag {

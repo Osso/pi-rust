@@ -939,6 +939,7 @@ mod tests {
             },
             tool_call_id: "call-1".into(),
             blocking: false,
+            inbox: false,
             questions: Some(JsValue::Array(Vec::new())),
             state,
             answers: None,

@@ -1317,6 +1317,47 @@ fn rpc_supervisor_question_review_matches_frozen_dialog_wire() {
 }
 
 #[test]
+fn rpc_supervisor_escalation_updates_the_open_dialog_like_frozen() {
+    let (mut session, _root) = Session::start_with(&[(
+        "PI_HARNESS_RPC_FIXTURE",
+        r#"{"questionsProbe":true,"questionsReview":true,"questionsEscalate":true}"#,
+    )]);
+    session.send_both(r#"{"id":"question","type":"prompt","message":"/rpc-questions-fixture"}"#);
+    let is_request = |line: &str| {
+        serde_json::from_str::<Value>(line)
+            .is_ok_and(|value| value["type"] == "extension_ui_request" && value["method"] == "questions")
+    };
+    let source_request = session.ts.wait_for(is_request);
+    let native_request = session.rust.wait_for(is_request);
+    session.assert_same(&source_request, &native_request);
+
+    let is_escalation = |line: &str| {
+        serde_json::from_str::<Value>(line)
+            .is_ok_and(|value| value["type"] == "extension_ui_update" && value["review"] == "escalated")
+    };
+    let source_update = session.ts.wait_for(is_escalation);
+    let native_update = session.rust.wait_for(is_escalation);
+    session.assert_same(&source_update, &native_update);
+
+    let source_request: Value = serde_json::from_str(&source_request).expect("source questions request");
+    let native_request: Value = serde_json::from_str(&native_request).expect("native questions request");
+    let source_update: Value = serde_json::from_str(&source_update).expect("source escalation update");
+    let native_update: Value = serde_json::from_str(&native_update).expect("native escalation update");
+    assert_eq!(source_update["id"], source_request["id"]);
+    assert_eq!(native_update["id"], native_request["id"]);
+    session.ts.send(
+        &json!({"type":"extension_ui_response","id":source_request["id"],"answers":{"Favorite color?":"Blue"}})
+            .to_string(),
+    );
+    session.rust.send(
+        &json!({"type":"extension_ui_response","id":native_request["id"],"answers":{"Favorite color?":"Blue"}})
+            .to_string(),
+    );
+    let (source, native) = session.response("question");
+    session.assert_same(&source, &native);
+}
+
+#[test]
 fn rpc_question_timeout_dismisses_the_client_dialog() {
     let (mut session, root) = Session::start_with(&[(
         "PI_HARNESS_RPC_FIXTURE",

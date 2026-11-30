@@ -323,6 +323,17 @@ fn update_direct_question_state(worker: &mut Worker, frame: &JsValue, frame_type
         worker
             .direct_questions
             .shift_remove(&question_key(&worker.session_id, dialog_id));
+        return;
+    }
+    if frame_type == "extension_ui_update"
+        && frame.get("review").and_then(JsValue::as_string) == Some(&JsString::from("escalated"))
+        && let Some(dialog_id) = frame.get("id").and_then(JsValue::as_string)
+        && let Some(question) = worker
+            .direct_questions
+            .get_mut(&question_key(&worker.session_id, dialog_id))
+    {
+        question.supervisor_review = false;
+        question.supervisor_escalated = true;
     }
 }
 
@@ -345,6 +356,7 @@ fn store_direct_question(worker: &mut Worker, frame: &JsValue, dialog_id: &JsStr
         created_at: now_iso(),
         questions: frame.get("questions").cloned().expect("validated question array"),
         supervisor_review: frame.get("review").and_then(JsValue::as_string) == Some(&"supervisor".into()),
+        supervisor_escalated: false,
     };
     worker
         .direct_questions

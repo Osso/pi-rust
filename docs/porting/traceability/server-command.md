@@ -21,7 +21,7 @@ Source: `packages/coding-agent/src/cli/server-command.ts` at pin `4d836f6c5`.
 
 `194742613` remembers registered workers, removes normal-exit/stopped workers, and restores the previously owned ended sessions; `30241e444` skips client-reopened or reserved IDs, retaining the record when a concurrent client already has ownership. `47edaf1ed` reports a restore-loop failure rather than letting it escape. See [server restoration](server-restore.md) for the persistence proof.
 
-`164a0b228` uses unbounded `get_state` only for worker registration. `c0b408438` removes an answered direct question from the worker's pending map and immediately publishes after successfully writing `extension_ui_response`; the frozen handler differential checks the forwarded response, removal and publish count. `293fea626` adds the Supervisor review marker to direct questions.
+`164a0b228` uses unbounded `get_state` only for worker registration. `c0b408438` removes an answered direct question from the worker's pending map and immediately publishes after successfully writing `extension_ui_response`; the frozen handler differential checks the forwarded response, removal and publish count. `293fea626` adds the Supervisor review marker to direct questions. Re-pin `2e79847ce` keeps an escalated RPC question under its dialog ID and answers it there; only TUI store records marked `inbox: true` are listed or answerable by their `a<id>` reference.
 
 ## Test files
 

@@ -204,6 +204,7 @@ pub struct ExtensionUiDialogOptions {
     pub blocking: Option<bool>,
     pub tool_call_id: Option<JsString>,
     pub review: Option<ExtensionUiQuestionReview>,
+    pub escalated: Option<Arc<tokio::sync::Notify>>,
 }
 
 /// Indicates that the same question was also submitted to the Supervisor.

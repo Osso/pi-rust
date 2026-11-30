@@ -223,6 +223,20 @@ fn question_entry_listing_and_reference_reads_match_frozen_source() {
         None,
         Some(answer_response("Use jest.")),
     );
+    let mut tui_payload = question_payload();
+    tui_payload.insert("inbox".into(), JsValue::Bool(true));
+    let tui_agent_id = post_supervisor_request(
+        &path,
+        &PostSupervisorRequestInput {
+            sender_session_id: "tui-agent".into(),
+            project_id: "question-center-test".into(),
+            kind: SupervisorRequestKind::Question,
+            payload: tui_payload,
+            reply_to: Some(js_json::to_value(&route("tui-agent", "tui-question", None)).unwrap()),
+            deadline_at: DEADLINE.to_owned(),
+        },
+    )
+    .unwrap();
     let source_user_id = source_call(
         &mut ts,
         json!({"id":2,"op":"seedUser","path":path,"target":{"sessionId":"remote-user","host":"build-host"},"question":"Which deployment target?"}),
@@ -245,6 +259,7 @@ fn question_entry_listing_and_reference_reads_match_frozen_source() {
     for (table, id, hours_ago) in [
         ("supervisor_requests", source_agent_id, 3),
         ("supervisor_requests", native_agent_id, 1),
+        ("supervisor_requests", tui_agent_id, 5),
         ("user_questions", source_user_id, 2),
         ("user_questions", native_user_id, 4),
     ] {
@@ -266,6 +281,12 @@ fn question_entry_listing_and_reference_reads_match_frozen_source() {
         &native_entries[0],
         QuestionEntry::Agent(agent) if agent.state == AgentQuestionState::Answered
     ));
+    let tui_entry = native_entries
+        .iter()
+        .find(|entry| entry.ref_id() == &JsString::from(format!("a{tui_agent_id}")))
+        .expect("TUI request remains in the complete question-center listing")
+        .to_js_value();
+    assert_eq!(tui_entry.get("inbox"), Some(&JsValue::Bool(true)));
     let QuestionEntry::Agent(panel_entry) = &native_entries[0] else {
         panic!("latest entry is an agent question")
     };

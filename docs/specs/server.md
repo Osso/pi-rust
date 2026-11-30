@@ -27,7 +27,7 @@ Pi server provides a local session host and an optional hub for remote machines.
 - [x] Include nonterminal agents with activity and optional model in summaries of live sessions, and mark the configured Supervisor with `supervisor:true`. Limit `session_updated` emissions to one per session every two seconds without delaying removals or explicit lists.
 
 ### Questions and hub
-- [ ] List direct questions on their host and escalated questions on the configured Supervisor host.
+- [x] List each server-session `ask_questions` call only by its dialog ID. Update its review from `supervisor` to `escalated` when the Supervisor escalates it; list stored escalations only for TUI requests marked `inbox: true`.
 - [x] A question posted to the Supervisor has `review:"supervisor"` in the originating session's direct entry. Only `none` and `escalated` are user inbox entries; answering through `session_rpc` removes the direct entry and publishes the change.
 - [x] Accept safe retries of identical direct answers and reject conflicting answers.
 - [x] Route commands and events between hub clients and linked spokes.

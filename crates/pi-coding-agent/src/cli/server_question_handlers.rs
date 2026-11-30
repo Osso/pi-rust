@@ -193,7 +193,9 @@ fn find_stored_agent_question(
     question_id: &JsString,
 ) -> Result<Option<AgentQuestionEntry>, JsString> {
     let entries = list_question_entries(center).map_err(|error| error.message().clone())?;
-    Ok(find_agent_question(&entries, question_id).cloned())
+    Ok(find_agent_question(&entries, question_id)
+        .filter(|entry| entry.inbox)
+        .cloned())
 }
 
 fn respond_to_existing_answer(context: &CommandContext<'_>, entry: &AgentQuestionEntry, answers: &JsObject) -> bool {
@@ -223,7 +225,7 @@ fn answer_open_question(
 
 fn find_agent_question<'a>(entries: &'a [QuestionEntry], question_id: &JsString) -> Option<&'a AgentQuestionEntry> {
     entries.iter().find_map(|entry| match entry {
-        QuestionEntry::Agent(entry) if &entry.ref_id == question_id => Some(entry.as_ref()),
+        QuestionEntry::Agent(entry) if entry.inbox && &entry.ref_id == question_id => Some(entry.as_ref()),
         _ => None,
     })
 }

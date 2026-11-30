@@ -132,6 +132,7 @@ fn question_entry(
         },
         tool_call_id: "tool-call-1".into(),
         blocking: true,
+        inbox: false,
         questions: Some(frame(json!([{"question":"Choose a test runner?","header":"Runner"}]))),
         state,
         answers,
@@ -188,6 +189,7 @@ fn direct_worker_views_owned() -> (
             created_at: "2026-11-27T12:01:00.000Z".into(),
             questions: frame(json!([{"question":"Answer directly?","header":"Direct"}])),
             supervisor_review: true,
+            supervisor_escalated: false,
         },
     );
     let answered_question = js_object(json!({
@@ -208,7 +210,7 @@ fn direct_worker_views_owned() -> (
     (session_id, direct, answered)
 }
 
-fn seed_agent_question(path: &JsString) {
+fn seed_agent_question(path: &JsString, session_id: &str, inbox: bool) -> i64 {
     let mut payload = JsObject::new();
     payload.insert(
         "questions".into(),
@@ -216,17 +218,20 @@ fn seed_agent_question(path: &JsString) {
     );
     payload.insert("toolCallId".into(), JsValue::String("stored-tool".into()));
     payload.insert("blocking".into(), JsValue::Bool(true));
+    if inbox {
+        payload.insert("inbox".into(), JsValue::Bool(true));
+    }
     let reply_to = pi_js_compat::js_json::to_value(&SupervisorReplyRoute {
-        session_id: "agent-session".into(),
+        session_id: session_id.into(),
         agent_id: None,
-        request_id: "request-1".into(),
+        request_id: format!("request-{session_id}").into(),
         host: None,
     })
     .expect("serialize reply route");
     post_supervisor_request(
         path,
         &PostSupervisorRequestInput {
-            sender_session_id: "agent-session".into(),
+            sender_session_id: session_id.into(),
             project_id: "server-question-utils-test".into(),
             kind: SupervisorRequestKind::Question,
             payload,
@@ -234,7 +239,7 @@ fn seed_agent_question(path: &JsString) {
             deadline_at: "9999-12-31T23:59:59.999Z".to_owned(),
         },
     )
-    .expect("store agent question");
+    .expect("store agent question")
 }
 
 fn source_state(source: &mut oracle::TsOracle) -> JsValue {
@@ -287,7 +292,8 @@ fn stored_and_direct_question_updates_match_frozen_source() {
     let _environment_guard = ENVIRONMENT_LOCK.lock().expect("question environment lock");
     let environment = QuestionEnvironment::new();
     environment.write_settings(json!({"supervisor":{"sessionId":"supervisor-local"}}));
-    seed_agent_question(&environment.control_db_path());
+    let server_request_id = seed_agent_question(&environment.control_db_path(), "server-session", false);
+    let tui_request_id = seed_agent_question(&environment.control_db_path(), "tui-session", true);
     let mut source = environment.source();
     let (session_id, direct, answered) = direct_worker_views_owned();
     let workers = direct_worker_views(&session_id, &direct, &answered);
@@ -302,6 +308,16 @@ fn stored_and_direct_question_updates_match_frozen_source() {
         .find(|entry| entry["questionId"] == JsValue::String("direct-session:dialog-1".into()))
         .unwrap();
     assert_eq!(reviewed["review"], JsValue::String("supervisor".into()));
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry["questionId"] == format!("a{tui_request_id}"))
+    );
+    assert!(
+        !entries
+            .iter()
+            .any(|entry| entry["questionId"] == format!("a{server_request_id}"))
+    );
     assert_eq!(
         stringify_lossless(&actual_updates),
         stringify_lossless(expected.get("updates").expect("frozen updates"))

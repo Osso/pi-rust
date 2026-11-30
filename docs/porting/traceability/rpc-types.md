@@ -32,3 +32,7 @@ Historical proof ledger: `/tmp/pi-rust-repin-lossless-interactive/rpc-client-pro
 
 ## Re-pin 293fea626 (RPC lane: 58ecce8b0, 5a1081110)
 New no-args `detach_running_tool` command; success data has `detached: boolean`. Input requests optionally include `secret`; the server emits it only when true. Native command/UTF-16 request roundtrip tests and mode/client differentials cover the changes.
+
+## Re-pin 2e79847ce
+
+`RpcExtensionUiUpdate` serializes the Supervisor escalation event in key order `type`, `id`, `review`; the actual-source RPC process differential compares this frame against the pinned mode.

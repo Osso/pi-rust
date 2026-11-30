@@ -29,7 +29,7 @@ fn direct_questions(worker: &Worker) -> Vec<Value> {
                     "blocking": question.blocking,
                     "createdAt": encode_node_utf8(&question.created_at),
                     "questions": wire(&question.questions),
-                    "review": if question.supervisor_review { "supervisor" } else { "none" },
+                    "review": if question.supervisor_escalated { "escalated" } else if question.supervisor_review { "supervisor" } else { "none" },
                 }
             ])
         })

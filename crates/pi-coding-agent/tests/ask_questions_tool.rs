@@ -856,6 +856,7 @@ async fn local_answer_withdraws_the_supervisor_question_request() {
         request.payload["questions"][0]["options"][0]["preview"],
         json!("first preview")
     );
+    assert_eq!(request.payload["inbox"], json!(true));
     let response = request.response.expect("withdrawal response");
     assert_eq!(
         response,

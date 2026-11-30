@@ -597,6 +597,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
                 created_at: now_iso_string().into(),
                 questions: JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
                 supervisor_review: false,
+                supervisor_escalated: false,
             },
         )]),
         answered_direct_questions: IndexMap::new(),
@@ -1938,6 +1939,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
                 created_at: "2026-11-27T12:00:00.000Z".into(),
                 questions: JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
                 supervisor_review: false,
+                supervisor_escalated: false,
             },
         );
     }

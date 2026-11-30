@@ -110,7 +110,7 @@ fn stored_question_summaries(center: Option<&QuestionCenter>) -> Result<Vec<JsOb
     Ok(list_question_entries(center)?
         .into_iter()
         .filter_map(|entry| match entry {
-            QuestionEntry::Agent(entry) if entry.state != AgentQuestionState::Supervisor => {
+            QuestionEntry::Agent(entry) if entry.inbox && entry.state != AgentQuestionState::Supervisor => {
                 Some(make_question_summary(&entry))
             }
             _ => None,
@@ -204,7 +204,9 @@ pub(crate) fn direct_question_summary(
     summary.insert(JsString::from("questions"), question.questions.clone());
     insert_string(&mut summary, "createdAt", question.created_at.clone());
     insert_string(&mut summary, "state", "pending".into());
-    let review = if question.supervisor_review {
+    let review = if question.supervisor_escalated {
+        "escalated"
+    } else if question.supervisor_review {
         "supervisor"
     } else {
         "none"

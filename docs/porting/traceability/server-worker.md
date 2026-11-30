@@ -19,6 +19,8 @@ Source: `packages/coding-agent/src/cli/server-worker.ts` at pin `4d836f6c5`.
 
 Re-pin `293fea626`: `66cd23341`/`f5f2cd34d` add live agent summaries and the Supervisor marker ([trace](server-session-agents.md)); `164a0b228` makes startup `get_state` unbounded while preserving ordinary query timeouts (`startup_get_state_waits_past_the_normal_deadline_for_a_real_worker`); `293fea626` reads `review:"supervisor"`, defaulting all other dialog markers to `none` (updated parse differential). Worker exit retains the status for owned-session persistence.
 
+Re-pin `2e79847ce`: `extension_ui_update` with `review:"escalated"` changes the matching direct question from Supervisor review to escalated before forwarding the event. The real-daemon question test checks the updated list and one-ID behavior.
+
 The worker module is ported. Server command dispatch, daemon integration, and spoke lifecycle remain in their own traceability rows. No dependency was added.
 
 - 42e8ca4cd: the native worker reader already uses `read_until(b'\n')`, linear and LF-only; remove one CR even on its last unterminated line. The real daemon/worker process lifecycle fixture asserts its observer attach snapshot includes an 8 MB prompt with U+2028 and a reply containing both separators, and its control client receives the intact message_end event.

@@ -23,6 +23,10 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions.ts` at `258073c32`; n
 
 **VERIFIED (Rust, 2026-11-27):** all five RPC queue regressions pass: answer/preview forwarding, FIFO, blocking/tool-call correlation, nonblocking mailbox delivery, tool-abort dismissal, and Supervisor-answer dismissal. The full `differential_question_queue` target passes 8/8 with one ignored; `suite_tools ask_questions_tool::` passes 18/18 with one ignored; the unavailable-UI guard passes 1/1; the frozen/native RPC preview roundtrip passes 1/1; and `suite_modes rpc_types::` passes 16/16. Targeted Clippy for `pi-coding-agent-tools` and `pi-coding-agent` passes. Logs are under `/tmp/pi-rust-repin4/misc/`. Historical TUI queue/render evidence above remains unchanged. **VERIFIED (Rust, 2026-11-28):** after extracting `QuestionJob` execution, `suite_tools ask_questions_tool::` passes 18/18 and the RPC, queued-result, and durable-enqueue filters in `differential_question_queue` pass.
 
+## Re-pin 2e79847ce: one question ID per call
+
+**VERIFIED (pinned source diff):** TUI Supervisor requests carry `inbox: true`; RPC-session requests do not. An RPC question remains the server-listed question when the Supervisor escalates it: the mode emits `extension_ui_update` with `review: escalated`, and the dialog stays open. Native mapping uses `ExtensionUiDialogOptions.escalated` to notify the RPC mode after the Supervisor toast. The actual-source `rpc_supervisor_escalation_updates_the_open_dialog_like_frozen` process differential checks the exact event and dialog ID. `local_answer_withdraws_the_supervisor_question_request` checks the TUI inbox marker; the server daemon test checks direct-answer delivery and request cancellation.
+
 ## e731bb033 source-delta audit
 
 | Source commit | Changed tests | Native evidence |

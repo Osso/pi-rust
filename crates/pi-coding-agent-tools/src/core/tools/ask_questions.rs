@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as SchemaValue;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 pub const NAME: &str = "ask_questions";
 pub const LABEL: &str = "ask_questions";
@@ -850,17 +850,21 @@ fn execute_questions(
                 ..ExtensionUiDialogOptions::default()
             })
         };
+        let escalated = Arc::new(Notify::new());
         let supervisor = super::ask_questions_supervisor::ask_supervisor_questions(
             &context,
             &request,
             &params,
             Arc::clone(&race),
+            mode == ExtensionMode::Tui,
+            Arc::clone(&escalated),
             ui.clone(),
         )?;
         if supervisor.is_some()
             && let Some(options) = dialog_options.as_mut()
         {
             options.review = Some(crate::core::extensions::types::ExtensionUiQuestionReview::Supervisor);
+            options.escalated = Some(escalated);
         }
         let (queue, pending) = queue_questions(
             ui.clone(),

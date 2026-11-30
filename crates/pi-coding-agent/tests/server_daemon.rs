@@ -730,9 +730,37 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
         assert_eq!(questions.len(), 1, "{questions:?}");
         assert_eq!(questions[0]["review"], expected_review);
         if supervisor_host == Some("local") {
-            let escalated_id = assert_one_escalated_inbox_entry(&fixture, &mut inbox, &session, &question_id).await;
-            let answered = daemon_data(daemon_request(&mut client, json!({"id":"answer-stored","type":"answer_question","questionId":escalated_id,"answers":{"Answered here?":"Yes"}})).await);
-            assert_eq!(answered["delivery"], "delivered");
+            assert_escalated_dialog_is_the_only_listed_question(
+                &fixture,
+                &mut inbox,
+                &mut client,
+                &session,
+                &question_id,
+                &dialog["id"],
+            )
+            .await;
+            let answered = daemon_data(daemon_request(&mut client, json!({"id":"answer-direct","type":"answer_question","questionId":question_id,"answers":{"Answered here?":"Yes"}})).await);
+            assert_eq!(answered["delivery"], "accepted");
+            use pi_coding_agent::core::session_control_db::{SupervisorRequestStatus, read_supervisor_request};
+            let request = read_supervisor_request(fixture.db(), 1).unwrap().unwrap();
+            assert_eq!(request.status, SupervisorRequestStatus::Cancelled);
+            let response = request.response.expect("local dialog answer is recorded");
+            assert_eq!(
+                response.get("kind").and_then(pi_js_compat::js_json::JsValue::as_string),
+                Some(&"answer".into())
+            );
+            assert_eq!(
+                response
+                    .get("answeredBy")
+                    .and_then(pi_js_compat::js_json::JsValue::as_string),
+                Some(&"local".into())
+            );
+            assert_eq!(
+                response
+                    .get("answers")
+                    .and_then(|answers| answers.get("Answered here?")),
+                Some(&pi_js_compat::js_json::JsValue::String("Yes".into()))
+            );
         } else {
             daemon_rpc(
                 &mut client,
@@ -782,17 +810,20 @@ fn configure_supervisor_fixture(fixture: &RealDaemonFixture, host: &str) {
     std::fs::write(path, settings.to_string()).unwrap();
 }
 
-async fn assert_one_escalated_inbox_entry(
+async fn assert_escalated_dialog_is_the_only_listed_question(
     fixture: &RealDaemonFixture,
     inbox: &mut tokio::io::BufReader<UnixStream>,
+    client: &mut tokio::io::BufReader<UnixStream>,
     session: &serde_json::Value,
     direct_id: &serde_json::Value,
-) -> serde_json::Value {
+    dialog_id: &serde_json::Value,
+) {
     use pi_coding_agent::core::session_control_db::{claim_next_supervisor_request, complete_supervisor_request};
     use serde_json::json;
     let db = fixture.db();
     let claim = "test-claim".into();
     let request = claim_next_supervisor_request(&db, &claim).unwrap().unwrap();
+    assert!(request.payload.get("inbox").is_none());
     complete_supervisor_request(
         &db,
         request.id,
@@ -800,22 +831,26 @@ async fn assert_one_escalated_inbox_entry(
         &json!({"kind":"escalate","reason":"Ask the user"}).into(),
     )
     .unwrap();
+
+    let update = daemon_event(client, |event| event["event"]["type"] == "extension_ui_update").await;
+    assert_eq!(
+        update["event"],
+        json!({"type":"extension_ui_update","id":dialog_id,"review":"escalated"})
+    );
+    let changed = daemon_event(inbox, |event| {
+        event["type"] == "question_updated"
+            && event["question"]["questionId"] == direct_id
+            && event["question"]["review"] == "escalated"
+    })
+    .await;
+    assert_eq!(changed["question"]["sessionId"], session["sessionId"]);
+
     let list = daemon_data(daemon_request(inbox, json!({"id":"list","type":"list_questions"})).await);
     let questions = list["questions"].as_array().unwrap();
-    assert_eq!(questions.len(), 2);
-    let visible: Vec<_> = questions
-        .iter()
-        .filter(|question| question["review"] != "supervisor")
-        .collect();
-    assert_eq!(visible.len(), 1);
-    assert_eq!(visible[0]["review"], "escalated");
-    assert_eq!(visible[0]["sessionId"], session["sessionId"]);
-    assert!(
-        questions
-            .iter()
-            .any(|q| &q["questionId"] == direct_id && q["review"] == "supervisor")
-    );
-    visible[0]["questionId"].clone()
+    assert_eq!(questions.len(), 1, "{questions:?}");
+    assert_eq!(questions[0]["questionId"], direct_id);
+    assert_eq!(questions[0]["review"], "escalated");
+    assert_eq!(questions[0]["sessionId"], session["sessionId"]);
 }
 
 #[tokio::test]

@@ -52,7 +52,8 @@ use crate::modes::interactive::interactive_mode::SteerMultiAgent;
 use crate::modes::rpc::jsonl::{JsonlLineReader, attach_jsonl_line_reader_with_end, serialize_json_line};
 use crate::modes::rpc::rpc_types::{
     ExtensionUiRequestTag, RpcAgentUpdatedEvent, RpcExtensionUiDismiss, RpcExtensionUiRequest,
-    RpcExtensionUiRequestPayload, RpcResponse, RpcSessionState, RpcSlashCommand, RpcWorkingStatusEvent,
+    RpcExtensionUiRequestPayload, RpcExtensionUiUpdate, RpcResponse, RpcSessionState, RpcSlashCommand,
+    RpcWorkingStatusEvent,
 };
 use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
 use crate::utils::shell::{kill_tracked_detached_children, shutdown_signals, signal_exit_code};
@@ -82,6 +83,10 @@ impl DialogBroker {
 
     fn input_closed(&self) -> bool {
         self.input_closed.load(Ordering::SeqCst)
+    }
+
+    fn is_pending(&self, id: &str) -> bool {
+        lock(&self.pending).contains_key(id)
     }
 
     fn register(&self, id: String, sender: PendingSender) {
@@ -1096,9 +1101,9 @@ where
     P: FnOnce(&JsValue) -> T,
     F: Fn(&JsValue),
 {
-    let (signal, timeout) = match opts {
-        Some(opts) => (opts.signal, opts.timeout),
-        None => (None, None),
+    let (signal, timeout, escalated) = match opts {
+        Some(opts) => (opts.signal, opts.timeout, opts.escalated),
+        None => (None, None, None),
     };
     if signal.as_ref().is_some_and(AbortSignal::aborted) || dialogs.input_closed() {
         return Ok(default);
@@ -1116,9 +1121,29 @@ where
     };
     emit(&js_json::to_value(&request).expect("extension UI request must serialize"));
 
-    let response = receiver
-        .await
-        .expect("pending dialog retains its sender until settlement");
+    let response = if let Some(escalated) = escalated {
+        let notified = escalated.notified();
+        tokio::pin!(notified);
+        tokio::select! {
+            response = &mut receiver => response,
+            _ = &mut notified => {
+                if dialogs.is_pending(&id) {
+                    let update = RpcExtensionUiUpdate {
+                        kind: "extension_ui_update",
+                        id: id.clone().into(),
+                        review: "escalated",
+                    };
+                    let update = js_json::to_value(&update)
+                        .map_err(|error| CallbackError::new(error.to_string()))?;
+                    emit(&update);
+                }
+                receiver.await
+            }
+        }
+    } else {
+        receiver.await
+    }
+    .expect("pending dialog retains its sender until settlement");
     drop(abort_subscription);
     if let Some(timer) = timer {
         timer.abort();
