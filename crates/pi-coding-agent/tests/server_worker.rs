@@ -363,7 +363,7 @@ fn active_agent_summary_matches_frozen_control_db_queries_in_both_directions() {
 }
 
 #[tokio::test]
-async fn session_summaries_and_path_lookup_match_frozen_source() {
+async fn session_summaries_and_direct_lookup_match_frozen_source() {
     let state_dir = tempfile::tempdir().expect("state directory");
     let agent_dir = tempfile::tempdir().expect("agent directory");
     std::fs::write(
