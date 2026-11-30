@@ -1,14 +1,13 @@
 //! Session factories and prompt validation
 //! (`extensions/agents-core/src/session-factories.ts`).
 
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pi_agent_core::agent::types::{AgentEvent, AgentMessage};
 use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::request::BoxFuture;
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
+use pi_js_compat::js_json::{JsString, JsValue};
 use serde::Serialize;
 
 use crate::core::agent_session::{
@@ -27,6 +26,7 @@ use crate::core::session_manager::{
 };
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use crate::core::tool_capabilities::{CHILD_DISABLED_AGENT_TOOL_NAMES, SUPERVISOR_ONLY_TOOL_NAMES};
+use crate::core::tools::path_utils::path_exists_sync;
 use crate::core::trust_manager::{ProjectTrustDecision, ProjectTrustStore, has_trust_requiring_project_resources};
 
 use super::shared::{
@@ -431,11 +431,6 @@ impl From<&ProductionAttachedSessionFactoryOptions> for SharedProductionSessionO
             session_dir: options.session_dir.clone(),
         }
     }
-}
-
-/// Node `existsSync`: the path argument is encoded to UTF-8 at the filesystem boundary.
-fn path_exists(path: &JsString) -> bool {
-    Path::new(&encode_node_utf8(path)).exists()
 }
 
 /// `createProductionAttachedSessionFactory`.
@@ -1034,11 +1029,11 @@ fn open_attached_session_manager(
             .map_err(|error| error.message().clone())?,
         None => input.session_path.clone(),
     };
-    if !path_exists(&session_path) {
+    if !path_exists_sync(&session_path) {
         return Err(js_format!("Child agent transcript does not exist: {}", session_path));
     }
     let ctx_cwd = input.ctx.cwd().map_err(|error| error.message)?;
-    if input.agent.cwd != ctx_cwd && !path_exists(&input.agent.cwd) {
+    if input.agent.cwd != ctx_cwd && !path_exists_sync(&input.agent.cwd) {
         return Err(js_format!(
             "Agent {} working directory does not exist: {}",
             input.agent.id,

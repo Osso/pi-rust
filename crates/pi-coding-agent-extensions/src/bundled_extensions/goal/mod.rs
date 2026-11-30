@@ -58,3 +58,10 @@ fn abort_all_timers(timers: &SessionTimers) {
         timer.abort();
     }
 }
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}

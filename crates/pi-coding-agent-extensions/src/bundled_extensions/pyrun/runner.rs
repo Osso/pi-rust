@@ -10,7 +10,6 @@ use std::collections::VecDeque;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
@@ -1099,9 +1098,4 @@ fn pyrun_pi_response_value(response: Result<Option<Value>, HandlerError>) -> Val
         Ok(None) => Value::Object(JsObject::new()),
         Err(error) => pi_js_compat::js_json!({"error": error.message}),
     }
-}
-
-/// Small delay used by tests and callers that need to observe background writes.
-pub async fn flush_delay() {
-    tokio::time::sleep(Duration::from_millis(1)).await;
 }

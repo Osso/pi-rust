@@ -10,10 +10,11 @@ use pi_tui::tui::{Component, ComponentRef};
 
 use crate::core::extensions::types::{
     CustomMessageContent, CustomMessagePayload, CustomMessageValue, EntryRenderOptions, EntryRenderer, ExtensionApi,
-    ExtensionContext, HandlerError, MessageRenderOptions, MessageRenderer, SendMessageOptions,
+    ExtensionContext, HandlerError, MessageRenderOptions, SendMessageOptions,
 };
 use crate::modes::interactive::theme::{Theme, ThemeBg, ThemeColor};
 
+use super::now_millis;
 use super::wait_countdown::{WaitCountdownRefresher, parse_review_deadline};
 
 const SUPERVISOR_INSTRUCTION_OPEN: &str = "<supervisor-instruction>";
@@ -455,17 +456,6 @@ pub fn create_supervisor_status_entry_renderer(refresher: WaitCountdownRefresher
 
 pub fn supervisor_status_entry_renderer() -> EntryRenderer {
     create_supervisor_status_entry_renderer(WaitCountdownRefresher::default())
-}
-
-pub fn supervisor_message_renderer() -> MessageRenderer {
-    std::sync::Arc::new(render_supervisor_message)
-}
-
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

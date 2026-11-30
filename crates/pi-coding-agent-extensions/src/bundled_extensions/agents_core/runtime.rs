@@ -29,7 +29,7 @@ use super::dispatch_runtime::WaitingDesktopNotificationHandles;
 use super::mailbox_runtime::{OnSessionMessageSent, RuntimeLifecycleMirror};
 use super::shared::{
     AttachedSessionFactory, CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, ChildAgentSession, ChildAgentSessionFactory,
-    WaitWakeListener, WaitWakeListeners,
+    WaitWakeListeners,
 };
 use super::viewer::AgentViewerParams;
 
@@ -100,10 +100,6 @@ pub struct MultiAgentRuntimeHandles {
 impl MultiAgentRuntimeHandles {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn add_wait_wake_listener(&self, listener: WaitWakeListener) -> super::shared::WaitWakeUnsubscribe {
-        self.wait_wake_listeners.add(listener)
     }
 }
 

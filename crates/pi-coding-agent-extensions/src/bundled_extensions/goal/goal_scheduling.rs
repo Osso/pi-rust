@@ -14,6 +14,8 @@ use tokio::task::JoinHandle;
 use crate::core::extensions::types::{BoxFuture, ExtensionApi, ExtensionContext, HandlerError};
 use crate::core::multi_agent_store::{AgentLifecycle, is_active_lifecycle};
 
+use super::{abort_all_timers, abort_session_timer, now_millis};
+
 const PENDING_DECISION_RETRY_DELAY_MS: u64 = 1_000;
 const WAIT_REVIEW_DELAY_MS: u64 = 55 * 60 * 1_000;
 
@@ -260,8 +262,8 @@ where
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             *epochs.entry(session_id.to_owned()).or_insert(0) += 1;
         }
-        clear_timer(&self.inner.pending_decision_timers, session_id);
-        clear_timer(&self.inner.wait_review_timers, session_id);
+        abort_session_timer(&self.inner.pending_decision_timers, session_id);
+        abort_session_timer(&self.inner.wait_review_timers, session_id);
         self.clear_wait(session_id);
     }
 
@@ -276,8 +278,8 @@ where
                 *epoch += 1;
             }
         }
-        clear_timers(&self.inner.pending_decision_timers);
-        clear_timers(&self.inner.wait_review_timers);
+        abort_all_timers(&self.inner.pending_decision_timers);
+        abort_all_timers(&self.inner.wait_review_timers);
         let mut controllers = self
             .inner
             .wait_controllers
@@ -306,7 +308,7 @@ where
         terminal_turn: TerminalTurn,
     ) -> Result<(), HandlerError> {
         let session_id = session_id(&ctx)?;
-        clear_timer(&self.inner.pending_decision_timers, &session_id);
+        abort_session_timer(&self.inner.pending_decision_timers, &session_id);
         let scheduler = self.clone();
         let task_session_id = session_id.clone();
         let handle = tokio::spawn(async move {
@@ -478,7 +480,7 @@ where
         wake_evidence: Option<Value>,
     ) -> Result<(), HandlerError> {
         let session_id = session_id(&ctx)?;
-        clear_timer(&self.inner.wait_review_timers, &session_id);
+        abort_session_timer(&self.inner.wait_review_timers, &session_id);
         let scheduler = self.clone();
         let task_session_id = session_id.clone();
         let handle = tokio::spawn(async move {
@@ -519,7 +521,7 @@ where
     ) -> Result<ScheduledWait, HandlerError> {
         let session_id = session_id(&ctx)?;
         let epoch = self.capture_epoch(&ctx)?;
-        clear_timer(&self.inner.wait_review_timers, &session_id);
+        abort_session_timer(&self.inner.wait_review_timers, &session_id);
         let review_at = crate::utils::iso_time::format_iso_millis(now_millis() + WAIT_REVIEW_DELAY_MS as i64);
         let scheduler = self.clone();
         let task_session_id = session_id.clone();
@@ -570,7 +572,7 @@ where
         }
         epochs.insert(session_id.clone(), expected_epoch + 1);
         drop(epochs);
-        clear_timer(&self.inner.wait_review_timers, &session_id);
+        abort_session_timer(&self.inner.wait_review_timers, &session_id);
         self.clear_wait(&session_id);
         Ok(true)
     }
@@ -695,30 +697,6 @@ where
         });
         Ok(())
     }
-}
-
-fn clear_timer(timers: &Mutex<HashMap<JsString, JoinHandle<()>>>, session_id: &JsString) {
-    let timer = timers
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(session_id);
-    if let Some(timer) = timer {
-        timer.abort();
-    }
-}
-
-fn clear_timers(timers: &Mutex<HashMap<JsString, JoinHandle<()>>>) {
-    let mut timers = timers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    for (_, timer) in timers.drain() {
-        timer.abort();
-    }
-}
-
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
 }
 
 /// `createGoalScheduler`.

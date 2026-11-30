@@ -144,7 +144,7 @@ async fn run_enrich(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| HandlerError::new(spawn_error_message(command, &error)))?;
+        .map_err(|error| HandlerError::new(node_spawn_error_message("spawn", &JsString::from(command), &error)))?;
 
     let pid = child.id().and_then(|id| rustix::process::Pid::from_raw(id as i32));
     let stdin = child.stdin.take();
@@ -230,10 +230,6 @@ fn append_enrichment(system_prompt: &JsString, additional_context: &JsString) ->
         return system_prompt.to_owned();
     }
     system_prompt.clone() + "\n\n" + SECTION_START + "\n" + additional_context + "\n" + SECTION_END
-}
-
-fn spawn_error_message(command: &str, error: &std::io::Error) -> pi_js_compat::js_json::JsString {
-    node_spawn_error_message("spawn", &pi_js_compat::js_json::JsString::from(command), error)
 }
 
 #[cfg(test)]

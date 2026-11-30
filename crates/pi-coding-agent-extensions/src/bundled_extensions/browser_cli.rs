@@ -269,7 +269,13 @@ async fn run_browser_cli_command(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|error| HandlerError::new(spawn_error_message(&executable, &error)))?;
+        .map_err(|error| {
+            HandlerError::new(node_spawn_error_message(
+                "spawn",
+                &JsString::from(executable.as_str()),
+                &error,
+            ))
+        })?;
 
     let captured = crate::utils::child_process::capture_child_process(
         &mut child,
@@ -325,10 +331,6 @@ fn format_browser_cli_failure(
         exit_code
     ));
     JsString::join(lines, "\n")
-}
-
-fn spawn_error_message(command: &str, error: &std::io::Error) -> pi_js_compat::js_json::JsString {
-    node_spawn_error_message("spawn", &pi_js_compat::js_json::JsString::from(command), error)
 }
 
 #[cfg(test)]
