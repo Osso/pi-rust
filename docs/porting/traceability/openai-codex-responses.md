@@ -148,3 +148,5 @@ Recorded gap 2026-11-29: a structured `retryAfterMs` from headers on a thrown `o
 
 Bug hunt 2026-11-29: `closeOpenAICodexWebSocketSessions` also closes a busy cached socket with `debug_close` (TS closes `entry.socket`); the active request then ends on the close, and release does not park the socket in a removed entry. Proof: `closing_a_session_closes_its_busy_cached_socket`.
 Release checks session cleanup and parks the socket under one cache+entry lock, so a concurrent close cannot leave a parked socket in a removed entry.
+
+Bug-hunt fix (2026-11-30): service cached idle sockets until acquisition/expiry (reply to peer ping/close without losing continuation reuse), and map an empty close to `WebSocketCloseError`, message `WebSocket closed 1005`, code 1005. Proof: `websocket_idle_cache_services_peer_ping_and_close`, `websocket_empty_close_preserves_no_status_error`.

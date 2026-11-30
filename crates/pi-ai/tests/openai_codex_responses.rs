@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use futures_util::{SinkExt, StreamExt};
 use pi_ai::api::openai_codex_responses::{
     CodexReasoningEffort, OpenAICodexResponsesOptions, TextVerbosity, close_openai_codex_websocket_sessions,
     get_openai_codex_websocket_debug_stats, reset_openai_codex_websocket_debug_stats, stream, stream_simple,
@@ -12,6 +14,7 @@ use pi_ai::request::{
 use pi_ai::types::{AssistantMessage, AssistantMessageEvent, Context, Model, StopReason, Tool, Transport};
 use pi_ai::utils::event_stream::AssistantMessageEventStream;
 use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Message as WsMessage};
 
 // =============================================================================
 // Scripted fetch
@@ -1112,6 +1115,187 @@ async fn websocket_cached_continuation_sends_only_input_deltas() {
     );
     close_openai_codex_websocket_sessions(Some(&"session-1".into()));
     reset_openai_codex_websocket_debug_stats(Some(&"session-1".into()));
+}
+
+type LocalWebSocket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+async fn accept_local_websocket(listener: &tokio::net::TcpListener) -> LocalWebSocket {
+    let (socket, _) = listener.accept().await.expect("accept connection");
+    tokio_tungstenite::accept_async(socket)
+        .await
+        .expect("websocket handshake")
+}
+
+async fn complete_local_websocket_request(socket: &mut LocalWebSocket, response_id: &str) -> Value {
+    let request = socket.next().await.expect("request frame").expect("request message");
+    let WsMessage::Text(request) = request else {
+        panic!("expected response.create, got {request:?}");
+    };
+    let body: Value = serde_json::from_str(request.as_str()).expect("request JSON");
+    assert_eq!(body["type"], "response.create");
+    for event in completed_event(response_id, None, None) {
+        socket
+            .send(WsMessage::text(event.to_string()))
+            .await
+            .expect("response event");
+    }
+    body
+}
+
+async fn complete_new_local_websocket_request(
+    listener: &tokio::net::TcpListener,
+    response_id: &str,
+) -> (LocalWebSocket, Value) {
+    let mut socket = accept_local_websocket(listener).await;
+    let body = complete_local_websocket_request(&mut socket, response_id).await;
+    (socket, body)
+}
+
+#[tokio::test]
+async fn websocket_idle_cache_services_peer_ping_and_close() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let model = ws_model(&format!("ws://{}", listener.local_addr().expect("address")));
+    let fetch = RecordingFetch::new(Vec::new());
+    let token = mock_token("acc_idle_heartbeat");
+    let session_id = "idle-peer-frames";
+    let call = |context| {
+        collect(stream(
+            model.clone(),
+            context,
+            ws_options(fetch.clone(), Transport::WebsocketCached, Some(session_id), &token),
+        ))
+    };
+    let timeout = Duration::from_secs(5);
+    let mut next_context = context();
+    let ((_, first), (mut socket, first_body)) = tokio::time::timeout(timeout, async {
+        tokio::join!(
+            call(next_context.clone()),
+            complete_new_local_websocket_request(&listener, "resp_1")
+        )
+    })
+    .await
+    .expect("first cached response");
+    assert_eq!(first.stop_reason, StopReason::Stop);
+    assert!(first_body.get("previous_response_id").is_none());
+
+    // The first response has released the socket. The peer must get its pong
+    // before the next request is made, not as a side effect of acquisition.
+    let heartbeat = b"idle-heartbeat".to_vec();
+    socket
+        .send(WsMessage::Ping(heartbeat.clone().into()))
+        .await
+        .expect("peer ping");
+    let pong = tokio::time::timeout(timeout, socket.next())
+        .await
+        .expect("idle cached socket answers peer ping before acquisition")
+        .expect("pong frame")
+        .expect("pong message");
+    assert_eq!(pong, WsMessage::Pong(heartbeat.into()));
+
+    next_context
+        .messages
+        .push(pi_ai::types::Message::Assistant(Box::new(first)));
+    next_context
+        .messages
+        .push(serde_json::from_value(json!({"role": "user", "content": "Now finish", "timestamp": 2})).expect("user"));
+    let ((_, second), delta_body) = tokio::time::timeout(timeout, async {
+        tokio::join!(
+            call(next_context.clone()),
+            complete_local_websocket_request(&mut socket, "resp_2")
+        )
+    })
+    .await
+    .expect("cached continuation on the original socket");
+    assert_eq!(second.stop_reason, StopReason::Stop);
+    assert_eq!(delta_body["previous_response_id"], "resp_1");
+    assert_eq!(delta_body["input"].as_array().unwrap().len(), 1);
+    assert_eq!(delta_body["input"][0]["content"][0]["text"], "Now finish");
+
+    // The reused socket must also be serviced after it is released again.
+    let close = WsMessage::Close(Some(CloseFrame {
+        code: 1000.into(),
+        reason: "idle bye".into(),
+    }));
+    socket.send(close.clone()).await.expect("peer close");
+    let reply = tokio::time::timeout(timeout, socket.next())
+        .await
+        .expect("idle cached socket answers peer close before acquisition")
+        .expect("close frame")
+        .expect("close message");
+    assert_eq!(reply, close);
+    drop(socket);
+
+    next_context
+        .messages
+        .push(pi_ai::types::Message::Assistant(Box::new(second)));
+    next_context
+        .messages
+        .push(serde_json::from_value(json!({"role": "user", "content": "Continue", "timestamp": 3})).expect("user"));
+    let ((_, third), (_socket, fresh_body)) = tokio::time::timeout(timeout, async {
+        tokio::join!(
+            call(next_context),
+            complete_new_local_websocket_request(&listener, "resp_3")
+        )
+    })
+    .await
+    .expect("fresh connection after peer close");
+    assert_eq!(third.stop_reason, StopReason::Stop);
+    assert!(fresh_body.get("previous_response_id").is_none());
+    assert_eq!(fresh_body["input"].as_array().unwrap().len(), 3);
+    let stats = get_openai_codex_websocket_debug_stats(&session_id.into()).expect("stats");
+    close_openai_codex_websocket_sessions(Some(&session_id.into()));
+    reset_openai_codex_websocket_debug_stats(Some(&session_id.into()));
+    assert_eq!(stats.connections_created, 2);
+    assert_eq!(stats.connections_reused, 1);
+    assert_eq!(stats.delta_requests, 1);
+    assert_eq!(stats.full_context_requests, 2);
+}
+
+#[tokio::test]
+async fn websocket_empty_close_preserves_no_status_error() {
+    use pi_ai::utils::diagnostics::DiagnosticCode;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let model = ws_model(&format!("ws://{}", listener.local_addr().expect("address")));
+    let opts = ws_options(
+        RecordingFetch::new(Vec::new()),
+        Transport::Websocket,
+        None,
+        &mock_token("acc_close"),
+    );
+    let send_empty_close = async {
+        let mut socket = accept_local_websocket(&listener).await;
+        assert!(matches!(
+            socket.next().await.expect("request frame").expect("request message"),
+            WsMessage::Text(_)
+        ));
+        socket.send(WsMessage::Close(None)).await.expect("empty peer close");
+        socket
+    };
+    let ((events, result), _socket) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(collect(stream(model, context(), opts)), send_empty_close)
+    })
+    .await
+    .expect("empty close ends the request");
+
+    assert_eq!(result.stop_reason, StopReason::Error);
+    assert_eq!(result.error_message, Some("WebSocket closed 1005".into()));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, AssistantMessageEvent::Start { .. }))
+    );
+    let diagnostics = result.diagnostics.expect("close diagnostics");
+    for kind in ["websocket_liveness", "provider_transport_failure"] {
+        let error = diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.r#type == kind)
+            .and_then(|diagnostic| diagnostic.error.as_ref())
+            .expect("diagnostic error");
+        assert_eq!(error.name.as_deref(), Some("WebSocketCloseError"));
+        assert_eq!(error.message, "WebSocket closed 1005");
+        assert_eq!(error.code, Some(DiagnosticCode::Number(1005.0)));
+    }
 }
 
 #[tokio::test]
