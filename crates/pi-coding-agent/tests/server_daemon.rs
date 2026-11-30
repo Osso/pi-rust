@@ -834,9 +834,8 @@ async fn assert_escalated_dialog_is_the_only_listed_question(
         &json!({"kind":"escalate","reason":"Ask the user"}).into(),
     )
     .unwrap();
-    let route: SupervisorReplyRoute =
-        pi_js_compat::js_json::from_value(request.reply_to.clone().expect("question stores its reply route"))
-            .expect("decode question reply route");
+    let reply_to = request.reply_to.as_ref().expect("question stores its reply route");
+    let route: SupervisorReplyRoute = pi_js_compat::js_json::from_value(reply_to).expect("decode question reply route");
     let reply = pi_js_compat::js_json::parse_lossless(
         json!({"requestKind":"question","response":{"kind":"escalate","reason":"Ask the user"}}).to_string(),
     )
