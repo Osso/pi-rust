@@ -124,6 +124,23 @@ fn decode_line(line: &str) -> Result<Option<DecodedFrame>, ServerWireError> {
     Ok(Some(decoded))
 }
 
+/// Frame object from literal keys, in insertion order.
+pub fn frame_object(fields: impl IntoIterator<Item = (&'static str, JsValue)>) -> JsValue {
+    JsValue::Object(
+        fields
+            .into_iter()
+            .map(|(key, value)| (JsString::from(key), value))
+            .collect(),
+    )
+}
+
+/// Sets `key` on an object frame; non-object frames are left unchanged.
+pub fn set_frame_field(frame: &mut JsValue, key: &str, value: JsValue) {
+    if let Some(object) = frame.as_object_mut() {
+        object.insert(JsString::from(key), value);
+    }
+}
+
 /// Encodes one JSON object and its newline, retaining JSON string contents as UTF-16 escapes.
 pub fn encode_frame(frame: &JsValue) -> Result<String, ServerWireError> {
     let line = stringify_lossless(frame);

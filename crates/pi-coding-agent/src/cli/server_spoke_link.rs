@@ -16,7 +16,9 @@ use crate::cli::server_command::{Client, ClientSend, ServerClients, ServerState,
 use crate::cli::server_command_handlers::{handle_command, release_client};
 use crate::cli::server_relay::{LinkRelay, start_link_relay};
 use crate::core::host_relay_store::RelayRole;
-use pi_coding_agent_base::server_wire::{DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue};
+use pi_coding_agent_base::server_wire::{
+    DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, set_frame_field,
+};
 
 const INITIAL_DELAY_MS: u64 = 1_000;
 const MAX_DELAY_MS: u64 = 30_000;
@@ -311,7 +313,7 @@ fn client_for(
     let writer = writer.clone();
     let send: ClientSend = Arc::new(move |frame| {
         let mut frame = frame;
-        insert_field(&mut frame, "client", JsValue::String(client_id.clone().into()));
+        set_frame_field(&mut frame, "client", JsValue::String(client_id.clone().into()));
         let _ = writer.enqueue(&frame);
     });
     let client = Arc::new(Mutex::new(Client {
@@ -331,12 +333,6 @@ fn drop_client(client: &SharedClient, clients: &ServerClients, workers: &Arc<Mut
         .expect("server clients lock")
         .retain(|existing| !Arc::ptr_eq(existing, client));
     release_client(client, workers);
-}
-
-fn insert_field(frame: &mut JsValue, key: &'static str, value: JsValue) {
-    if let Some(object) = frame.as_object_mut() {
-        object.insert(JsString::from(key), value);
-    }
 }
 
 async fn terminate_and_wait(child: &mut Child) {

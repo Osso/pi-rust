@@ -20,7 +20,8 @@ use crate::core::trust_manager::{ProjectTrustDecision, ProjectTrustStore, Projec
 use crate::utils::changelog::{normalize_changelog_links_for_entry, parse_changelog};
 use crate::utils::paths::{PathInputOptions, resolve_path};
 
-use super::{RpcState, input};
+use super::RpcState;
+use super::input::{self, error_response, serialize};
 
 pub(super) async fn dispatch_info(
     state: &Arc<RpcState>,
@@ -405,19 +406,6 @@ fn success_response(command: &JsValue, data: JsValue) -> Result<JsValue, Callbac
         true,
         Some(("data", data)),
     ))
-}
-
-fn error_response(command: &JsValue, message: JsString) -> JsValue {
-    input::response(
-        command.get("id").cloned(),
-        command.get("type").cloned(),
-        false,
-        Some(("error", JsValue::String(message))),
-    )
-}
-
-fn serialize(value: &impl Serialize) -> Result<JsValue, CallbackError> {
-    pi_js_compat::js_json::to_value(value).map_err(|error| CallbackError::from(error.to_string()))
 }
 
 #[derive(Serialize)]

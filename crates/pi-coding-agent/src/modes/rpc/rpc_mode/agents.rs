@@ -7,7 +7,8 @@ use crate::core::multi_agent_store::AgentSnapshot;
 use crate::core::session_manager::SessionManager;
 use crate::core::session_transcript::read_session_transcript_path;
 
-use super::{RpcAgentControls, input};
+use super::RpcAgentControls;
+use super::input::{self, error_response, serialize};
 
 pub(super) async fn dispatch_agent_command(
     controls: Option<&RpcAgentControls>,
@@ -82,19 +83,6 @@ fn success_response(command: &JsValue, data: Option<JsValue>) -> JsValue {
         true,
         data.map(|data| ("data", data)),
     )
-}
-
-fn error_response(command: &JsValue, message: JsString) -> JsValue {
-    input::response(
-        command.get("id").cloned(),
-        command.get("type").cloned(),
-        false,
-        Some(("error", JsValue::String(message))),
-    )
-}
-
-fn serialize(value: &impl serde::Serialize) -> Result<JsValue, CallbackError> {
-    pi_js_compat::js_json::to_value(value).map_err(|error| CallbackError::from(error.to_string()))
 }
 
 fn read_agent_messages(

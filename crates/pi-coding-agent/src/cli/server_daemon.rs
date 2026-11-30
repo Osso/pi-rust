@@ -33,7 +33,8 @@ use crate::cli::server_worker::session_summaries;
 use crate::core::host_relay_store::RelayRole;
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent_base::server_wire::{
-    DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, default_hub_command, server_host_id, socket_path,
+    DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, default_hub_command, frame_object, server_host_id,
+    socket_path,
 };
 
 const SERVER_DIR_MODE: u32 = 0o700;
@@ -293,7 +294,7 @@ fn launch_configured_spoke(
         .hub_command
         .clone()
         .unwrap_or_else(|| default_hub_command(hub_name));
-    let hello = object([
+    let hello = frame_object([
         ("type", JsValue::String("link_hello".into())),
         ("version", JsValue::Number(PROTOCOL_VERSION as f64)),
         ("hostId", JsValue::String(host_id.clone())),
@@ -620,12 +621,12 @@ fn accept_socket_link(
 
 #[cfg(unix)]
 fn invalid_json_response() -> JsValue {
-    object([
+    frame_object([
         ("type", JsValue::String("response".into())),
         ("success", JsValue::Bool(false)),
         (
             "error",
-            object([
+            frame_object([
                 ("code", JsValue::String("invalid_json".into())),
                 ("message", JsValue::String("Invalid JSON frame".into())),
             ]),
@@ -650,7 +651,7 @@ fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState)
             &format!("A live link already exists for {}", encode_node_utf8(host_id)),
         );
     };
-    let ack = object([
+    let ack = frame_object([
         ("type", JsValue::String("link_hello_ack".into())),
         ("version", JsValue::Number(PROTOCOL_VERSION as f64)),
         ("hostId", JsValue::String(hub.host_id.clone())),
@@ -681,11 +682,11 @@ fn validate_link_hello<'a>(
 
 #[cfg(unix)]
 fn reject_link_hello(output: &FrameWriteQueue, code: &str, message: &str) -> Option<(HubLinkToken, JsString)> {
-    let response = object([
+    let response = frame_object([
         ("type", JsValue::String("link_hello_rejected".into())),
         (
             "error",
-            object([
+            frame_object([
                 ("code", JsValue::String(code.into())),
                 ("message", JsValue::String(message.into())),
             ]),
@@ -881,7 +882,7 @@ fn changed_update_events(
 #[cfg(unix)]
 fn next_revision_event(revision: &mut u64, event_type: &str, value_key: &'static str, value: JsValue) -> JsValue {
     *revision += 1;
-    object([
+    frame_object([
         ("type", JsValue::String(event_type.into())),
         ("revision", JsValue::Number(*revision as f64)),
         (value_key, value),
@@ -1008,14 +1009,4 @@ fn unix_socket_connect_error(path: &Path, error: std::io::Error) -> JsString {
 fn unix_socket_listen_error(path: &Path, error: std::io::Error) -> JsString {
     let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
     pi_js_compat::node_fs::node_unix_listen_error(&error, &path)
-}
-
-#[cfg(unix)]
-fn object(fields: impl IntoIterator<Item = (&'static str, JsValue)>) -> JsValue {
-    JsValue::Object(
-        fields
-            .into_iter()
-            .map(|(key, value)| (JsString::from(key), value))
-            .collect(),
-    )
 }

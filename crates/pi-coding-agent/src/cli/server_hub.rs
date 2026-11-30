@@ -1,5 +1,6 @@
 //! Hub routing and cached spoke inventories for `coding-agent/src/cli/server-hub.ts`.
 
+use pi_coding_agent_base::server_wire::{frame_object, set_frame_field};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -91,7 +92,7 @@ impl ServerHub {
             link.pending
                 .retain(|_, pending| pending.client_id.as_deref() != Some(client.id.as_str()));
             if link.online {
-                (link.write)(object([
+                (link.write)(frame_object([
                     ("type", JsValue::String("client_closed".into())),
                     ("client", JsValue::String(client.id.clone().into())),
                 ]));
@@ -195,7 +196,7 @@ impl ServerHub {
 
     /// Lists the hub first, followed by spokes in their registration order.
     pub fn machines(&self) -> Vec<JsValue> {
-        let mut machines = vec![object([
+        let mut machines = vec![frame_object([
             ("hostId", JsValue::String(self.host_id.clone())),
             ("status", JsValue::String("online".into())),
             (
@@ -229,8 +230,8 @@ impl ServerHub {
             },
         );
         let mut forwarded = clone_without(frame, &["hostId", "id"]);
-        set_field(&mut forwarded, "id", JsValue::String(id.into()));
-        set_field(&mut forwarded, "client", JsValue::String(client.id.clone().into()));
+        set_frame_field(&mut forwarded, "id", JsValue::String(id.into()));
+        set_frame_field(&mut forwarded, "client", JsValue::String(client.id.clone().into()));
         (link.write)(forwarded);
         true
     }
@@ -296,7 +297,7 @@ impl ServerHub {
                 client_id: None,
             },
         );
-        let frame = object([
+        let frame = frame_object([
             ("type", JsValue::String(command.into())),
             (
                 "includeEnded",
@@ -350,14 +351,14 @@ impl ServerHub {
         if frame.get("success").and_then(JsValue::as_bool) == Some(true)
             && let Some(data) = frame.get("data")
         {
-            set_field(&mut response, "data", tag_list_entries(data, host_id));
+            set_frame_field(&mut response, "data", tag_list_entries(data, host_id));
         }
         if let Some(request_id) = request_id {
-            set_field(&mut response, "id", request_id);
+            set_frame_field(&mut response, "id", request_id);
         } else {
             remove_field(&mut response, "id");
         }
-        set_field(&mut response, "hostId", JsValue::String(host_id.into()));
+        set_frame_field(&mut response, "hostId", JsValue::String(host_id.into()));
         client.send(response);
     }
 
@@ -376,7 +377,7 @@ impl ServerHub {
             return;
         };
         self.store_snapshot(token, scope, snapshot);
-        self.publish(object([
+        self.publish(frame_object([
             ("type", JsValue::String("resync_required".into())),
             ("scope", JsValue::String(scope.into())),
             ("hostId", JsValue::String(host_id.into())),
@@ -445,12 +446,12 @@ impl ServerHub {
         if link.online {
             fields.push(("serverInstanceId", JsValue::String(link.server_instance_id.clone())));
         }
-        object(fields)
+        frame_object(fields)
     }
 
     fn publish_machine_for(&self, host_id: &str) {
         if let Some(link) = self.links.get(host_id) {
-            self.publish(object([
+            self.publish(frame_object([
                 ("type", JsValue::String("machine_updated".into())),
                 ("machine", self.machine(link)),
             ]));
@@ -511,13 +512,13 @@ fn tag_list_entries(data: &JsValue, host_id: &str) -> JsValue {
 
 fn add_host_id(frame: JsValue, host_id: &str) -> JsValue {
     let mut frame = frame;
-    set_field(&mut frame, "hostId", JsValue::String(host_id.into()));
+    set_frame_field(&mut frame, "hostId", JsValue::String(host_id.into()));
     frame
 }
 
 fn add_stale_host(frame: JsValue, host_id: &str, stale: bool) -> JsValue {
     let mut frame = add_host_id(frame, host_id);
-    set_field(&mut frame, "stale", JsValue::Bool(stale));
+    set_frame_field(&mut frame, "stale", JsValue::Bool(stale));
     frame
 }
 
@@ -532,7 +533,7 @@ fn machine_offline_response(request_id: Option<JsValue>, command: String, host_i
     response.insert("hostId".into(), JsValue::String(host_id.clone().into()));
     response.insert(
         "error".into(),
-        object([
+        frame_object([
             ("code", JsValue::String("machine_offline".into())),
             (
                 "message",
@@ -561,19 +562,4 @@ fn remove_field(frame: &mut JsValue, key: &str) {
     if let Some(object) = frame.as_object_mut() {
         object.shift_remove(&JsString::from(key));
     }
-}
-
-fn set_field(frame: &mut JsValue, key: &str, value: JsValue) {
-    if let Some(object) = frame.as_object_mut() {
-        object.insert(JsString::from(key), value);
-    }
-}
-
-fn object(fields: impl IntoIterator<Item = (&'static str, JsValue)>) -> JsValue {
-    JsValue::Object(
-        fields
-            .into_iter()
-            .map(|(key, value)| (JsString::from(key), value))
-            .collect(),
-    )
 }

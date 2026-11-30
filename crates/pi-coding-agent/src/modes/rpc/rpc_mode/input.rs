@@ -140,6 +140,19 @@ pub(super) fn response(
     JsValue::Object(object)
 }
 
+pub(super) fn error_response(command: &JsValue, message: JsString) -> JsValue {
+    response(
+        command.get("id").cloned(),
+        command.get("type").cloned(),
+        false,
+        Some(("error", JsValue::String(message))),
+    )
+}
+
+pub(super) fn serialize(value: &impl serde::Serialize) -> Result<JsValue, CallbackError> {
+    pi_js_compat::js_json::to_value(value).map_err(|error| CallbackError::from(error.to_string()))
+}
+
 pub(super) fn command_response(
     command: &JsValue,
     success: bool,

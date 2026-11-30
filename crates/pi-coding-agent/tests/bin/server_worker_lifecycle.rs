@@ -123,6 +123,20 @@ async fn run_test() {
     let failed = start_worker(JsString::from(missing_cwd.display().to_string()), None, None)
         .await
         .expect("spawn failure remains a worker result");
+    // Node answers the first command with the spawn error; later commands find stdin closed.
+    let response = rpc_command(&failed, command("get_state"))
+        .await
+        .expect("spawn failure exit response");
+    let spawn_error = pi_js_compat::js_json::encode_node_utf8(
+        response
+            .get("error")
+            .and_then(JsValue::as_string)
+            .expect("spawn error text"),
+    );
+    assert!(
+        spawn_error.starts_with("spawn ") && spawn_error.ends_with(" ENOENT"),
+        "{spawn_error}"
+    );
     let error = rpc_command(&failed, command("get_state"))
         .await
         .expect_err("closed stdin rejects the command");
