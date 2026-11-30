@@ -32,7 +32,7 @@ use crate::api::openai_responses_shared::{
     ConvertResponsesMessagesOptions, ConvertResponsesToolsOptions, OpenAIResponsesStreamOptions, ResponsesEventSource,
     ResponsesStreamFailure, convert_responses_messages, convert_responses_tools, process_responses_stream,
 };
-use crate::api::simple_options::build_base_options;
+use crate::api::simple_options::{build_base_options, model_thinking_level};
 use crate::http::default_fetch;
 use crate::models::clamp_thinking_level;
 use crate::request::{
@@ -417,18 +417,6 @@ fn done_reason(stop_reason: StopReason) -> Result<DoneReason, String> {
         StopReason::ToolUse => Ok(DoneReason::ToolUse),
         StopReason::Error => Ok(DoneReason::Error),
         StopReason::Aborted => Err("Request was aborted".to_owned()),
-    }
-}
-
-fn model_thinking_level(level: ThinkingLevel) -> ModelThinkingLevel {
-    match level {
-        ThinkingLevel::Minimal => ModelThinkingLevel::Minimal,
-        ThinkingLevel::Low => ModelThinkingLevel::Low,
-        ThinkingLevel::Medium => ModelThinkingLevel::Medium,
-        ThinkingLevel::High => ModelThinkingLevel::High,
-        ThinkingLevel::Xhigh => ModelThinkingLevel::Xhigh,
-        ThinkingLevel::Max => ModelThinkingLevel::Max,
-        ThinkingLevel::Ultra => ModelThinkingLevel::Ultra,
     }
 }
 

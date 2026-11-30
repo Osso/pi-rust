@@ -3,7 +3,7 @@
 use std::ops::{Deref, DerefMut};
 
 use indexmap::IndexMap;
-use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use pi_js_compat::js_json::{JsString, JsValue};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{ModelProperties, ModelThinkingLevel};
@@ -24,10 +24,6 @@ pub struct ThinkingLevelMap {
 impl ThinkingLevelMap {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn unknown_properties(&self) -> &JsObject {
-        self.properties.extra()
     }
 }
 

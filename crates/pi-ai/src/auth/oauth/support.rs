@@ -303,24 +303,6 @@ pub fn parse_authorization_input(input: &pi_js_compat::js_json::JsString) -> Aut
     }
 }
 
-/// Decodes the payload of a three-part JWT; `None` matches `decodeJwt`'s `null`.
-pub fn decode_jwt_payload(token: &pi_js_compat::js_json::JsString) -> Option<pi_js_compat::js_json::JsValue> {
-    let mut parts = token.split('.');
-    let _header = parts.next()?;
-    let payload = parts.next()?;
-    let _signature = parts.next()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    let bytes = match pi_js_compat::base64::atob(&payload) {
-        Ok(bytes) => bytes,
-        Err(_) => return None,
-    };
-    let text = pi_js_compat::js_json::JsString::from_utf16(bytes.into_iter().map(u16::from).collect());
-    // Same source decodeJwt try/catch as OpenAI Codex; errors intentionally return null.
-    pi_js_compat::js_json::parse_lossless(text).ok()
-}
-
 /// One HTTP request received by a loopback callback server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallbackRequest {

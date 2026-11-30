@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use pi_js_compat::abort::AbortSignal;
-use serde_json::{Map, Value};
 
 use crate::request::{BoxFuture, CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse};
 use crate::utils::provider_retry::{ProviderError, ProviderErrorHeaders, ProviderRequestError};
@@ -786,14 +785,6 @@ fn normalized_provider_error(error: &ProviderError) -> crate::utils::error_body:
     }
 }
 
-/// Inner `error` object from an SDK HTTP error, used for OpenRouter `metadata.raw`.
-pub fn sdk_error_inner(error: &SdkError) -> Option<&JsValue> {
-    match error {
-        SdkError::Provider(error) => error.inner_error.as_deref(),
-        SdkError::Message(_) => None,
-    }
-}
-
 /// Parse a raw JSON object body into an SDK-shaped error (used for tests).
 pub fn provider_error_from_body(status: u16, body: &str) -> ProviderError {
     let parsed = pi_js_compat::js_json::parse_lossless(body);
@@ -811,20 +802,6 @@ pub fn provider_error_from_body(status: u16, body: &str) -> ProviderError {
             .map(|error| pi_js_compat::js_json::stringify_lossless(error).into()),
         inner_error: inner.map(Box::new),
     }
-}
-
-/// Encode a JSON value the way `JSON.stringify` does for request bodies.
-pub fn encode_body(params: &Value) -> Result<Vec<u8>, CallbackError> {
-    serde_json::to_vec(params).map_err(|error| CallbackError::new(error.to_string()))
-}
-
-/// Build a JSON object, preserving insertion order.
-pub fn json_object(entries: Vec<(&str, Value)>) -> Value {
-    let mut map = Map::new();
-    for (key, value) in entries {
-        map.insert(key.to_owned(), value);
-    }
-    Value::Object(map)
 }
 
 #[cfg(test)]
