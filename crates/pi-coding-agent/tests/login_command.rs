@@ -1,4 +1,6 @@
 //! Terminal login through the frozen OAuth registry and AuthStorage boundaries.
+#[path = "support/env_probe.rs"]
+mod env_probe;
 #[path = "support/login_command_oracle.rs"]
 mod login_command_oracle;
 
@@ -320,3 +322,36 @@ fn default_stdio_io_is_constructible() {
 pub mod shared_executable_script;
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;
+
+/// Frozen `spawn` rejects a missing browser-cli with Node's `spawn browser-cli ENOENT`.
+#[test]
+fn missing_browser_cli_reports_the_node_spawn_error() {
+    let empty = tempfile::tempdir().unwrap();
+    let output = env_probe::run_probe(
+        "missing_browser_cli_probe_child",
+        &[("PATH", empty.path().as_os_str().to_owned())],
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("BROWSER_CLI_ERROR:spawn browser-cli ENOENT\n"),
+        "{stdout:?}"
+    );
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn missing_browser_cli_probe_child() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let error = runtime
+        .block_on(pi_coding_agent::cli::login_command::open_url_with_browser_cli(
+            "https://example.invalid/login".into(),
+        ))
+        .expect_err("browser-cli is not on PATH");
+    println!("BROWSER_CLI_ERROR:{}", error.to_utf8().unwrap());
+}

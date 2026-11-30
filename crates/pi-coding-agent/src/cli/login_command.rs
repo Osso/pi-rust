@@ -257,7 +257,9 @@ pub fn open_url_with_browser_cli(url: JsString) -> BoxFuture<'static, Result<(),
             &["open", &url],
             crate::utils::child_process::ChildStdioOptions::CAPTURE,
         )
-        .map_err(|error| JsString::from(error.to_string()))?;
+        .map_err(|error| {
+            crate::utils::child_process::node_spawn_error_message("spawn", &"browser-cli".into(), &error)
+        })?;
         let output = crate::utils::child_process::wait_for_child_process(&mut child)
             .await
             .map_err(|error| JsString::from(error.to_string()))?;
