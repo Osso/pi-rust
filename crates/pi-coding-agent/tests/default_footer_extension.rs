@@ -562,12 +562,20 @@ async fn cached_cost_tracks_appends_and_branch_moves_in_a_large_session() {
     });
     let stats = || strip_ansi(&footer.render(200)[1]);
 
+    // The first render scans all 40k entries; cached renders must not. Comparing
+    // against that scan keeps the bound independent of host load.
+    let started = Instant::now();
     assert!(stats().contains("cost $200.00"));
+    let full_scan = started.elapsed();
     let started = Instant::now();
     for _ in 0..100 {
         stats();
     }
-    assert!(started.elapsed() < Duration::from_millis(100));
+    assert!(
+        started.elapsed() < full_scan * 20,
+        "100 cached renders took {:?}; one full scan took {full_scan:?}",
+        started.elapsed()
+    );
 
     session
         .lock()
