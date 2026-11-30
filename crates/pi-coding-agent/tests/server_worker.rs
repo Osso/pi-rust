@@ -79,53 +79,7 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
         &mut worker,
         r#"{"type":"response","command":"get_state","success":true}"#,
     );
-    parse_worker_line(
-        &mut worker,
-        r#"{"type":"extension_ui_request","method":"questions","id":"dialog-1","toolCallId":"tool-1","blocking":true,"questions":[{"id":"q1","type":"text","message":"Continue?"}]}"#,
-    );
-    parse_worker_line(
-        &mut worker,
-        r#"{"type":"extension_ui_request","method":"questions","id":"dialog-2","questions":[{"id":"q2","type":"text","message":"Next?"}],"review":"supervisor"}"#,
-    );
-    parse_worker_line(
-        &mut worker,
-        r#"{"type":"extension_ui_request","method":"select","id":"dialog-select","title":"Choose"}"#,
-    );
-    parse_worker_line(
-        &mut worker,
-        r#"{"type":"extension_ui_request","method":"confirm","id":"dialog-confirm","title":"Confirm"}"#,
-    );
-    parse_worker_line(
-        &mut worker,
-        r#"{"type":"extension_ui_request","method":"input","id":"dialog-input","title":"Enter"}"#,
-    );
-    parse_worker_line(
-        &mut worker,
-        r#"{"type":"extension_ui_request","method":"editor","id":"dialog-editor","title":"Edit"}"#,
-    );
-    parse_worker_line(
-        &mut worker,
-        r#"{"type":"extension_ui_request","method":"alert","id":"dialog-alert","title":"Alert"}"#,
-    );
-    let direct_questions_after_request = direct_questions(&worker);
-    let pending_dialogs_after_request = worker.pending_dialogs.values().map(wire).collect::<Vec<_>>();
-    let fallback_question = worker
-        .direct_questions
-        .get("session-1:dialog-2")
-        .expect("question without a tool call id is retained");
-    assert_eq!(fallback_question.tool_call_id, JsString::from("dialog-2"));
-    assert!(!fallback_question.blocking);
-    assert!(fallback_question.supervisor_review);
-    assert!(
-        !worker
-            .direct_questions
-            .get("session-1:dialog-1")
-            .unwrap()
-            .supervisor_review
-    );
-    parse_worker_line(&mut worker, r#"{"type":"extension_ui_dismiss","id":"dialog-confirm"}"#);
-    parse_worker_line(&mut worker, r#"{"type":"extension_ui_dismiss","id":"dialog-1"}"#);
-    parse_worker_line(&mut worker, "{bad frame");
+    let (direct_questions_after_request, pending_dialogs_after_request) = parse_worker_dialog_fixture(&mut worker);
 
     let buffered_events = buffered_worker_events(&buffered_client);
     let actual = json!({
@@ -427,38 +381,7 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
         Some(JsString::from("/sessions/resumable.jsonl"))
     );
     assert_eq!(expected_path["result"], "/sessions/resumable.jsonl");
-    workers.values().next().unwrap().lock().unwrap().tool_session = true;
-    let expected_tool_summaries: Value = source.request(&json!({
-        "id":5,
-        "operation":"summaries",
-        "toolSession":true
-    }));
-    let visible_tool_summaries = session_summaries(&workers, false).expect("default summaries");
-    let visible_tool_summaries = visible_tool_summaries
-        .iter()
-        .map(|summary| {
-            serde_json::from_str::<Value>(&stringify_lossless(&JsValue::Object(summary.clone()))).expect("summary JSON")
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        visible_tool_summaries,
-        expected_tool_summaries["result"].as_array().unwrap().clone()
-    );
-    let expected_owned_summary: Value = source.request(&json!({
-        "id":6,
-        "operation":"summary",
-        "sessionId":"s-owned",
-        "toolSession":true
-    }));
-    let all_tool_summaries = session_summaries(&workers, true).expect("include tool summaries");
-    let owned_summary = all_tool_summaries
-        .iter()
-        .find(|summary| summary.get("sessionId").and_then(JsValue::as_string) == Some(&"s-owned".into()))
-        .expect("tool session summary");
-    assert_eq!(
-        wire(&JsValue::Object(owned_summary.clone())),
-        expected_owned_summary["result"]
-    );
+    assert_tool_session_summaries_match_source(&mut source, &workers);
     assert!(actual_summaries.iter().any(|summary| {
         summary["sessionId"] == "s-supervisor" && summary["name"] == "Supervisor" && summary["supervisor"] == true
     }));
@@ -472,6 +395,86 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
             .iter()
             .any(|summary| summary["sessionId"] == "supervisor" || summary["sessionId"] == "s-empty")
     );
+}
+
+fn assert_tool_session_summaries_match_source(
+    source: &mut oracle::TsOracle,
+    workers: &IndexMap<JsString, SharedWorker>,
+) {
+    workers.values().next().unwrap().lock().unwrap().tool_session = true;
+    let expected_visible: Value = source.request(&json!({"id":5,"operation":"summaries","toolSession":true}));
+    let visible = session_summaries(workers, false).expect("default summaries");
+    let visible = visible
+        .iter()
+        .map(|summary| {
+            serde_json::from_str::<Value>(&stringify_lossless(&JsValue::Object(summary.clone()))).expect("summary JSON")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(visible, expected_visible["result"].as_array().unwrap().clone());
+
+    let expected_owned: Value = source.request(&json!({
+        "id":6,
+        "operation":"summary",
+        "sessionId":"s-owned",
+        "toolSession":true
+    }));
+    let all_tool_summaries = session_summaries(workers, true).expect("include tool summaries");
+    let owned_summary = all_tool_summaries
+        .iter()
+        .find(|summary| summary.get("sessionId").and_then(JsValue::as_string) == Some(&"s-owned".into()))
+        .expect("tool session summary");
+    assert_eq!(wire(&JsValue::Object(owned_summary.clone())), expected_owned["result"]);
+}
+
+fn parse_worker_dialog_fixture(worker: &mut Worker) -> (Vec<Value>, Vec<Value>) {
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"questions","id":"dialog-1","toolCallId":"tool-1","blocking":true,"questions":[{"id":"q1","type":"text","message":"Continue?"}]}"#,
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"questions","id":"dialog-2","questions":[{"id":"q2","type":"text","message":"Next?"}],"review":"supervisor"}"#,
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"select","id":"dialog-select","title":"Choose"}"#,
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"confirm","id":"dialog-confirm","title":"Confirm"}"#,
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"input","id":"dialog-input","title":"Enter"}"#,
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"editor","id":"dialog-editor","title":"Edit"}"#,
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_request","method":"alert","id":"dialog-alert","title":"Alert"}"#,
+    );
+    let direct_questions_after_request = direct_questions(worker);
+    let pending_dialogs_after_request = worker.pending_dialogs.values().map(wire).collect::<Vec<_>>();
+    let fallback_question = worker
+        .direct_questions
+        .get("session-1:dialog-2")
+        .expect("question without a tool call id is retained");
+    assert_eq!(fallback_question.tool_call_id, JsString::from("dialog-2"));
+    assert!(!fallback_question.blocking);
+    assert!(fallback_question.supervisor_review);
+    assert!(
+        !worker
+            .direct_questions
+            .get("session-1:dialog-1")
+            .unwrap()
+            .supervisor_review
+    );
+    parse_worker_line(worker, r#"{"type":"extension_ui_dismiss","id":"dialog-confirm"}"#);
+    parse_worker_line(worker, r#"{"type":"extension_ui_dismiss","id":"dialog-1"}"#);
+    parse_worker_line(worker, "{bad frame");
+    (direct_questions_after_request, pending_dialogs_after_request)
 }
 
 fn seed_summary_metadata(control_db_path: &JsString) {
