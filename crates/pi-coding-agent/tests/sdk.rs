@@ -1101,10 +1101,14 @@ fn create_header_pool_registry(directory: &std::path::Path, api: &str) -> ModelR
     ModelRegistry::create(auth_storage, Some(models_path.to_str().unwrap().into())).unwrap()
 }
 
-#[tokio::test]
-async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
+async fn retry_cap_pool_session(
+    calls: &Arc<Mutex<Vec<String>>>,
+) -> (
+    tempfile::TempDir,
+    Model,
+    pi_coding_agent::core::agent_session::AgentSession,
+) {
     use pi_coding_agent::core::settings_manager::SettingsManager;
-
     const API: &str = "sdk-pool-retry-cap-api";
     let temp = tempfile::tempdir().unwrap();
     let cwd = JsString::from(temp.path().to_str().unwrap());
@@ -1134,8 +1138,7 @@ async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
         ("pool-second".to_owned(), json!({"type":"api_key","key":"second-key"})),
     ]));
     let registry = ModelRegistry::create(auth_storage, Some(models_path.to_str().unwrap().into())).unwrap();
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    register_retry_cap_pool(&registry, API, &calls);
+    register_retry_cap_pool(&registry, API, calls);
     let pool = registry.find("pool", "retry-cap").unwrap();
     let settings = SettingsManager::in_memory(
         serde_json::from_value(json!({"retry":{"provider":{"maxRetryDelayMs":20}}})).unwrap(),
@@ -1155,6 +1158,13 @@ async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
     .await
     .unwrap()
     .session;
+    (temp, pool, session)
+}
+
+#[tokio::test]
+async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (_temp, _pool, session) = retry_cap_pool_session(&calls).await;
 
     session.prompt("first request", PromptOptions::default()).await.unwrap();
     let first_prompt_calls = calls.lock().unwrap().clone();
@@ -1188,6 +1198,33 @@ async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
             .all(|provider| provider == "pool-second")
     );
     drop(calls_after_cooldown);
+    session.dispose();
+}
+
+/// Frozen SDK `streamFn` defaults a pool request's `maxRetryDelayMs` from settings, so callers that bypass
+/// the Agent (manual compaction) also treat an over-cap member retry as exhausted.
+#[tokio::test]
+async fn sdk_stream_fn_applies_the_pool_retry_cap_without_caller_options() {
+    use pi_ai::request::SimpleStreamOptions;
+    use pi_ai::types::Context;
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (_temp, pool, session) = retry_cap_pool_session(&calls).await;
+    let stream_fn = session.agent().stream_fn();
+    let context = Context {
+        system_prompt: None,
+        messages: Vec::new(),
+        tools: None,
+    };
+    for _ in 0..2 {
+        let stream = stream_fn(pool.clone(), context.clone(), SimpleStreamOptions::default())
+            .await
+            .unwrap();
+        stream.result().await.unwrap();
+        // Past the 40 ms throttle cooldown; only the over-cap exhaustion cooldown still skips pool-first.
+        tokio::time::sleep(std::time::Duration::from_millis(70)).await;
+    }
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first", "pool-second", "pool-second"]);
     session.dispose();
 }
 

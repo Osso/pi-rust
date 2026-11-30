@@ -689,8 +689,15 @@ impl SdkProviderRuntime {
             Box::pin(async move { runtime.stream_model(model, context, options, auth).await })
         });
         let model_registry = self.model_registry.clone();
-        Arc::new(move |model, context, options| {
+        let settings = Arc::clone(&self.settings);
+        Arc::new(move |model, context, mut options| {
             if model.provider == "pool" {
+                // Frozen `maxRetryDelayMs: options?.maxRetryDelayMs ?? settings...maxRetryDelayMs`: callers
+                // that bypass the Agent (manual compaction) still route with the configured cap.
+                if options.stream.request.max_retry_delay_ms.is_none() {
+                    options.stream.request.max_retry_delay_ms =
+                        Some(lock(&settings).get_provider_retry_settings().max_retry_delay_ms);
+                }
                 let stream_model = Arc::clone(&stream_model);
                 let member_stream: PoolMemberStream = Arc::new(move |member, context, options, auth| {
                     let stream_model = Arc::clone(&stream_model);
