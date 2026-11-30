@@ -161,7 +161,7 @@ fn adding_rules_replaces_an_existing_permission_rules_value() {
     let settings_path = agent_dir.join("settings.json");
     fs::write(
         &settings_path,
-        "{\n  \"theme\": \"dark\",\n  \"permissionRules\": {\"allow\": {\"bash\": [\"old\"]}},\n  \"after\": true\n}\n",
+        "{\n  \"theme\": \"dark\",\n  \"permissionRules\": {\"allow\": {\"bash\": [\"old\", \"old\"]}},\n  \"after\": true\n}\n",
     )
     .unwrap();
 

@@ -5670,6 +5670,73 @@ async fn llm_approval_preserves_empty_current_user_request_in_supervisor_payload
     fixture.session.dispose();
 }
 
+/// Frozen `reason ? ... : ""`: an empty reviewer reason adds no `Reason:` line.
+#[tokio::test]
+async fn an_empty_ask_reason_adds_no_reason_line_to_the_approval_title() {
+    use pi_coding_agent::core::extensions::types::{
+        ApprovalReviewerResult, ExtensionContext, HandlerError, ToolCallEvent,
+    };
+    let temp = tempfile::TempDir::new().unwrap();
+    let cwd = temp.path().to_str().unwrap().to_owned();
+    let path = temp.path().join("reviewer.ts").display().to_string();
+    let runtime = extension_support::runtime();
+    let reviewer = extension_support::extension(&runtime, &cwd, &path, |api| {
+        api.register_approval_reviewer(Arc::new(|_event: ToolCallEvent, _context: ExtensionContext| {
+            Box::pin(async {
+                Ok(Some(ApprovalReviewerResult::Ask {
+                    reason: Some(JsString::default()),
+                }))
+            })
+                as pi_coding_agent::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<ApprovalReviewerResult>, HandlerError>,
+                >
+        }))
+        .unwrap();
+    })
+    .await;
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("ask-me")));
+    let fixture = fixture_with_tool_approval_extensions(
+        settings,
+        FixtureOverrides {
+            cwd: Some(cwd.into()),
+            extensions: Some(pi_coding_agent::core::extensions::types::LoadExtensionsResult {
+                extensions: vec![reviewer],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        },
+        Arc::clone(&executed),
+    )
+    .await;
+    let ui = Arc::new(ScriptedApprovalUi::with_selection("Allow once"));
+    fixture
+        .session
+        .bind_extensions(ExtensionBindings {
+            ui_context: Some(ui.clone() as Arc<dyn ExtensionUiContext>),
+            mode: Some(ExtensionMode::Tui),
+            ..Default::default()
+        })
+        .await
+        .expect("bind extensions");
+    set_tool_approval_responses(&fixture, "hello");
+
+    fixture
+        .session
+        .prompt("run", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    let titles = ui.titles.lock().unwrap().clone();
+    assert_eq!(titles, [JsString::from("Approve echo?\n{\n  \"text\": \"hello\"\n}")]);
+    assert_eq!(*executed.lock().unwrap(), ["hello"]);
+    fixture.session.dispose();
+}
+
 async fn fixture_with_tool_approval_extensions(
     settings: pi_coding_agent::core::settings_manager::Settings,
     overrides: FixtureOverrides,

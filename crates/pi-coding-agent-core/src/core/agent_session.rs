@@ -2506,7 +2506,15 @@ impl AgentSession {
             crate::core::extensions::types::ApprovalReviewerResult::Ask { reason } => {
                 let human = self.create_tool_approval_human_reviewer(event, runner, reason.clone(), false);
                 match human {
-                    Some(human) => (human)().await,
+                    // Frozen `(await humanReviewer()) ?? { block: false }`: an approval ends the review.
+                    Some(human) => Ok(Some((human)().await?.unwrap_or_else(|| {
+                        crate::core::extensions::types::ToolCallEventResult {
+                            block: Some(false),
+                            input: None,
+                            reason: None,
+                            terminate: None,
+                        }
+                    }))),
                     None => Ok(Some(crate::core::extensions::types::ToolCallEventResult {
                         block: Some(true),
                         input: None,
@@ -2544,6 +2552,7 @@ impl AgentSession {
             Box::pin(async move {
                 let reason_text = reason
                     .as_ref()
+                    .filter(|reason| !reason.is_empty())
                     .map(|reason| JsString::from("\nReason: ") + reason)
                     .unwrap_or_default();
                 let input = pi_js_compat::js_json::stringify_lossless_pretty(&JsValue::Object(event.input.clone()));

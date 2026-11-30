@@ -70,3 +70,4 @@ caller. Focused tests cover the store and handler boundaries.
 - Clippy passed for `pi-coding-agent-data`, `pi-coding-agent-tools`,
   `pi-coding-agent-core`, and `pi-coding-agent` with `--all-targets -D warnings`.
 - Logs: `/tmp/pi-rust-repin2/settings-perm/rule-store-*.log`.
+- Bug-hunt fix (w33): writing a rule de-duplicates the whole list like frozen `new Set([...existing, ...new])`. Test `adding_rules_replaces_an_existing_permission_rules_value`.

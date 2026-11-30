@@ -253,7 +253,9 @@ pub fn write_permission_rules(options: &WritePermissionRulesOptions) -> Result<(
         .find(|(tool, _)| tool == &options.tool_name)
         .map(|(_, rules)| rules.clone())
         .unwrap_or_default();
-    let mut next_rules = existing_rules;
+    // Frozen `[...new Set([...existingRules, ...options.rules])]` also collapses existing duplicates.
+    let mut next_rules = Vec::new();
+    push_unique(&mut next_rules, &existing_rules);
     push_unique(&mut next_rules, &options.rules);
 
     let mut behavior_rules: Vec<(JsString, Vec<JsString>)> = permission_rules;
