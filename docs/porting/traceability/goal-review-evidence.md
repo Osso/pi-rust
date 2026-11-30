@@ -18,3 +18,5 @@ Source: `packages/coding-agent/extensions/goal/src/goal-review-evidence.ts`, fro
 Proof: `goal_review_evidence::goal_review_evidence_matches_frozen_user_messages_mailbox_answers_and_consumption` compares the Rust controller with the pinned TypeScript oracle across user requests, queued questions, mailbox answers, payload assembly, and evidence consumption. `goal_extension::goal_reviews_include_active_agents_and_report_listing_errors` checks active filtering, field mapping, and the nonfatal listing-error payload. Both passed in `/tmp/pi-rust-repin4/misc/goal-active-agents-focused-final2.log`.
 
 Out of scope: adversarial input shapes and independent async scheduling races follow the shared parity exclusions in `AGENTS.md`.
+
+Bug hunt 2026-11-29: the review evidence wrapper awaits active-agent evidence before it loads the persisted conversation evidence, like frozen. Payload keys follow the frozen spread order (input, userMessages, openQuestions, activeAgents/activeAgentsError, conversationEvents). Proof: `review_evidence_accumulates_and_is_sent_to_completion_review` (key order).

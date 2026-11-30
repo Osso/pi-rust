@@ -1525,6 +1525,12 @@ async fn review_evidence_accumulates_and_is_sent_to_completion_review() {
         },
     )
     .await;
+    *harness.listed_agents.lock().unwrap() = vec![json!({
+        "id": "agent_7",
+        "displayName": "fix-footer",
+        "agentType": "implement",
+        "lifecycle": "running"
+    })];
     harness.run_command("set Ship it").await;
     harness.run_input("hello").await;
     harness.run_end_turn("step done", false).await;
@@ -1562,6 +1568,17 @@ async fn review_evidence_accumulates_and_is_sent_to_completion_review() {
     assert_eq!(
         payload["conversationEvents"][1]["reason"],
         pi_js_compat::js_json!("step done")
+    );
+    let keys: Vec<String> = payload
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|key| key.to_utf8_lossy())
+        .collect();
+    assert_eq!(
+        keys[keys.len() - 3..],
+        ["userMessages", "activeAgents", "conversationEvents"],
+        "frozen spread order"
     );
     drop(payloads);
 

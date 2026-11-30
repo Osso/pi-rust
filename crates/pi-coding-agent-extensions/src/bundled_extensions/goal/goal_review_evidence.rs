@@ -196,9 +196,11 @@ fn active_agents_value(agents: Vec<ActiveAgentEvidence>) -> JsValue {
     )
 }
 
+/// Frozen key order: input, userMessages, openQuestions, active-agent evidence, conversationEvents.
 fn assemble_review_payload(
     mut payload: JsObject,
     user: UserReviewContext,
+    agents: Result<Vec<ActiveAgentEvidence>, HandlerError>,
     events: &[GoalReviewEvidenceEvent],
 ) -> Result<JsObject, HandlerError> {
     if !user.messages.is_empty() {
@@ -209,6 +211,15 @@ fn assemble_review_payload(
     }
     if !user.open_questions.is_empty() {
         payload.insert("openQuestions".into(), open_questions_value(user.open_questions));
+    }
+    match agents {
+        Ok(agents) if !agents.is_empty() => {
+            payload.insert("activeAgents".into(), active_agents_value(agents));
+        }
+        Ok(_) => {}
+        Err(error) => {
+            payload.insert("activeAgentsError".into(), JsValue::String(error.message));
+        }
     }
     if !events.is_empty() {
         payload.insert(
@@ -231,25 +242,18 @@ fn create_evidence_review(
         Box::pin(async move {
             let cwd = input.ctx.cwd()?;
             let session = input.ctx.session_manager()?;
-            let conversation_events = load_or_migrate_active_goal(&cwd, &session)?
-                .and_then(|goal| goal.review_evidence)
-                .unwrap_or_default();
             let user = sessions
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&session.get_session_id())
                 .cloned()
                 .unwrap_or_default();
-            let mut payload = assemble_review_payload(input.payload, user, &conversation_events)?;
-            match list_active_agents().await {
-                Ok(agents) if !agents.is_empty() => {
-                    payload.insert("activeAgents".into(), active_agents_value(agents));
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    payload.insert("activeAgentsError".into(), JsValue::String(error.message));
-                }
-            }
+            // Frozen order: agent evidence is awaited before the persisted conversation evidence is loaded.
+            let agents = list_active_agents().await;
+            let conversation_events = load_or_migrate_active_goal(&cwd, &session)?
+                .and_then(|goal| goal.review_evidence)
+                .unwrap_or_default();
+            let payload = assemble_review_payload(input.payload, user, agents, &conversation_events)?;
             let decision = review_goal(GoalReviewInput {
                 kind: input.kind,
                 payload,
