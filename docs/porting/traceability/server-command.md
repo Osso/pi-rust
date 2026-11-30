@@ -18,7 +18,7 @@ Source: `packages/coding-agent/src/cli/server-command.ts` at pin `0da55c1d3`.
 
 **Source audit:** every export and branch in the pinned module maps to Rust behavior or a test above. The move/archive slice has no observed behavior discrepancy. The approved Windows socket gap is recorded in [server-daemon](server-daemon.md); `sqlite.ts` belongs to another lane.
 
-**VERIFIED (current checkout):** the existing `session_admin_commands_match_frozen_responses_and_persistence` test fails at the unrelated `answer-retry` frame: the pinned oracle returns `not_found`, while Rust returns the seeded `requester-session` answer. The new archived-admin oracle tests pass; this question-answer mismatch is not changed here.
+**VERIFIED (after master merge):** `server_command` passes 19/19, including `extension_ui_response`, escalated/cancelled answers, and the `answer-retry` path.
 
 ## Re-pin 293fea626 — server restoration
 

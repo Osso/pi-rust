@@ -130,6 +130,38 @@ async fn daemon_request(
     .expect("daemon responds")
 }
 
+async fn daemon_request_with_event(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    request: serde_json::Value,
+    matches_event: impl Fn(&serde_json::Value) -> bool,
+) -> (serde_json::Value, serde_json::Value) {
+    client
+        .get_mut()
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        let mut response = None;
+        let mut event = None;
+        while response.is_none() || event.is_none() {
+            let mut line = String::new();
+            assert_ne!(client.read_line(&mut line).await.unwrap(), 0);
+            let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if frame["type"] == "response" && frame["id"] == request["id"] {
+                response = Some(frame);
+            } else if matches_event(&frame) {
+                event = Some(frame);
+            }
+        }
+        (
+            response.expect("daemon response"),
+            event.expect("matching daemon event"),
+        )
+    })
+    .await
+    .expect("daemon response and event arrive")
+}
+
 fn daemon_data(response: serde_json::Value) -> serde_json::Value {
     assert_eq!(response["success"], true, "{response}");
     response["data"].clone()
@@ -934,11 +966,24 @@ async fn dismissed_dialog_is_not_replayed_to_a_late_attacher() {
     )
     .await;
     let dialog = daemon_event(&mut client, |frame| frame["event"]["method"] == "input").await["event"].clone();
-    daemon_rpc(&mut client, &session, json!({"type":"abort"})).await;
-    daemon_event(&mut client, |frame| {
-        frame["event"]["type"] == "extension_ui_dismiss" && frame["event"]["id"] == dialog["id"]
-    })
+    let (aborted, dismissed) = daemon_request_with_event(
+        &mut client,
+        json!({
+            "id":"abort-dismissed-dialog",
+            "type":"session_rpc",
+            "sessionId":session["sessionId"],
+            "runtimeInstanceId":session["runtimeInstanceId"],
+            "command":{"type":"abort"}
+        }),
+        |frame| {
+            frame["type"] == "session_event"
+                && frame["event"]["type"] == "extension_ui_dismiss"
+                && frame["event"]["id"] == dialog["id"]
+        },
+    )
     .await;
+    assert_eq!(aborted["success"], true);
+    assert_eq!(dismissed["event"]["id"], dialog["id"]);
 
     let socket_path = fixture.path("runtime/pi/server.sock");
     let mut observer = tokio::io::BufReader::new(UnixStream::connect(&socket_path).await.unwrap());
