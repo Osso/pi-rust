@@ -7,7 +7,7 @@ Frozen authority: `agent-session.ts:280–298,980–986,5192–5197,5584–5588,
 - [x] Reload does not arm a new idle-compaction timer; startup binding and completed turns retain their source scheduling behavior.
 - [x] Reload copies existing flag values into the new extension runtime before runner construction, retaining their insertion order.
 - [x] Reload rechecks `code-index` availability; newly available default tools activate only when initial selection allows them, disabled tools stay disabled, and removed tools leave the registry and active set.
-- [ ] Reload rereads `models.json`; when the selected provider/model remains available, it replaces the model metadata and clamps the current thinking level to the refreshed model. If the model is absent, it remains selected with its prior metadata.
+- [x] Reload rereads `models.json`; when the selected provider/model remains available, it replaces the model metadata and clamps the current thinking level to the refreshed model. If the model is absent, it remains selected with its prior metadata.
 
 An absent environment option keeps the source default; an empty release path is an explicit error. Existing numeric-extreme and OS-fault exclusions remain applicable. No new carrier type, public API or dependency is introduced; reload uses the existing ordered FlagValue map instead of an unused JSON projection.
 
