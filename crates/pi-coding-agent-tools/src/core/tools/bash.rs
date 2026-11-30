@@ -340,7 +340,13 @@ async fn exec_local(
         let detach_signal = options.detach.as_ref().map(|detach| &detach.signal);
         tokio::select! {
             biased;
-            status = &mut wait => break Some(status),
+            status = &mut wait => {
+                // Frozen Promise.race leaves a started adoption running after the exit wins.
+                if let Some(adoption) = adoption.take() {
+                    tokio::spawn(adoption);
+                }
+                break Some(status);
+            }
             result = wait_for_bash_adoption(&mut adoption), if adoption.is_some() => {
                 match result {
                     Ok(result) => detached = Some(result),
