@@ -80,6 +80,13 @@ async fn missing_manifest_throws_the_exact_message() {
                 "Internal detached runner {mode} requires a launch manifest path"
             ))
         );
+        // Frozen `!manifestPath`: an empty argument is missing too.
+        assert_eq!(
+            run_internal_detached_runner(&args(&[mode, ""]), &host).await,
+            Err(format!(
+                "Internal detached runner {mode} requires a launch manifest path"
+            ))
+        );
     }
     assert!(host.calls().is_empty());
 }
@@ -134,6 +141,28 @@ async fn runner_failure_writes_a_private_runner_error_file() {
         let mode = fs::metadata(&error_path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
+}
+
+#[tokio::test]
+async fn runner_error_file_failures_use_the_node_open_error() {
+    let dir = temp_dir("sidecar-dir");
+    let manifest = dir.join("launch.json");
+    fs::write(&manifest, "{}").unwrap();
+    let error_path = format!("{}.runner-error", manifest.display());
+    fs::create_dir(&error_path).unwrap();
+    let host = ScriptedHost {
+        bash: Err("runner exploded".into()),
+        pyrun: Ok(()),
+        calls: Mutex::new(Vec::new()),
+    };
+    assert_eq!(
+        run_internal_detached_runner(
+            &args(&[DETACHED_BASH_RUNNER_MODE, &manifest.display().to_string()]),
+            &host
+        )
+        .await,
+        Err(format!("EISDIR: illegal operation on a directory, open '{error_path}'"))
+    );
 }
 
 #[tokio::test]

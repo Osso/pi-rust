@@ -40,3 +40,4 @@ The mode constants are imported from the runner modules in TypeScript. Rust re-e
 ## Proof
 
 **VERIFIED (Rust):** `cargo test -p pi-coding-agent --test cli_entry` passes 10/10. `suite_extensions pyrun_session_proxy::named_sessions_reuse_context_and_isolate_other_names` passes 1/1 and starts the real `pi` executable (`/tmp/pi-rust-repin2/cli/logs/internal-runner-cli-entry-current-pin.log`, `/tmp/pi-rust-repin2/cli/logs/internal-runner-session-proxy-current-pin.log`).
+- Bug-hunt fix (w28): an empty manifest argument is missing (`!manifestPath`); sidecar open failures use the Node `open` error text with the path. Tests `missing_manifest_throws_the_exact_message`, `runner_error_file_failures_use_the_node_open_error`.

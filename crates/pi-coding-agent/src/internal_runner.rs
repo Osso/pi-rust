@@ -63,7 +63,8 @@ pub async fn run_internal_detached_runner(
     if mode != DETACHED_BASH_RUNNER_MODE && mode != DETACHED_PYRUN_RUNNER_MODE {
         return Ok(None);
     }
-    let Some(manifest_path) = args.get(1) else {
+    // Frozen `if (!manifestPath)`: an empty argument is missing too.
+    let Some(manifest_path) = args.get(1).filter(|path| !path.is_empty()) else {
         return Err(format!(
             "Internal detached runner {mode} requires a launch manifest path"
         ));
@@ -100,6 +101,8 @@ fn write_runner_error(path: &str, message: &JsString) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path).map_err(|error| error.to_string())?;
+    let mut file = options
+        .open(path)
+        .map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "open", &JsString::from(path)).to_utf8_lossy())?;
     writeln!(file, "{}", encode_node_utf8(message)).map_err(|error| error.to_string())
 }
