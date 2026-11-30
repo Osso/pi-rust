@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::{IndexMap, IndexSet};
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, stringify_lossless};
 use tokio::sync::oneshot;
 
 use crate::cli::server_command::{Client, ClientSend, ServerState, SharedClient, Subscription};
@@ -160,7 +160,9 @@ impl LinkRequester {
     }
 
     pub fn receive(&self, envelope: &JsValue) {
+        trace_link(&format!("received envelope={}", stringify_lossless(envelope)));
         let Some(frame) = envelope.get("frame").and_then(JsValue::as_object) else {
+            trace_link("link reply has no frame object");
             return;
         };
         let Some(id) = response_id(&JsValue::Object(frame.clone())) else {
