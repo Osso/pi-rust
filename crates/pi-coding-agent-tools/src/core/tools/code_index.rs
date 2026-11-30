@@ -119,7 +119,7 @@ async fn run_code_index_command(
         let _ = stderr.read_to_end(&mut buffer).await;
         buffer
     });
-    let status = wait_with_cancellation(&mut child, signal).await?;
+    let status = wait_with_cancellation(child, signal).await?;
     let stdout = String::from_utf8_lossy(&stdout_task.await.unwrap_or_default()).into_owned();
     let stderr = String::from_utf8_lossy(&stderr_task.await.unwrap_or_default()).into_owned();
     Ok(CodeIndexCommandResult {
@@ -129,8 +129,10 @@ async fn run_code_index_command(
     })
 }
 
+/// Frozen abort: `child.kill()` (SIGTERM) and reject at once; the child may still clean up and is
+/// reaped in the background.
 async fn wait_with_cancellation(
-    child: &mut tokio::process::Child,
+    mut child: tokio::process::Child,
     signal: Option<&AbortSignal>,
 ) -> io::Result<Option<std::process::ExitStatus>> {
     let Some(signal) = signal else {
@@ -139,8 +141,10 @@ async fn wait_with_cancellation(
     tokio::select! {
         status = child.wait() => status.map(Some),
         _ = signal.wait() => {
-            let _ = child.start_kill();
-            let _ = child.wait().await;
+            let _ = crate::utils::child_process::send_child_sigterm(&child);
+            tokio::spawn(async move {
+                let _ = child.wait().await;
+            });
             Err(io::Error::new(io::ErrorKind::Interrupted, "aborted"))
         }
     }
@@ -275,11 +279,11 @@ impl AgentTool for OutlineTool {
         if bool_argument(&params, "digest") {
             args.push("--digest".into());
         }
-        if let Some(glob) = string_argument(&params, "glob") {
+        if let Some(glob) = filter_argument(&params, "glob") {
             args.push("--glob".into());
             args.push(glob);
         }
-        if let Some(show) = string_argument(&params, "show") {
+        if let Some(show) = filter_argument(&params, "show") {
             args.push("--show".into());
             args.push(show);
         }
@@ -356,11 +360,11 @@ impl AgentTool for SymbolTool {
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         let mut args = vec!["symbol".into()];
         args.push(string_argument(&params, "name").unwrap_or_default());
-        if let Some(kind) = string_argument(&params, "kind") {
+        if let Some(kind) = filter_argument(&params, "kind") {
             args.push("--kind".into());
             args.push(kind);
         }
-        if let Some(file) = string_argument(&params, "file") {
+        if let Some(file) = filter_argument(&params, "file") {
             args.push("--file".into());
             args.push(file);
         }
@@ -427,7 +431,7 @@ impl AgentTool for ReferencesTool {
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         let mut args = vec!["references".into()];
         args.push(string_argument(&params, "name").unwrap_or_default());
-        if let Some(kind) = string_argument(&params, "kind") {
+        if let Some(kind) = filter_argument(&params, "kind") {
             args.push("--kind".into());
             args.push(kind);
         }
@@ -437,6 +441,11 @@ impl AgentTool for ReferencesTool {
 
 fn string_argument(params: &JsValue, name: &str) -> Option<JsString> {
     params.get(name).and_then(Value::as_string).cloned()
+}
+
+/// Optional filters follow JS truthiness: an empty string is omitted like `undefined`.
+fn filter_argument(params: &JsValue, name: &str) -> Option<JsString> {
+    string_argument(params, name).filter(|value| !value.is_empty())
 }
 
 fn bool_argument(params: &JsValue, name: &str) -> bool {
@@ -492,7 +501,7 @@ fn format_code_index_result(
             text.push_str(js_format!(
                 "{}{}{}",
                 theme.fg(ThemeColor::Muted, format!("\n... ({remaining} more lines,")),
-                key_hint("app.tools.expand", "to expand"),
+                js_format!(" {}", key_hint("app.tools.expand", "to expand")),
                 theme.fg(ThemeColor::Muted, ")")
             ));
         }
