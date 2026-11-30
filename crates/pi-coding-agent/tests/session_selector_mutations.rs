@@ -192,6 +192,74 @@ async fn archiving_invalidates_the_all_scope_cache() {
     );
 }
 
+/// Frozen wires `tui.input.submit` through `Input.onSubmit` for both the search and rename inputs.
+#[test]
+fn configured_input_submit_key_selects_and_saves_renames() {
+    env_probe::run_probe("submit_key_probe", &[]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "isolated child process: installs global keybindings"]
+async fn submit_key_probe() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    init_theme(Some(&"dark".into()), false).unwrap();
+    pi_coding_agent::core::keybindings::KeybindingsManager::new(
+        vec![("tui.input.submit".into(), vec!["f6".into()])],
+        None,
+    )
+    .install();
+    let temp = tempfile::tempdir().unwrap();
+    let request = setup(&temp.path().join("submit"), false, false);
+    let paths: Vec<String> = request["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|path| path.as_str().unwrap().to_owned())
+        .collect();
+    let loader = loader(paths.clone(), false, Rc::new(RefCell::new(Vec::new())));
+    let selected = Rc::new(RefCell::new(Vec::<JsString>::new()));
+    let renamed = Rc::new(RefCell::new(Vec::<(JsString, Option<JsString>)>::new()));
+    let mut selector = SessionSelectorComponent::new(
+        loader.clone(),
+        loader,
+        Rc::new({
+            let selected = Rc::clone(&selected);
+            move |path| selected.borrow_mut().push(path)
+        }),
+        Rc::new(|| {}),
+        Rc::new(|| {}),
+        Rc::new(|| {}),
+        pi_coding_agent::modes::interactive::components::session_selector::SessionSelectorOptions {
+            rename_session: Some(Rc::new({
+                let renamed = Rc::clone(&renamed);
+                move |path, name| {
+                    renamed.borrow_mut().push((path, name));
+                    Box::pin(async { Ok(()) })
+                }
+            })),
+            show_rename_hint: None,
+            keybindings: None,
+            control_db_path: None,
+            archived_sessions_loader: None,
+            current_session_file_path: None,
+        },
+    );
+    selector.load_current_sessions().await;
+
+    selector.handle_input(&JsString::from("\x1b[17~"));
+    assert_eq!(*selected.borrow(), [JsString::from(paths[0].as_str())]);
+
+    selector.handle_input(&JsString::from("\x12"));
+    selector.handle_input(&JsString::from("renamed"));
+    selector.handle_input(&JsString::from("\x1b[17~"));
+    selector.run_pending_action().await;
+    assert_eq!(renamed.borrow().len(), 1);
+    // The rename input starts with the current name and the cursor at its start.
+    assert_eq!(renamed.borrow()[0].1, Some(JsString::from("renamedroot")));
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "isolated child process"]
 async fn mutation_probe() {

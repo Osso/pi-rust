@@ -504,6 +504,7 @@ pub struct SessionList {
     filtered_sessions: Vec<FlatSessionNode>,
     selected_index: isize,
     search_input: Input,
+    search_submitted: Rc<Cell<bool>>,
     show_cwd: bool,
     sort_mode: SortMode,
     name_filter: NameFilter,
@@ -525,11 +526,18 @@ impl SessionList {
         keybindings: KeybindingsManager,
         current_session_file_path: Option<&JsString>,
     ) -> Self {
+        let search_submitted = Rc::new(Cell::new(false));
+        let mut search_input = Input::new(InputOptions::default());
+        search_input.on_submit = Some(Rc::new({
+            let search_submitted = Rc::clone(&search_submitted);
+            move |_: &JsString| search_submitted.set(true)
+        }));
         let mut list = Self {
             all_sessions: sessions,
             filtered_sessions: Vec::new(),
             selected_index: 0,
-            search_input: Input::new(InputOptions::default()),
+            search_input,
+            search_submitted,
             show_cwd,
             sort_mode,
             name_filter,
@@ -731,9 +739,7 @@ impl SessionList {
         }
         if keybindings.matches(key_data, "app.session.deleteNoninvasive") {
             if !self.search_input.get_value().is_empty() {
-                self.search_input.handle_input(key_data);
-                let query = self.search_input.get_value().to_owned();
-                self.filter_sessions(&query);
+                self.handle_search_input(key_data);
                 return;
             }
             self.start_delete_confirmation_for_selected_session();
@@ -759,10 +765,21 @@ impl SessionList {
                 on_cancel();
             }
         } else {
-            self.search_input.handle_input(key_data);
-            let query = self.search_input.get_value().to_owned();
-            self.filter_sessions(&query);
+            self.handle_search_input(key_data);
         }
+    }
+
+    /// Frozen `searchInput.onSubmit` selects the highlighted session before the list is refiltered.
+    fn handle_search_input(&mut self, key_data: &JsString) {
+        self.search_input.handle_input(key_data);
+        if self.search_submitted.take()
+            && let Some(selected) = self.selected_node()
+            && let Some(on_select) = &self.callbacks.on_select
+        {
+            on_select(selected.session.path.clone());
+        }
+        let query = self.search_input.get_value().to_owned();
+        self.filter_sessions(&query);
     }
 }
 
@@ -1006,6 +1023,7 @@ pub struct SessionSelectorComponent {
     archived_load_seq: Rc<Cell<u64>>,
     mode: SelectorMode,
     rename_input: Rc<RefCell<Input>>,
+    rename_submitted: Rc<RefCell<Option<JsString>>>,
     rename_target_path: Option<JsString>,
     focused: bool,
     events: Rc<RefCell<SelectorEvents>>,
@@ -1057,6 +1075,12 @@ impl SessionSelectorComponent {
         );
         header.set_show_rename_hint(show_rename_hint.unwrap_or(rename_session.is_some()));
         let events = Rc::new(RefCell::new(SelectorEvents::default()));
+        let rename_submitted = Rc::new(RefCell::new(None));
+        let mut rename_input = Input::new(InputOptions::default());
+        rename_input.on_submit = Some(Rc::new({
+            let rename_submitted = Rc::clone(&rename_submitted);
+            move |value: &JsString| *rename_submitted.borrow_mut() = Some(value.clone())
+        }));
         let mut selector = Self {
             container: Container::new(),
             session_list: Rc::new(RefCell::new(session_list)),
@@ -1082,7 +1106,8 @@ impl SessionSelectorComponent {
             all_load_seq: Rc::new(Cell::new(0)),
             archived_load_seq: Rc::new(Cell::new(0)),
             mode: SelectorMode::List,
-            rename_input: Rc::new(RefCell::new(Input::new(InputOptions::default()))),
+            rename_input: Rc::new(RefCell::new(rename_input)),
+            rename_submitted,
             rename_target_path: None,
             focused: false,
             events,
@@ -1631,12 +1656,11 @@ impl Component for SessionSelectorComponent {
                 self.exit_rename_mode();
                 return;
             }
-            if keybindings.matches(data, "tui.select.confirm") {
-                let value = self.rename_input.borrow().get_value().clone();
-                self.begin_rename(&value);
-                return;
-            }
             self.rename_input.borrow_mut().handle_input(data);
+            let submitted = self.rename_submitted.borrow_mut().take();
+            if let Some(value) = submitted {
+                self.begin_rename(&value);
+            }
             return;
         }
         self.session_list.borrow_mut().handle_input(data);
