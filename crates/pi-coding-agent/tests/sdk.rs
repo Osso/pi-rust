@@ -1196,6 +1196,7 @@ fn create_header_pool_registry(directory: &std::path::Path, api: &str) -> ModelR
 }
 
 async fn retry_cap_pool_session(
+    api: &str,
     calls: &Arc<Mutex<Vec<String>>>,
 ) -> (
     tempfile::TempDir,
@@ -1203,7 +1204,6 @@ async fn retry_cap_pool_session(
     pi_coding_agent::core::agent_session::AgentSession,
 ) {
     use pi_coding_agent::core::settings_manager::SettingsManager;
-    const API: &str = "sdk-pool-retry-cap-api";
     let temp = tempfile::tempdir().unwrap();
     let cwd = JsString::from(temp.path().to_str().unwrap());
     let models_path = temp.path().join("models.json");
@@ -1212,12 +1212,12 @@ async fn retry_cap_pool_session(
         json!({
             "providers": {
                 "pool-first": {
-                    "api": API,
+                    "api": api,
                     "baseUrl": "https://first.example.test/v1",
                     "models": [{"id": "first-model"}]
                 },
                 "pool-second": {
-                    "api": API,
+                    "api": api,
                     "baseUrl": "https://second.example.test/v1",
                     "models": [{"id": "second-model"}]
                 }
@@ -1232,7 +1232,7 @@ async fn retry_cap_pool_session(
         ("pool-second".to_owned(), json!({"type":"api_key","key":"second-key"})),
     ]));
     let registry = ModelRegistry::create(auth_storage, Some(models_path.to_str().unwrap().into())).unwrap();
-    register_retry_cap_pool(&registry, API, calls);
+    register_retry_cap_pool(&registry, api, calls);
     let pool = registry.find("pool", "retry-cap").unwrap();
     let settings = SettingsManager::in_memory(
         serde_json::from_value(json!({"retry":{"provider":{"maxRetryDelayMs":20}}})).unwrap(),
@@ -1258,7 +1258,7 @@ async fn retry_cap_pool_session(
 #[tokio::test]
 async fn sdk_pool_uses_provider_retry_delay_cap_before_member_selection() {
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let (_temp, _pool, session) = retry_cap_pool_session(&calls).await;
+    let (_temp, _pool, session) = retry_cap_pool_session("sdk-pool-prompt-retry-cap-api", &calls).await;
 
     session.prompt("first request", PromptOptions::default()).await.unwrap();
     let first_prompt_calls = calls.lock().unwrap().clone();
@@ -1303,7 +1303,7 @@ async fn sdk_stream_fn_applies_the_pool_retry_cap_without_caller_options() {
     use pi_ai::types::Context;
 
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let (_temp, pool, session) = retry_cap_pool_session(&calls).await;
+    let (_temp, pool, session) = retry_cap_pool_session("sdk-pool-stream-retry-cap-api", &calls).await;
     let stream_fn = session.agent().stream_fn();
     let context = Context {
         system_prompt: None,
