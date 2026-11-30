@@ -5481,31 +5481,22 @@ impl InteractiveMode {
                 summary.set_expanded(self.tool_output_expanded.get());
                 self.chat_container.borrow_mut().add_child(component(summary));
             }
-            _ => {
-                if object.get("display").and_then(JsValue::as_bool) == Some(true) {
-                    let renderer = self.session().extension_runner().get_message_renderer(&role);
-                    let content = match object.get("content") {
-                        Some(JsValue::String(text)) => {
-                            crate::core::extensions::types::CustomMessageContent::Text(text.clone())
-                        }
-                        Some(JsValue::Array(_)) => crate::core::extensions::types::CustomMessageContent::Blocks(
-                            js_json::from_value(&object.get("content").cloned().unwrap_or_default())
-                                .unwrap_or_else(|error| throw_uncaught(ERROR, error.to_string())),
-                        ),
-                        _ => crate::core::extensions::types::CustomMessageContent::Text(JsString::default()),
-                    };
-                    let message = crate::core::extensions::types::CustomMessageValue {
-                        custom_type: role.clone(),
-                        content,
-                        display: true,
-                        details: object.get("details").cloned(),
-                        timestamp: object.get("timestamp").and_then(JsValue::as_f64).unwrap_or_default(),
-                    };
-                    let mut custom = CustomMessageComponent::new(message, renderer, Some(self.markdown_theme()));
-                    custom.set_expanded(self.tool_output_expanded.get());
-                    self.chat_container.borrow_mut().add_child(component(custom));
+            role if role == "custom" => {
+                if object.get("display").and_then(JsValue::as_bool) != Some(true) {
+                    return;
                 }
+                let message: crate::core::extensions::types::CustomMessageValue =
+                    js_json::from_value(&JsValue::Object(object.clone()))
+                        .unwrap_or_else(|error| throw_uncaught(ERROR, error.to_string()));
+                let renderer = self
+                    .session()
+                    .extension_runner()
+                    .get_message_renderer(&message.custom_type);
+                let mut custom = CustomMessageComponent::new(message, renderer, Some(self.markdown_theme()));
+                custom.set_expanded(self.tool_output_expanded.get());
+                self.chat_container.borrow_mut().add_child(component(custom));
             }
+            _ => {}
         }
     }
 
@@ -21930,6 +21921,55 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tool_output_shortcut_toggles_mounted_skill_and_summary_messages() {
+        use crate::core::messages::{create_branch_summary_message, create_compaction_summary_message};
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let timestamp = "2026-11-30T00:00:00.000Z";
+                let messages = [
+                    AgentMessage::User(pi_ai::types::UserMessage {
+                        role: pi_ai::types::UserRole::Tag,
+                        content: pi_ai::types::UserContent::Text(
+                            "<skill name=\"demo\" location=\"/skills/demo/SKILL.md\">\nSkill body marker\n</skill>"
+                                .into(),
+                        ),
+                        input_source: None,
+                        provider_native: None,
+                        timestamp: 1.0,
+                    }),
+                    create_compaction_summary_message("Compaction body marker", 2000.0, timestamp, &Default::default()),
+                    create_branch_summary_message("Branch body marker", &"branch-from".into(), timestamp),
+                ];
+                for message in &messages {
+                    mode.add_message_to_chat(message, false);
+                }
+
+                let bodies = ["Skill body marker", "Compaction body marker", "Branch body marker"];
+                let collapsed = encode_node_utf8(&chat_text(&mode));
+                for label in ["[skill]", "[compaction]", "[branch]"] {
+                    assert!(collapsed.contains(label), "{collapsed}");
+                }
+                assert!(collapsed.contains("to expand"), "{collapsed}");
+                assert_eq!(bodies.map(|body| collapsed.contains(body)), [false; 3], "{collapsed}");
+
+                terminal.borrow_mut().send_input("\x0f");
+                mode.ui.process_events();
+                let expanded = encode_node_utf8(&chat_text(&mode));
+                assert_eq!(bodies.map(|body| expanded.contains(body)), [true; 3], "{expanded}");
+                assert!(!expanded.contains("to expand"), "{expanded}");
+
+                terminal.borrow_mut().send_input("\x0f");
+                mode.ui.process_events();
+                assert_eq!(encode_node_utf8(&chat_text(&mode)), collapsed);
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn retry_loader_counts_down_and_reports_final_failure() {
         let local = tokio::task::LocalSet::new();
         local
@@ -24005,7 +24045,12 @@ mod ui_tests {
         build_mode_with_loader(loader, None).await
     }
 
-    async fn render_lossless_custom_role(role: JsString) -> JsString {
+    async fn build_mode_with_custom_message_renderers() -> (
+        Rc<InteractiveMode>,
+        Rc<RefCell<CaptureTerminal>>,
+        Arc<pi_ai::providers::faux::FauxProviderHandle>,
+        tempfile::TempDir,
+    ) {
         let runtime = crate::core::extensions::create_extension_runtime();
         let factory: crate::core::extensions::ExtensionFactory = Arc::new(|api| {
             api.register_message_renderer(
@@ -24021,6 +24066,17 @@ mod ui_tests {
                 Arc::new(|message, _, _| {
                     assert_eq!(message.custom_type.units(), &[0xfffd]);
                     Some(component(Text::new("replacement-handler", 0, 0)))
+                }),
+            )
+            .unwrap();
+            api.register_message_renderer(
+                "supervisor",
+                Arc::new(|message, _, _| {
+                    Some(component(Text::new(
+                        js_format!("Supervisor renderer: {}", message.custom_type),
+                        0,
+                        0,
+                    )))
                 }),
             )
             .unwrap();
@@ -24043,29 +24099,69 @@ mod ui_tests {
             }),
             ..Default::default()
         }) as Arc<dyn crate::core::resource_loader::ResourceLoader>;
-        let (mode, _, _, _temp) = build_mode_with_loader(loader, None).await;
+        build_mode_with_loader(loader, None).await
+    }
+
+    async fn render_lossless_custom_type(custom_type: JsString) -> JsString {
+        use crate::core::messages::{CustomMessageContent, create_custom_message};
+
+        let (mode, _, _, _temp) = build_mode_with_custom_message_renderers().await;
         let _events = start(&mode).await;
-        let value = pi_js_compat::js_json!({"role": role, "content": "raw-role-content", "display": true});
-        mode.add_custom_message_to_chat(value.as_object().unwrap());
+        let message = create_custom_message(
+            &custom_type,
+            CustomMessageContent::Text("raw-role-content".into()),
+            true,
+            None,
+            "2026-11-30T00:00:00.000Z",
+        );
+        mode.add_message_to_chat(&message, false);
         JsString::join(mode.chat_container.borrow_mut().render(80), "\n")
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn lossless_surrogate_role_selects_its_distinct_callback() {
+    async fn lossless_surrogate_custom_type_selects_its_distinct_callback() {
         let output = tokio::task::LocalSet::new()
-            .run_until(render_lossless_custom_role(JsString::from_utf16(vec![0xd800])))
+            .run_until(render_lossless_custom_type(JsString::from_utf16(vec![0xd800])))
             .await;
         assert!(output.contains("surrogate-handler"));
         assert!(!output.contains("replacement-handler"));
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn lossless_replacement_role_selects_its_distinct_callback() {
+    async fn lossless_replacement_custom_type_selects_its_distinct_callback() {
         let output = tokio::task::LocalSet::new()
-            .run_until(render_lossless_custom_role("�".into()))
+            .run_until(render_lossless_custom_type("�".into()))
             .await;
         assert!(output.contains("replacement-handler"));
         assert!(!output.contains("surrogate-handler"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn custom_message_renderers_and_default_labels_use_custom_type() {
+        use crate::core::messages::{CustomMessageContent, create_custom_message};
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _, _, _temp) = build_mode_with_custom_message_renderers().await;
+                let _events = start(&mode).await;
+                for (custom_type, content) in [("supervisor", "Hello"), ("unregistered", "Default message body")] {
+                    let message = create_custom_message(
+                        &custom_type.into(),
+                        CustomMessageContent::Text(content.into()),
+                        true,
+                        None,
+                        "2026-11-30T00:00:00.000Z",
+                    );
+                    mode.add_message_to_chat(&message, false);
+                }
+                let chat = encode_node_utf8(&chat_text(&mode));
+                assert!(chat.contains("Supervisor renderer: supervisor"), "{chat}");
+                assert!(chat.contains("[unregistered]"), "{chat}");
+                assert!(chat.contains("Default message body"), "{chat}");
+                assert!(!chat.contains("[custom]"), "{chat}");
+                mode.stop().unwrap();
+            })
+            .await;
     }
 
     fn custom_entry(message: &str) -> crate::core::session_manager::CustomEntry {
