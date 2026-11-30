@@ -8804,21 +8804,25 @@ impl InteractiveMode {
 
     fn show_agent_switcher(&self) {
         let Some(store) = self.multi_agent_store.as_ref() else {
-            self.show_status("Agent switcher is unavailable: no multi-agent store.");
+            self.show_status("No agents to select");
             return;
         };
         let agents = store.list_agents();
-        if agents.is_empty() {
-            self.show_status("No agents to show.");
-            return;
-        }
         let selected = store.get_selected_agent_id();
         let mode = self.ui_id.get();
         let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |agent_id| {
             with_mode(mode, |mode| {
-                mode.select_agent_view(&agent_id)
-                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                 mode.restore_editor();
+                let selected = mode
+                    .select_agent_view(&agent_id)
+                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+                if selected {
+                    mode.show_status(&if agent_id == "main" {
+                        JsString::from("Main thread selected")
+                    } else {
+                        js_format!("Agent selected: {}", agent_id)
+                    });
+                }
             });
         });
         let mode = self.ui_id.get();
@@ -8828,12 +8832,7 @@ impl InteractiveMode {
         let mode = self.ui_id.get();
         let on_inactive: Rc<dyn Fn(AgentSnapshot)> = Rc::new(move |agent| {
             with_mode(mode, |mode| {
-                mode.show_status(&js_format!(
-                    "{} is {}",
-                    agent.display_name,
-                    lifecycle_name(agent.lifecycle)
-                ));
-                mode.restore_editor();
+                mode.show_status(&crate::core::multi_agent_store::format_inactive_agent_selection_message(&agent));
             });
         });
         let switcher = AgentSwitcherComponent::new(agents, selected, on_select, on_cancel, on_inactive);
@@ -20793,6 +20792,28 @@ mod ui_tests {
         manager.persist_for_recovery().expect("persist child");
         let path = manager.get_session_file().expect("child file").clone();
         (path, session_dir)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn agent_switcher_opens_without_agents_and_reports_the_selection() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let store = test_store();
+                let (mode, terminal, _faux, _temp) = build_mode_with_store(Arc::clone(&store)).await;
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+
+                mode.show_agent_switcher();
+                let output = pump(&mode, &mut events, &terminal, |output| output.contains("Main thread")).await;
+                assert!(output.contains("Main thread"), "{output:?}");
+
+                terminal.borrow_mut().send_input("\r");
+                mode.ui.process_events();
+                let chat = chat_text(&mode);
+                assert!(chat.contains("Main thread selected"), "{chat:?}");
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
