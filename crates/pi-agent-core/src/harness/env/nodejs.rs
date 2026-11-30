@@ -87,19 +87,8 @@ impl FileSystem for NodeExecutionEnv {
         abort: Option<&'a AbortSignal>,
     ) -> BoxFuture<'a, Result<String, OperationFailure<FileError>>> {
         Box::pin(async move {
-            let resolved = resolve_path(&self.cwd, path).map_err(OperationFailure::Rejected)?;
-            async move {
-                if let Some(error) = abort_result(abort, &resolved) {
-                    return Err(error);
-                }
-                let bytes = tokio::fs::read(&encode_node_utf8(&resolved))
-                    .await
-                    .map_err(|error| read_file_error(&error, &resolved))?;
-                io_abort_result(abort, &resolved)?;
-                Ok(String::from_utf8_lossy(&bytes).into_owned())
-            }
-            .await
-            .map_err(OperationFailure::Returned)
+            let bytes = self.read_binary_file(path, abort).await?;
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
         })
     }
 

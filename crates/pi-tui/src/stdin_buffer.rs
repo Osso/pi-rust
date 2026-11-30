@@ -147,21 +147,8 @@ impl StdinBuffer {
             .buffer
             .slice(start + BRACKETED_PASTE_START.len(), self.buffer.len());
         self.paste_mode = true;
-        self.paste_buffer = std::mem::take(&mut self.buffer);
-
-        if let Some(end) = self.paste_buffer.find(BRACKETED_PASTE_END) {
-            let content = self.paste_buffer.slice(0, end);
-            let remaining = self
-                .paste_buffer
-                .slice(end + BRACKETED_PASTE_END.len(), self.paste_buffer.len());
-            self.paste_mode = false;
-            self.paste_buffer = JsString::default();
-            self.pending_kitty_printable_codepoint = None;
-            events.push(StdinBufferEvent::Paste(content));
-            if !remaining.is_empty() {
-                events.extend(self.process(&remaining));
-            }
-        }
+        self.paste_buffer = JsString::default();
+        events.extend(self.process_paste_chunk());
         events
     }
 

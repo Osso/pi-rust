@@ -392,33 +392,13 @@ impl Markdown {
     }
 
     fn default_style_prefix(&self) -> JsString {
-        let Some(style) = &self.default_text_style else {
+        if self.default_text_style.is_none() {
             return JsString::default();
-        };
+        }
         if let Some(prefix) = self.default_style_prefix.borrow().as_ref() {
             return prefix.clone();
         }
-        let sentinel = "\u{0}";
-        let mut styled = JsString::from(sentinel);
-        if let Some(color) = &style.color {
-            styled = color(&styled);
-        }
-        if style.bold {
-            styled = self.theme.bold(&styled);
-        }
-        if style.italic {
-            styled = self.theme.italic(&styled);
-        }
-        if style.strikethrough {
-            styled = self.theme.strikethrough(&styled);
-        }
-        if style.underline {
-            styled = self.theme.underline(&styled);
-        }
-        let prefix = match styled.find(sentinel) {
-            Some(index) => styled.slice(0, index).clone(),
-            None => JsString::default(),
-        };
+        let prefix = self.style_prefix(&|text| self.apply_default_style(text));
         *self.default_style_prefix.borrow_mut() = Some(prefix.clone());
         prefix
     }

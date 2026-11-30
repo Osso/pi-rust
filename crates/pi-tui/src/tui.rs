@@ -1668,10 +1668,19 @@ impl TuiBase {
         self.retarget_overlay_pre_focus(entry);
         self.inner.overlay_stack.borrow_mut().remove(index);
         let component = entry.borrow().component.clone();
+        self.refocus_if_overlay_focused(entry, &component);
+        if self.inner.overlay_stack.borrow().is_empty() {
+            self.hide_terminal_cursor();
+        }
+        self.request_render(false);
+    }
+
+    /// Moves focus off `component` when it is focused: topmost visible overlay, else the entry's prior focus.
+    fn refocus_if_overlay_focused(&self, entry: &OverlayEntryRef, component: &ComponentRef) {
         let focused = self.get_focused_component();
         if focused
             .as_ref()
-            .is_some_and(|focused| same_component(focused, &component))
+            .is_some_and(|focused| same_component(focused, component))
         {
             let fallback = self
                 .get_topmost_visible_overlay()
@@ -1679,10 +1688,6 @@ impl TuiBase {
                 .or_else(|| entry.borrow().pre_focus.clone());
             self.set_focus(fallback);
         }
-        if self.inner.overlay_stack.borrow().is_empty() {
-            self.hide_terminal_cursor();
-        }
-        self.request_render(false);
     }
 
     fn set_overlay_hidden(&self, entry: &OverlayEntryRef, hidden: bool) {
@@ -1693,17 +1698,7 @@ impl TuiBase {
         let component = entry.borrow().component.clone();
         if hidden {
             self.clear_overlay_focus_restore_for(entry);
-            let focused = self.get_focused_component();
-            if focused
-                .as_ref()
-                .is_some_and(|focused| same_component(focused, &component))
-            {
-                let fallback = self
-                    .get_topmost_visible_overlay()
-                    .map(|top| top.borrow().component.clone())
-                    .or_else(|| entry.borrow().pre_focus.clone());
-                self.set_focus(fallback);
-            }
+            self.refocus_if_overlay_focused(entry, &component);
         } else {
             let non_capturing = entry
                 .borrow()
