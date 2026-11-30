@@ -8238,10 +8238,12 @@ impl InteractiveMode {
             }
         }
 
-        if self.submit_pending_compaction_summary_edit(&text)? {
+        // Frozen `routePlainTextSubmission`: only plain text edits a summary or steers a child.
+        let is_plain_text = !text.starts_with('/') && !text.starts_with('!');
+        if is_plain_text && self.submit_pending_compaction_summary_edit(&text)? {
             return Ok(());
         }
-        if self.submit_selected_agent_steering(&text, &submitted_text).await? {
+        if is_plain_text && self.submit_selected_agent_steering(&text, &submitted_text).await? {
             return Ok(());
         }
 
@@ -8496,42 +8498,13 @@ impl InteractiveMode {
             value if value == "quit" => self.shutdown_requested.set(true),
             value if value == "arminsayshi" => self.handle_armin_says_hi(),
             value if value == "dementedelves" => self.handle_demented_delves(),
-            _ => return self.handle_extension_or_template_command(name, args).await,
+            // Extension commands and templates reach `session.prompt` like ordinary text.
+            _ => return Ok(false),
         }
         if !clears_before {
             self.clear_editor()?;
         }
         Ok(true)
-    }
-
-    async fn handle_extension_or_template_command(
-        &self,
-        name: &JsString,
-        args: &JsString,
-    ) -> Result<bool, CallbackError> {
-        if self.session().extension_runner().get_command(name).is_some() {
-            let text = if args.is_empty() {
-                js_format!("/{}", name)
-            } else {
-                js_format!("/{} {}", name, args)
-            };
-            self.clear_editor()?;
-            if let Err(error) = self.session().prompt(&text, PromptOptions::default()).await {
-                self.show_error(error.message());
-            }
-            return Ok(true);
-        }
-        let templates = self.session().prompt_templates();
-        if let Some(template) = templates.into_iter().find(|template| &template.name == name) {
-            let expanded =
-                crate::core::prompt_templates::expand_prompt_template(&js_format!("/{} {}", name, args), &[template]);
-            self.clear_editor()?;
-            if let Err(error) = self.session().prompt(&expanded, PromptOptions::default()).await {
-                self.show_error(error.message());
-            }
-            return Ok(true);
-        }
-        Ok(false)
     }
 
     fn steering_mode(&self) -> SteeringMode {
@@ -9240,18 +9213,16 @@ impl InteractiveMode {
     async fn submit_streaming_prompt(&self, text: &JsString, behavior: StreamingBehavior) -> Result<(), CallbackError> {
         self.add_submitted_text_to_history(text)?;
         self.editor().borrow_mut().set_text(&JsString::default())?;
-        if let Err(error) = self
-            .session()
-            .prompt(
-                text,
-                PromptOptions {
-                    streaming_behavior: Some(behavior),
-                    ..PromptOptions::default()
-                },
-            )
-            .await
-        {
-            self.show_error(error.message());
+        let session = self.session();
+        let options = PromptOptions {
+            streaming_behavior: Some(behavior),
+            ..PromptOptions::default()
+        };
+        // Frozen `cleanupReferencedIn(text, session)` after a successful submission.
+        match session.prompt(text, options).await {
+            Ok(()) if session.is_streaming() => self.defer_clipboard_temp_file_cleanup(&session, text),
+            Ok(()) => self.clipboard_temp_files.borrow_mut().cleanup_referenced_in(text),
+            Err(error) => self.show_error(error.message()),
         }
         self.update_pending_messages_display();
         self.ui.request_render();
@@ -16919,6 +16890,73 @@ mod ui_tests {
                     suggestions(Rc::clone(&provider), "/solo").await,
                     [JsString::from("solo")]
                 );
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    /// Frozen submit has no template intercept: a template entered while streaming reaches
+    /// `session.prompt` with `steer`, which expands and queues it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn streaming_template_submission_is_steered() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, faux, _temp) =
+                    build_mode_with_loader(autocomplete_shadow_loader().await, None).await;
+                let mut events = start(&mode).await;
+                let entered = Arc::new(tokio::sync::Notify::new());
+                let release = Arc::new(tokio::sync::Notify::new());
+                let first_entered = Arc::clone(&entered);
+                let first_release = Arc::clone(&release);
+                faux.set_responses(vec![
+                    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+                        let entered = Arc::clone(&first_entered);
+                        let release = Arc::clone(&first_release);
+                        Box::pin(async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            Ok(faux_assistant_message("Working", Default::default()))
+                        })
+                    })),
+                    faux_assistant_message("Steered", Default::default()).into(),
+                ]);
+                let session = mode.session();
+                let initial =
+                    tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .expect("initial response should start");
+
+                let submit_mode = Rc::clone(&mode);
+                let submission = tokio::task::spawn_local(async move { submit_mode.submit("/solo".into()).await });
+                pump(&mode, &mut events, &terminal, |_| submission.is_finished()).await;
+                submission.await.expect("submission task").unwrap();
+                assert!(!chat_text(&mode).contains("Agent is already processing"));
+
+                release.notify_one();
+                tokio::time::timeout(Duration::from_secs(5), initial)
+                    .await
+                    .expect("agent run should settle")
+                    .expect("prompt task")
+                    .expect("prompt result");
+                let user_texts: Vec<JsString> = mode
+                    .session()
+                    .messages()
+                    .into_iter()
+                    .filter_map(|message| match message {
+                        pi_agent_core::agent::AgentMessage::User(user) => match user.content {
+                            pi_ai::types::UserContent::Text(text) => Some(text),
+                            pi_ai::types::UserContent::Blocks(blocks) => {
+                                blocks.into_iter().find_map(|block| match block {
+                                    pi_ai::types::TextOrImageContent::Text(text) => Some(text.text),
+                                    pi_ai::types::TextOrImageContent::Image(_) => None,
+                                })
+                            }
+                        },
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(user_texts, [JsString::from("start"), JsString::from("template")]);
                 mode.stop().unwrap();
             })
             .await;
