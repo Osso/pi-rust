@@ -1318,7 +1318,7 @@ pub fn create_interactive_tui(options: InteractiveTuiOptions) -> Renderer {
     ))
 }
 
-/// Stable TUI handle used by components while the mode replaces the renderer.
+/// Stable TUI handle shared by the mode and its components.
 pub struct InteractiveTuiHandle {
     renderer: RefCell<Renderer>,
 }
@@ -1342,10 +1342,6 @@ impl InteractiveTuiHandle {
         Rc::new(Self {
             renderer: RefCell::new(renderer),
         })
-    }
-
-    pub fn replace_renderer(&self, renderer: Renderer) {
-        *self.renderer.borrow_mut() = renderer;
     }
 
     pub fn terminal(&self) -> Rc<RefCell<dyn Terminal>> {
@@ -3147,7 +3143,6 @@ pub struct InteractiveMode {
     pending_compaction_summary_edit_id: RefCell<Option<JsString>>,
     live_compaction_display: RefCell<Option<LiveCompactionDisplay>>,
     active_session_selector: RefCell<Option<Rc<tokio::sync::Mutex<SessionSelectorComponent>>>>,
-    active_selector_dispose: RefCell<Option<Rc<dyn Fn()>>>,
     active_bash_components: RefCell<Vec<ComponentRef>>,
     pending_bash_components: RefCell<Vec<ComponentRef>>,
     active_daxnuts_animations: RefCell<Vec<Rc<RefCell<DaxnutsComponent>>>>,
@@ -3444,7 +3439,6 @@ impl InteractiveMode {
             pending_compaction_summary_edit_id: RefCell::new(None),
             live_compaction_display: RefCell::new(None),
             active_session_selector: RefCell::new(None),
-            active_selector_dispose: RefCell::new(None),
             active_bash_components: RefCell::new(Vec::new()),
             pending_bash_components: RefCell::new(Vec::new()),
             active_daxnuts_animations: RefCell::new(Vec::new()),
@@ -7056,7 +7050,6 @@ impl InteractiveMode {
 
     /// `InteractiveMode.stop`: releases the session subscription and stops the TUI.
     pub fn stop(&self) -> Result<(), CallbackError> {
-        self.dispose_active_selector();
         if self.settings(|settings| settings.get_show_terminal_progress()) {
             self.ui.terminal().borrow_mut().set_progress(false);
         }
@@ -7122,14 +7115,6 @@ impl InteractiveMode {
         self.stop()
             .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
         std::process::exit(1);
-    }
-
-    /// `disposeActiveSelector`: runs the active selector's dispose hook.
-    fn dispose_active_selector(&self) {
-        let dispose = self.active_selector_dispose.borrow_mut().take();
-        if let Some(dispose) = dispose {
-            dispose();
-        }
     }
 
     /// `clearExtensionTerminalInputListeners`: unsubscribes every listener the
@@ -7483,21 +7468,6 @@ fn spawn_signal_handlers(mode: &Rc<InteractiveMode>) -> Vec<tokio::task::JoinHan
 #[cfg(not(unix))]
 fn spawn_signal_handlers(_mode: &Rc<InteractiveMode>) -> Vec<tokio::task::JoinHandle<()>> {
     Vec::new()
-}
-
-/// Runs interactive mode on a local task set.
-pub async fn run_interactive_mode(
-    runtime: AgentSessionRuntime,
-    options: InteractiveModeOptions,
-    terminal: Option<Rc<RefCell<dyn Terminal>>>,
-) -> Result<(), CallbackError> {
-    let local = tokio::task::LocalSet::new();
-    local
-        .run_until(async move {
-            let mode = InteractiveMode::new(runtime, options, terminal).await?;
-            mode.run().await
-        })
-        .await
 }
 
 fn json_string(object: &JsObject, key: &JsString) -> JsString {
@@ -13491,7 +13461,7 @@ impl InteractiveMode {
     }
 
     fn handle_agent_start_display(&self) {
-        self.clear_pending_tools();
+        self.clear_pending_tool_components();
         self.interaction.executing_tool_names.borrow_mut().clear();
         self.interaction.executing_tool_started_at.borrow_mut().clear();
         self.stop_tool_waiting_timer_if_idle();
@@ -13561,7 +13531,7 @@ impl InteractiveMode {
                     );
                 }
             }
-            self.clear_pending_tools();
+            self.clear_pending_tool_components();
             self.interaction.executing_tool_names.borrow_mut().clear();
             self.interaction.executing_tool_started_at.borrow_mut().clear();
             self.stop_tool_waiting_timer_if_idle();
@@ -13769,7 +13739,7 @@ impl InteractiveMode {
         self.stop_working_loader();
         crate::modes::interactive::working_editor::clear_working_editor(&mut *self.editor().borrow_mut());
         self.discard_streaming_component();
-        self.clear_pending_tools();
+        self.clear_pending_tool_components();
         self.ui.request_render();
     }
 
@@ -14006,10 +13976,6 @@ impl InteractiveMode {
             .borrow_mut()
             .set_expanded(self.tool_output_expanded.get());
         component_value
-    }
-
-    fn clear_pending_tools(&self) {
-        self.pending_tools.borrow_mut().clear();
     }
 
     fn notify_response_complete(&self) {

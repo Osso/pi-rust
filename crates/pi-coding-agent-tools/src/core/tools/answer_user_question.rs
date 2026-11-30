@@ -34,12 +34,6 @@ pub struct AnswerUserQuestionToolInput {
     pub answer: JsString,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct AnswerUserQuestionToolDetails {
-    pub id: f64,
-    pub answer: JsString,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteUserQuestionSupervisor {
     pub session_id: JsString,

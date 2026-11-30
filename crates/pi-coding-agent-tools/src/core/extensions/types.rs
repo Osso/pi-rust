@@ -86,8 +86,6 @@ pub type HandlerHandle<E, R> = Arc<dyn Handler<E, R> + Send + Sync>;
 
 pub type CompactCompleteCallback = Arc<dyn Fn(&CompactionResult) -> Result<(), CallbackError> + Send + Sync>;
 pub type CompactErrorCallback = Arc<dyn Fn(&CallbackError) -> Result<(), CallbackError> + Send + Sync>;
-pub type StrCallback = Arc<dyn Fn(&str) + Send + Sync>;
-pub type JsStringCallback = Arc<dyn Fn(&JsString) + Send + Sync>;
 pub type SessionSetupCallback =
     Arc<dyn Fn(SharedSessionManager) -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync>;
 pub type WithSessionCallback =
@@ -859,12 +857,6 @@ pub enum ExtensionMode {
     Print,
 }
 
-/// Model registry surface exposed to extensions.
-pub type ExtensionModelRegistry = ModelRegistry;
-
-/// `ScopedModel`: a model plus an optional explicit thinking-level suffix.
-pub type ScopedModelView = ScopedModel;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionTransitionResult {
     pub cancelled: bool,
@@ -913,9 +905,6 @@ pub struct NavigateTreeOptions {
 pub struct SwitchSessionOptions {
     pub with_session: Option<WithSessionCallback>,
 }
-
-/// Read-only footer data available to extension contexts.
-pub type ExtensionFooterDataProvider = FooterDataProvider;
 
 /// Live runner state backing every [`ExtensionContext`] member.
 ///
@@ -3173,9 +3162,6 @@ pub struct ExtensionError {
 /// Extension provider configuration input, shared with the model runtime.
 pub type ProviderConfig = ProviderConfigInput;
 
-/// Extension OAuth registration config, shared with the model runtime.
-pub type ProviderOAuthConfig = crate::core::model_registry::ExtensionOAuthConfig;
-
 /// Provider model entry; Rust models carry their full shape.
 pub type ProviderModelConfig = Model;
 
@@ -3286,9 +3272,6 @@ pub struct ProviderActions {
 /// Commands owned by the runtime, addressable like extension prompt commands.
 pub type InternalCommandHandler =
     Arc<dyn Fn(JsString, ExtensionCommandContext) -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync>;
-
-/// Custom provider stream handler registered by `registerProvider`.
-pub type ProviderStreamSimple = crate::core::model_registry::StreamSimpleFn;
 
 /// Event bus wrapper enforcing the stale-runtime check.
 #[derive(Clone)]
@@ -3969,15 +3952,6 @@ pub struct ExtensionExecOptions {
     pub timeout: Option<u64>,
     pub cwd: Option<JsString>,
 }
-
-/// Re-exported sandbox scope name for command contexts.
-pub type ExtensionSandboxProfileScope = SandboxProfileScope;
-
-/// Re-exported session entry union for event payloads.
-pub type ExtensionSessionEntry = SessionEntry;
-
-/// Re-exported custom entry for renderers.
-pub type ExtensionCustomEntry = CustomEntry;
 
 /// Preserve standalone tool-definition inference (`defineTool`).
 pub fn define_tool(tool: ToolDefinition) -> ToolDefinition {

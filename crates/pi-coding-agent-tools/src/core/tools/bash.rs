@@ -1447,7 +1447,7 @@ fn result_from_terminal_bash_agent(
         return Err(ToolError::new(format!(
             "timeout:{}",
             timeout
-                .map(format_timeout_seconds)
+                .map(js_number_to_string)
                 .unwrap_or_else(|| "undefined".to_owned())
         )));
     }
@@ -1459,10 +1459,6 @@ fn result_from_terminal_bash_agent(
         }),
         detached: None,
     })
-}
-
-fn format_timeout_seconds(timeout: f64) -> String {
-    js_number_to_string(timeout)
 }
 
 #[derive(Default)]
@@ -1631,7 +1627,7 @@ fn result_from_foreground_bash_completion(
         return Err(ToolError::new(format!(
             "timeout:{}",
             timeout
-                .map(format_timeout_seconds)
+                .map(js_number_to_string)
                 .unwrap_or_else(|| "undefined".to_owned())
         )));
     }
