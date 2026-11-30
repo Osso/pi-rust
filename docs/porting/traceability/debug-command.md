@@ -38,3 +38,5 @@ Rust: `crates/pi-coding-agent/src/cli/debug_command.rs`.
 No current-pin CLI discrepancy remains. The added JavaScript guard applies only to a direct call with an array that violates the declared `string[]` contract; Rust's `&[String]` API cannot express that input.
 
 **FIXED (pre-existing Rust parity bug):** `attach_debug_repl` joined its stdin-copy thread after socket close and socket error, while TypeScript cleans up and resolves/rejects without waiting for stdin EOF. The new process-lifetime test failed after 2.00 seconds before the fix and passes in 0.01 seconds after it (`/tmp/pi-rust-repin2/cli-console/debug-live-red2.log`, `/tmp/pi-rust-repin2/cli-console/debug-live-final.log`).
+- Bug-hunt fix (w28): only the first socket chunk can carry the handshake rejection (frozen `socket.once("data")`); a later REPL error is output. Test `a_later_evaluation_error_is_repl_output_not_a_rejection`.
+- Recorded gap (w28): after the socket closes the stdin forwarder thread stays blocked on stdin until EOF/next line (frozen unpipes); the stock CLI exits right after attach.

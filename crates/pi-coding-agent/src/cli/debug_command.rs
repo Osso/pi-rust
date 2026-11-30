@@ -190,15 +190,17 @@ where
 {
     let mut buffer = [0_u8; SOCKET_READ_BUFFER_SIZE];
     let mut rejection = None;
+    // Frozen `socket.once("data")`: only the first chunk can carry the handshake rejection.
+    let mut first_chunk = true;
     loop {
         match socket.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => {
-                if rejection.is_none()
-                    && let Ok(text) = std::str::from_utf8(&buffer[..read])
-                    && text.starts_with("Debug attachment rejected: ")
-                {
-                    rejection = Some(JsString::from(text.trim()));
+                if std::mem::take(&mut first_chunk) {
+                    let text = String::from_utf8_lossy(&buffer[..read]);
+                    if text.starts_with("Debug attachment rejected: ") {
+                        rejection = Some(JsString::from(text.trim()));
+                    }
                 }
                 let _ = output.write_all(&buffer[..read]);
                 let _ = output.flush();
@@ -312,6 +314,44 @@ mod tests {
 
         assert_eq!(result, Err("Debug attachment rejected: session mismatch".into()));
         assert_eq!(output, b"Debug attachment rejected: session mismatch\n");
+    }
+
+    #[test]
+    fn a_later_evaluation_error_is_repl_output_not_a_rejection() {
+        let unique = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("pi-debug-later-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let socket_path = directory.join("debug.sock");
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _handshake = read_line(&mut socket);
+            socket.write_all(b"pi> ").unwrap();
+            let _command = read_line(&mut socket);
+            socket
+                .write_all(b"Debug attachment rejected: test error\npi> ")
+                .unwrap();
+        });
+        let (input_reader, mut input_writer) = UnixStream::pair().unwrap();
+        input_writer
+            .write_all(b"throw \"Debug attachment rejected: test error\"\n")
+            .unwrap();
+        let mut output = Vec::new();
+        let result = attach_debug_repl_with_io(
+            &JsString::from(socket_path.display().to_string()),
+            &JsString::from("session-1"),
+            input_reader,
+            &mut output,
+        );
+        drop(input_writer);
+        server.join().unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(output, b"pi> Debug attachment rejected: test error\npi> ");
     }
 
     fn read_line(socket: &mut UnixStream) -> Vec<u8> {
