@@ -787,12 +787,15 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
                     .and_then(pi_js_compat::js_json::JsValue::as_string),
                 Some(&"local".into())
             );
+            let answer = response
+                .get("answers")
+                .and_then(|answers| answers.get("Answered here?"))
+                .expect("local answer is stored");
             assert_eq!(
-                response
-                    .get("answers")
-                    .and_then(|answers| answers.get("Answered here?")),
+                answer.get("answer"),
                 Some(&pi_js_compat::js_json::JsValue::String("Yes".into()))
             );
+            assert_eq!(answer.get("reason"), Some(&JsValue::String("".into())));
         }
         drop(client);
         drop(inbox);
