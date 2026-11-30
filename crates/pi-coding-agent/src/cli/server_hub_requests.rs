@@ -84,9 +84,7 @@ pub fn create_local_hub_request(state: &Arc<ServerState>) -> Option<HubRequest> 
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_mut()
         .map(|hub| hub.add_client(Arc::clone(&send)));
-    let Some(hub_client) = hub_client else {
-        return None;
-    };
+    let hub_client = hub_client?;
     let client = Arc::new(Mutex::new(Client {
         send,
         attachments: Mutex::new(IndexMap::new()),
@@ -194,7 +192,7 @@ impl LinkRequester {
             );
         write(JsValue::object([
             ("type", JsValue::String("link_request".into())),
-            ("frame", JsValue::Object(frame.clone()).into()),
+            ("frame", JsValue::Object(frame.clone())),
         ]));
         Box::pin(async move {
             receiver
@@ -287,16 +285,15 @@ impl LinkRequestHandler {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .hub_client
             .clone();
-        if let Some(hub_client) = hub_client {
-            if let Some(hub) = self
+        if let Some(hub_client) = hub_client
+            && let Some(hub) = self
                 .state
                 .hub
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .as_mut()
-            {
-                hub.remove_client(&hub_client);
-            }
+        {
+            hub.remove_client(&hub_client);
         }
     }
 }

@@ -88,7 +88,7 @@ pub fn find_compaction_tail(path: &JsString) -> Result<Option<CompactionTail>, J
         .enumerate()
         .filter(|(_, id)| first_kept.contains_key(*id))
         .map(|(index, _)| index)
-        .last();
+        .next_back();
     let Some(compaction_index) = compaction_index else {
         return Ok(None);
     };

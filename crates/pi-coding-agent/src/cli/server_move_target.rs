@@ -120,9 +120,7 @@ fn target_path_for(file: &MovedFile) -> Result<JsString, JsString> {
     if !Path::new(&encode_node_utf8(&aliases.0)).exists() && !Path::new(&encode_node_utf8(&aliases.1)).exists() {
         return Ok(named);
     }
-    let timestamp = crate::utils::iso_time::now_iso_string()
-        .replace(':', "-")
-        .replace('.', "-");
+    let timestamp = crate::utils::iso_time::now_iso_string().replace([':', '.'], "-");
     let suffix = if file.source_path.ends_with(ARCHIVED_SESSION_SUFFIX) {
         ".jsonl.zst"
     } else {

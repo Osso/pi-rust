@@ -54,6 +54,20 @@ struct TransferFile {
     read_path: JsString,
 }
 
+struct MoveSetup {
+    from_host_id: JsString,
+    request_args: MoveRequest,
+    request: HubRequest,
+    session: MovingSession,
+    plan: MovePlan,
+}
+
+struct MoveCompletion {
+    folder_message: JsString,
+    target_session_path: JsString,
+    older_history: OlderHistory,
+}
+
 fn error(code: &str, message: impl Into<JsString>) -> MoveError {
     MoveError::new(code, message)
 }
@@ -182,7 +196,7 @@ async fn assert_idle(session: &MovingSession, worker: Option<&SharedWorker>) -> 
     if !subagents.is_empty() {
         reasons.push(pi_js_compat::js_format!(
             "sub-agents are running: {}",
-            JsString::join(&agent_names(&subagents), ", ")
+            JsString::join(agent_names(&subagents), ", ")
         ));
     }
     if !background.is_empty() {
@@ -492,7 +506,7 @@ async fn move_files(
     result
 }
 
-async fn execute_move(context: &mut CommandContext<'_>) -> Result<(), MoveError> {
+async fn plan_move_request(context: &CommandContext<'_>) -> Result<MoveSetup, MoveError> {
     let from_host_id = context
         .state
         .hub
@@ -518,130 +532,201 @@ async fn execute_move(context: &mut CommandContext<'_>) -> Result<(), MoveError>
         .get(&request_args.session_id)
         .cloned();
     let plan = plan_move(&session, worker.as_ref(), &request, &request_args.to_host_id).await?;
-    let id = session_id(&session);
-    let name = session.summary.get("name").cloned().unwrap_or(JsValue::Null);
+    Ok(MoveSetup {
+        from_host_id,
+        request_args,
+        request,
+        session,
+        plan,
+    })
+}
+
+fn describe_move(setup: &MoveSetup) -> JsObject {
+    let id = session_id(&setup.session);
     let mut described = JsObject::new();
-    described.insert("sessionId".into(), JsValue::String(id.clone()));
-    described.insert("name".into(), name);
-    described.insert("fromHostId".into(), JsValue::String(from_host_id.clone()));
-    described.insert("toHostId".into(), JsValue::String(request_args.to_host_id.clone()));
-    described.insert("cwd".into(), JsValue::String(session.cwd.clone()));
+    described.insert("sessionId".into(), JsValue::String(id));
+    described.insert(
+        "name".into(),
+        setup.session.summary.get("name").cloned().unwrap_or(JsValue::Null),
+    );
+    described.insert("fromHostId".into(), JsValue::String(setup.from_host_id.clone()));
+    described.insert(
+        "toHostId".into(),
+        JsValue::String(setup.request_args.to_host_id.clone()),
+    );
+    described.insert("cwd".into(), JsValue::String(setup.session.cwd.clone()));
     described.insert(
         "mode".into(),
         JsValue::String(
-            match plan.mode {
+            match setup.plan.mode {
                 MoveMode::Full => "full",
                 MoveMode::Tail => "tail",
             }
             .into(),
         ),
     );
-    described.insert("bytes".into(), JsValue::Number(plan.bytes as f64));
-    described.insert("folder".into(), folder_plan_to_frame(&plan.folder));
-    if request_args.dry_run {
+    described.insert("bytes".into(), JsValue::Number(setup.plan.bytes as f64));
+    described.insert("folder".into(), folder_plan_to_frame(&setup.plan.folder));
+    if setup.request_args.dry_run {
         described.insert("dryRun".into(), JsValue::Bool(true));
-        context.respond(JsValue::Object(described));
-        return Ok(());
     }
-    let folder_result = target_call(
-        &request,
-        &request_args.to_host_id,
+    described
+}
+
+async fn send_target_folder_request(setup: &MoveSetup) -> Result<JsString, MoveError> {
+    let result = target_call(
+        &setup.request,
+        &setup.request_args.to_host_id,
         "prepare_cwd",
         [
-            ("cwd".into(), JsValue::String(session.cwd.clone())),
-            ("plan".into(), folder_plan_to_frame(&plan.folder)),
+            ("cwd".into(), JsValue::String(setup.session.cwd.clone())),
+            ("plan".into(), folder_plan_to_frame(&setup.plan.folder)),
         ],
     )
     .await?;
-    let folder_message = folder_result
+    Ok(result
         .get("message")
         .map(pi_js_compat::js_json::to_js_string)
         .and_then(Result::ok)
-        .unwrap_or_else(|| "undefined".into());
+        .unwrap_or_else(|| "undefined".into()))
+}
+
+async fn stop_source_worker(context: &CommandContext<'_>, setup: &MoveSetup) -> Result<(), MoveError> {
     let worker = context
         .state
         .workers
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&id)
+        .get(&session_id(&setup.session))
         .cloned();
-    assert_idle(&session, worker.as_ref()).await?;
+    assert_idle(&setup.session, worker.as_ref()).await?;
     if let Some(worker) = worker {
         end_worker(&worker, context.state)
             .await
             .map_err(|cause| error("move_failed", cause))?;
     }
-    let archived_path = session.session_path.clone() + ARCHIVED_SESSION_SUFFIX;
+    Ok(())
+}
+
+async fn move_and_archive_transcripts(setup: &MoveSetup) -> Result<(JsString, OlderHistory), MoveError> {
+    let id = session_id(&setup.session);
+    let archived_path = setup.session.session_path.clone() + ARCHIVED_SESSION_SUFFIX;
     let older_history = OlderHistory {
-        host_id: from_host_id.clone(),
-        session_id: id.clone(),
-        session_path: archived_path.clone(),
+        host_id: setup.from_host_id.clone(),
+        session_id: id,
+        session_path: archived_path,
     };
-    let target_session_path =
-        move_files(&request, &request_args.to_host_id, &session, plan.mode, &older_history).await?;
+    let target_session_path = move_files(
+        &setup.request,
+        &setup.request_args.to_host_id,
+        &setup.session,
+        setup.plan.mode,
+        &older_history,
+    )
+    .await?;
     let db = control_db_path().map_err(|cause| error("move_failed", cause.message().clone()))?;
-    if let Err(error_value) = archive_persisted_session(&db, &session.session_path) {
+    if let Err(error_value) = archive_persisted_session(&db, &setup.session.session_path) {
         return Err(error(
             "archive_failed",
             pi_js_compat::js_format!(
                 "The session is on {} now, but archiving it on {} failed: {}",
-                request_args.to_host_id,
-                from_host_id,
+                setup.request_args.to_host_id,
+                setup.from_host_id,
                 error_value.message()
             ),
         ));
     }
+    Ok((target_session_path, older_history))
+}
+
+async fn transfer_and_archive_session(
+    context: &CommandContext<'_>,
+    setup: &MoveSetup,
+) -> Result<MoveCompletion, MoveError> {
+    let folder_message = send_target_folder_request(setup).await?;
+    stop_source_worker(context, setup).await?;
+    let (target_session_path, older_history) = move_and_archive_transcripts(setup).await?;
     context.publish_updates();
+    Ok(MoveCompletion {
+        folder_message,
+        target_session_path,
+        older_history,
+    })
+}
+
+fn simple_folder_completion(action: &str, message: JsString) -> JsValue {
+    JsValue::object([
+        ("action", JsValue::String(action.into())),
+        ("message", JsValue::String(message)),
+    ])
+}
+
+fn folder_completion_frame(folder: &FolderPlan, message: JsString) -> JsValue {
+    match folder {
+        FolderPlan::Existing => simple_folder_completion("existing", message),
+        FolderPlan::Create => simple_folder_completion("create", message),
+        FolderPlan::Clone {
+            origin,
+            branch,
+            repo_path,
+        } => JsValue::object([
+            ("action", JsValue::String("clone".into())),
+            ("origin", JsValue::String(origin.clone())),
+            ("branch", JsValue::String(branch.clone())),
+            ("repoPath", JsValue::String(repo_path.clone())),
+            ("message", JsValue::String(message)),
+        ]),
+        FolderPlan::Worktree {
+            origin,
+            branch,
+            repo_path,
+            worktree_path,
+        } => JsValue::object([
+            ("action", JsValue::String("worktree".into())),
+            ("origin", JsValue::String(origin.clone())),
+            ("branch", JsValue::String(branch.clone())),
+            ("repoPath", JsValue::String(repo_path.clone())),
+            ("worktreePath", JsValue::String(worktree_path.clone())),
+            ("message", JsValue::String(message)),
+        ]),
+    }
+}
+
+fn append_move_completion(described: &mut JsObject, setup: &MoveSetup, completion: MoveCompletion) {
     described.insert(
         "folder".into(),
-        match plan.folder {
-            FolderPlan::Existing => JsValue::object([
-                ("action", JsValue::String("existing".into())),
-                ("message", JsValue::String(folder_message)),
-            ]),
-            FolderPlan::Create => JsValue::object([
-                ("action", JsValue::String("create".into())),
-                ("message", JsValue::String(folder_message)),
-            ]),
-            FolderPlan::Clone {
-                origin,
-                branch,
-                repo_path,
-            } => JsValue::object([
-                ("action", JsValue::String("clone".into())),
-                ("origin", JsValue::String(origin)),
-                ("branch", JsValue::String(branch)),
-                ("repoPath", JsValue::String(repo_path)),
-                ("message", JsValue::String(folder_message)),
-            ]),
-            FolderPlan::Worktree {
-                origin,
-                branch,
-                repo_path,
-                worktree_path,
-            } => JsValue::object([
-                ("action", JsValue::String("worktree".into())),
-                ("origin", JsValue::String(origin)),
-                ("branch", JsValue::String(branch)),
-                ("repoPath", JsValue::String(repo_path)),
-                ("worktreePath", JsValue::String(worktree_path)),
-                ("message", JsValue::String(folder_message)),
-            ]),
-        },
+        folder_completion_frame(&setup.plan.folder, completion.folder_message),
     );
-    described.insert("targetSessionPath".into(), JsValue::String(target_session_path));
-    described.insert("archivedOn".into(), JsValue::String(from_host_id));
-    described.insert("archivedPath".into(), JsValue::String(archived_path));
-    if matches!(plan.mode, MoveMode::Tail) {
+    described.insert(
+        "targetSessionPath".into(),
+        JsValue::String(completion.target_session_path),
+    );
+    described.insert("archivedOn".into(), JsValue::String(setup.from_host_id.clone()));
+    described.insert(
+        "archivedPath".into(),
+        JsValue::String(completion.older_history.session_path.clone()),
+    );
+    if matches!(setup.plan.mode, MoveMode::Tail) {
         described.insert(
             "olderHistory".into(),
             JsValue::object([
-                ("hostId", JsValue::String(older_history.host_id)),
-                ("sessionId", JsValue::String(older_history.session_id)),
-                ("sessionPath", JsValue::String(older_history.session_path)),
+                ("hostId", JsValue::String(completion.older_history.host_id)),
+                ("sessionId", JsValue::String(completion.older_history.session_id)),
+                ("sessionPath", JsValue::String(completion.older_history.session_path)),
             ]),
         );
     }
+}
+
+async fn execute_move(context: &mut CommandContext<'_>) -> Result<(), MoveError> {
+    let setup = plan_move_request(context).await?;
+    let mut described = describe_move(&setup);
+    if setup.request_args.dry_run {
+        context.respond(JsValue::Object(described));
+        return Ok(());
+    }
+    let completion = transfer_and_archive_session(context, &setup).await?;
+    append_move_completion(&mut described, &setup, completion);
     context.respond(JsValue::Object(described));
     Ok(())
 }
