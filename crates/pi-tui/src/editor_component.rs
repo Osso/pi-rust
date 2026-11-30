@@ -7,6 +7,8 @@ use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_json::JsString;
 
 use std::rc::Rc;
+use std::task::{Context, Poll};
+use std::time::Instant;
 
 use crate::autocomplete::AutocompleteProvider;
 use crate::components::loader::LoaderIndicatorOptions;
@@ -77,6 +79,15 @@ pub trait EditorComponent: Component {
 
     fn set_autocomplete_provider(&mut self, _provider: Rc<dyn AutocompleteProvider>) {}
 
+    /// Rust-only driver hooks for editors with asynchronous autocomplete.
+    fn next_autocomplete_poll_at(&self, _now: Instant) -> Option<Instant> {
+        None
+    }
+
+    fn poll_autocomplete_request(&mut self, _cx: &mut Context<'_>) -> Poll<()> {
+        Poll::Ready(())
+    }
+
     fn set_border_color(&mut self, _border_color: StyleFn) {}
 
     fn set_padding_x(&mut self, _padding: usize) {}
@@ -124,6 +135,14 @@ impl EditorComponent for crate::components::editor::Editor {
 
     fn set_autocomplete_provider(&mut self, provider: Rc<dyn AutocompleteProvider>) {
         crate::components::editor::Editor::set_autocomplete_provider(self, provider);
+    }
+
+    fn next_autocomplete_poll_at(&self, now: Instant) -> Option<Instant> {
+        crate::components::editor::Editor::next_autocomplete_poll_at(self, now)
+    }
+
+    fn poll_autocomplete_request(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        crate::components::editor::Editor::poll_autocomplete_request(self, cx)
     }
 
     fn set_border_color(&mut self, border_color: StyleFn) {

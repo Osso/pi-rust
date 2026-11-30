@@ -1,6 +1,8 @@
 //! Ported from `coding-agent/src/modes/interactive/components/custom-editor.ts`.
 
 use std::rc::Rc;
+use std::task::{Context, Poll};
+use std::time::Instant;
 
 use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsString, JsValue as Value, encode_node_utf8, parse_lossless};
@@ -344,6 +346,14 @@ impl pi_tui::EditorComponent for CustomEditor {
 
     fn set_autocomplete_provider(&mut self, provider: Rc<dyn pi_tui::autocomplete::AutocompleteProvider>) {
         self.editor.set_autocomplete_provider(provider);
+    }
+
+    fn next_autocomplete_poll_at(&self, now: Instant) -> Option<Instant> {
+        self.editor.next_autocomplete_poll_at(now)
+    }
+
+    fn poll_autocomplete_request(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        self.editor.poll_autocomplete_request(cx)
     }
 
     fn set_border_color(&mut self, border_color: pi_tui::components::text::StyleFn) {

@@ -1832,6 +1832,19 @@ impl Focusable for AnyEditorHandle {
     }
 }
 
+/// Drive the editor's due autocomplete request without keeping a RefCell borrow while waiting.
+async fn drive_autocomplete(editor: Rc<RefCell<dyn EditorComponent>>) {
+    let now = Instant::now();
+    let deadline = editor.borrow().next_autocomplete_poll_at(now);
+    let Some(deadline) = deadline else {
+        return std::future::pending().await;
+    };
+    if deadline > now {
+        tokio::time::sleep_until(deadline.into()).await;
+    }
+    std::future::poll_fn(|cx| editor.borrow_mut().poll_autocomplete_request(cx)).await;
+}
+
 /// Callback receiving submitted main-loop input.
 pub type InputCallback = Rc<dyn Fn(JsString)>;
 
@@ -8060,6 +8073,19 @@ impl InteractiveMode {
         *self.unsubscribe.borrow_mut() = Some((session, id));
     }
 
+    async fn drive_editor_autocomplete(&self) {
+        let editor = self.editor();
+        let default: Rc<RefCell<dyn EditorComponent>> = self.default_editor.clone();
+        if Rc::ptr_eq(&editor, &default) {
+            drive_autocomplete(editor).await;
+            return;
+        }
+        tokio::select! {
+            _ = drive_autocomplete(editor) => {}
+            _ = drive_autocomplete(default) => {}
+        }
+    }
+
     /// Runs the interactive loop until shutdown.
     pub async fn run(self: Rc<Self>) -> Result<(), CallbackError> {
         self.bind_callbacks();
@@ -8108,6 +8134,7 @@ impl InteractiveMode {
                 Some(event) = event_receiver.recv() => {
                     self.handle_event(event).await;
                 }
+                _ = self.drive_editor_autocomplete() => {}
                 _ = tokio::time::sleep(Duration::from_millis(PARTIAL_UPDATE_RENDER_THROTTLE_MS)) => {}
             }
             self.ui.process_events();
@@ -16973,6 +17000,66 @@ mod ui_tests {
                 mode.stop().unwrap();
             }
         }).await;
+    }
+
+    async fn wait_for_terminal_text(terminal: &RefCell<CaptureTerminal>, text: &str) -> bool {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !terminal.borrow().output().contains(text) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_ok()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn interactive_loop_renders_slash_suggestions_and_completes_single_file() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, temp) = build_mode().await;
+                mode.settings_mut(|settings| settings.set_quiet_startup(true));
+                let file_name = "autocomplete-only.txt";
+                let attachment_name = "attachment-only.txt";
+                std::fs::write(temp.path().join(file_name), "fixture").unwrap();
+                std::fs::write(temp.path().join(attachment_name), "fixture").unwrap();
+                let run = tokio::task::spawn_local(Rc::clone(&mode).run());
+                assert!(wait_for_terminal_text(&terminal, "faux-1").await, "startup");
+
+                terminal.borrow_mut().send_input("/");
+                let slash_menu = wait_for_terminal_text(&terminal, "Open settings menu").await;
+
+                {
+                    let mut terminal = terminal.borrow_mut();
+                    terminal.send_input("\x1b");
+                    terminal.send_input("\x7f");
+                    terminal.send_input("autocomplete-on");
+                    terminal.send_input("\t");
+                }
+                let file_rendered = wait_for_terminal_text(&terminal, file_name).await;
+                let text = mode.editor().borrow().get_text().unwrap();
+
+                {
+                    let mut terminal = terminal.borrow_mut();
+                    terminal.send_input("\x03");
+                    terminal.send_input("@");
+                    terminal.send_input("attachment-on");
+                }
+                let attachment_menu = wait_for_terminal_text(&terminal, attachment_name).await;
+
+                mode.shutdown_requested.set(true);
+                tokio::time::timeout(Duration::from_secs(5), run)
+                    .await
+                    .expect("interactive shutdown")
+                    .expect("interactive task")
+                    .expect("interactive result");
+
+                assert_eq!(
+                    (slash_menu, file_rendered, text, attachment_menu),
+                    (true, true, JsString::from(file_name), true),
+                    "slash menu rendered, completed file rendered, editor text, attachment menu rendered"
+                );
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
