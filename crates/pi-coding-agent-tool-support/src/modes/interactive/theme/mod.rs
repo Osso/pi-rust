@@ -639,14 +639,7 @@ impl Theme {
 
     /// Border color callback for a thinking level.
     pub fn get_thinking_border_color(self: &Arc<Self>, level: ThinkingLevel) -> StyleFn {
-        let color = match level {
-            ThinkingLevel::Off => ThemeColor::ThinkingOff,
-            ThinkingLevel::Minimal => ThemeColor::ThinkingMinimal,
-            ThinkingLevel::Low => ThemeColor::ThinkingLow,
-            ThinkingLevel::Medium => ThemeColor::ThinkingMedium,
-            ThinkingLevel::High => ThemeColor::ThinkingHigh,
-            ThinkingLevel::XHigh | ThinkingLevel::Max | ThinkingLevel::Ultra => ThemeColor::ThinkingXhigh,
-        };
+        let color = thinking_border_theme_color(level);
         let theme = Arc::clone(self);
         Rc::new(move |text: &JsString| theme.fg(color, text))
     }
@@ -654,6 +647,18 @@ impl Theme {
     pub fn get_bash_mode_border_color(self: &Arc<Self>) -> StyleFn {
         let theme = Arc::clone(self);
         Rc::new(move |text: &JsString| theme.fg(ThemeColor::BashMode, text))
+    }
+}
+
+/// Theme color behind `getThinkingBorderColor(level)`.
+pub const fn thinking_border_theme_color(level: ThinkingLevel) -> ThemeColor {
+    match level {
+        ThinkingLevel::Off => ThemeColor::ThinkingOff,
+        ThinkingLevel::Minimal => ThemeColor::ThinkingMinimal,
+        ThinkingLevel::Low => ThemeColor::ThinkingLow,
+        ThinkingLevel::Medium => ThemeColor::ThinkingMedium,
+        ThinkingLevel::High => ThemeColor::ThinkingHigh,
+        ThinkingLevel::XHigh | ThinkingLevel::Max | ThinkingLevel::Ultra => ThemeColor::ThinkingXhigh,
     }
 }
 

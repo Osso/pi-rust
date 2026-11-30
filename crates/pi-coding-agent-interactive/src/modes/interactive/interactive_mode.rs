@@ -6581,11 +6581,12 @@ impl InteractiveMode {
         let color = if self.is_bash_mode.get() {
             ThemeColor::BashMode
         } else {
-            ThemeColor::Border
+            crate::modes::interactive::theme::thinking_border_theme_color(self.session().thinking_level())
         };
         let style: pi_tui::components::text::StyleFn =
             Rc::new(move |text: &JsString| with_theme(|theme| theme.fg(color, text)));
         self.editor().borrow_mut().set_border_color(style);
+        self.ui.request_render();
     }
 
     fn render_widgets(&self) {
@@ -22675,6 +22676,29 @@ mod ui_tests {
             "Compaction completed (anthropic/claude-sonnet-4-5)"
         );
         assert_eq!(format_compaction_source_log_message(None), "Compaction completed");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn editor_border_uses_the_session_thinking_level_color() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let border = |mode: &Rc<InteractiveMode>| {
+                    let style = mode.default_editor.borrow().get_border_color();
+                    style(&JsString::from("x"))
+                };
+                for level in [ThinkingLevel::Off, ThinkingLevel::High] {
+                    if mode.session().get_available_thinking_levels().contains(&level) {
+                        mode.session().set_thinking_level(level).unwrap();
+                    }
+                    let level = mode.session().thinking_level();
+                    mode.update_editor_border_color();
+                    let color = crate::modes::interactive::theme::thinking_border_theme_color(level);
+                    assert_eq!(border(&mode), with_theme(|theme| theme.fg(color, "x")), "{level:?}");
+                }
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
