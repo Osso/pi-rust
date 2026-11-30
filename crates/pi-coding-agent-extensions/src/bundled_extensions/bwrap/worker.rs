@@ -401,7 +401,7 @@ fn collect_grep_results(
             break;
         }
         if let Some(glob) = &options.glob
-            && !matches_glob(&relative_grep_path(file_path, options), glob)?
+            && !matches_glob(relative_grep_path(file_path, options), glob)?
         {
             continue;
         }
