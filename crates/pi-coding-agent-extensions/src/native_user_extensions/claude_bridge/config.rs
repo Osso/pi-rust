@@ -56,8 +56,7 @@ pub fn write_startup_notice(agent_dir: &Path, date: &str) -> Result<JsString, Ca
         .into();
     let mut existing = match std::fs::read(&path) {
         Ok(bytes) => match js_json::parse_lossless(String::from_utf8_lossy(&bytes).as_ref()) {
-            Ok(JsValue::Object(object)) => object,
-            Ok(_) => JsObject::new(),
+            Ok(value) => value.into_object().unwrap_or_default(),
             Err(error) => {
                 eprintln!(
                     "claude-bridge: leaving {} alone, it does not parse: {error}",

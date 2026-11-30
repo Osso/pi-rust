@@ -1,5 +1,5 @@
 use pi_js_compat::{
-    js_json::{JsString, JsValue},
+    js_json::{JsString, JsValueParts},
     node_error::NativeErrorClass,
     node_os::{homedir, homedir_system_error},
 };
@@ -58,7 +58,7 @@ fn homedir_system_error_matches_node_error_data() {
         let expected: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         let error = homedir_system_error(errno, code, message);
         assert_eq!(error.constructor_class(), NativeErrorClass::SystemError);
-        let JsValue::Object(value) = error.value() else {
+        let JsValueParts::Object(value) = error.value().into_parts() else {
             panic!()
         };
         let mut actual = serde_json::Map::new();

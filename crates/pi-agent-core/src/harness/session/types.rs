@@ -1,5 +1,6 @@
 //! Native v3 tree contracts from agent-core/harness/types.ts.
 
+use pi_js_compat::js_json::JsValueParts;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 use std::sync::Arc;
@@ -213,7 +214,7 @@ impl SessionTreeEntry {
     pub fn from_value(value: JsValue) -> Result<Self, SessionError> {
         validate_entry_fields(&value, false)
             .map_err(|message| SessionError::new(SessionErrorCode::InvalidEntry, message))?;
-        let JsValue::Object(raw) = value else {
+        let JsValueParts::Object(raw) = value.into_parts() else {
             unreachable!("entry validation requires object");
         };
         let known = project_known_entry(&raw);
@@ -221,7 +222,10 @@ impl SessionTreeEntry {
     }
 
     pub fn from_known(entry: KnownSessionEntry) -> Self {
-        let JsValue::Object(raw) = to_value(&entry).expect("known tree entries serialize natively") else {
+        let JsValueParts::Object(raw) = to_value(&entry)
+            .expect("known tree entries serialize natively")
+            .into_parts()
+        else {
             unreachable!("tagged tree entries serialize as objects");
         };
         Self {

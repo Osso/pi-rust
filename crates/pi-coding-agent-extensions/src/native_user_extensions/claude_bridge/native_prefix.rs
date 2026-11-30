@@ -46,7 +46,7 @@ impl UserSide {
         for block in blocks(content) {
             match string(&block, "type").to_utf8().as_deref() {
                 Ok("tool_result") => {
-                    let content = block.get("content").unwrap_or(&JsValue::Null);
+                    let content = block.get("content").unwrap_or(&pi_js_compat::js_json::JS_NULL);
                     let images = blocks(content).iter().filter(|b| string(b, "type") == "image").count();
                     self.results.push(JsValue::Array(vec![
                         JsValue::String(coerce_string(block.get("tool_use_id").unwrap_or(&JsValue::Null))?),
@@ -181,7 +181,7 @@ fn answers_only(record: &JsValue, internal_tool_ids: &[JsValue]) -> bool {
     let content = record
         .get("message")
         .and_then(|message| message.get("content"))
-        .unwrap_or(&JsValue::Null);
+        .unwrap_or(&pi_js_compat::js_json::JS_NULL);
     let blocks = blocks(content);
     !blocks.is_empty()
         && blocks.iter().all(|block| {
@@ -204,7 +204,7 @@ fn append_assistant_record(
     record: &JsValue,
     index: usize,
 ) {
-    let message = record.get("message").unwrap_or(&JsValue::Null);
+    let message = record.get("message").unwrap_or(&pi_js_compat::js_json::JS_NULL);
     if string(message, "model") == "<synthetic>" {
         builder.extend(index);
         return;
@@ -430,7 +430,7 @@ fn place_carried_attachments(
             item.attachment
                 .get("filename")
                 .filter(|value| !matches!(value, JsValue::Null))
-                .unwrap_or_else(|| item.attachment.get("type").unwrap_or(&JsValue::Null)),
+                .unwrap_or_else(|| item.attachment.get("type").unwrap_or(&pi_js_compat::js_json::JS_NULL)),
         )?;
         let Some(candidate) = prompts.get(item.ordinal) else {
             skipped.push(pi_js_compat::js_format!(

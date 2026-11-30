@@ -5,6 +5,7 @@
 //! metadata-backed listing) is persisted through `session_control_db`.
 
 use pi_agent_core::agent::AgentMessageIdentity;
+use pi_js_compat::js_json::JsValueParts;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
@@ -798,7 +799,7 @@ impl Serialize for KnownSessionEntry {
         };
         let json = json.map_err(serde::ser::Error::custom)?;
         let fields = pi_js_compat::js_json::parse_lossless(&json).map_err(serde::ser::Error::custom)?;
-        let pi_js_compat::js_json::JsValue::Object(fields) = fields else {
+        let pi_js_compat::js_json::JsValueParts::Object(fields) = fields.into_parts() else {
             return Err(serde::ser::Error::custom("session entry must be an object"));
         };
         let mut object = pi_js_compat::js_json::JsObject::new();
@@ -1014,7 +1015,7 @@ impl SessionEntry {
             Self::Unknown(object) => Cow::Borrowed(&object.0),
             Self::Known(_) => {
                 let value = pi_js_compat::js_json::to_value(self).expect("known record serializes losslessly");
-                let JsValue::Object(object) = value else {
+                let JsValueParts::Object(object) = value.into_parts() else {
                     unreachable!("known record is an object")
                 };
                 Cow::Owned(object)
@@ -1025,7 +1026,7 @@ impl SessionEntry {
     fn object_mut(&mut self) -> &mut JsObject {
         if let Self::Known(_) = self {
             let value = pi_js_compat::js_json::to_value(self).expect("known record serializes losslessly");
-            let JsValue::Object(object) = value else {
+            let JsValueParts::Object(object) = value.into_parts() else {
                 unreachable!("known record is an object")
             };
             *self = Self::Unknown(UnknownSessionEntry(object));
@@ -1083,15 +1084,14 @@ pub enum FileEntry {
 impl<'de> Deserialize<'de> for FileEntry {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = JsValue::deserialize(deserializer)?;
-        match value {
-            JsValue::Object(fields) => {
-                if fields.get("type").and_then(JsValue::as_string) == Some(&JsString::from("session")) {
-                    Ok(Self::Header(SessionHeader { fields }))
-                } else {
-                    Ok(Self::Entry(SessionEntry::Unknown(UnknownSessionEntry(fields))))
-                }
-            }
-            value => Ok(Self::Json(PersistedJsonValue(value))),
+        if !matches!(value, JsValue::Object(_)) {
+            return Ok(Self::Json(PersistedJsonValue(value)));
+        }
+        let fields = value.into_object().expect("checked object");
+        if fields.get("type").and_then(JsValue::as_string) == Some(&JsString::from("session")) {
+            Ok(Self::Header(SessionHeader { fields }))
+        } else {
+            Ok(Self::Entry(SessionEntry::Unknown(UnknownSessionEntry(fields))))
         }
     }
 }
@@ -1129,14 +1129,12 @@ pub enum LeafSelection<'a> {
     Id(&'a JsString),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// Clone, drop and serde are non-recursive; see `session_tree_node`.
+#[derive(Debug, PartialEq)]
 pub struct SessionTreeNode {
     pub entry: SessionEntry,
     pub children: Vec<SessionTreeNode>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<JsString>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub label_timestamp: Option<JsString>,
 }
 

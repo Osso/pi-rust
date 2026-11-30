@@ -15,6 +15,7 @@ use crate::core::tools::ask_questions::{
 use pi_agent_core::AgentToolResult;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::{
     js_json as raw_json,
     js_json::{self, JsString, JsValue as Value},
@@ -197,7 +198,7 @@ fn send_questions_to_parent(
         },
         Some(ctx),
     )?;
-    let message = &sent.details.as_ref().unwrap_or(&Value::Null)["message"];
+    let message = &sent.details.as_ref().unwrap_or(&pi_js_compat::js_json::JS_NULL)["message"];
     if message["id"].as_string().is_none_or(JsString::is_empty) || message["status"] == Value::String("failed".into()) {
         let reason = sent
             .content
@@ -289,7 +290,7 @@ fn delivered_answer_result(
 ) -> Result<AgentToolResult, HandlerError> {
     use pi_js_compat::js_json::{self, JsString, JsValue};
     let parsed = js_json::parse_lossless(&delivered.body).map_err(|error| HandlerError::new(error.into_message()))?;
-    let JsValue::Object(answer) = parsed else {
+    let JsValueParts::Object(answer) = parsed.into_parts() else {
         return Err(HandlerError::new(
             JsString::from("Malformed question answer ") + &delivered.store_ref.message_id,
         ));

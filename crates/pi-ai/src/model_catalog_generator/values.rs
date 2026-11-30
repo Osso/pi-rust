@@ -1,5 +1,6 @@
 //! The frozen script's consumed JSON property/method operations, not a schema.
 use super::*;
+use pi_js_compat::js_json::JsValueParts;
 
 pub(super) fn property(value: Option<&JsValue>, key: &str) -> Result<Option<JsValue>, GeneratorError> {
     match value {
@@ -31,17 +32,17 @@ pub(super) fn tool_models(
     let models = provider_models(data, provider)?
         .filter(is_truthy)
         .unwrap_or(JsValue::Null);
-    let entries: Vec<_> = match models {
-        JsValue::Object(map) => object_entries_lossless(&map)
+    let entries: Vec<_> = match models.into_parts() {
+        JsValueParts::Object(map) => object_entries_lossless(&map)
             .into_iter()
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
-        JsValue::Array(items) => items
+        JsValueParts::Array(items) => items
             .into_iter()
             .enumerate()
             .map(|(index, value)| (JsString::from(index.to_string()), value))
             .collect(),
-        JsValue::String(string) => string
+        JsValueParts::String(string) => string
             .units()
             .iter()
             .enumerate()

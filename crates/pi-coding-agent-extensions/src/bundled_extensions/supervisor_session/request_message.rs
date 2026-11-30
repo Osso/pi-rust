@@ -53,13 +53,14 @@ pub fn format_supervisor_request_prompt(prompt: &JsString) -> SupervisorRequestD
         }
     };
 
-    let JsValue::Object(request) = request else {
+    let JsValue::Object(_) = request else {
         return SupervisorRequestDisplay {
             instructions,
             title: DEFAULT_TITLE.into(),
             body: JsString::join(format_value(&request, &JsString::default()), "\n"),
         };
     };
+    let request = request.into_object().expect("checked object");
 
     let kind = request
         .get("kind")

@@ -1,5 +1,6 @@
 //! Stored questions asked by agents and questions asked by the user.
 
+use pi_js_compat::js_json::JsValueParts;
 use std::collections::HashSet;
 
 use indexmap::{IndexMap, IndexSet};
@@ -349,7 +350,7 @@ pub async fn lookup_question_session_names(
     let mut names = IndexMap::new();
     for ((host, _), result) in by_host.into_iter().zip(results) {
         for (session_id, value) in result? {
-            if let JsValue::String(name) = value {
+            if let JsValueParts::String(name) = value.into_parts() {
                 names.insert(session_name_key(Some(&host), &session_id), name);
             }
         }

@@ -197,7 +197,7 @@ impl StreamDecoder {
                 if self.stream_open {
                     self.output.content.truncate(self.block_start);
                 }
-                let message = event.get("message").unwrap_or(&JsValue::Null);
+                let message = event.get("message").unwrap_or(&pi_js_compat::js_json::JS_NULL);
                 self.message_id = string(message, "id");
                 self.stream_open = true;
                 self.block_start = self.output.content.len();
@@ -304,7 +304,7 @@ impl StreamDecoder {
         let Some(content_index) = self.block_index(event) else {
             return Ok(());
         };
-        let delta = event.get("delta").unwrap_or(&JsValue::Null);
+        let delta = event.get("delta").unwrap_or(&pi_js_compat::js_json::JS_NULL);
         let tag = scalar(delta, "type")?;
         let text = match tag.as_str() {
             "thinking_delta" => string(delta, "thinking"),
@@ -327,8 +327,9 @@ impl StreamDecoder {
                 block.partial_json.get_or_insert_default().push_str(text.clone());
                 // Source parsePartialJson is strict JSON.parse: incomplete or invalid
                 // deltas retain the last successful arguments, including at block stop.
-                if let Ok(JsValue::Object(args)) =
-                    js_json::parse_lossless(block.partial_json.clone().unwrap_or_default())
+                if let Some(args) = js_json::parse_lossless(block.partial_json.clone().unwrap_or_default())
+                    .ok()
+                    .and_then(JsValue::into_object)
                 {
                     block.arguments = args;
                 }

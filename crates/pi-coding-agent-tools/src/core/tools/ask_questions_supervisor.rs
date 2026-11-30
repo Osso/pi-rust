@@ -103,10 +103,11 @@ fn local_question_answers(result: Option<&PanelResult>) -> Result<Option<JsObjec
     let Some(result) = result.filter(|result| !result.cancelled) else {
         return Ok(None);
     };
-    match js_json::to_value(&result.answers).map_err(|error| CallbackError::new(error.to_string()))? {
-        JsValue::Object(answers) => Ok(Some(answers)),
-        _ => Err(CallbackError::new("Expected question answers object")),
-    }
+    js_json::to_value(&result.answers)
+        .map_err(|error| CallbackError::new(error.to_string()))?
+        .into_object()
+        .map(Some)
+        .ok_or_else(|| CallbackError::new("Expected question answers object"))
 }
 
 impl Drop for SupervisorQuestionState {

@@ -7,6 +7,7 @@
 
 use crate::api::openai_sdk::{ingress_metadata_text, validate_metadata_fields};
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::js_json::{JsObject, JsValue};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -666,10 +667,14 @@ fn to_mistral_wire_payload(payload: &JsValue) -> Result<JsValue, MistralError> {
         wire.insert("tools".into(), JsValue::Array(tools));
     }
 
-    if let Some(JsValue::Object(response_format)) = wire.get("response_format").cloned() {
+    if let Some(JsValueParts::Object(response_format)) = wire.get("response_format").cloned().map(JsValue::into_parts) {
         let mut wire_response_format = response_format;
         remap_mistral_property(&mut wire_response_format, "jsonSchema", "json_schema");
-        if let Some(JsValue::Object(json_schema)) = wire_response_format.get("json_schema").cloned() {
+        if let Some(JsValueParts::Object(json_schema)) = wire_response_format
+            .get("json_schema")
+            .cloned()
+            .map(JsValue::into_parts)
+        {
             let mut wire_json_schema = json_schema;
             remap_mistral_property(&mut wire_json_schema, "schemaDefinition", "schema");
             wire_response_format.insert("json_schema".into(), JsValue::Object(wire_json_schema));
@@ -751,7 +756,7 @@ fn to_mistral_wire_message(message: &JsValue) -> Result<JsValue, MistralError> {
         let calls = calls.iter().map(to_mistral_wire_tool_call).collect::<Result<_, _>>()?;
         wire.insert("tool_calls".into(), JsValue::Array(calls));
     }
-    if let Some(JsValue::Array(content)) = wire.get("content").cloned() {
+    if let Some(JsValueParts::Array(content)) = wire.get("content").cloned().map(JsValue::into_parts) {
         let content: Vec<JsValue> = content
             .iter()
             .map(to_mistral_wire_content_chunk)
@@ -1457,8 +1462,8 @@ fn append_tool_call_arguments(
 }
 
 fn arguments_object(value: JsValue) -> pi_js_compat::js_json::JsObject {
-    match value {
-        JsValue::Object(object) => object,
+    match value.into_parts() {
+        JsValueParts::Object(object) => object,
         _ => Default::default(),
     }
 }

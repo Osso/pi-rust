@@ -1,4 +1,5 @@
 //! Unknown-only model properties and original key order; known values remain in typed fields.
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use serde::{Serialize, Serializer};
 
@@ -60,7 +61,7 @@ impl ModelProperties {
         value: JsValue,
         fields: &[&str],
     ) -> Result<(T, Self), serde_json::Error> {
-        let JsValue::Object(object) = value else {
+        let JsValueParts::Object(object) = value.into_parts() else {
             return Err(serde::de::Error::custom("model property must be an object"));
         };
         let (known, properties) = Self::split(object, fields);
@@ -70,7 +71,7 @@ impl ModelProperties {
     pub fn serialize<S: Serializer, T: Serialize>(&self, fields: &T, serializer: S) -> Result<S::Ok, S::Error> {
         let wire = serde_json::to_string(fields).map_err(serde::ser::Error::custom)?;
         let value = js_json::parse_lossless(wire).map_err(serde::ser::Error::custom)?;
-        let JsValue::Object(known) = value else {
+        let JsValueParts::Object(known) = value.into_parts() else {
             return Err(serde::ser::Error::custom("model fields must serialize as an object"));
         };
         JsValue::Object(self.reorder(known)).serialize(serializer)

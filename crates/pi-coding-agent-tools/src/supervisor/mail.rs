@@ -1,5 +1,6 @@
 //! Supervisor request/reply mail routed through the persisted runtime mailbox.
 
+use pi_js_compat::js_json::JsValueParts;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -107,7 +108,7 @@ pub fn send_remote_supervisor_request(
     request: &SupervisorRequestInput,
 ) -> Result<i64, ControlDbError> {
     let request = js_json::to_value(request).map_err(|error| ControlDbError::new(error.to_string()))?;
-    let JsValue::Object(request) = request else {
+    let JsValueParts::Object(request) = request.into_parts() else {
         return Err(ControlDbError::new("Invalid Supervisor request envelope"));
     };
     let host = supervisor
@@ -322,10 +323,10 @@ fn malformed_mail(message_id: &JsString) -> ControlDbError {
 }
 
 fn parse_mail_body(message: &RuntimeMailboxMessage) -> Result<JsObject, ControlDbError> {
-    match js_json::parse_lossless(&message.body) {
-        Ok(JsValue::Object(body)) => Ok(body),
-        _ => Err(malformed_mail(&message.store_ref.message_id)),
-    }
+    js_json::parse_lossless(&message.body)
+        .ok()
+        .and_then(JsValue::into_object)
+        .ok_or_else(|| malformed_mail(&message.store_ref.message_id))
 }
 
 fn read_route(value: Option<&JsValue>, message_id: &JsString) -> Result<SupervisorReplyRoute, ControlDbError> {

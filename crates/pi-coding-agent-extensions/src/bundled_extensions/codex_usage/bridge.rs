@@ -116,7 +116,7 @@ async fn read_claude_account_rows(pi: &ExtensionApi) -> Vec<AccountUsageRow> {
         return vec![claude_status_row("bridge not loaded".into())];
     };
     match accounts.await {
-        Ok(JsValue::Array(accounts)) => accounts.iter().map(format_claude_account_row).collect(),
+        Ok(JsValue::Array(ref accounts)) => accounts.iter().map(format_claude_account_row).collect(),
         Ok(_) => vec![claude_status_row(
             "error: malformed Claude account usage response".into(),
         )],

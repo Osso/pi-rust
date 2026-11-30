@@ -1,12 +1,13 @@
 //! Frozen generate-models.ts metadata mutations; native UTF-16 throughout.
 use super::*;
+use pi_js_compat::js_json::JsValueParts;
 
 pub(super) fn merge(model: &mut JsValue, key: &str, patch: JsValue) {
     let mut value = match field(model, key) {
         JsValue::Object(map) => JsValue::Object(map.clone()),
         _ => object([]),
     };
-    if let (JsValue::Object(value), JsValue::Object(patch)) = (&mut value, patch) {
+    if let (JsValue::Object(value), JsValueParts::Object(patch)) = (&mut value, patch.into_parts()) {
         value.extend(patch);
     }
     set(model, key, value);

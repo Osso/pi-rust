@@ -29,6 +29,7 @@ pub mod session_manager;
 pub mod session_tool_output;
 pub mod session_transcript;
 pub mod session_transcript_spool;
+mod session_tree_node;
 pub mod sqlite;
 pub mod supervisor_mail;
 pub mod terminal_outbox_delivery;

@@ -309,10 +309,7 @@ fn read_settings(path: &JsString) -> Result<Map, RuleStoreError> {
             error.message()
         ))
     })?;
-    Ok(match parsed {
-        Value::Object(object) => object,
-        _ => Map::new(),
-    })
+    Ok(parsed.into_object().unwrap_or_default())
 }
 
 fn read_permission_rules(value: Option<&Value>) -> AllowRules {

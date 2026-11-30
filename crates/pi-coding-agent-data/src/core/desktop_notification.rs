@@ -86,8 +86,8 @@ pub fn report_callback_error(prefix: impl Into<JsString>, error: &CallbackError)
     use pi_js_compat::js_json::JsValue;
     use pi_js_compat::node_fs::inspect_console_value;
 
-    let value = match error.thrown_value() {
-        AbortReason::Value(JsValue::String(value)) => value,
+    let value = match &error.thrown_value() {
+        AbortReason::Value(JsValue::String(value)) => value.clone(),
         AbortReason::Value(value) => inspect_console_value(&value),
         AbortReason::Error(error) | AbortReason::DomException(error) => {
             let mut properties = error.value().as_object().expect("native error object").clone();

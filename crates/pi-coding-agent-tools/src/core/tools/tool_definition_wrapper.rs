@@ -338,7 +338,7 @@ fn merge_output_details(
     full_output_path: &JsString,
 ) -> JsValue {
     let mut merged = match details {
-        Some(JsValue::Object(details)) => details,
+        Some(JsValue::Object(_)) => details.and_then(JsValue::into_object).expect("checked object"),
         None | Some(JsValue::Null) => JsObject::new(),
         Some(details) => return details,
     };

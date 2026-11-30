@@ -188,7 +188,8 @@ fn width_error_preserves_cleanup_throw_precedence_and_crash_log() {
     tui.do_render().unwrap();
     *lines.borrow_mut() = vec!["overwidth-overwidth".into()];
     let error = tui.do_render().unwrap_err();
-    let actual = match error.thrown_value() {
+    let thrown = error.thrown_value();
+    let actual = match &thrown {
         pi_js_compat::abort::AbortReason::Value(pi_js_compat::js_json::JsValue::String(value)) => {
             json!({"rawUnits":value.units()})
         }

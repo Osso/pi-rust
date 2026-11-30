@@ -11,6 +11,7 @@ use crate::core::extensions::{
     ExtensionUiOverlayOptions, ExtensionUiTui, HandlerError, NotifyType, ready_custom_component,
 };
 use crate::modes::interactive::theme::Theme;
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::{
     js_format,
     js_json::{self, JsString, JsValue},
@@ -115,8 +116,8 @@ async fn run_atlas(ctx: ExtensionCommandContext, paths: Paths) -> Result<(), Han
             Some(overlay_options()),
         )
         .await;
-    let values = match loaded {
-        Ok(Some(JsValue::Array(values))) => values,
+    let values = match loaded.map(|value| value.map(JsValue::into_parts)) {
+        Ok(Some(JsValueParts::Array(values))) => values,
         Ok(None) => return Ok(()),
         Ok(Some(_)) => return Err(HandlerError::new("Invalid atlas loading result")),
         Err(error) => {

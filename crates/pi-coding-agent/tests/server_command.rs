@@ -3,6 +3,7 @@ mod executable_script;
 #[path = "support/oracle.rs"]
 mod oracle;
 
+use pi_js_compat::js_json::JsValueParts;
 use std::ffi::OsString;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -392,7 +393,7 @@ async fn session_rpc_extension_ui_response_matches_frozen_worker_line() {
         }),
         hub: Mutex::new(None),
     };
-    let JsValue::Object(frame) = frame else {
+    let JsValueParts::Object(frame) = frame.into_parts() else {
         unreachable!();
     };
     handle_command(frame, Arc::clone(&client), &state).await;
@@ -805,7 +806,7 @@ async fn assert_offline_dispatch(
             .is_some_and(|subscriptions| subscriptions.is_empty())
     );
     let frame = parse_lossless(offline_frame.to_string()).expect("remote frame parses");
-    let JsValue::Object(frame) = frame else {
+    let JsValueParts::Object(frame) = frame.into_parts() else {
         panic!("frame is an object")
     };
     handle_command(frame, Arc::clone(client), state).await;
@@ -975,10 +976,10 @@ async fn assert_filtered_session_lists(
 }
 
 fn cached_spoke_hub(remote_session_value: &Value) -> ServerHub {
-    let JsValue::Object(remote_session) = parse_lossless(remote_session_value.to_string()).expect("remote row parses")
-    else {
-        panic!("remote session is an object");
-    };
+    let remote_session = parse_lossless(remote_session_value.to_string())
+        .expect("remote row parses")
+        .into_object()
+        .expect("remote session is an object");
     let mut hub = ServerHub::new("hub-host".into());
     let link = hub
         .register("spoke-host".into(), "spoke-instance".into(), Arc::new(|_| {}))
@@ -1207,15 +1208,15 @@ fn source_request(source: &mut oracle::TsOracle, request: &Value) -> JsValue {
 }
 
 fn parse_frame(value: Value) -> JsObject {
-    match parse_lossless(value.to_string()).expect("frame parses") {
-        JsValue::Object(frame) => frame,
-        _ => panic!("frame is an object"),
-    }
+    parse_lossless(value.to_string())
+        .expect("frame parses")
+        .into_object()
+        .expect("frame is an object")
 }
 
 async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
     let frame = parse_lossless(frame.to_string()).expect("command frame parses");
-    let JsValue::Object(frame) = frame else {
+    let JsValueParts::Object(frame) = frame.into_parts() else {
         panic!("command frame is an object");
     };
     let output = Arc::new(Mutex::new(Vec::<JsValue>::new()));
@@ -1772,7 +1773,10 @@ fn read_question_response(db: &JsString, request_id: i64) -> (String, JsObject) 
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .expect("read persisted question response");
-    let JsValue::Object(response) = parse_lossless(&response).expect("parse persisted question response") else {
+    let JsValueParts::Object(response) = parse_lossless(&response)
+        .expect("parse persisted question response")
+        .into_parts()
+    else {
         panic!("persisted question response is an object");
     };
     (status, response)
@@ -1894,7 +1898,7 @@ fn answered_direct_question_state(setup: WorkerSetup) -> IndexMap<JsString, Answ
     }
     let mut answers = JsObject::new();
     answers.insert("Name".into(), JsValue::String("Alice".into()));
-    let question = match JsValue::object([
+    let question = JsValue::object([
         ("questionId", JsValue::String("q1".into())),
         ("sessionId", JsValue::String("s1".into())),
         ("originSessionId", JsValue::String("s1".into())),
@@ -1912,10 +1916,9 @@ fn answered_direct_question_state(setup: WorkerSetup) -> IndexMap<JsString, Answ
         ("answers", JsValue::Object(answers.clone())),
         ("answeredBy", JsValue::String("user".into())),
         ("delivery", JsValue::String("accepted".into())),
-    ]) {
-        JsValue::Object(question) => question,
-        _ => panic!("direct answer summary is an object"),
-    };
+    ])
+    .into_object()
+    .expect("direct answer summary is an object");
     IndexMap::from([(JsString::from("q1"), AnsweredDirectQuestion { answers, question })])
 }
 

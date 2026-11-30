@@ -5,6 +5,7 @@
 //! (`StreamOptions` and friends) live with the provider runtime.
 
 use indexmap::IndexMap;
+use pi_js_compat::js_json::JsValueParts;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
@@ -580,9 +581,9 @@ deserialize_content_union!(Message, "role", "user" => User, "assistant" => Assis
 
 impl<'de> Deserialize<'de> for UserContent {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let value = JsValue::deserialize(d)?;
-        match value {
-            JsValue::String(text) => Ok(Self::Text(text)),
+        let mut value = JsValue::deserialize(d)?;
+        match &mut value {
+            JsValue::String(text) => Ok(Self::Text(std::mem::take(text))),
             JsValue::Array(_) => pi_js_compat::js_json::from_value(&value)
                 .map(Self::Blocks)
                 .map_err(D::Error::custom),
@@ -1433,7 +1434,7 @@ impl Serialize for Model {
 impl<'de> Deserialize<'de> for Model {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = JsValue::deserialize(deserializer)?;
-        let JsValue::Object(object) = value else {
+        let JsValueParts::Object(object) = value.into_parts() else {
             return Err(D::Error::custom("model must be an object"));
         };
         validate_model_optionals(&object).map_err(D::Error::custom)?;
@@ -1538,7 +1539,7 @@ impl Serialize for ImagesModel {
 impl<'de> Deserialize<'de> for ImagesModel {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = JsValue::deserialize(deserializer)?;
-        let JsValue::Object(object) = value else {
+        let JsValueParts::Object(object) = value.into_parts() else {
             return Err(D::Error::custom("image model must be an object"));
         };
         let (known, properties) = ModelProperties::split(object, IMAGES_MODEL_FIELDS);

@@ -1,7 +1,7 @@
 use crate::shared_oracle_2 as oracle;
 use pi_js_compat::{
     collator::locale_compare_utf16,
-    js_json::{JsValue, parse_lossless},
+    js_json::{JsValueParts, parse_lossless},
 };
 use serde_json::json;
 #[test]
@@ -30,10 +30,10 @@ fn lone_surrogate_collation_matches_node_pair_order() {
     ];
     for left in values {
         for right in values {
-            let JsValue::String(a) = parse_lossless(left).unwrap() else {
+            let JsValueParts::String(a) = parse_lossless(left).unwrap().into_parts() else {
                 unreachable!()
             };
-            let JsValue::String(b) = parse_lossless(right).unwrap() else {
+            let JsValueParts::String(b) = parse_lossless(right).unwrap().into_parts() else {
                 unreachable!()
             };
             let actual = locale_compare_utf16(a.units(), b.units()) as i32;

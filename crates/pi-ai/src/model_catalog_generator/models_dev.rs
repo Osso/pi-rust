@@ -1,5 +1,6 @@
 use super::*;
 use indexmap::IndexMap;
+use pi_js_compat::js_json::JsValueParts;
 
 const NVIDIA_UNSUPPORTED: &[&str] = &[
     "abacusai/dracarys-llama-3.1-70b-instruct",
@@ -44,7 +45,7 @@ fn normalized_nvidia(id: &JsString) -> JsString {
     )
 }
 fn insert_before(model: &mut JsValue, key: &str, extra: JsValue) {
-    let (JsValue::Object(model), JsValue::Object(extra)) = (model, extra) else {
+    let (JsValue::Object(model), JsValueParts::Object(extra)) = (model, extra.into_parts()) else {
         return;
     };
     let mut result = IndexMap::new();
@@ -140,14 +141,14 @@ impl Generator<'_> {
                 };
                 let mut ids = IndexMap::new();
                 for model in items {
-                    let id = match values::property(Some(model), "id")? {
-                        Some(JsValue::String(id)) => id,
+                    let id = match values::property(Some(model), "id")?.map(JsValue::into_parts) {
+                        Some(JsValueParts::String(id)) => id,
                         None => {
                             return Err(type_error(
                                 "Cannot read properties of undefined (reading 'toLowerCase')",
                             ));
                         }
-                        Some(JsValue::Null) => {
+                        Some(JsValueParts::Null) => {
                             return Err(type_error("Cannot read properties of null (reading 'toLowerCase')"));
                         }
                         _ => return Err(type_error("modelId.toLowerCase is not a function")),
@@ -774,12 +775,13 @@ mod normalization_tests {
             let input = stringify_lossless(&JsValue::String(id.clone()));
             let response =
                 source.request(&json!({"operation":"normalizeNvidiaModelId","argsJson":format!("[{input}]")}));
-            let JsValue::String(expected) = parse_lossless(
+            let JsValueParts::String(expected) = parse_lossless(
                 response["json"]
                     .as_str()
                     .unwrap_or_else(|| panic!("source normalization failed: {response}")),
             )
-            .unwrap() else {
+            .unwrap()
+            .into_parts() else {
                 panic!("source returned a non-string");
             };
             let actual = normalized_nvidia(&id);

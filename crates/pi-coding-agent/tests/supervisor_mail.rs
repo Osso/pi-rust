@@ -1,3 +1,4 @@
+use pi_js_compat::js_json::JsValueParts;
 use std::time::Duration;
 
 /// Keep the process-global watcher registry inside one Tokio test runtime at a time.
@@ -133,14 +134,14 @@ fn source_message_body(ts: &mut oracle::TsOracle, path: &str, message_id: &JsStr
 }
 
 fn normalize_interrupt_payload(payload: &str, target_session_id: &JsString) -> JsValue {
-    let JsValue::Object(mut message) = js_json::parse_lossless(payload).unwrap() else {
+    let JsValueParts::Object(mut message) = js_json::parse_lossless(payload).unwrap().into_parts() else {
         panic!("stored interrupt payload is an object");
     };
     let stable_id = JsString::from("supervisor_interrupt:") + target_session_id + ":fixed";
     message.insert("id".into(), JsValue::String(stable_id.clone()));
     message.shift_remove("createdAt");
     message.shift_remove("updatedAt");
-    if let Some(JsValue::Object(mut store_ref)) = message.get("storeRef").cloned() {
+    if let Some(JsValueParts::Object(mut store_ref)) = message.get("storeRef").cloned().map(JsValue::into_parts) {
         store_ref.insert("messageId".into(), JsValue::String(stable_id));
         message.insert("storeRef".into(), JsValue::Object(store_ref));
     }

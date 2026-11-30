@@ -5,6 +5,7 @@
 //! long-lived child per client, FIFO request/response correlation, progress
 //! updates, `pi_request` round-trips, and process-group termination.
 
+use pi_js_compat::js_json::JsValueParts;
 use std::collections::VecDeque;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,9 +49,9 @@ pub enum CanonicalPyrunConsoleEntry {
 
 impl<'de> Deserialize<'de> for CanonicalPyrunConsoleEntry {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match Value::deserialize(deserializer)? {
-            Value::String(text) => Ok(Self::Text(text)),
-            Value::Object(entries) => {
+        match Value::deserialize(deserializer)?.into_parts() {
+            JsValueParts::String(text) => Ok(Self::Text(text)),
+            JsValueParts::Object(entries) => {
                 let level = entries
                     .get("level")
                     .and_then(Value::as_string)
@@ -279,13 +280,13 @@ mod runner_environment {
         let Some(value) = Option::<Value>::deserialize(deserializer)? else {
             return Ok(None);
         };
-        let Value::Object(entries) = value else {
+        let Some(entries) = value.into_object() else {
             return Err(serde::de::Error::custom("runner environment must be an object"));
         };
         entries
             .into_iter()
             .map(|(key, value)| {
-                let Value::String(value) = value else {
+                let Some(value) = value.into_js_string() else {
                     return Err(serde::de::Error::custom("runner environment values must be strings"));
                 };
                 Ok((key, value))

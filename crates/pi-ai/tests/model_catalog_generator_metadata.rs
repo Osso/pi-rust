@@ -1,5 +1,6 @@
 use crate::shared_oracle as oracle;
 use pi_ai::model_catalog_generator::apply_model_metadata;
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::{
     js_json,
     js_json::{JsValue, stringify_lossless},
@@ -140,7 +141,7 @@ fn custom_provider_url_routes_and_empty_compat_deletion_match_source() {
                         .get("compat")
                         .is_none_or(|compat| compat.as_object().unwrap().is_empty())
                 {
-                    let JsValue::Object(fields) = actual else {
+                    let JsValueParts::Object(fields) = actual.into_parts() else {
                         panic!("model object")
                     };
                     assert!(

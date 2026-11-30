@@ -2,6 +2,7 @@
 #[path = "../../pi-coding-agent/tests/js_json.rs"]
 mod legacy;
 
+use pi_js_compat::js_json::JsValueParts;
 use std::collections::HashSet;
 
 use pi_js_compat::js_json::{JsString, JsValue, parse, parse_lossless, stringify, stringify_lossless};
@@ -39,7 +40,8 @@ fn strings_keep_units_equality_hash_and_utf16_sort_order() {
             vec![0xfffd]
         ]
     );
-    let JsValue::Object(object) = parse_lossless(r#"{"\ud800":1,"\udfff":2,"�":3}"#).unwrap() else {
+    let JsValueParts::Object(object) = parse_lossless(r#"{"\ud800":1,"\udfff":2,"�":3}"#).unwrap().into_parts()
+    else {
         panic!("object required")
     };
     assert_eq!(object.get(&high), Some(&JsValue::Number(1.into())));

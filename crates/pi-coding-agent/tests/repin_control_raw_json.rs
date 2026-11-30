@@ -17,12 +17,10 @@ fn persisted_raw(source: &mut oracle::TsOracle, path: &str) -> js_json::JsObject
         &json!({"id":1,"steps":[{"op":"fixtureSql","args":[path,"SELECT data FROM multi_agent_mailbox_messages",[]]}]}),
     );
     assert_eq!(response["output"][0]["ok"], json!(true), "{response:?}");
-    let JsValue::Object(value) =
-        js_json::parse_lossless(response["output"][0]["value"][0]["data"].as_string().unwrap()).unwrap()
-    else {
-        panic!("canonical object")
-    };
-    value
+    js_json::parse_lossless(response["output"][0]["value"][0]["data"].as_string().unwrap())
+        .unwrap()
+        .into_object()
+        .expect("canonical object")
 }
 
 #[test]
@@ -446,7 +444,9 @@ fn canonical_mailbox_source_surrogate_body_survives_native_projection_and_claim(
     .unwrap();
     let peer=ts.request(&json!({"id":1,"steps":[{"op":"callWire","args":["readRuntimeMailboxMessage",serde_json::to_string(&json!([db,id])).unwrap()]}]}));
     let after = js_json::parse_lossless(peer["output"][0]["value"].as_string().unwrap()).unwrap();
-    let (JsValue::Object(expected), JsValue::Object(native), JsValue::Object(after)) = (expected, native, after) else {
+    let (Some(expected), Some(native), Some(after)) =
+        (expected.into_object(), native.into_object(), after.into_object())
+    else {
         panic!("object projection")
     };
     let key = js_json::JsString::from("body");

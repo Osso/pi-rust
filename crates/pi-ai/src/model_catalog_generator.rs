@@ -1,4 +1,5 @@
 //! Frozen catalog maintenance workflow over lossless provider JSON.
+use pi_js_compat::js_json::JS_NULL;
 use pi_js_compat::{
     abort::AbortReason,
     js_json::{JsString, JsValue, is_truthy, object_entries_lossless},
@@ -64,8 +65,8 @@ pub fn run_generator<'a>(
 }
 fn field<'a>(value: &'a JsValue, key: &str) -> &'a JsValue {
     match value {
-        JsValue::Object(object) => object.get(&JsString::from(key)).unwrap_or(&JsValue::Null),
-        _ => &JsValue::Null,
+        JsValue::Object(object) => object.get(&JsString::from(key)).unwrap_or(&JS_NULL),
+        _ => &JS_NULL,
     }
 }
 fn fallback(value: &JsValue, default: JsValue) -> JsValue {
@@ -272,7 +273,7 @@ fn transform_http_model(model: &JsValue, gateway: bool) -> Result<Option<JsValue
     }
     let mut tags = field(model, tag_key);
     if gateway && !matches!(tags, JsValue::Array(_)) {
-        tags = &JsValue::Null;
+        tags = &JS_NULL;
     }
     if !gateway && !matches!(tags, JsValue::Array(_) | JsValue::String(_) | JsValue::Null) {
         return Err(type_error("model.supported_parameters?.includes is not a function"));

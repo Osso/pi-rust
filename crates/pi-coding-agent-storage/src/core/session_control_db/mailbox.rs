@@ -2,6 +2,7 @@
 
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_format;
+use pi_js_compat::js_json::JsValueParts;
 
 use pi_js_compat::js_json::{JsObject as Map, JsValue as Value};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -138,7 +139,7 @@ pub(crate) fn prepare_stored_runtime_mailbox_message(
         input.store_ref.message_id
     );
     validate_mailbox_payload(&input.message, &context)?;
-    let JsValue::Object(mut incoming) = input.message.clone() else {
+    let JsValueParts::Object(mut incoming) = input.message.clone().into_parts() else {
         return Err(ControlDbError::new(js_format!(
             "Invalid persisted object at {}",
             context

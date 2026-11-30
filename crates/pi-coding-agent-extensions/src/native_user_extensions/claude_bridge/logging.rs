@@ -164,7 +164,7 @@ impl Logs {
             messages.len()
         ))?;
         let roles = messages.iter().enumerate().map(|(i, message)| {
-            let content = message.get("content").unwrap_or(&JsValue::Null);
+            let content = message.get("content").unwrap_or(&pi_js_compat::js_json::JS_NULL);
             let types = if content.as_string().is_some() {
                 JsString::from("text")
             } else if let Some(blocks) = content.as_array() {

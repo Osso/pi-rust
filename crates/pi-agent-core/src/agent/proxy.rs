@@ -671,10 +671,9 @@ fn process_error(
 }
 
 fn streaming_arguments(partial_json: &JsString) -> JsObject {
-    match parse_streaming_json(Some(partial_json)) {
-        JsValue::Object(object) => object,
-        _ => JsObject::new(),
-    }
+    parse_streaming_json(Some(partial_json))
+        .into_object()
+        .unwrap_or_default()
 }
 
 fn set_slot(

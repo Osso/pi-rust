@@ -3,6 +3,7 @@ use super::multi_agent_store::AgentSnapshot;
 use super::session_manager::load_entries_from_file;
 use super::sqlite::{ControlDbError, configure_read_only_sqlite_database, create_read_only_sqlite_database};
 use pi_js_compat::js_format;
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -153,7 +154,7 @@ fn parse_process_identity(serialized: &JsString) -> Result<Option<TraceProcessId
     let Ok(value) = js_json::parse_lossless(serialized) else {
         return Ok(None);
     };
-    let JsValue::Object(process) = value else {
+    let JsValueParts::Object(process) = value.into_parts() else {
         return Ok(None);
     };
     let (Some(JsValue::Number(pid)), Some(JsValue::Number(ticks))) =

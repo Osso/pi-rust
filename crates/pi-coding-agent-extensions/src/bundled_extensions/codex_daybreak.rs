@@ -1,5 +1,6 @@
 //! Frozen Codex Daybreak Blue command, session state, and request payload hook.
 
+use pi_js_compat::js_json::JsValueParts;
 use std::sync::{Arc, Mutex};
 
 use pi_ai::types::Model;
@@ -143,7 +144,7 @@ fn apply_request(
     if !is_codex_provider(Some(&event.model)) {
         return Ok(None);
     }
-    let JsValue::Object(mut payload) = event.payload else {
+    let JsValueParts::Object(mut payload) = event.payload.into_parts() else {
         ctx.ui()?.notify(
             &"Daybreak skipped: provider payload is not an object".into(),
             Some(NotifyType::Warning),

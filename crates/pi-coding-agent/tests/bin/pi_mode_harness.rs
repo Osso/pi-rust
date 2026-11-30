@@ -102,10 +102,10 @@ fn runtime_diagnostics_from_env(name: &str) -> Vec<AgentSessionRuntimeDiagnostic
 }
 
 fn parse_json_array(text: &str) -> Vec<JsValue> {
-    match parse_lossless(text).expect("harness JSON") {
-        JsValue::Array(values) => values,
-        _ => panic!("harness JSON must be an array"),
-    }
+    parse_lossless(text)
+        .expect("harness JSON")
+        .into_array()
+        .expect("harness JSON must be an array")
 }
 
 fn faux_handle(responses: &[JsValue]) -> FauxProviderHandle {

@@ -3,6 +3,7 @@
 //! JSON artifacts represent evaluated provider exports, preserving model order.
 use crate::types::Model;
 use indexmap::IndexMap;
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::js_json::{self, JsValue};
 
 include!("model_catalogs_generated.rs");
@@ -38,7 +39,7 @@ pub fn builtin_model(provider: &str, model_id: &str) -> Option<Model> {
 /// Maintenance callers receive explicit errors rather than poisoned artifacts.
 pub fn read_provider_catalog(json: &str) -> Result<IndexMap<String, Model>, String> {
     let catalog = js_json::parse_lossless(json).map_err(|error| error.to_string())?;
-    let JsValue::Object(models) = catalog else {
+    let JsValueParts::Object(models) = catalog.into_parts() else {
         return Err("provider catalog must be an object".into());
     };
     js_json::object_entries_lossless(&models)

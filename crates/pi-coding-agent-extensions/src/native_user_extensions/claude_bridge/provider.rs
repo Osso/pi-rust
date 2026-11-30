@@ -1466,16 +1466,16 @@ impl QueryActor {
     }
 
     async fn control(&mut self, frame: &JsValue, process: &mut ClaudeProcess) -> Result<(), CallbackError> {
-        let request = frame.get("request").unwrap_or(&JsValue::Null);
+        let request = frame.get("request").unwrap_or(&pi_js_compat::js_json::JS_NULL);
         match string(request, "subtype")
             .to_utf8()
             .map_err(|_| CallbackError::new("Invalid Claude control subtype"))?
             .as_str()
         {
             "mcp_message" => {
-                let message = request.get("message").unwrap_or(&JsValue::Null);
+                let message = request.get("message").unwrap_or(&pi_js_compat::js_json::JS_NULL);
                 if string(message, "method") == "tools/call" {
-                    let params = message.get("params").unwrap_or(&JsValue::Null);
+                    let params = message.get("params").unwrap_or(&pi_js_compat::js_json::JS_NULL);
                     let name = string(params, "name");
                     let call_id = params
                         .get("_meta")

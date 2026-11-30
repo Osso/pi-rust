@@ -1,5 +1,6 @@
 //! Persist the sessions owned by this server so it can reopen them on restart.
 
+use pi_js_compat::js_json::JsValueParts;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::sync::Mutex;
@@ -31,14 +32,14 @@ pub fn read_owned_sessions(path: &JsString) -> Result<Vec<JsObject>, JsString> {
 }
 
 fn parse_owned_sessions(text: &str) -> Option<Vec<JsObject>> {
-    let JsValue::Array(sessions) = parse_lossless(text).ok()? else {
+    let JsValueParts::Array(sessions) = parse_lossless(text).ok()?.into_parts() else {
         return None;
     };
     sessions.into_iter().map(validate_owned_session).collect()
 }
 
 fn validate_owned_session(value: JsValue) -> Option<JsObject> {
-    let JsValue::Object(session) = value else {
+    let JsValueParts::Object(session) = value.into_parts() else {
         return None;
     };
     session.get("sessionId")?.as_string()?;

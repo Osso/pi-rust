@@ -1,6 +1,7 @@
 #[path = "support/operation.rs"]
 mod operation;
 use pi_agent_core::harness::types::{NodeRejection, OperationFailure};
+use pi_js_compat::js_json::JsValueParts;
 #[path = "../../pi-ai/tests/support/oracle.rs"]
 mod oracle;
 use pi_agent_core::harness::env::{NodeExecutionEnv, NodeExecutionEnvOptions};
@@ -358,16 +359,18 @@ async fn node_filesystem_metadata_and_failure_matrix_matches_frozen() {
 }
 
 fn normalize_root(value: JsValue, root: &str) -> JsValue {
-    match value {
-        JsValue::String(text) => JsValue::String(text.replace(root, "<root>")),
-        JsValue::Array(items) => JsValue::Array(items.into_iter().map(|item| normalize_root(item, root)).collect()),
-        JsValue::Object(items) => JsValue::Object(
+    match value.into_parts() {
+        JsValueParts::String(text) => JsValue::String(text.replace(root, "<root>")),
+        JsValueParts::Array(items) => {
+            JsValue::Array(items.into_iter().map(|item| normalize_root(item, root)).collect())
+        }
+        JsValueParts::Object(items) => JsValue::Object(
             items
                 .into_iter()
                 .map(|(key, value)| (key, normalize_root(value, root)))
                 .collect(),
         ),
-        other => other,
+        other => other.into_value(),
     }
 }
 async fn mutation_operation(env: &NodeExecutionEnv, args: &[JsValue]) -> JsValue {

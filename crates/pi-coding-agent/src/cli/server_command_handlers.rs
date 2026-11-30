@@ -639,7 +639,10 @@ fn find_attachable_worker(
     }
     let sessions =
         session_summaries(&worker_snapshot(context.state), false).map_err(|error| error.message().clone())?;
-    let requested_id = context.frame.get("sessionId").unwrap_or(&JsValue::Null);
+    let requested_id = context
+        .frame
+        .get("sessionId")
+        .unwrap_or(&pi_js_compat::js_json::JS_NULL);
     let is_ended = find_summary(&sessions, requested_id)
         .as_ref()
         .and_then(|session| session.get("status"))

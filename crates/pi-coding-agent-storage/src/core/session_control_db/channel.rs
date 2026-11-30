@@ -139,12 +139,12 @@ pub fn has_pending_runtime_coordination_message(
 /// `isRuntimeCoordinationMailboxMessage`.
 pub fn is_runtime_coordination_mailbox_message(message: &super::RuntimeMailboxMessage) -> bool {
     let value = pi_js_compat::js_json::to_value(message).expect("runtime mailbox message must serialize");
-    match value {
-        JsValue::Object(mut object) => {
+    match value.into_object() {
+        Some(mut object) => {
             object.insert("id".into(), JsValue::String(message.store_ref.message_id.clone()));
             !is_lifecycle_notification_payload(&object)
         }
-        _ => true,
+        None => true,
     }
 }
 

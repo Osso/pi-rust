@@ -694,3 +694,68 @@ lines.on("line", (line) => {
 
     client.stop().await.expect("client must stop");
 }
+
+/// A linear session has one tree level per entry; real sessions reach 200k entries. The real RPC
+/// server and the client must both handle the depth (the debug build aborted on stack overflow at
+/// 3,000 entries when tree serde, JSON parse/stringify and drop recursed per level).
+#[tokio::test]
+async fn get_tree_round_trips_a_long_linear_session_through_the_real_rpc_server() {
+    const ENTRIES: usize = 20_000;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let home = dir.path().join("home");
+    let cwd = dir.path().join("cwd");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::create_dir_all(&cwd).expect("cwd");
+    let session = dir.path().join("deep.jsonl");
+    let mut lines = vec![
+        json!({"type":"session","version":3,"id":"deep","timestamp":"2026-11-29T00:00:00.000Z","cwd":cwd}).to_string(),
+    ];
+    for index in 0..ENTRIES {
+        let parent = index.checked_sub(1).map(|parent| format!("e{parent}"));
+        lines.push(
+            json!({
+                "type": "message",
+                "id": format!("e{index}"),
+                "parentId": parent,
+                "timestamp": "2026-11-29T00:00:00.000Z",
+                "message": {"role": "user", "content": [{"type": "text", "text": "hi"}], "timestamp": 0}
+            })
+            .to_string(),
+        );
+    }
+    std::fs::write(&session, lines.join("\n") + "\n").expect("session file");
+    let wrapper = dir.path().join("pi.sh");
+    std::fs::write(&wrapper, format!("exec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_pi"))).expect("wrapper");
+    let path = |path: &Path| JsString::from(path.to_str().expect("UTF-8 fixture path"));
+    let mut env = indexmap::IndexMap::new();
+    env.insert("HOME".into(), path(&home));
+    env.insert("PI_CODING_AGENT_DIR".into(), path(&home.join("agent")));
+    env.insert("PI_CODING_AGENT_STATE_DIR".into(), path(&home.join("state")));
+    env.insert("PI_OFFLINE".into(), "1".into());
+    let client = RpcClient::new(RpcClientOptions {
+        executable_path: Some("/bin/sh".into()),
+        cli_path: Some(path(&wrapper)),
+        cwd: Some(path(&cwd)),
+        env,
+        args: vec!["--session".into(), path(&session)],
+        ..RpcClientOptions::default()
+    });
+    client.start().await.expect("client must start");
+
+    let result = client.get_tree().await.expect("deep tree must decode");
+
+    // Startup may append entries (for example the model choice) below the fixture leaf.
+    let mut chain = vec![result.tree.as_slice()];
+    while let [node] = chain.last().expect("chain") {
+        chain.push(node.children.as_slice());
+    }
+    let chain: Vec<_> = chain.iter().filter_map(|level| level.first()).collect();
+    assert!(chain.len() >= ENTRIES, "depth {}", chain.len());
+    assert_eq!(
+        chain[ENTRIES - 1].entry.id(),
+        Some(&JsString::from(format!("e{}", ENTRIES - 1)))
+    );
+    assert!(chain.last().expect("leaf").children.is_empty());
+    assert_eq!(result.leaf_id.as_ref(), chain.last().expect("leaf").entry.id());
+    client.stop().await.expect("client must stop");
+}

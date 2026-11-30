@@ -7,6 +7,7 @@ use pi_agent_core::{
 use pi_ai::request::BoxFuture;
 use pi_ai::types::TextOrImageContent;
 use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::js_json::JsValueParts;
 
 struct FixtureTool {
     name: String,
@@ -96,16 +97,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 fn clean(value: JsValue) -> JsValue {
-    match value {
-        JsValue::Array(values) => JsValue::Array(values.into_iter().map(clean).collect()),
-        JsValue::Object(values) => JsValue::Object(
+    match value.into_parts() {
+        JsValueParts::Array(values) => JsValue::Array(values.into_iter().map(clean).collect()),
+        JsValueParts::Object(values) => JsValue::Object(
             values
                 .into_iter()
                 .filter(|(key, _)| key != "timestamp" && key != "responseId")
                 .map(|(key, value)| (key, clean(value)))
                 .collect(),
         ),
-        value => value,
+        value => value.into_value(),
     }
 }
 fn native<T: serde::Serialize>(value: &T) -> JsValue {

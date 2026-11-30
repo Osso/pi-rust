@@ -1,5 +1,6 @@
 //! Coding-agent keybindings (`core/keybindings.ts`), layered on the TUI registry.
 
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use pi_js_compat::node_fs::node_read_error;
 use pi_tui::keybindings::{
@@ -400,8 +401,8 @@ fn load_raw_config(path: &JsString) -> Result<Option<JsObject>, JsString> {
     let bytes = std::fs::read(&encoded_path).map_err(|error| node_read_error(&error, path))?;
     let parsed =
         js_json::parse_lossless(String::from_utf8_lossy(&bytes).into_owned()).map_err(|error| error.into_message())?;
-    match parsed {
-        JsValue::Object(object) => Ok(Some(object)),
+    match parsed.into_parts() {
+        JsValueParts::Object(object) => Ok(Some(object)),
         _ => Err("expected a JSON object".into()),
     }
 }

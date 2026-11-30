@@ -3,6 +3,7 @@ use crate::shared_oracle as oracle;
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, claim_runtime_mailbox_messages, register_runtime_mailbox_listener,
 };
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::js_json::{self, JsString, JsValue};
 
 fn source_call(source: &mut oracle::TsOracle, operation: &str, args: &JsValue) -> JsValue {
@@ -14,7 +15,7 @@ fn source_call(source: &mut oracle::TsOracle, operation: &str, args: &JsValue) -
 }
 
 fn normalize_claim_wire(wire: &str) -> String {
-    let JsValue::Object(mut object) = js_json::parse_lossless(wire).unwrap() else {
+    let JsValueParts::Object(mut object) = js_json::parse_lossless(wire).unwrap().into_parts() else {
         panic!("canonical object");
     };
     for key in ["claimedAt", "claimantProcessIdentity", "updatedAt"] {

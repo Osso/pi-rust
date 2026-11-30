@@ -1,3 +1,4 @@
+use pi_js_compat::js_json::JsValueParts;
 use std::fmt;
 
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
@@ -136,8 +137,8 @@ pub fn parse_tool_call_arguments(json: Option<&JsString>) -> JsObject {
     let json = json.filter(|json| !json.trim().is_empty());
     let (arguments, error) = match json {
         None => (JsObject::new(), None),
-        Some(json) => match parse_json_with_repair(json.clone()) {
-            Ok(JsValue::Object(arguments)) => (arguments, None),
+        Some(json) => match parse_json_with_repair(json.clone()).map(JsValue::into_parts) {
+            Ok(JsValueParts::Object(arguments)) => (arguments, None),
             Ok(_) => (JsObject::new(), Some("Tool arguments must be a JSON object".into())),
             Err(error) => (JsObject::new(), Some(error.message().into())),
         },
@@ -229,8 +230,8 @@ fn is_non_finite_json_number(text: &JsString) -> bool {
 }
 
 fn parse_json_string(text: &JsString) -> Option<JsString> {
-    match pi_js_compat::js_json::parse_lossless(text).ok()? {
-        JsValue::String(text) => Some(text),
+    match pi_js_compat::js_json::parse_lossless(text).ok()?.into_parts() {
+        JsValueParts::String(text) => Some(text),
         _ => None,
     }
 }
@@ -371,7 +372,7 @@ impl PartialParser<'_> {
                 return Ok(JsValue::Object(object));
             }
 
-            let Ok(JsValue::String(key)) = self.parse_string() else {
+            let Ok(JsValueParts::String(key)) = self.parse_string().map(JsValue::into_parts) else {
                 return Ok(JsValue::Object(object));
             };
             self.skip_blank();

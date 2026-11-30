@@ -328,10 +328,7 @@ fn extract_text_content(response: &JsObject) -> Option<JsString> {
 }
 
 fn parse_json_object(json_text: &JsString) -> Option<JsObject> {
-    match js_json::parse_lossless(json_text.trim()) {
-        Ok(JsValue::Object(object)) => Some(object),
-        _ => None,
-    }
+    js_json::parse_lossless(json_text.trim()).ok()?.into_object()
 }
 
 /// Outcome of one request evaluation.

@@ -20,7 +20,7 @@ fn flush_pending(output: &mut Vec<JsValue>, pending: &mut Option<IndexSet<JsStri
     }
 }
 fn repair_user(message: &JsValue, pending: Option<IndexSet<JsString>>, first: bool) -> Option<JsValue> {
-    let content = message.get("content").unwrap_or(&JsValue::Null);
+    let content = message.get("content").unwrap_or(&pi_js_compat::js_json::JS_NULL);
     let input = if let Some(blocks) = content.as_array() {
         blocks.clone()
     } else if let Some(text) = content.as_string().filter(|s| !s.is_empty()) {
@@ -78,7 +78,7 @@ pub(super) fn repair_tool_pairing(messages: &[JsValue]) -> Vec<JsValue> {
     let mut output = Vec::new();
     let mut pending: Option<IndexSet<JsString>> = None;
     for message in messages {
-        let content = message.get("content").unwrap_or(&JsValue::Null);
+        let content = message.get("content").unwrap_or(&pi_js_compat::js_json::JS_NULL);
         if string(message, "role") == "assistant" {
             flush_pending(&mut output, &mut pending);
             let ids = content

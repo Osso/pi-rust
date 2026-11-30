@@ -4,6 +4,7 @@
 //! same `proper-lockfile` protocol as the TypeScript runtime (`<path>.lock`), so both runtimes can
 //! share an agent directory.
 
+use pi_js_compat::js_json::JsValueParts;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -234,7 +235,7 @@ fn read_trust_file(path: &JsString) -> Result<JsObject, TrustError> {
     // `readFileSync(path, "utf-8")` decodes with replacement.
     let content = JsString::from(String::from_utf8_lossy(&bytes).as_ref());
     let parsed = js_json::parse_lossless(content).map_err(|error| read_error(error.message().clone()))?;
-    let JsValue::Object(object) = parsed else {
+    let JsValueParts::Object(object) = parsed.into_parts() else {
         return Err(TrustError::new(js_format!(
             "Invalid trust store {}: expected an object",
             path

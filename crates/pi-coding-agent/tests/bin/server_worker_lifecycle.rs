@@ -2212,10 +2212,7 @@ async fn verify_observer_rpc_policy(state: &ServerState, session_id: &JsString, 
 }
 
 fn frame(entries: impl IntoIterator<Item = (&'static str, JsValue)>) -> JsObject {
-    match JsValue::object(entries) {
-        JsValue::Object(object) => object,
-        _ => unreachable!(),
-    }
+    JsValue::object(entries).into_object().expect("object")
 }
 
 struct ProcessEnvironment {

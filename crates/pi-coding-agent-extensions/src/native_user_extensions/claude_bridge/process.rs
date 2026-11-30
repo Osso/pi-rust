@@ -293,7 +293,7 @@ impl ClaudeProcess {
                 .await?
                 .ok_or_else(|| CallbackError::new("Claude Code closed before initialize"))?;
             if super::stream::string(&frame, "type") == "control_response" {
-                let response = frame.get("response").unwrap_or(&JsValue::Null);
+                let response = frame.get("response").unwrap_or(&pi_js_compat::js_json::JS_NULL);
                 if super::stream::string(response, "subtype") == "error" {
                     return Err(CallbackError::new(super::stream::string(response, "error")));
                 }

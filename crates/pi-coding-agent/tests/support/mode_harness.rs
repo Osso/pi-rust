@@ -6,6 +6,7 @@
 
 #![allow(dead_code)] // Each integration test compiles its own copy and uses a subset.
 
+use pi_js_compat::js_json::JsValueParts;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
@@ -339,7 +340,7 @@ fn normalize_tool_start_times(line: &str) -> String {
     let Some(starts) = tail.strip_suffix("}}") else {
         return line.to_owned();
     };
-    let Ok(JsValue::Object(mut starts)) = parse_lossless(starts) else {
+    let Ok(JsValueParts::Object(mut starts)) = parse_lossless(starts).map(JsValue::into_parts) else {
         return line.to_owned();
     };
     for value in starts.values_mut().filter(|value| matches!(value, JsValue::Number(_))) {

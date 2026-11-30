@@ -1,4 +1,5 @@
 use crate::shared_oracle as oracle;
+use pi_js_compat::js_json::JsValueParts;
 
 use pi_agent_core::agent::AgentTool;
 use pi_ai::request::BoxFuture;
@@ -55,18 +56,18 @@ fn numeric_spec(value: &JsValue) -> f64 {
     }
 }
 fn project_nonfinite(value: JsValue) -> JsValue {
-    match value {
-        JsValue::Number(value) if !value.is_finite() => {
+    match value.into_parts() {
+        JsValueParts::Number(value) if !value.is_finite() => {
             json!({"$number": pi_js_compat::number::js_number_to_string(value)})
         }
-        JsValue::Array(values) => JsValue::Array(values.into_iter().map(project_nonfinite).collect()),
-        JsValue::Object(values) => JsValue::Object(
+        JsValueParts::Array(values) => JsValue::Array(values.into_iter().map(project_nonfinite).collect()),
+        JsValueParts::Object(values) => JsValue::Object(
             values
                 .into_iter()
                 .map(|(key, value)| (key, project_nonfinite(value)))
                 .collect(),
         ),
-        other => other,
+        other => other.into_value(),
     }
 }
 #[tokio::test]

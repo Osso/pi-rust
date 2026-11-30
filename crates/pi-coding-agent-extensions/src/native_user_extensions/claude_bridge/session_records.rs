@@ -1,4 +1,5 @@
 //! The cc-session-io record subset used by the bridge. JSON values remain lossless.
+use pi_js_compat::js_json::JsValueParts;
 use std::path::{Path, PathBuf};
 
 use pi_js_compat::callback_error::CallbackError;
@@ -175,7 +176,7 @@ impl RecordWriter {
         ]);
         self.parent = uuid;
         self.timestamp += 1;
-        let JsValue::Object(fields) = fields else {
+        let JsValueParts::Object(fields) = fields.into_parts() else {
             return Err(CallbackError::new("Invalid record fields"));
         };
         Ok(fields)

@@ -109,3 +109,5 @@ Broader legacy JSONL serializer/string-chunk exclusions are not revalidated by t
 `RpcClient::detach_running_tool` sends the new `detach_running_tool` command and returns the response data's `detached` boolean; `repin5_rpc_client_decodes_detachment_from_frozen_server` checks actual frozen bytes.
 
 Bug hunt 2026-11-28: an abandoned or timed-out request releases its pending correlation (frozen timer deletes it, rpc-client.ts:645-677), so a late reply reaches listeners as an unmatched response. Proof: `abandoned_request_releases_its_correlation_so_a_late_response_is_an_event`. Recorded gap: stderr mirroring writes fd2 synchronously; pipe backpressure on fd2 can stall the reader task (Node queues writes).
+
+Bug hunt 2026-11-30: `get_tree` decodes deep trees without recursion (see session-manager and js-json traces). Proof: `get_tree_round_trips_a_long_linear_session_through_the_real_rpc_server`.

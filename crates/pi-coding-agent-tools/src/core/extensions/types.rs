@@ -2811,8 +2811,10 @@ fn deserialize_optional_js_object<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Option<JsObject>, D::Error> {
     match Option::<JsValue>::deserialize(deserializer)? {
         None => Ok(None),
-        Some(JsValue::Object(object)) => Ok(Some(object)),
-        Some(_) => Err(serde::de::Error::custom("expected object")),
+        Some(value) => value
+            .into_object()
+            .map(Some)
+            .ok_or_else(|| serde::de::Error::custom("expected object")),
     }
 }
 

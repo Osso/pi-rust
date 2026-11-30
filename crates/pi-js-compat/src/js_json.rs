@@ -274,8 +274,8 @@ impl serde::Serialize for JsString {
 
 impl<'de> serde::Deserialize<'de> for JsString {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match JsValue::deserialize(deserializer)? {
-            JsValue::String(text) => Ok(text),
+        match JsValue::deserialize(deserializer)?.into_parts() {
+            JsValueParts::String(text) => Ok(text),
             _ => Err(serde::de::Error::custom("expected a JSON string")),
         }
     }
@@ -387,7 +387,9 @@ pub type JsObject = IndexMap<JsString, JsValue>;
 
 /// JSON values retaining UTF-16 strings/keys and JavaScript binary64 numbers.
 /// Non-finite numbers and negative zero survive parsing; JSON serialization maps non-finite to null.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// Clone, equality, drop, parse and stringify are iterative, so nesting depth is bounded by memory
+/// rather than the stack.
+#[derive(Debug, Default)]
 pub enum JsValue {
     #[default]
     Null,
@@ -444,8 +446,8 @@ pub fn serialize_object<S: serde::Serializer>(object: &JsObject, serializer: S) 
 }
 
 pub fn deserialize_object<'de, D: serde::Deserializer<'de>>(d: D) -> Result<JsObject, D::Error> {
-    match JsValue::deserialize(d)? {
-        JsValue::Object(object) => Ok(object),
+    match JsValue::deserialize(d)?.into_parts() {
+        JsValueParts::Object(object) => Ok(object),
         _ => Err(serde::de::Error::custom("expected a JSON object")),
     }
 }
@@ -563,13 +565,13 @@ impl JsValue {
     /// Explicit lossy conversion. Key collisions occur in insertion order at this boundary.
     /// This is not legacy `parse`, which replaces strings before duplicate-key handling.
     pub fn into_serde_lossy(self) -> Value {
-        match self {
-            Self::Null => Value::Null,
-            Self::Bool(flag) => Value::Bool(flag),
-            Self::Number(number) => js_number_value(number),
-            Self::String(text) => Value::String(text.to_utf8_lossy()),
-            Self::Array(items) => Value::Array(items.into_iter().map(Self::into_serde_lossy).collect()),
-            Self::Object(object) => {
+        match self.into_parts() {
+            JsValueParts::Null => Value::Null,
+            JsValueParts::Bool(flag) => Value::Bool(flag),
+            JsValueParts::Number(number) => js_number_value(number),
+            JsValueParts::String(text) => Value::String(text.to_utf8_lossy()),
+            JsValueParts::Array(items) => Value::Array(items.into_iter().map(Self::into_serde_lossy).collect()),
+            JsValueParts::Object(object) => {
                 let mut result = Map::new();
                 for (key, value) in object {
                     result.insert(key.to_utf8_lossy(), value.into_serde_lossy());
@@ -596,15 +598,13 @@ pub fn to_value<T: serde::Serialize + ?Sized>(value: &T) -> Result<JsValue, serd
 impl std::ops::Index<&str> for JsValue {
     type Output = JsValue;
     fn index(&self, key: &str) -> &JsValue {
-        self.get(key).unwrap_or(&JsValue::Null)
+        self.get(key).unwrap_or(&JS_NULL)
     }
 }
 impl std::ops::Index<usize> for JsValue {
     type Output = JsValue;
     fn index(&self, key: usize) -> &JsValue {
-        self.as_array()
-            .and_then(|items| items.get(key))
-            .unwrap_or(&JsValue::Null)
+        self.as_array().and_then(|items| items.get(key)).unwrap_or(&JS_NULL)
     }
 }
 impl std::ops::IndexMut<&str> for JsValue {
@@ -843,6 +843,13 @@ fn array_index_units(mut units: impl Iterator<Item = u16>) -> Option<u32> {
     (index != u32::MAX).then_some(index)
 }
 
+/// An array or object whose closing bracket the parser has not reached; an object keeps the key
+/// of the value being parsed.
+enum OpenContainer {
+    Array(Vec<JsValue>),
+    Object(JsObject, JsString),
+}
+
 struct Parser {
     source: JsString,
     index: usize,
@@ -860,17 +867,101 @@ impl Parser {
         }
     }
 
+    /// Iterative so a deeply nested document (for example a long session tree) cannot exhaust the
+    /// stack. Error positions and messages follow V8's `JSON.parse`.
     fn parse_value(&mut self) -> Result<JsValue, JsonParseError> {
-        match self.peek() {
-            Some(0x22) => self.parse_string().map(JsValue::String),
-            Some(0x2d | 0x30..=0x39) => self.parse_number(),
-            Some(0x7b) => self.parse_object(),
-            Some(0x5b) => self.parse_array(),
-            Some(0x74) => self.parse_literal("true", JsValue::Bool(true)),
-            Some(0x66) => self.parse_literal("false", JsValue::Bool(false)),
-            Some(0x6e) => self.parse_literal("null", JsValue::Null),
-            _ => Err(self.unexpected_token()),
+        let mut open: Vec<OpenContainer> = Vec::new();
+        'value: loop {
+            let mut value = match self.peek() {
+                Some(0x7b) => {
+                    self.index += 1;
+                    self.skip_whitespace();
+                    match self.peek() {
+                        Some(0x7d) => {
+                            self.index += 1;
+                            JsValue::Object(JsObject::new())
+                        }
+                        Some(0x22) => {
+                            let key = self.parse_property_key()?;
+                            open.push(OpenContainer::Object(JsObject::new(), key));
+                            continue 'value;
+                        }
+                        _ => return Err(self.error_at("Expected property name or '}' in JSON")),
+                    }
+                }
+                Some(0x5b) => {
+                    self.index += 1;
+                    self.skip_whitespace();
+                    if self.peek() == Some(0x5d) {
+                        self.index += 1;
+                        JsValue::Array(Vec::new())
+                    } else {
+                        open.push(OpenContainer::Array(Vec::new()));
+                        continue 'value;
+                    }
+                }
+                Some(0x22) => JsValue::String(self.parse_string()?),
+                Some(0x2d | 0x30..=0x39) => self.parse_number()?,
+                Some(0x74) => self.parse_literal("true", JsValue::Bool(true))?,
+                Some(0x66) => self.parse_literal("false", JsValue::Bool(false))?,
+                Some(0x6e) => self.parse_literal("null", JsValue::Null)?,
+                _ => return Err(self.unexpected_token()),
+            };
+            loop {
+                let Some(container) = open.last_mut() else {
+                    return Ok(value);
+                };
+                self.skip_whitespace_after(container, value);
+                match container {
+                    OpenContainer::Array(_) => match self.peek() {
+                        Some(0x2c) => {
+                            self.index += 1;
+                            self.skip_whitespace();
+                            continue 'value;
+                        }
+                        Some(0x5d) => self.index += 1,
+                        _ => return Err(self.error_at("Expected ',' or ']' after array element in JSON")),
+                    },
+                    OpenContainer::Object(_, key) => match self.peek() {
+                        Some(0x2c) => {
+                            self.index += 1;
+                            self.skip_whitespace();
+                            if self.peek() != Some(0x22) {
+                                return Err(self.error_at("Expected double-quoted property name in JSON"));
+                            }
+                            *key = self.parse_property_key()?;
+                            continue 'value;
+                        }
+                        Some(0x7d) => self.index += 1,
+                        _ => return Err(self.error_at("Expected ',' or '}' after property value in JSON")),
+                    },
+                }
+                value = match open.pop().expect("container is open") {
+                    OpenContainer::Array(items) => JsValue::Array(items),
+                    OpenContainer::Object(object, _) => JsValue::Object(object),
+                };
+            }
         }
+    }
+
+    /// Adds a completed value to its open container, then skips the whitespace before `,` or the close.
+    fn skip_whitespace_after(&mut self, container: &mut OpenContainer, value: JsValue) {
+        match container {
+            OpenContainer::Array(items) => items.push(value),
+            OpenContainer::Object(object, key) => {
+                object.insert(std::mem::take(key), value);
+            }
+        }
+        self.skip_whitespace();
+    }
+
+    /// Parses `"key"` and the following `:`, leaving the cursor at the property value.
+    fn parse_property_key(&mut self) -> Result<JsString, JsonParseError> {
+        let key = self.parse_string()?;
+        self.skip_whitespace();
+        self.expect(0x3a, "Expected ':' after property name in JSON")?;
+        self.skip_whitespace();
+        Ok(key)
     }
 
     fn parse_literal(&mut self, literal: &str, value: JsValue) -> Result<JsValue, JsonParseError> {
@@ -881,68 +972,6 @@ impl Parser {
             self.index += 1;
         }
         Ok(value)
-    }
-
-    fn parse_object(&mut self) -> Result<JsValue, JsonParseError> {
-        self.index += 1;
-        self.skip_whitespace();
-        let mut object = JsObject::new();
-        match self.peek() {
-            Some(0x7d) => {
-                self.index += 1;
-                return Ok(JsValue::Object(object));
-            }
-            Some(0x22) => {}
-            _ => return Err(self.error_at("Expected property name or '}' in JSON")),
-        }
-        loop {
-            let key = self.parse_string()?;
-            self.skip_whitespace();
-            self.expect(0x3a, "Expected ':' after property name in JSON")?;
-            self.skip_whitespace();
-            let value = self.parse_value()?;
-            object.insert(key, value);
-            self.skip_whitespace();
-            match self.peek() {
-                Some(0x2c) => {
-                    self.index += 1;
-                    self.skip_whitespace();
-                    if self.peek() != Some(0x22) {
-                        return Err(self.error_at("Expected double-quoted property name in JSON"));
-                    }
-                }
-                Some(0x7d) => {
-                    self.index += 1;
-                    return Ok(JsValue::Object(object));
-                }
-                _ => return Err(self.error_at("Expected ',' or '}' after property value in JSON")),
-            }
-        }
-    }
-
-    fn parse_array(&mut self) -> Result<JsValue, JsonParseError> {
-        self.index += 1;
-        self.skip_whitespace();
-        let mut items = Vec::new();
-        if self.peek() == Some(0x5d) {
-            self.index += 1;
-            return Ok(JsValue::Array(items));
-        }
-        loop {
-            items.push(self.parse_value()?);
-            self.skip_whitespace();
-            match self.peek() {
-                Some(0x2c) => {
-                    self.index += 1;
-                    self.skip_whitespace();
-                }
-                Some(0x5d) => {
-                    self.index += 1;
-                    return Ok(JsValue::Array(items));
-                }
-                _ => return Err(self.error_at("Expected ',' or ']' after array element in JSON")),
-            }
-        }
     }
 
     fn expect(&mut self, expected: u16, message: &str) -> Result<(), JsonParseError> {
@@ -1142,65 +1171,72 @@ impl Parser {
     }
 }
 
+/// Iterative so a deeply nested value cannot exhaust the stack; output matches `JSON.stringify`.
 fn write_value(output: &mut String, value: &JsValue, indent: Option<usize>, depth: usize) {
-    match value {
-        JsValue::Null => output.push_str("null"),
-        JsValue::Bool(flag) => output.push_str(if *flag { "true" } else { "false" }),
+    let separator = if indent.is_some() { ": " } else { ":" };
+    let mut pending = vec![WriteStep::Value(value, depth)];
+    while let Some(step) = pending.pop() {
+        match step {
+            WriteStep::Text(text) => output.push_str(text),
+            WriteStep::LineBreak(depth) => push_line_break(output, indent, depth),
+            WriteStep::Key(key) => {
+                write_string(output, key);
+                output.push_str(separator);
+            }
+            WriteStep::Value(value, depth) => write_scalar_or_open(output, value, depth, &mut pending),
+        }
+    }
+}
+
+enum WriteStep<'a> {
+    Value(&'a JsValue, usize),
+    Key(&'a JsString),
+    Text(&'static str),
+    LineBreak(usize),
+}
+
+/// Writes a scalar, or opens a container and schedules its members and closing bracket.
+fn write_scalar_or_open<'a>(output: &mut String, value: &'a JsValue, depth: usize, pending: &mut Vec<WriteStep<'a>>) {
+    let members: Vec<(Option<&'a JsString>, &'a JsValue)> = match value {
+        JsValue::Null => return output.push_str("null"),
+        JsValue::Bool(flag) => return output.push_str(if *flag { "true" } else { "false" }),
         JsValue::Number(number) => {
             if number.is_finite() {
                 output.push_str(&js_number_to_string(*number));
             } else {
                 output.push_str("null");
             }
+            return;
         }
-        JsValue::String(text) => write_string(output, text),
-        JsValue::Array(items) => {
-            let items: Vec<&JsValue> = items.iter().collect();
-            write_container(output, ('[', ']'), &items, indent, depth, |output, item, depth| {
-                write_value(output, item, indent, depth);
-            });
-        }
-        JsValue::Object(object) => {
-            let entries = object_entries_lossless(object);
-            let separator = if indent.is_some() { ": " } else { ":" };
-            write_container(
-                output,
-                ('{', '}'),
-                &entries,
-                indent,
-                depth,
-                |output, (key, value), depth| {
-                    write_string(output, key);
-                    output.push_str(separator);
-                    write_value(output, value, indent, depth);
-                },
-            );
-        }
-    }
-}
-
-fn write_container<T: Copy>(
-    output: &mut String,
-    (open, close): (char, char),
-    items: &[T],
-    indent: Option<usize>,
-    depth: usize,
-    write_item: impl Fn(&mut String, T, usize),
-) {
-    output.push(open);
-    if items.is_empty() {
-        output.push(close);
+        JsValue::String(text) => return write_string(output, text),
+        JsValue::Array(items) => items.iter().map(|item| (None, item)).collect(),
+        JsValue::Object(object) => object_entries_lossless(object)
+            .into_iter()
+            .map(|(key, value)| (Some(key), value))
+            .collect(),
+    };
+    let (open, close) = if matches!(value, JsValue::Array(_)) {
+        ("[", "]")
+    } else {
+        ("{", "}")
+    };
+    output.push_str(open);
+    if members.is_empty() {
+        output.push_str(close);
         return;
     }
-    for (position, item) in items.iter().enumerate() {
-        if position > 0 {
-            output.push(',');
+    pending.push(WriteStep::Text(close));
+    pending.push(WriteStep::LineBreak(depth));
+    for (position, (key, member)) in members.into_iter().enumerate().rev() {
+        pending.push(WriteStep::Value(member, depth + 1));
+        if let Some(key) = key {
+            pending.push(WriteStep::Key(key));
         }
-        push_line_break(output, indent, depth + 1);
-        write_item(output, *item, depth + 1);
+        pending.push(WriteStep::LineBreak(depth + 1));
+        if position > 0 {
+            pending.push(WriteStep::Text(","));
+        }
     }
-    push_line_break(output, indent, depth);
-    output.push(close);
 }
 
 fn push_line_break(output: &mut String, indent: Option<usize>, depth: usize) {
@@ -1256,5 +1292,199 @@ mod sqlite_tests {
         assert_eq!(read, "a\u{fffd}b");
         let integer = db.query_row("SELECT 1", [], |row| row.get::<_, JsString>(0));
         assert!(matches!(integer, Err(rusqlite::Error::InvalidColumnType(..))));
+    }
+}
+
+/// Drops nested arrays and objects iteratively, so a deeply nested value (for example a long
+/// session tree) cannot exhaust the stack the way the derived recursive drop does.
+impl Drop for JsValue {
+    fn drop(&mut self) {
+        let has_nested_container = match self {
+            JsValue::Array(items) => items.iter().any(JsValue::is_nonempty_container),
+            JsValue::Object(object) => object.values().any(JsValue::is_nonempty_container),
+            _ => false,
+        };
+        if !has_nested_container {
+            return;
+        }
+        let mut pending = vec![std::mem::take(self)];
+        while let Some(mut value) = pending.pop() {
+            match &mut value {
+                JsValue::Array(items) => pending.extend(items.drain(..)),
+                JsValue::Object(object) => pending.extend(object.drain(..).map(|(_, child)| child)),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl JsValue {
+    fn is_nonempty_container(&self) -> bool {
+        match self {
+            JsValue::Array(items) => !items.is_empty(),
+            JsValue::Object(object) => !object.is_empty(),
+            _ => false,
+        }
+    }
+}
+
+impl Clone for JsValue {
+    fn clone(&self) -> Self {
+        let mut open: Vec<CloneFrame<'_>> = Vec::new();
+        let mut next = self;
+        loop {
+            let mut finished = match next {
+                JsValue::Null => Some(JsValue::Null),
+                JsValue::Bool(flag) => Some(JsValue::Bool(*flag)),
+                JsValue::Number(number) => Some(JsValue::Number(*number)),
+                JsValue::String(text) => Some(JsValue::String(text.clone())),
+                JsValue::Array(items) => {
+                    open.push(CloneFrame::Array(items.iter(), Vec::with_capacity(items.len())));
+                    None
+                }
+                JsValue::Object(object) => {
+                    let copy = JsObject::with_capacity(object.len());
+                    open.push(CloneFrame::Object(object.iter(), copy, JsString::default()));
+                    None
+                }
+            };
+            loop {
+                let Some(frame) = open.last_mut() else {
+                    return finished.expect("the root value is finished");
+                };
+                if let Some(value) = finished.take() {
+                    frame.push(value);
+                }
+                if let Some(child) = frame.next_child() {
+                    next = child;
+                    break;
+                }
+                finished = open.pop().map(CloneFrame::finish);
+            }
+        }
+    }
+}
+
+/// A container being cloned: its remaining source members and the copied members so far.
+enum CloneFrame<'a> {
+    Array(std::slice::Iter<'a, JsValue>, Vec<JsValue>),
+    Object(indexmap::map::Iter<'a, JsString, JsValue>, JsObject, JsString),
+}
+
+impl<'a> CloneFrame<'a> {
+    fn next_child(&mut self) -> Option<&'a JsValue> {
+        match self {
+            CloneFrame::Array(source, _) => source.next(),
+            CloneFrame::Object(source, _, key) => source.next().map(|(next_key, child)| {
+                *key = next_key.clone();
+                child
+            }),
+        }
+    }
+
+    fn push(&mut self, value: JsValue) {
+        match self {
+            CloneFrame::Array(_, items) => items.push(value),
+            CloneFrame::Object(_, object, key) => {
+                object.insert(std::mem::take(key), value);
+            }
+        }
+    }
+
+    fn finish(self) -> JsValue {
+        match self {
+            CloneFrame::Array(_, items) => JsValue::Array(items),
+            CloneFrame::Object(_, object, _) => JsValue::Object(object),
+        }
+    }
+}
+
+impl PartialEq for JsValue {
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending = vec![(self, other)];
+        while let Some(pair) = pending.pop() {
+            match pair {
+                (JsValue::Null, JsValue::Null) => {}
+                (JsValue::Bool(left), JsValue::Bool(right)) if left == right => {}
+                (JsValue::Number(left), JsValue::Number(right)) if left == right => {}
+                (JsValue::String(left), JsValue::String(right)) if left == right => {}
+                (JsValue::Array(left), JsValue::Array(right)) if left.len() == right.len() => {
+                    pending.extend(left.iter().zip(right));
+                }
+                (JsValue::Object(left), JsValue::Object(right)) if left.len() == right.len() => {
+                    for (key, left) in left {
+                        let Some(right) = right.get(key) else {
+                            return false;
+                        };
+                        pending.push((left, right));
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+/// Shared `null` for index lookups; `JsValue` has a `Drop` impl, so `&JsValue::Null` cannot be
+/// promoted to a static reference.
+pub static JS_NULL: JsValue = JsValue::Null;
+
+/// The variants of a [`JsValue`], moved out of it. `JsValue` implements `Drop`, so its fields
+/// cannot be moved out by pattern matching; match on `value.into_parts()` instead.
+#[derive(Debug)]
+pub enum JsValueParts {
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(JsString),
+    Array(Vec<JsValue>),
+    Object(JsObject),
+}
+
+impl JsValueParts {
+    pub fn into_value(self) -> JsValue {
+        match self {
+            JsValueParts::Null => JsValue::Null,
+            JsValueParts::Bool(flag) => JsValue::Bool(flag),
+            JsValueParts::Number(number) => JsValue::Number(number),
+            JsValueParts::String(text) => JsValue::String(text),
+            JsValueParts::Array(items) => JsValue::Array(items),
+            JsValueParts::Object(object) => JsValue::Object(object),
+        }
+    }
+}
+
+impl JsValue {
+    pub fn into_object(self) -> Option<JsObject> {
+        match self.into_parts() {
+            JsValueParts::Object(object) => Some(object),
+            _ => None,
+        }
+    }
+
+    pub fn into_array(self) -> Option<Vec<JsValue>> {
+        match self.into_parts() {
+            JsValueParts::Array(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    pub fn into_js_string(self) -> Option<JsString> {
+        match self.into_parts() {
+            JsValueParts::String(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub fn into_parts(mut self) -> JsValueParts {
+        match &mut self {
+            JsValue::Null => JsValueParts::Null,
+            JsValue::Bool(flag) => JsValueParts::Bool(*flag),
+            JsValue::Number(number) => JsValueParts::Number(*number),
+            JsValue::String(text) => JsValueParts::String(std::mem::take(text)),
+            JsValue::Array(items) => JsValueParts::Array(std::mem::take(items)),
+            JsValue::Object(object) => JsValueParts::Object(std::mem::take(object)),
+        }
     }
 }

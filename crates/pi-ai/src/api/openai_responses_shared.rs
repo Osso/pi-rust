@@ -5,6 +5,7 @@
 
 use crate::api::openai_sdk::{ingress_metadata_text, validate_metadata_fields};
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::JsValueParts;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
@@ -781,8 +782,8 @@ fn push_tool_call_delta(
 }
 
 fn parse_arguments(partial_json: Option<&JsString>) -> pi_js_compat::js_json::JsObject {
-    match parse_streaming_json(partial_json) {
-        JsValue::Object(map) => map,
+    match parse_streaming_json(partial_json).into_parts() {
+        JsValueParts::Object(map) => map,
         _ => Default::default(),
     }
 }

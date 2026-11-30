@@ -94,9 +94,10 @@ pub enum CustomMessageContent {
 impl<'de> Deserialize<'de> for CustomMessageContent {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error;
-        match Value::deserialize(d)? {
-            Value::String(text) => Ok(Self::Text(text)),
-            value @ Value::Array(_) => pi_js_compat::js_json::from_value(&value)
+        let mut value = Value::deserialize(d)?;
+        match &mut value {
+            Value::String(text) => Ok(Self::Text(std::mem::take(text))),
+            Value::Array(_) => pi_js_compat::js_json::from_value(&value)
                 .map(Self::Blocks)
                 .map_err(D::Error::custom),
             _ => Err(D::Error::custom("expected custom text or block array")),

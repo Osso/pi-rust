@@ -160,15 +160,12 @@ fn read_legacy_prompt_history(path: Option<&JsString>) -> Vec<JsString> {
     let Ok(parsed) = parse_lossless(&content) else {
         return Vec::new();
     };
-    let Value::Array(entries) = parsed else {
+    let Some(entries) = parsed.into_array() else {
         return Vec::new();
     };
     entries
         .into_iter()
-        .filter_map(|entry| match entry {
-            Value::String(text) => Some(text),
-            _ => None,
-        })
+        .filter_map(Value::into_js_string)
         .take(100)
         .collect()
 }

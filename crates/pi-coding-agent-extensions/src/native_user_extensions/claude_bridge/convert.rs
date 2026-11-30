@@ -310,7 +310,7 @@ pub(super) fn convert_messages_report(
     let mut results_index: Option<usize> = None;
     for item in messages {
         let raw = js_json::to_value(item).map_err(|e| CallbackError::new(e.to_string()))?;
-        let content = raw.get("content").unwrap_or(&JsValue::Null);
+        let content = raw.get("content").unwrap_or(&pi_js_compat::js_json::JS_NULL);
         match item {
             Message::User(_) => output.push(message("user", user_content(content))),
             Message::Assistant(_) => {

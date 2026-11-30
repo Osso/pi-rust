@@ -1,6 +1,7 @@
 //! Source index.ts trailing-user-turn and image-preserving prompt extraction.
 use super::stream::string;
 use pi_ai::types::{Context, Message};
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::{
     callback_error::CallbackError,
     js_json::{self, JsString, JsValue},
@@ -80,12 +81,12 @@ pub(super) fn extract(context: &Context) -> Result<Prompt, CallbackError> {
     );
     let mut blocks = Vec::new();
     for content in contents {
-        let input = match content {
-            JsValue::String(text) => vec![JsValue::object([
+        let input = match content.into_parts() {
+            JsValueParts::String(text) => vec![JsValue::object([
                 ("type", JsValue::String("text".into())),
                 ("text", JsValue::String(text)),
             ])],
-            JsValue::Array(blocks) => blocks,
+            JsValueParts::Array(blocks) => blocks,
             _ => {
                 return Err(CallbackError::new(
                     "extractUserPromptBlocks: user message content must be a string or block array",

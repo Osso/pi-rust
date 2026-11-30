@@ -2037,10 +2037,10 @@ fn load_errors_for_scope(scope: SettingsScope, load: &SettingsLoad) -> Vec<Setti
 }
 
 fn parse_settings(content: &str) -> Result<Settings, SettingsFailure> {
-    match js_json::parse_lossless(content).map_err(|error| SettingsFailure::new(error.to_string()))? {
-        Value::Object(settings) => Ok(settings),
-        _ => Err(SettingsFailure::new("Settings must be a JSON object")),
-    }
+    js_json::parse_lossless(content)
+        .map_err(|error| SettingsFailure::new(error.to_string()))?
+        .into_object()
+        .ok_or_else(|| SettingsFailure::new("Settings must be a JSON object"))
 }
 
 fn migrate_settings(settings: &mut Settings) {
@@ -2060,7 +2060,7 @@ fn migrate_settings(settings: &mut Settings) {
         settings.shift_remove("websockets");
     }
 
-    if let Some(Value::Object(skills_settings)) = settings.get("skills").cloned() {
+    if let Some(skills_settings) = settings.get("skills").cloned().and_then(Value::into_object) {
         if let Some(enable) = skills_settings.get("enableSkillCommands")
             && !settings.contains_key("enableSkillCommands")
         {
@@ -2080,7 +2080,7 @@ fn migrate_settings(settings: &mut Settings) {
         settings.insert("approvalPreset".into(), Value::String("llm-approved-deny".into()));
     }
 
-    if let Some(Value::Object(retry)) = settings.get("retry").cloned() {
+    if let Some(retry) = settings.get("retry").cloned().and_then(Value::into_object) {
         let mut retry = retry;
         if let Some(provider) = retry.get("provider") {
             let mut provider = provider.as_object().cloned().unwrap_or_default();

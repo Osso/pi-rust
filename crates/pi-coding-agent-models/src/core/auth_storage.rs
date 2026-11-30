@@ -387,10 +387,9 @@ fn parse_auth_data(content: Option<&str>) -> Result<AuthStorageData, StorageErro
             error.into_message(),
         ))
     })?;
-    match value {
-        JsValue::Object(data) => Ok(data),
-        _ => Err(StorageError::new("Auth storage must be a JSON object")),
-    }
+    value
+        .into_object()
+        .ok_or_else(|| StorageError::new("Auth storage must be a JSON object"))
 }
 fn credential_type(value: &JsValue) -> Option<JsString> {
     value.get("type")?.as_string().cloned()

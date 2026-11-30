@@ -206,8 +206,10 @@ fn dispatch_hub_frame(
     attempt: &mut usize,
 ) -> ControlFlow<()> {
     match decoded {
-        DecodedFrame::Object(JsValue::Object(body)) => dispatch_hub_object(body, link, state, clients, writer, attempt),
-        DecodedFrame::Object(_) => ControlFlow::Continue(()),
+        DecodedFrame::Object(value) => match value.into_object() {
+            Some(body) => dispatch_hub_object(body, link, state, clients, writer, attempt),
+            None => ControlFlow::Continue(()),
+        },
         DecodedFrame::Invalid(line) => {
             eprintln!(
                 "pi server link: invalid frame from hub: {}",

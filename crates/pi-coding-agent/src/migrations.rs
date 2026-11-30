@@ -8,6 +8,7 @@
 //! terminal. The non-TTY path is ported; the raw-mode read is deferred until the
 //! interactive terminal is wired into the binary (see traceability).
 
+use pi_js_compat::js_json::JsValueParts;
 use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -57,10 +58,7 @@ fn read_json_file(path: &Path) -> Result<JsValue, ()> {
 
 /// `readJsonRecord`: a parsed non-record becomes `{}`.
 fn read_json_record(path: &Path) -> Result<JsObject, ()> {
-    Ok(match read_json_file(path)? {
-        JsValue::Object(record) => record,
-        _ => JsObject::new(),
-    })
+    Ok(read_json_file(path)?.into_object().unwrap_or_default())
 }
 
 fn read_auth_json(auth_path: &Path) -> Option<JsObject> {
@@ -117,7 +115,7 @@ pub fn migrate_auth_to_auth_json_in(agent_dir: &Path) -> Result<Vec<JsString>, c
         && let Ok(oauth) = read_json_record(&oauth_path)
     {
         for (provider, cred) in oauth {
-            let JsValue::Object(cred) = cred else {
+            let JsValueParts::Object(cred) = cred.into_parts() else {
                 continue;
             };
             if migrated.contains_key(&provider) {
@@ -134,10 +132,10 @@ pub fn migrate_auth_to_auth_json_in(agent_dir: &Path) -> Result<Vec<JsString>, c
 
     if settings_path.exists()
         && let Ok(mut settings) = read_json_record(&settings_path)
-        && let Some(JsValue::Object(api_keys)) = settings.get("apiKeys").cloned()
+        && let Some(api_keys) = settings.get("apiKeys").cloned().and_then(JsValue::into_object)
     {
         for (provider, key) in api_keys {
-            let JsValue::String(key) = key else {
+            let JsValueParts::String(key) = key.into_parts() else {
                 continue;
             };
             if migrated.contains_key(&provider) {
@@ -209,7 +207,7 @@ fn session_header_cwd(content: &str) -> Option<JsString> {
     if JsString::from(first_line).trim().is_empty() {
         return None;
     }
-    let JsValue::Object(header) = js_json::parse_lossless(first_line).ok()? else {
+    let JsValueParts::Object(header) = js_json::parse_lossless(first_line).ok()?.into_parts() else {
         return None;
     };
     if !matches!(header.get("type"), Some(JsValue::String(kind)) if kind == "session") {
@@ -290,7 +288,7 @@ fn migrate_keybindings_config_file_in(agent_dir: &Path) {
     if !config_path.exists() {
         return;
     }
-    let Ok(JsValue::Object(parsed)) = read_json_file(&config_path) else {
+    let Ok(JsValueParts::Object(parsed)) = read_json_file(&config_path).map(JsValue::into_parts) else {
         return;
     };
     let migration = crate::core::keybindings::migrate_keybindings_config(&parsed);

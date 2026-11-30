@@ -170,11 +170,10 @@ fn raw_writer_owned_steering_claim_preserves_source_payload() {
         &json!({"id":1,"steps":[{"op":"fixtureSql","args":[path,"SELECT data FROM multi_agent_mailbox_messages",[]]}]}),
     );
     assert_eq!(raw_before["output"][0]["ok"], json!(true), "{raw_before:?}");
-    let JsValue::Object(before) =
-        js_json::parse_lossless(raw_before["output"][0]["value"][0]["data"].as_string().unwrap()).unwrap()
-    else {
-        panic!("canonical object")
-    };
+    let before = js_json::parse_lossless(raw_before["output"][0]["value"][0]["data"].as_string().unwrap())
+        .unwrap()
+        .into_object()
+        .expect("canonical object");
     let recipient = RuntimeMailboxAddress {
         session_id: "child-session".into(),
         agent_id: Some("child".into()),
@@ -189,11 +188,10 @@ fn raw_writer_owned_steering_claim_preserves_source_payload() {
         &json!({"id":1,"steps":[{"op":"fixtureSql","args":[path,"SELECT data FROM multi_agent_mailbox_messages",[]]}]}),
     );
     assert_eq!(raw_after["output"][0]["ok"], json!(true), "{raw_after:?}");
-    let JsValue::Object(after) =
-        js_json::parse_lossless(raw_after["output"][0]["value"][0]["data"].as_string().unwrap()).unwrap()
-    else {
-        panic!("canonical object")
-    };
+    let after = js_json::parse_lossless(raw_after["output"][0]["value"][0]["data"].as_string().unwrap())
+        .unwrap()
+        .into_object()
+        .expect("canonical object");
     for key in ["body", "unknown"] {
         let key = JsString::from(key);
         assert_eq!(

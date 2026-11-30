@@ -51,7 +51,7 @@ impl Logs {
         }
     }
     fn stream_event(&self, event: &JsValue, decoder: &StreamDecoder) -> Result<(), CallbackError> {
-        let block = event.get("content_block").unwrap_or(&JsValue::Null);
+        let block = event.get("content_block").unwrap_or(&pi_js_compat::js_json::JS_NULL);
         let kind = string(event, "type");
         if kind == "message_start" && decoder.stream_open {
             self.discarded(
@@ -172,7 +172,7 @@ impl Logs {
     pub(super) fn after_frame(&self, frame: &JsValue, decoder: &StreamDecoder) -> Result<(), CallbackError> {
         let kind = string(frame, "type");
         let usage = if kind == "stream_event" {
-            let event = frame.get("event").unwrap_or(&JsValue::Null);
+            let event = frame.get("event").unwrap_or(&pi_js_compat::js_json::JS_NULL);
             if string(event, "type") == "message_start" {
                 event.get("message").and_then(|m| m.get("usage"))
             } else if string(event, "type") == "message_delta" {

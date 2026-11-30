@@ -1,5 +1,6 @@
 //! Bundled `codex-fast` extension (`packages/coding-agent/extensions/codex-fast/src/index.ts`).
 
+use pi_js_compat::js_json::JsValueParts;
 use std::sync::{Arc, Mutex};
 
 use pi_ai::types::Model;
@@ -334,7 +335,7 @@ pub fn codex_fast_extension(pi: &ExtensionApi, options: &CodexFastOptions) -> Re
                 if !supports_fast_mode(Some(&event.model)) {
                     return Ok(None);
                 }
-                let JsValue::Object(mut payload) = event.payload else {
+                let JsValueParts::Object(mut payload) = event.payload.into_parts() else {
                     ctx.ui()?.notify(
                         &"Fast mode skipped: provider payload is not an object".into(),
                         Some(NotifyType::Warning),

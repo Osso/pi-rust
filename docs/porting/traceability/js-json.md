@@ -148,3 +148,5 @@ Removed the globally visible From<u16> for JsString formerly declared in minimat
 
 Bug hunt 2026-11-29: an invalid escape of a UTF-16 unit above 0xFF reports V8 `Unexpected token` (one-byte units keep `Bad escaped character`). Proof: `lossless_json_matches_node_bytes_and_key_identity` escape cases.
 Recorded gap 2026-11-29: `js_json!` serializes embedded expressions, so an in-memory `-0` becomes `0`; serialized JSON is identical (`0`), no wire or user-visible effect.
+
+Bug hunt 2026-11-30: clone, equality, drop, parse and stringify of `JsValue` are iterative, and the native value deserializer hands arrays/objects to `JsValue` whole (thread-local `CONTAINER_HANDOFF`) instead of decoding them per element. Deep values (a 200k-entry linear session tree) previously overflowed the stack; Node handles them. Because `JsValue` now implements `Drop`, variant fields move out through `into_parts`/`into_object`/`into_array`/`into_js_string`. Output bytes and error messages are unchanged (`differential_js_json_lossless`). Proof: `get_tree_round_trips_a_long_linear_session_through_the_real_rpc_server` (RED: the real RPC process aborted with stack overflow).

@@ -188,14 +188,15 @@ impl AgentTool for EditTool {
 /// Compatibility shim for models that send `edits` as a JSON string or legacy
 /// top-level `oldText`/`newText` fields.
 pub fn prepare_edit_arguments(input: Value) -> Value {
-    let Value::Object(mut args) = input else {
+    let Value::Object(_) = input else {
         return input;
     };
+    let mut args = input.into_object().expect("checked object");
 
     if let Some(Value::String(encoded)) = args.get("edits")
-        && let Ok(Value::Array(parsed)) = pi_js_compat::js_json::parse_lossless(encoded)
+        && let Ok(parsed @ Value::Array(_)) = pi_js_compat::js_json::parse_lossless(encoded)
     {
-        args.insert("edits".into(), Value::Array(parsed));
+        args.insert("edits".into(), parsed);
     }
 
     let legacy = match (

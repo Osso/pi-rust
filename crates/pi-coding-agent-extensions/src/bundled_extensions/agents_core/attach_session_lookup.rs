@@ -1,5 +1,6 @@
 //! Session-ID lookup and stored model metadata for `attach_session_agent`.
 
+use pi_js_compat::js_json::JsValueParts;
 use std::fs::{self, DirEntry, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -178,7 +179,7 @@ fn read_session_header(path: &Path, session_path: JsString) -> Result<Option<Att
         return Ok(None);
     }
     let decoded = String::from_utf8_lossy(&line);
-    let Ok(JsValue::Object(header)) = js_json::parse_lossless(decoded.as_ref()) else {
+    let Ok(JsValueParts::Object(header)) = js_json::parse_lossless(decoded.as_ref()).map(JsValue::into_parts) else {
         return Ok(None);
     };
     let Some(entry_type) = header.get(&JsString::from("type")).and_then(JsValue::as_string) else {

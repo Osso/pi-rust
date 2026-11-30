@@ -101,7 +101,7 @@ impl NativeNodeError {
             return self;
         }
         if name == "name" || name == "message" {
-            let JsValue::String(value) = value else {
+            let crate::js_json::JsValueParts::String(value) = value.into_parts() else {
                 panic!("native Error name/message must be JS strings")
             };
             if name == "name" {

@@ -5,6 +5,7 @@
 //! continuation), retries, and the session WebSocket cache.
 
 use crate::api::openai_sdk::ingress_metadata_text;
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1876,8 +1877,11 @@ fn map_codex_event(
 }
 
 fn normalize_codex_response(response: JsValue) -> JsValue {
-    let JsValue::Object(mut object) = response else {
+    let JsValue::Object(_) = response else {
         return response;
+    };
+    let JsValueParts::Object(mut object) = response.into_parts() else {
+        unreachable!("checked above")
     };
     let status = object
         .get("status")
@@ -2891,9 +2895,9 @@ fn payload_length(value: &JsValue) -> Option<JsValue> {
 }
 
 fn spread_cached_input(value: JsValue) -> Result<Vec<JsValue>, CallbackError> {
-    match value {
-        JsValue::Array(values) => Ok(values),
-        JsValue::String(text) => {
+    match value.into_parts() {
+        JsValueParts::Array(values) => Ok(values),
+        JsValueParts::String(text) => {
             let mut index = 0;
             let mut values = Vec::new();
             while index < text.units().len() {

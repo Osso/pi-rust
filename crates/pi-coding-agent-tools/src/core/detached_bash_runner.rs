@@ -3,6 +3,7 @@
 //! The runner owns a gated payload process, adopts cancel commands from the
 //! runtime mailbox, and commits exactly one terminal job revision.
 
+use pi_js_compat::js_json::JsValueParts;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -176,7 +177,7 @@ fn manifest_unsigned_value(data: &DetachedBashLaunchManifestData) -> Result<JsOb
         version: DETACHED_BASH_LAUNCH_VERSION,
         checksum: String::new(),
     };
-    let JsValue::Object(mut unsigned) = js_json::to_value(&manifest)? else {
+    let JsValueParts::Object(mut unsigned) = js_json::to_value(&manifest)?.into_parts() else {
         return Err(DetachedBashRunnerError::new(
             "Detached Bash launch manifest must serialize to an object".to_owned(),
         ));

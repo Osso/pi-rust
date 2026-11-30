@@ -4,6 +4,7 @@
 //! selection. When a persistence target is attached, metadata and mailbox writes go
 //! through `session_control_db` so the state survives process restarts.
 
+use pi_js_compat::js_json::JsValueParts;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -140,7 +141,7 @@ pub enum AgentCurrentActivity {
 
 impl<'de> Deserialize<'de> for AgentCurrentActivity {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let JsValue::Object(mut object) = JsValue::deserialize(deserializer)? else {
+        let JsValueParts::Object(mut object) = JsValue::deserialize(deserializer)?.into_parts() else {
             return Err(serde::de::Error::custom("expected current activity object"));
         };
         let phase: JsString = take_native_field(&mut object, "phase")?;
@@ -463,7 +464,7 @@ fn reorder_properties(mut object: JsObject, order: &[JsString]) -> JsObject {
 }
 
 fn agent_node_json(agent: &AgentNode) -> JsValue {
-    let JsValue::Object(mut object) = pi_js_compat::js_json!({
+    let JsValueParts::Object(mut object) = pi_js_compat::js_json!({
         "id": agent.id,
         "parentId": agent.parent_id,
         "displayName": agent.display_name,
@@ -487,7 +488,8 @@ fn agent_node_json(agent: &AgentNode) -> JsValue {
         "lastActivity": agent.last_activity,
         "result": agent.result,
         "error": agent.error,
-    }) else {
+    })
+    .into_parts() else {
         unreachable!("agent fields are an object")
     };
     for (key, present) in [
@@ -530,7 +532,7 @@ impl Serialize for AgentNode {
 
 impl<'de> Deserialize<'de> for AgentNode {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let JsValue::Object(mut object) = JsValue::deserialize(deserializer)? else {
+        let JsValueParts::Object(mut object) = JsValue::deserialize(deserializer)?.into_parts() else {
             return Err(serde::de::Error::custom("expected agent object"));
         };
         let key_order = capture_agent_key_order(&object);
@@ -620,7 +622,7 @@ pub struct AgentMailboxMessage {
 
 impl Serialize for AgentMailboxMessage {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let JsValue::Object(mut fields) = pi_js_compat::js_json!({
+        let JsValueParts::Object(mut fields) = pi_js_compat::js_json!({
             "body": self.body,
             "createdAt": self.created_at,
             "error": self.error,
@@ -633,7 +635,8 @@ impl Serialize for AgentMailboxMessage {
             "threadId": self.thread_id,
             "toAgentId": self.to_agent_id,
             "updatedAt": self.updated_at,
-        }) else {
+        })
+        .into_parts() else {
             unreachable!("mailbox fields are an object")
         };
         for (key, present) in [
@@ -655,8 +658,9 @@ impl Serialize for AgentMailboxMessage {
 }
 
 fn encode_mailbox_constructor(message: &AgentMailboxMessage, fields: &[&str]) -> Result<JsValue, MultiAgentStoreError> {
-    let JsValue::Object(mut object) =
-        js_json::to_value(message).map_err(|error| MultiAgentStoreError::new(error.to_string()))?
+    let JsValueParts::Object(mut object) = js_json::to_value(message)
+        .map_err(|error| MultiAgentStoreError::new(error.to_string()))?
+        .into_parts()
     else {
         unreachable!("mailbox serializer emits an object")
     };
@@ -672,7 +676,7 @@ fn encode_mailbox_constructor(message: &AgentMailboxMessage, fields: &[&str]) ->
 
 impl<'de> Deserialize<'de> for AgentMailboxMessage {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let JsValue::Object(mut object) = JsValue::deserialize(deserializer)? else {
+        let JsValueParts::Object(mut object) = JsValue::deserialize(deserializer)?.into_parts() else {
             return Err(serde::de::Error::custom("expected mailbox object"));
         };
         Ok(Self {

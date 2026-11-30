@@ -17408,7 +17408,7 @@ mod ui_tests {
             let heartbeat_task=tokio::task::spawn_local({let heartbeat=heartbeat.clone();async move {tokio::task::yield_now().await;std::fs::write(heartbeat,"ready").unwrap();}});
             let before=pi_js_compat::date::js_now_millis() as i64;
             let result=mode.handle_open_external_editor().await;
-            let error=match result {Ok(())=>serde_json::Value::Null,Err(error)=> match error.thrown_value() {pi_js_compat::abort::AbortReason::Error(native)=>native.value().to_serde().unwrap(),pi_js_compat::abort::AbortReason::Value(JsValue::String(value))=>serde_json::json!({"rawUnits":value.units()}),other=>panic!("unexpected rejection {other:?}")}};
+            let error=match result {Ok(())=>serde_json::Value::Null,Err(error)=> match &error.thrown_value() {pi_js_compat::abort::AbortReason::Error(native)=>native.value().to_serde().unwrap(),pi_js_compat::abort::AbortReason::Value(JsValue::String(value))=>serde_json::json!({"rawUnits":value.units()}),other=>panic!("unexpected rejection {other:?}")}};
             let after=pi_js_compat::date::js_now_millis() as i64;
             heartbeat_task.await.unwrap();
             terminal.borrow_mut().lifecycle_observer=None;

@@ -289,10 +289,10 @@ async fn generator_reads_real_chunked_http_and_writes_lossless_native_file() {
     server.join().unwrap();
     assert!(stderr.is_empty());
     let artifact = std::fs::read_to_string(&output).unwrap();
-    let pi_js_compat::js_json::JsValue::Object(catalog) = pi_js_compat::js_json::parse_lossless(&artifact).unwrap()
-    else {
-        panic!("catalog")
-    };
+    let catalog = pi_js_compat::js_json::parse_lossless(&artifact)
+        .unwrap()
+        .into_object()
+        .expect("catalog");
     assert_eq!(catalog.len(), 1);
     assert!(artifact.contains("\\ud800"));
     assert!(artifact.contains("😀\\udc00"));

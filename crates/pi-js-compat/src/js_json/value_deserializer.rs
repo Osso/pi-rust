@@ -309,6 +309,13 @@ impl<'de> VariantAccess<'de> for ExternalVariantAccess<'_> {
     }
 }
 
+thread_local! {
+    /// Arrays and objects pass whole from [`NativeValueVariant::unit_variant`] to
+    /// [`decode_native_value`] in one synchronous call: decoding them element by element through
+    /// serde would recurse once per nesting level and overflow on deep values (long session trees).
+    static CONTAINER_HANDOFF: std::cell::Cell<Option<JsValue>> = const { std::cell::Cell::new(None) };
+}
+
 struct NativeValueAccess<'a>(&'a JsValue);
 impl<'de, 'a> EnumAccess<'de> for NativeValueAccess<'a> {
     type Error = Error;
@@ -319,8 +326,7 @@ impl<'de, 'a> EnumAccess<'de> for NativeValueAccess<'a> {
             JsValue::Bool(_) => "bool",
             JsValue::Number(_) => "number",
             JsValue::String(_) => "string",
-            JsValue::Array(_) => "array",
-            JsValue::Object(_) => "object",
+            JsValue::Array(_) | JsValue::Object(_) => "container",
         };
         let tag = seed.deserialize(tag.into_deserializer())?;
         Ok((tag, NativeValueVariant(self.0)))
@@ -330,10 +336,13 @@ struct NativeValueVariant<'a>(&'a JsValue);
 impl<'de> VariantAccess<'de> for NativeValueVariant<'_> {
     type Error = Error;
     fn unit_variant(self) -> Result<(), Error> {
-        if self.0 == &JsValue::Null {
-            Ok(())
-        } else {
-            Err(de::Error::custom("expected null"))
+        match self.0 {
+            JsValue::Null => Ok(()),
+            container @ (JsValue::Array(_) | JsValue::Object(_)) => {
+                CONTAINER_HANDOFF.set(Some(container.clone()));
+                Ok(())
+            }
+            _ => Err(de::Error::custom("expected null")),
         }
     }
     fn newtype_variant_seed<T: DeserializeSeed<'de>>(self, seed: T) -> Result<T::Value, Error> {
@@ -365,29 +374,12 @@ pub(super) fn decode_native_value<'de, A: EnumAccess<'de>>(access: A) -> Result<
         "string" => variant
             .newtype_variant()
             .map(|units| JsValue::String(JsString::from_utf16(units))),
-        "array" => variant.newtype_variant().map(JsValue::Array),
-        "object" => variant.newtype_variant_seed(ObjectSeed).map(JsValue::Object),
-        _ => Err(de::Error::custom("unknown native JS value kind")),
-    }
-}
-struct ObjectSeed;
-impl<'de> DeserializeSeed<'de> for ObjectSeed {
-    type Value = JsObject;
-    fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<JsObject, D::Error> {
-        struct ObjectVisitor;
-        impl<'de> Visitor<'de> for ObjectVisitor {
-            type Value = JsObject;
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("a native JS object")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<JsObject, A::Error> {
-                let mut object = JsObject::new();
-                while let Some((key, value)) = access.next_entry()? {
-                    object.insert(key, value);
-                }
-                Ok(object)
-            }
+        "container" => {
+            variant.unit_variant()?;
+            CONTAINER_HANDOFF
+                .take()
+                .ok_or_else(|| de::Error::custom("native JS container was not handed off"))
         }
-        deserializer.deserialize_map(ObjectVisitor)
+        _ => Err(de::Error::custom("unknown native JS value kind")),
     }
 }

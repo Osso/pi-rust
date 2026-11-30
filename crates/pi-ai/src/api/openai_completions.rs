@@ -2,6 +2,7 @@
 
 use crate::api::openai_sdk::ingress_metadata_text;
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::js_json::{JsObject, JsValue};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -556,13 +557,13 @@ fn insert_assistant_tool_calls(assistant: &AssistantMessage, assistant_message: 
                 if !pi_js_compat::js_json::is_truthy(&parsed) {
                     return None;
                 }
-                Some(match parsed {
-                    JsValue::Object(mut detail) if detail.get("id").and_then(JsValue::as_string).is_some() => {
-                        detail.insert("id".into(), JsValue::String(tool_call.id.clone().into()));
-                        JsValue::Object(detail)
-                    }
-                    other => other,
-                })
+                let mut parsed = parsed;
+                if let JsValue::Object(detail) = &mut parsed
+                    && detail.get("id").and_then(JsValue::as_string).is_some()
+                {
+                    detail.insert("id".into(), JsValue::String(tool_call.id.clone().into()));
+                }
+                Some(parsed)
             })
             .collect::<Vec<_>>();
         if !reasoning_details.is_empty() {
@@ -1220,8 +1221,8 @@ fn finish_block(
 }
 
 fn parse_arguments(partial_args: Option<&pi_js_compat::js_json::JsString>) -> JsObject {
-    match parse_streaming_json(partial_args) {
-        JsValue::Object(map) => map,
+    match parse_streaming_json(partial_args).into_parts() {
+        JsValueParts::Object(map) => map,
         _ => JsObject::new(),
     }
 }

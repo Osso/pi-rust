@@ -1,5 +1,6 @@
 use super::*;
 use indexmap::IndexMap;
+use pi_js_compat::js_json::JsValueParts;
 
 fn same(model: &JsValue, key: &str, value: &str) -> bool {
     equal(field(model, key), value)
@@ -29,7 +30,7 @@ impl Generator<'_> {
             self.fetch_open_router_models()?,
             self.fetch_ai_gateway_models()?,
         ] {
-            if let JsValue::Array(fetched) = fetched {
+            if let JsValueParts::Array(fetched) = fetched.into_parts() {
                 models.extend(fetched);
             }
         }

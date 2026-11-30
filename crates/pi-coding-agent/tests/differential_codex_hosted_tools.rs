@@ -306,7 +306,7 @@ async fn rust_results(cases: &[Value]) -> Vec<Value> {
             }
             kind if kind == "web_execute" => {
                 let value = run_web_execute(case).await;
-                if let Value::Object(object) = value {
+                if let Some(object) = value.into_object() {
                     for (key, value) in object {
                         output.insert(key, value);
                     }
@@ -314,7 +314,7 @@ async fn rust_results(cases: &[Value]) -> Vec<Value> {
             }
             kind if kind == "image_execute" => {
                 let value = run_image_execute(case).await;
-                if let Value::Object(object) = value {
+                if let Some(object) = value.into_object() {
                     for (key, value) in object {
                         output.insert(key, value);
                     }

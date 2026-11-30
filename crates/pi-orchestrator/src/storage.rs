@@ -99,7 +99,7 @@ impl Storage {
         let path = node_join(&self.0, "instances.json");
         match self.read_json("instances.json")? {
             None => Ok(vec![]),
-            Some(JsValue::Array(records)) if records.iter().all(is_instance_record) => Ok(records),
+            Some(JsValue::Array(ref records)) if records.iter().all(is_instance_record) => Ok(records.clone()),
             Some(_) => Err(pi_js_compat::js_format!("Invalid instances list in {}", path)),
         }
     }

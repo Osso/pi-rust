@@ -179,10 +179,10 @@ impl<'de> Deserialize<'de> for AgentMessage {
             Some("toolResult") => pi_js_compat::js_json::from_value(&value)
                 .map(Self::ToolResult)
                 .map_err(D::Error::custom),
-            _ => match value {
-                JsValue::Object(object) => Ok(Self::Custom(object)),
-                _ => Err(D::Error::custom("expected agent message object")),
-            },
+            _ => value
+                .into_object()
+                .map(Self::Custom)
+                .ok_or_else(|| D::Error::custom("expected agent message object")),
         }
     }
 }

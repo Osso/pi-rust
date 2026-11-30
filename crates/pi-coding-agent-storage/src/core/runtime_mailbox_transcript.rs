@@ -1,6 +1,7 @@
 //! Entry-based acceptance checks from `runtime-mailbox-transcript.ts`.
 use super::session_control_db::{ControlDbError, RuntimeMailboxStoreRef};
 use super::session_manager::{KnownSessionEntry, SessionEntry};
+use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::js_json::{self, JsString, JsValue};
 
 pub const RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE: &str = "runtime_mailbox_acceptance";
@@ -26,9 +27,9 @@ pub fn is_mailbox_store_ref_accepted(
         let Some(refs) = entry_mailbox_store_refs(entry) else {
             continue;
         };
-        let refs = match refs {
-            JsValue::Null => continue,
-            JsValue::Array(refs) => refs,
+        let refs = match refs.into_parts() {
+            JsValueParts::Null => continue,
+            JsValueParts::Array(refs) => refs,
             _ => return Err(ControlDbError::new("Runtime mailbox store refs must be an array")),
         };
         for reference in &refs {

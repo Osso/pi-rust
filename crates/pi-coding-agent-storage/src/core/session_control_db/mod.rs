@@ -14,6 +14,7 @@ mod mailbox;
 mod requests;
 mod retention;
 use pi_js_compat::js_format;
+use pi_js_compat::js_json::JsValueParts;
 use retention::{MAILBOX_CREATED_AT_MS_SQL, mailbox_cutoff_ms};
 pub use retention::{MAILBOX_MESSAGE_RETENTION_MS, QUESTION_RETENTION_MS, is_mailbox_message_expired};
 mod schema;
@@ -568,10 +569,7 @@ impl Drop for RetainedControlDbGuard {
 }
 
 pub(crate) fn parse_json_object_lossless(value: impl Into<JsString>) -> Option<JsObject> {
-    match js_json::parse_lossless(value).ok()? {
-        JsValue::Object(object) => Some(object),
-        _ => None,
-    }
+    js_json::parse_lossless(value).ok()?.into_object()
 }
 
 pub(crate) fn require_native_string_field(
@@ -847,7 +845,7 @@ pub fn serialize_process_identity(identity: &ProcessIdentity) -> String {
 
 pub(crate) fn parse_process_identity(value: impl Into<JsString>) -> Result<ProcessIdentity, ControlDbError> {
     let parsed = js_json::parse_lossless(value).map_err(|error| ControlDbError::new(error.to_string()))?;
-    let JsValue::Object(parsed) = parsed else {
+    let JsValueParts::Object(parsed) = parsed.into_parts() else {
         return Err(ControlDbError::new("Persisted process identity is invalid"));
     };
     let safe_integer = |name: &str| match parsed.get(name) {
@@ -1070,7 +1068,7 @@ pub(crate) fn parse_stored_json_object_lossless(
 ) -> Result<js_json::JsObject, ControlDbError> {
     let parsed = js_json::parse_lossless(value)
         .map_err(|_| ControlDbError::new(js_format!("Invalid persisted JSON at {}", context)))?;
-    let js_json::JsValue::Object(message) = parsed else {
+    let js_json::JsValueParts::Object(message) = parsed.into_parts() else {
         return Err(ControlDbError::new(js_format!(
             "Invalid persisted object at {}",
             context
