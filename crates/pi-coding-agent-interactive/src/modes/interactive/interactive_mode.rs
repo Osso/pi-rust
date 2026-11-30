@@ -3135,6 +3135,8 @@ pub struct InteractiveMode {
     active_selector_dispose: RefCell<Option<Rc<dyn Fn()>>>,
     active_bash_components: RefCell<Vec<ComponentRef>>,
     pending_bash_components: RefCell<Vec<ComponentRef>>,
+    active_daxnuts_animations: RefCell<Vec<Rc<RefCell<DaxnutsComponent>>>>,
+    active_armin_animations: RefCell<Vec<Rc<RefCell<ArminComponent>>>>,
     provisional_user_messages: RefCell<Vec<(AgentMessage, Vec<ComponentRef>)>>,
     auth_ui: RefCell<Option<AuthUiState>>,
 }
@@ -3400,6 +3402,8 @@ impl InteractiveMode {
             active_selector_dispose: RefCell::new(None),
             active_bash_components: RefCell::new(Vec::new()),
             pending_bash_components: RefCell::new(Vec::new()),
+            active_daxnuts_animations: RefCell::new(Vec::new()),
+            active_armin_animations: RefCell::new(Vec::new()),
             provisional_user_messages: RefCell::new(Vec::new()),
             auth_ui: RefCell::new(None),
         })
@@ -3890,6 +3894,57 @@ impl InteractiveMode {
                 .and_then(|any| any.downcast_mut::<BashExecutionComponent>())
             {
                 bash.poll_timer(Instant::now());
+            }
+        }
+        self.poll_extension_dialog_countdowns(Instant::now());
+        self.poll_chat_animations(Instant::now());
+    }
+
+    fn poll_chat_animations(&self, now: Instant) {
+        // The frozen intervals retain animations until they stop, even if chat is cleared.
+        self.active_daxnuts_animations.borrow_mut().retain(|animation| {
+            let mut animation = animation.borrow_mut();
+            animation.poll(now);
+            animation.is_running()
+        });
+        self.active_armin_animations.borrow_mut().retain(|animation| {
+            let mut animation = animation.borrow_mut();
+            animation.poll(now);
+            animation.is_running()
+        });
+    }
+
+    fn next_timer_poll_delay(&self) -> Duration {
+        let now = Instant::now();
+        let daxnuts = self.active_daxnuts_animations.borrow();
+        let armin = self.active_armin_animations.borrow();
+        let daxnuts_deadlines = daxnuts
+            .iter()
+            .filter_map(|animation| animation.borrow().next_deadline());
+        let armin_deadlines = armin.iter().filter_map(|animation| animation.borrow().next_deadline());
+        daxnuts_deadlines
+            .chain(armin_deadlines)
+            .map(|deadline| deadline.saturating_duration_since(now))
+            .fold(Duration::from_millis(PARTIAL_UPDATE_RENDER_THROTTLE_MS), Duration::min)
+    }
+
+    fn poll_extension_dialog_countdowns(&self, now: Instant) {
+        // Expiry can close a dialog (including one covered by another dialog).
+        let dialogs: Vec<_> = self
+            .extension_editor_dialogs
+            .borrow()
+            .iter()
+            .map(|dialog| Rc::clone(&dialog.component))
+            .collect();
+        for dialog in dialogs {
+            let mut dialog = dialog.borrow_mut();
+            let Some(component) = dialog.as_any_mut() else {
+                continue;
+            };
+            if let Some(selector) = component.downcast_mut::<ExtensionSelectorComponent>() {
+                selector.poll_countdown(now);
+            } else if let Some(input) = component.downcast_mut::<ExtensionInputComponent>() {
+                input.poll_countdown(now);
             }
         }
     }
@@ -8109,14 +8164,14 @@ impl InteractiveMode {
                 Some(event) = event_receiver.recv() => {
                     self.handle_event(event).await;
                 }
-                _ = tokio::time::sleep(Duration::from_millis(PARTIAL_UPDATE_RENDER_THROTTLE_MS)) => {}
+                _ = tokio::time::sleep(self.next_timer_poll_delay()) => {}
             }
             self.ui.process_events();
             self.handle_terminal_errors();
+            self.poll_timers();
             self.ui
                 .flush_pending()
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-            self.poll_timers();
             self.poll_child_view_events();
             self.poll_multi_agent_updates();
             self.update_editor_border_color();
@@ -11807,9 +11862,9 @@ impl InteractiveMode {
             let ui = Rc::clone(&self.ui);
             move || ui.request_render()
         });
-        self.chat_container
-            .borrow_mut()
-            .add_child(component(ArminComponent::new(request_render)));
+        let animation = Rc::new(RefCell::new(ArminComponent::new(request_render)));
+        self.active_armin_animations.borrow_mut().push(Rc::clone(&animation));
+        self.chat_container.borrow_mut().add_child(animation);
         self.ui.request_render();
     }
 
@@ -11829,9 +11884,9 @@ impl InteractiveMode {
             let ui = Rc::clone(&self.ui);
             move || ui.request_render()
         });
-        self.chat_container
-            .borrow_mut()
-            .add_child(component(DaxnutsComponent::new(request_render)));
+        let animation = Rc::new(RefCell::new(DaxnutsComponent::new(request_render)));
+        self.active_daxnuts_animations.borrow_mut().push(Rc::clone(&animation));
+        self.chat_container.borrow_mut().add_child(animation);
         self.ui.request_render();
     }
 
@@ -13545,6 +13600,7 @@ impl InteractiveMode {
                 true,
                 None,
             );
+            self.ui.request_render();
         }
     }
 
@@ -18844,6 +18900,79 @@ mod ui_tests {
             .await;
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn timed_extension_dialogs_count_down_and_expire_without_input() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let editor = mode.ui.get_focused_component().unwrap();
+                mode.editor().borrow_mut().set_text(&"original draft".into()).unwrap();
+                let ui = mode.ui_context();
+                let timeout = |millis| ExtensionUiDialogOptions {
+                    timeout: Some(millis),
+                    ..Default::default()
+                };
+
+                let input = ui.input(&"Timed input".into(), None, Some(&timeout(1_000.0)));
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                assert!(terminal.borrow().output().contains("Timed input (1s)"));
+
+                let confirm = ui.confirm(&"Timed confirm".into(), &"Continue?".into(), Some(&timeout(3_000.0)));
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                assert!(terminal.borrow().output().contains("Continue? (3s)"));
+
+                let select = ui.select(&"Timed select".into(), &["one".into()], Some(&timeout(2_000.0)));
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                assert!(terminal.borrow().output().contains("Timed select (2s)"));
+                let select_dialog = mode.ui.get_focused_component().unwrap();
+                terminal.borrow_mut().writes.clear();
+
+                tokio::time::sleep(Duration::from_millis(1_050)).await;
+                mode.poll_timers();
+                mode.ui.flush_pending().unwrap();
+                assert!(terminal.borrow().output().contains("Timed select (1s)"));
+                assert!(Rc::ptr_eq(&select_dialog, &mode.ui.get_focused_component().unwrap()));
+                assert_eq!(
+                    tokio::time::timeout(Duration::ZERO, input)
+                        .await
+                        .expect("covered input must expire")
+                        .unwrap(),
+                    None
+                );
+                terminal.borrow_mut().writes.clear();
+
+                tokio::time::sleep(Duration::from_millis(1_050)).await;
+                mode.poll_timers();
+                mode.ui.flush_pending().unwrap();
+                assert!(terminal.borrow().output().contains("Continue? (1s)"));
+                assert_eq!(
+                    tokio::time::timeout(Duration::ZERO, select)
+                        .await
+                        .expect("selector must expire")
+                        .unwrap(),
+                    None
+                );
+
+                tokio::time::sleep(Duration::from_millis(1_050)).await;
+                mode.poll_timers();
+                mode.ui.flush_pending().unwrap();
+                assert!(
+                    !tokio::time::timeout(Duration::ZERO, confirm)
+                        .await
+                        .expect("confirmation must expire")
+                        .unwrap()
+                );
+                assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+                assert_eq!(mode.editor().borrow().get_text().unwrap(), "original draft");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
     fn signal_dialog_options(controller: &pi_js_compat::abort::AbortController) -> ExtensionUiDialogOptions {
         ExtensionUiDialogOptions {
             signal: Some(controller.signal()),
@@ -21354,6 +21483,36 @@ mod ui_tests {
             .await;
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn daxnuts_animation_reveals_art_and_text_from_mode_timer() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                terminal.borrow_mut().rows = 60;
+                let _events = start(&mode).await;
+                let mut model = mode.session().model();
+                model.provider = "opencode".to_owned();
+                model.id = "kimi-k2.5-preview".to_owned();
+                mode.check_daxnuts_easter_egg(&model);
+                mode.ui.flush_pending().unwrap();
+                assert!(!terminal.borrow().output().contains("Free Kimi K2.5 via OpenCode Zen"));
+                terminal.borrow_mut().writes.clear();
+
+                for _ in 0..25 {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    mode.poll_timers();
+                    mode.ui.flush_pending().unwrap();
+                }
+
+                let output = terminal.borrow().output();
+                assert!(output.contains("▄"), "image rows must be revealed: {output:?}");
+                assert!(output.contains("Free Kimi K2.5 via OpenCode Zen"), "{output:?}");
+                assert!(output.contains("Try OpenCode"), "{output:?}");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
     #[derive(Default)]
     struct FakeLiveChildAgentSession {
         finished: std::sync::Mutex<Vec<AgentSessionEvent>>,
@@ -21666,6 +21825,38 @@ mod ui_tests {
                 mode.poll_timers();
                 let chat = chat_text(&mode);
                 assert!(chat.contains("Running 1s..."), "{chat:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn armin_animation_changes_the_rendered_art_from_mode_timer() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                terminal.borrow_mut().rows = 60;
+                let _events = start(&mode).await;
+                mode.handle_armin_says_hi();
+                mode.ui.flush_pending().unwrap();
+                let initial = chat_text(&mode);
+                assert!(initial.contains("ARMIN SAYS HI"));
+                terminal.borrow_mut().writes.clear();
+
+                // Allow even the random rain effect's initially offscreen drops to enter the grid.
+                for _ in 0..40 {
+                    tokio::time::sleep(Duration::from_millis(34)).await;
+                    mode.poll_timers();
+                    mode.ui.flush_pending().unwrap();
+                    if chat_text(&mode) != initial {
+                        break;
+                    }
+                }
+                assert_ne!(chat_text(&mode), initial, "the displayed art must animate");
+                assert!(
+                    !terminal.borrow().output().is_empty(),
+                    "animation must request a render"
+                );
+                mode.stop().unwrap();
             })
             .await;
     }
@@ -24585,6 +24776,40 @@ mod ui_tests {
                 mode.render_session_entries(&entries);
                 let chat = chat_text(&mode);
                 assert!(chat.contains("replayed tool output"), "{chat:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn text_only_partial_tool_result_requests_render_before_the_next_event() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let args = JsValue::Object(JsObject::default());
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ToolExecutionStart {
+                    tool_call_id: "partial-call".to_owned(),
+                    tool_name: "stream_text".to_owned(),
+                    args: args.clone(),
+                    started_at: mode.now_millis(),
+                }))
+                .await;
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                terminal.borrow_mut().writes.clear();
+
+                mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ToolExecutionUpdate {
+                    tool_call_id: "partial-call".to_owned(),
+                    tool_name: "stream_text".to_owned(),
+                    args,
+                    partial_result: pi_agent_core::agent::types::AgentToolResult::text("fresh partial result"),
+                }))
+                .await;
+                mode.handle_ui_requests().await;
+                mode.ui.flush_pending().unwrap();
+                let output = terminal.borrow().output();
+                assert!(output.contains("fresh partial result"), "{output:?}");
+                mode.stop().unwrap();
             })
             .await;
     }
