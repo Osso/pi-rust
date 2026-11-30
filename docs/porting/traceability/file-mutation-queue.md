@@ -41,3 +41,5 @@ Actual-frozen `differential_write_queue` compares deterministic gated interleavi
 ## Rust boundary
 
 `with_file_mutation_queue` returns `io::Result<T>` where the error is only a path-resolution failure (the source throws from `getMutationQueueKey` before `fn` runs); the operation's own result `T` is returned unchanged, so failures and panics inside the operation behave like the source's `try`/`finally`.
+
+Bug hunt 2026-11-29: a mutation whose future is dropped while it waits keeps its place in the chain; its release is forwarded after the predecessor finishes, like a frozen promise chain that the caller stopped awaiting. Proof: `a_waiter_dropped_before_its_turn_keeps_later_mutations_queued`.

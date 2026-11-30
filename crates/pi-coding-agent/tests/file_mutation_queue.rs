@@ -207,3 +207,46 @@ async fn serializes_many_waiters_in_registration_order() {
         assert!(start < end);
     }
 }
+
+#[tokio::test]
+async fn a_waiter_dropped_before_its_turn_keeps_later_mutations_queued() {
+    let file = path("pi-file-mutation-queue-dropped-waiter");
+    let (finish_first, first_may_finish) = tokio::sync::oneshot::channel::<()>();
+    let (first_started, first_running) = tokio::sync::oneshot::channel::<()>();
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let first = tokio::spawn({
+        let (file, order) = (file.clone(), Arc::clone(&order));
+        async move {
+            let _ = with_file_mutation_queue(&file, async || {
+                order.lock().unwrap().push("first:start");
+                first_started.send(()).unwrap();
+                first_may_finish.await.unwrap();
+                order.lock().unwrap().push("first:end");
+            })
+            .await;
+        }
+    });
+    first_running.await.unwrap();
+    let second = tokio::spawn({
+        let (file, order) = (file.clone(), Arc::clone(&order));
+        async move {
+            let _ = with_file_mutation_queue(&file, async || order.lock().unwrap().push("second")).await;
+        }
+    });
+    // Registration resolves the path on the blocking pool; a short wait lets it finish.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    second.abort();
+    assert!(second.await.unwrap_err().is_cancelled());
+    let third = tokio::spawn({
+        let (file, order) = (file.clone(), Arc::clone(&order));
+        async move {
+            let _ = with_file_mutation_queue(&file, async || order.lock().unwrap().push("third")).await;
+        }
+    });
+    // Registration resolves the path on the blocking pool; a short wait lets it finish.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    finish_first.send(()).unwrap();
+    first.await.unwrap();
+    third.await.unwrap();
+    assert_eq!(*order.lock().unwrap(), ["first:start", "first:end", "third"]);
+}

@@ -57,14 +57,18 @@ where
         let previous = queues().insert(key.clone(), Tail { generation, released });
         (key, previous)
     };
-    if let Some(previous) = previous {
-        let _ = previous.released.await;
+    let mut slot = QueueSlot {
+        key,
+        generation,
+        previous,
+        release: Some(release),
+    };
+    if let Some(previous) = slot.previous.as_mut() {
+        let _ = (&mut previous.released).await;
     }
-
-    let guard = QueueGuard { key, generation };
+    slot.previous = None;
     let result = operation().await;
-    let _ = release.send(());
-    drop(guard);
+    drop(slot);
     Ok(result)
 }
 
@@ -79,19 +83,41 @@ fn next_generation() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-struct QueueGuard {
+/// One registered mutation. Dropping it releases the next mutation; a mutation dropped while it
+/// still waits keeps the chain, like a frozen promise whose caller stopped awaiting it.
+struct QueueSlot {
     key: JsString,
     generation: u64,
+    previous: Option<Tail>,
+    release: Option<oneshot::Sender<()>>,
 }
 
-impl Drop for QueueGuard {
-    fn drop(&mut self) {
+impl QueueSlot {
+    fn release(key: &JsString, generation: u64, release: oneshot::Sender<()>) {
+        let _ = release.send(());
         let mut queues = queues();
-        let is_current = queues
-            .get(&self.key)
-            .is_some_and(|tail| tail.generation == self.generation);
+        let is_current = queues.get(key).is_some_and(|tail| tail.generation == generation);
         if is_current {
-            queues.remove(&self.key);
+            queues.remove(key);
+        }
+    }
+}
+
+impl Drop for QueueSlot {
+    fn drop(&mut self) {
+        let Some(release) = self.release.take() else {
+            return;
+        };
+        let key = self.key.clone();
+        let generation = self.generation;
+        match (self.previous.take(), tokio::runtime::Handle::try_current()) {
+            (Some(previous), Ok(runtime)) => {
+                runtime.spawn(async move {
+                    let _ = previous.released.await;
+                    Self::release(&key, generation, release);
+                });
+            }
+            _ => Self::release(&key, generation, release),
         }
     }
 }
