@@ -1721,10 +1721,13 @@ fn seed_open_agent_question(root: &std::path::Path, created_at: &str) -> i64 {
             sender_session_id: "requester-session".into(),
             project_id: "server-command-tests".into(),
             kind: SupervisorRequestKind::Question,
-            payload: IndexMap::from([(
-                JsString::from("questions"),
-                JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
-            )]),
+            payload: IndexMap::from([
+                (
+                    JsString::from("questions"),
+                    JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+                ),
+                (JsString::from("inbox"), JsValue::Bool(true)),
+            ]),
             reply_to: Some(js_json::to_value(&route).expect("serialize reply route")),
             deadline_at: "9999-12-31T23:59:59.999Z".to_owned(),
         },
@@ -1804,10 +1807,13 @@ fn seed_answered_agent_question(root: &std::path::Path, created_at: &str, revise
             sender_session_id: "requester-session".into(),
             project_id: "server-command-tests".into(),
             kind: SupervisorRequestKind::Question,
-            payload: IndexMap::from([(
-                JsString::from("questions"),
-                JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
-            )]),
+            payload: IndexMap::from([
+                (
+                    JsString::from("questions"),
+                    JsValue::Array(vec![JsValue::object([("question", JsValue::String("Name".into()))])]),
+                ),
+                (JsString::from("inbox"), JsValue::Bool(true)),
+            ]),
             reply_to: Some(js_json::to_value(&route).expect("serialize reply route")),
             deadline_at: "9999-12-31T23:59:59.999Z".to_owned(),
         },

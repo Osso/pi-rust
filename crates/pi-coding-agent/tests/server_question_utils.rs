@@ -311,12 +311,12 @@ fn stored_and_direct_question_updates_match_frozen_source() {
     assert!(
         entries
             .iter()
-            .any(|entry| entry["questionId"] == format!("a{tui_request_id}"))
+            .any(|entry| entry["questionId"] == JsValue::String(format!("a{tui_request_id}").into()))
     );
     assert!(
         !entries
             .iter()
-            .any(|entry| entry["questionId"] == format!("a{server_request_id}"))
+            .any(|entry| entry["questionId"] == JsValue::String(format!("a{server_request_id}").into()))
     );
     assert_eq!(
         stringify_lossless(&actual_updates),

@@ -429,11 +429,11 @@ fn agent_entry_to_value(agent: &AgentQuestionEntry) -> JsValue {
     entry.insert("session".into(), session_to_value(&agent.session));
     entry.insert("toolCallId".into(), JsValue::String(agent.tool_call_id.clone()));
     entry.insert("blocking".into(), JsValue::Bool(agent.blocking));
-    entry.insert("inbox".into(), JsValue::Bool(agent.inbox));
     if let Some(questions) = &agent.questions {
         entry.insert("questions".into(), questions.clone());
     }
     entry.insert("state".into(), JsValue::String(agent_state_name(agent.state).into()));
+    entry.insert("inbox".into(), JsValue::Bool(agent.inbox));
     if let Some(answers) = &agent.answers {
         entry.insert("answers".into(), JsValue::Object(answers.clone()));
     }

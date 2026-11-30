@@ -839,7 +839,7 @@ async fn assert_escalated_dialog_is_the_only_listed_question(
     );
     let changed = daemon_event(inbox, |event| {
         event["type"] == "question_updated"
-            && event["question"]["questionId"] == direct_id
+            && event["question"]["questionId"].as_str() == direct_id.as_str()
             && event["question"]["review"] == "escalated"
     })
     .await;
@@ -848,7 +848,7 @@ async fn assert_escalated_dialog_is_the_only_listed_question(
     let list = daemon_data(daemon_request(inbox, json!({"id":"list","type":"list_questions"})).await);
     let questions = list["questions"].as_array().unwrap();
     assert_eq!(questions.len(), 1, "{questions:?}");
-    assert_eq!(questions[0]["questionId"], direct_id);
+    assert_eq!(questions[0]["questionId"].as_str(), direct_id.as_str());
     assert_eq!(questions[0]["review"], "escalated");
     assert_eq!(questions[0]["sessionId"], session["sessionId"]);
 }
