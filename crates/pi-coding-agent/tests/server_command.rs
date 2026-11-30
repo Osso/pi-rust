@@ -1353,8 +1353,6 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         json!({"id":"rename","type":"rename_session","sessionId":"rename-session","name":"  New title  "}),
         json!({"id":"rename-clear","type":"rename_session","sessionId":"rename-session","name":""}),
         json!({"id":"archive","type":"archive_session","sessionId":"archive-session"}),
-        json!({"id":"archived-list","type":"list_archived_sessions"}),
-        json!({"id":"unarchive","type":"unarchive_session","sessionId":"archive-session"}),
         json!({"id":"delete","type":"delete_session","sessionId":"delete-session"}),
         json!({"id":"answer-retry","type":"answer_question","questionId":"a1","answers":{"Name":"Alice"}}),
         json!({"id":"answer-conflict","type":"answer_question","questionId":"a1","answers":{"Name":"Bob"}}),
@@ -1363,10 +1361,7 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         let actual = run_command(frame.clone(), None).await;
         let expected = expected.get("result").expect("oracle result");
         let expected = stringify_lossless(expected);
-        let expected = if matches!(
-            frame["type"].as_str(),
-            Some("list_sessions" | "list_archived_sessions" | "unarchive_session")
-        ) {
+        let expected = if frame["type"] == "list_sessions" {
             expected.replace(
                 &source_state.path().display().to_string(),
                 &native_state.path().display().to_string(),
@@ -1380,7 +1375,7 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
             assert_agent_answer_result(&actual, accepted_answers);
             continue;
         }
-        if matches!(frame["type"].as_str(), Some("list_sessions" | "list_archived_sessions")) {
+        if frame["type"] == "list_sessions" {
             continue;
         }
         assert_admin_metadata(
@@ -1393,6 +1388,76 @@ async fn session_admin_commands_match_frozen_responses_and_persistence() {
         );
     }
     assert!(!native_state.path().join("sessions/delete-session.jsonl").exists());
+    assert!(!native_state.path().join("sessions/archive-session.jsonl").exists());
+    assert!(native_state.path().join("sessions/archive-session.jsonl.zst").exists());
+}
+
+#[tokio::test]
+async fn archived_session_admin_commands_match_frozen_responses_and_persistence() {
+    let source_state = tempfile::tempdir().expect("source state directory");
+    let source_agent = tempfile::tempdir().expect("source agent directory");
+    let native_state = tempfile::tempdir().expect("native state directory");
+    let native_agent = tempfile::tempdir().expect("native agent directory");
+    for root in [source_state.path(), native_state.path()] {
+        seed_ended_session(root, "archive-session");
+    }
+    let state_env_name = pi_coding_agent::config::env_state_dir();
+    let agent_env_name = pi_coding_agent::config::env_agent_dir();
+    let source_env = [
+        (
+            state_env_name.as_str(),
+            OsString::from(source_state.path().display().to_string()),
+        ),
+        (
+            agent_env_name.as_str(),
+            OsString::from(source_agent.path().display().to_string()),
+        ),
+    ];
+    let native_env = [
+        (state_env_name.clone(), native_state.path().display().to_string()),
+        (agent_env_name.clone(), native_agent.path().display().to_string()),
+    ];
+    let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let _environment = EnvironmentGuard::new(&native_env);
+    let mut source = oracle::TsOracle::spawn_with_environment(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+        &source_env,
+    );
+    let mut metadata_source = oracle::TsOracle::spawn("session-storage-oracle.ts", "packages/coding-agent/src/core");
+    let source_db = get_control_db_path(source_state.path().display().to_string());
+    let native_db = get_control_db_path(native_state.path().display().to_string());
+    for frame in [
+        json!({"id":"archive","type":"archive_session","sessionId":"archive-session"}),
+        json!({"id":"archived-list","type":"list_archived_sessions"}),
+        json!({"id":"unarchive","type":"unarchive_session","sessionId":"archive-session"}),
+    ] {
+        let expected = source_request(&mut source, &json!({"id":1,"frame":frame}));
+        let expected = stringify_lossless(expected.get("result").expect("oracle result"));
+        let expected = if matches!(
+            frame["type"].as_str(),
+            Some("list_archived_sessions" | "unarchive_session")
+        ) {
+            expected.replace(
+                &source_state.path().display().to_string(),
+                &native_state.path().display().to_string(),
+            )
+        } else {
+            expected
+        };
+        let actual = run_command(frame.clone(), None).await;
+        assert_eq!(actual, expected, "frozen archived-session frame: {frame}");
+        if frame["type"] != "list_archived_sessions" {
+            assert_admin_metadata(
+                &mut metadata_source,
+                &frame,
+                source_state.path(),
+                native_state.path(),
+                &source_db,
+                &native_db,
+            );
+        }
+    }
     assert!(native_state.path().join("sessions/archive-session.jsonl").exists());
     assert!(!native_state.path().join("sessions/archive-session.jsonl.zst").exists());
 }
@@ -1410,7 +1475,7 @@ async fn archived_session_listing_omits_empty_and_resident_sessions() {
     for root in [source_state.path(), native_state.path()] {
         seed_ended_session(root, "archived-session");
         seed_ended_session(root, "empty-archived-session");
-        seed_ended_session(root, "supervisor-local");
+        seed_ended_session(root, "supervisor");
         let db = get_control_db_path(root.display().to_string());
         Connection::open(db.to_utf8_lossy())
             .expect("open session database")
@@ -1419,7 +1484,7 @@ async fn archived_session_listing_omits_empty_and_resident_sessions() {
                 params![root.join("sessions/empty-archived-session.jsonl").display().to_string()],
             )
             .expect("mark empty archived fixture");
-        for id in ["archived-session", "empty-archived-session", "supervisor-local"] {
+        for id in ["archived-session", "empty-archived-session", "supervisor"] {
             pi_coding_agent::core::session_archive_storage::archive_persisted_session(
                 &db,
                 &JsString::from(root.join(format!("sessions/{id}.jsonl")).display().to_string()),
