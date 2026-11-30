@@ -5295,7 +5295,7 @@ impl AgentSession {
             return text.to_owned();
         };
         let result = std::fs::read(encode_node_utf8(&skill.file_path))
-            .map_err(|error| JsString::from(error.to_string()))
+            .map_err(|error| pi_js_compat::node_fs::node_read_error(&error, &skill.file_path))
             .and_then(|bytes| {
                 strip_frontmatter(JsString::from(String::from_utf8_lossy(&bytes).as_ref()))
                     .map_err(|error| error.message().clone())

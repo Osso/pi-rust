@@ -321,6 +321,32 @@ async fn skill_commands_expand_across_ecmascript_whitespace() {
 }
 
 #[tokio::test]
+async fn missing_skill_file_emits_frozen_read_error_and_keeps_original_command() {
+    let root = tempfile::tempdir().unwrap();
+    let (session, skill) = create_demo_skill_session(root.path()).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let captured = seen.clone();
+    let _subscription = session
+        .extension_runner()
+        .on_error(Arc::new(move |error| captured.lock().unwrap().push(error.clone())));
+
+    std::fs::remove_file(encode_node_utf8(&skill.file_path)).unwrap();
+    let command = "/skill:demo extra";
+    session.follow_up(command, &[]).await.unwrap();
+    assert_eq!(session.get_follow_up_messages(), vec![JsString::from(command)]);
+    let errors = seen.lock().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].extension_path, skill.file_path);
+    assert_eq!(errors[0].event, "skill_expansion");
+    assert_eq!(
+        errors[0].error,
+        pi_js_compat::js_format!("ENOENT: no such file or directory, open '{}'", &skill.file_path)
+    );
+    drop(errors);
+    session.dispose();
+}
+
+#[tokio::test]
 async fn invalid_skill_frontmatter_emits_native_path_error_and_keeps_original_command() {
     use pi_coding_agent::core::source_info::{SyntheticSourceInfoOptions, create_synthetic_source_info};
     let root = tempfile::tempdir().unwrap();
