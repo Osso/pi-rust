@@ -1838,7 +1838,10 @@ pub type InputCallback = Rc<dyn Fn(JsString)>;
 /// `InteractiveModeOptions`.
 pub type SteerMultiAgent =
     Arc<dyn Fn(JsString, JsString, JsString) -> BoxFuture<'static, Result<(), JsString>> + Send + Sync>;
-pub type CancelMultiAgent = Arc<dyn Fn(JsString) -> BoxFuture<'static, Result<(), JsString>> + Send + Sync>;
+/// `cancelMultiAgent`: outer `Err` is a thrown failure; inner `Err` is the rejected
+/// `CancelReservedAgentResult` error code; `Ok` carries the returned agent lifecycle.
+pub type CancelMultiAgent =
+    Arc<dyn Fn(JsString) -> BoxFuture<'static, Result<Result<AgentLifecycle, JsString>, JsString>> + Send + Sync>;
 
 #[derive(Default)]
 pub struct InteractiveModeOptions {
@@ -4950,9 +4953,15 @@ impl InteractiveMode {
         tokio::task::spawn_local(async move {
             let cancelled = cancel(agent_id).await;
             with_mode(id, |mode| {
+                mode.update_selected_agent_selection_widgets();
                 match cancelled {
-                    Ok(()) => mode.show_status(JsString::from("Cancellation requested for ") + &display_name + "."),
-                    Err(error) => mode.show_status(JsString::from("Could not cancel ") + &display_name + ": " + error),
+                    Ok(Ok(AgentLifecycle::Aborted)) => {
+                        mode.show_status(JsString::from("Cancelled ") + &display_name + ".")
+                    }
+                    Ok(Ok(_)) => mode.show_status(JsString::from("Cancellation requested for ") + &display_name + "."),
+                    Ok(Err(error)) | Err(error) => {
+                        mode.show_status(JsString::from("Could not cancel ") + &display_name + ": " + error)
+                    }
                 }
                 mode.ui.request_render();
             });
@@ -15383,6 +15392,7 @@ mod ui_tests {
         multi_agent_store: Option<Arc<MultiAgentStore>>,
         multi_agent_runtime_handles: Option<crate::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles>,
         steer_multi_agent: Option<SteerMultiAgent>,
+        cancel_multi_agent: Option<CancelMultiAgent>,
         model_registry: Option<ModelRegistry>,
         cwd: Option<String>,
         runtime_factory_failure: Option<Arc<Mutex<Option<CallbackError>>>>,
@@ -15605,6 +15615,7 @@ mod ui_tests {
                 multi_agent_store: setup.multi_agent_store,
                 multi_agent_runtime_handles: setup.multi_agent_runtime_handles,
                 steer_multi_agent: setup.steer_multi_agent,
+                cancel_multi_agent: setup.cancel_multi_agent,
                 ..Default::default()
             },
             Some(terminal_trait),
@@ -24053,6 +24064,56 @@ mod ui_tests {
                     "{:?}",
                     chat_text(&mode)
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn escape_cancellation_reports_the_returned_child_outcome() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for (outcome, expected) in [
+                    (Ok(AgentLifecycle::Aborted), "Cancelled writer."),
+                    (Ok(AgentLifecycle::Cancelling), "Cancellation requested for writer."),
+                    (
+                        Err(JsString::from("mutation_rejected")),
+                        "Could not cancel writer: mutation_rejected",
+                    ),
+                ] {
+                    let store = test_store();
+                    let id = spawn_agent(&store, "writer", Some(1), Some(&"/tmp/child.jsonl".into()), None);
+                    let mut child = store.get_agent(&id).unwrap();
+                    child.parent_id = Some("main".into());
+                    child.revision += 1;
+                    store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+                    let (mode, _terminal, _faux, _temp) = build_mode_with_extra_providers(
+                        StaticResourceLoader::new(),
+                        None,
+                        SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                        Vec::new(),
+                        serde_json::Map::new(),
+                        false,
+                        TestModeSetup {
+                            multi_agent_store: Some(store.clone()),
+                            cancel_multi_agent: Some(Arc::new(move |_| {
+                                let outcome = outcome.clone();
+                                Box::pin(async move { Ok(outcome) })
+                            })),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+                    assert!(matches!(
+                        store.select_agent_view_with_status(&id),
+                        crate::core::multi_agent_store::AgentViewSelectionResult::Ok(_)
+                    ));
+                    assert!(mode.cancel_selected_agent_turn());
+                    for _ in 0..20 {
+                        tokio::task::yield_now().await;
+                    }
+                    let shown = chat_text(&mode) + &status_text(&mode);
+                    assert!(shown.contains(expected), "{expected}: {shown:?}");
+                }
             })
             .await;
     }

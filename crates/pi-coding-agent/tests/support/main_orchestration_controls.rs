@@ -160,9 +160,10 @@ async fn run_replacement_probe() {
     store
         .publish_lifecycle_coordinator_snapshot(&cancelled_agent)
         .expect("publish waiting agent");
-    controls.cancel_multi_agent.expect("cancellation callback is installed")(cancelled_agent.id.clone())
+    let outcome = controls.cancel_multi_agent.expect("cancellation callback is installed")(cancelled_agent.id.clone())
         .await
         .expect("cancellation callback succeeds");
+    assert_eq!(outcome, Ok(AgentLifecycle::Aborted), "returns the settled lifecycle");
     assert_eq!(
         store.get_agent(&cancelled_agent.id).expect("cancelled agent").lifecycle,
         AgentLifecycle::Aborted,

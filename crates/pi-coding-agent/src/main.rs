@@ -468,7 +468,15 @@ fn create_interactive_orchestration_controls(
                 Some(&"cancelled interactively".into()),
             )
             .await
-            .map(|_| ())
+            .map(|cancelled| match cancelled {
+                crate::bundled_extensions::agents_core::control_runtime::CancelReservedAgentResult::Ok { agent } => {
+                    Ok(agent.lifecycle)
+                }
+                crate::bundled_extensions::agents_core::control_runtime::CancelReservedAgentResult::Err {
+                    error,
+                    ..
+                } => Err(error.as_str().into()),
+            })
             .map_err(|error| error.message)
         })
     });
