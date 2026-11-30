@@ -143,6 +143,8 @@ fn run_rust(fixture: &Fixture, args: &[&str]) -> ProcessOutput {
 }
 
 const RPC_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
+const UNRESTORABLE_MODEL_ERROR: &str =
+    "Could not restore model gone/missing-model: it is not in the model registry. Select a model.";
 
 struct RpcProcess {
     child: Child,
@@ -176,6 +178,25 @@ impl Drop for RpcProcess {
         }
         let _ = self.child.wait();
     }
+}
+
+fn seed_unrestorable_model_session(fixture: &Fixture) -> (PathBuf, String) {
+    use pi_ai::types::AssistantMessage;
+    use pi_coding_agent::core::session_manager::SessionManager;
+    use pi_js_compat::js_json::JsString;
+
+    let session_dir = fixture.agent_dir.join("sessions");
+    std::fs::create_dir_all(&session_dir).expect("session directory");
+    let cwd = JsString::from(fixture.work.to_str().unwrap());
+    let session_dir_string = JsString::from(session_dir.to_str().unwrap());
+    let mut manager = SessionManager::create(&cwd, Some(&session_dir_string), None).unwrap();
+    let assistant = AssistantMessage::empty("openai-completions", "gone", "missing-model", 1.0);
+    manager
+        .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
+        .unwrap();
+    let session_id = manager.get_session_id().to_utf8().unwrap();
+    drop(manager);
+    (session_dir, session_id)
 }
 
 fn spawn_rpc_process(fixture: &Fixture, session_dir: &Path, session_id: &str) -> RpcProcess {
@@ -797,40 +818,19 @@ fn rpc_mode_empty_stdin_differential() {
 
 #[test]
 fn rpc_keeps_running_without_a_restorable_model_until_set_model() {
-    use pi_ai::types::AssistantMessage;
-    use pi_coding_agent::core::session_manager::SessionManager;
-    use pi_js_compat::js_json::JsString;
-
     let fixture = fixture(&source_lock());
-    let session_dir = fixture.agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session directory");
-    let cwd = JsString::from(fixture.work.to_str().unwrap());
-    let session_dir_string = JsString::from(session_dir.to_str().unwrap());
-    let mut manager = SessionManager::create(&cwd, Some(&session_dir_string), None).unwrap();
-    let assistant = AssistantMessage::empty("openai-completions", "gone", "missing-model", 1.0);
-    manager
-        .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
-        .unwrap();
-    let session_id = manager.get_session_id().to_utf8().unwrap();
-    drop(manager);
-
+    let (session_dir, session_id) = seed_unrestorable_model_session(&fixture);
     let mut rpc = spawn_rpc_process(&fixture, &session_dir, &session_id);
     rpc.send(serde_json::json!({"id":"state","type":"get_state"}));
     let state = rpc.response("state");
-    assert_eq!(
-        state["data"]["modelError"],
-        "Could not restore model gone/missing-model: it is not in the model registry. Select a model."
-    );
+    assert_eq!(state["data"]["modelError"], UNRESTORABLE_MODEL_ERROR);
     assert!(state["data"].get("model").is_none());
     assert!(rpc.child.try_wait().unwrap().is_none(), "RPC must stay alive");
 
     rpc.send(serde_json::json!({"id":"prompt","type":"prompt","message":"question"}));
     let prompt = rpc.response("prompt");
     assert_eq!(prompt["success"], false);
-    assert_eq!(
-        prompt["error"],
-        "Could not restore model gone/missing-model: it is not in the model registry. Select a model."
-    );
+    assert_eq!(prompt["error"], UNRESTORABLE_MODEL_ERROR);
 
     rpc.send(serde_json::json!({
         "id":"select",
@@ -844,6 +844,26 @@ fn rpc_keeps_running_without_a_restorable_model_until_set_model() {
     assert_eq!(selected_state["data"]["model"]["provider"], "openai");
     assert_eq!(selected_state["data"]["model"]["id"], "gpt-4o");
     assert!(selected_state["data"].get("modelError").is_none());
+}
+
+#[test]
+fn print_mode_exits_with_unrestorable_model_error() {
+    let fixture = fixture(&source_lock());
+    let (session_dir, session_id) = seed_unrestorable_model_session(&fixture);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command
+        .args(["--print", "--session-dir"])
+        .arg(&session_dir)
+        .arg("--session")
+        .arg(session_id)
+        .args(["-p", "question"])
+        .current_dir(&fixture.work);
+    let mut env = environment(&fixture, &fixture.package_dir);
+    env.push(("OPENAI_API_KEY".to_owned(), "fixture-openai-key".to_owned()));
+    let output = run(&mut command, &env);
+    assert_eq!(output.code, 1, "{}", output.stderr);
+    assert!(output.stderr.contains(UNRESTORABLE_MODEL_ERROR), "{}", output.stderr);
+    assert!(output.stdout.is_empty(), "{}", output.stdout);
 }
 
 #[test]
