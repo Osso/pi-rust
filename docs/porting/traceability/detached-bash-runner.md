@@ -85,3 +85,4 @@ Atomic manifest writes also use JS stringify: `launch_manifest_enumerates_numeri
 
 ## Re-pin 293fea626 (RPC/misc lane)
 45e70ef48: `launch_detached_bash_runner` reads own cgroup and uses the scoped invocation/environment normalizer when under a systemd user service. HOME/PATH remains the minimal direct env; scoped launch gets bus variables. See [scope proof](detached-runner-scope.md).
+- Bug-hunt fix (w40): `foreground-completed` marker keeps frozen key order `{ ...exit, cancelReason, timedOut }`. Test `foreground_cancellation_marker_kills_the_payload_group`.

@@ -89,11 +89,12 @@ pub struct DetachedBashLaunchManifest {
 /// `DetachedBashForegroundCompletion`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+/// Field order is the frozen marker byte order (`{ ...exit, cancelReason, timedOut }`).
 pub struct DetachedBashForegroundCompletion {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cancel_reason: Option<JsString>,
     pub exit_code: Option<i32>,
     pub signal: Option<JsString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_reason: Option<JsString>,
     pub timed_out: bool,
 }
 
