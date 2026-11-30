@@ -477,7 +477,7 @@ impl ModelRegistry {
             .get_api_key(
                 &model.provider,
                 GetApiKeyOptions {
-                    include_fallback: config.auth_header && config.api_key.is_none(),
+                    include_fallback: config.auth_header && config.api_key.as_ref().is_none_or(JsString::is_empty),
                     throw_on_refresh_failure: true,
                 },
             )

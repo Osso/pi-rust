@@ -253,6 +253,44 @@ async fn isolated_environment_auth_header() {
     println!("\nOPENAI_AUTH_RESULT:{}", js_json::stringify_lossless(&auth));
 }
 
+#[test]
+fn blank_dynamic_api_key_with_auth_header_uses_the_environment_key() {
+    let output = env_probe::run_probe(
+        "isolated_blank_dynamic_key_auth_header",
+        &[("OPENAI_API_KEY", "env-openai-key".into())],
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let wire = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("BLANK_KEY_AUTH_RESULT:"))
+        .expect("native auth result");
+    let actual = js_json::parse_lossless(wire).unwrap();
+    assert_eq!(
+        actual,
+        js_json!({"ok":true,"apiKey":"env-openai-key","headers":{"Authorization":"Bearer env-openai-key"}})
+    );
+}
+
+#[tokio::test]
+#[ignore = "private environment auth-header entry"]
+async fn isolated_blank_dynamic_key_auth_header() {
+    assert!(env_probe::in_probe(), "private fixture only");
+    let registry = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
+    registry
+        .register_provider(
+            "openai",
+            ProviderConfigInput {
+                api_key: Some("".into()),
+                auth_header: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let model = registry.find("openai", "gpt-5.5").unwrap();
+    let auth = auth_value(registry.get_api_key_and_headers(&model).await.unwrap());
+    println!("\nBLANK_KEY_AUTH_RESULT:{}", js_json::stringify_lossless(&auth));
+}
+
 // Shared support is compiled once per integration target.
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;
