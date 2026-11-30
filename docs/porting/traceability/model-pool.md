@@ -42,3 +42,5 @@ Bug hunt 2026-11-29: pool error events use integer `Date.now()` milliseconds (`p
 Bug hunt 2026-11-29: the all-rate-limited pool error carries an integer `retryAfterMs` (ceiling of the remaining cooldown), like frozen integer `Date.now()` differences. Proof: `pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_limited`.
 
 Bug hunt 2026-11-30: direct pool dispatch keeps a caller-supplied empty `headers`/`env` map (frozen model-pool.ts:118-124 builds the object when either side supplies one); one generic merge replaces the two map-specific helpers. Proof: `pool_stream_passes_caller_supplied_empty_headers_and_env_to_the_member`.
+
+Recorded gap 2026-11-30: a pool model keeps only a weak link to its registry; frozen pool models keep their registry alive through the `poolOwners` WeakMap value. A pool model used after its last registry handle is dropped reports `Pool "<id>" was not loaded by a model registry.` (JS object-lifetime semantics, general rule 2026-10-22).
