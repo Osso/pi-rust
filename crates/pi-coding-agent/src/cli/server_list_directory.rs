@@ -69,7 +69,6 @@ async fn read_directory_response(path: &JsString) -> Result<JsValue, io::Error> 
             ("name", JsValue::String(entry.name)),
             ("dir", JsValue::Bool(is_directory)),
         ])
-        .into()
     }))
     .await;
     Ok(JsValue::Array(entries))
