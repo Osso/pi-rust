@@ -15,3 +15,4 @@ Rust: `crates/pi-coding-agent-interactive/src/modes/interactive/working_editor.r
 | `clearWorkingEditor` | `clear_working_editor` | same test |
 
 Representation: TypeScript detects the four optional methods with `typeof`; Rust models them as default no-op `EditorComponent` methods plus an explicit `supports_working_prompt` opt-in (`Editor` returns `true`). The `CustomEditor` inheritance case from the TS test is not ported here because `custom-editor.ts` belongs to ca-interactive-a.
+- Bug-hunt fix (w30): `syncWorkingEditorState` calls `syncWorkingEditor(editor, false)` with no indicator options, like frozen. Test `custom_editor_gets_its_layout_origin_and_no_indicator_options`.

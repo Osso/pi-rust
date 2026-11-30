@@ -46,6 +46,18 @@ async fn skips_the_check_outside_tmux() {
 }
 
 #[tokio::test]
+async fn skips_the_check_when_tmux_is_empty() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("tmux");
+    tmux_script(&path, "off", "xterm");
+
+    assert_eq!(
+        check_tmux_keyboard_setup_with(Some(OsStr::new("")), &JsString::from(&path.display().to_string())).await,
+        None
+    );
+}
+
+#[tokio::test]
 async fn accepts_enabled_extended_keys_and_csi_u() {
     let temp = tempfile::tempdir().expect("temp dir");
     let path = temp.path().join("tmux");

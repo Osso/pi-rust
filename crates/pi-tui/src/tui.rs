@@ -77,6 +77,12 @@ pub trait Component {
         None
     }
 
+    /// Child components a render region maps for `requestComponentRender`;
+    /// shared-handle adapters that cannot lend `&Container` override this.
+    fn render_region_children(&self) -> Option<Vec<ComponentRef>> {
+        self.as_container().map(|container| container.children().to_vec())
+    }
+
     /// Downcast hook for callers holding a trait-object component handle.
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         None
@@ -3453,10 +3459,7 @@ impl TuiRenderer {
     fn map_render_region_components(&self, state: &RenderRegionStateRef, component: &ComponentRef) {
         state.borrow_mut().components.push(component.clone());
         self.base.set_region_state(component, Rc::clone(state));
-        let children = component
-            .borrow()
-            .as_container()
-            .map(|container| container.children().to_vec());
+        let children = component.borrow().render_region_children();
         if let Some(children) = children {
             for child in children {
                 self.map_render_region_components(state, &child);

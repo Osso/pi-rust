@@ -1196,8 +1196,8 @@ pub(crate) fn section_header(name: &JsString, color: ThemeColor) -> JsString {
 
 /// `ExpandableText`: text whose content depends on the expansion state.
 pub struct ExpandableText {
-    collapsed_text: JsString,
-    expanded_text: JsString,
+    collapsed_text: Box<dyn Fn() -> JsString>,
+    expanded_text: Box<dyn Fn() -> JsString>,
     expanded: bool,
     padding_x: usize,
     padding_y: usize,
@@ -1212,20 +1212,14 @@ impl ExpandableText {
         padding_x: usize,
         padding_y: usize,
     ) -> Self {
-        let collapsed = collapsed_text();
-        let expanded_text_value = expanded_text();
         let text = pi_tui::components::text::Text::new(
-            if expanded {
-                expanded_text_value.clone()
-            } else {
-                collapsed.clone()
-            },
+            if expanded { expanded_text() } else { collapsed_text() },
             padding_x,
             padding_y,
         );
         Self {
-            collapsed_text: collapsed,
-            expanded_text: expanded_text_value,
+            collapsed_text: Box::new(collapsed_text),
+            expanded_text: Box::new(expanded_text),
             expanded,
             padding_x,
             padding_y,
@@ -1236,9 +1230,9 @@ impl ExpandableText {
     pub fn set_expanded(&mut self, expanded: bool) {
         self.expanded = expanded;
         self.text.set_text(if expanded {
-            self.expanded_text.clone()
+            (self.expanded_text)()
         } else {
-            self.collapsed_text.clone()
+            (self.collapsed_text)()
         });
     }
 
@@ -1680,6 +1674,10 @@ impl Component for SharedContainer {
 
     fn invalidate(&mut self) {
         self.0.borrow_mut().invalidate();
+    }
+
+    fn render_region_children(&self) -> Option<Vec<ComponentRef>> {
+        Some(self.0.borrow().children().to_vec())
     }
 }
 
@@ -3576,7 +3574,6 @@ impl InteractiveMode {
 
     /// `syncWorkingEditorState`.
     fn sync_working_editor_state(&self) {
-        let indicator_options = self.loader_indicator_options();
         let editor = self.editor();
         let is_mounted = self
             .editor_container
@@ -3585,7 +3582,8 @@ impl InteractiveMode {
             .iter()
             .any(|child| Rc::ptr_eq(child, &self.editor_handle.borrow()));
         let mut editor_ref = editor.borrow_mut();
-        crate::modes::interactive::working_editor::sync_working_editor(&mut *editor_ref, false, indicator_options);
+        // Frozen `syncWorkingEditor(editor, false)` passes no indicator options.
+        crate::modes::interactive::working_editor::sync_working_editor(&mut *editor_ref, false, None);
         if !is_mounted {
             crate::modes::interactive::working_editor::clear_working_editor_position(&mut *editor_ref);
         }
@@ -4981,10 +4979,14 @@ impl InteractiveMode {
             Some(region) => Rc::new(move |rect| region.place(rect)),
             None => Rc::new(|_| {}),
         };
+        let widget_above_ref = component(SharedContainer(Rc::clone(&self.widget_container_above)));
+        // Frozen `widgetAboveRenderRegion.place`: widgets above the editor get a component render region.
+        let on_widget_above_layout = self
+            .ui
+            .create_render_region(Rc::clone(&widget_above_ref))
+            .map(|region| Rc::new(move |rect| region.place(rect)) as Rc<dyn Fn(pi_tui::tui::RenderRegionRect)>);
         let height_ui = Rc::clone(&self.ui);
-        let editor_container = Rc::clone(&self.editor_container);
-        let editor_handle = Rc::clone(&self.editor_handle.borrow());
-        let editor = Rc::clone(&self.editor.borrow());
+        let mode_id = self.ui_id.get();
         let root = create_interactive_root_compositor(InteractiveRootCompositorOptions {
             get_height: Rc::new(move || height_ui.terminal().borrow().rows()),
             header: component(SharedContainer(Rc::clone(&self.header_container))),
@@ -4998,7 +5000,7 @@ impl InteractiveMode {
             pending_messages: component(SharedContainer(Rc::clone(&self.pending_messages_container))),
             on_transcript_tail_layout,
             status: status_ref,
-            widget_above: component(SharedContainer(Rc::clone(&self.widget_container_above))),
+            widget_above: widget_above_ref,
             editor: component(SharedContainer(Rc::clone(&self.editor_container))),
             widget_below: component(SharedContainer(Rc::clone(&self.widget_container_below))),
             footer: component(SharedContainer(Rc::clone(&self.footer_container))),
@@ -5007,25 +5009,32 @@ impl InteractiveMode {
                 let chat = Rc::clone(&self.chat_container);
                 Rc::new(move |rect| chat.borrow_mut().place(rect))
             },
-            on_widget_above_layout: None,
+            on_widget_above_layout,
             on_editor_layout: Rc::new(move |rect| {
-                let mounted = editor_container
-                    .borrow()
-                    .children()
-                    .iter()
-                    .any(|child| Rc::ptr_eq(child, &editor_handle));
-                if !mounted {
-                    crate::modes::interactive::working_editor::clear_working_editor_position(&mut *editor.borrow_mut());
-                    return;
-                }
-                crate::modes::interactive::working_editor::position_working_editor(
-                    &mut *editor.borrow_mut(),
-                    rect.row,
-                    rect.col,
-                );
+                with_mode(mode_id, |mode| mode.handle_editor_layout(rect));
             }),
         });
         *self.root_compositor.borrow_mut() = Some(component(root));
+    }
+
+    /// `handleEditorLayout`: positions the currently installed editor, not the one present at mount.
+    fn handle_editor_layout(&self, rect: pi_tui::tui::RenderRegionRect) {
+        let editor = self.editor();
+        let mounted = self
+            .editor_container
+            .borrow()
+            .children()
+            .iter()
+            .any(|child| Rc::ptr_eq(child, &self.editor_handle.borrow()));
+        if !mounted {
+            crate::modes::interactive::working_editor::clear_working_editor_position(&mut *editor.borrow_mut());
+            return;
+        }
+        crate::modes::interactive::working_editor::position_working_editor(
+            &mut *editor.borrow_mut(),
+            rect.row,
+            rect.col,
+        );
     }
 
     fn mount_interactive_tui(&self) {
@@ -5229,7 +5238,7 @@ impl InteractiveMode {
                     && user.input_source != Some(pi_ai::types::InputSource::Extension)
                     && !is_skill_block
                 {
-                    self.add_rendered_message_to_editor_history(&message_text)
+                    self.add_rendered_message_to_editor_history(&text)
                         .unwrap_or_else(|error| throw_uncaught(ERROR, error.message));
                 }
             }
@@ -6126,9 +6135,18 @@ impl InteractiveMode {
         color: ThemeColor,
         expanded: bool,
     ) {
-        let collapsed = js_format!("{}\n{}", section_header(name, color), collapsed_body);
-        let expanded_text = js_format!("{}\n{}", section_header(name, color), expanded_body);
-        let section = ExpandableText::new(move || collapsed.clone(), move || expanded_text.clone(), expanded, 0, 0);
+        // Frozen getters rebuild the header from the live theme on every expansion toggle.
+        let section_text = |body: &JsString| {
+            let (name, body) = (name.clone(), body.clone());
+            move || js_format!("{}\n{}", section_header(&name, color), body)
+        };
+        let section = ExpandableText::new(
+            section_text(collapsed_body),
+            section_text(expanded_body),
+            expanded,
+            0,
+            0,
+        );
         self.loaded_resources_container
             .borrow_mut()
             .add_child(component(section));
@@ -9634,6 +9652,8 @@ impl InteractiveMode {
     }
 
     async fn handle_clear_command(&self) {
+        self.stop_working_loader();
+        self.status_container.borrow_mut().clear();
         let runtime = self.runtime.clone();
         match runtime
             .new_session(crate::core::agent_session_runtime::NewSessionOptions {
@@ -9644,11 +9664,7 @@ impl InteractiveMode {
             .await
         {
             Ok(result) if !result.cancelled => {
-                self.chat_container.borrow_mut().clear();
-                self.loaded_resources_container.borrow_mut().clear();
-                self.render_widgets();
-                self.show_loaded_resources(false, false)
-                    .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error));
+                // The runtime rebind already rendered the new session, its resources and diagnostics.
                 let mut chat = self.chat_container.borrow_mut();
                 chat.add_child(component(Spacer::new(1)));
                 chat.add_child(component(Text::new(
@@ -11810,7 +11826,9 @@ impl InteractiveMode {
         let dialog = Rc::new(RefCell::new(LoginDialogComponent::new(
             request_render,
             &provider_option.id,
-            Rc::new(|_, _| {}),
+            Rc::new(move |_, _| {
+                with_mode(mode_id, |mode| mode.restore_editor());
+            }),
             Some(&provider_option.name),
             Some(&js_format!("{} setup", provider_option.name)),
         )));
@@ -13952,7 +13970,10 @@ pub async fn check_tmux_keyboard_setup_with(
     tmux_env: Option<&std::ffi::OsStr>,
     program: &JsString,
 ) -> Option<JsString> {
-    tmux_env?;
+    // Frozen `if (!process.env.TMUX)`: an empty value is falsy too.
+    if tmux_env.is_none_or(std::ffi::OsStr::is_empty) {
+        return None;
+    }
     let keys_option = JsString::from("extended-keys");
     let format_option = JsString::from("extended-keys-format");
     let (extended_keys, extended_keys_format) = tokio::join!(
@@ -18035,6 +18056,72 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn new_command_keeps_output_rendered_by_the_session_rebind() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let mode_id = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let extension_runtime = crate::core::extensions::create_extension_runtime();
+                let factory: crate::core::extensions::ExtensionFactory = Arc::new({
+                    let mode_id = mode_id.clone();
+                    move |api| {
+                        let mode_id = mode_id.clone();
+                        api
+                            .on_session_start(
+                                move |event: crate::core::extensions::SessionStartEvent,
+                                      _: crate::core::extensions::ExtensionContext|
+                                      -> crate::core::extensions::BoxFuture<
+                                    'static,
+                                    Result<Option<()>, HandlerError>,
+                                > {
+                                    if event.reason == crate::core::extensions::SessionStartReason::New {
+                                        with_mode(mode_id.load(Ordering::SeqCst), |mode| {
+                                            mode.chat_container.borrow_mut().add_child(component(Text::new(
+                                                "extension new-session message",
+                                                0,
+                                                0,
+                                            )));
+                                        })
+                                        .expect("session_start runs on live UI owner");
+                                    }
+                                    Box::pin(async { Ok(None) })
+                                },
+                            )
+                            .unwrap();
+                        Box::pin(async { Ok(()) })
+                    }
+                });
+                let extension = crate::core::extensions::load_extension_from_factory(
+                    factory,
+                    &"/tmp".into(),
+                    Arc::new(crate::core::event_bus::EventBusController::new()),
+                    extension_runtime.clone(),
+                    &"/tmp/new-session-output".into(),
+                )
+                .await
+                .unwrap();
+                let loader = Arc::new(StaticResourceLoader {
+                    extensions: Some(crate::core::extensions::LoadExtensionsResult {
+                        extensions: vec![extension],
+                        errors: Vec::new(),
+                        runtime: extension_runtime,
+                    }),
+                    ..Default::default()
+                });
+                let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
+                mode_id.store(mode.ui_id.get(), Ordering::SeqCst);
+                let _events = start(&mode).await;
+                mode.submit(JsString::from("/new")).await.unwrap();
+                let chat =
+                    crate::utils::ansi::strip_ansi(&JsString::join(mode.chat_container.borrow_mut().render(80), "\n"));
+                // Frozen handleClearCommand only appends the notice after the rebind rendered the new session.
+                assert!(chat.contains("extension new-session message"), "{chat:?}");
+                assert!(chat.contains("\u{2713} New session started"), "{chat:?}");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn compact_keeps_a_draft_typed_while_compaction_runs_like_frozen() {
         tokio::task::LocalSet::new()
             .run_until(async {
@@ -18593,6 +18680,59 @@ mod ui_tests {
                 mode.handle_ui_requests().await;
                 let rendered = JsString::join(mode.widget_container_above.borrow_mut().render(80), "\n");
                 assert!(!rendered.contains("custom widget"), "{rendered:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn replayed_question_replies_enter_history_as_displayed() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let text = JsString::from(
+                    "From:\n- agent: main\n\nMessage:\nUser answered questions (request request-123):\n- Preferred model? \u{2192} Kimi",
+                );
+                let message = AgentMessage::User(pi_ai::types::UserMessage {
+                    role: pi_ai::types::UserRole::Tag,
+                    content: pi_ai::types::UserContent::Text(text),
+                    input_source: None,
+                    provider_native: None,
+                    timestamp: 1000.0,
+                });
+                mode.add_message_to_chat(&message, true);
+                // Frozen renderSessionContext adds the compacted `textContent` to editor history.
+                let history: Vec<_> = mode.default_editor.borrow().get_history().to_vec();
+                assert_eq!(
+                    history,
+                    [JsString::from("User answered questions:\n- Preferred model? \u{2192} Kimi")]
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn widgets_above_the_editor_render_through_their_own_region() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+                let factory: ExtensionUiComponentFactory = Arc::new(|_context| Box::new(StaticWidget));
+                mode.ui_sender
+                    .send(UiRequest::SetWidgetComponent {
+                        key: JsString::from("custom"),
+                        content: Some(factory),
+                        placement: WidgetPlacement::AboveEditor,
+                    })
+                    .expect("widget request");
+                pump(&mode, &mut events, &terminal, |output| output.contains("custom widget")).await;
+                let widget = match mode.interaction.extension_widgets_above.borrow().values().next() {
+                    Some(ExtensionWidget::Component(component)) => Rc::clone(component),
+                    _ => panic!("component widget is mounted"),
+                };
+                // Frozen root layout places `widgetAboveRenderRegion`, so the request stays region-local.
+                assert!(mode.ui.request_component_render(&widget).unwrap());
             })
             .await;
     }
@@ -19363,6 +19503,13 @@ mod ui_tests {
                 })
                 .await;
                 assert!(output.contains("Amazon Bedrock uses AWS credentials instead of a single API key."));
+
+                // Frozen `() => this.restoreEditorSlot()`: Escape closes the informational dialog.
+                terminal.borrow_mut().send_input("\u{1b}");
+                mode.ui.process_events();
+                let children = mode.editor_container.borrow().children().to_vec();
+                assert_eq!(children.len(), 1);
+                assert!(Rc::ptr_eq(&children[0], &mode.editor_handle.borrow()));
             })
             .await;
     }
@@ -20161,6 +20308,83 @@ mod ui_tests {
                 pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
                 let position = mode.default_editor.borrow_mut().editor_mut().get_prompt_position();
                 assert!(position.is_some(), "editor layout must place the prompt cell");
+            })
+            .await;
+    }
+
+    #[derive(Default)]
+    struct WorkingSurfaceCalls {
+        origin: Option<(i64, i64)>,
+        indicators: Vec<Option<pi_tui::LoaderIndicatorOptions>>,
+    }
+
+    struct WorkingSurfaceEditor(Arc<Mutex<WorkingSurfaceCalls>>);
+
+    impl Component for WorkingSurfaceEditor {
+        fn render(&mut self, _width: usize) -> Vec<JsString> {
+            vec![JsString::from("working-surface-editor")]
+        }
+    }
+
+    impl EditorComponent for WorkingSurfaceEditor {
+        fn get_text(&self) -> Result<JsString, CallbackError> {
+            Ok(JsString::default())
+        }
+
+        fn set_text(&mut self, _text: &JsString) -> Result<(), CallbackError> {
+            Ok(())
+        }
+
+        fn supports_working_prompt(&self) -> bool {
+            true
+        }
+
+        fn set_working_indicator(&mut self, options: Option<pi_tui::LoaderIndicatorOptions>) {
+            self.0.lock().unwrap().indicators.push(options);
+        }
+
+        fn set_screen_origin(&mut self, row: i64, col: i64) {
+            self.0.lock().unwrap().origin = Some((row, col));
+        }
+
+        fn clear_screen_origin(&mut self) {
+            self.0.lock().unwrap().origin = None;
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn custom_editor_gets_its_layout_origin_and_no_indicator_options() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let mut events = start(&mode).await;
+                pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+                let calls = Arc::new(Mutex::new(WorkingSurfaceCalls::default()));
+                let factory: ExtensionEditorFactory = Arc::new({
+                    let calls = Arc::clone(&calls);
+                    move |_, _, _| {
+                        Rc::new(RefCell::new(WorkingSurfaceEditor(Arc::clone(&calls))))
+                            as Rc<RefCell<dyn EditorComponent>>
+                    }
+                });
+                mode.set_custom_editor_component(Some(factory)).unwrap();
+                mode.set_working_indicator(Some(WorkingIndicatorOptions {
+                    frames: Some(vec![JsString::from("a"), JsString::from("b")]),
+                    interval_ms: None,
+                }));
+                pump(&mode, &mut events, &terminal, |output| {
+                    output.contains("working-surface-editor")
+                })
+                .await;
+                // Frozen handleEditorLayout reads `this.editor` on every layout.
+                assert!(
+                    calls.lock().unwrap().origin.is_some(),
+                    "replacement editor must be positioned"
+                );
+                // Frozen syncWorkingEditorState never forwards the extension's frames.
+                assert!(calls.lock().unwrap().indicators.iter().all(Option::is_none));
+                assert!(!calls.lock().unwrap().indicators.is_empty());
             })
             .await;
     }
@@ -24531,6 +24755,27 @@ mod tests {
         assert_eq!(text.render(40)[0].trim_end(), "expanded");
         text.set_expanded(false);
         assert_eq!(text.render(40)[0].trim_end(), "collapsed");
+    }
+
+    #[test]
+    fn expandable_text_reads_its_getters_on_every_toggle() {
+        use pi_tui::tui::Component;
+
+        // Frozen loaded-resource headers re-read the live theme when expansion toggles.
+        let header = Rc::new(RefCell::new(JsString::from("[old]")));
+        let collapsed = Rc::clone(&header);
+        let expanded = Rc::clone(&header);
+        let mut text = ExpandableText::new(
+            move || js_format!("{} collapsed", &*collapsed.borrow()),
+            move || js_format!("{} expanded", &*expanded.borrow()),
+            false,
+            0,
+            0,
+        );
+        *header.borrow_mut() = JsString::from("[new]");
+        assert_eq!(text.render(40)[0].trim_end(), "[old] collapsed");
+        text.set_expanded(true);
+        assert_eq!(text.render(40)[0].trim_end(), "[new] expanded");
     }
 
     #[test]
