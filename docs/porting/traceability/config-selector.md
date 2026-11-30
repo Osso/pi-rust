@@ -74,3 +74,5 @@ initial frozen launch produced no bytes by the 10-second startup bound; the
 diagnostic run completed all ten processes in 43.5 seconds. Startup alone now
 has a 30-second bound; close/exit remains bounded to 10 seconds. Process origin,
 arguments and PID are logged so future startup failures are attributable.
+
+Bug hunt 2026-11-30: `pi config` lost every resource toggle and package filter edit: setters queue writes, and the selector loop never flushed them. The loop now flushes the settings queue after each event pass (frozen queue runs after each key event). Proof: `package_command_adapter_persists_a_resource_toggle`.

@@ -82,7 +82,7 @@ pub fn select_config(
     ui.set_focus(Some(Rc::clone(&selector)));
     ui.start().map_err(|error| JsString::from(error.to_string()))?;
 
-    let outcome = wait_for_close(&ui, &receiver);
+    let outcome = wait_for_close(&ui, &receiver, &options.settings_manager);
     ui.stop()?;
     stop_theme_watcher();
     Ok(outcome)
@@ -131,9 +131,15 @@ impl crate::package_manager_cli::ConfigSelector for TuiConfigSelector {
     }
 }
 
-fn wait_for_close(ui: &TUI, receiver: &Receiver<SelectConfigOutcome>) -> SelectConfigOutcome {
+fn wait_for_close(
+    ui: &TUI,
+    receiver: &Receiver<SelectConfigOutcome>,
+    settings_manager: &RefCell<SettingsManager>,
+) -> SelectConfigOutcome {
     loop {
         ui.process_events();
+        // Frozen settings writes run from the write queue right after each key event.
+        settings_manager.borrow_mut().flush();
         ui.flush_pending()
             .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
         match receiver.try_recv() {

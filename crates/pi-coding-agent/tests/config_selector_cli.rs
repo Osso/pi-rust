@@ -24,6 +24,7 @@ const PROBE_KEY_ENV: &str = "PI_CONFIG_SELECTOR_KEY";
 const PROBE_ADAPTER_ENV: &str = "PI_CONFIG_SELECTOR_ADAPTER";
 const PROBE_AGENT_DIR_ENV: &str = "PI_CONFIG_SELECTOR_AGENT_DIR";
 const PROBE_OUT_ENV: &str = "PI_CONFIG_SELECTOR_OUT";
+const PROBE_TOGGLE_ENV: &str = "PI_CONFIG_SELECTOR_TOGGLE";
 
 struct ScriptedTerminal {
     keys: Mutex<Vec<String>>,
@@ -180,27 +181,36 @@ fn run_probe_with_agent_dir(key: &str, agent_dir: &std::path::Path) -> serde_jso
 }
 
 fn run_adapter_probe(key: &str) -> String {
+    run_adapter_probe_with(key, false)["outcome"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn run_adapter_probe_with(key: &str, toggle: bool) -> serde_json::Value {
     let dir = temp_dir("adapter-probe");
     let out = dir.join("outcome.json");
-    let output = env_probe::run_probe(
-        "config_selector_probe_child",
-        &[
-            (PROBE_KEY_ENV, key.into()),
-            (PROBE_ADAPTER_ENV, "1".into()),
-            (PROBE_OUT_ENV, out.as_os_str().to_owned()),
-            (
-                "PI_PACKAGE_DIR",
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).into_os_string(),
-            ),
-        ],
-    );
+    let mut env_pairs = vec![
+        (PROBE_KEY_ENV, key.into()),
+        (PROBE_ADAPTER_ENV, "1".into()),
+        (PROBE_OUT_ENV, out.as_os_str().to_owned()),
+        (
+            "PI_PACKAGE_DIR",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).into_os_string(),
+        ),
+    ];
+    if toggle {
+        env_pairs.push((PROBE_TOGGLE_ENV, "1".into()));
+    }
+    let output = env_probe::run_probe("config_selector_probe_child", &env_pairs);
     assert!(
         output.status.success(),
         "adapter probe failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     let value: serde_json::Value = serde_json::from_str(&fs::read_to_string(&out).expect("adapter outcome")).unwrap();
-    value["outcome"].as_str().unwrap().to_owned()
+    fs::remove_dir_all(dir).unwrap();
+    value
 }
 
 #[test]
@@ -213,10 +223,37 @@ fn config_selector_probe_child() {
     let out = std::env::var(PROBE_OUT_ENV).expect("probe out path");
     if std::env::var(PROBE_ADAPTER_ENV).is_ok() {
         let dir = temp_dir("adapter");
-        let terminal = Rc::new(RefCell::new(ScriptedTerminal::new(vec![key.clone()])));
+        let toggle = std::env::var(PROBE_TOGGLE_ENV).is_ok();
+        let keys = if toggle {
+            vec![" ".to_owned(), key.clone()]
+        } else {
+            vec![key.clone()]
+        };
+        let terminal = Rc::new(RefCell::new(ScriptedTerminal::new(keys)));
+        let skill = dir.join("agent/skills/demo/SKILL.md");
+        let resolved_paths = if toggle {
+            use pi_coding_agent::core::package_manager::{
+                MetadataOrigin, PathMetadata, ResolvedPaths, ResolvedResource, SourceScope,
+            };
+            ResolvedPaths {
+                skills: vec![ResolvedResource {
+                    path: skill.display().to_string().into(),
+                    enabled: true,
+                    metadata: PathMetadata {
+                        source: "auto".into(),
+                        scope: SourceScope::User,
+                        origin: MetadataOrigin::TopLevel,
+                        base_dir: None,
+                    },
+                }],
+                ..Default::default()
+            }
+        } else {
+            Default::default()
+        };
         let selector = pi_coding_agent::cli::config_selector::TuiConfigSelector { terminal };
         let request = pi_coding_agent::package_manager_cli::SelectConfigRequest {
-            resolved_paths: Default::default(),
+            resolved_paths,
             settings: std::sync::Arc::new(pi_coding_agent::core::package_manager::SettingsManagerStore::new(
                 pi_coding_agent::core::settings_manager::SettingsManager::in_memory(
                     serde_json::Map::new()
@@ -238,7 +275,11 @@ fn config_selector_probe_child() {
             .block_on(pi_coding_agent::package_manager_cli::ConfigSelector::select(
                 &selector, request,
             ));
-        let value = json!({ "outcome": if outcome.is_ok() { "adapter-ok" } else { "adapter-error" } });
+        let settings = fs::read_to_string(dir.join("agent/settings.json")).ok();
+        let value = json!({
+            "outcome": if outcome.is_ok() { "adapter-ok" } else { "adapter-error" },
+            "settings": settings,
+        });
         fs::write(out, serde_json::to_string(&value).unwrap()).unwrap();
         return;
     }
@@ -291,4 +332,15 @@ fn ctrl_c_exits_when_the_cancel_binding_excludes_it() {
 #[test]
 fn package_command_adapter_returns_ok_after_the_tui_closes() {
     assert_eq!(run_adapter_probe("\u{1b}"), "adapter-ok");
+}
+
+/// Frozen settings writes are queued and run after the key event, so `pi config` persists a
+/// toggle without any explicit save step.
+#[test]
+fn package_command_adapter_persists_a_resource_toggle() {
+    let value = run_adapter_probe_with("\u{1b}", true);
+    assert_eq!(value["outcome"], "adapter-ok");
+    let settings: serde_json::Value =
+        serde_json::from_str(value["settings"].as_str().expect("settings.json written")).unwrap();
+    assert_eq!(settings["skills"], json!(["-skills/demo/SKILL.md"]), "{settings}");
 }
