@@ -2973,6 +2973,54 @@ async fn navigate_tree_rejects_overlap_and_holds_the_turn_start_lock_for_prompts
     fixture.session.dispose();
 }
 
+/// Frozen clears the branch-summary controller before `session_tree`, so a handler can navigate again.
+#[tokio::test]
+async fn session_tree_handler_can_start_another_navigation() {
+    use pi_coding_agent::core::extensions::types::HandlerError;
+
+    let session_slot: Arc<std::sync::OnceLock<(AgentSession, JsString)>> = Arc::new(std::sync::OnceLock::new());
+    let nested: Arc<std::sync::Mutex<Vec<Result<(), String>>>> = Arc::default();
+    let slot = Arc::clone(&session_slot);
+    let results = Arc::clone(&nested);
+    let factory = Arc::new(move |api: &pi_coding_agent::core::extensions::types::ExtensionApi| {
+        let slot = Arc::clone(&slot);
+        let results = Arc::clone(&results);
+        let registration = api.on_session_tree(move |_event, _context| {
+            let slot = Arc::clone(&slot);
+            let results = Arc::clone(&results);
+            Box::pin(async move {
+                if !results.lock().unwrap().is_empty() {
+                    return Ok(None);
+                }
+                results.lock().unwrap().push(Ok(()));
+                let (session, target) = slot.get().expect("session registered").clone();
+                let outcome = session
+                    .navigate_tree(&target, NavigateTreeOptions::default())
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.message().to_utf8_lossy());
+                results.lock().unwrap()[0] = outcome;
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        });
+        Box::pin(async move { registration.map_err(HandlerError::new) })
+            as pi_ai::request::BoxFuture<'static, Result<(), HandlerError>>
+    });
+    let fixture = fixture_with_timeout_extension(factory).await;
+    let (_first_user, first_target, original_leaf) = append_tree_navigation_history(&fixture.session);
+    let _ = session_slot.set((fixture.session.clone(), original_leaf.clone()));
+
+    fixture
+        .session
+        .navigate_tree(&first_target, NavigateTreeOptions::default())
+        .await
+        .expect("first navigation");
+
+    assert_eq!(*nested.lock().unwrap(), vec![Ok(())]);
+    assert_eq!(fixture.session.session_manager().get_leaf_id(), Some(&original_leaf));
+    fixture.session.dispose();
+}
+
 #[tokio::test]
 async fn navigate_tree_moves_leaf_and_returns_editor_text() {
     let fixture = fixture().await;

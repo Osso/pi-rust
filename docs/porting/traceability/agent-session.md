@@ -600,3 +600,4 @@ Bug hunt 2026-11-30: required request auth maps any registry error starting with
 
 Bug hunt 2026-11-30: `validateModelAuthentication` throws `formatNoModelSelectedMessage()` when the session has no model (Rust `unknown` placeholder) before checking auth; Rust reported a missing API key for the selected model and omitted the `/model` hint. Proof: sdk `create_agent_session` no-model case.
 Manual `compact()` without a model also fails with `formatNoModelSelectedMessage()` (frozen agent-session.ts:3556-3558). Proof: same sdk no-model case.
+- Bug-hunt fix (w39): the branch-summary controller is cleared before `session_tree` handlers run, so a handler can navigate again. Test `session_tree_handler_can_start_another_navigation`.

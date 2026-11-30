@@ -7952,6 +7952,8 @@ impl AgentSession {
             from_extension,
             preparation.label,
         )?;
+        // The new leaf is installed: session_tree handlers may prompt or navigate again.
+        *lock(&self.inner.branch_summary_abort_controller) = None;
         drop(turn_start_guard);
         self.emit_session_tree_event(
             &runner,
@@ -7961,7 +7963,6 @@ impl AgentSession {
             from_extension,
         )
         .await;
-        *lock(&self.inner.branch_summary_abort_controller) = None;
         Ok(NavigateTreeResult {
             editor_text,
             cancelled: false,
