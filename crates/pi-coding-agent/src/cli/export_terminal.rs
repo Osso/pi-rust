@@ -66,7 +66,7 @@ pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError
     let session_dir = crate::main_runner::choose_startup_session_dir(
         parsed.session_dir.as_deref(),
         pi_js_compat::process_env::get(&crate::config::env_session_dir()),
-        || settings.get_session_dir(),
+        || settings.get_session_dir().map_err(CallbackError::from),
     )?;
     let resolved =
         resolve_session_path(&session.into(), &cwd, session_dir.as_ref(), None).map_err(CallbackError::from)?;

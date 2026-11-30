@@ -2401,7 +2401,7 @@ fn resolve_startup_session_dir(
     choose_startup_session_dir(
         parsed.session_dir.as_deref(),
         pi_js_compat::process_env::get(&crate::config::env_session_dir()),
-        || startup_settings_manager.get_session_dir(),
+        || startup_settings_manager.get_session_dir().map_err(CallbackError::from),
     )
 }
 
@@ -2409,7 +2409,7 @@ fn resolve_startup_session_dir(
 pub(crate) fn choose_startup_session_dir(
     cli_session_dir: Option<&str>,
     env_session_dir: Option<String>,
-    configured_session_dir: impl FnOnce() -> Option<JsString>,
+    configured_session_dir: impl FnOnce() -> Result<Option<JsString>, CallbackError>,
 ) -> Result<Option<JsString>, CallbackError> {
     if let Some(dir) = cli_session_dir.filter(|dir| !dir.is_empty()) {
         return Ok(Some(normalize_session_dir(dir)?));
@@ -2417,7 +2417,7 @@ pub(crate) fn choose_startup_session_dir(
     if let Some(dir) = env_session_dir.filter(|dir| !dir.is_empty()) {
         return Ok(Some(crate::config::expand_tilde_path(&dir)?));
     }
-    Ok(configured_session_dir())
+    configured_session_dir()
 }
 
 async fn load_main_session(
@@ -2901,7 +2901,7 @@ mod main_pin_behavior_tests {
 
     #[test]
     fn empty_session_dir_flag_and_env_fall_through_to_the_configured_directory_like_frozen() {
-        let configured = || Some(JsString::from("/srv/pi-sessions"));
+        let configured = || Ok(Some(JsString::from("/srv/pi-sessions")));
         assert_eq!(
             super::choose_startup_session_dir(Some(""), Some(String::new()), configured).unwrap(),
             Some(JsString::from("/srv/pi-sessions"))

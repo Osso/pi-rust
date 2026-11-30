@@ -744,7 +744,7 @@ fn session_dir_expands_tilde_but_shell_path_is_literal() {
     let manager = workspace.manager();
     let home = std::env::var("HOME").unwrap();
     assert_eq!(
-        manager.get_session_dir(),
+        manager.get_session_dir().unwrap(),
         (Some(format!("{home}/sessions"))).map(JsString::from)
     );
     assert_eq!(manager.get_shell_path(), Some(JsString::from("~".to_owned())));
@@ -752,13 +752,22 @@ fn session_dir_expands_tilde_but_shell_path_is_literal() {
     workspace.write_global(r#"{"sessionDir":"/tmp/sessions","shellPath":"/bin/zsh"}"#);
     let manager = workspace.manager();
     assert_eq!(
-        manager.get_session_dir(),
+        manager.get_session_dir().unwrap(),
         Some(JsString::from("/tmp/sessions".to_owned()))
+    );
+
+    // Frozen `normalizePath` throws for a file URL with a host instead of returning the raw value.
+    workspace.write_global(r#"{"sessionDir":"file://nas/shared/sessions"}"#);
+    let error = workspace.manager().get_session_dir().unwrap_err();
+    assert!(error.native_error().is_some(), "Node error identity");
+    assert_eq!(
+        error.message(),
+        &JsString::from("File URL host must be \"localhost\" or empty on linux")
     );
     assert_eq!(manager.get_shell_path(), Some(JsString::from("/bin/zsh".to_owned())));
 
     let manager = SettingsManager::in_memory(Settings::new(), SettingsManagerCreateOptions::default());
-    assert_eq!(manager.get_session_dir(), None);
+    assert_eq!(manager.get_session_dir().unwrap(), None);
     assert_eq!(manager.get_shell_path(), None);
 }
 

@@ -19,3 +19,4 @@ Differential test skipped: filesystem notifications are OS- and timing-dependent
 ## Proof inventory
 
 - Focused cases: 4.
+- Recorded gap (w32): the native listener receives the event path (not Node's bare filename); every caller (footer, theme, child transcript, pyrun) takes the basename or ignores it.

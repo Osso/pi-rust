@@ -503,7 +503,7 @@ fn snapshot(manager: &SettingsManager) -> Value {
         "hideCoordinationMessages": manager.get_hide_coordination_messages(),
         "idleCompaction": manager.get_idle_compaction_enabled(),
         "shellPath": option_str(manager.get_shell_path().as_ref()),
-        "sessionDir": option_str(manager.get_session_dir().as_ref()),
+        "sessionDir": option_str(manager.get_session_dir().unwrap().as_ref()),
         "quietStartup": manager.get_quiet_startup(),
         "defaultProjectTrust": match manager.get_default_project_trust() {
             DefaultProjectTrust::Ask => "ask",

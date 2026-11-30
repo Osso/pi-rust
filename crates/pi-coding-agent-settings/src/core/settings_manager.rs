@@ -23,7 +23,7 @@ use crate::core::permissions::presets::{
     is_sandbox_profile_name,
 };
 use crate::utils::lockfile::{LockErrorCode, LockOptions, acquire_sync};
-use crate::utils::paths::{PathInputOptions, normalize_path, resolve_path};
+use crate::utils::paths::{PathError, PathInputOptions, normalize_path, resolve_path};
 use pi_js_compat::js_json;
 
 const SETTINGS_LOCK_ATTEMPTS: usize = 10;
@@ -1198,12 +1198,15 @@ impl SettingsManager {
         self.save();
     }
 
-    pub fn get_session_dir(&self) -> Option<pi_js_compat::js_json::JsString> {
-        let value = self.settings.get("sessionDir").and_then(Value::as_string)?;
+    /// Frozen `getSessionDir`: `normalizePath` throws (e.g. a `file://host/...` URL) at the getter.
+    pub fn get_session_dir(&self) -> Result<Option<JsString>, PathError> {
+        let Some(value) = self.settings.get("sessionDir").and_then(Value::as_string) else {
+            return Ok(None);
+        };
         if value.is_empty() {
-            return Some(Default::default());
+            return Ok(Some(JsString::default()));
         }
-        Some(normalize_path(value.clone(), &PathInputOptions::default()).unwrap_or_else(|_| value.clone()))
+        normalize_path(value.clone(), &PathInputOptions::default()).map(Some)
     }
 
     pub fn get_default_provider(&self) -> Option<&JsString> {
