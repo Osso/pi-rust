@@ -558,6 +558,7 @@ fn build_worker_state(
         pending: IndexMap::new(),
         clients: Vec::new(),
         direct_questions: IndexMap::new(),
+        pending_dialogs: IndexMap::new(),
         answered_direct_questions: IndexMap::<JsString, AnsweredDirectQuestion>::new(),
         stderr,
         tool_session: false,
