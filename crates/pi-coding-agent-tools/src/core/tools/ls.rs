@@ -83,9 +83,14 @@ impl LsOperations for LocalLsOperations {
                 .map_err(map_error)?;
             let mut names = Vec::new();
             while let Some(entry) = entries.next_entry().await.map_err(map_error)? {
-                names.push(entry.file_name().to_string_lossy().into_owned().into());
+                names.push(entry.file_name());
             }
-            Ok(names)
+            // libuv scandir sorts raw names before Node decodes them.
+            names.sort();
+            Ok(names
+                .iter()
+                .map(|name| pi_js_compat::node_fs::decode_node_path(name))
+                .collect())
         })
     }
 }

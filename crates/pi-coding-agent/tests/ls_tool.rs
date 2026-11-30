@@ -38,6 +38,16 @@ fn lists_dotfiles_and_directories_sorted_case_insensitively() {
 }
 
 #[test]
+fn case_insensitive_ties_keep_node_readdir_byte_order() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    for name in ["a_", "b", "Zeta", "config", "Config", "B", "zeta", "A_"] {
+        std::fs::write(temp.path().join(name), "x").expect("file");
+    }
+    let result = execute(&LsTool::new(temp.path().to_str().expect("utf-8 test path")), json!({})).expect("ls result");
+    assert_eq!(text(&result), "A_\na_\nB\nb\nConfig\nconfig\nZeta\nzeta");
+}
+
+#[test]
 fn reports_empty_directories() {
     let temp = tempfile::tempdir().expect("temp dir");
     let result = execute(&LsTool::new(temp.path().to_str().expect("utf-8 test path")), json!({})).expect("ls result");

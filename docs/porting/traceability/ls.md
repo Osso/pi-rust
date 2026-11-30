@@ -57,3 +57,5 @@ At `f2a469ec`: `ls-closure-check.jsonl/.stderr` package all-target0 errors/0 war
 | approved ownership | JS object identity/mutation through returned values | Owned values per2026-10-22 approval; built-in renderer component reuse is explicitly preserved rather than waived. |
 
 No other ls semantic deviation. Shared filesystem, collation, path, wrapper and truncation contracts remain their own authorities; this row does not claim those whole modules are newly re-pinned.
+
+Bug hunt 2026-11-29: the local readdir returns names in raw byte order like libuv scandir, so case-insensitive ties keep Node order (`A_` before `a_`) under the entry limit. Proof: `case_insensitive_ties_keep_node_readdir_byte_order`.
