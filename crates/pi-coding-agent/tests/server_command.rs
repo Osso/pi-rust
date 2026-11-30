@@ -1157,10 +1157,14 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
     let _environment_lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let _environment = EnvironmentGuard::new(&native_env);
     let hub = ServerHub::new("hub-host".into());
+    let home =
+        pi_js_compat::js_json::encode_node_utf8(&pi_js_compat::node_os::homedir().expect("server home directory"));
     let machine_snapshot = json!([{
         "hostId":"hub-host",
         "status":"online",
-        "lastSeenAt":now_iso_string()
+        "lastSeenAt":now_iso_string(),
+        "home":home,
+        "load":{"cpu":13,"memory":47}
     }]);
     let frame = json!({"id":"machines","type":"list_machines"});
     let mut source = oracle::TsOracle::spawn_with_environment(
@@ -1213,9 +1217,24 @@ async fn list_machines_returns_hub_snapshot_and_subscribes() {
         .expect("oracle result")
         .to_serde()
         .expect("oracle response is scalar JSON");
-    actual["responses"][0]["data"]["machines"][0]["lastSeenAt"] = Value::Null;
+    let actual_machine = actual["responses"][0]["data"]["machines"][0]
+        .as_object_mut()
+        .expect("native hub machine");
+    assert_eq!(actual_machine.get("home").and_then(Value::as_str), Some(home.as_str()));
+    let actual_load = actual_machine
+        .get("load")
+        .and_then(Value::as_object)
+        .expect("native machine load");
+    for field in ["cpu", "memory"] {
+        let percentage = actual_load[field].as_f64().expect("load percentage");
+        assert!(percentage.is_finite() && (0.0..=100.0).contains(&percentage));
+        assert_eq!(percentage.fract(), 0.0);
+    }
+    let expected_load = expected["responses"][0]["data"]["machines"][0]["load"].clone();
+    actual_machine.insert("load".into(), expected_load.clone());
     expected["responses"][0]["data"]["machines"][0]["lastSeenAt"] = Value::Null;
-    assert_eq!(actual, expected, "only the live machine timestamp is volatile");
+    actual["responses"][0]["data"]["machines"][0]["lastSeenAt"] = Value::Null;
+    assert_eq!(actual, expected, "only timestamps and sampled load are volatile");
 }
 
 #[tokio::test]
