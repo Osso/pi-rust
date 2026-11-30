@@ -1420,6 +1420,18 @@ impl InteractiveTuiHandle {
         }
     }
 
+    async fn process_events_with_async(&self, after_event: impl AsyncFnMut() -> bool) {
+        match self.renderer() {
+            Renderer::Main(tui) => tui.base().process_events_with_async(after_event).await,
+        }
+    }
+
+    fn flush_pending_renders(&self) -> Result<(), CallbackError> {
+        match self.renderer() {
+            Renderer::Main(tui) => tui.base().flush_pending_renders(),
+        }
+    }
+
     pub fn get_show_hardware_cursor(&self) -> bool {
         match self.renderer() {
             Renderer::Main(tui) => TuiExt::get_show_hardware_cursor(tui.as_ref()),
@@ -1907,6 +1919,7 @@ enum ModeAction {
     RefreshEditorBorder,
     CycleModel(CycleDirection),
     NewSession,
+    StartProviderLogin(AuthSelectorProvider),
 }
 
 /// Shared, thread-safe counters used by the extension UI bridge.
@@ -8238,11 +8251,17 @@ impl InteractiveMode {
                 _ = self.drive_editor_autocomplete() => {}
                 _ = tokio::time::sleep(self.next_timer_poll_delay()) => {}
             }
-            self.ui.process_events();
+            self.ui
+                .process_events_with_async(async || {
+                    self.drain_actions().await;
+                    self.handle_ui_requests().await;
+                    !self.shutdown_requested.get()
+                })
+                .await;
             self.handle_terminal_errors();
             self.poll_timers();
             self.ui
-                .flush_pending()
+                .flush_pending_renders()
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
             self.poll_child_view_events();
             self.poll_multi_agent_updates();
@@ -8310,48 +8329,31 @@ impl InteractiveMode {
             let Some(action) = action else {
                 return;
             };
-            match action {
-                ModeAction::Submit(text) => {
-                    let mode = Rc::clone(self);
-                    tokio::task::spawn_local(async move {
-                        let result = mode.submit(text).await;
-                        mode.report_async_action_failure(result);
-                    });
-                }
-                ModeAction::Shutdown => {
-                    self.shutdown_requested.set(true);
-                }
-                ModeAction::ExternalEditor => {
-                    let mode = Rc::clone(self);
-                    tokio::task::spawn_local(async move {
-                        let result = mode.handle_open_external_editor().await;
-                        mode.report_async_action_failure(result);
-                    });
-                }
-                ModeAction::FollowUp => {
-                    let mode = Rc::clone(self);
-                    tokio::task::spawn_local(async move {
-                        let result = mode.handle_follow_up().await;
-                        mode.report_async_action_failure(result);
-                    });
-                }
-                ModeAction::RefreshEditorBorder => self.update_editor_border_color(),
-                ModeAction::Dequeue => self
-                    .handle_dequeue()
-                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error)),
-                ModeAction::NewSession => {
-                    let mode = Rc::clone(self);
-                    tokio::task::spawn_local(async move {
-                        mode.handle_clear_command().await;
-                    });
-                }
-                ModeAction::CycleModel(direction) => {
-                    let mode = Rc::clone(self);
-                    tokio::task::spawn_local(async move {
-                        mode.cycle_model(direction).await;
-                    });
-                }
+            let mode = Rc::clone(self);
+            let mut action = Box::pin(async move { mode.dispatch_action(action).await });
+            // Frozen async callbacks run inline until they suspend. Apply their immediate
+            // UI changes before dispatching another key, without waiting for pending work.
+            let first_poll =
+                std::future::poll_fn(|context| std::task::Poll::Ready(action.as_mut().poll(context))).await;
+            if first_poll.is_pending() {
+                tokio::task::spawn_local(action);
             }
+        }
+    }
+
+    async fn dispatch_action(&self, action: ModeAction) {
+        match action {
+            ModeAction::Submit(text) => self.report_async_action_failure(self.submit(text).await),
+            ModeAction::Shutdown => self.shutdown_requested.set(true),
+            ModeAction::ExternalEditor => self.report_async_action_failure(self.handle_open_external_editor().await),
+            ModeAction::FollowUp => self.report_async_action_failure(self.handle_follow_up().await),
+            ModeAction::RefreshEditorBorder => self.update_editor_border_color(),
+            ModeAction::Dequeue => self
+                .handle_dequeue()
+                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error)),
+            ModeAction::NewSession => self.handle_clear_command().await,
+            ModeAction::CycleModel(direction) => self.cycle_model(direction).await,
+            ModeAction::StartProviderLogin(provider) => self.start_provider_login(provider).await,
         }
     }
 
@@ -11668,9 +11670,9 @@ impl InteractiveMode {
                     .find(|provider| provider.id == provider_id)
                     .cloned()
                 {
-                    tokio::task::spawn_local(async move {
-                        mode.start_provider_login(provider_option).await;
-                    });
+                    mode.actions
+                        .borrow_mut()
+                        .push_back(ModeAction::StartProviderLogin(provider_option));
                 }
             });
         });
@@ -14316,6 +14318,18 @@ mod ui_tests {
     impl CaptureTerminal {
         fn send_input(&mut self, data: &str) {
             self.events.push(TerminalEvent::Input(JsString::from(data.to_owned())));
+        }
+
+        fn send_read(&mut self, bytes: &[u8]) {
+            use pi_tui::stdin_buffer::{StdinBuffer, StdinBufferEvent};
+
+            let mut buffer = StdinBuffer::new();
+            self.events
+                .extend(buffer.process_bytes(bytes).into_iter().map(|event| match event {
+                    StdinBufferEvent::Data(sequence) => TerminalEvent::Input(sequence),
+                    StdinBufferEvent::Paste(_) => panic!("expected key input"),
+                }));
+            assert!(buffer.buffer().is_empty(), "expected complete key sequences");
         }
 
         fn output(&self) -> JsString {
@@ -17117,6 +17131,80 @@ mod ui_tests {
         })
         .await
         .is_ok()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn batched_keys_after_settings_submit_move_the_selector() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                mode.settings_mut(|settings| settings.set_quiet_startup(true));
+                let run = tokio::task::spawn_local(Rc::clone(&mode).run());
+                assert!(wait_for_terminal_text(&terminal, "faux-1").await, "startup");
+
+                terminal.borrow_mut().send_read(b"/settings\r\x1b[B");
+                assert!(wait_for_terminal_text(&terminal, "Auto-compact").await, "settings menu");
+                let lines = mode.editor_container.borrow_mut().render(80);
+                let screen = pi_tui::utils::strip_terminal_sequences(JsString::join(&lines, "\n"));
+                let expected_selection = if pi_tui::terminal_image::get_capabilities().images.is_some() {
+                    "→ Show images"
+                } else {
+                    "→ Auto-resize images"
+                };
+
+                mode.shutdown_requested.set(true);
+                tokio::time::timeout(Duration::from_secs(5), run)
+                    .await
+                    .expect("interactive shutdown")
+                    .expect("interactive task")
+                    .expect("interactive result");
+                assert!(
+                    screen.contains(expected_selection),
+                    "selected settings row: {}",
+                    screen.to_utf8_lossy()
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn batched_keys_after_provider_selection_reach_the_api_key_prompt() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                mode.settings_mut(|settings| settings.set_quiet_startup(true));
+                let run = tokio::task::spawn_local(Rc::clone(&mode).run());
+                assert!(wait_for_terminal_text(&terminal, "faux-1").await, "startup");
+
+                terminal.borrow_mut().send_read(b"/login\r");
+                assert!(wait_for_terminal_text(&terminal, "Select authentication method").await);
+                terminal.borrow_mut().send_read(b"\x1b[B\r");
+                assert!(wait_for_terminal_text(&terminal, "Select provider to configure").await);
+                terminal.borrow_mut().send_read(b"faux");
+                assert!(wait_for_terminal_text(&terminal, "→ faux").await);
+
+                terminal.borrow_mut().send_read(b"\ra");
+                assert!(wait_for_terminal_text(&terminal, "Enter API key:").await);
+                let lines = mode.editor_container.borrow_mut().render(80);
+                let screen = pi_tui::utils::strip_terminal_sequences(JsString::join(&lines, "\n"));
+                let editor_text = mode.editor().borrow().get_text().unwrap();
+                // Never submit the API key prompt; the input below is just a fixture character.
+                terminal.borrow_mut().send_input("\x1b");
+                mode.shutdown_requested.set(true);
+                tokio::time::timeout(Duration::from_secs(5), run)
+                    .await
+                    .expect("interactive shutdown")
+                    .expect("interactive task")
+                    .expect("interactive result");
+                assert!(
+                    screen.contains("> a"),
+                    "API key prompt: {}; main editor: {}",
+                    screen.to_utf8_lossy(),
+                    editor_text.to_utf8_lossy()
+                );
+                assert_eq!(editor_text, JsString::default(), "main editor must stay empty");
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]

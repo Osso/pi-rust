@@ -28,13 +28,14 @@ opening the TUI. The TUI is driven through a scripted `Terminal` in a child prob
 | 5 | `onExit` → stop, `stopThemeWatcher`, `process.exit(0)` | `ctrl_c_exits_when_the_cancel_binding_excludes_it` |
 | 6 | ctrl+c with the default `tui.select.cancel` binding (`escape`, `ctrl+c`) takes the cancel branch first | `ctrl_c_closes_through_the_default_cancel_binding` |
 | 7 | live terminal-row callback controls the resource viewport after resize | Rust `resource_list_uses_terminal_height_after_resize`; pinned `config-selector-resize.test.ts` |
-| 8 | request-render callback wired to `ui.requestRender()` | probe (`flush_pending` renders) |
+| 8 | request-render callback wired to `ui.requestRender()` | probe (`flush_pending_renders` renders) |
+| 9 | close stops dispatch before a later key in the same stdin read | `batched_keys_after_config_close_do_not_persist_a_toggle` (Ctrl+C then Space) |
 
 ## Deviations
 
 - **Event loop** — the TypeScript TUI owns its loop; Rust's `TUI` is driven by the
-  caller. `select_config` polls `process_events`/`flush_pending` every 5 ms until a close/exit
-  callback fires.
+  caller. `select_config` polls `process_events_with` every 5 ms and checks for close or exit
+  after each event. It flushes settings from dispatched events and renders without polling again.
 - **Focus target** — TypeScript focuses `selector.getResourceList()`; the Rust
   `ConfigSelectorComponent` forwards `handle_input` to its resource list and is focusable, so the
   component itself is focused.
@@ -76,3 +77,5 @@ has a 30-second bound; close/exit remains bounded to 10 seconds. Process origin,
 arguments and PID are logged so future startup failures are attributable.
 
 Bug hunt 2026-11-30: `pi config` lost every resource toggle and package filter edit: setters queue writes, and the selector loop never flushed them. The loop now flushes the settings queue after each event pass (frozen queue runs after each key event). Proof: `package_command_adapter_persists_a_resource_toggle`.
+
+Bug hunt w62 (pin `0da55c1d3`): frozen `selectConfig` stops the terminal on close or exit, so the input handler cannot receive a later key (`terminal.ts:450–481`). `batched_keys_after_config_close_do_not_persist_a_toggle` reproduced an unwanted `-skills/demo/SKILL.md` write and now verifies no settings file is written. RED/GREEN: `/tmp/fix-batched-keys-red-config.log`, `/tmp/fix-batched-keys-green-config.log`.

@@ -2,6 +2,17 @@
 
 Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`.
 
+## Pin 0da55c1d3: batched terminal input
+
+Frozen `/settings` opens the selector before the next key (`interactive-mode.ts:3278–3294`). Provider selection mounts the API-key prompt before its first await (`login-flow.ts:144–164,305–323`). Rust now drains mode actions and UI requests after each terminal event. It polls each queued action once before the next event and schedules pending continuations without waiting for them to finish.
+
+| One terminal read | Native test | RED → GREEN |
+| --- | --- | --- |
+| Enter then Down after `/settings` | `batched_keys_after_settings_submit_move_the_selector` | First row → second row |
+| Enter then `a` on an API-key provider | `batched_keys_after_provider_selection_reach_the_api_key_prompt` | Empty prompt → `a` in the prompt and an empty main editor |
+
+Logs: `/tmp/fix-batched-keys-red-interactive.log`, `/tmp/fix-batched-keys-green-interactive.log`. The login test uses a faux provider and does not submit the prompt.
+
 ## Re-pin 0da55c1d3: tree navigation queue flush
 
 Frozen `interactive-mode.ts:5757–5784, 6005–6013` starts queue delivery from the successful navigation-result handler without waiting for it. Rust now removes the queued batch and its preview synchronously in that shared path, then starts delivery as a local task, so the tree selector stops the branch-summary loader, clears its activity, and restores Escape without waiting for prompt preflight. `branch_summary_cleanup_does_not_wait_for_queued_prompt_preflight` selects an earlier tree entry, queues a message during real branch summarization, blocks its extension input preflight, checks those controls, then releases the preflight and checks delivery. RED: the old code still displayed the branch-summary loader (`/tmp/claude-tree-flush-red-native.log`).
@@ -645,10 +656,11 @@ not through a deterministic TypeScript oracle.
 
 ## Runtime loop
 
-`run` binds callbacks, subscribes to session events, calls `init`, processes the
-claimed control message, then prompts initial message/messages and loops:
-`process_events` -> `flush_pending` -> border color -> UI requests -> queued
-actions, breaking when shutdown is requested, then `shutdown`.
+`run` binds callbacks, subscribes to session events, calls `init`, and processes
+claimed and initial messages. Each loop dispatches terminal events with an action
+and UI-request drain between events, then flushes pending renders without another
+terminal poll. It also drains requests and actions when no input arrived, and
+runs `shutdown` when requested.
 
 `shutdown` mirrors the source: disable theme auto-sync, drain terminal input,
 `stop()`, dispose the runtime, then print
