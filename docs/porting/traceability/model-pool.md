@@ -38,3 +38,5 @@ No live provider requests are used. Exotic input/runtime faults outside the acce
 Bug hunt 2026-11-29: pool member resolution follows frozen `getApiKeyAndHeaders` (disabled provider or thrown resolution → `ok:false`), so the pool skips that member instead of failing. Proof: `pool_stream_skips_a_member_whose_auth_resolution_fails`.
 
 Bug hunt 2026-11-29: pool error events use integer `Date.now()` milliseconds (`pi_ai::request::now_millis`). Proof: `pool_without_authenticated_members_returns_a_clear_error` timestamp assertion.
+
+Bug hunt 2026-11-29: the all-rate-limited pool error carries an integer `retryAfterMs` (ceiling of the remaining cooldown), like frozen integer `Date.now()` differences. Proof: `pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_limited`.

@@ -319,7 +319,8 @@ impl ModelPools {
                 remaining_cooldown(cooldown, now).or_else(|| rate_limited_now.contains(&key).then_some(Duration::ZERO))
             })
             .min()?;
-        let retry_after_ms = retry_after.as_secs_f64() * 1000.0;
+        // Frozen subtracts integer `Date.now()` values; the ceiling is one of its possible results.
+        let retry_after_ms = (retry_after.as_secs_f64() * 1000.0).ceil();
         let last_message = last_rate_limit_error.and_then(error_message_from_event);
         let suffix = last_message
             .filter(|message| !message.is_empty())

@@ -655,6 +655,8 @@ async fn pool_stream_returns_the_earliest_retry_after_when_all_members_are_rate_
             .contains("every member is rate limited")
     );
     assert!(first.retry_after_ms.is_some_and(|wait| wait > 0.0 && wait <= 20_000.0));
+    // Frozen subtracts integer Date.now() values.
+    assert_eq!(first.retry_after_ms.unwrap().fract(), 0.0);
 
     let next = stream_pool(pool, SimpleStreamOptions::default())
         .result()
