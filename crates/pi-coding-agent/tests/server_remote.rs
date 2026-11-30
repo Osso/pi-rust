@@ -1364,48 +1364,17 @@ async fn mixed_child(hub_engine: Engine, spoke_engine: Engine) {
     assert_remote_pyrun_cache(&parent, &mut hub_client, &spoke_machine, &mut parent_model).await;
     abort_remote_pyrun(&parent, &mut hub_client, &spoke_machine, &mut parent_model).await;
 
-    let assignment = "Count the three fixture files.";
-    parent
-        .rpc_data(
-            &mut hub_client,
-            json!({"type":"prompt","message":"Start a remote child"}),
-        )
-        .await;
-    parent_model.next().await.respond(None,"spawn_agent",json!({"host":"spoke-id","cwd":spoke_machine.path("work"),"displayName":"remote-child","prompt":assignment})).await;
-    let child_request = child_model.next().await;
-    let child_messages = child_request.body["messages"].to_string();
-    assert!(
-        child_messages.contains(assignment) && child_messages.contains(&parent.id) && child_messages.contains("hub-id"),
-        "{child_messages}"
-    );
-    let agent = wait_agent(&parent, &mut hub_client, "running").await;
+    let (child_request, agent) = start_remote_child_and_assert_running(
+        &parent,
+        &mut hub_client,
+        &mut spoke_client,
+        &hub_machine,
+        &spoke_machine,
+        &mut parent_model,
+        &mut child_model,
+    )
+    .await;
     let transcript = agent["transcript"].clone();
-    assert_eq!(transcript["host"], "spoke-id");
-    assert!(transcript.get("path").is_none());
-    assert_eq!(agent["cwd"], json!(spoke_machine.path("work")));
-    let remote_session_id = transcript["sessionId"].as_str().unwrap();
-    let spoke_sessions = spoke_client
-        .checked("list_sessions", json!({"includeEnded":true}))
-        .await;
-    assert_session_is_not_listed(
-        &spoke_sessions["sessions"],
-        remote_session_id,
-        "remote child must be hidden on the spoke",
-    );
-    let all_sessions = hub_client.checked("list_sessions", json!({"includeEnded":true})).await;
-    assert_session_is_not_listed(
-        &all_sessions["sessions"],
-        remote_session_id,
-        "remote child must be hidden from the hub list",
-    );
-    let parent_entry = all_sessions["sessions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|session| session["sessionPath"] == parent.path)
-        .expect("parent session is listed");
-    assert_eq!(parent_entry["hostId"], "hub-id");
-    assert_eq!(parent_entry["agents"][0]["displayName"], "remote-child");
     let dispatched = parent_model.next().await;
     assert!(
         dispatched.body["messages"]
@@ -1462,6 +1431,68 @@ async fn mixed_child(hub_engine: Engine, spoke_engine: Engine) {
     drop(spoke_client);
     spoke.stop().await;
     hub.stop().await;
+}
+
+async fn start_remote_child_and_assert_running(
+    parent: &Session,
+    hub_client: &mut Client,
+    spoke_client: &mut Client,
+    hub_machine: &Machine,
+    spoke_machine: &Machine,
+    parent_model: &mut Model,
+    child_model: &mut Model,
+) -> (ModelRequest, Value) {
+    let assignment = "Count the three fixture files.";
+    parent
+        .rpc_data(hub_client, json!({"type":"prompt","message":"Start a remote child"}))
+        .await;
+    parent_model
+        .next()
+        .await
+        .respond(
+            None,
+            "spawn_agent",
+            json!({"host":"spoke-id","cwd":spoke_machine.path("work"),"displayName":"remote-child","prompt":assignment}),
+        )
+        .await;
+    let child_request = child_model.next().await;
+    let child_messages = child_request.body["messages"].to_string();
+    assert!(
+        child_messages.contains(assignment) && child_messages.contains(&parent.id) && child_messages.contains("hub-id"),
+        "{child_messages}"
+    );
+
+    let agent = wait_agent(parent, hub_client, "running").await;
+    let transcript = agent["transcript"].clone();
+    assert_eq!(transcript["host"], "spoke-id");
+    assert!(transcript.get("path").is_none());
+    assert_eq!(agent["cwd"], json!(spoke_machine.path("work")));
+
+    let remote_session_id = transcript["sessionId"].as_str().unwrap();
+    let spoke_sessions = spoke_client
+        .checked("list_sessions", json!({"includeEnded":true}))
+        .await;
+    assert_session_is_not_listed(
+        &spoke_sessions["sessions"],
+        remote_session_id,
+        "remote child must be hidden on the spoke",
+    );
+    let all_sessions = hub_client.checked("list_sessions", json!({"includeEnded":true})).await;
+    assert_session_is_not_listed(
+        &all_sessions["sessions"],
+        remote_session_id,
+        "remote child must be hidden from the hub list",
+    );
+    let parent_entry = all_sessions["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|session| session["sessionPath"] == parent.path)
+        .expect("parent session is listed");
+    assert_eq!(parent_entry["hostId"], "hub-id");
+    assert_eq!(parent_entry["agents"][0]["displayName"], "remote-child");
+
+    (child_request, agent)
 }
 
 fn assert_session_is_not_listed(sessions: &Value, session_id: &str, message: &str) {
