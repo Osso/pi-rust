@@ -10522,7 +10522,7 @@ impl InteractiveMode {
             .await
         {
             Ok(()) => {
-                self.show_status(&js_format!("Changed directory to {}", path));
+                self.show_status(&js_format!("Changed working directory to {}", self.cwd()));
             }
             Err(error) => self.show_error(&error.message),
         }
@@ -14412,6 +14412,38 @@ mod ui_tests {
                 let rendered = encode_node_utf8(&pi_tui::utils::strip_terminal_sequences(&rendered));
                 assert!(rendered.contains("pending bash output"), "{rendered}");
                 assert!(rendered.contains("queued"), "{rendered}");
+            })
+            .await;
+    }
+
+    /// Frozen `/cd` status: `Changed working directory to ${sessionManager.getCwd()}`.
+    #[tokio::test(flavor = "current_thread")]
+    async fn cd_reports_the_changed_working_directory_like_frozen() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, _terminal, _faux, temp) = build_mode().await;
+                let target = temp.path().join("cd-target");
+                std::fs::create_dir(&target).unwrap();
+                let target = js_path(&target);
+                let task = tokio::task::spawn_local({
+                    let mode = mode.clone();
+                    async move { mode.handle_cd_command("/cd cd-target/".into()).await }
+                });
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !task.is_finished() {
+                        mode.handle_ui_requests().await;
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .expect("cd drains");
+                task.await.unwrap();
+                assert_eq!(mode.cwd(), target);
+                let chat = encode_node_utf8(&chat_text(&mode));
+                assert!(
+                    chat.contains(&format!("Changed working directory to {}", encode_node_utf8(&target))),
+                    "{chat}"
+                );
             })
             .await;
     }
