@@ -25,8 +25,8 @@ use crate::utils::paths::{
 
 use super::extension_runtime::{ExtensionRuntime, FactoryRegistrationRollback, create_extension_runtime};
 use super::types::{
-    BoxFuture, CommandHandler, Extension, ExtensionApi, ExtensionEventBus, ExtensionHandlers, ExtensionLoadError,
-    ExtensionShortcut, ExtensionState, HandlerError, LoadExtensionsResult, RegisteredTool,
+    BoxFuture, CommandHandler, Extension, ExtensionApi, ExtensionHandlers, ExtensionLoadError, ExtensionState,
+    HandlerError, LoadExtensionsResult, RegisteredTool,
 };
 
 /// Extension entry point receiving the registration API.
@@ -603,30 +603,6 @@ where
     Arc::new(handler)
 }
 
-/// Re-exported event-bus constructor for extension factories.
-pub fn extension_event_bus(
-    runtime: ExtensionRuntime,
-    bus: Arc<dyn EventBus>,
-    extension_path: JsString,
-) -> ExtensionEventBus {
-    ExtensionEventBus::new(bus, runtime, extension_path)
-}
-
-/// Re-exported placeholder for shortcut metadata.
-pub fn extension_shortcut(
-    shortcut: &JsString,
-    description: Option<JsString>,
-    handler: crate::core::extensions::types::ContextShortcutHandler,
-    extension_path: &JsString,
-) -> ExtensionShortcut {
-    ExtensionShortcut {
-        shortcut: shortcut.to_owned(),
-        description,
-        handler,
-        extension_path: extension_path.to_owned(),
-    }
-}
-
 /// Re-exported registered tool constructor.
 pub fn registered_tool(
     definition: super::types::ToolDefinition,
@@ -636,9 +612,4 @@ pub fn registered_tool(
         definition,
         source_info,
     }
-}
-
-/// Helper matching the source's manifest value type.
-pub fn manifest_extension_value(value: &JsValue) -> Option<JsString> {
-    value.as_string().cloned()
 }

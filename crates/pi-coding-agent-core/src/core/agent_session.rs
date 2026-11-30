@@ -291,22 +291,6 @@ pub struct ToolDefinition {
     pub tool: Arc<dyn AgentTool>,
 }
 
-impl ToolDefinition {
-    /// Builds a definition around an existing agent tool.
-    pub fn from_tool(tool: Arc<dyn AgentTool>) -> Self {
-        Self {
-            name: tool.name().to_owned(),
-            description: tool.description(),
-            parameters: tool.parameters().clone(),
-            prompt_snippet: None,
-            prompt_guidelines: Vec::new(),
-            approval_required: true,
-            approval_kind: None,
-            tool,
-        }
-    }
-}
-
 /// Tools the Supervisor LLM reviewer auto-approves when the session definition
 /// marks them `approvalKind: "read-only"`.
 const SUPERVISOR_AUTO_APPROVED_READ_ONLY_TOOLS: [&str; 7] =
