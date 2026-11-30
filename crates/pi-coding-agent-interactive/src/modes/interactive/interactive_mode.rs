@@ -6151,14 +6151,13 @@ impl InteractiveMode {
             .add_child(component(Spacer::new(1)));
     }
 
+    /// Frozen `themeController.setThemeInstance`: an in-memory theme also stops terminal auto-sync.
     fn set_theme_instance(&self, theme: Arc<Theme>) -> ThemeSetResult {
-        crate::modes::interactive::theme::set_theme_instance(theme);
-        self.ui.invalidate();
+        let result = self.theme_controller.borrow_mut().set_theme_instance(theme);
         self.update_editor_border_color();
-        self.ui.request_render();
         ThemeSetResult {
-            success: true,
-            error: None,
+            success: result.success,
+            error: result.error,
         }
     }
 
@@ -19643,6 +19642,38 @@ mod ui_tests {
                 assert!(output.contains("Navigated to selected point"));
                 assert_eq!(mode.session().messages().len(), 2);
                 assert_eq!(mode.session().get_last_assistant_text(), Some("hello from faux".into()));
+            })
+            .await;
+    }
+
+    /// Frozen `setTheme(themeInstance)` goes through the theme controller, which turns off auto-sync.
+    #[tokio::test(flavor = "current_thread")]
+    async fn extension_theme_instance_disables_terminal_theme_auto_sync() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                init_dark_theme();
+                let settings = SettingsManager::in_memory(
+                    serde_json::from_value(serde_json::json!({"theme": "light/dark"})).unwrap(),
+                    SettingsManagerCreateOptions::default(),
+                );
+                let (mode, terminal, _faux, _temp) = build_mode_with_settings(
+                    StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                    None,
+                    settings,
+                )
+                .await;
+                let _events = start(&mode).await;
+                let raw = |terminal: &Rc<RefCell<CaptureTerminal>>| {
+                    JsString::join(&terminal.borrow().writes, "").to_utf8_lossy()
+                };
+                assert!(raw(&terminal).contains("\x1b[?2031h"), "auto-sync enabled at startup");
+                assert!(!raw(&terminal).contains("\x1b[?2031l"));
+                let custom = crate::modes::interactive::theme::current_theme();
+                mode.set_theme_instance(custom);
+                assert!(
+                    raw(&terminal).contains("\x1b[?2031l"),
+                    "auto-sync disabled by the in-memory theme"
+                );
             })
             .await;
     }
