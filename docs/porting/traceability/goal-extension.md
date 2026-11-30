@@ -81,3 +81,5 @@ The goal renderer now matches the pinned no-spacer layout. The resident Supervis
 | Exact elapsed 15-minute Supervisor timeout and full 55-minute mission completion-wait handoff | source-audited; no long wall-clock test |
 
 Proof: `/tmp/pi-rust-repin2/ext-b/goal-focused-tests-final3.log` (52 passed), `/tmp/pi-rust-repin2/ext-b/goal-clippy-final2.log`, and `/tmp/pi-rust-repin2/ext-b/goal-mission-differential-final.log`.
+
+Gap 2026-11-29 (not fixed): after an extension reload, the goal scheduler graph is not reclaimed. Every bundled extension handler captures `ExtensionApi`, whose `Extension` owns those handlers, so the Arc cycle is systemic. Discarded runtimes are invalidated (`assert_active`), not dropped. Breaking only the goal scheduler slots would not release the graph.
