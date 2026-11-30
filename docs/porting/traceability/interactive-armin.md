@@ -38,3 +38,5 @@ Animation grids/images and render caches now use native `JsString`. Native compo
 The source timer uses one `setInterval` callback per firing. Rust previously consumed every elapsed deadline inside one `poll`, which caused one late poll to advance several frames and request several renders. Rust now advances one effect step, updates the display, requests one render, and schedules the next interval once per due poll. The rain effect's source behavior remains unchanged.
 
 Current proof: `armin_advances_once_per_due_poll_after_a_delay` and `armin_animates_and_renders_message` pass 2/2. The delayed test advances the clock by three seconds and asserts one render request and one frame interval of deadline progress. Source inventory passes with 846 rows, done 532 / gap 23 / partial 10 / todo 281.
+
+Bug hunt 2026-11-30: `InteractiveMode::poll_timers` drives retained Armin effects and honors their 30/60fps deadlines even when idle (the frozen non-settling rain behavior remains); `armin_animation_changes_the_rendered_art_from_mode_timer` covers visible animation and redraw.

@@ -3133,6 +3133,7 @@ pub struct InteractiveMode {
     active_bash_components: RefCell<Vec<ComponentRef>>,
     pending_bash_components: RefCell<Vec<ComponentRef>>,
     active_daxnuts_animations: RefCell<Vec<Rc<RefCell<DaxnutsComponent>>>>,
+    active_armin_animations: RefCell<Vec<Rc<RefCell<ArminComponent>>>>,
     provisional_user_messages: RefCell<Vec<(AgentMessage, Vec<ComponentRef>)>>,
     auth_ui: RefCell<Option<AuthUiState>>,
 }
@@ -3399,6 +3400,7 @@ impl InteractiveMode {
             active_bash_components: RefCell::new(Vec::new()),
             pending_bash_components: RefCell::new(Vec::new()),
             active_daxnuts_animations: RefCell::new(Vec::new()),
+            active_armin_animations: RefCell::new(Vec::new()),
             provisional_user_messages: RefCell::new(Vec::new()),
             auth_ui: RefCell::new(None),
         })
@@ -3902,14 +3904,23 @@ impl InteractiveMode {
             animation.poll(now);
             animation.is_running()
         });
+        self.active_armin_animations.borrow_mut().retain(|animation| {
+            let mut animation = animation.borrow_mut();
+            animation.poll(now);
+            animation.is_running()
+        });
     }
 
     fn next_timer_poll_delay(&self) -> Duration {
         let now = Instant::now();
-        self.active_daxnuts_animations
-            .borrow()
+        let daxnuts = self.active_daxnuts_animations.borrow();
+        let armin = self.active_armin_animations.borrow();
+        let daxnuts_deadlines = daxnuts
             .iter()
-            .filter_map(|animation| animation.borrow().next_deadline())
+            .filter_map(|animation| animation.borrow().next_deadline());
+        let armin_deadlines = armin.iter().filter_map(|animation| animation.borrow().next_deadline());
+        daxnuts_deadlines
+            .chain(armin_deadlines)
             .map(|deadline| deadline.saturating_duration_since(now))
             .fold(Duration::from_millis(PARTIAL_UPDATE_RENDER_THROTTLE_MS), Duration::min)
     }
@@ -11838,9 +11849,9 @@ impl InteractiveMode {
             let ui = Rc::clone(&self.ui);
             move || ui.request_render()
         });
-        self.chat_container
-            .borrow_mut()
-            .add_child(component(ArminComponent::new(request_render)));
+        let animation = Rc::new(RefCell::new(ArminComponent::new(request_render)));
+        self.active_armin_animations.borrow_mut().push(Rc::clone(&animation));
+        self.chat_container.borrow_mut().add_child(animation);
         self.ui.request_render();
     }
 
@@ -21774,6 +21785,38 @@ mod ui_tests {
                 mode.poll_timers();
                 let chat = chat_text(&mode);
                 assert!(chat.contains("Running 1s..."), "{chat:?}");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn armin_animation_changes_the_rendered_art_from_mode_timer() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                terminal.borrow_mut().rows = 60;
+                let _events = start(&mode).await;
+                mode.handle_armin_says_hi();
+                mode.ui.flush_pending().unwrap();
+                let initial = chat_text(&mode);
+                assert!(initial.contains("ARMIN SAYS HI"));
+                terminal.borrow_mut().writes.clear();
+
+                // Allow even the random rain effect's initially offscreen drops to enter the grid.
+                for _ in 0..40 {
+                    tokio::time::sleep(Duration::from_millis(34)).await;
+                    mode.poll_timers();
+                    mode.ui.flush_pending().unwrap();
+                    if chat_text(&mode) != initial {
+                        break;
+                    }
+                }
+                assert_ne!(chat_text(&mode), initial, "the displayed art must animate");
+                assert!(
+                    !terminal.borrow().output().is_empty(),
+                    "animation must request a render"
+                );
+                mode.stop().unwrap();
             })
             .await;
     }
