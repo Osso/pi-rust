@@ -325,6 +325,15 @@ async fn create_agent_session_keeps_running_without_models() {
         error.message(),
         &pi_coding_agent::core::auth_guidance::format_no_model_selected_message().unwrap()
     );
+    let error = result
+        .session
+        .compact(None)
+        .await
+        .expect_err("compaction requires a model");
+    assert_eq!(
+        error.message(),
+        &pi_coding_agent::core::auth_guidance::format_no_model_selected_message().unwrap()
+    );
 }
 
 #[tokio::test]

@@ -6836,6 +6836,9 @@ impl AgentSession {
         started_at: i64,
         reason: &str,
     ) -> Result<(crate::core::compaction::CompactionResult, bool), AgentSessionError> {
+        if !self.has_model() {
+            return Err(error(crate::core::auth_guidance::format_no_model_selected_message()?));
+        }
         let model = self.inner.agent.model();
         let settings = compaction_settings(&self.inner.settings_manager)?;
         let auth = if settings.enabled {

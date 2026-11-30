@@ -599,3 +599,4 @@ Delta audit 2026-11-29: failed steered child turns record the provider error (47
 Bug hunt 2026-11-30: required request auth maps any registry error starting with `No API key found` to `formatNoApiKeyFoundMessage(provider)` (frozen agent-session.ts:864-866); Rust matched an obsolete exact message and dropped the login guidance for bearer-auth providers without a key. Proof: `required_request_auth_adds_login_guidance_for_a_bearer_provider_without_a_key`.
 
 Bug hunt 2026-11-30: `validateModelAuthentication` throws `formatNoModelSelectedMessage()` when the session has no model (Rust `unknown` placeholder) before checking auth; Rust reported a missing API key for the selected model and omitted the `/model` hint. Proof: sdk `create_agent_session` no-model case.
+Manual `compact()` without a model also fails with `formatNoModelSelectedMessage()` (frozen agent-session.ts:3556-3558). Proof: same sdk no-model case.
