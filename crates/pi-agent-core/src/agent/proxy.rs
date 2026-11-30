@@ -369,7 +369,7 @@ fn authorization_header(token: &JsString) -> Result<String, JsString> {
 
 fn proxy_error_message(status: u16, status_text: &str, body: &[u8]) -> JsString {
     let fallback = format!("Proxy error: {status} {status_text}");
-    let parsed = pi_js_compat::js_json::parse_lossless(&pi_js_compat::text_decoder::decode_utf8_body(body)).ok();
+    let parsed = pi_js_compat::js_json::parse_lossless(pi_js_compat::text_decoder::decode_utf8_body(body)).ok();
     parsed
         .as_ref()
         .and_then(|value| value.get("error"))
