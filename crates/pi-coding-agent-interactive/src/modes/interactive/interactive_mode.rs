@@ -1922,6 +1922,25 @@ enum ModeAction {
     StartProviderLogin(AuthSelectorProvider),
 }
 
+/// Run an action on its own local task, signalling when its first poll finishes.
+/// Frozen async callbacks start before the next key; pending work must not block input.
+fn spawn_mode_action(action: impl Future<Output = ()> + 'static) -> tokio::sync::oneshot::Receiver<()> {
+    let (started, receiver) = tokio::sync::oneshot::channel();
+    let mut action = Box::pin(action);
+    tokio::task::spawn_local(async move {
+        let mut started = Some(started);
+        std::future::poll_fn(|context| {
+            let poll = action.as_mut().poll(context);
+            if let Some(started) = started.take() {
+                let _ = started.send(());
+            }
+            poll
+        })
+        .await;
+    });
+    receiver
+}
+
 /// Shared, thread-safe counters used by the extension UI bridge.
 pub struct UiShared {
     owner_thread: std::thread::ThreadId,
@@ -8329,31 +8348,50 @@ impl InteractiveMode {
             let Some(action) = action else {
                 return;
             };
-            let mode = Rc::clone(self);
-            let mut action = Box::pin(async move { mode.dispatch_action(action).await });
-            // Frozen async callbacks run inline until they suspend. Apply their immediate
-            // UI changes before dispatching another key, without waiting for pending work.
-            let first_poll =
-                std::future::poll_fn(|context| std::task::Poll::Ready(action.as_mut().poll(context))).await;
-            if first_poll.is_pending() {
-                tokio::task::spawn_local(action);
+            if let Some(started) = self.dispatch_action(action) {
+                started.await.unwrap_or_else(|_| {
+                    crate::utils::uncaught::throw_callback_uncaught(CallbackError::new(
+                        "Queued mode action stopped before startup",
+                    ))
+                });
             }
         }
     }
 
-    async fn dispatch_action(&self, action: ModeAction) {
+    fn dispatch_action(self: &Rc<Self>, action: ModeAction) -> Option<tokio::sync::oneshot::Receiver<()>> {
+        let mode = Rc::clone(self);
         match action {
-            ModeAction::Submit(text) => self.report_async_action_failure(self.submit(text).await),
-            ModeAction::Shutdown => self.shutdown_requested.set(true),
-            ModeAction::ExternalEditor => self.report_async_action_failure(self.handle_open_external_editor().await),
-            ModeAction::FollowUp => self.report_async_action_failure(self.handle_follow_up().await),
-            ModeAction::RefreshEditorBorder => self.update_editor_border_color(),
-            ModeAction::Dequeue => self
-                .handle_dequeue()
-                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error)),
-            ModeAction::NewSession => self.handle_clear_command().await,
-            ModeAction::CycleModel(direction) => self.cycle_model(direction).await,
-            ModeAction::StartProviderLogin(provider) => self.start_provider_login(provider).await,
+            ModeAction::Submit(text) => Some(spawn_mode_action(async move {
+                mode.report_async_action_failure(mode.submit(text).await);
+            })),
+            ModeAction::ExternalEditor => Some(spawn_mode_action(async move {
+                mode.report_async_action_failure(mode.handle_open_external_editor().await);
+            })),
+            ModeAction::FollowUp => Some(spawn_mode_action(async move {
+                mode.report_async_action_failure(mode.handle_follow_up().await);
+            })),
+            ModeAction::NewSession => Some(spawn_mode_action(async move { mode.handle_clear_command().await })),
+            ModeAction::CycleModel(direction) => {
+                Some(spawn_mode_action(async move { mode.cycle_model(direction).await }))
+            }
+            ModeAction::StartProviderLogin(provider) => {
+                Some(spawn_mode_action(
+                    async move { mode.start_provider_login(provider).await },
+                ))
+            }
+            ModeAction::Shutdown => {
+                self.shutdown_requested.set(true);
+                None
+            }
+            ModeAction::RefreshEditorBorder => {
+                self.update_editor_border_color();
+                None
+            }
+            ModeAction::Dequeue => {
+                self.handle_dequeue()
+                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+                None
+            }
         }
     }
 

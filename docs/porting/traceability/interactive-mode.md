@@ -4,14 +4,14 @@ Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_
 
 ## Pin 0da55c1d3: batched terminal input
 
-Frozen `/settings` opens the selector before the next key (`interactive-mode.ts:3278–3294`). Provider selection mounts the API-key prompt before its first await (`login-flow.ts:144–164,305–323`). Rust now drains mode actions and UI requests after each terminal event. It polls each queued action once before the next event and schedules pending continuations without waiting for them to finish.
+Frozen `/settings` opens the selector before the next key (`interactive-mode.ts:3278–3294`). Provider selection mounts the API-key prompt before its first await (`login-flow.ts:144–164,305–323`). Rust now drains mode actions and UI requests after each terminal event. Queued async actions run on local tasks; the input loop waits for their first-poll acknowledgement, not their completion.
 
 | One terminal read | Native test | RED → GREEN |
 | --- | --- | --- |
 | Enter then Down after `/settings` | `batched_keys_after_settings_submit_move_the_selector` | First row → second row |
 | Enter then `a` on an API-key provider | `batched_keys_after_provider_selection_reach_the_api_key_prompt` | Empty prompt → `a` in the prompt and an empty main editor |
 
-Logs: `/tmp/fix-batched-keys-red-interactive.log`, `/tmp/fix-batched-keys-green-interactive.log`. The login test uses a faux provider and does not submit the prompt.
+Logs: `/tmp/fix-batched-keys-red-interactive.log`, `/tmp/fix-batched-keys-green-interactive-final.log`. The login test uses a faux provider and does not submit the prompt. Directly polling the action in the UI task overflowed the stack in `tree_selector_navigates_to_the_selected_entry`; the baseline passed, and the local-task first-poll acknowledgement preserves that pass (`/tmp/fix-batched-keys-baseline-tree.log`, `/tmp/fix-batched-keys-green-action.log`).
 
 ## Re-pin 0da55c1d3: tree navigation queue flush
 
