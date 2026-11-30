@@ -779,14 +779,6 @@ impl Editor {
         false
     }
 
-    fn history_search_preview_line(&self, entry: &JsString) -> JsString {
-        history_search_preview_line(entry, &self.history_search_query)
-    }
-
-    fn highlight_history_search_match(&self, text: &JsString) -> JsString {
-        highlight_history_search_match(text, &self.history_search_query)
-    }
-
     fn render_history_search_lines(&self, width: usize) -> Vec<JsString> {
         let matches = self.get_history_search_matches();
         let match_position = matches
@@ -821,9 +813,12 @@ impl Editor {
                 JsString::default()
             };
             let available = width.saturating_sub(suffix.len() + usize::from(!suffix.is_empty()));
-            let first_line =
-                self.history_search_preview_line(&self.history.get(history_index).cloned().unwrap_or_default());
-            let preview = JsString::from(marker) + " " + self.highlight_history_search_match(&first_line);
+            let first_line = history_search_preview_line(
+                &self.history.get(history_index).cloned().unwrap_or_default(),
+                &self.history_search_query,
+            );
+            let preview =
+                JsString::from(marker) + " " + highlight_history_search_match(&first_line, &self.history_search_query);
             let preview_cell = truncate_to_width_with(&preview, available, "...", true);
             let line = if suffix.is_empty() {
                 truncate_to_width_with(&preview, width, "...", true)

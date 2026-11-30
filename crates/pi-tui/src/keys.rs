@@ -380,7 +380,7 @@ fn is_windows_terminal_session() -> bool {
     )
 }
 
-fn environment_flag(name: &str) -> bool {
+pub(crate) fn environment_flag(name: &str) -> bool {
     pi_js_compat::process_env::get(name).is_some_and(|value| !value.is_empty())
 }
 
@@ -996,8 +996,9 @@ fn format_parsed_key(codepoint: i64, modifier: i64, base_layout_key: Option<u32>
         CP_DOWN => "down",
         CP_LEFT => "left",
         CP_RIGHT => "right",
-        value if (48..=57).contains(&value) => return format_digit_key(value, modifier),
-        value if (97..=122).contains(&value) => return format_letter_key(value, modifier),
+        value if (48..=57).contains(&value) || (97..=122).contains(&value) => {
+            return format_character_key(value, modifier);
+        }
         value if is_symbol_codepoint(value) => return format_symbol_key(value, modifier),
         _ => return None,
     };
@@ -1005,12 +1006,7 @@ fn format_parsed_key(codepoint: i64, modifier: i64, base_layout_key: Option<u32>
     format_key_name_with_modifiers(key_name, modifier)
 }
 
-fn format_digit_key(codepoint: i64, modifier: i64) -> Option<String> {
-    let character = char::from_u32(u32::try_from(codepoint).ok()?)?;
-    format_key_name_with_modifiers(&character.to_string(), modifier)
-}
-
-fn format_letter_key(codepoint: i64, modifier: i64) -> Option<String> {
+fn format_character_key(codepoint: i64, modifier: i64) -> Option<String> {
     let character = char::from_u32(u32::try_from(codepoint).ok()?)?;
     format_key_name_with_modifiers(&character.to_string(), modifier)
 }

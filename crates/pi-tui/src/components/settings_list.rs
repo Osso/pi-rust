@@ -119,10 +119,6 @@ impl SettingsList {
         self.state.borrow().selected_index
     }
 
-    pub fn is_submenu_open(&self) -> bool {
-        self.state.borrow().submenu.is_some()
-    }
-
     fn display_indices(&self, state: &SettingsListState) -> Vec<usize> {
         if self.search_enabled {
             state.filtered_indices.clone()

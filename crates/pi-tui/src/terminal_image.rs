@@ -1,5 +1,6 @@
 //! Terminal image protocols, capabilities, and Kitty image metadata.
 
+use crate::keys::environment_flag;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::number::{js_math_max, js_math_min, js_number_to_string};
 use std::hash::{BuildHasher, Hasher};
@@ -137,10 +138,6 @@ impl TerminalEnvironment {
             alacritty_window_id: environment_flag("ALACRITTY_WINDOW_ID"),
         }
     }
-}
-
-fn environment_flag(name: &str) -> bool {
-    pi_js_compat::process_env::get(name).is_some_and(|value| !value.is_empty())
 }
 
 fn environment_lowercase(name: &str) -> Option<String> {
