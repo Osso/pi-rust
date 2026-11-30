@@ -19,8 +19,8 @@ type Worker = {
 type ServerWorkerApi = {
 	parseWorkerLine: (worker: Worker, line: string) => void;
 	rpcCommand: (worker: Worker, command: Record<string, unknown>) => Promise<unknown>;
-	sessionSummaries: (workers: Map<string, Worker>, options?: { includeToolSessions?: boolean }) => unknown[];
-	sessionPathForId: (sessionId: string) => string | undefined;
+	sessionSummaries: (workers: Map<string, Worker>) => unknown[];
+	sessionSummaryForId: (workers: Map<string, Worker>, sessionId: string) => unknown;
 };
 type Request = { id: number; operation: string; sessionId?: string; toolSession?: boolean; includeToolSessions?: boolean };
 
@@ -136,9 +136,9 @@ async function runOperation(api: ServerWorkerApi, request: Request): Promise<unk
 		case "rpc":
 			return runRpc(api);
 		case "summaries":
-			return api.sessionSummaries(new Map([["worker", { sessionId: "s-owned", runtimeInstanceId: "r-owned", toolSession: request.toolSession } as Worker]]), { includeToolSessions: request.includeToolSessions });
-		case "path":
-			return api.sessionPathForId(request.sessionId ?? "");
+			return api.sessionSummaries(new Map([["worker", { sessionId: "s-owned", runtimeInstanceId: "r-owned", toolSession: request.toolSession } as Worker]]));
+		case "summaryForId":
+			return api.sessionSummaryForId(new Map(), request.sessionId ?? "");
 		default:
 			throw new Error(`unknown operation: ${request.operation}`);
 	}

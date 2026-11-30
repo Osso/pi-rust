@@ -26,7 +26,13 @@ Source: `packages/coding-agent/src/cli/server-command.ts` at pin `0da55c1d3`.
 
 `164a0b228` uses unbounded `get_state` only for worker registration. `c0b408438` removes an answered direct question from the worker's pending map and immediately publishes after successfully writing `extension_ui_response`; the frozen handler differential checks the forwarded response, removal and publish count. `293fea626` adds the Supervisor review marker to direct questions.
 
-## Re-pin 0da55c1d3 — home, directory listing, and remote execution
+## Re-pin `50383689c` — remote sub-agent sessions
+
+`start_session` validates an optional `parent: {hostId, sessionId, agentId}` after cwd validation. Each field must be a nonempty string without `/`; malformed parents fail with the frozen `invalid_request` message. A parent applies only to a new session. New remote workers receive `--subagent-of pi-host://<hostId>/<sessionId>/<agentId>`; the target session is hidden from ordinary listing, but direct ID summary lookup supports resume, attach, stop, and restoration. This lane changes only these hunks; other upstream server-command deltas keep this coverage row `todo`.
+
+Proof: `server_command` compares malformed-parent and parent-plus-resume errors with the pinned source. `server_remote` exercises both frozen/native cross-host directions and direct ID resume/stop; `server_worker` compares hidden and direct summaries.
+
+## Re-pin `0da55c1d3` — home, directory listing, and remote execution
 
 - `handleHello` reports `home` from `pi_js_compat::node_os::homedir`; the frozen daemon hello comparison checks the exact response.
 - `list_directory` dispatches to `cli::server_list_directory::list_directory`; its command test compares complete local responses and filesystem errors with the pinned command oracle. The daemon process test covers hub-to-spoke forwarding and the returned `hostId`.

@@ -176,6 +176,7 @@ fn directory_options(request: &Value) -> SessionDirectoryOptions {
             pi_js_compat::date::date_parse_utf16(request["nowIso"].as_string().expect("nowIso").units()) as i64,
         ),
         include_ended: request["includeEnded"].as_bool(),
+        include_subagents: request["includeSubagents"].as_bool(),
         is_runtime_process_alive: Some(std::sync::Arc::new(move |pid| alive_pids.contains(&Some(pid)))),
     }
 }

@@ -1074,6 +1074,7 @@ fn steering_commands_require_registered_sender_and_recipient_listeners() {
             },
             from_agent_id: "supervisor".into(),
             body: "steer".into(),
+            from_user: None,
             target_checkpoint: None,
             thread_id: None,
             file_refs: None,

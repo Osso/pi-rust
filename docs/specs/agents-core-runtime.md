@@ -27,7 +27,8 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 - [x] Runtime recovery does not depend on parent agent journal entries. Production spawn and completion write no legacy parent agent journal entries.
 - [x] Child construction and transcript errors fail explicitly. Resume reservation errors propagate after attachment admission; they do not become successful undispatched results. Shutdown and disposal run in source order; a child shutdown does not invalidate shared parent dispatches.
 - [x] If the caller aborts while child construction is pending, forward the reason to the factory. If it returns a session after abort, dispose it, fail the child and do not dispatch the prompt.
-- [x] `spawn_agent` accepts a server `host` and optional `cwd`; remote children always run as fresh main workers on the target with its own model and tools. The result records `transcript: {host, sessionId}` without a local path. On parent restart, reattach to the active worker without replaying the assignment. Its `agent_settled` event determines completion; stop the worker after terminal settlement. Only cancellation aborts the remote run; steering is not delivered to it.
+- [x] `spawn_agent` accepts a server `host` and optional `cwd`. A host equal to this machine's server host ID uses the local child path and permits `context: "inherit"`; another host uses a fresh main worker on that target with its own model and tools. A remote result records `transcript: {host, sessionId}` without a local path. On parent restart, reattach to the active worker without replaying the assignment. Its `agent_settled` event determines completion; stop the worker after terminal settlement. Only cancellation aborts the remote run; steering is not delivered to it.
+- [x] A cross-host `spawn_agent` start request includes the parent host, session, and agent IDs. The target stores `parentSession` as `pi-host://<hostId>/<sessionId>/<agentId>`, marks the session as a sub-agent, and stores its display name. Default server and `-r` listings hide the child, while direct ID lookup, resume, attach, RPC, stop, and restoration still address it. A parent reference applies only when the server creates a new session.
 
 ### Child explore consultations
 
@@ -46,6 +47,7 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 ### Agent view selection
 
 - [x] When the interactive TUI owns the agent view, `agents.select` fails with `pi.agents.select is unavailable in interactive mode; only the user can switch the agent view` and does not change the selected view. Without a user-owned interactive view, `agents.select` updates the store and returns the selected agent.
+- [x] Text entered while a child agent is selected, and RPC `steer_agent` input, reach that child as a user message containing only the text with `inputSource: "interactive"`. Tool-originated `steer_agent` continues to use a coordination envelope.
 
 ### Coordination and lifecycle
 

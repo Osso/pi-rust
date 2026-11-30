@@ -103,6 +103,7 @@ pub struct AgentSteeringRequest {
     pub agent_id: JsString,
     pub message: JsString,
     pub file_refs: Option<JsValue>,
+    pub from_user: Option<bool>,
     pub target_checkpoint: Option<SteeringCheckpoint>,
 }
 
@@ -264,6 +265,7 @@ pub fn request_interactive_agent_steering(
             agent_id: agent_id.to_owned(),
             message: message.to_owned(),
             file_refs: None,
+            from_user: Some(true),
             target_checkpoint: Some(SteeringCheckpoint::NextModelCall),
         },
         binding,
@@ -303,6 +305,7 @@ pub fn request_agent_steering(
             },
             from_agent_id: binding.actor_agent_id.clone().unwrap_or_else(|| "supervisor".into()),
             body: params.message.clone(),
+            from_user: params.from_user,
             target_checkpoint: params.target_checkpoint,
             thread_id: None,
             file_refs: params.file_refs.clone(),
@@ -361,6 +364,7 @@ pub fn steer_agent(
             agent_id: params.agent_id.clone(),
             message: params.message.clone(),
             file_refs: params.file_refs.clone(),
+            from_user: None,
             target_checkpoint: params.target_checkpoint,
         },
         &AgentSteeringRuntimeBinding {

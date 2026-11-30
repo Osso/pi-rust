@@ -42,20 +42,12 @@ fn resumable_sessions(control_db_path: &JsString) -> Result<IndexMap<JsString, S
         .collect())
 }
 
-/// Summarizes resumable sessions and sessions that run now, in directory order.
-pub fn session_summaries(
-    workers: &IndexMap<JsString, SharedWorker>,
-    include_tool_sessions: bool,
-) -> Result<Vec<JsObject>, ControlDbError> {
+/// Summarizes resumable main sessions and sessions that run now, in directory order.
+pub fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<Vec<JsObject>, ControlDbError> {
     let owned = collect_owned_workers(workers);
-    let hidden = if include_tool_sessions {
-        IndexSet::new()
-    } else {
-        hidden_tool_sessions(workers)
-    };
+    let hidden = hidden_tool_sessions(workers);
     let control_db_path = control_db_path()?;
     let resumable = resumable_sessions(&control_db_path)?;
-    let supervisor_id = supervisor_session_id()?;
     let listed = list_sessions(
         &control_db_path,
         &SessionDirectoryOptions {
@@ -63,26 +55,67 @@ pub fn session_summaries(
             ..SessionDirectoryOptions::default()
         },
     )?;
-    let listed: Vec<_> = listed
+    let listed = listed
         .iter()
         .filter(|entry| !hidden.contains(&entry.session_id) && should_summarize(entry, &owned, &resumable))
         .collect();
-    let live_paths = listed
+    let supervisor_id = supervisor_session_id()?;
+    summarize_entries(&control_db_path, listed, &owned, &resumable, supervisor_id.as_ref())
+}
+
+/// One non-archived session by ID, including tool and sub-agent sessions hidden from `session_summaries`.
+pub fn session_summary_for_id(
+    workers: &IndexMap<JsString, SharedWorker>,
+    session_id: &JsString,
+) -> Result<Option<JsObject>, ControlDbError> {
+    let control_db_path = control_db_path()?;
+    let listed = list_sessions(
+        &control_db_path,
+        &SessionDirectoryOptions {
+            include_ended: Some(true),
+            include_subagents: Some(true),
+            ..SessionDirectoryOptions::default()
+        },
+    )?;
+    let Some(entry) = listed.iter().find(|entry| &entry.session_id == session_id) else {
+        return Ok(None);
+    };
+    let owned = collect_owned_workers(workers);
+    let resumable = resumable_sessions(&control_db_path)?;
+    let supervisor_id = supervisor_session_id()?;
+    summarize_entries(
+        &control_db_path,
+        vec![entry],
+        &owned,
+        &resumable,
+        supervisor_id.as_ref(),
+    )
+    .map(|mut summaries| summaries.pop())
+}
+
+fn summarize_entries(
+    control_db_path: &JsString,
+    entries: Vec<&SessionDirectoryEntry>,
+    owned: &IndexMap<JsString, JsString>,
+    resumable: &IndexMap<JsString, SessionMetadata>,
+    supervisor_id: Option<&JsString>,
+) -> Result<Vec<JsObject>, ControlDbError> {
+    let live_paths = entries
         .iter()
         .filter(|entry| entry.status != SessionLiveStatus::Ended)
         .map(|entry| entry.session_path.clone())
         .collect::<Vec<_>>();
-    let agents = read_active_session_agents(&control_db_path, &live_paths)?;
-    Ok(listed
+    let agents = read_active_session_agents(control_db_path, &live_paths)?;
+    Ok(entries
         .into_iter()
         .map(|entry| {
-            let mut summary = make_session_summary(entry, &owned, &resumable, supervisor_id.as_ref());
+            let mut summary = make_session_summary(entry, owned, resumable, supervisor_id);
             if entry.status != SessionLiveStatus::Ended
                 && let Some(agents) = agents.get(&entry.session_path)
             {
                 summary.insert("agents".into(), JsValue::Array(agents.clone()));
             }
-            if supervisor_id.as_ref() == Some(&entry.session_id) {
+            if supervisor_id == Some(&entry.session_id) {
                 summary.insert("supervisor".into(), JsValue::Bool(true));
             }
             summary
@@ -402,6 +435,7 @@ pub async fn start_worker(
     cwd: JsString,
     resume_path: Option<JsString>,
     name: Option<JsString>,
+    subagent_of: Option<JsString>,
 ) -> Result<SharedWorker, JsString> {
     let executable = std::env::current_exe().map_err(|error| JsString::from(error.to_string()))?;
     let mut command = Command::new(executable);
@@ -416,6 +450,9 @@ pub async fn start_worker(
     }
     if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
         command.arg("--name").arg(encode_node_utf8(name));
+    }
+    if let Some(parent) = subagent_of.as_ref().filter(|parent| !parent.is_empty()) {
+        command.arg("--subagent-of").arg(encode_node_utf8(parent));
     }
 
     spawn_worker_command(&mut command, cwd, name).await
@@ -649,22 +686,6 @@ pub async fn end_worker(worker: &SharedWorker, state: &ServerState) -> Result<()
 pub(crate) fn control_db_path() -> Result<JsString, ControlDbError> {
     let root = crate::config::get_user_state_root().map_err(|error| ControlDbError::new(error.message().clone()))?;
     Ok(get_control_db_path(root))
-}
-
-/// Finds the session path using the same complete, ended-inclusive inventory as the server.
-pub fn session_path_for_id(session_id: &JsString) -> Result<Option<JsString>, ControlDbError> {
-    let control_db_path = control_db_path()?;
-    let sessions = list_sessions(
-        &control_db_path,
-        &SessionDirectoryOptions {
-            include_ended: Some(true),
-            ..SessionDirectoryOptions::default()
-        },
-    )?;
-    Ok(sessions
-        .into_iter()
-        .find(|session| &session.session_id == session_id)
-        .map(|session| session.session_path))
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, strin
 
 use crate::cli::server_command::{
     Attachment, AttachmentMode, Client, CommandContext, PROTOCOL_VERSION, ServerSessionSummary, ServerState,
-    SharedWorker, Subscription, Worker, WorkerProcess,
+    SharedWorker, Subscription, Worker,
 };
 use crate::cli::server_hub::ServerHub;
 use crate::cli::server_move_source::handle_move_session;
@@ -23,7 +23,7 @@ use crate::cli::server_session_admin::{
     handle_archive_session, handle_list_archived_sessions, handle_rename_session, handle_unarchive_session,
 };
 use crate::cli::server_worker::{
-    control_db_path, end_worker, rpc_command, rpc_command_until_exit, session_path_for_id, session_summaries,
+    control_db_path, end_worker, rpc_command, rpc_command_until_exit, session_summaries, session_summary_for_id,
     start_worker, write_worker_line,
 };
 use crate::core::session_control_db::ControlDbError;
@@ -164,7 +164,7 @@ fn handle_list_sessions(context: &mut CommandContext<'_>) -> Result<(), JsString
     context.publish_updates();
     subscribe(context.client, Subscription::Sessions);
     let workers = worker_snapshot(context.state);
-    let sessions = session_summaries(&workers, false).map_err(|error| error.message().clone())?;
+    let sessions = session_summaries(&workers).map_err(|error| error.message().clone())?;
     let sessions = {
         let hub = context.state.hub.lock().expect("server hub lock");
         with_machine_entries(sessions, context.frame, hub.as_ref(), |hub| hub.cached_sessions())
@@ -217,22 +217,28 @@ struct SessionStartRequest {
     cwd: JsString,
     resume_session_id: Option<JsString>,
     resume_path: Option<JsString>,
+    subagent_of: Option<JsString>,
 }
 
 fn validate_session_start(context: &CommandContext<'_>) -> Result<Option<SessionStartRequest>, JsString> {
     let Some(cwd) = validate_session_cwd(context)? else {
         return Ok(None);
     };
-    let resume_session_id = match requested_resume_session_id(context) {
-        Ok(session_id) => session_id,
+    let subagent_of = match requested_subagent_parent(context) {
+        Ok(parent) => parent,
         Err(()) => return Ok(None),
     };
-    let Some(resume_session_id) = resume_session_id else {
+    if context.frame.get("resumeSessionId").is_none() {
         return Ok(Some(SessionStartRequest {
             cwd,
             resume_session_id: None,
             resume_path: None,
+            subagent_of,
         }));
+    }
+    let resume_session_id = match requested_resume_session_id(context) {
+        Ok(Some(session_id)) => session_id,
+        Ok(None) | Err(()) => return Ok(None),
     };
     let Some(resume_path) = find_resume_path(context, &resume_session_id)? else {
         return Ok(None);
@@ -241,7 +247,52 @@ fn validate_session_start(context: &CommandContext<'_>) -> Result<Option<Session
         cwd,
         resume_session_id: Some(resume_session_id),
         resume_path: Some(resume_path),
+        subagent_of: None,
     }))
+}
+
+fn requested_subagent_parent(context: &CommandContext<'_>) -> Result<Option<JsString>, ()> {
+    let parent = match remote_parent_ref(context.frame.get("parent")) {
+        Ok(parent) => parent,
+        Err(()) => {
+            context.fail(
+                "invalid_request",
+                "parent must be { hostId, sessionId, agentId } with non-empty strings without '/'",
+            );
+            return Err(());
+        }
+    };
+    if parent.is_some() && context.frame.get("resumeSessionId").is_some() {
+        context.fail(
+            "invalid_request",
+            "parent applies only to a new session; a resumed session keeps its own",
+        );
+        return Err(());
+    }
+    Ok(parent)
+}
+
+fn remote_parent_ref(parent: Option<&JsValue>) -> Result<Option<JsString>, ()> {
+    let Some(parent) = parent else {
+        return Ok(None);
+    };
+    let Some(host_id) = parent.get("hostId").and_then(JsValue::as_string) else {
+        return Err(());
+    };
+    let Some(session_id) = parent.get("sessionId").and_then(JsValue::as_string) else {
+        return Err(());
+    };
+    let Some(agent_id) = parent.get("agentId").and_then(JsValue::as_string) else {
+        return Err(());
+    };
+    let parts = [host_id, session_id, agent_id];
+    if parts
+        .iter()
+        .any(|part| part.is_empty() || encode_node_utf8(part).contains('/'))
+    {
+        return Err(());
+    }
+    Ok(Some(js_format!("pi-host://{}/{}/{}", host_id, session_id, agent_id)))
 }
 
 fn validate_session_cwd(context: &CommandContext<'_>) -> Result<Option<JsString>, JsString> {
@@ -290,19 +341,15 @@ fn find_resume_path(context: &CommandContext<'_>, session_id: &JsString) -> Resu
         context.fail("already_running", "Session is already managed by this server");
         return Ok(None);
     }
-    let Some(path) = session_path_for_id(session_id).map_err(|error| error.message().clone())? else {
+    let Some(existing) = find_session_summary(context.state, session_id)? else {
         context.fail("not_found", "Saved session was not found");
         return Ok(None);
     };
-    let sessions =
-        session_summaries(&worker_snapshot(context.state), false).map_err(|error| error.message().clone())?;
-    let existing = find_summary(&sessions, &JsValue::String(session_id.clone()));
-    let is_ended = existing
-        .as_ref()
-        .and_then(|session| session.get("status"))
-        .and_then(JsValue::as_string)
-        == Some(&JsString::from("ended"));
-    if !is_ended {
+    let Some(path) = existing.get("sessionPath").and_then(JsValue::as_string).cloned() else {
+        context.fail("not_found", "Saved session was not found");
+        return Ok(None);
+    };
+    if existing.get("status").and_then(JsValue::as_string) != Some(&JsString::from("ended")) {
         context.fail("already_running", "Session has a live writer");
         return Ok(None);
     }
@@ -340,17 +387,14 @@ async fn handle_start_session(context: &mut CommandContext<'_>) -> Result<(), Js
         return Ok(());
     };
     let name = context.frame.get("name").and_then(JsValue::as_string).cloned();
-    let worker = start_worker(request.cwd, request.resume_path, name).await?;
+    let worker = start_worker(request.cwd, request.resume_path, name, request.subagent_of).await?;
     worker
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .tool_session = context.frame.get("toolSession").and_then(JsValue::as_bool) == Some(true);
     let session_id =
         register_started_worker(context.state, Arc::clone(&worker), request.resume_session_id.as_ref()).await?;
-    let session = find_summary(
-        &session_summaries(&worker_snapshot(context.state), true).map_err(|error| error.message().clone())?,
-        &JsValue::String(session_id.clone()),
-    );
+    let session = find_session_summary(context.state, &session_id)?;
     let mut data = JsObject::new();
     if let Some(session) = session {
         data.insert("session".into(), JsValue::Object(session));
@@ -548,14 +592,17 @@ pub async fn restore_owned_sessions(state: &ServerState) -> Result<(), JsString>
 }
 
 async fn reopen_owned_session(state: &ServerState, session_id: &JsString, cwd: &JsString) -> Result<(), JsString> {
-    let resume_path = session_path_for_id(session_id)
-        .map_err(|error| error.message().clone())?
+    let saved =
+        find_session_summary(state, session_id)?.ok_or_else(|| JsString::from("it is not in the session directory"))?;
+    let resume_path = saved
+        .get("sessionPath")
+        .and_then(JsValue::as_string)
+        .cloned()
         .ok_or_else(|| JsString::from("it is not in the session directory"))?;
-    let listed = find_session_summary(state, session_id, false)?;
-    if listed.is_some_and(|entry| entry.get("status").and_then(JsValue::as_string) != Some(&"ended".into())) {
+    if saved.get("status").and_then(JsValue::as_string) != Some(&"ended".into()) {
         return Err("it has a live writer".into());
     }
-    let worker = start_worker(cwd.clone(), Some(resume_path), None).await?;
+    let worker = start_worker(cwd.clone(), Some(resume_path), None, None).await?;
     register_started_worker(state, worker, Some(session_id)).await?;
     Ok(())
 }
@@ -566,26 +613,22 @@ async fn handle_stop_session(context: &mut CommandContext<'_>) -> Result<(), JsS
         context.fail("not_managed", "Session is not owned by this server");
         return Ok(());
     };
-    let (session_id, runtime_id, _) = worker_details(&worker);
+    let (session_id, runtime_id) = worker_details(&worker);
     if context.frame.get("runtimeInstanceId") != Some(&JsValue::String(runtime_id)) {
         context.fail("stale_runtime", "Runtime instance ID does not match");
         return Ok(());
     }
 
-    let running = find_session_summary(context.state, &session_id, true)?;
+    let running = find_session_summary(context.state, &session_id)?;
     end_worker(&worker, context.state).await?;
-    let ended = find_session_summary(context.state, &session_id, false)?;
+    let ended = find_session_summary(context.state, &session_id)?;
     respond_stopped_session(context, running, ended);
     Ok(())
 }
 
-fn worker_details(worker: &SharedWorker) -> (JsString, JsString, Option<Arc<WorkerProcess>>) {
+fn worker_details(worker: &SharedWorker) -> (JsString, JsString) {
     let worker = worker.lock().expect("worker state lock");
-    (
-        worker.session_id.clone(),
-        worker.runtime_instance_id.clone(),
-        worker.child.clone(),
-    )
+    (worker.session_id.clone(), worker.runtime_instance_id.clone())
 }
 
 fn respond_stopped_session(context: &CommandContext<'_>, running: Option<JsObject>, ended: Option<JsObject>) {
@@ -605,8 +648,7 @@ fn respond_stopped_session(context: &CommandContext<'_>, running: Option<JsObjec
 }
 
 async fn handle_delete_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
-    let sessions =
-        session_summaries(&worker_snapshot(context.state), false).map_err(|error| error.message().clone())?;
+    let sessions = session_summaries(&worker_snapshot(context.state)).map_err(|error| error.message().clone())?;
     let Some(session) = find_summary(&sessions, context.frame.get("sessionId").unwrap_or(&JsValue::Null)) else {
         context.fail("not_found", "Session is not in the session directory");
         return Ok(());
@@ -641,14 +683,14 @@ async fn handle_attach_session(context: &mut CommandContext<'_>) -> Result<(), J
     let Some(mode) = requested_attachment_mode(context) else {
         return Ok(());
     };
-    let (session_id, runtime_id, _) = worker_details(&worker);
+    let (session_id, runtime_id) = worker_details(&worker);
     if !register_client_attachment(context, &worker, &session_id, mode) {
         return Ok(());
     }
     let (snapshot, watermark) = collect_attach_snapshot(&worker).await?;
     let first_sequence = watermark.saturating_add(1);
     flush_buffered_events(context.client, &session_id, &runtime_id, first_sequence);
-    let session = find_session_summary(context.state, &session_id, true)?;
+    let session = find_session_summary(context.state, &session_id)?;
     context.respond(attach_response(session, runtime_id, first_sequence, mode, snapshot));
     Ok(())
 }
@@ -660,13 +702,7 @@ fn find_attachable_worker(
     if let Some(worker) = find_worker(context.state, lookup_id) {
         return Ok(Some(worker));
     }
-    let sessions =
-        session_summaries(&worker_snapshot(context.state), false).map_err(|error| error.message().clone())?;
-    let requested_id = context
-        .frame
-        .get("sessionId")
-        .unwrap_or(&pi_js_compat::js_json::JS_NULL);
-    let is_ended = find_summary(&sessions, requested_id)
+    let is_ended = find_session_summary(context.state, lookup_id)?
         .as_ref()
         .and_then(|session| session.get("status"))
         .and_then(JsValue::as_string)
@@ -909,7 +945,7 @@ fn attached_rpc_worker(
         context.fail("not_attached", "Attach to the session first");
         return None;
     };
-    let (_, worker_runtime_id, _) = worker_details(&worker);
+    let (_, worker_runtime_id) = worker_details(&worker);
     if runtime_id != &worker_runtime_id {
         context.fail("stale_runtime", "Runtime instance ID does not match");
         return None;
@@ -1108,14 +1144,8 @@ fn find_worker(state: &ServerState, session_id: &JsString) -> Option<SharedWorke
         .cloned()
 }
 
-fn find_session_summary(
-    state: &ServerState,
-    session_id: &JsString,
-    include_tool_sessions: bool,
-) -> Result<Option<JsObject>, JsString> {
-    let summaries =
-        session_summaries(&worker_snapshot(state), include_tool_sessions).map_err(|error| error.message().clone())?;
-    Ok(find_summary(&summaries, &JsValue::String(session_id.clone())))
+fn find_session_summary(state: &ServerState, session_id: &JsString) -> Result<Option<JsObject>, JsString> {
+    session_summary_for_id(&worker_snapshot(state), session_id).map_err(|error| error.message().clone())
 }
 
 fn worker_snapshot(state: &ServerState) -> IndexMap<JsString, SharedWorker> {

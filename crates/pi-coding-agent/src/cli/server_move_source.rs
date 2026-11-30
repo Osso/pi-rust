@@ -98,8 +98,7 @@ fn find_session(context: &CommandContext<'_>, session_id: &JsString) -> Result<M
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    let summaries =
-        session_summaries(&workers, false).map_err(|cause| error("move_failed", cause.message().clone()))?;
+    let summaries = session_summaries(&workers).map_err(|cause| error("move_failed", cause.message().clone()))?;
     let Some(summary) = summaries
         .into_iter()
         .find(|entry| entry.get("sessionId").and_then(JsValue::as_string) == Some(session_id))

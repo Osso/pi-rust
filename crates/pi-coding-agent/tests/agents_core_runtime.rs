@@ -851,6 +851,65 @@ async fn spawn_agent_validates_remote_host_cwd_and_context() {
 }
 
 #[tokio::test]
+async fn spawn_agent_uses_local_factory_for_local_host_with_cwd_and_inherit_context() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let observed = Arc::new(Mutex::new(Vec::<(String, JsString)>::new()));
+    let factory = {
+        let observed = Arc::clone(&observed);
+        ChildAgentSessionFactory::new(move |input| {
+            let context = match input.context {
+                pi_coding_agent::bundled_extensions::agents_core::shared::SpawnContext::Fresh => "fresh",
+                pi_coding_agent::bundled_extensions::agents_core::shared::SpawnContext::Inherit => "inherit",
+            };
+            observed
+                .lock()
+                .expect("factory observations")
+                .push((context.to_owned(), input.agent.cwd.clone()));
+            Box::pin(async {
+                Ok(Arc::new(FakeSession::new("local child", Some("local-child-session")))
+                    as Arc<dyn ChildAgentSession>)
+            })
+        })
+    };
+    let host = pi_coding_agent::core::remote_host::server_host_id();
+    let result = spawn_agent(spawn_runtime_input(
+        Arc::clone(&store),
+        ctx,
+        &handles,
+        factory,
+        json!({"prompt":"Inspect the local checkout.", "host":host, "cwd":test.cwd, "context":"inherit"}),
+    ))
+    .await
+    .expect("local host must use the local child factory");
+    let details = result.details.as_ref().expect("spawn details");
+    assert_eq!(details["dispatched"], json!(true));
+    assert!(
+        !text(&result)
+            .to_utf8()
+            .expect("spawn result is UTF-8")
+            .contains(", host:")
+    );
+    assert_eq!(
+        *observed.lock().expect("factory observations"),
+        vec![("inherit".to_owned(), JsString::from(test.cwd.as_str()))]
+    );
+
+    let agent_id = details["agent"]["id"].as_string().expect("agent ID").to_owned();
+    let dispatch = handles
+        .dispatches
+        .lock()
+        .expect("dispatches")
+        .get(&agent_id)
+        .cloned()
+        .expect("dispatch");
+    let completed = dispatch.await.expect("dispatch result");
+    assert_eq!(completed.lifecycle, AgentLifecycle::Completed);
+}
+
+#[tokio::test]
 async fn child_spawn_requires_a_stored_active_requester() {
     let test = test_dir();
     let store = store_with_persistence(&test);
@@ -2480,6 +2539,7 @@ async fn steering_requests_reject_unknown_agents() {
             agent_id: "missing".to_owned().into(),
             message: "hello".to_owned().into(),
             file_refs: None,
+            from_user: None,
             target_checkpoint: None,
         },
         &AgentSteeringRuntimeBinding {

@@ -1621,11 +1621,16 @@ pub async fn create_session_manager(
     {
         return SessionManager::open(&path, session_dir, None).map_err(|error| report_session_error(&error));
     }
-    let options = session_id.map(|id| NewSessionOptions {
-        id: Some(id),
+    let mut options = NewSessionOptions {
+        id: session_id,
         ..Default::default()
-    });
-    SessionManager::create(cwd, session_dir, options).map_err(|error| report_session_error(&error))
+    };
+    if let Some(parent) = parsed.subagent_of.as_deref().filter(|parent| !parent.is_empty()) {
+        options.parent_session = Some(JsString::from(parent));
+        options.is_subagent = true;
+        options.subagent_name = parsed.name.as_deref().map(JsString::from);
+    }
+    SessionManager::create(cwd, session_dir, Some(options)).map_err(|error| report_session_error(&error))
 }
 
 // =============================================================================

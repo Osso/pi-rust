@@ -963,7 +963,7 @@ fn collect_update_snapshots(
     workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
 ) -> Result<(UpdateSnapshot, UpdateSnapshot), JsString> {
     let workers = workers.lock().expect("server worker map lock");
-    let sessions = session_summaries(&workers, false).map_err(|error| error.message().clone())?;
+    let sessions = session_summaries(&workers).map_err(|error| error.message().clone())?;
     let worker_states = workers
         .values()
         .map(|worker| worker.lock().expect("worker state lock"))

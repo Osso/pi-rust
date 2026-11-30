@@ -119,6 +119,7 @@ fn options(now_ms: i64) -> SessionDirectoryOptions {
     SessionDirectoryOptions {
         now_ms: Some(now_ms),
         include_ended: None,
+        include_subagents: None,
         is_runtime_process_alive: None,
     }
 }

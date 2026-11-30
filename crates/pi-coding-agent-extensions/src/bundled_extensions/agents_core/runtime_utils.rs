@@ -35,6 +35,7 @@ pub fn create_failed_mailbox_message(
         body: Some(body.to_owned()),
         file_refs: None,
         target_checkpoint: None,
+        from_user: None,
         error: None,
     }
 }

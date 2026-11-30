@@ -617,6 +617,7 @@ pub struct AgentMailboxMessage {
     pub body: Option<JsString>,
     pub file_refs: Option<JsValue>,
     pub target_checkpoint: Option<SteeringCheckpoint>,
+    pub from_user: Option<bool>,
     pub error: Option<JsString>,
 }
 
@@ -628,6 +629,7 @@ impl Serialize for AgentMailboxMessage {
             "error": self.error,
             "fileRefs": self.file_refs,
             "fromAgentId": self.from_agent_id,
+            "fromUser": self.from_user,
             "id": self.id,
             "kind": self.kind,
             "status": self.status,
@@ -643,6 +645,7 @@ impl Serialize for AgentMailboxMessage {
             ("body", self.body.is_some()),
             ("error", self.error.is_some()),
             ("fileRefs", self.file_refs.is_some()),
+            ("fromUser", self.from_user.is_some()),
             ("targetCheckpoint", self.target_checkpoint.is_some()),
             ("threadId", self.thread_id.is_some()),
             ("updatedAt", self.updated_at.is_some()),
@@ -691,6 +694,7 @@ impl<'de> Deserialize<'de> for AgentMailboxMessage {
             body: take_native_field(&mut object, "body")?,
             file_refs: take_native_field(&mut object, "fileRefs")?,
             target_checkpoint: take_native_field(&mut object, "targetCheckpoint")?,
+            from_user: take_native_field(&mut object, "fromUser")?,
             error: take_native_field(&mut object, "error")?,
             extra: object,
         })
@@ -704,6 +708,8 @@ pub struct SendSteeringInput {
     pub body: JsString,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_checkpoint: Option<SteeringCheckpoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_user: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<JsString>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1369,6 +1375,7 @@ impl MultiAgentStore {
             created_at: timestamp.clone(),
             file_refs: validate_mailbox_file_refs(input.file_refs.as_ref(), "steer_agent")?,
             from_agent_id: input.from_agent_id.clone(),
+            from_user: None,
             id: self.create_message_id()?,
             kind: MailboxMessageKindValue::Steer,
             status: MailboxMessageStatusValue::Pending,
@@ -2037,6 +2044,7 @@ impl MultiAgentStore {
                 .transpose()
                 .map_err(|error| MultiAgentStoreError::new(error.to_string()))?,
             target_checkpoint: None,
+            from_user: None,
             error: None,
         };
         self.put_mailbox_message(message.clone(), DIRECT_MESSAGE_FIELDS)?;
@@ -2089,6 +2097,7 @@ impl MultiAgentStore {
             body: Some(input.body.clone()),
             file_refs: validate_mailbox_file_refs(input.file_refs.as_ref(), "send_agent_message")?,
             target_checkpoint: None,
+            from_user: None,
             error: None,
         };
         self.put_mailbox_message(message.clone(), DIRECT_MESSAGE_FIELDS)?;
@@ -2154,6 +2163,7 @@ impl MultiAgentStore {
             body: Some(input.body.clone()),
             file_refs: validate_mailbox_file_refs(input.file_refs.as_ref(), "send_agent_message")?,
             target_checkpoint: None,
+            from_user: None,
             error: None,
         };
         self.put_mailbox_message(message.clone(), DIRECT_MESSAGE_FIELDS)?;
@@ -2193,6 +2203,7 @@ impl MultiAgentStore {
             to_agent_id: input.to_agent_id.clone(),
             updated_at: Some(timestamp),
             target_checkpoint: None,
+            from_user: None,
             error: None,
         };
         self.put_mailbox_message(message.clone(), OUTBOUND_MESSAGE_FIELDS)?;
@@ -2615,6 +2626,7 @@ impl MultiAgentStore {
                 .transpose()
                 .map_err(|error| MultiAgentStoreError::new(error.to_string()))?,
             target_checkpoint: None,
+            from_user: None,
             error: None,
         };
         self.put_mailbox_message(message.clone(), LIFECYCLE_MESSAGE_FIELDS)?;

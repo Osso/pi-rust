@@ -9,7 +9,8 @@ use pi_js_compat::js_json::JsString;
 use crate::core::runtime_process::is_pi_runtime_process_alive;
 use crate::core::session_control_db::{
     ControlDbError, RuntimeMailboxAddress, SessionMetadata, list_active_main_session_metadata,
-    list_runtime_mailbox_listeners, list_session_health, retire_runtime_mailbox_listener, write_session_health,
+    list_active_session_metadata, list_runtime_mailbox_listeners, list_session_health, retire_runtime_mailbox_listener,
+    write_session_health,
 };
 use crate::core::session_health::{
     SESSION_CHECK_STALE_MS, SessionCheckStatus, SessionDirectoryEntry, SessionHealthRecord, SessionLiveStatus,
@@ -25,6 +26,7 @@ pub struct SessionDirectoryOptions {
     /// Fixed `Date.now()` milliseconds; defaults to the wall clock.
     pub now_ms: Option<i64>,
     pub include_ended: Option<bool>,
+    pub include_subagents: Option<bool>,
     pub is_runtime_process_alive: Option<RuntimeProcessProbe>,
 }
 
@@ -259,7 +261,12 @@ pub fn list_sessions(
 ) -> Result<Vec<SessionDirectoryEntry>, ControlDbError> {
     let now_ms = resolve_now_ms(options);
     let now_iso = format_iso_millis(now_ms);
-    let metadata = newest_metadata_by_session_id(list_active_main_session_metadata(control_db_path)?);
+    let metadata_rows = if options.include_subagents == Some(true) {
+        list_active_session_metadata(control_db_path)?
+    } else {
+        list_active_main_session_metadata(control_db_path)?
+    };
+    let metadata = newest_metadata_by_session_id(metadata_rows);
     let mut health_map = health_by_session_id(control_db_path)?;
     let bindings = reconcile_current_main_session_bindings(control_db_path, now_ms, &runtime_probe(options))?;
     ensure_health_synced_from_listeners(control_db_path, &metadata, &mut health_map, &bindings, now_ms)?;

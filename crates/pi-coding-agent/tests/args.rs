@@ -371,6 +371,23 @@ fn removed_tui_mode_uses_unknown_flag_contract() {
 }
 
 #[test]
+fn subagent_parent_flag_is_a_known_session_option() {
+    let parsed = parse(&["--subagent-of", "pi-host://hub-id/parent-session/agent"]);
+    assert_eq!(
+        parsed.subagent_of.as_deref(),
+        Some("pi-host://hub-id/parent-session/agent")
+    );
+    assert!(!parsed.unknown_flags.contains_key("subagent-of"));
+    assert!(parsed.diagnostics.is_empty());
+    assert!(pi_coding_agent::cli::args::print_help(&[]).contains(
+        "--subagent-of <ref>            Start the new session as a sub-agent of <ref>, hidden from -r (used by pi server)"
+    ));
+    let missing = parse(&["--subagent-of"]);
+    assert!(missing.subagent_of.is_none());
+    assert!(missing.unknown_flags.contains_key("subagent-of"));
+}
+
+#[test]
 fn parses_tool_flags() {
     assert_eq!(parse(&["--no-tools"]).no_tools, Some(true));
     assert_eq!(parse(&["-nt"]).no_tools, Some(true));

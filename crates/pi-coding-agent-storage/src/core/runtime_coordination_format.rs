@@ -19,6 +19,9 @@ pub fn format_runtime_mailbox_prompt(
     message: &RuntimeMailboxMessage,
     recipient_session_id: impl Into<JsString>,
 ) -> Result<JsString, JsString> {
+    if message.from_user == Some(true) {
+        return Ok(message.body.clone());
+    }
     let mut sections = vec!["From:".into()];
     let host = message.sender_host.as_ref().filter(|host| !host.is_empty());
     if let Some(host) = host {

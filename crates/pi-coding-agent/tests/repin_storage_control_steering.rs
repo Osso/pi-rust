@@ -4,7 +4,8 @@ use pi_coding_agent::core::runtime_process::ProcessIdentity;
 use pi_coding_agent::core::session_control_db::{
     CommitMultiAgentSteeringMutationInput, CommitMultiAgentSteeringMutationResult, MultiAgentRuntimeOwnerIdentity,
     RuntimeMailboxAddress, commit_multi_agent_steering_mutation, get_multi_agent_mailbox_message_status,
-    get_runtime_process_instance_id, read_multi_agent_agent, with_control_db,
+    get_runtime_process_instance_id, list_runtime_mailbox_messages, read_multi_agent_agent,
+    upsert_multi_agent_mailbox_message, with_control_db,
 };
 use pi_js_compat::js_json::{self, JsString, JsValue};
 use rusqlite::OptionalExtension;
@@ -43,6 +44,7 @@ struct SteeringRequest {
     body: String,
     file_refs: Option<Value>,
     from_agent_id: String,
+    from_user: Option<bool>,
     owner: MultiAgentRuntimeOwnerIdentity,
     recipient: RuntimeMailboxAddress,
     requested_lifecycle: String,
@@ -239,6 +241,7 @@ fn default_request(fixture: &Fixture) -> SteeringRequest {
         body: "Review these files and resume after the tool result.".to_owned(),
         file_refs: None,
         from_agent_id: "supervisor".to_owned(),
+        from_user: None,
         owner: fixture.owner.clone(),
         recipient: fixture.recipient.clone(),
         requested_lifecycle: "steering_pending".to_owned(),
@@ -262,6 +265,9 @@ fn source_steering(fixture: &mut Fixture, request: &SteeringRequest) -> Result<V
     });
     if let Some(file_refs) = &request.file_refs {
         input["fileRefs"] = file_refs.clone();
+    }
+    if let Some(from_user) = request.from_user {
+        input["fromUser"] = json!(from_user);
     }
     if let Some(checkpoint) = &request.target_checkpoint {
         input["targetCheckpoint"] = json!(checkpoint);
@@ -293,6 +299,7 @@ fn native_steering(fixture: &Fixture, request: &SteeringRequest) -> Result<Value
         body: request.body.as_str().into(),
         file_refs: request.file_refs.as_ref().map(|value| JsValue::from(value.clone())),
         from_agent_id: request.from_agent_id.as_str().into(),
+        from_user: request.from_user,
         recipient: request.recipient.clone(),
         target_checkpoint,
         thread_id: request.thread_id.as_deref().map(JsString::from),
@@ -387,6 +394,22 @@ fn assert_cross_reads(fixture: &mut Fixture, message_id: &str) {
     .map(|message| Value::String(message.to_utf8().unwrap()))
     .unwrap();
     assert_eq!(native_source_message, source_native_message);
+
+    let source_runtime_from_native = source_call(
+        &mut fixture.source,
+        "listRuntimeMailboxMessages",
+        json!([&fixture.native_path_text]),
+    )
+    .unwrap();
+    let native_runtime_from_source =
+        list_runtime_mailbox_messages(JsString::from(fixture.source_path.as_str())).unwrap();
+    assert_eq!(
+        source_runtime_from_native,
+        js_json::to_value(&native_runtime_from_source)
+            .unwrap()
+            .to_serde()
+            .unwrap()
+    );
 }
 
 fn assert_refusal_matches_source(fixture: &mut Fixture, request: &SteeringRequest, error: &str) {
@@ -423,6 +446,7 @@ fn steering_mutation_persists_source_equivalent_optional_message_fields() {
         ])),
         target_checkpoint: Some("after_tool_result".to_owned()),
         thread_id: Some("review-thread-7".to_owned()),
+        from_user: Some(true),
         ..default_request(&fixture)
     };
 
@@ -435,6 +459,7 @@ fn steering_mutation_persists_source_equivalent_optional_message_fields() {
     assert_eq!(source_result["message"]["id"], "message_1");
     assert_eq!(source_result["message"]["body"], request.body);
     assert_eq!(source_result["message"]["fromAgentId"], "supervisor");
+    assert_eq!(source_result["message"]["fromUser"], true);
     assert_eq!(source_result["message"]["toAgentId"], "child");
     assert_eq!(
         &source_result["message"]["fileRefs"],
@@ -454,6 +479,7 @@ fn steering_mutation_persists_source_equivalent_optional_message_fields() {
     assert_eq!(&stored_message["fileRefs"], request.file_refs.as_ref().unwrap());
     assert_eq!(stored_message["targetCheckpoint"], "after_tool_result");
     assert_eq!(stored_message["threadId"], "review-thread-7");
+    assert_eq!(stored_message["fromUser"], true);
     assert_eq!(stored_message["id"], "message_1");
     assert_eq!(source_message_rows[0]["updated_at"], fixture_time(1));
 
@@ -470,6 +496,37 @@ fn steering_mutation_persists_source_equivalent_optional_message_fields() {
     assert_eq!(source_counter, vec![json!({"next_message_number": 2})]);
     assert_eq!(native_counter, 2);
     assert_cross_reads(&mut fixture, "message_1");
+}
+
+#[test]
+fn persisted_from_user_marker_rejects_non_true_values_like_frozen_source() {
+    let mut fixture = fixture();
+    let payload = json!({
+        "id": "invalid-user-marker",
+        "fromAgentId": "supervisor",
+        "toAgentId": "child",
+        "kind": "steer",
+        "status": "pending",
+        "body": "typed text",
+        "fromUser": false
+    });
+    let source_result = source_call(
+        &mut fixture.source,
+        "upsertMultiAgentMailboxMessage",
+        json!([&fixture.source_path, SESSION_PATH, "invalid-user-marker", &payload]),
+    );
+    let native_result = upsert_multi_agent_mailbox_message(
+        &fixture.native_path,
+        SESSION_PATH,
+        JsString::from("invalid-user-marker"),
+        &JsValue::from(payload),
+    );
+
+    let source_error = source_result.expect_err("frozen source rejects a false marker");
+    let native_error = native_result.expect_err("Rust rejects a false marker");
+    assert_eq!(native_error.message().to_utf8().unwrap(), source_error);
+    assert!(message_rows(&mut fixture.source, &fixture.source_path, "invalid-user-marker").is_empty());
+    assert!(native_message_rows(&fixture.native_path, "invalid-user-marker").is_empty());
 }
 
 #[test]

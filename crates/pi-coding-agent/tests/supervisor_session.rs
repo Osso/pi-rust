@@ -397,6 +397,7 @@ fn incoming_supervisor_request_mail(recipient_session_id: JsString) -> RuntimeMa
         thread_id: None,
         file_refs: None,
         target_checkpoint: None,
+        from_user: None,
         store_ref: RuntimeMailboxStoreRef {
             message_id: "supervisor_request:mail-request-1".into(),
             session_path: "/asking-session.jsonl".into(),

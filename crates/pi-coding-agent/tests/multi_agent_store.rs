@@ -261,6 +261,7 @@ fn steering_messages_move_through_pending_accepted_and_delivered() {
                 from_agent_id: "root".into(),
                 body: "Inspect auth first".into(),
                 target_checkpoint: Some(pi_coding_agent::core::multi_agent_store::SteeringCheckpoint::NextModelCall),
+                from_user: None,
                 thread_id: None,
                 file_refs: None,
             },

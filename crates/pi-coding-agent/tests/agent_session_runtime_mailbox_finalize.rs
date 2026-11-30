@@ -37,6 +37,7 @@ async fn reserved_finalize_propagates_outbox_claim_failure_after_durable_finaliz
             agent_id: agent.id.clone(),
             message: "Finish".into(),
             file_refs: None,
+            from_user: None,
             target_checkpoint: None,
         },
         &AgentSteeringRuntimeBinding {

@@ -20,7 +20,7 @@ use crate::core::multi_agent_store::{
     AgentError, AgentLifecycle, AgentModel, AgentPermission, AgentSnapshot, ExploreConsultationReservation,
     MultiAgentStore, SpawnAgent, is_active_lifecycle,
 };
-use crate::core::remote_host::normalize_remote_host;
+use crate::core::remote_host::remote_host_target;
 use crate::core::runtime_process::is_process_identity_alive;
 use crate::core::session_control_db::{CreateMultiAgentAttachmentResult, read_multi_agent_runtime_ownership};
 use crate::core::session_manager::SessionManager;
@@ -89,7 +89,7 @@ pub fn spawn_agent_schema() -> serde_json::Value {
             "displayName": {"type": "string", "description": "Short task slug shown in the agent status list, e.g. fix-footer-count (max ~24 chars)."},
             "parentId": {"type": "string"},
             "prompt": {"type": "string"},
-            "host": {"type": "string", "description": "pi server host ID of another machine (e.g. aso); the child runs there as a fresh session, started through the server.hub."},
+            "host": {"type": "string", "description": "pi server host ID of another machine (e.g. aso); the child runs there as a fresh session, started through the server.hub. This machine's host ID runs the child locally."},
             "cwd": {"type": "string", "description": "Working directory on host; requires host. Defaults to the current cwd."}
         }
     })
@@ -273,8 +273,8 @@ fn require_spawn_agent_params(params: &Value) -> Result<SpawnAgentParams, Handle
     if !object.get("prompt").is_some_and(Value::is_string) {
         return Err(HandlerError::new("spawn_agent prompt must be a string"));
     }
-    let host = normalize_remote_host(object.get("host"), "spawn_agent").map_err(HandlerError::new)?;
-    if object.contains_key("cwd") && host.is_none() {
+    let host = remote_host_target(object.get("host"), "spawn_agent").map_err(HandlerError::new)?;
+    if object.contains_key("cwd") && !object.contains_key("host") {
         return Err(HandlerError::new("spawn_agent cwd requires host"));
     }
     if host.is_some()

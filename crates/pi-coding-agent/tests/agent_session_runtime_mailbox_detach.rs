@@ -47,6 +47,7 @@ fn enqueue_pending_steer(
             agent_id: "agent_1".into(),
             message: "Continue verification".into(),
             file_refs: None,
+            from_user: None,
             target_checkpoint,
         },
         &AgentSteeringRuntimeBinding {

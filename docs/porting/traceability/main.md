@@ -37,6 +37,10 @@ The pinned implementation is present and focused proof passes. Whole-workspace i
 
 The frozen startup path replaces the interactive view-selection callback with `isAgentViewUserOwned`. Rust shares an `AtomicBool` with the agents-core extension runtime, leaves it false for non-interactive modes, and sets it true after `InteractiveMode` construction and mutation-target binding. This lets `agents.select` reject before changing the selected store view. The request-handler behavior is covered by `suite_core_1::agents_core_runtime::request_handler_rejects_agent_selection_for_user_owned_interactive_view` and `request_handler_selects_agent_in_noninteractive_mode`; `tests/main.rs::first_party_factory_list_partitions_the_source_names` and `first_party_factories_load_and_register_agent_tools` pass 2/2.
 
+## Re-pin `50383689c` — remote sub-agent startup
+
+`create_session_manager` applies `Args.subagent_of` only to a new persisted session. A nonempty reference sets `NewSessionOptions.parent_session` and `is_subagent`; the parsed `--name` becomes `subagent_name`. Resume, in-memory sessions, and other startup paths keep their existing options. The `server_remote` mixed-engine tests exercise this through a real RPC worker process; reciprocal header and metadata proof is in [session storage](session-jsonl-storage.md) and [remote child](remote-child-session.md).
+
 ## Exports
 
 - `MainOptions` → `main_runner::MainOptions`: native inline extension factories; factory/load and runtime tests in `tests/main.rs`.

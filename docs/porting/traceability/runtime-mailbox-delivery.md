@@ -4,7 +4,7 @@ Whole55-line current-pin audit plus re-pin delta `2da6b8db3` against frozen [4f9
 
 | Frozen export/branch | Native mapping and proof |
 |---|---|
-| `createRuntimeMailboxUserMessage`: text block then images, input source, current timestamp | `runtime_mailbox_user_message`; user-role/content/inputSource construction audited; real prompt/steer use, reciprocal User JSONL and existing image/prompt tests |
+| `createRuntimeMailboxUserMessage`: text block then images, input source, current timestamp | `runtime_mailbox_user_message`; user-role/content/inputSource construction audited; real prompt/steer use, reciprocal User JSONL and existing image/prompt tests. Re-pin `78cef9927` selects `interactive` only when every delivered message has `fromUser: true`; otherwise it keeps `extension`. |
 | `deliverClaimedRuntimeMailboxMessages`: ordered intercept and immediate acceptance | `accept_intercepted_mailbox_messages`; actual source helper/native AgentSession all-handled and mixed two-message cases observe durable first receipt before second interceptor |
 | `hasPendingRuntimeMailboxMessage`: reports an eligible pending row without claiming or delivering it | `has_pending_runtime_mailbox_message` reuses the same eligible-candidate scan; AgentSession filters for `steer` with checkpoint other than `WhenWaiting` |
 | no remaining prompt messages →false | all-handled case has two receipts, no user prompt, no claimed rows left |
@@ -25,5 +25,9 @@ The 82-line [acceptance module](runtime-mailbox-acceptance.md), complete-record 
 VERIFIED source audit: frozen `agent-session.ts:2756–2818` calls `hasPendingRuntimeMailboxMessage` only while streaming without a delivery checkpoint. It requires a running detach handle and a control-DB path, and filters for `kind === "steer"` with `targetCheckpoint !== "when_waiting"`. It calls `detachAll()` but returns `false`; the mailbox row stays pending until a later valid checkpoint.
 
 Rust exports `has_pending_runtime_mailbox_message` from `session_control_db::mailbox`, reusing the non-mutating eligible-candidate reader. `AgentSession::detach_running_tools_for_pending_steer` calls the existing detach registry and keeps the no-checkpoint return. `agent_session_runtime_mailbox` passes 14/14, including the pending-row/no-delivery case and the `when_waiting` exclusion. Scoped Clippy passes for `pi-coding-agent-storage`, `pi-coding-agent-core`, and that test target. Manual changed-line readability review found no violations; `rust-code-analysis-cli` is unavailable.
+
+## Re-pin 78cef9927: user-originated steering
+
+The selected-agent TUI path and RPC `steer_agent` mark persisted steering with literal `fromUser: true`. The prompt formatter sends only the body, and AgentSession creates the user message with `InputSource::Interactive`; ordinary agent-tool steering keeps its envelope and extension source. `agent_session_runtime_mailbox::selected_agent_steering_reaches_child_as_interactive_user_message`, `steering_delivery_marks_the_store_message_and_completes_the_agent`, the 15-case formatter differential, and `repin_storage_control_steering` prove delivery and reciprocal JSON bytes.
 
 Gap: adversarial typed inputs, exceptional OS/fsync faults and runtime races follow current parity exclusions; no new fault-carrier or scheduling emulation.

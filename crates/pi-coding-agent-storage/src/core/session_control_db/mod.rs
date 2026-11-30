@@ -184,6 +184,8 @@ pub struct RuntimeMailboxMessage {
     pub file_refs: Option<JsValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_checkpoint: Option<SteeringCheckpoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_user: Option<bool>,
     pub store_ref: RuntimeMailboxStoreRef,
     pub status: RuntimeMailboxMessageStatus,
     pub created_at: JsString,
@@ -619,6 +621,15 @@ pub(crate) fn validate_mailbox_payload(data: &JsValue, context: &JsString) -> Re
     }
     parse_file_refs(payload.get("fileRefs"), context)?;
     parse_steering_checkpoint(payload.get("targetCheckpoint"), context)?;
+    if payload
+        .get("fromUser")
+        .is_some_and(|value| value != &JsValue::Bool(true))
+    {
+        return Err(ControlDbError::new(js_format!(
+            "Invalid persisted fromUser at {}: expected true",
+            context
+        )));
+    }
     Ok(())
 }
 
@@ -1170,6 +1181,16 @@ pub(crate) fn runtime_mailbox_message_from_canonical_row(
             .transpose()
             .map_err(|error| ControlDbError::new(error.to_string()))?,
         target_checkpoint: parse_steering_checkpoint(message.get("targetCheckpoint"), &context)?,
+        from_user: match message.get("fromUser") {
+            None => None,
+            Some(JsValue::Bool(true)) => Some(true),
+            Some(_) => {
+                return Err(ControlDbError::new(js_format!(
+                    "Invalid persisted fromUser at {}: expected true",
+                    context
+                )));
+            }
+        },
         store_ref: RuntimeMailboxStoreRef {
             message_id: row.message_id.clone(),
             session_path: row.session_path.clone().into(),

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::{IndexMap, IndexSet};
 use pi_coding_agent::cli::server_command::{Attachment, AttachmentMode, Client, SharedWorker, Worker};
-use pi_coding_agent::cli::server_worker::{parse_worker_line, session_path_for_id, session_summaries};
+use pi_coding_agent::cli::server_worker::{parse_worker_line, session_summaries, session_summary_for_id};
 use pi_coding_agent::core::session_control_db::{WritableSessionMetadata, get_control_db_path, write_session_metadata};
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
 use serde_json::{Value, json};
@@ -230,6 +230,28 @@ fn write_metadata(
     write_session_metadata(control_db_path.clone(), &metadata).expect("write session metadata");
 }
 
+fn write_subagent_metadata(control_db_path: &JsString) {
+    let metadata = WritableSessionMetadata {
+        session_path: "/sessions/subagent.jsonl".into(),
+        id: "s-subagent".into(),
+        cwd: "/work".into(),
+        name: None,
+        parent_session_path: Some("pi-host://hub-id/parent-session/agent".into()),
+        archived_at: None,
+        is_archived: Some(false),
+        is_subagent: Some(true),
+        subagent_name: Some("remote-child".into()),
+        model_provider: None,
+        model_id: None,
+        thinking_level: None,
+        created_at: "2026-01-02T00:00:00.000Z".into(),
+        modified_at: "2026-01-02T00:00:00.000Z".into(),
+        message_count: 1,
+        first_message: "sub-agent prompt".into(),
+    };
+    write_session_metadata(control_db_path.clone(), &metadata).expect("write sub-agent metadata");
+}
+
 fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
     Worker {
         child: None,
@@ -342,7 +364,7 @@ fn active_agent_summary_matches_frozen_control_db_queries_in_both_directions() {
 }
 
 #[tokio::test]
-async fn session_summaries_and_path_lookup_match_frozen_source() {
+async fn session_summaries_and_direct_lookup_match_frozen_source() {
     let state_dir = tempfile::tempdir().expect("state directory");
     let agent_dir = tempfile::tempdir().expect("agent directory");
     std::fs::write(
@@ -374,9 +396,14 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
         &source_env,
     );
     let expected_summaries: Value = source.request(&json!({"id": 3, "operation": "summaries"}));
-    let expected_path: Value = source.request(&json!({
+    let expected_subagent: Value = source.request(&json!({
         "id": 4,
-        "operation": "path",
+        "operation": "summaryForId",
+        "sessionId": "s-subagent",
+    }));
+    let expected_resumable: Value = source.request(&json!({
+        "id": 5,
+        "operation": "summaryForId",
         "sessionId": "s-resumable",
     }));
 
@@ -385,7 +412,7 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
         "worker".into(),
         Arc::new(Mutex::new(empty_worker("s-owned", "r-owned"))),
     );
-    let actual_summaries = session_summaries(&workers, false)
+    let actual_summaries = session_summaries(&workers)
         .expect("session summaries load")
         .iter()
         .map(|summary| {
@@ -396,32 +423,26 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
         actual_summaries.clone(),
         expected_summaries["result"].as_array().unwrap().clone()
     );
+    let actual_subagent = session_summary_for_id(&workers, &JsString::from("s-subagent"))
+        .expect("sub-agent lookup")
+        .expect("sub-agent exists");
     assert_eq!(
-        session_path_for_id(&JsString::from("s-resumable")).expect("session list"),
-        Some(JsString::from("/sessions/resumable.jsonl"))
+        serde_json::from_str::<Value>(&stringify_lossless(&JsValue::Object(actual_subagent)))
+            .expect("sub-agent summary JSON"),
+        expected_subagent["result"]
     );
-    assert_eq!(expected_path["result"], "/sessions/resumable.jsonl");
+    let actual_resumable = session_summary_for_id(&workers, &JsString::from("s-resumable"))
+        .expect("session lookup")
+        .expect("resumable session exists");
+    assert_eq!(
+        actual_resumable.get("sessionPath").and_then(JsValue::as_string),
+        expected_resumable["result"]["sessionPath"]
+            .as_str()
+            .map(JsString::from)
+            .as_ref()
+    );
     workers.values().next().unwrap().lock().unwrap().tool_session = true;
-    for include in [false, true] {
-        let expected: Value =
-            source.request(&json!({"id":5,"operation":"summaries","toolSession":true,"includeToolSessions":include}));
-        let actual = session_summaries(&workers, include).expect("session summaries");
-        let actual_json = actual
-            .iter()
-            .map(|summary| {
-                serde_json::from_str::<Value>(&stringify_lossless(&JsValue::Object(summary.clone())))
-                    .expect("summary JSON")
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(actual_json, expected["result"].as_array().unwrap().clone());
-        assert_eq!(
-            actual.iter().any(|summary| summary
-                .get("sessionId")
-                .and_then(JsValue::as_string)
-                .is_some_and(|id| id == "s-owned")),
-            include
-        );
-    }
+    assert_tool_session_is_hidden(&mut source, &workers);
     assert!(actual_summaries.iter().any(|summary| {
         summary["sessionId"] == "s-supervisor" && summary["name"] == "Supervisor" && summary["supervisor"] == true
     }));
@@ -430,14 +451,40 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
             .iter()
             .any(|summary| { summary["sessionId"] == "s-resumable" && summary["firstMessage"] == "first prompt" })
     );
+    assert!(!actual_summaries.iter().any(|summary| {
+        summary["sessionId"] == "supervisor"
+            || summary["sessionId"] == "s-empty"
+            || summary["sessionId"] == "s-subagent"
+    }));
+}
+
+fn assert_tool_session_is_hidden(source: &mut oracle::TsOracle, workers: &IndexMap<JsString, SharedWorker>) {
+    let expected_hidden: Value = source.request(&json!({
+        "id": 6,
+        "operation": "summaries",
+        "toolSession": true,
+        "includeToolSessions": true,
+    }));
+    let actual_hidden = session_summaries(workers).expect("tool session is hidden");
+    let actual_hidden_json = actual_hidden
+        .iter()
+        .map(|summary| {
+            serde_json::from_str::<Value>(&stringify_lossless(&JsValue::Object(summary.clone()))).expect("summary JSON")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual_hidden_json,
+        expected_hidden["result"].as_array().unwrap().clone()
+    );
     assert!(
-        !actual_summaries
+        actual_hidden_json
             .iter()
-            .any(|summary| summary["sessionId"] == "supervisor" || summary["sessionId"] == "s-empty")
+            .all(|summary| summary["sessionId"] != "s-owned")
     );
 }
 
 fn seed_summary_metadata(control_db_path: &JsString) {
+    write_subagent_metadata(control_db_path);
     write_metadata(
         control_db_path,
         "s-resumable",
