@@ -229,6 +229,36 @@ fn main_runtime_prompts_for_project_trust_on_the_real_terminal() {
 }
 
 #[test]
+fn interactive_startup_shows_unrestorable_model_reason() {
+    use pi_ai::types::AssistantMessage;
+    use pi_coding_agent::core::session_manager::SessionManager;
+
+    let fixture = fixture();
+    let cwd = JsString::from(fixture.work.to_str().unwrap());
+    let directory = JsString::from(fixture.agent_dir.join("sessions").to_str().unwrap());
+    let mut manager = SessionManager::create(&cwd, Some(&directory), None).unwrap();
+    let message = AssistantMessage::empty("openai-completions", "gone", "missing-model", 1.0);
+    manager
+        .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(message)))
+        .unwrap();
+    let path = manager.get_session_file().unwrap().to_utf8().unwrap();
+    drop(manager);
+    let outcome = run_under_pty(
+        &fixture,
+        &["--session", &path],
+        &agent_environment(&fixture),
+        &double_ctrl_c("to show full startup help and loaded resources."),
+    );
+    let text = visible(&outcome.stdout);
+    assert_eq!(outcome.code, 0, "stdout:\n{text:?}");
+    assert!(
+        text.contains("Could not restore model gone/missing-model"),
+        "stdout:\n{text:?}"
+    );
+    assert!(text.contains("Select a model."), "stdout:\n{text:?}");
+}
+
+#[test]
 fn interactive_mode_starts_the_tui_and_exits_on_double_ctrl_c() {
     let fixture = fixture();
     let outcome = run_under_pty(

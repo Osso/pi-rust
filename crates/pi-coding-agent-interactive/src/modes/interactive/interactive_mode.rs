@@ -8043,6 +8043,14 @@ impl InteractiveMode {
             }
         });
 
+        if let Some(message) = self
+            .options
+            .model_fallback_message
+            .as_ref()
+            .filter(|message| !message.is_empty())
+        {
+            self.show_warning(message);
+        }
         self.process_control_message().await?;
 
         if let Some(message) = self.options.initial_message.clone() {

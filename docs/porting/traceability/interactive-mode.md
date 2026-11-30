@@ -88,6 +88,10 @@ VERIFIED: pinned hunks 102–103 read the tree selector's current filter when a 
 
 VERIFIED: pinned hunks 40 and 111 refresh `outputPad` from the current settings before rebuilding session messages. Rust now updates `output_pad` in `apply_runtime_settings`; `native_audit_session_rebind_refreshes_output_padding` changes the setting from 1 to 0, rebinds, and checks the rebuilt message starts without indentation; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/rebind-output-pad-green.log`.
 
+## Re-pin model restoration startup warning
+
+Frozen `interactive-mode.ts` at `0da55c1d3`:1133–1135 displays the supplied `modelFallbackMessage` before processing initial messages. The main CLI no longer emits a duplicate startup diagnostic (`9f50456b3`/`180e365a9`), so Rust `InteractiveMode::run` now renders its existing option through `show_warning`. `main_interactive::interactive_startup_shows_unrestorable_model_reason` reproduces the previously hidden message through a real PTY; focused GREEN pending.
+
 ## Re-pin 258073c32: startup prompt steering
 
 VERIFIED: pinned hunks 32–33 and 35 pass `streamingBehavior: "steer"` for the initial message, startup message list, and control-DB message. Rust now routes all three through `prompt_startup_message`, which uses `StreamingBehavior::Steer` and preserves optional images. `native_audit_startup_prompt_steers_into_a_running_turn` blocks an active response, submits the startup message, and checks that it enters the steering queue; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/startup-steer-regression.log`.
