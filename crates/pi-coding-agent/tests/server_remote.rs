@@ -539,12 +539,15 @@ async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
     assert!(std::fs::read(&outbound_path).expect("read moved transcript") == hub_transcript.as_bytes());
     assert!(!hub_path.exists());
     assert!(PathBuf::from(format!("{}.zst", hub_path.display())).exists());
-    assert_eq!(
-        spoke_machine.live_sessions(),
-        vec![json!("123e4567-e89b-12d3-a456-426614174001")]
-    );
+    assert!(spoke_machine.live_sessions().is_empty());
     let spoke_db =
         pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&spoke_machine.path("state")));
+    let moved_metadata =
+        pi_coding_agent::core::session_control_db::read_session_metadata(spoke_db.clone(), path_text(&outbound_path))
+            .expect("read moved session metadata")
+            .expect("moved session metadata");
+    assert_eq!(moved_metadata.id, "123e4567-e89b-12d3-a456-426614174001");
+    assert_eq!(moved_metadata.name, Some("Moved fixture".into()));
     let child_paths = pi_coding_agent::core::session_control_db::list_descendant_session_paths(
         spoke_db.clone(),
         path_text(&outbound_path),
