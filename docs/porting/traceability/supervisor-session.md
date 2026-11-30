@@ -32,3 +32,5 @@ Pinned source: `packages/coding-agent/extensions/supervisor-session/src/` at `4d
 The earlier broad verification at `cc5a1cb42` is historical. For this re-pin, `cargo test -p pi-coding-agent --test suite_extensions supervisor_session` passes 21/21, including the new `/ask` paths and persisted escalation reopen/answer cases. `cargo test -p pi-coding-agent --test suite_tools waiting_notification_title_uses_the_live_session_name` passes 1/1.
 
 The extension has focused Rust behavior tests rather than one full TypeScript extension oracle. Due-task HTTP tests bind a local server and inject the existing Fetch implementation; no live tracker or credentials are used. Extension-level TUI cancellation and remote `inspect_session` dispatch pass their focused tests. The shared ask-question panel and bidirectional relay protocol retain their own test coverage.
+
+Bug hunt 2026-11-29: a token read failure reports the Node `readFileSync` text (for example `ENOENT: no such file or directory, open ...`). Proof: `missing_token_reports_the_node_open_error`.

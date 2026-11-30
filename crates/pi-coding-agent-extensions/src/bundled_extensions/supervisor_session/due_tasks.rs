@@ -311,11 +311,20 @@ impl DueTaskDelivery {
 }
 
 pub fn read_llm_tasks_token() -> Result<JsString, JsString> {
-    let home = pi_js_compat::node_os::homedir().map_err(|error| JsString::from(error.to_string()))?;
-    let home = home.to_utf8().map_err(|error| JsString::from(error.to_string()))?;
-    let token_path = PathBuf::from(home).join(".config").join("llm-tasks").join("token");
-    let token_file = std::fs::read_to_string(&token_path)
-        .map_err(|error| js_format!("{}: {}", token_path.display().to_string(), error.to_string()))?;
+    let home = pi_js_compat::node_os::homedir().map_err(|error| error.message)?;
+    read_llm_tasks_token_in(&home)
+}
+
+fn read_llm_tasks_token_in(home: &JsString) -> Result<JsString, JsString> {
+    let token_path = PathBuf::from(pi_js_compat::js_json::encode_node_utf8(home))
+        .join(".config")
+        .join("llm-tasks")
+        .join("token");
+    let token_file = std::fs::read(&token_path)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .map_err(|error| {
+            pi_js_compat::node_fs::node_read_error(&error, &JsString::from(token_path.to_string_lossy().as_ref()))
+        })?;
     let token = token_file
         .split('\n')
         .next()
@@ -470,6 +479,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_token_reports_the_node_open_error() {
+        let home = tempfile::tempdir().unwrap();
+        let home_path = home.path().to_str().unwrap();
+        let error = super::read_llm_tasks_token_in(&home_path.into()).unwrap_err();
+        assert_eq!(
+            error,
+            format!("ENOENT: no such file or directory, open '{home_path}/.config/llm-tasks/token'").as_str()
+        );
+    }
     use pi_ai::http::{FetchClientOptions, fetch_with_options};
     use pi_ai::request::read_body_text;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
