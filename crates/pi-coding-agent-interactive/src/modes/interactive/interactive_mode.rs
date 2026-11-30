@@ -5028,7 +5028,7 @@ impl InteractiveMode {
                 }
             }
             Err(error) => {
-                self.show_error(JsString::from("Could not steer ") + &agent.display_name + ": " + error);
+                self.show_error(error);
                 self.editor().borrow_mut().set_text(submitted_text)?;
             }
         }
@@ -25028,6 +25028,52 @@ mod ui_tests {
                     "{:?}",
                     chat_text(&mode)
                 );
+            })
+            .await;
+    }
+
+    /// Frozen `submitSelectedAgentSteering`: a rejected steer shows the coordinator error unchanged.
+    #[tokio::test(flavor = "current_thread")]
+    async fn rejected_child_steering_shows_the_coordinator_error() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = test_store();
+                let id = spawn_agent(&store, "writer", Some(1), Some(&"/tmp/child.jsonl".into()), None);
+                let mut child = store.get_agent(&id).unwrap();
+                child.parent_id = Some("main".into());
+                child.revision += 1;
+                store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+                let (mode, _terminal, _faux, _temp) = build_mode_with_extra_providers(
+                    StaticResourceLoader::new(),
+                    None,
+                    SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                    Vec::new(),
+                    serde_json::Map::new(),
+                    false,
+                    TestModeSetup {
+                        multi_agent_store: Some(store.clone()),
+                        steer_multi_agent: Some(Arc::new(|agent_id, _, _| {
+                            Box::pin(async move {
+                                Err(JsString::from("Could not steer ") + &agent_id + ": runtime ownership unavailable")
+                            })
+                        })),
+                        ..Default::default()
+                    },
+                )
+                .await;
+                assert!(matches!(
+                    store.select_agent_view_with_status(&id),
+                    crate::core::multi_agent_store::AgentViewSelectionResult::Ok(_)
+                ));
+                mode.submit("check the config".into()).await.unwrap();
+                let chat = chat_text(&mode);
+                let expected = format!(
+                    "Error: Could not steer {}: runtime ownership unavailable",
+                    id.to_utf8_lossy()
+                );
+                assert!(chat.contains(&expected), "{chat:?}");
+                assert!(!chat.contains("Could not steer writer"), "{chat:?}");
+                assert_eq!(mode.editor().borrow().get_text().unwrap(), "check the config");
             })
             .await;
     }
