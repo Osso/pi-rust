@@ -114,6 +114,8 @@ pub struct Args {
     pub version: Option<bool>,
     pub mode: Option<Mode>,
     pub name: Option<String>,
+    /// Parent reference for a new sub-agent session launched by `pi server`.
+    pub subagent_of: Option<String>,
     pub no_session: Option<bool>,
     pub no_supervisor: Option<bool>,
     /// Native because the self-restart handoff replaces it with a persisted session path.
@@ -301,6 +303,10 @@ fn parse_session_flags(arg: &str, next: Option<&str>, index: &mut usize, result:
             }
             None => result.diagnostics.push(error("--name requires a value")),
         },
+        "--subagent-of" if next.is_some() => {
+            result.subagent_of = next.map(str::to_owned);
+            *index += 1;
+        }
         "--no-session" => result.no_session = Some(true),
         "--no-supervisor" => result.no_supervisor = Some(true),
         "--session" if next.is_some() => {
@@ -706,6 +712,7 @@ fn render_help(extension_flags: &[ExtensionFlag], chalk: &Chalk) -> String {
   --no-session                   Don't save session (ephemeral)
   --no-supervisor                Standalone worker; requires --no-session; no orchestration or Supervisor
   --name, -n <name>              Set session display name
+  --subagent-of <ref>            Start the new session as a sub-agent of <ref>, hidden from -r (used by pi server)
   --models <patterns>            Comma-separated model patterns for Ctrl+P cycling
                                  Supports globs (anthropic/*, *sonnet*) and fuzzy matching
   --no-tools, -nt                Disable all tools by default (built-in and extension)

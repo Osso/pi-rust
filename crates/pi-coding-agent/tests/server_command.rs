@@ -260,6 +260,14 @@ fn attachment_and_rpc_error_requests(non_directory_cwd: &std::path::Path) -> Vec
             "id":29,
             "frame":{"id":"attach-ended","type":"attach_session","sessionId":"saved-ended","mode":"observe"}
         }),
+        json!({
+            "id":35,
+            "frame":{"id":"start-parent-invalid","type":"start_session","cwd":"/tmp","parent":{"hostId":"hub/id","sessionId":"parent","agentId":"child"}}
+        }),
+        json!({
+            "id":36,
+            "frame":{"id":"start-parent-resume","type":"start_session","cwd":"/tmp","resumeSessionId":"saved-ended","parent":{"hostId":"hub-id","sessionId":"parent","agentId":"child"}}
+        }),
         json!({"id":30,"frame":{"id":"machines-local","type":"list_machines"}}),
     ]
 }

@@ -265,10 +265,21 @@ pub fn create_remote_child_session_factory(store: Arc<MultiAgentStore>, host: Js
         Box::pin(async move {
             let hub = HubConnection::open(&input.ctx).await?;
             let result = async {
+                let parent_session_id = input
+                    .ctx
+                    .session_manager()
+                    .map_err(|error| error.message)?
+                    .get_session_id();
+                let agent_id = input.agent.id.clone();
+                let parent = pi_js_compat::js_json!({
+                    "hostId":server_host_id(),
+                    "sessionId":parent_session_id,
+                    "agentId":agent_id,
+                });
                 let started = hub
                     .request(
                         "start_session",
-                        pi_js_compat::js_json!({"hostId":host,"cwd":input.agent.cwd,"name":input.agent.display_name}),
+                        pi_js_compat::js_json!({"hostId":host,"cwd":input.agent.cwd,"name":input.agent.display_name,"parent":parent}),
                     )
                     .await?;
                 let session_id = field_string(started.get("session").and_then(|session| session.get("sessionId")))?;

@@ -786,6 +786,29 @@ async fn mixed_child(hub_engine: Engine, spoke_engine: Engine) {
     assert_eq!(transcript["host"], "spoke-id");
     assert!(transcript.get("path").is_none());
     assert_eq!(agent["cwd"], json!(spoke_machine.path("work")));
+    let remote_session_id = transcript["sessionId"].as_str().unwrap();
+    let spoke_sessions = spoke_client
+        .checked("list_sessions", json!({"includeEnded":true}))
+        .await;
+    assert_session_is_not_listed(
+        &spoke_sessions["sessions"],
+        remote_session_id,
+        "remote child must be hidden on the spoke",
+    );
+    let all_sessions = hub_client.checked("list_sessions", json!({"includeEnded":true})).await;
+    assert_session_is_not_listed(
+        &all_sessions["sessions"],
+        remote_session_id,
+        "remote child must be hidden from the hub list",
+    );
+    let parent_entry = all_sessions["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|session| session["sessionPath"] == parent.path)
+        .expect("parent session is listed");
+    assert_eq!(parent_entry["hostId"], "hub-id");
+    assert_eq!(parent_entry["agents"][0]["displayName"], "remote-child");
     let dispatched = parent_model.next().await;
     assert!(
         dispatched.body["messages"]
@@ -834,7 +857,7 @@ async fn mixed_child(hub_engine: Engine, spoke_engine: Engine) {
             json!({"reason":"Completion received"}),
         )
         .await;
-    assert_remote_assignment_persisted_once(&mut spoke_client, &transcript).await;
+    assert_remote_assignment_persisted_once(&mut spoke_client, &spoke_machine.path("work"), &transcript).await;
     parent.wait_idle(&mut hub_client).await;
     cancel_remote_child(&parent, &mut hub_client, &spoke_machine, &mut child_model).await;
     parent.stop(&mut hub_client).await;
@@ -967,39 +990,65 @@ async fn local_host_spawn_stays_a_subagent_across_daemon_restart() {
     daemon.stop().await;
 }
 
-async fn assert_remote_assignment_persisted_once(spoke_client: &mut Client, transcript: &Value) {
+async fn assert_remote_assignment_persisted_once(spoke_client: &mut Client, cwd: &Path, transcript: &Value) {
     let remote_session_id = transcript["sessionId"].as_str().unwrap();
+    let visible = spoke_client
+        .checked("list_sessions", json!({"includeEnded":true}))
+        .await;
+    assert_session_is_not_listed(
+        &visible["sessions"],
+        remote_session_id,
+        "sub-agent remains hidden after its worker stops",
+    );
+    let reopened = reopen_stopped_child(spoke_client, cwd, remote_session_id).await;
+    assert_eq!(reopened["sessionId"], remote_session_id);
+    assert_eq!(reopened["owner"], "server");
+    assert_eq!(reopened["attachment"], "rpc");
+    assert_eq!(count_user_messages(reopened["sessionPath"].as_str().unwrap()), 1);
+    let hidden_again = spoke_client
+        .checked("list_sessions", json!({"includeEnded":true}))
+        .await;
+    assert_session_is_not_listed(
+        &hidden_again["sessions"],
+        remote_session_id,
+        "resumed sub-agent remains hidden",
+    );
+    let stopped = spoke_client
+        .checked(
+            "stop_session",
+            json!({"sessionId":remote_session_id,"runtimeInstanceId":reopened["runtimeInstanceId"]}),
+        )
+        .await;
+    assert_eq!(stopped["session"]["status"], "ended");
+}
+
+async fn reopen_stopped_child(client: &mut Client, cwd: &Path, session_id: &str) -> Value {
     tokio::time::timeout(TIMEOUT, async {
         loop {
-            let list = spoke_client.checked("list_sessions", json!({})).await;
-            if list["sessions"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|session| session["sessionId"] == remote_session_id && session["status"] == "ended")
-            {
-                let path = list["sessions"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|session| session["sessionId"] == remote_session_id)
-                    .unwrap()["sessionPath"]
-                    .as_str()
-                    .unwrap();
-                let transcript = std::fs::read_to_string(path).unwrap();
-                let user_messages = transcript
-                    .lines()
-                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                    .filter(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")
-                    .count();
-                assert_eq!(user_messages, 1, "remote assignment must be persisted exactly once");
-                break;
+            let response = client
+                .request(
+                    "start_session",
+                    json!({"cwd":path_text(cwd),"resumeSessionId":session_id}),
+                )
+                .await;
+            if response["success"] == true {
+                break response["data"]["session"].clone();
             }
+            assert_eq!(response["error"]["code"], "already_running", "{response}");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
     .await
-    .expect("completed worker stopped");
+    .expect("completed worker stopped and session reopened by ID")
+}
+
+fn count_user_messages(path: &str) -> usize {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")
+        .count()
 }
 
 async fn assert_remote_pyrun_cache(

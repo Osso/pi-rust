@@ -6,7 +6,7 @@ Rust: `crates/pi-coding-agent-storage/src/core/session_directory.rs`.
 
 | TypeScript source | Rust item | Tests |
 |---|---|---|
-| `SessionDirectoryOptions` | `SessionDirectoryOptions` (`now_ms`, `include_ended`, `is_runtime_process_alive`) | `tests/session_directory.rs`; differential scenarios |
+| `SessionDirectoryOptions` | `SessionDirectoryOptions` (`now_ms`, `include_ended`, `include_subagents`, `is_runtime_process_alive`) | `tests/session_directory.rs`; differential scenarios; server-worker direct-ID summary comparison |
 | `reconcileSessionRuntimeBindings` | `reconcile_session_runtime_bindings` | `retires_stale_listeners_while_listing`, differential |
 | `listSessions` | `list_sessions` | 12 behavioral tests; `session_directory_list_differential` (6 scenarios) |
 | private `resolveNow`, `healthBySessionId`, `newestMetadataBySessionId` | same private helpers | exercised through `listSessions` |
@@ -31,6 +31,10 @@ Notes:
 **VERIFIED:** Commits `f864bbbfb` and `01f1b021c` remove the corresponding storage-only API, result types, broadcast tests, differential case, and its now-unused helpers. Generic mailbox persistence remains available for `channel_post` and direct messaging.
 
 **VERIFIED:** Post-commit tests pass: `session_directory` 12/12, `session_directory_list_differential` 1/1, and `session_health` 10/10. Storage Clippy, session test-target Clippy, differential-target Clippy (`-D warnings`), format, diff check, and source inventory pass. Logs are under `/tmp/pi-rust-repin2/storage5/broadcast-{session-directory-tests,session-health-tests,session-directory-differential-postfix}.log` and `broadcast-removal-{clippy-storage,clippy-agent-suite,clippy-agent-differential-postfix,fmt-postfix,diff-check-postfix,inventory-postfix}.log`. This closes the current `session-directory.ts` row; the `readArchitectSnapshot` observer side effect remains outside this slice.
+
+## Re-pin `50383689c`: include sub-agent sessions for direct lookup
+
+`includeSubagents` selects `list_active_session_metadata`; the default still uses `list_active_main_session_metadata`. The server uses the option only for direct session-ID summaries so a remote sub-agent stays hidden from ordinary listings but can be resumed, attached, and stopped. `session_summaries_and_direct_lookup_match_frozen_source` compares both the default listing and the direct summary with the pinned server-worker module.
 
 ## Re-pin 293fea626: main-session index
 

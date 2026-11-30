@@ -3,7 +3,7 @@ use pi_coding_agent::core::session_control_db::{
     WritableSessionMetadata, read_session_metadata, write_session_metadata,
 };
 use pi_coding_agent::core::session_manager::{
-    SessionInfo, SessionManager, load_entries_from_file, read_session_header,
+    NewSessionOptions, SessionInfo, SessionManager, load_entries_from_file, read_session_header,
 };
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
@@ -31,6 +31,107 @@ fn session_info_values(sessions: Vec<SessionInfo>) -> Vec<Value> {
         })
         .collect()
 }
+#[test]
+fn subagent_session_header_and_metadata_round_trip_with_frozen_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let frozen_dir = tmp.path().join("frozen-sessions");
+    let native_dir = tmp.path().join("native-sessions");
+    std::fs::create_dir_all(&frozen_dir).unwrap();
+    std::fs::create_dir_all(&native_dir).unwrap();
+    let frozen_db = JsString::from(tmp.path().join("frozen.sqlite").to_string_lossy().into_owned());
+    let native_db = JsString::from(tmp.path().join("native.sqlite").to_string_lossy().into_owned());
+    let frozen_dir = JsString::from(frozen_dir.to_string_lossy().into_owned());
+    let native_dir = JsString::from(native_dir.to_string_lossy().into_owned());
+    let parent = JsString::from("pi-host://hub-id/parent-session/remote-child");
+    let mut ts = oracle::TsOracle::spawn("session-storage-oracle.ts", "packages/coding-agent/src/core");
+
+    let source_created = call(
+        &mut ts,
+        json!({
+            "op":"create",
+            "cwd":frozen_dir,
+            "dir":frozen_dir,
+            "db":frozen_db,
+            "options":{
+                "id":"source-child",
+                "parentSession":parent,
+                "isSubagent":true,
+                "subagentName":"remote-child"
+            },
+            "text":"source assignment"
+        }),
+    );
+    let source_path = JsString::from(source_created["path"].as_str().unwrap());
+    let source_header = read_session_header(&source_path).expect("Rust reads source header");
+    assert_eq!(source_header.id(), &JsString::from("source-child"));
+    assert_eq!(source_header.parent_session(), Some(&parent));
+    let source_metadata = read_session_metadata(&frozen_db, &source_path).unwrap().unwrap();
+    assert_eq!(source_metadata.parent_session_path.as_ref(), Some(&parent));
+    assert_eq!(source_metadata.is_subagent, Some(true));
+    assert_eq!(
+        source_metadata.subagent_name.as_ref(),
+        Some(&JsString::from("remote-child"))
+    );
+    let source_hidden = SessionManager::list_all(Some(&frozen_dir), None, Some(&frozen_db)).unwrap();
+    assert!(
+        source_hidden
+            .iter()
+            .all(|session| encode_node_utf8(&session.id) != "source-child")
+    );
+
+    let mut native_manager = SessionManager::create(
+        &native_dir,
+        Some(&native_dir),
+        Some(NewSessionOptions {
+            id: Some("native-child".into()),
+            parent_session: Some(parent.clone()),
+            is_subagent: true,
+            subagent_name: Some("remote-child".into()),
+        }),
+    )
+    .unwrap();
+    native_manager
+        .set_metadata_control_db_path(Some(&native_db), Default::default())
+        .unwrap();
+    native_manager
+        .append_message(
+            serde_json::from_value(json!({
+                "role":"user",
+                "content":"native assignment",
+                "timestamp":1
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    native_manager.persist_for_recovery().unwrap();
+    let native_path = native_manager.get_session_file().unwrap().clone();
+
+    let source_reads_native_header = call(&mut ts, json!({"op":"header","path":encode_node_utf8(&native_path)}));
+    assert_eq!(source_reads_native_header["parentSession"], encode_node_utf8(&parent));
+    let source_reads_native_metadata = call(
+        &mut ts,
+        json!({
+            "op":"metadata",
+            "db":native_db,
+            "path":encode_node_utf8(&native_path)
+        }),
+    );
+    assert_eq!(
+        source_reads_native_metadata["parentSessionPath"],
+        encode_node_utf8(&parent)
+    );
+    assert_eq!(source_reads_native_metadata["isSubagent"], true);
+    assert_eq!(source_reads_native_metadata["subagentName"], "remote-child");
+    let native_hidden: Value = call(&mut ts, json!({"op":"listAll","dir":native_dir,"db":native_db}));
+    assert!(
+        native_hidden
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|session| session["id"] != "native-child")
+    );
+}
+
 #[test]
 fn frozen_archive_stale_path_never_allocates_identity_or_masks_history() {
     let tmp = tempfile::tempdir().unwrap();

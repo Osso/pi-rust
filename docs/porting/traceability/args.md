@@ -8,6 +8,7 @@ The whole-parser audit at pin `4f9e6f8a4` remains the baseline. This re-pin audi
 | Source behavior | Native representation | Proof |
 |---|---|---|
 | `Args`, `Mode`, diagnostics, optional fields, `noSupervisor`, and `refreshModels` | `Args`, `Mode`, `Diagnostic`; absent fields remain absent | Complete parsed-result differential |
+| `--subagent-of <ref>` is consumed as the parent reference of a new RPC child; help says it is hidden from `-r` and used by `pi server` | `Args.subagent_of`, `parse_session_flags`, `print_help` | `subagent_parent_flag_is_a_known_session_option`; real cross-host worker startup in both frozen/native directions.
 | `parseArgs`: aliases, value consumption, repeated fields, unknown flags | `parse_args`, ordered `IndexMap` | Prior whole-parser matrix plus current-pin complete-result differential |
 | `--` ends option parsing; following tokens become messages or `@` file arguments | `parse_args` positional tail | Frozen differential cases for option-looking, command-looking, and `@` tokens |
 | `--mode`: missing/dash-prefixed values report the requires diagnostic without consuming the next token; invalid text reports the exact invalid-value diagnostic | `Mode::parse` and `Diagnostic` | Frozen differential cases and native prior-valid-mode preservation test |
@@ -25,6 +26,7 @@ The whole-parser audit at pin `4f9e6f8a4` remains the baseline. This re-pin audi
 - A dash-prefixed token after `--mode` remains available to normal option parsing. A non-dash invalid mode value is consumed and adds a diagnostic without replacing an earlier valid mode.
 - `--export-terminal=value` and `--export-columns=value` follow the unknown-long-flag path; they do not set terminal-export intent. An exact terminal-export token consumed as another option's value also does not trigger dispatch.
 - Accepted `exportColumns` is a positive safe integer; native `u64` represents that validated result exactly.
+- `--subagent-of` consumes the next argument when present; when absent, it follows the ordinary unknown-long-flag path.
 - `--tui-mode` is source-absent and remains unknown-flag data. No compatibility branch remains.
 - Adversarial/runtime-specific inputs outside the existing parity bar remain gaps; no new carrier was added for them.
 

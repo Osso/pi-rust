@@ -73,6 +73,7 @@ async fn run_test() {
         JsString::from(cwd.path().display().to_string()),
         Some(resume_path.clone()),
         Some(name.clone()),
+        None,
     )
     .await
     .expect("native worker starts");
@@ -120,7 +121,7 @@ async fn run_test() {
     worker_start_failure_and_daemon_shutdown_send_sigterm().await;
 
     let missing_cwd = cwd.path().join("missing");
-    let failed = start_worker(JsString::from(missing_cwd.display().to_string()), None, None)
+    let failed = start_worker(JsString::from(missing_cwd.display().to_string()), None, None, None)
         .await
         .expect("spawn failure remains a worker result");
     // Node answers the first command with the spawn error; later commands find stdin closed.

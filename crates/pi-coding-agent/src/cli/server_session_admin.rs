@@ -9,7 +9,7 @@ use crate::core::session_control_db::write_session_name;
 
 fn visible_sessions(context: &CommandContext<'_>) -> Result<Vec<JsObject>, JsString> {
     let workers = context.state.workers.lock().expect("server worker map lock").clone();
-    session_summaries(&workers, false).map_err(|error| error.message().clone())
+    session_summaries(&workers).map_err(|error| error.message().clone())
 }
 
 fn session_for_frame(frame: &JsObject, sessions: &[JsObject]) -> Option<JsObject> {
