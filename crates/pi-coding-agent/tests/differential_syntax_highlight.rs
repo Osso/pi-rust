@@ -182,6 +182,16 @@ fn cases() -> Vec<Case> {
         cases.push(snippet_case("grammar", language, GENERIC_SNIPPET, false));
     }
 
+    // highlight.js aliases: a later registration overwrites an earlier one.
+    for language in ["ls", "c", "ml", "h"] {
+        cases.push(snippet_case(
+            "alias",
+            language,
+            "square = (x) -> x * x\nint main() { return 0; }",
+            false,
+        ));
+    }
+
     let tricky = [
         "unterminated \"string\nnext line",
         "/* unterminated comment\nmore",

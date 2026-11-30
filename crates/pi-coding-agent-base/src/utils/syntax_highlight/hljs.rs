@@ -259,13 +259,20 @@ fn compiled(key: &str) -> Option<Arc<CompiledLanguage>> {
 
 /// Resolves a language key or alias to the canonical registered key.
 ///
-/// Mirrors highlight.js `getLanguage(name)`: lowercase key, then alias.
+/// Mirrors highlight.js `getLanguage(name)`: lowercase key, then alias; a later registration
+/// overwrites an earlier one's alias (`ls` is LiveScript, not Lasso).
 pub(crate) fn resolve_language(name: &JsString) -> Option<String> {
     let lower = name.to_lowercase();
-    grammar_file()
-        .languages
+    let languages = &grammar_file().languages;
+    languages
         .iter()
-        .find(|language| lower == language.key || language.aliases.iter().any(|alias| lower == *alias))
+        .find(|language| lower == language.key)
+        .or_else(|| {
+            languages
+                .iter()
+                .rev()
+                .find(|language| language.aliases.iter().any(|alias| lower == *alias))
+        })
         .map(|language| language.key.clone())
 }
 
