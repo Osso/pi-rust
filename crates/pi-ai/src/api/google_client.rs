@@ -596,14 +596,17 @@ async fn read_http_error(response: HttpResponse) -> GoogleRequestError {
         .is_some_and(|(_, value)| value.contains("application/json"));
     let text = read_body_text(response.body).await;
     let message = if is_json {
-        match serde_json::from_str::<Value>(&text) {
-            Ok(value) => js_json(&value),
-            Err(_) => text,
+        // SDK `throwErrorIfNotOK` awaits `response.json()` uncaught: a non-JSON body surfaces the
+        // `SyntaxError` without the status.
+        match pi_js_compat::js_json::parse_lossless(text.as_str()) {
+            Ok(value) => pi_js_compat::js_json::stringify_lossless(&value),
+            Err(error) => return GoogleRequestError::new(error.into_message(), None),
         }
     } else {
         js_json(&json!({
             "error": {"message": text, "code": status, "status": response.status_text}
         }))
+        .into()
     };
     GoogleRequestError::new(message, Some(f64::from(status)))
 }
@@ -762,18 +765,41 @@ fn request_body(vertexai: bool, params: &JsValue) -> JsValue {
         body.insert("toolConfig".into(), transform_tool_config(vertexai, tool_config));
     }
     if config.is_object() {
-        let mut generation_config = JsObject::new();
-        for key in ["temperature", "maxOutputTokens"] {
-            if let Some(value) = config.get(key) {
-                generation_config.insert(key.into(), value.clone());
-            }
-        }
-        if let Some(value) = config.get("thinkingConfig") {
-            generation_config.insert("thinkingConfig".into(), value.clone());
-        }
-        body.insert("generationConfig".into(), JsValue::Object(generation_config));
+        body.insert("generationConfig".into(), generation_config(vertexai, &config));
     }
     JsValue::Object(body)
+}
+
+/// SDK `generateContentConfigTo{Mldev,Vertex}` pass-through generation fields, in SDK order.
+/// Fields the SDK transforms or rejects (responseSchema, speechConfig, imageConfig, safetySettings,
+/// routing/model configs) are not produced by pi and stay unported.
+fn generation_config(vertexai: bool, config: &JsValue) -> JsValue {
+    const SHARED: [&str; 16] = [
+        "temperature",
+        "topP",
+        "topK",
+        "candidateCount",
+        "maxOutputTokens",
+        "stopSequences",
+        "responseLogprobs",
+        "logprobs",
+        "presencePenalty",
+        "frequencyPenalty",
+        "seed",
+        "responseMimeType",
+        "responseJsonSchema",
+        "responseModalities",
+        "mediaResolution",
+        "thinkingConfig",
+    ];
+    let extra: &[&str] = if vertexai { &[] } else { &["enableEnhancedCivicAnswers"] };
+    let mut generation_config = JsObject::new();
+    for key in SHARED.iter().chain(extra) {
+        if let Some(value) = config.get(key).filter(|value| !value.is_null()) {
+            generation_config.insert((*key).into(), value.clone());
+        }
+    }
+    JsValue::Object(generation_config)
 }
 
 fn transform_content(vertexai: bool, content: &JsValue) -> JsValue {
@@ -902,13 +928,23 @@ fn transform_tool_config(vertexai: bool, tool_config: &JsValue) -> JsValue {
     if vertexai {
         return tool_config.clone();
     }
+    // SDK `toolConfigToMldev` / `functionCallingConfigToMldev` (`!= null` copies).
+    let present = |value: &JsValue, key: &str| value.get(key).filter(|value| !value.is_null()).cloned();
     let mut result = JsObject::new();
-    if let Some(function_calling_config) = tool_config.get("functionCallingConfig") {
+    if let Some(value) = present(tool_config, "retrievalConfig") {
+        result.insert("retrievalConfig".into(), value);
+    }
+    if let Some(function_calling_config) = present(tool_config, "functionCallingConfig") {
         let mut transformed = JsObject::new();
-        if let Some(mode) = function_calling_config.get("mode") {
-            transformed.insert("mode".into(), mode.clone());
+        for key in ["allowedFunctionNames", "mode"] {
+            if let Some(value) = present(&function_calling_config, key) {
+                transformed.insert(key.into(), value);
+            }
         }
         result.insert("functionCallingConfig".into(), JsValue::Object(transformed));
+    }
+    if let Some(value) = present(tool_config, "includeServerSideToolInvocations") {
+        result.insert("includeServerSideToolInvocations".into(), value);
     }
     JsValue::Object(result)
 }

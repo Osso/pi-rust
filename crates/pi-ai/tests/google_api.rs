@@ -547,3 +547,73 @@ async fn google_timeout_covers_response_headers_but_not_stream_body() {
         assert!(aborted.content.is_empty());
     }
 }
+
+#[tokio::test]
+async fn gemini_payload_hook_generation_and_tool_restrictions_reach_the_wire() {
+    let fetch = RecordingFetch::new(vec![text_stream()]);
+    let on_payload: pi_ai::request::OnPayload = Arc::new(|mut payload: pi_js_compat::js_json::JsValue, _| {
+        Box::pin(async move {
+            let config = payload.get_mut("config").expect("config");
+            let pi_js_compat::js_json::JsValue::Object(config) = config else {
+                panic!("config object")
+            };
+            config.insert("topP".into(), json!(0.8).into());
+            config.insert(
+                "toolConfig".into(),
+                json!({"functionCallingConfig": {"mode": "ANY", "allowedFunctionNames": ["read"]}}).into(),
+            );
+            Ok(Some(payload))
+        })
+    });
+    let options = StreamOptions {
+        request: ProviderRequestOptions {
+            api_key: Some("fake-key".into()),
+            fetch: Some(fetch.clone()),
+            on_payload: Some(on_payload),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    collect(gemini_stream(
+        gemini_model("gemini-3-flash-preview"),
+        context(),
+        options,
+    ))
+    .await;
+
+    let body: Value = serde_json::from_slice(fetch.requests()[0].body.as_deref().expect("body")).expect("json body");
+    assert_eq!(body["generationConfig"]["topP"], json!(0.8));
+    assert_eq!(
+        body["toolConfig"],
+        json!({"functionCallingConfig": {"allowedFunctionNames": ["read"], "mode": "ANY"}})
+    );
+}
+
+#[tokio::test]
+async fn gemini_non_json_error_body_with_json_content_type_reports_the_parse_error() {
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::json(502, "Bad Gateway")]);
+    let options = StreamOptions {
+        request: ProviderRequestOptions {
+            api_key: Some("fake-key".into()),
+            fetch: Some(fetch),
+            max_retries: Some(0.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let message = collect(gemini_stream(
+        gemini_model("gemini-3-flash-preview"),
+        context(),
+        options,
+    ))
+    .await;
+
+    assert_eq!(
+        message.error_message,
+        Some(pi_js_compat::js_json::JsString::from(
+            "Unexpected token 'B', \"Bad Gateway\" is not valid JSON"
+        ))
+    );
+}
