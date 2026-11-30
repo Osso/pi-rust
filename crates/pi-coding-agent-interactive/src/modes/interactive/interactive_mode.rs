@@ -55,6 +55,7 @@ use crate::core::extensions::types::{
 };
 use crate::core::footer_data_provider::{ContextUsage, ExtensionStatus, FooterDataProvider, FooterSessionOverride};
 use crate::core::keybindings::KeybindingsManager;
+use crate::core::model_registry::ModelRegistry;
 use crate::core::model_resolver::{find_exact_model_reference_match, resolve_model_scope_from_models};
 use crate::core::multi_agent_store::{AgentLifecycle, AgentSnapshot, MultiAgentStore, lifecycle_name};
 use crate::core::permissions::presets::{SandboxProfileName, SandboxProfileScope};
@@ -5219,7 +5220,10 @@ impl InteractiveMode {
         self.ui.request_render();
     }
 
-    fn show_keybindings_file_error(&self) {
+    fn show_config_file_errors(&self) {
+        if let Some(error) = self.session().model_registry().get_error() {
+            self.show_error(&js_format!("models.json error: {}", error));
+        }
         if let Some(error) = self.keybindings.get_error() {
             self.show_error(&js_format!(
                 "keybindings.json error: {}; using default keybindings",
@@ -7750,7 +7754,6 @@ impl InteractiveMode {
         self.render_widgets();
         self.build_header();
         self.rebind_current_session(false).await?;
-        self.show_keybindings_file_error();
         self.render_initial_messages();
         self.subscribe_to_ui_changes();
         self.update_available_provider_count()?;
@@ -8163,6 +8166,7 @@ impl InteractiveMode {
                     + JsString::join(self.options.migrated_providers.iter().cloned(), ", "),
             );
         }
+        self.show_config_file_errors();
         if let Some(message) = self
             .options
             .model_fallback_message
@@ -8171,6 +8175,7 @@ impl InteractiveMode {
         {
             self.show_warning(message);
         }
+        self.schedule_anthropic_subscription_auth_warning(None);
         self.process_control_message().await?;
 
         if let Some(message) = self.options.initial_message.clone() {
@@ -10057,10 +10062,7 @@ impl InteractiveMode {
             self.setup_extension_shortcuts();
             self.show_loaded_resources(false, true)?;
             let saved_project_trust = self.maybe_save_implicit_project_trust_after_reload()?;
-            if let Some(error) = self.session().model_registry().get_error() {
-                self.show_error(&js_format!("models.json error: {}", error));
-            }
-            self.show_keybindings_file_error();
+            self.show_config_file_errors();
             self.show_status(if saved_project_trust {
                 "Reloaded keybindings, extensions, skills, prompts, themes; saved project trust"
             } else {
@@ -11855,12 +11857,23 @@ impl InteractiveMode {
         let Some(mode) = with_mode(self.ui_id.get(), |mode| mode) else {
             return;
         };
+        let Some(registry) = mode.begin_anthropic_subscription_auth_warning(model) else {
+            return;
+        };
         tokio::task::spawn_local(async move {
-            mode.maybe_warn_about_anthropic_subscription_auth(model).await;
+            mode.warn_about_anthropic_subscription_api_key(&registry).await;
         });
     }
 
     async fn maybe_warn_about_anthropic_subscription_auth(&self, model: Option<Model>) {
+        if let Some(registry) = self.begin_anthropic_subscription_auth_warning(model) {
+            self.warn_about_anthropic_subscription_api_key(&registry).await;
+        }
+    }
+
+    // The frozen async function handles stored OAuth before its first await.
+    // Return the registry only when the asynchronous key lookup is still needed.
+    fn begin_anthropic_subscription_auth_warning(&self, model: Option<Model>) -> Option<ModelRegistry> {
         let warnings_disabled = self.settings(|settings| {
             settings
                 .get_warnings()
@@ -11868,19 +11881,23 @@ impl InteractiveMode {
                 .and_then(JsValue::as_bool)
         }) == Some(false);
         if warnings_disabled || self.anthropic_subscription_warning_shown.get() {
-            return;
+            return None;
         }
         let model = model.unwrap_or_else(|| self.session().model());
         if model.provider != "anthropic" {
-            return;
+            return None;
         }
-        let runtime = self.session().model_registry().clone();
-        if runtime.is_using_oauth(&model) {
+        let registry = self.session().model_registry().clone();
+        if registry.is_using_oauth(&model) {
             self.anthropic_subscription_warning_shown.set(true);
             self.show_warning(ANTHROPIC_SUBSCRIPTION_AUTH_WARNING);
-            return;
+            return None;
         }
-        let auth = runtime.get_api_key_for_provider("anthropic").await;
+        Some(registry)
+    }
+
+    async fn warn_about_anthropic_subscription_api_key(&self, registry: &ModelRegistry) {
+        let auth = registry.get_api_key_for_provider("anthropic").await;
         if let Ok(Some(api_key)) = auth
             && api_key.starts_with("sk-ant-oat")
         {
@@ -15487,6 +15504,7 @@ mod ui_tests {
 
     #[derive(Default)]
     struct TestModeSetup {
+        interactive_options: InteractiveModeOptions,
         runtime_request_observer: Option<RuntimeRequestObserver>,
         multi_agent_store: Option<Arc<MultiAgentStore>>,
         multi_agent_runtime_handles: Option<crate::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles>,
@@ -15715,7 +15733,7 @@ mod ui_tests {
                 multi_agent_runtime_handles: setup.multi_agent_runtime_handles,
                 steer_multi_agent: setup.steer_multi_agent,
                 cancel_multi_agent: setup.cancel_multi_agent,
-                ..Default::default()
+                ..setup.interactive_options
             },
             Some(terminal_trait),
         )
