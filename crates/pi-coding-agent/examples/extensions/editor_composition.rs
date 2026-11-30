@@ -9,6 +9,8 @@ use pi_tui::components::text::StyleFn;
 use pi_tui::editor_component::{EditorHistoryError, EditorInput};
 use pi_tui::tui::{Component, Focusable};
 use std::rc::Rc;
+use std::task::{Context, Poll};
+use std::time::Instant;
 
 pub trait EditorBehavior {
     fn input(&mut self, editor: &mut CustomEditor, data: &JsString) -> EditorInput {
@@ -68,6 +70,12 @@ impl<B: EditorBehavior> EditorComponent for ComposedEditor<B> {
     }
     fn set_autocomplete_provider(&mut self, provider: Rc<dyn AutocompleteProvider>) {
         self.editor.set_autocomplete_provider(provider);
+    }
+    fn next_autocomplete_poll_at(&self, now: Instant) -> Option<Instant> {
+        self.editor.next_autocomplete_poll_at(now)
+    }
+    fn poll_autocomplete_request(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        self.editor.poll_autocomplete_request(cx)
     }
     fn set_border_color(&mut self, color: StyleFn) {
         self.editor.set_border_color(color);

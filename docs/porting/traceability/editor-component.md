@@ -30,3 +30,5 @@ than assignable properties. Optional methods cannot be distinguished from
 present-but-default implementations at runtime, so the working-prompt methods
 are guarded by the explicit `supports_working_prompt` capability flag. `Editor`
 implements every method.
+
+- Bug-hunt fix (w52): the Rust-only autocomplete driver hooks default to no work and forward through `Editor`, `CustomEditor`, and composed-editor examples; see [editor](editor.md).

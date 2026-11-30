@@ -3,8 +3,9 @@
 //! The editor owns its buffer, cursor, history, kill ring, undo stack, paste
 //! registry, and autocomplete UI. Timer-driven behavior (`setInterval` in the
 //! source) is driver-owned: call [`Editor::poll_working`] at the animation
-//! deadline. Autocomplete requests are likewise resolved by
-//! [`Editor::poll_autocomplete`].
+//! deadline. Autocomplete drivers use [`Editor::next_autocomplete_poll_at`]
+//! and [`Editor::poll_autocomplete_request`] to advance requests without
+//! holding an editor borrow across an await.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -12,6 +13,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::LazyLock;
+use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
 
 use crate::editor_columns::max_cursor_column;
@@ -1867,8 +1869,16 @@ impl Editor {
         });
     }
 
+    /// Earliest time the driver can start or resume autocomplete work.
+    pub fn next_autocomplete_poll_at(&self, now: Instant) -> Option<Instant> {
+        if self.autocomplete_pending.is_some() || !self.autocomplete_cancelled.is_empty() {
+            return Some(now);
+        }
+        self.autocomplete_deferred.as_ref().map(|deferred| deferred.deadline)
+    }
+
     /// Start deferred autocomplete work whose debounce deadline has elapsed,
-    /// leaving the request future pending for [`Editor::poll_autocomplete`].
+    /// leaving the request future pending for the driver.
     pub fn begin_autocomplete_request(&mut self) {
         // Frozen startAutocompleteRequest awaits the previous provider task,
         // even after its signal aborts; poll_autocomplete drains that task first.
@@ -1884,18 +1894,38 @@ impl Editor {
         }
     }
 
-    /// Resolve pending autocomplete work. Driver-owned counterpart of the
-    /// source's debounce timer and async request task.
-    pub async fn poll_autocomplete(&mut self) {
-        let cancelled = std::mem::take(&mut self.autocomplete_cancelled);
-        for pending in cancelled {
-            let _ = pending.future.await;
+    /// Resolve autocomplete work that is due, retaining unfinished provider futures.
+    pub fn poll_autocomplete_request(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        while let Some(cancelled) = self.autocomplete_cancelled.first_mut() {
+            let _ = ready!(cancelled.future.as_mut().poll(cx));
+            self.autocomplete_cancelled.remove(0);
         }
         self.begin_autocomplete_request();
-        let Some(pending) = self.autocomplete_pending.take() else {
-            return;
+        let Some(mut pending) = self.autocomplete_pending.take() else {
+            return Poll::Ready(());
         };
-        let suggestions = pending.future.await;
+        match pending.future.as_mut().poll(cx) {
+            Poll::Ready(suggestions) => {
+                self.apply_autocomplete_result(pending, suggestions);
+                Poll::Ready(())
+            }
+            Poll::Pending => {
+                self.autocomplete_pending = Some(pending);
+                Poll::Pending
+            }
+        }
+    }
+
+    /// Wait for autocomplete work that is due, for callers that own the editor.
+    pub async fn poll_autocomplete(&mut self) {
+        std::future::poll_fn(|cx| self.poll_autocomplete_request(cx)).await;
+    }
+
+    fn apply_autocomplete_result(
+        &mut self,
+        pending: PendingAutocomplete,
+        suggestions: Option<AutocompleteSuggestions>,
+    ) {
         if pending.controller.signal().aborted()
             || pending.request_id != self.autocomplete_request_id
             || self.get_text() != pending.snapshot_text
@@ -1905,16 +1935,11 @@ impl Editor {
             return;
         }
         self.autocomplete_abort = None;
-        let Some(suggestions) = suggestions else {
+        let Some(suggestions) = suggestions.filter(|suggestions| !suggestions.items.is_empty()) else {
             self.cancel_autocomplete();
             self.tui.request_render();
             return;
         };
-        if suggestions.items.is_empty() {
-            self.cancel_autocomplete();
-            self.tui.request_render();
-            return;
-        }
         if pending.options.force && pending.explicit_tab && suggestions.items.len() == 1 {
             let item = suggestions.items[0].clone();
             self.push_undo_snapshot();
