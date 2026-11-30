@@ -140,6 +140,12 @@ VERIFIED (pinned source): `getReloadActiveToolNames` starts with current active 
 
 Rust `AgentSession::reload` now computes the same ordered selection before rebuilding the tool registry. VERIFIED (2026-11-26): `reload_active_tool_names_add_only_new_defaults_allowed_by_initial_configuration` passes 1/1 for missing/default names, order, duplicates, and the `None` versus `Some([])` distinction. `idle_compaction_arms_restored_context_at_startup_but_not_reload_observer_or_error` passes 1/1 and exercises the reload caller. The helper test targets the deterministic name-selection boundary; `session_updates_code_index_tools_when_executable_availability_changes` separately exercises a built-in tool appearing and disappearing under controlled `PATH`, covering the caller integration.
 
+## Re-pin `bc4397cf9` / `27637022a`: refresh the current model on reload
+
+Frozen `agent-session.ts` refreshes the model registry from `models.json`, then replaces the active model when the same provider/model ID is present and calls `setThinkingLevel` to clamp the current level against refreshed metadata. Missing registry entries leave the current model unchanged. Rust `AgentSession::reload` now refreshes `ModelRegistry` instead of only resetting API providers, then refreshes the current model after rebuilding the runtime. The shared refresh helper also clamps after extension provider registration or removal.
+
+UNVERIFIED (2026-11-30): `reload_models_json::reload_refreshes_current_model_and_clamps_thinking_for_the_next_request` records real Anthropic request bodies through a local HTTP server; the pinned scenario starts at `off`, adds `forceAdaptiveThinking` and `thinkingLevelMap.off = null`, then expects `low`, adaptive summarized thinking, and `output_config.effort = low`. The pre-implementation test failed at the unchanged `off` level. Post-implementation proof is pending.
+
 ## Exported symbols
 
 | TS | Rust | Tests |

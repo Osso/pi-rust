@@ -5765,6 +5765,15 @@ impl AgentSession {
     // Model management
     // =========================================================================
 
+    fn refresh_current_model_from_registry(&self) -> Result<(), AgentSessionError> {
+        let current = self.inner.agent.model();
+        let Some(refreshed) = self.inner.model_registry.find(&current.provider, &current.id) else {
+            return Ok(());
+        };
+        self.inner.agent.set_model(refreshed);
+        self.set_thinking_level(self.thinking_level())
+    }
+
     /// Sets the active model after validating auth.
     pub async fn set_model(&self, model: Model) -> Result<(), AgentSessionError> {
         self.set_model_with_thinking_level(model, None).await
@@ -8507,7 +8516,7 @@ impl AgentSession {
         };
         self.inner.agent.set_steering_mode(steering_mode);
         self.inner.agent.set_follow_up_mode(follow_up_mode);
-        pi_ai::compat::reset_api_providers();
+        self.inner.model_registry.refresh().map_err(AgentSessionError::from)?;
         self.inner
             .resource_loader
             .reload()
@@ -8518,6 +8527,7 @@ impl AgentSession {
             Some(previous_flag_values),
             true,
         )?;
+        self.refresh_current_model_from_registry()?;
 
         if !self.inner.extensions_bound.load(Ordering::SeqCst) {
             return Ok(());
@@ -9543,7 +9553,7 @@ fn extension_provider_actions(weak: Weak<Inner>) -> ProviderActions {
             // Frozen agent-session.ts:5445–5451 propagates registration before
             // refreshing the selected model, including raw callback rejections.
             inner.model_registry.register_provider(name, config.clone())?;
-            refresh_current_model_from_registry(&inner);
+            AgentSession { inner }.refresh_current_model_from_registry()?;
             Ok(())
         },
     ));
@@ -9551,20 +9561,13 @@ fn extension_provider_actions(weak: Weak<Inner>) -> ProviderActions {
     let unregister_provider: Option<UnregisterProviderAction> = Some(Arc::new(move |name: &str| {
         if let Some(inner) = unregister_weak.upgrade() {
             inner.model_registry.unregister_provider(name)?;
-            refresh_current_model_from_registry(&inner);
+            AgentSession { inner }.refresh_current_model_from_registry()?;
         }
         Ok(())
     }));
     ProviderActions {
         register_provider,
         unregister_provider,
-    }
-}
-
-fn refresh_current_model_from_registry(inner: &Arc<Inner>) {
-    let current = inner.agent.model();
-    if let Some(refreshed) = inner.model_registry.find(&current.provider, &current.id) {
-        inner.agent.set_model(refreshed);
     }
 }
 
