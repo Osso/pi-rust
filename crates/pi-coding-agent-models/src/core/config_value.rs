@@ -1,3 +1,4 @@
+use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
@@ -269,17 +270,19 @@ pub(crate) fn lowercase_header_names<'a>(names: impl Iterator<Item = &'a String>
 }
 
 /// Resolves headers, skipping keys that are overridden elsewhere.
+/// Iterates in insertion order (frozen `Object.entries`), so the first unresolved header reported
+/// is the first configured one.
 pub fn resolve_headers_or_throw(
-    headers: Option<&HashMap<String, JsString>>,
+    headers: Option<&IndexMap<String, JsString>>,
     description: &JsString,
     env: Option<&HashMap<String, JsString>>,
-    skip: Option<&HashMap<String, JsString>>,
-) -> Result<Option<HashMap<String, JsString>>, ConfigValueError> {
+    skip: Option<&IndexMap<String, JsString>>,
+) -> Result<Option<IndexMap<String, JsString>>, ConfigValueError> {
     let Some(headers) = headers else {
         return Ok(None);
     };
     let skipped = skip.map(|overrides| lowercase_header_names(overrides.keys()));
-    let mut resolved = HashMap::new();
+    let mut resolved = IndexMap::new();
     for (key, value) in headers {
         let is_overridden = skipped
             .as_ref()

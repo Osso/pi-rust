@@ -1,6 +1,7 @@
 //! Differential proof for `resolveConfigValue`, `resolveConfigValueUncached`,
 //! `resolveConfigValueOrThrow`, and `resolveHeadersOrThrow`.
 
+use indexmap::IndexMap;
 use pi_js_compat::js_json::JsString;
 use std::collections::HashMap;
 
@@ -41,7 +42,14 @@ fn optional_env(pairs: Option<EnvPairs<'_>>) -> Option<HashMap<String, JsString>
     pairs.map(env)
 }
 
-fn json_headers(headers: Option<HashMap<String, JsString>>) -> Value {
+fn header_map(pairs: EnvPairs<'_>) -> IndexMap<String, JsString> {
+    pairs
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), JsString::from(*value)))
+        .collect()
+}
+
+fn json_headers(headers: Option<IndexMap<String, JsString>>) -> Value {
     headers.map_or(Value::Null, |headers| json!(headers))
 }
 
@@ -84,10 +92,10 @@ fn headers_request(
     json!({
         "id": id,
         "operation": "headers",
-        "headers": values.map(|pairs| json!(env(pairs))),
+        "headers": values.map(|pairs| json!(header_map(pairs))),
         "description": "Provider",
         "env": explicit.map(|pairs| json!(env(pairs))),
-        "skip": skip.map(|pairs| json!(env(pairs))),
+        "skip": skip.map(|pairs| json!(header_map(pairs))),
     })
 }
 
@@ -258,6 +266,13 @@ fn compare_header_cases(oracle: &mut TsOracle, next: &mut impl FnMut() -> usize,
         ("X-Missing", "$PI_DIFF_RESOLVE_ABSENT"),
     ];
     let all_missing = [("X-Missing", "$PI_DIFF_RESOLVE_ABSENT")];
+    // The first configured header fails first (frozen Object.entries order).
+    let several_missing = [
+        ("X-Region", "$PI_DIFF_RESOLVE_REGION_ABSENT"),
+        ("X-Account", "$PI_DIFF_RESOLVE_ACCOUNT_ABSENT"),
+        ("X-Tenant", "$PI_DIFF_RESOLVE_TENANT_ABSENT"),
+        ("X-Zone", "$PI_DIFF_RESOLVE_ZONE_ABSENT"),
+    ];
     let override_headers = [("X-Missing", "model-value")];
     let header_cases = vec![
         HeaderCase {
@@ -284,12 +299,18 @@ fn compare_header_cases(oracle: &mut TsOracle, next: &mut impl FnMut() -> usize,
             env: Some(explicit),
             skip: None,
         },
+        HeaderCase {
+            request: headers_request(next(), Some(&several_missing), Some(explicit), None),
+            values: Some(&several_missing),
+            env: Some(explicit),
+            skip: None,
+        },
     ];
     for case in &header_cases {
         let expected = oracle.request(&case.request);
-        let values = case.values.map(env);
+        let values = case.values.map(header_map);
         let explicit_env = optional_env(case.env);
-        let skip = case.skip.map(env);
+        let skip = case.skip.map(header_map);
         let actual = resolve_headers_or_throw(
             values.as_ref(),
             &JsString::from("Provider"),

@@ -1,6 +1,7 @@
 //! Ports `packages/coding-agent/test/resolve-config-value.test.ts`: literals, environment templates,
 //! escapes, shell command execution, caching, and header resolution.
 
+use indexmap::IndexMap;
 use pi_js_compat::js_json::JsString;
 use std::collections::HashMap;
 use std::fs;
@@ -23,6 +24,13 @@ fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("pi-resolve-{name}-{}-{unique}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+fn header_map(pairs: &[(&str, &str)]) -> IndexMap<String, JsString> {
+    pairs
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), JsString::from(*value)))
+        .collect()
 }
 
 fn map(pairs: &[(&str, &str)]) -> HashMap<String, JsString> {
@@ -255,8 +263,8 @@ fn throws_name_the_failing_source() {
 #[test]
 fn header_resolution_skips_case_insensitive_overrides_before_resolving() {
     let env = map(&[("PRESENT", "value")]);
-    let headers = map(&[("X-Override", "!exit 1"), ("X-Key", "$PRESENT")]);
-    let skip = map(&[("x-override", "model-value")]);
+    let headers = header_map(&[("X-Override", "!exit 1"), ("X-Key", "$PRESENT")]);
+    let skip = header_map(&[("x-override", "model-value")]);
     let resolved = resolve_headers_or_throw(Some(&headers), &JsString::from("Provider"), Some(&env), Some(&skip))
         .unwrap()
         .unwrap();
@@ -265,7 +273,7 @@ fn header_resolution_skips_case_insensitive_overrides_before_resolving() {
     assert_eq!(resolved["X-Key"], "value");
     assert_eq!(
         resolve_headers_or_throw(
-            Some(&map(&[("X-Override", "!exit 1")])),
+            Some(&header_map(&[("X-Override", "!exit 1")])),
             &JsString::from("Provider"),
             Some(&env),
             Some(&skip),
@@ -278,7 +286,7 @@ fn header_resolution_skips_case_insensitive_overrides_before_resolving() {
 #[test]
 fn header_errors_name_the_header() {
     let env = map(&[("PRESENT", "value")]);
-    let headers = map(&[("Authorization", "Bearer $ABSENT")]);
+    let headers = header_map(&[("Authorization", "Bearer $ABSENT")]);
     let error = resolve_headers_or_throw(Some(&headers), &JsString::from("Provider"), Some(&env), None).unwrap_err();
     assert_eq!(
         error.to_string(),
@@ -286,7 +294,7 @@ fn header_errors_name_the_header() {
     );
 
     let resolved = resolve_headers_or_throw(
-        Some(&map(&[("X-Key", "$PRESENT")])),
+        Some(&header_map(&[("X-Key", "$PRESENT")])),
         &JsString::from("Provider"),
         Some(&env),
         None,

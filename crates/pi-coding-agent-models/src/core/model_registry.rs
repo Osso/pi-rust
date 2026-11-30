@@ -28,8 +28,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::auth_storage::{AuthStatus, AuthStorage, GetApiKeyOptions, StorageError, stringify_auth_rejection};
 use crate::core::config_value::{
-    get_config_value_env_var_names, is_command_config_value, is_config_value_configured, lowercase_header_names,
-    resolve_config_value_or_throw, resolve_config_value_uncached,
+    get_config_value_env_var_names, is_command_config_value, is_config_value_configured, resolve_config_value_or_throw,
+    resolve_config_value_uncached, resolve_headers_or_throw,
 };
 
 pub use model_pool::PoolMemberStream;
@@ -524,13 +524,15 @@ impl ModelRegistry {
             &js_format!("model \"{}/{}\"", model.provider, model.id),
             env.as_ref(),
             None,
-        )?;
+        )
+        .map_err(|error| CallbackError::new(error.message().clone()))?;
         let resolved_provider_headers = resolve_headers_or_throw(
             config.headers.as_ref(),
             &js_format!("provider \"{}\"", model.provider),
             env.as_ref(),
             model_headers.as_ref(),
-        )?;
+        )
+        .map_err(|error| CallbackError::new(error.message().clone()))?;
         if let Some(provider_headers) = resolved_provider_headers {
             headers.extend(provider_headers.into_iter().map(|(name, value)| (name, Some(value))));
         }
@@ -845,31 +847,6 @@ impl ModelRegistry {
         }
         Ok(())
     }
-}
-
-fn resolve_headers_or_throw(
-    headers: Option<&IndexMap<String, JsString>>,
-    description: &JsString,
-    env: Option<&HashMap<String, JsString>>,
-    skip: Option<&IndexMap<String, JsString>>,
-) -> Result<Option<IndexMap<String, JsString>>, CallbackError> {
-    let Some(headers) = headers else {
-        return Ok(None);
-    };
-    let skipped = skip.map(|overrides| lowercase_header_names(overrides.keys()));
-    let mut resolved = IndexMap::new();
-    for (name, value) in headers {
-        let is_overridden = skipped
-            .as_ref()
-            .is_some_and(|names| names.contains(&name.to_lowercase()));
-        if is_overridden {
-            continue;
-        }
-        let value = resolve_config_value_or_throw(value, &js_format!("{} header \"{}\"", description, name), env)
-            .map_err(|error| CallbackError::new(error.message().clone()))?;
-        resolved.insert(name.clone(), value);
-    }
-    Ok((!resolved.is_empty()).then_some(resolved))
 }
 
 fn disabled_providers_from_config(providers: &JsObject) -> HashSet<String> {

@@ -9,8 +9,8 @@ use indexmap::IndexMap;
 use pi_ai::compat::{self, ApiProvider};
 use pi_ai::request::{BoxFuture, CallbackError, SimpleStreamOptions, StreamOptions};
 use pi_ai::types::{
-    AssistantMessage, AssistantMessageEvent, Context, ErrorReason, Model, ModelCost, ModelThinkingLevel, ProviderEnv,
-    ProviderHeaders, StopReason, ThinkingLevelMap,
+    AssistantMessage, AssistantMessageEvent, Context, ErrorReason, Model, ModelCost, ModelThinkingLevel, StopReason,
+    ThinkingLevelMap,
 };
 use pi_ai::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,

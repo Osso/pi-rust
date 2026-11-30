@@ -59,3 +59,5 @@ Config literal/template values, native env values, command cache and resolver re
 Bug hunt 2026-11-29: a default-shell key command that exits non-zero resolves to undefined (execSync throws), even when it printed output. Proof: `failing_command_output_is_not_a_value`.
 Gap 2026-11-29: headers are a HashMap, so the first unresolved header reported can differ from frozen insertion order when several fail.
 Gap 2026-11-29: the key-command cache key sorts the scoped env, so reordering the same env entries in auth.json inside one process reuses the cached key (frozen `JSON.stringify(env)` is order-sensitive).
+
+Bug hunt 2026-11-30: the public `resolve_headers_or_throw` took and returned `HashMap`, so with several unresolved headers the reported one was random (frozen reports the first configured). It now uses `IndexMap`, and the model registry calls it instead of its private order-preserving duplicate (registry behavior unchanged). Proof: `config_value_references_match_the_pinned_typescript_source` four-missing-headers case.
