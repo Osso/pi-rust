@@ -163,7 +163,7 @@ fn undo_after_deleting_the_first_of_two_paste_markers_restores_both_registry_ent
 }
 
 #[test]
-fn renumbers_the_paste_registry_in_ascending_id_order_when_markers_are_out_of_order_in_text() {
+fn deleting_a_paste_marker_keeps_the_other_registry_entries_when_markers_are_out_of_order() {
     let (mut editor, submitted) = submitted_editor();
     let paste_a = big_paste("alpha");
     let paste_b = big_paste("beta");

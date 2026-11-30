@@ -161,13 +161,6 @@ impl EditorState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct EditorSnapshot {
-    state: EditorState,
-    pastes: BTreeMap<i64, JsString>,
-    paste_counter: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct LayoutLine {
     text: JsString,
     has_cursor: bool,
@@ -291,7 +284,7 @@ pub struct Editor {
     jump_mode: Option<JumpMode>,
     preferred_visual_col: Option<usize>,
     snapped_from_cursor_col: Option<usize>,
-    undo_stack: UndoStack<EditorSnapshot>,
+    undo_stack: UndoStack<EditorState>,
     pub on_submit: Option<EditorCallback>,
     pub on_change: Option<EditorCallback>,
     pub disable_submit: bool,
@@ -724,11 +717,7 @@ impl Editor {
         if let Some(draft) = draft
             && draft != self.state
         {
-            self.undo_stack.push(&EditorSnapshot {
-                state: draft,
-                pastes: self.pastes.clone(),
-                paste_counter: self.paste_counter,
-            });
+            self.undo_stack.push(&draft);
         }
         self.tui.request_render();
     }
@@ -904,8 +893,6 @@ impl Editor {
         if self.get_text() != normalized {
             self.push_undo_snapshot();
         }
-        self.pastes.clear();
-        self.paste_counter = 0;
         self.set_text_internal(&normalized, CursorPlacement::End);
     }
 
@@ -1108,30 +1095,10 @@ impl Editor {
         self.last_action = None;
         if self.state.cursor_col > 0 {
             self.push_undo_snapshot();
-            let mut line = self.state.lines[self.state.cursor_line].clone();
+            let line = self.state.lines[self.state.cursor_line].clone();
             let before_cursor = line.slice(0, self.state.cursor_col);
             let graphemes = self.segment_graphemes(&before_cursor);
-            let (grapheme_text, grapheme_length) = graphemes.last().map_or((JsString::default(), 1), |segment| {
-                (segment.text.clone(), segment.text.len())
-            });
-            if let Some(captures) = PASTE_MARKER_SINGLE.captures(&grapheme_text) {
-                let target_id: i64 = parse_capture_number(&captures, 1).unwrap_or(0);
-                self.pastes.remove(&target_id);
-                self.paste_counter -= 1;
-                let higher_ids: Vec<i64> = self.pastes.keys().copied().filter(|id| *id > target_id).collect();
-                for id in higher_ids {
-                    if let Some(value) = self.pastes.remove(&id) {
-                        self.pastes.insert(id - 1, value);
-                    }
-                }
-                self.state.lines = self
-                    .state
-                    .lines
-                    .iter()
-                    .map(|line| renumber_paste_markers(line, target_id))
-                    .collect();
-            }
-            line = self.state.lines[self.state.cursor_line].clone();
+            let grapheme_length = graphemes.last().map_or(1, |segment| segment.text.len());
             let before = line.slice(0, self.state.cursor_col - grapheme_length);
             let after = line.slice(self.state.cursor_col, line.len());
             self.state.lines[self.state.cursor_line] = before.clone() + &after;
@@ -1683,11 +1650,7 @@ impl Editor {
     }
 
     fn push_undo_snapshot(&mut self) {
-        self.undo_stack.push(&EditorSnapshot {
-            state: self.state.clone(),
-            pastes: self.pastes.clone(),
-            paste_counter: self.paste_counter,
-        });
+        self.undo_stack.push(&self.state);
     }
 
     fn undo(&mut self) {
@@ -1695,9 +1658,7 @@ impl Editor {
         let Some(snapshot) = self.undo_stack.pop() else {
             return;
         };
-        self.state = snapshot.state;
-        self.pastes = snapshot.pastes;
-        self.paste_counter = snapshot.paste_counter;
+        self.state = snapshot;
         self.last_action = None;
         self.preferred_visual_col = None;
         self.snapped_from_cursor_col = None;
@@ -2671,21 +2632,6 @@ fn expand_registered_paste_markers(text: &JsString, pastes: &BTreeMap<i64, JsStr
             content.clone()
         } else {
             marker
-        }
-    })
-}
-
-fn renumber_paste_markers(line: &JsString, target_id: i64) -> JsString {
-    PASTE_MARKER_REGEX.replace_all_with(line, |captures: &JsCaptures| {
-        let id: i64 = parse_capture_number(captures, 1).unwrap_or(0);
-        if id <= target_id {
-            return captures.get(0).expect("whole capture").text();
-        }
-        let suffix = captures.get(2).map(|value| value.text()).unwrap_or_default();
-        if suffix.is_empty() {
-            JsString::from(format!("[paste #{}]", id - 1))
-        } else {
-            JsString::from(format!("[paste #{} ", id - 1)) + suffix.trim_start() + "]"
         }
     })
 }

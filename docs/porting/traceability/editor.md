@@ -108,7 +108,7 @@ Native regressions are in `editor_history.rs` (pasted query and same-text cursor
 | `navigateHistory` / drafts / cursor placement | `navigate_history` | history tests |
 | `insertCharacter` undo coalescing | `insert_character` | undo tests |
 | `handlePaste` (bracketed paste, CSI-u Ctrl decode, large markers, path spacing) | `handle_input` paste branch, `handle_paste`, `decode_pasted_control_keys`, `is_terminal_control_unit` | paste tests |
-| `handleBackspace` marker renumbering | `handle_backspace`, `renumber_paste_markers` | paste marker deletion/renumber tests |
+| `handleBackspace` (pin: no marker renumbering) | `handle_backspace` | `differential_editor` `paste-marker-backspace-keeps-registry` |
 | `handleForwardDelete` | `handle_forward_delete` | undo/delete tests, paste marker forward delete |
 | `deleteToStartOfLine` / `deleteToEndOfLine` / `deleteWordBackwards` / `deleteWordForward` | same names in snake_case | kill-ring and undo tests |
 | `moveToVisualLine`, `computeVerticalMoveColumn`, snapping | `move_to_visual_line`, `compute_vertical_move_column`, `max_cursor_column`, `snap_vertical_cursor_to_grapheme` | all `editor_sticky`, marker navigation tests |
@@ -207,3 +207,5 @@ remain applicable only to non-defective inputs.
 ## Re-pin 4d836f6c5: confirm autocomplete before follow-up
 
 `Editor::confirm_autocomplete` reports whether confirmation submitted a slash command or only applied a completion. `CustomEditor` invokes it before dispatching the follow-up action: slash-command completion queues on the same keypress, while file completion is inserted and requires a second keypress. `differential_custom_editor::follow_up_confirms_autocomplete_before_queuing` reproduces both paths; its file case types one candidate into the `@` autocomplete menu before pressing follow-up.
+
+Bug hunt 2026-11-29: removed post-pin upstream behavior (8a2ce5a54 marker renumbering and paste-counter decrement on Backspace, setText clearing pastes; 3595e080c paste registry in undo snapshots). The pin keeps pastes on Backspace/setText and undo restores only editor state, so kill -> undo -> Backspace -> Ctrl-Y no longer inserts a dead marker. Frozen proof: `differential_editor` paste-marker-backspace-keeps-registry, paste-undo-keeps-counter, paste-kill-undo-backspace-yank, paste-then-set-text. Later delta, not ported (decision 2026-11-29: match the pin).

@@ -344,6 +344,41 @@ fn add_wrapping_and_render_cases(cases: &mut Vec<(&'static str, Value)>) {
     ));
 }
 
+fn add_paste_registry_cases(cases: &mut Vec<(&'static str, Value)>) {
+    let big = |c: char| json!({"op":"input","data": format!("\x1b[200~{}\x1b[201~", c.to_string().repeat(1001))});
+    cases.push((
+        "paste-marker-backspace-keeps-registry",
+        scenario(vec![
+            big('a'),
+            input(" "),
+            big('b'),
+            input("\x01"),
+            input("\x1b[C"),
+            input("\x7f"),
+            render(60),
+        ]),
+    ));
+    cases.push((
+        "paste-undo-keeps-counter",
+        scenario(vec![big('a'), input("\x1b[45;5u"), big('b'), render(60)]),
+    ));
+    cases.push((
+        "paste-kill-undo-backspace-yank",
+        scenario(vec![
+            big('a'),
+            input("\x17"),
+            input("\x1b[45;5u"),
+            input("\x7f"),
+            input("\x19"),
+            render(60),
+        ]),
+    ));
+    cases.push((
+        "paste-then-set-text",
+        scenario(vec![big('a'), json!({"op":"setText","text":"x"}), big('b'), render(60)]),
+    ));
+}
+
 fn add_history_undo_and_paste_cases(cases: &mut Vec<(&'static str, Value)>) {
     cases.push((
         "history",
@@ -409,6 +444,7 @@ fn add_history_undo_and_paste_cases(cases: &mut Vec<(&'static str, Value)>) {
             render(40),
         ]),
     ));
+    add_paste_registry_cases(cases);
     cases.push((
         "paste-marker",
         json!({
