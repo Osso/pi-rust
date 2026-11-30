@@ -4895,6 +4895,9 @@ impl AgentSession {
 
     /// Validates that the active model has configured auth.
     pub async fn validate_model_authentication(&self) -> Result<(), AgentSessionError> {
+        if !self.has_model() {
+            return Err(error(crate::core::auth_guidance::format_no_model_selected_message()?));
+        }
         let model = self.inner.agent.model();
         let has_configured_auth = self.inner.model_registry.has_configured_auth(&model)?;
         if has_configured_auth {

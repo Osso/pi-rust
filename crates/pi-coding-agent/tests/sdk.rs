@@ -320,11 +320,10 @@ async fn create_agent_session_keeps_running_without_models() {
         .session
         .prompt("hi", PromptOptions::default())
         .await
-        .expect_err("prompt requires auth");
-    assert!(
-        error.message().starts_with("No API key found for the selected model."),
-        "error: {:?}",
-        error.message()
+        .expect_err("prompt requires a model");
+    assert_eq!(
+        error.message(),
+        &pi_coding_agent::core::auth_guidance::format_no_model_selected_message().unwrap()
     );
 }
 
