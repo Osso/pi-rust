@@ -808,8 +808,8 @@ fn resolve_extension_entries(dir: &JsString) -> Option<Vec<JsString>> {
     {
         let mut entries = Vec::new();
         for extension in extensions {
-            let resolved = node_join(dir, extension);
-            if path_exists(&resolved) {
+            // `resolve(dir, extPath)`: absolute manifest entries stay absolute.
+            if let Some(resolved) = node_resolve(dir, extension).ok().filter(path_exists) {
                 entries.push(resolved);
             }
         }
@@ -3066,12 +3066,13 @@ impl DefaultPackageManager {
             .iter()
             .filter(|entry| !is_override_pattern(entry))
             .flat_map(|entry| {
+                // Node `resolve(root, entry)`: no trimming or `~` expansion for manifest entries.
                 if !has_glob_pattern(entry) {
-                    return vec![resolve_input(entry, root).unwrap_or_else(|_| entry.clone())];
+                    return vec![node_resolve(root, entry).unwrap_or_else(|_| entry.clone())];
                 }
                 glob_sync(entry, root)
                     .into_iter()
-                    .map(|matched| resolve_input(&matched, root).unwrap_or(matched))
+                    .map(|matched| node_resolve(root, &matched).unwrap_or(matched))
                     .collect()
             })
             .collect();

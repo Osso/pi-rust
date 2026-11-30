@@ -607,6 +607,47 @@ fn multi_file_extensions_only_load_index_or_manifest_entries() {
 }
 
 #[test]
+fn manifest_entries_resolve_like_node_path_resolve() {
+    let fixture = Fixture::new();
+    let dev_entry = fixture.temp.path().join("dev/linked/main.ts");
+    fs::create_dir_all(dev_entry.parent().unwrap()).unwrap();
+    fs::write(&dev_entry, "linked").unwrap();
+    fixture.write_agent(
+        "extensions/linked/package.json",
+        &json!({"pi": {"extensions": [dev_entry.to_str().unwrap()]}}).to_string(),
+    );
+    let package_dir = fixture.agent_dir.join("pkg");
+    fs::create_dir_all(package_dir.join("~/prompts")).unwrap();
+    fs::write(package_dir.join("~/prompts/review.md"), "review").unwrap();
+    fs::write(
+        package_dir.join("package.json"),
+        json!({"name": "pkg", "pi": {"prompts": ["~/prompts/review.md"]}}).to_string(),
+    )
+    .unwrap();
+    let settings = FakeSettings::new(
+        PackageSettingsSnapshot {
+            extensions: vec!["extensions".to_owned().into()],
+            ..snapshot(vec![PackageSource::Name("./pkg".to_owned().into())])
+        },
+        Default::default(),
+        false,
+    );
+    let manager = fixture.manager(settings);
+
+    let resolved = futures_block(manager.resolve(None)).unwrap();
+    let extensions = enabled_paths(&resolved.extensions);
+    assert!(
+        extensions.iter().any(|path| path == dev_entry.to_str().unwrap()),
+        "absolute manifest entry stays absolute: {extensions:?}"
+    );
+    let prompts = enabled_paths(&resolved.prompts);
+    assert!(
+        prompts.iter().any(|path| ends_with(path, "pkg/~/prompts/review.md")),
+        "`~` is a literal path segment: {prompts:?}"
+    );
+}
+
+#[test]
 fn auto_discovers_project_and_user_resources_with_overrides() {
     let fixture = Fixture::new();
     fixture.write(".pi/prompts/keep.md", "keep");

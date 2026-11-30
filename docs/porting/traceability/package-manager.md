@@ -233,3 +233,5 @@ VERIFIED (2026-11-26): the pre-merge `package_manager_git` target passed 10 test
 VERIFIED (2026-11-26): source commit `ff3e14a9e` ignores direct Markdown files in `.agents/skills` and discovers Markdown skills in nested directories. Rust selects those paths only for `SkillDiscoveryMode::Agents` below the root. `package_manager::agents_skill_roots_ignore_root_markdown_and_load_nested_markdown` passes 1/1; log: `/tmp/pi-rust-repin3/core-b/package-manager-nested-md-test.log`. The source and Rust fixtures both check root exclusion, `SKILL.md` inclusion, and one- and multi-level Markdown discovery.
 
 Bug hunt 2026-11-29: `remove_git` propagates install-path and checkout deletion errors (frozen `rmSync(..., {force:true})` throws for anything but absence), so settings keep the package. Proof: `remove_fails_when_the_checkout_cannot_be_deleted`.
+
+Bug hunt 2026-11-29: manifest entries use Node `resolve(dir, entry)`. Absolute extension entries stay absolute, and `~` is a literal segment (no trim or home expansion). Proof: `manifest_entries_resolve_like_node_path_resolve`.
