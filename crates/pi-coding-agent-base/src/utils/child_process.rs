@@ -262,17 +262,6 @@ pub async fn capture_child_process(
     capture_with_sink(child, max_bytes, signal, kill_signal, OutputSink::Capture, None, None).await
 }
 
-/// Wait with the same post-exit idle grace while forwarding bytes without retaining
-/// another output buffer. The callback is the required sink, not a test hook.
-pub async fn wait_for_child_process_streaming(
-    child: &mut Child,
-    on_data: ProcessDataCallback,
-    process_started_at: Instant,
-) -> io::Result<ProcessOutput> {
-    let on_stream_data: ProcessStreamDataCallback = Arc::new(move |_stream, bytes| on_data(bytes));
-    wait_for_child_process_streaming_by_stream(child, on_stream_data, process_started_at).await
-}
-
 /// Wait and stream child output while preserving the originating pipe for each chunk.
 pub async fn wait_for_child_process_streaming_by_stream(
     child: &mut Child,

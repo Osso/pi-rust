@@ -379,7 +379,10 @@ fn new_settings_content(permission_rules: &Value) -> String {
 
 fn replace_property_value(content: &str, start: usize, end: usize, formatted_rules: &str) -> String {
     let value = &content[start..end];
-    let trimmed_end = start + value.trim_end_matches(is_javascript_whitespace).len();
+    let trimmed_end = start
+        + value
+            .trim_end_matches(pi_js_compat::string::is_js_whitespace_char)
+            .len();
     let line_start = content[..start].rfind('\n').map_or(0, |index| index + 1);
     let indent: String = content[line_start..]
         .chars()
@@ -462,22 +465,13 @@ fn find_top_level_property_value_range(
     Ok(None)
 }
 
-/// JavaScript `\s`: ASCII whitespace plus the Unicode space separators and the BOM.
-fn is_javascript_whitespace(character: char) -> bool {
-    matches!(
-        character,
-        '\t' | '\n' | '\u{0b}' | '\u{0c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
-    )
-}
-
 fn find_next_non_whitespace(content: &str, start: usize) -> Option<usize> {
     if start >= content.len() {
         return None;
     }
     content[start..]
         .char_indices()
-        .find(|(_, character)| !is_javascript_whitespace(*character))
+        .find(|(_, character)| !pi_js_compat::string::is_js_whitespace_char(*character))
         .map(|(offset, _)| start + offset)
 }
 

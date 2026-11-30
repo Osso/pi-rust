@@ -38,12 +38,6 @@ impl RuntimeCredentials {
         lock(&self.overrides).retain(|(provider, _)| provider != provider_id);
     }
 
-    pub fn has_runtime_api_key(&self, provider_id: &str) -> bool {
-        lock(&self.overrides)
-            .iter()
-            .any(|(provider, _)| provider == provider_id)
-    }
-
     fn override_for(&self, provider_id: &str) -> Option<JsString> {
         lock(&self.overrides)
             .iter()

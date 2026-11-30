@@ -29,16 +29,6 @@ pub fn js_trim(value: &str) -> &str {
     value.trim_matches(is_js_whitespace_char)
 }
 
-/// ECMAScript `String.prototype.trimStart`.
-pub fn js_trim_start(value: &str) -> &str {
-    value.trim_start_matches(is_js_whitespace_char)
-}
-
-/// ECMAScript `String.prototype.trimEnd`.
-pub fn js_trim_end(value: &str) -> &str {
-    value.trim_end_matches(is_js_whitespace_char)
-}
-
 /// `URIError: URI malformed`, thrown by `encodeURIComponent` for an unpaired surrogate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UriMalformedError;

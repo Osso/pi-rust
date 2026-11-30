@@ -10,7 +10,6 @@ use pi_js_compat::{
     node_error::{NativeErrorClass, NativeNodeError},
 };
 
-use crate::config::package_config;
 use crate::utils::pi_user_agent::get_pi_user_agent;
 
 const LATEST_VERSION_URL: &str = "https://pi.dev/api/latest-version";
@@ -312,16 +311,6 @@ async fn read_body(mut body: Box<dyn pi_ai::request::HttpBody>) -> Result<JsStri
     let decoded = String::from_utf8_lossy(&bytes);
     // Response.json() uses UTF-8 decoding with one leading BOM removed.
     Ok(JsString::from(decoded.strip_prefix('\u{feff}').unwrap_or(&decoded)))
-}
-
-/// User agent used for version checks.
-pub fn version_check_user_agent(current_version: &JsString) -> JsString {
-    get_pi_user_agent(current_version)
-}
-
-/// Package version used by default callers.
-pub fn current_package_version() -> JsString {
-    package_config().version.clone()
 }
 
 #[cfg(test)]
