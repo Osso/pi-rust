@@ -838,7 +838,7 @@ async fn late_attaching_client_receives_pending_secret_dialog_and_answer_removes
     assert!(context.to_string().contains(prompt));
     let detached = daemon_request(
         &mut client,
-        json!({"id":"detach-before-dialog","type":"detach_session","sessionId":session["sessionId"]}),
+        json!({"id":"detach-before-dialog","type":"detach_session","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"]}),
     )
     .await;
     assert_eq!(detached["success"], true);
@@ -985,7 +985,7 @@ async fn attach_until_pending_dialog(
         }
         let detached = daemon_request(
             client,
-            json!({"id":format!("detach-late-{attempt}"),"type":"detach_session","sessionId":session["sessionId"]}),
+            json!({"id":format!("detach-late-{attempt}"),"type":"detach_session","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"]}),
         )
         .await;
         assert_eq!(detached["success"], true);
