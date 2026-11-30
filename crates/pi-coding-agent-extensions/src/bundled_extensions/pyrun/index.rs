@@ -723,6 +723,37 @@ async fn dispatch_builtin_pyrun_request(
     }
 }
 
+fn agent_message_tool(method: &JsString) -> Option<&'static str> {
+    match method.to_utf8().as_deref() {
+        Ok("agents.send_message") => Some("send_agent_message"),
+        Ok("agents.steer") => Some("steer_agent"),
+        _ => None,
+    }
+}
+
+/// Frozen dispatcher: a failed tool result or a failed message status throws the joined text content.
+fn agent_message_result(result: AgentToolResult) -> Result<Option<Value>, HandlerError> {
+    let failed_status = result
+        .details
+        .as_ref()
+        .and_then(|details| details.get("message"))
+        .and_then(|message| message.get("status"))
+        .and_then(Value::as_string)
+        .is_some_and(|status| status == "failed");
+    if result.is_error == Some(true) || failed_status {
+        let texts: Vec<JsString> = result
+            .content
+            .iter()
+            .filter_map(|item| match item {
+                TextOrImageContent::Text(text) => Some(text.text.clone()),
+                _ => None,
+            })
+            .collect();
+        return Err(HandlerError::new(JsString::join(texts.iter(), "\n")));
+    }
+    Ok(result.details)
+}
+
 fn required_agent_bridge_tool(method: &JsString) -> Option<&'static str> {
     match method.to_utf8().as_deref() {
         Ok("agents.spawn") => Some("spawn_agent"),
@@ -751,6 +782,12 @@ pub fn create_pyrun_pi_dispatcher(pi: &ExtensionApi, options: &PyrunExtensionOpt
                     "Pi API {} is unavailable in standalone worker mode",
                     request.method
                 )));
+            }
+            if let Some(tool) = agent_message_tool(&request.method) {
+                let result = pi
+                    .call_tool(tool.to_owned(), request.params.clone(), signal, active_tool_call_id)
+                    .await?;
+                return agent_message_result(result);
             }
             if let Some(result) =
                 dispatch_builtin_pyrun_request(&request, &pi, &ctx, signal.clone(), active_tool_call_id.as_deref())

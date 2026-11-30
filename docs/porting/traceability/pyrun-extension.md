@@ -278,3 +278,5 @@ No full workspace test suite, live provider, push or deployment was run.
 Bug hunt 2026-11-28: captured CommandResult values show trimmed stdout/stderr plus a nonzero exit code like frozen formatResultValue (eval-tool.ts:65-92). Proof: `formats_result_values_like_the_tool_output`.
 
 Delta audit 2026-11-29: tool text keeps an existing `Error:` prefix instead of doubling it (1a6c44bad). Proof: `error_results_keep_a_single_error_prefix`.
+
+Bug hunt 2026-11-29: ported the frozen `agents.send_message`/`agents.steer` bridge (d28669073, in pin). It calls `send_agent_message`/`steer_agent`, throws the joined text on an error or a failed message status, and otherwise returns the details. Proof: `pyrun_agent_messages_call_the_messaging_tools_like_frozen` and the standalone guard case in `pyrun_dispatcher_supervisor_and_active_tool_guards_match_frozen`.
