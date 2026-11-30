@@ -13,7 +13,7 @@ const SPEC_INDEX_PATH: [&str; 3] = ["docs", "specs", "README.md"];
 
 /// `readProjectSpec`: reads a Markdown spec under `<projectRoot>/docs/specs`.
 pub async fn read_project_spec(project_cwd: &str, spec_path: &str) -> Result<String, HandlerError> {
-    let project_root = find_project_root(project_cwd).await?;
+    let project_root = std::fs::canonicalize(find_project_root(project_cwd).await?).map_err(project_io_error)?;
     let specs_root =
         std::fs::canonicalize(project_root.join(Path::new("docs").join("specs"))).map_err(project_io_error)?;
     let specs_relative_path = relative_path(&project_root, &specs_root);

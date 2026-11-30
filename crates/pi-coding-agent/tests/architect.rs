@@ -419,6 +419,21 @@ fn project_spec_replaces_invalid_utf8_in_content_with_valid_index() {
 }
 
 #[test]
+fn project_spec_reads_through_a_symlinked_project_cwd() {
+    let temp = TempDir::new().unwrap();
+    let project = temp.path().join("repos/project");
+    std::fs::create_dir_all(project.join("docs/specs")).unwrap();
+    std::fs::write(project.join("docs/specs/README.md"), "index").unwrap();
+    std::fs::create_dir_all(temp.path().join("work")).unwrap();
+    let linked = temp.path().join("work/project");
+    std::os::unix::fs::symlink(&project, &linked).unwrap();
+    assert_eq!(
+        futures_block(read_project_spec(&linked.display().to_string(), "README.md")).unwrap(),
+        "index"
+    );
+}
+
+#[test]
 fn project_spec_reports_a_missing_spec_index() {
     let temp = TempDir::new().unwrap();
     let error = futures_block(read_project_spec(&temp.path().display().to_string(), "README.md")).unwrap_err();
