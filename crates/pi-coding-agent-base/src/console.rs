@@ -1,11 +1,27 @@
 //! Shared process console writes, re-exported by the CLI entry module.
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
-/// Writes text to stdout and flushes, like `process.stdout.write`.
+static STDOUT_TAKEN_OVER: AtomicBool = AtomicBool::new(false);
+
+/// Output-guard takeover flag: while set, `process.stdout.write` is redirected to stderr.
+pub fn set_stdout_taken_over(taken_over: bool) {
+    STDOUT_TAKEN_OVER.store(taken_over, Ordering::SeqCst);
+}
+
+pub fn is_stdout_taken_over() -> bool {
+    STDOUT_TAKEN_OVER.load(Ordering::SeqCst)
+}
+
+/// Writes text to stdout and flushes, like `process.stdout.write`; stderr while taken over.
 pub fn write_stdout(text: impl Into<JsString>) {
+    if is_stdout_taken_over() {
+        write_stderr(text);
+        return;
+    }
     let mut stdout = std::io::stdout().lock();
     let _ = stdout.write_all(encode_node_utf8(&text.into()).as_bytes());
     let _ = stdout.flush();

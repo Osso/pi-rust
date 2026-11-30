@@ -28,3 +28,5 @@ The source replaces `process.stdout.write` so stray writes are rerouted to stder
 ## Re-pin 258073c32 delta
 
 - When a chunk boundary would end on a high surrogate, the source moves the boundary back one UTF-16 unit. Rust now uses the same rule, so separately encoded chunks retain the complete UTF-8 character.
+
+Bug hunt 2026-11-30: the takeover flag lives in `pi-coding-agent-base::console`; `write_stdout`/`console_log` route to stderr while stdout is taken over, as the frozen replaced `process.stdout.write` does (e.g. the missing fd/rg hint during an RPC session). Raw stdout writes are unaffected. Proof: `console_writes_go_to_stderr_while_stdout_is_taken_over`.

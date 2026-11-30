@@ -7,7 +7,6 @@
 
 use std::io::Write;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
@@ -17,8 +16,6 @@ const RAW_STDOUT_RETRY_DELAY: Duration = Duration::from_millis(10);
 const RAW_STDOUT_MAX_CHUNK_LENGTH: usize = 1024;
 const HIGH_SURROGATE_START: u16 = 0xD800;
 const HIGH_SURROGATE_END: u16 = 0xDBFF;
-
-static TAKEN_OVER: AtomicBool = AtomicBool::new(false);
 
 struct WriteJob {
     chunk: String,
@@ -50,16 +47,15 @@ fn raw_stdout() -> &'static RawStdout {
 }
 
 pub fn take_over_stdout() {
-    TAKEN_OVER.store(true, Ordering::SeqCst);
+    set_stdout_taken_over(true);
 }
 
 pub fn restore_stdout() {
-    TAKEN_OVER.store(false, Ordering::SeqCst);
+    set_stdout_taken_over(false);
 }
 
-pub fn is_stdout_taken_over() -> bool {
-    TAKEN_OVER.load(Ordering::SeqCst)
-}
+pub use pi_coding_agent_base::console::is_stdout_taken_over;
+use pi_coding_agent_base::console::set_stdout_taken_over;
 
 /// Queue `text` for raw stdout delivery, split exactly like the source.
 pub fn write_raw_stdout(text: &str) {

@@ -34,6 +34,16 @@ fn writes_raw_stdout_in_order_and_reports_takeover_state() {
     assert_eq!(stdout.matches(&long_line).count(), 1, "no duplicated output");
 }
 
+/// Frozen output-guard replaces `process.stdout.write`, so `console.log` lands on stderr while taken over.
+#[test]
+fn console_writes_go_to_stderr_while_stdout_is_taken_over() {
+    let output = env_probe::run_probe("output_guard_probe_child", &[] as &[(&str, OsString)]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!stdout.contains("console line while taken over"), "{stdout:?}");
+    assert!(stderr.contains("console line while taken over\n"), "{stderr:?}");
+}
+
 #[test]
 fn preserves_an_astral_character_at_a_raw_stdout_chunk_boundary() {
     let (stdout, _) = probe();
@@ -52,6 +62,7 @@ fn output_guard_probe_child() {
     }
     take_over_stdout();
     let after_takeover = is_stdout_taken_over();
+    pi_coding_agent::main_runner::console_log("console line while taken over");
     write_raw_stdout("one\ntwo\nthree");
     restore_stdout();
     let after_restore = is_stdout_taken_over();
