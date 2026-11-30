@@ -731,7 +731,12 @@ async fn collect_attach_snapshot(worker: &SharedWorker) -> Result<(JsObject, u64
             snapshot.insert(command.into(), data.clone());
         }
         if command == "get_messages" {
-            watermark = worker.lock().expect("worker state lock").sequence;
+            let worker = worker.lock().expect("worker state lock");
+            watermark = worker.sequence;
+            snapshot.insert(
+                "pending_dialogs".into(),
+                JsValue::Array(worker.pending_dialogs.values().cloned().collect()),
+            );
         }
     }
     Ok((snapshot, watermark))
@@ -927,7 +932,7 @@ async fn execute_session_rpc(request: SessionRpcRequest, context: &CommandContex
     if request.command_type == "extension_ui_response" {
         write_worker_line(&request.worker, JsValue::Object(request.command.clone())).await?;
         let dialog_id = frame_string(request.command.get("id"))?;
-        if remove_direct_question(&request.worker, &dialog_id) {
+        if remove_dialog_state(&request.worker, &dialog_id) {
             context.publish_updates();
         }
         return Ok(synthetic_extension_response(&request.command));
@@ -936,8 +941,9 @@ async fn execute_session_rpc(request: SessionRpcRequest, context: &CommandContex
     rpc_response_with_original_id(response, &request.command)
 }
 
-fn remove_direct_question(worker: &SharedWorker, dialog_id: &JsString) -> bool {
+fn remove_dialog_state(worker: &SharedWorker, dialog_id: &JsString) -> bool {
     let mut worker = worker.lock().expect("worker state lock");
+    worker.pending_dialogs.shift_remove(dialog_id);
     let key = super::server_worker::question_key(&worker.session_id, dialog_id);
     worker.direct_questions.shift_remove(&key).is_some()
 }

@@ -182,6 +182,7 @@ pub struct Worker {
     pub pending: IndexMap<JsString, oneshot::Sender<JsValue>>,
     pub clients: Vec<Arc<Mutex<Client>>>,
     pub direct_questions: IndexMap<JsString, DirectQuestion>,
+    pub pending_dialogs: IndexMap<JsString, JsValue>,
     pub answered_direct_questions: IndexMap<JsString, AnsweredDirectQuestion>,
     pub stderr: JsString,
     /// Remote tool worker, excluded from ordinary session listings and restart ownership.

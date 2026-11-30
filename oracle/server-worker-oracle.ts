@@ -79,7 +79,14 @@ function runParse(api: ServerWorkerApi): Record<string, unknown> {
 		worker,
 		'{"type":"extension_ui_request","method":"questions","id":"dialog-2","questions":[{"id":"q2","type":"text","message":"Next?"}],"review":"supervisor"}',
 	);
+	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"select","id":"dialog-select","title":"Choose"}');
+	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"confirm","id":"dialog-confirm","title":"Confirm"}');
+	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"input","id":"dialog-input","title":"Enter"}');
+	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"editor","id":"dialog-editor","title":"Edit"}');
+	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"alert","id":"dialog-alert","title":"Alert"}');
 	const directQuestionsAfterRequest = [...worker.directQuestions];
+	const pendingDialogsAfterRequest = [...worker.pendingDialogs.values()];
+	api.parseWorkerLine(worker, '{"type":"extension_ui_dismiss","id":"dialog-confirm"}');
 	api.parseWorkerLine(worker, '{"type":"extension_ui_dismiss","id":"dialog-1"}');
 	api.parseWorkerLine(worker, '{bad frame');
 
@@ -89,6 +96,8 @@ function runParse(api: ServerWorkerApi): Record<string, unknown> {
 		sequence: worker.sequence,
 		directQuestionsAfterRequest,
 		directQuestions: [...worker.directQuestions],
+		pendingDialogsAfterRequest,
+		pendingDialogs: [...worker.pendingDialogs.values()],
 		bufferedEvents,
 		sent,
 		stderr: worker.stderr,

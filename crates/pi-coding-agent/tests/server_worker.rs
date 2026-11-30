@@ -86,7 +86,28 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
         &mut worker,
         r#"{"type":"extension_ui_request","method":"questions","id":"dialog-2","questions":[{"id":"q2","type":"text","message":"Next?"}],"review":"supervisor"}"#,
     );
+    parse_worker_line(
+        &mut worker,
+        r#"{"type":"extension_ui_request","method":"select","id":"dialog-select","title":"Choose"}"#,
+    );
+    parse_worker_line(
+        &mut worker,
+        r#"{"type":"extension_ui_request","method":"confirm","id":"dialog-confirm","title":"Confirm"}"#,
+    );
+    parse_worker_line(
+        &mut worker,
+        r#"{"type":"extension_ui_request","method":"input","id":"dialog-input","title":"Enter"}"#,
+    );
+    parse_worker_line(
+        &mut worker,
+        r#"{"type":"extension_ui_request","method":"editor","id":"dialog-editor","title":"Edit"}"#,
+    );
+    parse_worker_line(
+        &mut worker,
+        r#"{"type":"extension_ui_request","method":"alert","id":"dialog-alert","title":"Alert"}"#,
+    );
     let direct_questions_after_request = direct_questions(&worker);
+    let pending_dialogs_after_request = worker.pending_dialogs.values().map(wire).collect::<Vec<_>>();
     let fallback_question = worker
         .direct_questions
         .get("session-1:dialog-2")
@@ -101,6 +122,7 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
             .unwrap()
             .supervisor_review
     );
+    parse_worker_line(&mut worker, r#"{"type":"extension_ui_dismiss","id":"dialog-confirm"}"#);
     parse_worker_line(&mut worker, r#"{"type":"extension_ui_dismiss","id":"dialog-1"}"#);
     parse_worker_line(&mut worker, "{bad frame");
 
@@ -111,6 +133,8 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
         "sequence": worker.sequence,
         "directQuestionsAfterRequest": direct_questions_after_request,
         "directQuestions": direct_questions(&worker),
+        "pendingDialogsAfterRequest": pending_dialogs_after_request,
+        "pendingDialogs": worker.pending_dialogs.values().map(wire).collect::<Vec<_>>(),
         "bufferedEvents": buffered_events,
         "sent": sent.lock().expect("sent frames lock").iter().map(wire).collect::<Vec<_>>(),
         "stderr": encode_node_utf8(&worker.stderr),
