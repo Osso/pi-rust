@@ -73,3 +73,5 @@ single-lifetime I/O orchestration, not additional domain abstractions.
 
 ## Re-pin 293fea626 (5a1081110)
 `execute_ask_secret` accepts `hasUI && (mode == tui || mode == rpc)` after request validation. Unavailable text now says “interactive TUI or RPC session”. Password/file input retains `secret: true`; other browser fields omit it. `repin5_ask_secret_accepts_rpc_with_ui_and_masks_passwords` uses a private provisioner and file; `repin5_rpc_ask_secret_masked_request_and_transcript_match_frozen` exercises actual RPC request/response and file/transcript boundaries.
+
+Bug hunt 2026-11-29: `--fields-json` is the frozen `JSON.stringify(request.fields)` of the caller field objects, keeping their key order. Proof: `default_secret_process_protocol_failure_and_abort_match_frozen` (second field in name/selector/type order).

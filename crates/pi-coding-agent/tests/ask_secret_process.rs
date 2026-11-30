@@ -17,7 +17,7 @@ use pi_js_compat::js_json::{JsString, JsValue};
 fn params() -> JsValue {
     json!({"record":"browser/private-fixture","fields":[
         {"type":"email","name":"Username","selector":"#login"},
-        {"type":"password","name":"Password","selector":"#password"}
+        {"name":"Password","selector":"#password","type":"password"}
     ]})
 }
 

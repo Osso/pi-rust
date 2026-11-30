@@ -37,6 +37,9 @@ pub struct AskSecretBrowserField {
 pub struct AskSecretProvisionRequest {
     pub record: JsString,
     pub fields: Vec<AskSecretBrowserField>,
+    /// Frozen `JSON.stringify(request.fields)`: the caller's field objects with their key order.
+    #[serde(skip)]
+    pub fields_json: String,
 }
 
 pub type AskSecretProvisioner = Arc<
@@ -281,8 +284,8 @@ fn parse_request(params: &JsValue) -> Result<SecretRequest, HandlerError> {
     }
     require_field(params, "record", "record is required with fields")?;
     require_field(params, "fields", "fields is required with record")?;
-    let fields = params
-        .get("fields")
+    let raw_fields = params.get("fields");
+    let fields = raw_fields
         .and_then(JsValue::as_array)
         .ok_or_else(|| HandlerError::new("fields must be an array"))?
         .iter()
@@ -301,6 +304,7 @@ fn parse_request(params: &JsValue) -> Result<SecretRequest, HandlerError> {
     Ok(SecretRequest::Browser(AskSecretProvisionRequest {
         record: string_field(params, "record")?,
         fields,
+        fields_json: raw_fields.map(js_json::stringify_lossless).unwrap_or_default(),
     }))
 }
 
@@ -480,7 +484,6 @@ async fn provision_browser_credential(
     signal: Option<AbortSignal>,
 ) -> Result<(), HandlerError> {
     throw_if_aborted(signal.as_ref())?;
-    let fields = js_json::to_value(&request.fields).map_err(|error| HandlerError::new(error.to_string()))?;
     let mut child = tokio::process::Command::new(AUTH_SUDO_EXECUTABLE)
         .args([
             "-u",
@@ -491,7 +494,7 @@ async fn provision_browser_credential(
         ])
         .arg(encode_node_utf8(&request.record))
         .arg("--fields-json")
-        .arg(js_json::stringify_lossless(&fields))
+        .arg(&request.fields_json)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
