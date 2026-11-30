@@ -588,6 +588,7 @@ async fn remote_session_name_lookup_filters_and_cleans_temporary_route() {
         thread_id: None,
         file_refs: None,
         target_checkpoint: None,
+        from_user: None,
         store_ref: RuntimeMailboxStoreRef {
             message_id: format!("supervisor_inspect_names_reply:{}:inspection", route_key_text(&route)).into(),
             session_path: "supervisor-mail".into(),
@@ -879,6 +880,7 @@ fn mailbox_message(message_id: &str, body: &str) -> RuntimeMailboxMessage {
         thread_id: None,
         file_refs: None,
         target_checkpoint: None,
+        from_user: None,
         store_ref: RuntimeMailboxStoreRef {
             session_path: "supervisor-mail".into(),
             message_id: message_id.into(),

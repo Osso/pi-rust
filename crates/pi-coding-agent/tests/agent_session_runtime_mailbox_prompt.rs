@@ -100,6 +100,7 @@ fn enqueue_initial_steering(env: &TestEnv, store: &Arc<MultiAgentStore>, running
             agent_id: running_id.clone(),
             message: "Continue verification".into(),
             file_refs: None,
+            from_user: None,
             target_checkpoint: None,
         },
         &AgentSteeringRuntimeBinding {

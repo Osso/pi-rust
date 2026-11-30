@@ -270,6 +270,7 @@ Rust `AgentSession::reload` now computes the same ordered selection before rebui
   `detach::pending_steer_detaches_running_tools_without_delivering_before_a_checkpoint`
   and `detach::when_waiting_steer_does_not_detach_tools_during_streaming`; the signal-wake
   target has separate coverage.
+- Re-pin `78cef9927`: user-originated steering received from the selected-agent view or RPC is stored with `fromUser: true`, delivered as the body alone, and uses `InputSource::Interactive`. Tool-originated steering keeps the coordination envelope and extension source. `agent_session_runtime_mailbox::selected_agent_steering_reaches_child_as_interactive_user_message` and `steering_delivery_marks_the_store_message_and_completes_the_agent` cover both paths; the actual-source persistence and formatter tests prove exact stored JSON and formatting.
 - Background compaction: speculative cache generated during tool turns at 70% of the
   context window, reused by the next threshold compaction, invalidated on session/model/
   prompt/settings drift. The cache snapshots branch entries and the extension runner

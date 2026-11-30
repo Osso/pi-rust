@@ -46,6 +46,7 @@ The orchestration runtime follows `extensions/agents-core/src/` at frozen `25807
 ### Agent view selection
 
 - [x] When the interactive TUI owns the agent view, `agents.select` fails with `pi.agents.select is unavailable in interactive mode; only the user can switch the agent view` and does not change the selected view. Without a user-owned interactive view, `agents.select` updates the store and returns the selected agent.
+- [x] Text entered while a child agent is selected, and RPC `steer_agent` input, reach that child as a user message containing only the text with `inputSource: "interactive"`. Tool-originated `steer_agent` continues to use a coordination envelope.
 
 ### Coordination and lifecycle
 

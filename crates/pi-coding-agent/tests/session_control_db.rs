@@ -1220,6 +1220,7 @@ fn steering_mutations_require_registered_authority() {
             body: "steer".into(),
             file_refs: None,
             from_agent_id: "supervisor".into(),
+            from_user: None,
             recipient: recipient.clone(),
             target_checkpoint: None,
             thread_id: None,

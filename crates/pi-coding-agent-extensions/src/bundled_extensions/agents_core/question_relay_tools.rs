@@ -81,6 +81,7 @@ mod delivery_lossless_tests {
                 thread_id: None,
                 file_refs: None,
                 target_checkpoint: None,
+                from_user: None,
                 store_ref: RuntimeMailboxStoreRef {
                     message_id: "answer".into(),
                     session_path: "path".into(),

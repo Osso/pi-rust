@@ -97,6 +97,12 @@ fn runtime_coordination_cases() -> Vec<Value> {
             "session-2",
             message("", None, "No sender", None),
         ),
+        mailbox_case("user-steering-is-plain-input", "session-2", {
+            let mut user_message = message("session-1", Some("main"), "Also say goodbye", None);
+            user_message["fromUser"] = json!(true);
+            user_message["fileRefs"] = json!([{"path":"/repo/notes.txt","label":"Notes"}]);
+            user_message
+        }),
         mailbox_case(
             "empty-body",
             "session-1",

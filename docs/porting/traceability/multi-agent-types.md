@@ -12,7 +12,7 @@ The type declarations were extracted by `931beffb1`; `df4a747ef` adds the litera
 | `AgentActivity`, `AgentCurrentActivity`, `AgentCurrentActivityOwner`, `AgentFileReference`, `AgentResult`, `AgentWorkerAdapter`, `AgentTranscriptMetadata`, `AgentEventStreamMetadata` | Same-named Rust record/enum; `AgentWorkerAdapter.adapter` is `AgentWorkerAdapterKind`. |
 | `AgentNode`, `AgentSnapshot`, `AgentWorktree`, `AgentModel`, `AgentAccount`, `AgentPermission`, `AgentSlot`, `AgentError` | `AgentNode`/`AgentSnapshot` and matching records. Root fields not modeled as dedicated fields remain in `AgentNode.extra`; nested spread-copy extras and key order are documented in [snapshot traceability](multi-agent-snapshots.md). |
 | `SpawnAgentInput`, `SpawnChildAgentInput`, `AttachSessionAgentInput` | `SpawnAgent`, `PrepareChildCommandInput`, and attachment input records; child/attach inputs are composed at their call boundary. |
-| `AgentMailboxMessage`, `SendSteeringInput`, `ContactParentInput`, `SendMailboxMessageInput`, `PendingLifecycleNotification` | Matching Rust records, with explicit serialization for persisted camelCase fields. |
+| `AgentMailboxMessage`, `SendSteeringInput`, `ContactParentInput`, `SendMailboxMessageInput`, `PendingLifecycleNotification` | Matching Rust records, with explicit serialization for persisted camelCase fields; `AgentMailboxMessage.from_user` and `SendSteeringInput.from_user` map the optional `fromUser` field. |
 | `AgentLifecycleNotificationInput` | `record_lifecycle_notification(agent, body, file_refs, thread_id)` receives the same fields as separate Rust arguments; Rust has no standalone record. |
 | `AgentLifecycleNotificationLifecycle`, `LIFECYCLE_NOTIFICATION_LIFECYCLES` | `LifecycleNotificationLifecycle`; the ordered completed/failed/waiting-for-input set is used by pending-notification selection. |
 | `ParentContactResult`, `MailboxMessageCommandResult`, `AgentMetadataCommandResult`, `AgentTranscriptCommandResult`, `AgentViewSelectionResult`, `ActiveAgentTargetSelectionResult` | Matching Rust result enums serialized to the same `{ ok, error, ... }` shapes and field names. The frozen operation differential compares parsed outputs. |
@@ -24,4 +24,8 @@ The type declarations were extracted by `931beffb1`; `df4a747ef` adds the litera
 
 Cross-lane scope: parent confirms ext-a owns and has landed the full explore-consultation admission/recovery/restart e2e. Storage5 closes this type/store row with marker persistence and wait behavior; it does not duplicate ext-a's runtime test.
 
-The current-pin frozen operation differential passes 1/1; the store suite passes 31/31; the marker roundtrip passes 1/1; wait tests pass 2/2. No type or serialization delta remains in this row.
+The current-pin frozen operation differential passes 1/1; the store suite passes 31/31; the marker roundtrip passes 1/1; wait tests pass 2/2.
+
+## Re-pin 78cef9927
+
+`AgentMailboxMessage.from_user` serializes in the frozen property position after `fromAgentId`; `SendSteeringInput.from_user` preserves the optional input type. `prepare_steering_message_for_lifecycle_coordinator` intentionally does not copy this field, matching the frozen store-wire oracle. The user-origin marker is persisted by `commit_multi_agent_steering_mutation`; reciprocal raw-byte proof is recorded in [session-control-db steering](session-control-db.md#multi-agent-steering-mutation).

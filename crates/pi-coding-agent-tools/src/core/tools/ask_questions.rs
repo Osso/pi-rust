@@ -336,6 +336,7 @@ mod queued_answer_reader_tests {
             body: body.into(),
             file_refs: None,
             target_checkpoint: None,
+            from_user: None,
             thread_id: None,
             store_ref: RuntimeMailboxStoreRef {
                 message_id: id.into(),

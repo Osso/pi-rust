@@ -171,6 +171,7 @@ fn not_running_notice(route: &SupervisorReplyRoute) -> RuntimeMailboxMessage {
         thread_id: None,
         file_refs: None,
         target_checkpoint: None,
+        from_user: None,
         store_ref: RuntimeMailboxStoreRef {
             session_path: "supervisor-mail".into(),
             message_id: format!("supervisor_request:{route_key}-not-running").into(),

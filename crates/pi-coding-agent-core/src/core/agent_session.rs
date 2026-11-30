@@ -3070,13 +3070,18 @@ impl AgentSession {
             .collect::<Result<Vec<_>, _>>()
             .map_err(error)?;
         let prompt = JsString::join(formatted, "\n\n");
+        let source = if prompt_messages.iter().all(|message| message.from_user == Some(true)) {
+            InputSource::Interactive
+        } else {
+            InputSource::Extension
+        };
         if mode == MailboxDeliveryMode::Steer {
-            let message = runtime_mailbox_user_message(&prompt, &[], Some(InputSource::Extension));
+            let message = runtime_mailbox_user_message(&prompt, &[], Some(source));
             self.steer_agent(message.clone());
             self.accept_runtime_mailbox_messages(&prompt_messages, Some(&message))?;
             return Ok(true);
         }
-        self.prompt_mailbox_messages(&prompt, &prompt_messages, guard, drain_guard)
+        self.prompt_mailbox_messages(&prompt, &prompt_messages, source, guard, drain_guard)
             .await
     }
 
@@ -3099,6 +3104,7 @@ impl AgentSession {
         &self,
         prompt: &JsString,
         messages: &[RuntimeMailboxMessage],
+        source: InputSource,
         guard: Option<tokio::sync::MutexGuard<'_, ()>>,
         drain_guard: tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<bool, AgentSessionError> {
@@ -3110,7 +3116,7 @@ impl AgentSession {
             &JsString::from(prompt),
             PromptOptions {
                 expand_prompt_templates: Some(false),
-                source: Some(InputSource::Extension),
+                source: Some(source),
                 ..Default::default()
             },
             guard,

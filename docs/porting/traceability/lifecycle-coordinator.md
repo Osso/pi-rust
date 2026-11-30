@@ -20,7 +20,7 @@ options, mirroring the TS constructor.
 | `AcquireAttachedRuntimeCommandResult` | `AcquireAttachedRuntimeOwnershipResult` | `acquires_attached_runtime_ownership_and_advances_revision` |
 | `OwnedLifecycleCommandInput` | `OwnedLifecycleCommandInput` | terminal/cancellation tests |
 | `SteeringDeliveryCommandInput` | `SteeringDeliveryCommandInput` | `acknowledge_steering_delivery` |
-| `SteeringCommandInput` | `SteeringCommandInput` | `steering_commands_require_registered_sender_and_recipient_listeners` |
+| `SteeringCommandInput` | `SteeringCommandInput`, including optional `from_user` | `steering_commands_require_registered_sender_and_recipient_listeners`; `repin_storage_control_steering::steering_mutation_persists_source_equivalent_optional_message_fields`
 | `SteeringCommandResult` | `SteeringCommandResult` | same |
 | `DetachedCancellationCommandInput` | `DetachedCancellationCommandInput` | `requests_detached_cancellation_and_enqueues_the_runner_command` |
 | `LifecycleCommandResult` | `LifecycleCommandResult` | terminal mutation tests |
@@ -57,6 +57,10 @@ options, mirroring the TS constructor.
 - VERIFIED (Rust caller search before removal): `finalize_child` is the only remaining terminal-finalization entry point and still requires the current process identity.
 - VERIFIED (pinned diffs `7d8a67bb8` and `8e575cf8a`): the other changes inline child snapshot/persistence helpers and restore default arguments; they do not add or remove an observable branch. No TypeScript tests changed for this row.
 - VERIFIED (Rust): `cargo test -p pi-coding-agent --test suite_core_3 lifecycle_coordinator::` passes 28/28, and `cargo clippy -p pi-coding-agent-storage --all-targets --no-deps -- -D warnings` passes.
+
+## Re-pin 78cef9927
+
+`SteeringCommandInput.from_user` carries only the selected-agent/RPC user-origin marker into `CommitMultiAgentSteeringMutationInput`. The native mutation persists the optional literal-true field in the same canonical mailbox JSON as frozen TypeScript; reciprocal source/Rust storage proof is in [session control DB](session-control-db.md#multi-agent-steering-mutation).
 
 ## Branches
 

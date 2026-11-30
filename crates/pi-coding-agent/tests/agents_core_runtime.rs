@@ -2480,6 +2480,7 @@ async fn steering_requests_reject_unknown_agents() {
             agent_id: "missing".to_owned().into(),
             message: "hello".to_owned().into(),
             file_refs: None,
+            from_user: None,
             target_checkpoint: None,
         },
         &AgentSteeringRuntimeBinding {
