@@ -303,6 +303,100 @@ fn resume_flag_opens_the_session_picker_and_cancels_with_escape() {
 }
 
 #[test]
+fn closing_resume_does_not_abandon_a_confirmed_deletion() {
+    use pi_coding_agent::core::session_control_db::{
+        get_control_db_path, read_session_metadata, write_session_metadata,
+    };
+    use pi_coding_agent::core::session_manager::get_default_session_dir;
+    use serde_json::json;
+
+    let fixture = fixture();
+    let cwd = JsString::from(fixture.work.to_str().unwrap());
+    let agent_dir = JsString::from(fixture.agent_dir.to_str().unwrap());
+    let session_dir = get_default_session_dir(&cwd, Some(&agent_dir)).unwrap();
+    let file = Path::new(&encode_node_utf8(&session_dir)).join("held-deletion.jsonl");
+    let header =
+        json!({"type":"session","version":3,"id":"held-deletion","timestamp":"2026-10-23T00:00:00.000Z","cwd":cwd});
+    let message = json!({"type":"message","id":"m1","parentId":null,"timestamp":"2026-10-23T00:00:01.000Z","message":{"role":"user","content":"Held deletion fixture","timestamp":1}});
+    std::fs::write(&file, format!("{header}\n{message}\n")).unwrap();
+    let db = get_control_db_path(fixture.state_dir.to_str().unwrap());
+    let path = JsString::from(file.to_str().unwrap());
+    write_session_metadata(
+        &db,
+        &serde_json::from_value(json!({
+            "sessionPath": path, "id": "held-deletion", "cwd": cwd,
+            "createdAt": "2026-10-23T00:00:00.000Z", "modifiedAt": "2026-10-23T00:00:01.000Z",
+            "messageCount": 1, "firstMessage": "Held deletion fixture"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let bin = fixture._temp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let started = fixture._temp.path().join("trash-started");
+    let release = fixture._temp.path().join("trash-release");
+    write_executable_script(
+        &bin.join("trash"),
+        r"#!/usr/bin/python3
+import os, sys, time
+from pathlib import Path
+Path(os.environ['TRASH_STARTED']).write_text(str(os.getpid()))
+release = Path(os.environ['TRASH_RELEASE'])
+deadline = time.monotonic() + 30
+while not release.exists():
+    if time.monotonic() >= deadline:
+        sys.exit(1)
+    time.sleep(0.01)
+for path in sys.argv[2:]:
+    os.unlink(path)
+",
+    );
+    let mut environment = agent_environment(&fixture);
+    environment.extend([
+        (
+            "PATH".into(),
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        ),
+        ("TRASH_STARTED".into(), started.display().to_string()),
+        ("TRASH_RELEASE".into(), release.display().to_string()),
+    ]);
+    let mut child = crate::shared_pty::spawn(Path::new(env!("CARGO_BIN_EXE_pi")), &[], &environment, &fixture.work);
+    let timeout = Duration::from_secs(20);
+    child.wait_for("to show full startup help and loaded resources.", timeout);
+    std::thread::sleep(Duration::from_millis(150));
+    child.write_input("/resume\r");
+    child.wait_for("Held deletion fixture", timeout);
+    child.write_input("\x04");
+    child.wait_for("Delete session?", timeout);
+    child.write_input("\r");
+    wait_for_pidfile(&started);
+
+    child.write_input(ESCAPE);
+    std::thread::sleep(Duration::from_millis(150));
+    child.write_input("/session\r");
+    child.wait_for("Session Info", timeout);
+    assert!(file.exists(), "trash must still be pending when the selector closes");
+    assert!(read_session_metadata(&db, &path).unwrap().is_some());
+
+    std::fs::write(&release, "release").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while file.exists() || read_session_metadata(&db, &path).unwrap().is_some() {
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!file.exists(), "trash must finish removing the transcript");
+    assert!(
+        read_session_metadata(&db, &path).unwrap().is_none(),
+        "metadata must be removed even after /resume closes"
+    );
+    child.write_input("/quit\r");
+    assert_eq!(child.wait(timeout), 0, "{}", child.output());
+}
+
+#[test]
 fn first_time_setup_persists_theme_and_analytics() {
     let fixture = fixture();
     let mut environment = base_environment(&fixture);
