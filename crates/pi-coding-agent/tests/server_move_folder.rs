@@ -109,9 +109,9 @@ async fn missing_folder_and_unpublished_git_work_follow_the_move_plan() {
 
 #[tokio::test]
 async fn clean_repository_and_worktree_are_cloned_to_the_target_root() {
-    let target_root = PathBuf::from(
-        std::env::var("PI_SERVER_MOVE_TARGET_ROOT").expect("target root is set for this integration test"),
-    );
+    let target_root_parent = tempfile::tempdir().expect("target root parent");
+    let target_root = target_root_parent.path().join("target");
+    pi_js_compat::process_env::set("PI_SERVER_MOVE_TARGET_ROOT", &path_text(&target_root));
     if target_root.exists() {
         std::fs::remove_dir_all(&target_root).expect("clear target root");
     }
