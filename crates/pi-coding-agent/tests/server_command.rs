@@ -1132,10 +1132,13 @@ async fn list_questions_merges_local_and_cached_spoke_summaries() {
         &native_state.path().display().to_string(),
     );
     assert_eq!(actual, expected);
+    assert_questions_subscription(&client);
+}
+
+fn assert_questions_subscription(client: &Arc<Mutex<Client>>) {
+    let client = client.lock().expect("client lock");
     assert!(
         client
-            .lock()
-            .expect("client lock")
             .subscriptions
             .lock()
             .expect("subscriptions lock")
