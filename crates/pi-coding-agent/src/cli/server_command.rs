@@ -185,4 +185,7 @@ pub struct Worker {
     pub stderr: JsString,
     /// Remote tool worker, excluded from ordinary session listings and restart ownership.
     pub tool_session: bool,
+    /// A spawn failure not yet reported. Node's stdin still accepts the first write, so the
+    /// first command is answered by the exit response that carries `spawn <file> <code>`.
+    pub spawn_error: bool,
 }

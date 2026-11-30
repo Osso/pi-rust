@@ -219,6 +219,9 @@ pub(super) async fn rpc_command_until_exit(worker: &SharedWorker, command: JsObj
 async fn send_rpc_command(worker: &SharedWorker, mut command: JsObject, until_exit: bool) -> Result<JsValue, JsString> {
     let (id, receiver, unbounded) = {
         let mut worker = worker.lock().expect("worker state lock");
+        if std::mem::take(&mut worker.spawn_error) {
+            return Ok(worker_exit_response(&worker.stderr));
+        }
         worker.request_number = worker.request_number.wrapping_add(1);
         let id = pi_js_compat::js_format!("server-{}", worker.request_number);
         let unbounded = until_exit
@@ -427,7 +430,11 @@ async fn spawn_worker_command(
         .stderr(std::process::Stdio::piped());
     let mut child = match command.spawn() {
         Ok(child) => child,
-        Err(error) => return failed_worker(cwd, name, JsString::from(error.to_string())),
+        Err(error) => {
+            let program = JsString::from(command.as_std().get_program().to_string_lossy().as_ref());
+            let message = pi_js_compat::node_fs::node_spawn_error_record(&error, &program).message;
+            return failed_worker(cwd, name, message);
+        }
     };
     let stdout = take_worker_stdout(&mut child)?;
     let stdin = child.stdin.take();
@@ -484,6 +491,7 @@ fn failed_worker(cwd: JsString, name: Option<JsString>, error: JsString) -> Resu
     let (terminate, _termination) = oneshot::channel();
     let child_control = Arc::new(WorkerProcess::new(terminate, exit_receiver));
     let worker = build_worker_state(cwd, name, runtime_instance_id, Some(child_control), None, error);
+    worker.lock().expect("worker state lock").spawn_error = true;
     spawn_exit_watcher(None, Arc::clone(&worker), exited);
     Ok(worker)
 }
@@ -512,6 +520,7 @@ fn build_worker_state(
         answered_direct_questions: IndexMap::<JsString, AnsweredDirectQuestion>::new(),
         stderr,
         tool_session: false,
+        spawn_error: false,
     }))
 }
 
@@ -586,17 +595,22 @@ fn spawn_exit_watcher(
         };
         let mut worker = worker.lock().expect("worker state lock");
         worker.stdin = None;
-        let response = JsValue::object([
-            ("type", JsValue::String("response".into())),
-            ("command", JsValue::String("get_state".into())),
-            ("success", JsValue::Bool(false)),
-            ("error", JsValue::String(worker.stderr.clone())),
-        ]);
+        let response = worker_exit_response(&worker.stderr);
         for (_, pending) in std::mem::take(&mut worker.pending) {
             let _ = pending.send(response.clone());
         }
         let _ = exited.send(status);
     });
+}
+
+/// The response every pending command gets when its worker exits.
+fn worker_exit_response(stderr: &JsString) -> JsValue {
+    JsValue::object([
+        ("type", JsValue::String("response".into())),
+        ("command", JsValue::String("get_state".into())),
+        ("success", JsValue::Bool(false)),
+        ("error", JsValue::String(stderr.clone())),
+    ])
 }
 
 fn append_worker_stderr(worker: &mut Worker, text: &str) {
@@ -671,6 +685,28 @@ mod tests {
         spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None)
             .await
             .expect("fixture worker starts")
+    }
+
+    #[tokio::test]
+    async fn a_failed_spawn_answers_the_first_command_with_the_node_spawn_error() {
+        let cwd = std::env::current_dir().expect("test current directory");
+        let mut command = Command::new("/pi-missing-worker");
+        command.current_dir(&cwd);
+        let worker = spawn_worker_command(&mut command, JsString::from(cwd.display().to_string()), None)
+            .await
+            .expect("a failed spawn still yields a worker");
+        let response = rpc_command(&worker, rpc_frame("get_state"))
+            .await
+            .expect("exit response");
+        assert_eq!(response.get("success"), Some(&JsValue::Bool(false)));
+        assert_eq!(
+            response.get("error"),
+            Some(&JsValue::String("spawn /pi-missing-worker ENOENT".into()))
+        );
+        assert_eq!(
+            rpc_command(&worker, rpc_frame("get_state")).await,
+            Err(JsString::from("RPC worker stdin is closed"))
+        );
     }
 
     async fn attach_event_client(worker: &SharedWorker) -> oneshot::Receiver<JsValue> {
