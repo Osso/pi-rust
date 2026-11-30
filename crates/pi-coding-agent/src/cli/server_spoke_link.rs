@@ -302,10 +302,7 @@ fn open_link_relay(link: &mut SpokeLinkState, hello: &JsObject, writer: &FrameWr
             link.relay = Some(relay);
             let writer = writer.clone();
             link.requester.open(Arc::new(move |frame| {
-                let _ = writer.enqueue(&JsValue::object([
-                    ("type", JsValue::String("link_request".into())),
-                    ("frame", frame),
-                ]));
+                let _ = writer.enqueue(&frame);
             }));
             ControlFlow::Continue(())
         }
