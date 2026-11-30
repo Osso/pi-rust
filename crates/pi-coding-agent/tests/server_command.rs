@@ -1466,8 +1466,11 @@ async fn archived_session_listing_omits_empty_and_resident_sessions() {
     let actual = run_command(frame, None).await;
     assert_eq!(actual, expected);
     let value: Value = serde_json::from_str(&actual).expect("decode archived list response");
-    assert_eq!(value["data"]["sessions"].as_array().unwrap().len(), 1);
-    assert_eq!(value["data"]["sessions"][0]["sessionId"], "archived-session");
+    assert_eq!(value["responses"][0]["data"]["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        value["responses"][0]["data"]["sessions"][0]["sessionId"],
+        "archived-session"
+    );
 }
 
 fn assert_admin_metadata(
