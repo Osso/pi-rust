@@ -1303,3 +1303,33 @@ fn cli_thinking_without_a_model_is_not_saved_to_the_session() {
         .collect();
     assert!(levels.iter().all(Option::is_none), "{levels:?} {}", output.stderr);
 }
+
+/// `pi install` records the package in settings.json before the process exits (frozen Node keeps
+/// running until the queued settings write finishes). The write used to race process exit and was
+/// lost in about a third of runs, so repeat the install.
+#[test]
+fn install_persists_the_package_before_exit() {
+    for attempt in 0..12 {
+        let root = tempfile::tempdir().expect("temp dir");
+        let package = root.path().join("pkg");
+        std::fs::create_dir_all(package.join("extensions")).expect("package dir");
+        std::fs::write(package.join("package.json"), r#"{"name":"demo","version":"1.0.0"}"#).expect("manifest");
+        let cwd = root.path().join("cwd");
+        std::fs::create_dir_all(&cwd).expect("cwd");
+        let agent_dir = root.path().join("agent");
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+            .arg("install")
+            .arg(&package)
+            .current_dir(&cwd)
+            .env("HOME", root.path())
+            .env("PI_CODING_AGENT_DIR", &agent_dir)
+            .env("PI_OFFLINE", "1")
+            .output()
+            .expect("run pi install");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let settings = std::fs::read_to_string(agent_dir.join("settings.json"))
+            .unwrap_or_else(|error| panic!("attempt {attempt}: settings.json missing: {error}"));
+        let settings: serde_json::Value = serde_json::from_str(&settings).expect("settings JSON");
+        assert_eq!(settings["packages"], serde_json::json!(["../pkg"]), "attempt {attempt}");
+    }
+}

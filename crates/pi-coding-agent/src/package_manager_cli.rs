@@ -1225,6 +1225,9 @@ pub async fn execute_package_command(
         }
         PackageAction::Config => {}
     }
+    // Node stays alive until queued settings writes finish; the detached drain worker does not
+    // keep this process alive, so settle the queue before the command returns.
+    settings.store.with(SettingsManager::flush);
     Ok(Some(outcome))
 }
 
