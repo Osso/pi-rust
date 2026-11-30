@@ -395,15 +395,9 @@ fn column_widths(rows: &[Vec<JsString>], width: usize) -> Vec<usize> {
     let mut widths = (0..HEADERS.len())
         .map(|column| widest(rows, column))
         .collect::<Vec<_>>();
-    widths[SESSION_COLUMN] = widths[SESSION_COLUMN]
-        .min((content as f64 * 0.2).floor() as usize)
-        .max(8);
-    widths[SOURCE_COLUMN] = widths[SOURCE_COLUMN]
-        .min((content as f64 * 0.12).floor() as usize)
-        .max(10);
-    widths[ANSWER_COLUMN] = widths[ANSWER_COLUMN]
-        .min((content as f64 * 0.2).floor() as usize)
-        .max(8);
+    widths[SESSION_COLUMN] = widths[SESSION_COLUMN].min(((content as f64 * 0.2).floor() as usize).max(8));
+    widths[SOURCE_COLUMN] = widths[SOURCE_COLUMN].min(((content as f64 * 0.12).floor() as usize).max(10));
+    widths[ANSWER_COLUMN] = widths[ANSWER_COLUMN].min(((content as f64 * 0.2).floor() as usize).max(8));
     let others = widths
         .iter()
         .enumerate()
@@ -521,6 +515,19 @@ mod tests {
                 "A missing lockfile."
             ]
         );
+    }
+
+    #[test]
+    fn short_capped_columns_keep_their_content_width() {
+        let mut rows = vec![HEADERS.iter().map(|header| JsString::from(*header)).collect::<Vec<_>>()];
+        rows.push(
+            ["u1", "you →", "open", "now", "Build", "Why did CI fail?", "", ""]
+                .into_iter()
+                .map(JsString::from)
+                .collect(),
+        );
+        let widths = column_widths(&rows, 100);
+        assert_eq!(widths, [3, 5, 5, 3, 7, 48, 6, 6]);
     }
 
     #[test]

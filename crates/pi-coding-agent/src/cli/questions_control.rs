@@ -129,7 +129,7 @@ fn ask_question(
     args: &[String],
     dependencies: &dyn ControlCommandDependencies,
 ) -> Result<(), CallbackError> {
-    let Some(session_id) = args.first() else {
+    let Some(session_id) = args.first().filter(|session_id| !session_id.is_empty()) else {
         return Err(CallbackError::new("Missing session ID."));
     };
     let mut words = args[1..].to_vec();
@@ -432,6 +432,26 @@ mod tests {
         assert!(output.stdout.lock().unwrap().ends_with("revised a1\n"));
 
         assert_question_follow_up_delivery(&center, &output);
+    }
+
+    #[test]
+    fn ask_rejects_an_empty_session_id_before_storing_the_question() {
+        let directory = tempfile::tempdir().unwrap();
+        let center = QuestionCenter {
+            control_db_path: directory
+                .path()
+                .join("control.sqlite")
+                .to_string_lossy()
+                .into_owned()
+                .into(),
+            supervisor_session_id: None,
+        };
+        let output = Output::default();
+        let error =
+            run_question_action(&center, &["ask".into(), String::new(), "Status?".into()], &output).unwrap_err();
+        assert_eq!(error.message, "Missing session ID.");
+        assert!(output.stdout.lock().unwrap().is_empty());
+        assert!(list_question_entries(&center).unwrap().is_empty());
     }
 
     fn assert_question_follow_up_delivery(center: &QuestionCenter, output: &Output) {
