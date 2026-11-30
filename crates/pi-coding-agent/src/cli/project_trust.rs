@@ -184,7 +184,7 @@ impl ExtensionUiContext for ProjectTrustUi {
         if self.mode == AppMode::Interactive {
             return Ok(());
         }
-        let chalk = Chalk::stderr();
+        let chalk = Chalk::stdout();
         let colored = match notify_type.unwrap_or(NotifyType::Info) {
             NotifyType::Error => chalk.red(message),
             NotifyType::Warning => chalk.yellow(message),

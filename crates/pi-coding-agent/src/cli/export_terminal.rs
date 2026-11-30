@@ -39,15 +39,7 @@ fn read_terminal_export_settings() -> Result<SettingsManager, CallbackError> {
 }
 
 pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError> {
-    for diagnostic in &parsed.diagnostics {
-        let prefix = if diagnostic.kind == DiagnosticType::Error {
-            "Error"
-        } else {
-            "Warning"
-        };
-        writeln!(std::io::stderr(), "{prefix}: {}", diagnostic.message)
-            .map_err(|error| CallbackError::from(error.to_string()))?;
-    }
+    crate::modes::runtime_diagnostics::write_argument_diagnostics_to_stderr(&parsed.diagnostics);
     if parsed
         .diagnostics
         .iter()

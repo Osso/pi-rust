@@ -449,7 +449,7 @@ pub fn handle_package_command(args: &[JsString]) -> Option<CommandOutcome> {
         outcome.stdout.push(package_command_help(options.command));
         return Some(outcome);
     }
-    let chalk_stderr = Chalk::stderr();
+    let chalk_stderr = Chalk::stdout();
     let usage = package_command_usage(options.command);
 
     if let Some(invalid_option) = &options.invalid_option {
@@ -598,7 +598,7 @@ pub fn format_package_list(packages: &[crate::core::package_manager::ConfiguredP
 
 /// `reportProjectTrustWarnings`.
 pub fn report_project_trust_warnings(warnings: &[JsString]) -> Vec<JsString> {
-    let chalk = Chalk::stderr();
+    let chalk = Chalk::stdout();
     warnings
         .iter()
         .map(|warning| chalk.yellow(&pi_js_compat::js_format!("Warning: {}", warning)))
@@ -779,7 +779,7 @@ pub async fn create_command_settings_manager(
 /// `reportSettingsErrors`.
 pub fn report_settings_errors(store: &Arc<SettingsManagerStore>, context: &str) -> Vec<JsString> {
     let errors = store.with(|manager| manager.drain_errors());
-    let chalk = Chalk::stderr();
+    let chalk = Chalk::stdout();
     let mut lines = Vec::new();
     for error in errors {
         lines.push(chalk.yellow(
@@ -791,7 +791,7 @@ pub fn report_settings_errors(store: &Arc<SettingsManagerStore>, context: &str) 
 
 /// `reportProjectTrustWarnings`.
 pub fn report_project_trust_warnings_lines(warnings: &[JsString]) -> Vec<JsString> {
-    let chalk = Chalk::stderr();
+    let chalk = Chalk::stdout();
     warnings
         .iter()
         .map(|warning| chalk.yellow(&pi_js_compat::js_format!("Warning: {}", warning)))
@@ -910,7 +910,7 @@ pub fn self_update_unavailable_lines(
 
 /// `printSelfUpdateFallback` stderr line.
 pub fn self_update_fallback_line(command: &config::SelfUpdateCommand) -> JsString {
-    Chalk::stderr().dim(&pi_js_compat::js_format!(
+    Chalk::stdout().dim(&pi_js_compat::js_format!(
         "If this keeps failing, run this command yourself: {}",
         command.display
     ))
@@ -918,7 +918,7 @@ pub fn self_update_fallback_line(command: &config::SelfUpdateCommand) -> JsStrin
 
 /// `printPnpmSelfUpdateMetadataHint` stderr lines.
 pub fn pnpm_self_update_metadata_hint_lines() -> Vec<JsString> {
-    let chalk = Chalk::stderr();
+    let chalk = Chalk::stdout();
     vec![
         chalk.yellow("If pnpm reports missing package versions, its cached registry metadata may be stale."),
         chalk.yellow(&pi_js_compat::js_format!(
@@ -1136,7 +1136,7 @@ pub async fn execute_package_command(
         return Ok(Some(outcome));
     };
     let chalk_out = Chalk::stdout();
-    let chalk_err = Chalk::stderr();
+    let chalk_err = Chalk::stdout();
 
     let cwd = effects.cwd();
     let agent_dir = effects.agent_dir();
@@ -1301,7 +1301,7 @@ fn drain_progress(lines: &Arc<Mutex<Vec<JsString>>>) -> Vec<JsString> {
 fn package_error(outcome: &mut CommandOutcome, message: &JsString) {
     outcome
         .stderr
-        .push(Chalk::stderr().red(&pi_js_compat::js_format!("Error: {}", message)));
+        .push(Chalk::stdout().red(&pi_js_compat::js_format!("Error: {}", message)));
     outcome.exit_code = Some(1);
 }
 
@@ -1313,7 +1313,7 @@ async fn run_self_update_target(
     npm_command: Option<&[JsString]>,
 ) -> Result<(), JsString> {
     let chalk_out = Chalk::stdout();
-    let chalk_err = Chalk::stderr();
+    let chalk_err = Chalk::stdout();
     let current_version = config::package_config().version.clone();
     let release = match effects.latest_release().await {
         Ok(release) => release,

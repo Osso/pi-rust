@@ -333,7 +333,7 @@ async fn install_failure_prints_the_error_and_sets_exit_code() {
         .expect("install is handled");
 
     assert!(outcome.stdout.is_empty());
-    assert_eq!(outcome.stderr, vec![Chalk::stderr().red("Error: network down")]);
+    assert_eq!(outcome.stderr, vec![Chalk::stdout().red("Error: network down")]);
     assert_eq!(outcome.exit_code, Some(1));
 }
 
@@ -352,7 +352,7 @@ async fn local_writes_require_trust() {
 
     assert_eq!(
         outcome.stderr,
-        vec![Chalk::stderr().red("Project is not trusted. Use --approve to modify local package config.")]
+        vec![Chalk::stdout().red("Project is not trusted. Use --approve to modify local package config.")]
     );
     assert_eq!(outcome.exit_code, Some(1));
     assert!(effects.calls().is_empty());
@@ -388,7 +388,7 @@ async fn remove_reports_missing_packages() {
 
     assert_eq!(
         outcome.stderr,
-        vec![Chalk::stderr().red("No matching package found for npm:x")]
+        vec![Chalk::stdout().red("No matching package found for npm:x")]
     );
     assert_eq!(outcome.exit_code, Some(1));
 }
@@ -551,8 +551,8 @@ async fn self_update_failure_prints_the_fallback_hint() {
     assert_eq!(
         outcome.stderr,
         vec![
-            Chalk::stderr().red("Error: bun install -g exited with code 1"),
-            Chalk::stderr().dim(
+            Chalk::stdout().red("Error: bun install -g exited with code 1"),
+            Chalk::stdout().dim(
                 "If this keeps failing, run this command yourself: bun install -g --ignore-scripts --minimum-release-age=0 @earendil-works/pi-coding-agent@9.9.9"
             ),
         ]
@@ -603,7 +603,7 @@ async fn release_lookup_failure_sets_exit_code() {
 
     assert_eq!(
         outcome.stderr,
-        vec![Chalk::stderr().red("Error: Could not determine latest pi version.")]
+        vec![Chalk::stdout().red("Error: Could not determine latest pi version.")]
     );
     assert_eq!(outcome.exit_code, Some(1));
 }
@@ -734,7 +734,7 @@ async fn extension_load_errors_become_trust_warnings() {
         outcome
             .stderr
             .iter()
-            .any(|line| line == &Chalk::stderr().yellow("Warning: Failed to load extension \"/ext/broken.ts\": boom")),
+            .any(|line| line == &Chalk::stdout().yellow("Warning: Failed to load extension \"/ext/broken.ts\": boom")),
         "{:?}",
         outcome.stderr
     );
@@ -871,7 +871,7 @@ fn self_update_helpers_render_the_expected_lines() {
     };
     assert_eq!(
         self_update_fallback_line(&command),
-        Chalk::stderr().dim("If this keeps failing, run this command yourself: bun install")
+        Chalk::stdout().dim("If this keeps failing, run this command yourself: bun install")
     );
     let hints = pnpm_self_update_metadata_hint_lines();
     assert_eq!(hints.len(), 2);
@@ -949,7 +949,7 @@ async fn list_failure_is_reported_as_a_package_error() {
     assert_eq!(outcome.exit_code, Some(1));
     assert_eq!(
         outcome.stderr,
-        vec![Chalk::stderr().red(&(JsString::from("Error: ") + error))]
+        vec![Chalk::stdout().red(&(JsString::from("Error: ") + error))]
     );
 }
 
@@ -996,7 +996,7 @@ async fn self_update_uses_global_npm_command_not_project_override() {
 fn report_project_trust_warnings_are_yellow() {
     assert_eq!(
         report_project_trust_warnings_lines(&["a".to_owned().into()]),
-        vec![Chalk::stderr().yellow("Warning: a")]
+        vec![Chalk::stdout().yellow("Warning: a")]
     );
 }
 
@@ -1005,12 +1005,12 @@ fn empty_package_arguments_follow_frozen_truthiness() {
     use pi_coding_agent::package_manager_cli::handle_package_command;
     let missing = handle_package_command(&args(&["install", ""])).unwrap();
     assert_eq!(missing.exit_code, Some(1));
-    assert_eq!(missing.stderr[0], Chalk::stderr().red("Missing install source."));
+    assert_eq!(missing.stderr[0], Chalk::stdout().red("Missing install source."));
     let extension = handle_package_command(&args(&["update", "--extension", ""])).unwrap();
     assert_eq!(extension.exit_code, Some(1));
     assert_eq!(
         extension.stderr[0],
-        Chalk::stderr().red("Missing value for --extension.")
+        Chalk::stdout().red("Missing value for --extension.")
     );
     let next = handle_package_command(&args(&["install", "", "./fixture"])).unwrap();
     assert_eq!(next.exit_code, None);

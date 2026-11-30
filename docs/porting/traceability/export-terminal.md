@@ -22,3 +22,4 @@ Whole-module audit closed 2026-10-25. Current commands and revisions: [extension
 No source delta or dependency added. Gap: adversarial malformed message/header shapes, exceptional stdio/OS failures and numeric extremes outside the existing safe-integer check are outside the realistic-input parity bar. CLI argv retains its existing scalar parser; saved human text remains UTF-16 until stdout encoding.
 
 Bug hunt 2026-11-30: terminal export treats an empty `--session-dir` or `PI_CODING_AGENT_SESSION_DIR` as absent (frozen falsy check) by reusing the startup session-directory chooser. Proof: empty-environment case in `terminal_export_id_directory_precedence_and_compacted_projection_match_frozen`.
+- Bug-hunt fix (w31): argument diagnostics go through `writeDiagnosticsToStderr` (colored); test `argument_errors_are_colored_by_the_stdout_terminal`.

@@ -44,11 +44,11 @@ fn main() -> ExitCode {
         return match pi_coding_agent::internal_runner::run_internal_pyrun_session_proxy(&args) {
             Some(Ok(())) => ExitCode::SUCCESS,
             Some(Err(error)) => {
-                console_error(Chalk::stderr().red(format!("Error: {}", encode_node_utf8(&error))));
+                console_error(Chalk::stdout().red(format!("Error: {}", encode_node_utf8(&error))));
                 exit_code(1)
             }
             None => {
-                console_error(Chalk::stderr().red("Error: Pyrun session proxy dispatch failed".to_owned()));
+                console_error(Chalk::stdout().red("Error: Pyrun session proxy dispatch failed".to_owned()));
                 exit_code(1)
             }
         };
@@ -56,7 +56,7 @@ fn main() -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
-            console_error(Chalk::stderr().red(format!("Error: {error}")));
+            console_error(Chalk::stdout().red(format!("Error: {error}")));
             return exit_code(1);
         }
     };
@@ -71,7 +71,7 @@ async fn run_cli(args: Vec<String>) -> ExitCode {
     match run_cli_entry(&args, &CliDetachedRunnerHost, main).await {
         Ok(code) => exit_code(code),
         Err(message) => {
-            console_error(Chalk::stderr().red(format!("Error: {message}")));
+            console_error(Chalk::stdout().red(format!("Error: {message}")));
             exit_code(1)
         }
     }

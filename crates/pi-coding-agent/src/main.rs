@@ -1300,7 +1300,7 @@ pub fn validate_fork_flags(parsed: &Args) -> Result<(), MainExit> {
     let Some(message) = fork_flag_conflict(parsed) else {
         return Ok(());
     };
-    console_error(Chalk::stderr().red(&message));
+    console_error(Chalk::stdout().red(&message));
     Err(MainExit(1))
 }
 
@@ -1310,11 +1310,11 @@ pub fn validate_session_id_flags(parsed: &Args) -> Result<(), MainExit> {
         return Ok(());
     };
     if let Some(message) = session_id_flag_conflict(parsed) {
-        console_error(Chalk::stderr().red(&message));
+        console_error(Chalk::stdout().red(&message));
         return Err(MainExit(1));
     }
     if let Err(error) = assert_valid_session_id(&session_id.into()) {
-        console_error(Chalk::stderr().red(js_format!("Error: {}", error.message())));
+        console_error(Chalk::stdout().red(js_format!("Error: {}", error.message())));
         return Err(MainExit(1));
     }
     Ok(())
@@ -1333,7 +1333,7 @@ where
     match action().await {
         Ok(()) => 0,
         Err(message) => {
-            console_error(Chalk::stderr().red(js_format!("Error: {}", message)));
+            console_error(Chalk::stdout().red(js_format!("Error: {}", message)));
             1
         }
     }
@@ -1372,7 +1372,7 @@ where
                     .to_lowercase()
                     .starts_with("setrawmode failed with errno:");
             if raw_mode_failure {
-                console_error(Chalk::stderr().red(js_format!("Error: {}", error.message)));
+                console_error(Chalk::stdout().red(js_format!("Error: {}", error.message)));
                 if let Some(on_terminal_error) = on_terminal_error {
                     on_terminal_error();
                 }
@@ -1387,7 +1387,7 @@ where
 }
 
 fn report_session_error(error: &SessionManagerError) -> MainFailure {
-    console_error(Chalk::stderr().red(js_format!("Error: {}", error.message())));
+    console_error(Chalk::stdout().red(js_format!("Error: {}", error.message())));
     MainFailure::Exit(MainExit(1))
 }
 
@@ -1400,7 +1400,7 @@ fn open_session_or_exit(
 ) -> MainResult<SessionManager> {
     let transcript_path = crate::core::session_transcript::read_session_transcript_path(path);
     if require_transcript && !Path::new(&encode_node_utf8(&transcript_path)).exists() {
-        console_error(Chalk::stderr().red(js_format!("Error: Session transcript is missing: {}", path)));
+        console_error(Chalk::stdout().red(js_format!("Error: Session transcript is missing: {}", path)));
         return Err(MainExit(1).into());
     }
     let restored = match control_db_path {
@@ -1547,12 +1547,12 @@ pub async fn create_session_manager(
             && let Ok(Some(ResolvedSession::Local(_))) =
                 find_local_session_by_exact_id(session_id, cwd, session_dir, control_db_path)
         {
-            console_error(Chalk::stderr().red(js_format!("Session already exists with id '{}'", session_id)));
+            console_error(Chalk::stdout().red(js_format!("Session already exists with id '{}'", session_id)));
             return Err(MainExit(1).into());
         }
 
         let resolved = resolve_session_path(&fork, cwd, session_dir, control_db_path).map_err(|error| {
-            console_error(Chalk::stderr().red(js_format!("Error: {}", error)));
+            console_error(Chalk::stdout().red(js_format!("Error: {}", error)));
             MainExit(1)
         })?;
 
@@ -1561,7 +1561,7 @@ pub async fn create_session_manager(
                 fork_session_or_exit(&path, cwd, session_dir, session_id.as_ref())
             }
             ResolvedSession::NotFound(arg) => {
-                console_error(Chalk::stderr().red(js_format!("No session found matching '{}'", arg)));
+                console_error(Chalk::stdout().red(js_format!("No session found matching '{}'", arg)));
                 Err(MainExit(1).into())
             }
         };
@@ -1569,7 +1569,7 @@ pub async fn create_session_manager(
 
     if let Some(session) = parsed.session.clone().filter(|session| !session.is_empty()) {
         let resolved = resolve_session_path(&session, cwd, session_dir, control_db_path).map_err(|error| {
-            console_error(Chalk::stderr().red(js_format!("Error: {}", error)));
+            console_error(Chalk::stdout().red(js_format!("Error: {}", error)));
             MainExit(1)
         })?;
 
@@ -1579,7 +1579,7 @@ pub async fn create_session_manager(
                 open_session_or_exit(&path, cwd, session_dir, control_db_path, true)
             }
             ResolvedSession::NotFound(arg) => {
-                console_error(Chalk::stderr().red(js_format!("No session found matching '{}'", arg)));
+                console_error(Chalk::stdout().red(js_format!("No session found matching '{}'", arg)));
                 Err(MainExit(1).into())
             }
         };
@@ -1926,7 +1926,7 @@ pub async fn run_main_or_report_error(args: &[String], options: MainOptions) -> 
     match main(args, options).await {
         Ok(code) => code,
         Err(message) => {
-            console_error(Chalk::stderr().red(js_format!("Error: {}", message.message)));
+            console_error(Chalk::stdout().red(js_format!("Error: {}", message.message)));
             1
         }
     }
@@ -2247,14 +2247,7 @@ async fn handle_parsed_main_commands(
     fetch: &Arc<dyn pi_ai::request::Fetch>,
 ) -> Result<Option<i32>, CallbackError> {
     if !parsed.diagnostics.is_empty() {
-        let chalk = Chalk::stderr();
-        for diagnostic in &parsed.diagnostics {
-            let message = match diagnostic.kind {
-                crate::cli::args::DiagnosticType::Error => chalk.red(format!("Error: {}", diagnostic.message)),
-                crate::cli::args::DiagnosticType::Warning => chalk.yellow(format!("Warning: {}", diagnostic.message)),
-            };
-            console_error(&message);
-        }
+        crate::modes::runtime_diagnostics::write_argument_diagnostics_to_stderr(&parsed.diagnostics);
         if parsed
             .diagnostics
             .iter()
@@ -2295,7 +2288,7 @@ fn resolve_main_mode_and_cwd(parsed: &Args, cwd: &mut JsString) -> MainResult<Ap
     let should_take_over_stdout = app_mode != AppMode::Interactive && !is_plain_runtime_metadata_command(parsed);
 
     if parsed.mode == Some(Mode::Rpc) && !parsed.file_args.is_empty() {
-        console_error(Chalk::stderr().red("Error: @file arguments are not supported in RPC mode"));
+        console_error(Chalk::stdout().red("Error: @file arguments are not supported in RPC mode"));
         return Err(MainExit(1).into());
     }
 
@@ -2464,7 +2457,7 @@ async fn load_main_session(
             session_manager = reopen_session_with_cwd(&issue, session_dir, &selected_cwd, control_db_path)
                 .map_err(CallbackError::from)?;
         } else {
-            console_error(Chalk::stderr().red(MissingSessionCwdError::new(issue).message()));
+            console_error(Chalk::stdout().red(MissingSessionCwdError::new(issue).message()));
             return Err(MainExit(1).into());
         }
     }
@@ -2475,7 +2468,7 @@ async fn load_main_session(
     if let Some(name) = parsed.name.as_deref() {
         let name = pi_js_compat::string::js_trim(name);
         if name.is_empty() {
-            console_error(Chalk::stderr().red("Error: --name requires a non-empty value"));
+            console_error(Chalk::stdout().red("Error: --name requires a non-empty value"));
             return Err(MainExit(1).into());
         }
         if handoff.is_none() {
@@ -2631,7 +2624,7 @@ async fn run_started_main(
             .iter()
             .any(|diagnostic| diagnostic.message.contains("Failed to load extension"))
         {
-            console_error(Chalk::stderr().yellow("Hint: Start without extensions using \"pi -ne\"."));
+            console_error(Chalk::stdout().yellow("Hint: Start without extensions using \"pi -ne\"."));
         }
         return Ok(Some(1));
     }
@@ -2766,13 +2759,13 @@ async fn dispatch_main_mode(
             .as_ref()
             .is_some_and(|message| *message == no_models_message)
     {
-        console_error(Chalk::stderr().red(&no_models_message));
+        console_error(Chalk::stdout().red(&no_models_message));
         return Ok(Some(1));
     }
 
     let startup_benchmark = is_truthy_env_flag(pi_js_compat::process_env::get("PI_STARTUP_BENCHMARK").as_deref());
     if startup_benchmark && app_mode != AppMode::Interactive {
-        console_error(Chalk::stderr().red("Error: PI_STARTUP_BENCHMARK only supports interactive mode"));
+        console_error(Chalk::stdout().red("Error: PI_STARTUP_BENCHMARK only supports interactive mode"));
         return Ok(Some(1));
     }
 

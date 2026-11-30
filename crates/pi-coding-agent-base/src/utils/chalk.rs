@@ -15,13 +15,6 @@ use std::sync::OnceLock;
 use pi_js_compat::js_json::JsString;
 use regex::Regex;
 
-/// Output stream whose TTY status selects the detected color level.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stream {
-    Stdout,
-    Stderr,
-}
-
 /// `supports-color` level; `Plain` disables styling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -155,14 +148,10 @@ impl Chalk {
         Self { level }
     }
 
-    /// Chalk bound to the detected stdout color level.
+    /// The default `chalk` instance: the detected stdout color level. Frozen coding-agent never
+    /// uses `chalkStderr`, so stderr text is colored by stdout's TTY state too.
     pub fn stdout() -> Self {
-        Self::new(detect_level(Stream::Stdout))
-    }
-
-    /// Chalk bound to the detected stderr color level (`chalkStderr`).
-    pub fn stderr() -> Self {
-        Self::new(detect_level(Stream::Stderr))
+        Self::new(detect_level())
     }
 
     pub const fn level(self) -> Level {
@@ -238,14 +227,11 @@ impl Chalk {
     }
 }
 
-/// Detect the color level of the process's stdout or stderr.
-pub fn detect_level(stream: Stream) -> Level {
+/// Detect the color level of the process's stdout.
+pub fn detect_level() -> Level {
     let env = process_environment();
     let argv = std::env::args().collect::<Vec<_>>();
-    let is_tty = match stream {
-        Stream::Stdout => std::io::stdout().is_terminal(),
-        Stream::Stderr => std::io::stderr().is_terminal(),
-    };
+    let is_tty = std::io::stdout().is_terminal();
     detect_level_for(&env, &argv, is_tty)
 }
 

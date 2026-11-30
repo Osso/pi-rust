@@ -12,7 +12,7 @@ pub fn take_unreported_diagnostics(runtime: &AgentSessionRuntime) -> Vec<AgentSe
 
 /// Prints each diagnostic to stderr with the source error, warning, or dim-info style.
 pub fn write_diagnostics_to_stderr(diagnostics: &[AgentSessionRuntimeDiagnostic]) {
-    let chalk = Chalk::stderr();
+    let chalk = Chalk::stdout();
     for diagnostic in diagnostics {
         let message = match diagnostic.diagnostic_type.as_str() {
             "error" => chalk.red(js_format!("Error: {}", diagnostic.message)),
@@ -21,4 +21,16 @@ pub fn write_diagnostics_to_stderr(diagnostics: &[AgentSessionRuntimeDiagnostic]
         };
         console_error(&message);
     }
+}
+
+/// `writeDiagnosticsToStderr(parsed.diagnostics)` for CLI argument diagnostics.
+pub fn write_argument_diagnostics_to_stderr(diagnostics: &[crate::cli::args::Diagnostic]) {
+    let diagnostics: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| AgentSessionRuntimeDiagnostic {
+            diagnostic_type: diagnostic.kind.as_str().to_owned(),
+            message: diagnostic.message.as_str().into(),
+        })
+        .collect();
+    write_diagnostics_to_stderr(&diagnostics);
 }

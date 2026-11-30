@@ -34,7 +34,7 @@ Differential proof:
 | `_supportsColor` CI handling | `CI` with GitHub/Gitea/Circle => 3; Travis/AppVeyor/GitLab/Buildkite/Drone or `CI_NAME=codeship` => 1; otherwise forced minimum | `ci_level`; differential scenarios `ci *`, `github actions`, `gitea actions`, `circleci`, `codeship` |
 | `_supportsColor` TEAMCITY | `^(9\.(0*[1-9]\d*)\.\|\d{2,}\.)` => 1, else 0 | `teamcity_level`, `teamcity_version_regex`; differential scenarios `teamcity *` |
 | `_supportsColor` terminal capabilities | `COLORTERM=truecolor`, `TERM=xterm-kitty`/`xterm-ghostty`/`wezterm` => 3; `TERM_PROGRAM=iTerm.app` version >= 3 => 3 else 2, `Apple_Terminal` => 2; any `COLORTERM` => 1 | `terminal_level`, `terminal_program_level`, `iterm_level`, `term_name_level`; differential scenarios `colorterm *`, `term kitty`, `term ghostty`, `term wezterm`, `iterm *`, `apple terminal`, `other terminal program` |
-| `index.js` `chalk` / `chalkStderr` | Default instance uses the stdout level, `chalkStderr` the stderr level | `Chalk::stdout` / `Chalk::stderr` via `detect_level(Stream)` using `std::io::IsTerminal` |
+| `index.js` `chalk` | Default instance uses the stdout level (`chalkStderr` has no coding-agent caller) | `Chalk::stdout` via `detect_level()` using `std::io::IsTerminal` |
 | `NO_COLOR` | Not read by supports-color 5.6.2 | No branch; differential scenarios `no color env`, `empty no color env` prove the variable is ignored |
 
 ## Discrepancies
@@ -64,3 +64,4 @@ Differential proof:
   `crates/pi-coding-agent/tests/deprecation.rs`.
 - Differential: request `26100` (1872 styling cases) and 76 environment/argv scenarios x 2 TTY
   states for level detection.
+- Bug-hunt fix (w31): frozen coding-agent never uses `chalkStderr`; `Chalk::stderr` is removed and every stderr message uses the default stdout-level instance. Test `argument_errors_are_colored_by_the_stdout_terminal`.

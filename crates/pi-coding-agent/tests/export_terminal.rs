@@ -27,6 +27,39 @@ fn run_export_with_session_dir(root: &Path, args: &[&str], session_dir: Option<&
     command.output().expect("run terminal export")
 }
 
+/// Frozen `writeDiagnosticsToStderr` uses the default `chalk` (stdout's color level): with stdout on
+/// a terminal and stderr redirected to a file, argument errors are still red.
+#[test]
+fn argument_errors_are_colored_by_the_stdout_terminal() {
+    let root = tempfile::tempdir().unwrap();
+    let stderr_path = root.path().join("stderr.txt");
+    let command = format!(
+        "'{}' --export-terminal session.jsonl --export-columns 0 2>'{}'",
+        env!("CARGO_BIN_EXE_pi"),
+        stderr_path.display()
+    );
+    let status = Command::new("script")
+        .args(["-qec", &command, "/dev/null"])
+        .current_dir(root.path())
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", root.path().join("home"))
+        .env("PI_CODING_AGENT_DIR", root.path().join("agent"))
+        .env("PI_CODING_AGENT_STATE_DIR", root.path().join("state"))
+        .env("PI_OFFLINE", "1")
+        .env("TERM", "xterm-256color")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("run script");
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(
+        std::fs::read_to_string(&stderr_path).unwrap(),
+        "\u{1b}[31mError: --export-columns requires a positive integer\u{1b}[39m\n\
+         \u{1b}[31mError: --export-terminal requires --export-columns <positive integer>\u{1b}[39m\n"
+    );
+}
+
 #[test]
 fn terminal_export_rejects_incompatible_flags_before_runtime_startup() {
     let root = tempfile::tempdir().unwrap();

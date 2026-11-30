@@ -13,7 +13,7 @@ fn emitted_warnings() -> &'static Mutex<HashSet<String>> {
 ///
 /// Returns true when the message was newly emitted.
 pub fn warn_deprecation(message: &str) -> bool {
-    emit_deprecation_with(&Chalk::stderr(), &mut std::io::stderr(), message)
+    emit_deprecation_with(&Chalk::stdout(), &mut std::io::stderr(), message)
 }
 
 /// Emit a deprecation warning through the supplied chalk instance and writer
