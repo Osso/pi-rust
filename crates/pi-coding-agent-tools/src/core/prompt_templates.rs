@@ -1,5 +1,6 @@
 //! Coding-agent prompt templates (`core/prompt-templates.ts`).
 
+use crate::core::skills::is_under_path;
 use pi_js_compat::string::is_js_whitespace_unit;
 use std::fs;
 
@@ -245,10 +246,6 @@ fn load_explicit_prompt_file(
         templates: template.into_iter().collect(),
         diagnostics,
     }
-}
-
-fn is_under_path(target: &JsString, root: &JsString) -> bool {
-    target == root || target.starts_with(root.clone() + "/")
 }
 
 fn template_source_info(path: &JsString, global: &JsString, project: &JsString) -> Result<SourceInfo, JsString> {

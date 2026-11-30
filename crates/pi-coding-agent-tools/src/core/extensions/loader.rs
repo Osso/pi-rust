@@ -379,10 +379,6 @@ fn disabled_names(disabled_extensions: &[JsString]) -> Vec<JsString> {
         .collect()
 }
 
-fn file_name(path: &JsString) -> JsString {
-    node_basename(path)
-}
-
 /// Whether a filesystem extension path matches a disabled extension name.
 pub fn is_extension_path_disabled(
     disabled_extensions: &[JsString],
@@ -396,8 +392,8 @@ pub fn is_extension_path_disabled(
     [
         extension_path.to_owned(),
         resolved_path.to_owned(),
-        file_name(extension_path),
-        file_name(resolved_path),
+        node_basename(extension_path),
+        node_basename(resolved_path),
     ]
     .into_iter()
     .filter(|candidate| !candidate.is_empty())

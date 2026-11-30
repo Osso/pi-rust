@@ -153,7 +153,7 @@ impl SkillAccumulator {
     }
 }
 
-fn is_under_path(target: &JsString, root: &JsString) -> bool {
+pub(crate) fn is_under_path(target: &JsString, root: &JsString) -> bool {
     target == root || target.starts_with(root.clone() + "/")
 }
 
