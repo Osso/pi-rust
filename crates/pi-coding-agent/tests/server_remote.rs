@@ -498,6 +498,128 @@ fn seed_movable_subagent(machine: &Machine, id: &str, parent_path: &Path) -> Pat
     session_path
 }
 
+fn assert_moved_subagent(machine: &Machine, session_path: &Path, original_child_path: &Path) {
+    let db = pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&machine.path("state")));
+    let metadata =
+        pi_coding_agent::core::session_control_db::read_session_metadata(db.clone(), path_text(session_path))
+            .expect("read moved session metadata")
+            .expect("moved session metadata");
+    assert_eq!(metadata.id, "123e4567-e89b-12d3-a456-426614174001");
+    assert_eq!(metadata.name, Some("Moved fixture".into()));
+    let child_paths =
+        pi_coding_agent::core::session_control_db::list_descendant_session_paths(db.clone(), path_text(session_path))
+            .expect("list moved sub-agent transcript");
+    assert_eq!(child_paths.len(), 1);
+    assert!(child_paths[0].ends_with("123e4567-e89b-12d3-a456-426614174003.jsonl.zst"));
+    let compressed = std::fs::read(PathBuf::from(child_paths[0].to_utf8_lossy())).expect("read compressed child");
+    let child_text = zstd::stream::decode_all(compressed.as_slice()).expect("decompress moved child");
+    let child_header: Value =
+        serde_json::from_slice(child_text.split(|byte| *byte == b'\n').next().unwrap()).expect("parse child header");
+    assert_eq!(child_header["parentSession"], path_text(session_path));
+    let child_metadata = pi_coding_agent::core::session_control_db::read_session_metadata(db, child_paths[0].clone())
+        .expect("read child metadata")
+        .expect("moved child metadata");
+    assert_eq!(child_metadata.is_subagent, Some(true));
+    assert_eq!(child_metadata.subagent_name, Some("helper".into()));
+    assert!(original_child_path.exists());
+}
+
+async fn move_session_back_and_check_replaced_archive(
+    hub_client: &mut Client,
+    hub_machine: &Machine,
+    hub_path: &Path,
+    transcript: &[u8],
+    outbound_path: &Path,
+) {
+    let returned = hub_client
+        .checked(
+            "move_session",
+            json!({"hostId":"spoke-id","sessionId":"123e4567-e89b-12d3-a456-426614174001","toHostId":"hub-id"}),
+        )
+        .await;
+    let returned_path = PathBuf::from(returned["targetSessionPath"].as_str().expect("returned target path"));
+    assert!(returned_path.exists());
+    assert_eq!(
+        std::fs::read(&returned_path).expect("read returned transcript"),
+        transcript
+    );
+    let stale_archive = PathBuf::from(format!("{}.zst", hub_path.display()));
+    assert!(!stale_archive.exists());
+    let db = pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&hub_machine.path("state")));
+    assert!(
+        pi_coding_agent::core::session_control_db::read_session_metadata(db.clone(), path_text(&stale_archive),)
+            .expect("read replaced archive metadata")
+            .is_none()
+    );
+    let metadata = pi_coding_agent::core::session_control_db::read_session_metadata(db, path_text(&returned_path))
+        .expect("read returned session metadata")
+        .expect("returned session metadata");
+    assert_eq!(metadata.id, "123e4567-e89b-12d3-a456-426614174001");
+    assert_eq!(metadata.name, Some("Moved fixture".into()));
+    assert!(!outbound_path.exists());
+    assert!(PathBuf::from(format!("{}.zst", outbound_path.display())).exists());
+    let archived = hub_client.checked("list_archived_sessions", json!({})).await;
+    assert!(
+        archived["sessions"]
+            .as_array()
+            .expect("archived sessions")
+            .iter()
+            .all(|entry| entry["sessionId"] != "123e4567-e89b-12d3-a456-426614174001")
+    );
+}
+
+async fn move_spoke_session_to_hub(hub_client: &mut Client, spoke_path: &Path) {
+    let inbound = hub_client
+        .checked(
+            "move_session",
+            json!({"hostId":"spoke-id","sessionId":"123e4567-e89b-12d3-a456-426614174002","toHostId":"hub-id"}),
+        )
+        .await;
+    let inbound_path = PathBuf::from(inbound["targetSessionPath"].as_str().expect("returned target path"));
+    assert!(inbound_path.exists());
+    assert!(!spoke_path.exists());
+    assert!(PathBuf::from(format!("{}.zst", spoke_path.display())).exists());
+}
+
+async fn move_session_to_missing_folder(hub_client: &mut Client, machine: &Machine) {
+    let missing_cwd = machine.path("scratch/notes");
+    let missing_session = seed_movable_session_at(
+        machine,
+        "123e4567-e89b-12d3-a456-426614174004",
+        "empty folder move",
+        &missing_cwd,
+    );
+    assert!(!missing_cwd.exists());
+    let created = hub_client
+        .checked(
+            "move_session",
+            json!({"sessionId":"123e4567-e89b-12d3-a456-426614174004","toHostId":"spoke-id"}),
+        )
+        .await;
+    assert_eq!(created["folder"]["action"], "create");
+    assert_eq!(
+        created["folder"]["message"],
+        format!("Created {}; the folder is empty.", missing_cwd.display())
+    );
+    assert!(missing_cwd.is_dir());
+    assert!(!missing_session.exists());
+    assert!(PathBuf::from(format!("{}.zst", missing_session.display())).exists());
+}
+
+async fn reject_move_with_duplicate_id(hub_client: &mut Client, hub_machine: &Machine, spoke_machine: &Machine) {
+    let duplicate_id = "123e4567-e89b-12d3-a456-426614174005";
+    let source_duplicate = seed_movable_session(hub_machine, duplicate_id, "source copy");
+    let target_duplicate = seed_movable_session(spoke_machine, duplicate_id, "target copy");
+    let duplicate = hub_client
+        .request("move_session", json!({"sessionId":duplicate_id,"toHostId":"spoke-id"}))
+        .await;
+    assert_eq!(duplicate["success"], false);
+    assert_eq!(duplicate["error"]["code"], "already_exists");
+    assert!(source_duplicate.exists());
+    assert!(target_duplicate.exists());
+    assert_eq!(hub_machine.live_sessions(), Vec::<Value>::new());
+}
+
 async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
     let model = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = model.local_addr().unwrap();
@@ -550,111 +672,20 @@ async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
     assert!(!hub_path.exists());
     assert!(PathBuf::from(format!("{}.zst", hub_path.display())).exists());
     assert!(spoke_machine.live_sessions().is_empty());
-    let spoke_db =
-        pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&spoke_machine.path("state")));
-    let moved_metadata =
-        pi_coding_agent::core::session_control_db::read_session_metadata(spoke_db.clone(), path_text(&outbound_path))
-            .expect("read moved session metadata")
-            .expect("moved session metadata");
-    assert_eq!(moved_metadata.id, "123e4567-e89b-12d3-a456-426614174001");
-    assert_eq!(moved_metadata.name, Some("Moved fixture".into()));
-    let child_paths = pi_coding_agent::core::session_control_db::list_descendant_session_paths(
-        spoke_db.clone(),
-        path_text(&outbound_path),
-    )
-    .expect("list moved sub-agent transcript");
-    assert_eq!(child_paths.len(), 1);
-    assert!(child_paths[0].ends_with("123e4567-e89b-12d3-a456-426614174003.jsonl.zst"));
-    let compressed = std::fs::read(PathBuf::from(child_paths[0].to_utf8_lossy())).expect("read compressed child");
-    let child_text = zstd::stream::decode_all(compressed.as_slice()).expect("decompress moved child");
-    let child_header: Value =
-        serde_json::from_slice(child_text.split(|byte| *byte == b'\n').next().unwrap()).expect("parse child header");
-    assert_eq!(child_header["parentSession"], path_text(&outbound_path));
-    let child_metadata =
-        pi_coding_agent::core::session_control_db::read_session_metadata(spoke_db, child_paths[0].clone())
-            .expect("read child metadata")
-            .expect("moved child metadata");
-    assert_eq!(child_metadata.is_subagent, Some(true));
-    assert_eq!(child_metadata.subagent_name, Some("helper".into()));
-    assert!(hub_child_path.exists());
+    assert_moved_subagent(&spoke_machine, &outbound_path, &hub_child_path);
 
-    let returned = hub_client
-        .checked(
-            "move_session",
-            json!({"hostId":"spoke-id","sessionId":"123e4567-e89b-12d3-a456-426614174001","toHostId":"hub-id"}),
-        )
-        .await;
-    let returned_path = PathBuf::from(returned["targetSessionPath"].as_str().expect("returned target path"));
-    assert!(returned_path.exists());
-    assert!(std::fs::read(&returned_path).expect("read returned transcript") == hub_transcript.as_bytes());
-    let stale_archive = PathBuf::from(format!("{}.zst", hub_path.display()));
-    assert!(!stale_archive.exists());
-    let hub_db = pi_coding_agent::core::session_control_db::get_control_db_path(path_text(&hub_machine.path("state")));
-    assert!(
-        pi_coding_agent::core::session_control_db::read_session_metadata(hub_db.clone(), path_text(&stale_archive),)
-            .expect("read replaced archive metadata")
-            .is_none()
-    );
-    let returned_metadata =
-        pi_coding_agent::core::session_control_db::read_session_metadata(hub_db, path_text(&returned_path))
-            .expect("read returned session metadata")
-            .expect("returned session metadata");
-    assert_eq!(returned_metadata.id, "123e4567-e89b-12d3-a456-426614174001");
-    assert_eq!(returned_metadata.name, Some("Moved fixture".into()));
-    assert!(!outbound_path.exists());
-    assert!(PathBuf::from(format!("{}.zst", outbound_path.display())).exists());
-    let archived = hub_client.checked("list_archived_sessions", json!({})).await;
-    assert!(
-        archived["sessions"]
-            .as_array()
-            .expect("archived sessions")
-            .iter()
-            .all(|entry| entry["sessionId"] != "123e4567-e89b-12d3-a456-426614174001")
-    );
-
-    let inbound = hub_client
-        .checked(
-            "move_session",
-            json!({"hostId":"spoke-id","sessionId":"123e4567-e89b-12d3-a456-426614174002","toHostId":"hub-id"}),
-        )
-        .await;
-    let inbound_path = PathBuf::from(inbound["targetSessionPath"].as_str().expect("returned target path"));
-    assert!(inbound_path.exists());
-    assert!(!spoke_path.exists());
-    assert!(PathBuf::from(format!("{}.zst", spoke_path.display())).exists());
-    let missing_cwd = hub_machine.path("scratch/notes");
-    let missing_session = seed_movable_session_at(
+    move_session_back_and_check_replaced_archive(
+        &mut hub_client,
         &hub_machine,
-        "123e4567-e89b-12d3-a456-426614174004",
-        "empty folder move",
-        &missing_cwd,
-    );
-    assert!(!missing_cwd.exists());
-    let created = hub_client
-        .checked(
-            "move_session",
-            json!({"sessionId":"123e4567-e89b-12d3-a456-426614174004","toHostId":"spoke-id"}),
-        )
-        .await;
-    assert_eq!(created["folder"]["action"], "create");
-    assert_eq!(
-        created["folder"]["message"],
-        format!("Created {}; the folder is empty.", missing_cwd.display())
-    );
-    assert!(missing_cwd.is_dir());
-    assert!(!missing_session.exists());
-    assert!(PathBuf::from(format!("{}.zst", missing_session.display())).exists());
-    let duplicate_id = "123e4567-e89b-12d3-a456-426614174005";
-    let source_duplicate = seed_movable_session(&hub_machine, duplicate_id, "source copy");
-    let target_duplicate = seed_movable_session(&spoke_machine, duplicate_id, "target copy");
-    let duplicate = hub_client
-        .request("move_session", json!({"sessionId":duplicate_id,"toHostId":"spoke-id"}))
-        .await;
-    assert_eq!(duplicate["success"], false);
-    assert_eq!(duplicate["error"]["code"], "already_exists");
-    assert!(source_duplicate.exists());
-    assert!(target_duplicate.exists());
-    assert_eq!(hub_machine.live_sessions(), Vec::<Value>::new());
+        &hub_path,
+        hub_transcript.as_bytes(),
+        &outbound_path,
+    )
+    .await;
+
+    move_spoke_session_to_hub(&mut hub_client, &spoke_path).await;
+    move_session_to_missing_folder(&mut hub_client, &hub_machine).await;
+    reject_move_with_duplicate_id(&mut hub_client, &hub_machine, &spoke_machine).await;
 
     drop(hub_client);
     drop(spoke_client);
