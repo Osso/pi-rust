@@ -2960,7 +2960,7 @@ mod main_pin_behavior_tests {
         );
         assert_eq!(
             interactive_model_fallback_message(Some(&fallback_message), &JsString::from("No models available")),
-            None
+            Some(fallback_message)
         );
     }
 }

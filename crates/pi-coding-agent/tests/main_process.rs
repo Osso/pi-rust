@@ -867,6 +867,26 @@ fn print_mode_exits_with_unrestorable_model_error() {
 }
 
 #[test]
+fn json_mode_exits_without_emitting_output_for_unrestorable_model() {
+    let fixture = fixture(&source_lock());
+    let (session_dir, session_id) = seed_unrestorable_model_session(&fixture);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command
+        .args(["--mode", "json", "--session-dir"])
+        .arg(&session_dir)
+        .arg("--session")
+        .arg(session_id)
+        .args(["-p", "question"])
+        .current_dir(&fixture.work);
+    let mut env = environment(&fixture, &fixture.package_dir);
+    env.push(("OPENAI_API_KEY".to_owned(), "fixture-openai-key".to_owned()));
+    let output = run(&mut command, &env);
+    assert_eq!(output.code, 1, "{}", output.stderr);
+    assert!(output.stderr.contains(UNRESTORABLE_MODEL_ERROR), "{}", output.stderr);
+    assert!(output.stdout.is_empty(), "{}", output.stdout);
+}
+
+#[test]
 fn print_mode_with_embedded_assets_differential() {
     assert_model_differential_with(&source_lock(), &[], run_rust_with_embedded_assets);
 }
