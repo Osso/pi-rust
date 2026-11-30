@@ -469,6 +469,28 @@ async fn select_session_model(
     Ok((result.model, fallback_message))
 }
 
+fn resolve_session_thinking_level(
+    options: &CreateAgentSessionOptions,
+    persisted_level: Option<&JsString>,
+    default_level: Option<ThinkingLevel>,
+    model: Option<&Model>,
+) -> ThinkingLevel {
+    let persisted_level =
+        persisted_level.and_then(|level| serde_json::from_value::<ThinkingLevel>(serde_json::json!(level)).ok());
+    let thinking_level = options
+        .thinking_level
+        .or(persisted_level)
+        .or(default_level)
+        .unwrap_or(DEFAULT_THINKING_LEVEL);
+    match model {
+        Some(model) => thinking_level_from_model(pi_ai::models::clamp_thinking_level(
+            model,
+            model_thinking_level(thinking_level),
+        )),
+        None => ThinkingLevel::Off,
+    }
+}
+
 async fn resolve_session_model(
     options: &CreateAgentSessionOptions,
     settings_manager: &Mutex<SettingsManager>,
@@ -506,20 +528,13 @@ async fn resolve_session_model(
     let default_thinking_level = lock(settings_manager).get_default_thinking_level();
     let persisted_thinking_level = persisted_settings
         .as_ref()
-        .and_then(|settings| settings.thinking_level.as_ref())
-        .and_then(|level| serde_json::from_value::<ThinkingLevel>(serde_json::json!(level)).ok());
-    let mut thinking_level = options
-        .thinking_level
-        .or(persisted_thinking_level)
-        .or(default_thinking_level)
-        .unwrap_or(DEFAULT_THINKING_LEVEL);
-    thinking_level = match &model {
-        Some(model) => thinking_level_from_model(pi_ai::models::clamp_thinking_level(
-            model,
-            model_thinking_level(thinking_level),
-        )),
-        None => ThinkingLevel::Off,
-    };
+        .and_then(|settings| settings.thinking_level.as_ref());
+    let thinking_level = resolve_session_thinking_level(
+        options,
+        persisted_thinking_level,
+        default_thinking_level,
+        model.as_ref(),
+    );
 
     Ok((model, thinking_level, model_fallback_message))
 }
