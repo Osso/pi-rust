@@ -309,7 +309,8 @@ fn refuse_remote_execution(context: &CommandContext<'_>) -> bool {
     let via_hub_link = context.client.lock().expect("client lock").via_hub_link;
     let requests_remote_execution =
         context.frame.get("toolSession") == Some(&JsValue::Bool(true)) || context.frame.get("parent").is_some();
-    let should_refuse = via_hub_link && !context.state.allow_remote_execution && requests_remote_execution;
+    let remote_execution_disabled = !context.state.allow_remote_execution;
+    let should_refuse = via_hub_link && requests_remote_execution && remote_execution_disabled;
     if !should_refuse {
         return false;
     }
