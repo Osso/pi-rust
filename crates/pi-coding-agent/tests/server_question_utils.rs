@@ -160,6 +160,10 @@ fn worker_fixture() -> Value {
             "dialogId":"dialog-1","toolCallId":"direct-tool","blocking":false,
             "createdAt":"2026-11-27T12:01:00.000Z",
             "questions":[{"question":"Answer directly?","header":"Direct"}],"review":"supervisor"
+        }],["direct-session:dialog-2",{
+            "dialogId":"dialog-2","toolCallId":"escalated-tool","blocking":true,
+            "createdAt":"2026-11-27T12:02:00.000Z",
+            "questions":[{"question":"Choose now?","header":"Escalated"}],"review":"escalated"
         }]],
         "answeredDirectQuestions":[["direct-session:dialog-0",{
             "answers":{"Already answered?":"yes"},"question":{
@@ -190,6 +194,18 @@ fn direct_worker_views_owned() -> (
             questions: frame(json!([{"question":"Answer directly?","header":"Direct"}])),
             supervisor_review: true,
             supervisor_escalated: false,
+        },
+    );
+    direct.insert(
+        "direct-session:dialog-2".into(),
+        DirectQuestion {
+            dialog_id: "dialog-2".into(),
+            tool_call_id: "escalated-tool".into(),
+            blocking: true,
+            created_at: "2026-11-27T12:02:00.000Z".into(),
+            questions: frame(json!([{"question":"Choose now?","header":"Escalated"}])),
+            supervisor_review: false,
+            supervisor_escalated: true,
         },
     );
     let answered_question = js_object(json!({
@@ -317,6 +333,12 @@ fn stored_and_direct_question_updates_match_frozen_source() {
         .find(|entry| entry["questionId"] == JsValue::String("direct-session:dialog-1".into()))
         .unwrap();
     assert_eq!(reviewed["review"], JsValue::String("supervisor".into()));
+    let escalated = entries
+        .iter()
+        .find(|entry| entry["questionId"] == JsValue::String("direct-session:dialog-2".into()))
+        .unwrap();
+    assert_eq!(escalated["review"], JsValue::String("escalated".into()));
+    assert_eq!(escalated["answerable"], JsValue::Bool(true));
     assert!(
         entries
             .iter()

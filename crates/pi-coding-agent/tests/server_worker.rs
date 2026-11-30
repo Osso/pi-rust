@@ -100,6 +100,7 @@ async fn worker_response_questions_events_and_invalid_lines_match_frozen_source(
             actual["directQuestionsAfterRequest"][index][1]["createdAt"].clone();
     }
     expected["directQuestions"][0][1]["createdAt"] = actual["directQuestions"][0][1]["createdAt"].clone();
+    assert_eq!(actual["directQuestions"][0][1]["review"], "escalated");
     assert_eq!(actual, expected);
 
     let sent = sent.lock().expect("sent frames lock");
@@ -470,6 +471,10 @@ fn parse_worker_dialog_fixture(worker: &mut Worker) -> (Vec<Value>, Vec<Value>) 
             .get("session-1:dialog-1")
             .unwrap()
             .supervisor_review
+    );
+    parse_worker_line(
+        worker,
+        r#"{"type":"extension_ui_update","id":"dialog-2","review":"escalated"}"#,
     );
     parse_worker_line(worker, r#"{"type":"extension_ui_dismiss","id":"dialog-confirm"}"#);
     parse_worker_line(worker, r#"{"type":"extension_ui_dismiss","id":"dialog-1"}"#);

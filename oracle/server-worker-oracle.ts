@@ -86,8 +86,9 @@ function runParse(api: ServerWorkerApi): Record<string, unknown> {
 	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"input","id":"dialog-input","title":"Enter"}');
 	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"editor","id":"dialog-editor","title":"Edit"}');
 	api.parseWorkerLine(worker, '{"type":"extension_ui_request","method":"alert","id":"dialog-alert","title":"Alert"}');
-	const directQuestionsAfterRequest = [...worker.directQuestions];
+	const directQuestionsAfterRequest = structuredClone([...worker.directQuestions]);
 	const pendingDialogsAfterRequest = [...worker.pendingDialogs.values()];
+	api.parseWorkerLine(worker, '{"type":"extension_ui_update","id":"dialog-2","review":"escalated"}');
 	api.parseWorkerLine(worker, '{"type":"extension_ui_dismiss","id":"dialog-confirm"}');
 	api.parseWorkerLine(worker, '{"type":"extension_ui_dismiss","id":"dialog-1"}');
 	api.parseWorkerLine(worker, '{bad frame');
