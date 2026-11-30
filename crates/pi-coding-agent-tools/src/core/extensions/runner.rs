@@ -762,6 +762,21 @@ impl ExtensionRunner {
         self.runtime.invalidate(Some(&message));
     }
 
+    /// Release registrations from a replaced runtime, including closures that own their API.
+    pub fn retire_replaced_by(&self, replacement: &Self) {
+        if Arc::ptr_eq(&self.runtime.inner, &replacement.runtime.inner) {
+            return;
+        }
+        self.invalidate(None);
+        let active: Vec<_> = replacement.extensions.iter().map(Extension::downgrade).collect();
+        for extension in &self.extensions {
+            let registration = extension.downgrade();
+            if !active.iter().any(|current| current.ptr_eq(&registration)) {
+                extension.clear_registrations();
+            }
+        }
+    }
+
     pub fn assert_active(&self) -> Result<(), HandlerError> {
         self.live().assert_active()
     }

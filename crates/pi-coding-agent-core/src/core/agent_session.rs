@@ -1974,11 +1974,12 @@ impl AgentSession {
         }));
         runner.set_internal_commands(self.create_internal_commands());
         self.bind_extension_core(&mut runner)?;
-        *lock(&self.inner.extension_runner) = runner.clone();
+        let previous_runner = std::mem::replace(&mut *lock(&self.inner.extension_runner), runner.clone());
         if let Some(reference) = &self.inner.extension_runner_ref {
             *lock(reference) = Some(runner.clone());
         }
         self.apply_extension_bindings(&runner);
+        previous_runner.retire_replaced_by(&runner);
         self.refresh_tool_registry(active_tool_names, include_all_extension_tools)?;
         Ok(())
     }

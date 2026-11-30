@@ -669,6 +669,79 @@ async fn registers_manage_goal_and_goal_command_without_budget_fields() {
 }
 
 #[tokio::test]
+async fn reload_releases_self_capturing_extensions_and_goal_schedulers() {
+    use pi_coding_agent::bundled_extensions::goal::goal_extension_factory;
+    use pi_coding_agent::core::resource_loader::InlineExtension;
+    use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
+
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(directory.path().to_str().unwrap());
+    let session = create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd.clone()),
+        model_registry: Some(
+            ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory(
+                serde_json::Map::new(),
+            ))
+            .unwrap(),
+        ),
+        session_manager: Some(SessionManager::in_memory(Some(&cwd), None).unwrap()),
+        extension_factories: vec![
+            InlineExtension::Factory {
+                extension_path: Some("<inline:registration-cycle>".into()),
+                factory: Arc::new(|pi| {
+                    let api = pi.clone();
+                    let registration = pi.register_command(
+                        "cycle-probe",
+                        None,
+                        None,
+                        Arc::new(move |_, _| {
+                            let api = api.clone();
+                            Box::pin(async move { api.runtime.assert_active().map_err(HandlerError::new) })
+                        }),
+                    );
+                    Box::pin(async move { registration.map_err(HandlerError::new) })
+                }),
+            },
+            InlineExtension::Factory {
+                extension_path: Some("<inline:goal-cycle>".into()),
+                factory: goal_extension_factory(GoalExtensionOptions::default()),
+            },
+        ],
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .session;
+
+    let loaded = session.resource_loader().get_extensions();
+    assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+    let [registration, goal] = loaded.extensions.as_slice() else {
+        panic!("expected both extension registrations");
+    };
+    let old_registration = registration.downgrade();
+    let old_goal = goal.downgrade();
+    drop(loaded);
+    assert!(old_registration.upgrade().is_some());
+    assert!(old_goal.upgrade().is_some());
+
+    session.reload(None).await.unwrap();
+
+    assert!(
+        old_registration.upgrade().is_none(),
+        "old self-capturing registration leaked"
+    );
+    assert!(old_goal.upgrade().is_none(), "old goal scheduler graph leaked");
+    let runner = session.extension_runner();
+    assert!(runner.get_command("goal").is_some());
+    let command = runner.get_command("cycle-probe").unwrap();
+    (command.handler)(JsString::default(), runner.create_command_context())
+        .await
+        .unwrap();
+    session.dispose();
+}
+
+#[tokio::test]
 async fn goal_continuation_prompt_uses_follow_up_delivery() {
     assert_eq!(
         GENERIC_GOAL_CONTINUATION,

@@ -157,3 +157,4 @@ Current runtime proof is GREEN in the runner differential and native contract ca
 
 Bug hunt 2026-11-28: immediate provider handlers hold the runner state weakly (frozen captures this; Rust Arc cycle leaked the runtime and settings).
 - Gap (w35): error listeners are a token-keyed Vec dispatched from a snapshot; frozen uses a live Set, so a listener removed during dispatch still gets the current error, and registering the same callback twice delivers twice. SDK-only; no bundled caller does either.
+- Rust-only reload leak (w56): `retire_replaced_by` invalidates the replaced runtime and drops its non-reused registration maps to break self-capturing API cycles; `reload_releases_self_capturing_extensions_and_goal_schedulers` verifies old allocation release and new command execution.
