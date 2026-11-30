@@ -818,7 +818,10 @@ async fn assert_escalated_dialog_is_the_only_listed_question(
     direct_id: &serde_json::Value,
     dialog_id: &serde_json::Value,
 ) {
-    use pi_coding_agent::core::session_control_db::{claim_next_supervisor_request, complete_supervisor_request};
+    use pi_coding_agent::core::session_control_db::{
+        SupervisorReplyRoute, claim_next_supervisor_request, complete_supervisor_request,
+    };
+    use pi_coding_agent::supervisor::mail::send_supervisor_reply;
     use serde_json::json;
     let db = fixture.db();
     let claim = "test-claim".into();
@@ -831,6 +834,17 @@ async fn assert_escalated_dialog_is_the_only_listed_question(
         &json!({"kind":"escalate","reason":"Ask the user"}).into(),
     )
     .unwrap();
+    let route: SupervisorReplyRoute =
+        pi_js_compat::js_json::from_value(request.reply_to.clone().expect("question stores its reply route"))
+            .expect("decode question reply route");
+    let reply = pi_js_compat::js_json::parse_lossless(
+        json!({"requestKind":"question","response":{"kind":"escalate","reason":"Ask the user"}}).to_string(),
+    )
+    .expect("serialize Supervisor reply")
+    .as_object()
+    .expect("Supervisor reply is an object")
+    .clone();
+    send_supervisor_reply(&db, &"fixture-supervisor".into(), &route, &reply).unwrap();
 
     let update = tokio::time::timeout(
         Duration::from_secs(10),

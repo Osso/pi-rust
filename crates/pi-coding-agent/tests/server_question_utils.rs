@@ -14,8 +14,8 @@ use pi_coding_agent::cli::server_question_utils::{
 };
 use pi_coding_agent::config::{env_agent_dir, env_state_dir};
 use pi_coding_agent::core::session_control_db::{
-    PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, get_control_db_path,
-    post_supervisor_request,
+    PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, claim_next_supervisor_request,
+    complete_supervisor_request, get_control_db_path, post_supervisor_request,
 };
 use pi_coding_agent::questions::question_center::{AgentQuestionEntry, AgentQuestionState, SessionAddress};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
@@ -245,7 +245,7 @@ fn seed_agent_question(path: &JsString, session_id: &str, inbox: bool) -> i64 {
         .expect("claim agent question")
         .expect("new question is claimable");
     assert_eq!(claimed.id, request_id);
-    let response = js_json::to_value(&json!({"kind":"escalate","reason":"The user decides."}))
+    let response = pi_js_compat::js_json::to_value(&json!({"kind":"escalate","reason":"The user decides."}))
         .expect("serialize escalation response");
     complete_supervisor_request(path.clone(), request_id, &claim, &response).expect("mark agent question escalated");
     request_id
