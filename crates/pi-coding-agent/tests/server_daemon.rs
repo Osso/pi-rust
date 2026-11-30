@@ -753,7 +753,12 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
             event["question"]["questionId"] == question_id && event["question"]["state"] != "pending"
         })
         .await;
-        assert_eq!(changed["question"]["review"], expected_review);
+        let expected_final_review = if supervisor_host == Some("local") {
+            "escalated"
+        } else {
+            expected_review
+        };
+        assert_eq!(changed["question"]["review"], expected_final_review);
         let (request, context) = provider.request().await;
         assert!(context.to_string().contains("Answered here?"));
         reply_with_tool(
