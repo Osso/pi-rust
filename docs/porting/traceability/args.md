@@ -37,3 +37,4 @@ The whole-parser audit at pin `4f9e6f8a4` remains the baseline. This re-pin audi
 - **VERIFIED:** standalone-worker `--architect` after `--` process boundary passes 1/1; `/tmp/pi-rust-repin2/cli/logs/cli-args-standalone-boundary-precommit.log`.
 - **VERIFIED:** retained `@` path reaches file processing and resolves to the expected file, 1/1; `/tmp/pi-rust-repin2/cli/logs/cli-args-at-file-boundary-precommit.log`.
 - The pinned TypeScript source is read-only; the source-oracle process uses `/home/osso/.local/opt/node-v26.11.1-linux-x64`.
+- Bug-hunt fix (w45): help title app name is `chalk.bold` like frozen. Test `colored_help_bolds_only_the_title_app_name`.

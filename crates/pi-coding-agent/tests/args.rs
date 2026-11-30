@@ -612,3 +612,23 @@ fn help_keeps_extension_path_native_until_the_stdout_boundary() {
     }]);
     assert!(help.contains("  --raw                       Registered by /ext/\u{FFFD}.ts\n"));
 }
+
+/// Frozen help title is `chalk.bold(APP_NAME)`; usage examples keep the plain name.
+#[test]
+fn colored_help_bolds_only_the_title_app_name() {
+    crate::shared_env_probe::run_probe(
+        "args::colored_help_title_probe",
+        &[("FORCE_COLOR", std::ffi::OsString::from("1"))],
+    );
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn colored_help_title_probe() {
+    if !crate::shared_env_probe::in_probe() {
+        return;
+    }
+    let help = print_help(&[]);
+    assert!(help.starts_with("\x1b[1mpi\x1b[22m - AI coding assistant"), "{help:?}");
+    assert!(help.contains("\n  pi [options] [@files...] [messages...]\n"));
+}

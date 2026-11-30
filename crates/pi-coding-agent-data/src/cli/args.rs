@@ -672,7 +672,7 @@ fn render_help(extension_flags: &[ExtensionFlag], chalk: &Chalk) -> String {
     let bold = |text: &str| encode_node_utf8(&chalk.bold(text));
 
     format!(
-        "{app} - AI coding assistant with file, command, and structural code tools
+        "{title} - AI coding assistant with file, command, and structural code tools
 
 {usage}
   {app} [options] [@files...] [messages...]
@@ -855,6 +855,7 @@ Extensions can register additional flags (e.g., --plan from plan-mode extension)
   find   - Find files by glob pattern (read-only, off by default)
   ls     - List directory contents (read-only, off by default)
 ",
+        title = bold(&app_name),
         app = app_name,
         usage = bold("Usage:"),
         commands = bold("Commands:"),
