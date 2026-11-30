@@ -193,9 +193,7 @@ fn find_stored_agent_question(
     question_id: &JsString,
 ) -> Result<Option<AgentQuestionEntry>, JsString> {
     let entries = list_question_entries(center).map_err(|error| error.message().clone())?;
-    Ok(find_agent_question(&entries, question_id)
-        .filter(|entry| entry.inbox)
-        .cloned())
+    Ok(find_agent_question(&entries, question_id).cloned())
 }
 
 fn respond_to_existing_answer(context: &CommandContext<'_>, entry: &AgentQuestionEntry, answers: &JsObject) -> bool {
