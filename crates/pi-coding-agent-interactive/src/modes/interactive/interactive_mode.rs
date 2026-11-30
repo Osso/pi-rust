@@ -12767,7 +12767,9 @@ impl InteractiveMode {
     }
 
     fn set_extension_footer(&self, factory: Option<ExtensionUiFooterFactory>) {
-        self.custom_footer.borrow_mut().take();
+        if let Some(previous) = self.custom_footer.borrow_mut().take() {
+            previous.borrow_mut().dispose();
+        }
         match factory {
             Some(factory) => {
                 let component_ref = self.build_footer_component(&factory);
@@ -12781,7 +12783,9 @@ impl InteractiveMode {
     }
 
     fn set_default_extension_footer(&self, factory: Option<ExtensionUiFooterFactory>) {
-        self.default_extension_footer.borrow_mut().take();
+        if let Some(previous) = self.default_extension_footer.borrow_mut().take() {
+            previous.borrow_mut().dispose();
+        }
         if let Some(factory) = factory {
             let component_ref = self.build_footer_component(&factory);
             *self.default_extension_footer.borrow_mut() = Some(component_ref);
@@ -24663,6 +24667,35 @@ mod ui_tests {
                 assert!(!mode.settings(|settings| settings.get_show_terminal_progress()));
                 assert_eq!(terminal.borrow().progress.last(), Some(&false));
                 mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn replacing_extension_footers_disposes_the_previous_ones() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                let footer = |flag: &std::sync::Arc<std::sync::atomic::AtomicBool>| -> ExtensionUiFooterFactory {
+                    let flag = std::sync::Arc::clone(flag);
+                    std::sync::Arc::new(move |_context| {
+                        Box::new(DisposingFooter(std::sync::Arc::clone(&flag)))
+                            as Box<dyn crate::core::extensions::types::ExtensionUiComponent>
+                    })
+                };
+                let custom = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let default = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                mode.set_extension_footer(Some(footer(&custom)));
+                mode.set_default_extension_footer(Some(footer(&default)));
+                assert!(!custom.load(std::sync::atomic::Ordering::SeqCst));
+                assert!(!default.load(std::sync::atomic::Ordering::SeqCst));
+
+                mode.set_extension_footer(None);
+                mode.set_default_extension_footer(None);
+                assert!(custom.load(std::sync::atomic::Ordering::SeqCst));
+                assert!(default.load(std::sync::atomic::Ordering::SeqCst));
             })
             .await;
     }
