@@ -32,13 +32,13 @@ impl<'a> From<&'a Worker> for WorkerQuestionView<'a> {
 /// Returns the configured Supervisor host or the local hostname.
 pub fn question_store_host() -> Result<JsString, ControlDbError> {
     let settings = load_server_question_settings()?;
-    Ok(supervisor_host(&settings).unwrap_or_else(local_hostname))
+    Ok(supervisor_host(&settings).unwrap_or_else(pi_coding_agent_base::server_wire::local_hostname))
 }
 
 /// Opens the local question store only when this host owns the configured Supervisor session.
 pub fn control_center() -> Result<Option<QuestionCenter>, ControlDbError> {
     let settings = load_server_question_settings()?;
-    let hostname = local_hostname();
+    let hostname = pi_coding_agent_base::server_wire::local_hostname();
     let host = supervisor_host(&settings).unwrap_or_else(|| hostname.clone());
     if host != hostname {
         return Ok(None);
@@ -187,10 +187,6 @@ fn supervisor_host(settings: &SettingsManager) -> Option<JsString> {
         .and_then(|supervisor| supervisor.get("host"))
         .and_then(JsValue::as_string)
         .cloned()
-}
-
-fn local_hostname() -> JsString {
-    pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str())
 }
 
 pub(crate) fn direct_question_summary(

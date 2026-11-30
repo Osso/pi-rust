@@ -91,7 +91,7 @@ pub fn send_remote_user_question_answer(
 }
 
 fn generate_remote_message_id(question_id: f64) -> Result<JsString, ToolError> {
-    let local_host = read_local_hostname();
+    let local_host = pi_coding_agent_base::server_wire::local_hostname();
     let question_id = js_number_to_string(question_id);
     let uuid = pi_ai::utils::random_uuid::random_uuid().map_err(|error| ToolError::new(error.to_string()))?;
     Ok(js_format!(
@@ -259,7 +259,7 @@ fn supervisor_route(settings: &JsObject) -> Result<Option<RemoteUserQuestionSupe
         return Ok(None);
     };
     if let Some(configured_host) = host.as_string() {
-        let local_host = read_local_hostname();
+        let local_host = pi_coding_agent_base::server_wire::local_hostname();
         if configured_host == &local_host {
             return Ok(None);
         }
@@ -275,10 +275,6 @@ fn supervisor_route(settings: &JsObject) -> Result<Option<RemoteUserQuestionSupe
         .cloned()
         .ok_or_else(|| ToolError::new("Invalid Supervisor host for remote user questions"))?;
     Ok(Some(RemoteUserQuestionSupervisor { session_id, host }))
-}
-
-fn read_local_hostname() -> JsString {
-    pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str())
 }
 
 fn render_call_text(args: &JsValue, theme: &Theme) -> Result<JsString, HandlerError> {

@@ -51,18 +51,14 @@ pub async fn load_sessions<'a>(
         .filter(|session| session.is_archived.unwrap_or(false) == archived)
         .collect();
     pi_js_compat::array_sort::js_array_sort(&mut filtered_sessions, |left, right| {
-        let left_named = is_named(left);
-        let right_named = is_named(right);
+        let left_named = crate::modes::interactive::components::session_selector_search::has_session_name(left);
+        let right_named = crate::modes::interactive::components::session_selector_search::has_session_name(right);
         if !archived && left_named != right_named {
             return if left_named { -1.0 } else { 1.0 };
         }
         right.modified - left.modified
     });
     Ok(filtered_sessions)
-}
-
-fn is_named(session: &SessionInfo) -> bool {
-    session.name.as_ref().is_some_and(|name| !name.trim().is_empty())
 }
 
 /// Outcome of [`select_session`].

@@ -37,11 +37,16 @@ impl fmt::Display for ServerWireError {
 
 impl std::error::Error for ServerWireError {}
 
+/// Node `os.hostname()`, read per call and decoded from the original bytes.
+pub fn local_hostname() -> JsString {
+    pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str())
+}
+
 /// Resolves the server host ID from the override or the local hostname.
 pub fn server_host_id() -> JsString {
     pi_js_compat::process_env::get_native("PI_SERVER_HOST_ID")
         .filter(|host_id| !host_id.is_empty())
-        .unwrap_or_else(|| pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str()))
+        .unwrap_or_else(local_hostname)
 }
 
 /// Returns the default SSH connector command for a spoke or remote client.

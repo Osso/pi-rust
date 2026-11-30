@@ -2065,18 +2065,14 @@ fn sort_named_sessions_first(
 ) -> Vec<crate::core::session_manager::SessionInfo> {
     let mut sessions = sessions;
     pi_js_compat::array_sort::js_array_sort(&mut sessions, |a, b| {
-        let a_named = session_has_name(a);
-        let b_named = session_has_name(b);
+        let a_named = crate::modes::interactive::components::session_selector_search::has_session_name(a);
+        let b_named = crate::modes::interactive::components::session_selector_search::has_session_name(b);
         if a_named != b_named {
             return if a_named { -1.0 } else { 1.0 };
         }
         b.modified - a.modified
     });
     sessions
-}
-
-fn session_has_name(session: &crate::core::session_manager::SessionInfo) -> bool {
-    session.name.as_ref().is_some_and(|name| !name.trim().is_empty())
 }
 
 fn tree_filter_mode(mode: TreeFilterMode) -> FilterMode {

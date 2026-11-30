@@ -492,7 +492,7 @@ impl QuestionsApp {
         if self.closed || self.remote_names_loading {
             return;
         }
-        let local_host = read_local_host_name();
+        let local_host = pi_coding_agent_base::server_wire::local_hostname();
         let requested = self.remote_sessions_to_lookup(entries, refresh, &local_host);
         if requested.is_empty() {
             return;
@@ -765,10 +765,6 @@ impl ExtensionUiTuiBackend for QuestionPanelBackend {
     ) -> Rc<dyn crate::core::extensions::types::ExtensionUiOverlayHandle> {
         panic!("question panel does not create overlays")
     }
-}
-
-fn read_local_host_name() -> JsString {
-    pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str())
 }
 
 fn filter_visible_entries(entries: &[QuestionEntry], show_all: bool) -> Vec<QuestionEntry> {
