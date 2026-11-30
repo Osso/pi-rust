@@ -10,6 +10,7 @@ use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::Duration;
 
 use futures_util::stream::{SplitSink, SplitStream};
@@ -1930,22 +1931,30 @@ impl WsConnection {
         self.stream.take()
     }
 
-    /// TS `readyState === OPEN`. Node processes frames on an idle socket, so a peer close
-    /// (or EOF/error) received while cached makes it unusable; drain what is already readable.
+    /// TS `readyState === OPEN`; drain any frames already readable at the lease boundary.
     fn is_reusable(&mut self) -> bool {
-        use futures_util::FutureExt;
-        while !self.closed {
-            let Some(stream) = self.stream.as_mut() else {
-                return false;
-            };
-            match stream.next().now_or_never() {
-                None => break,
-                Some(None | Some(Err(_)) | Some(Ok(Message::Close(_)))) => self.closed = true,
-                // No listener is attached between requests; TS drops these frames too.
-                Some(Some(Ok(_))) => {}
+        self.poll_idle_frames(&mut TaskContext::from_waker(Waker::noop()));
+        !self.closed && self.stream.is_some()
+    }
+
+    fn poll_idle_frames(&mut self, cx: &mut TaskContext<'_>) {
+        let Some(stream) = self.stream.as_mut() else {
+            return;
+        };
+        loop {
+            // Further reads flush tungstenite's automatic pong and close replies.
+            match stream.poll_next_unpin(cx) {
+                Poll::Pending => return,
+                Poll::Ready(Some(Ok(Message::Close(_)))) => self.closed = true,
+                Poll::Ready(None | Some(Err(_))) => {
+                    self.closed = true;
+                    self.stream = None;
+                    return;
+                }
+                // TS has no application message listener between requests.
+                Poll::Ready(Some(Ok(_))) => {}
             }
         }
-        !self.closed && self.stream.is_some()
     }
 }
 
@@ -2390,6 +2399,20 @@ async fn release_websocket(lease: WsLease, mut connection: Option<WsConnection>,
     schedule_session_websocket_expiry(session_id, identity, entry, idle_cancel);
 }
 
+fn poll_cached_socket(entry: &Arc<Mutex<CacheEntry>>, idle_cancel: &AbortSignal, cx: &mut TaskContext<'_>) -> Poll<()> {
+    let mut entry_state = cache_entry_mutex(entry);
+    // The lease can be acquired and released again between polls. Check this
+    // idle period's cancellation under the same lock as socket acquisition.
+    if idle_cancel.aborted() {
+        return Poll::Ready(());
+    }
+    if let Some(socket) = entry_state.socket.as_mut() {
+        socket.poll_idle_frames(cx);
+    }
+    // Expiry or acquisition owns cache removal, even after a peer close.
+    Poll::Pending
+}
+
 fn schedule_session_websocket_expiry(
     session_id: JsString,
     identity: WebSocketCacheIdentity,
@@ -2398,13 +2421,15 @@ fn schedule_session_websocket_expiry(
 ) {
     tokio::spawn(async move {
         tokio::select! {
-            () = tokio::time::sleep(Duration::from_millis(SESSION_WEBSOCKET_CACHE_TTL_MS)) => {}
+            biased;
             _ = idle_cancel.wait() => return,
+            () = tokio::time::sleep(Duration::from_millis(SESSION_WEBSOCKET_CACHE_TTL_MS)) => {}
+            () = std::future::poll_fn(|cx| poll_cached_socket(&entry, &idle_cancel, cx)) => return,
         }
         let socket = {
             let mut cache = cache_lock();
             let mut entry_state = cache_entry_mutex(&entry);
-            if entry_state.busy {
+            if entry_state.busy || idle_cancel.aborted() {
                 return;
             }
             let Some(socket) = entry_state.socket.take() else {
@@ -3327,12 +3352,8 @@ impl ResponsesEventSource for WsEventSource {
 }
 
 fn close_error(frame: Option<&CloseFrame>) -> CodexStreamError {
-    let Some(frame) = frame else {
-        return CodexStreamError::Transport("WebSocket closed".to_owned().into());
-    };
-    let code: u16 = frame.code.into();
-    let reason = frame.reason.as_str();
-    let code_text = format!(" {code}");
+    let code = u16::from(frame.map_or(CloseCode::Status, |frame| frame.code));
+    let reason = frame.map_or("", |frame| frame.reason.as_str());
     let mut reason_text = if reason.is_empty() {
         String::new()
     } else {
@@ -3341,7 +3362,7 @@ fn close_error(frame: Option<&CloseFrame>) -> CodexStreamError {
     if reason_text.is_empty() && code == WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE {
         reason_text = " message too big".to_owned();
     }
-    let message = pi_js_compat::string::js_trim(&format!("WebSocket closed{code_text}{reason_text}")).to_owned();
+    let message = pi_js_compat::string::js_trim(&format!("WebSocket closed {code}{reason_text}")).to_owned();
     let error = pi_js_compat::node_error::NativeNodeError::new("WebSocketCloseError", message)
         .with_property("code", JsValue::Number(f64::from(code)));
     CodexStreamError::Native(Box::new(error.into()))
