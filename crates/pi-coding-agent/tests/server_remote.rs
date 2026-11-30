@@ -517,6 +517,8 @@ async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
         path: path_text(&hub_path),
     };
     let _worker_session = Session::resume(&mut hub_client, &previous, &hub_machine.path("work")).await;
+    let active_id = "123e4567-e89b-12d3-a456-426614174001";
+    assert_eq!(hub_machine.live_sessions(), vec![json!(active_id)]);
 
     let dry_run = hub_client
         .checked(
@@ -526,7 +528,9 @@ async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
         .await;
     assert_eq!(dry_run["dryRun"], true);
     assert_eq!(dry_run["mode"], "full");
+    assert_eq!(dry_run["folder"]["action"], "existing");
     assert!(hub_path.exists());
+    assert_eq!(hub_machine.live_sessions(), vec![json!(active_id)]);
 
     let outbound = hub_client
         .checked(
@@ -535,6 +539,12 @@ async fn mixed_move(hub_engine: Engine, spoke_engine: Engine) {
         )
         .await;
     let outbound_path = PathBuf::from(outbound["targetSessionPath"].as_str().expect("target path"));
+    assert_eq!(outbound["archivedOn"], "hub-id");
+    assert_eq!(outbound["archivedPath"], format!("{}.zst", hub_path.display()));
+    assert_eq!(
+        outbound["folder"]["message"],
+        format!("Uses the existing folder {}.", hub_machine.path("work").display())
+    );
     assert!(outbound_path.exists());
     assert!(std::fs::read(&outbound_path).expect("read moved transcript") == hub_transcript.as_bytes());
     assert!(!hub_path.exists());
