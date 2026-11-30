@@ -442,13 +442,30 @@ async fn session_summaries_and_direct_lookup_match_frozen_source() {
             .as_ref()
     );
     workers.values().next().unwrap().lock().unwrap().tool_session = true;
+    assert_tool_session_is_hidden(&mut source, &workers);
+    assert!(actual_summaries.iter().any(|summary| {
+        summary["sessionId"] == "s-supervisor" && summary["name"] == "Supervisor" && summary["supervisor"] == true
+    }));
+    assert!(
+        actual_summaries
+            .iter()
+            .any(|summary| { summary["sessionId"] == "s-resumable" && summary["firstMessage"] == "first prompt" })
+    );
+    assert!(!actual_summaries.iter().any(|summary| {
+        summary["sessionId"] == "supervisor"
+            || summary["sessionId"] == "s-empty"
+            || summary["sessionId"] == "s-subagent"
+    }));
+}
+
+fn assert_tool_session_is_hidden(source: &mut oracle::TsOracle, workers: &IndexMap<JsString, SharedWorker>) {
     let expected_hidden: Value = source.request(&json!({
         "id": 6,
         "operation": "summaries",
         "toolSession": true,
         "includeToolSessions": true,
     }));
-    let actual_hidden = session_summaries(&workers).expect("tool session is hidden");
+    let actual_hidden = session_summaries(workers).expect("tool session is hidden");
     let actual_hidden_json = actual_hidden
         .iter()
         .map(|summary| {
@@ -464,19 +481,6 @@ async fn session_summaries_and_direct_lookup_match_frozen_source() {
             .iter()
             .all(|summary| summary["sessionId"] != "s-owned")
     );
-    assert!(actual_summaries.iter().any(|summary| {
-        summary["sessionId"] == "s-supervisor" && summary["name"] == "Supervisor" && summary["supervisor"] == true
-    }));
-    assert!(
-        actual_summaries
-            .iter()
-            .any(|summary| { summary["sessionId"] == "s-resumable" && summary["firstMessage"] == "first prompt" })
-    );
-    assert!(!actual_summaries.iter().any(|summary| {
-        summary["sessionId"] == "supervisor"
-            || summary["sessionId"] == "s-empty"
-            || summary["sessionId"] == "s-subagent"
-    }));
 }
 
 fn seed_summary_metadata(control_db_path: &JsString) {

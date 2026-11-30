@@ -927,7 +927,7 @@ async fn list_sessions_combines_local_and_cached_spoke_sessions() {
     };
     handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
 
-    let (actual, expected) = list_session_wires(&output, &expected, source_state.path(), native_state.path());
+    let (actual, expected) = server_command_wires(&output, &expected, source_state.path(), native_state.path());
     assert_eq!(actual, expected);
     assert!(
         client
@@ -975,7 +975,7 @@ async fn assert_filtered_session_lists(
     );
     output.lock().expect("output lock").clear();
     handle_command(parse_frame(local_host_frame), Arc::clone(client), state).await;
-    let (actual, expected) = list_session_wires(output, &expected, source_state, native_state);
+    let (actual, expected) = server_command_wires(output, &expected, source_state, native_state);
     assert_eq!(actual, expected, "local hostId excludes cached spoke sessions");
 
     let include_ended_frame = json!({
@@ -993,7 +993,7 @@ async fn assert_filtered_session_lists(
     );
     output.lock().expect("output lock").clear();
     handle_command(parse_frame(include_ended_frame), Arc::clone(client), state).await;
-    let (actual, expected) = list_session_wires(output, &expected, source_state, native_state);
+    let (actual, expected) = server_command_wires(output, &expected, source_state, native_state);
     assert_eq!(
         actual, expected,
         "includeEnded=false filters ended local and spoke sessions"
@@ -1024,7 +1024,7 @@ fn cached_spoke_hub(remote_session_value: &Value) -> ServerHub {
     hub
 }
 
-fn list_session_wires(
+fn server_command_wires(
     output: &Mutex<Vec<JsValue>>,
     expected: &JsValue,
     source_state: &std::path::Path,
@@ -1124,18 +1124,7 @@ async fn list_questions_merges_local_and_cached_spoke_summaries() {
         hub_request: Mutex::new(None),
     };
     handle_command(parse_frame(frame), Arc::clone(&client), &state).await;
-    let actual = stringify_lossless(&JsValue::object([
-        (
-            "responses",
-            JsValue::Array(output.lock().expect("client output lock").clone()),
-        ),
-        ("writes", JsValue::Array(Vec::new())),
-    ]));
-    let expected = stringify_lossless(expected.get("result").expect("oracle result"));
-    let expected = expected.replace(
-        &source_state.path().display().to_string(),
-        &native_state.path().display().to_string(),
-    );
+    let (actual, expected) = server_command_wires(&output, &expected, source_state.path(), native_state.path());
     assert_eq!(actual, expected);
     assert!(
         client
