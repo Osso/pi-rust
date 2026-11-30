@@ -11037,8 +11037,7 @@ impl InteractiveMode {
 
         let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |path: JsString| {
             with_mode(mode_id, |mode| {
-                mode.restore_editor();
-                *mode.active_session_selector.borrow_mut() = None;
+                mode.close_session_selector();
                 tokio::task::spawn_local(async move {
                     if let Err(error) = mode.handle_resume_session(&path, None).await {
                         mode.show_error(&error.message);
@@ -11048,8 +11047,7 @@ impl InteractiveMode {
         });
         let on_cancel: Rc<dyn Fn()> = Rc::new(move || {
             with_mode(mode_id, |mode| {
-                *mode.active_session_selector.borrow_mut() = None;
-                mode.restore_editor();
+                mode.close_session_selector();
                 mode.ui.request_render();
             });
         });
@@ -11088,6 +11086,17 @@ impl InteractiveMode {
         )));
         *self.active_session_selector.borrow_mut() = Some(Rc::clone(&selector));
         self.show_selector(component(SharedSessionSelector(selector)));
+    }
+
+    fn close_session_selector(&self) {
+        let selector = self.active_session_selector.borrow_mut().take();
+        self.restore_editor();
+        // Frozen promises, including a confirmed deletion, continue after the selector closes.
+        if let Some(selector) = selector {
+            tokio::task::spawn_local(async move {
+                selector.lock().await.run_pending_action().await;
+            });
+        }
     }
 
     fn session_list_loaders(

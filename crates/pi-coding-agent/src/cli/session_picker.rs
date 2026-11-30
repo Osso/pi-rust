@@ -194,11 +194,11 @@ pub async fn select_session(
             current_session_file_path: None,
         },
     );
-    let list: ComponentRef = selector.session_list();
     let host = Rc::new(RefCell::new(SelectorHost { component: selector }));
     let host_ref: ComponentRef = Rc::clone(&host) as ComponentRef;
     ui.add_child(Rc::clone(&host_ref));
-    ui.set_focus(Some(list));
+    // The host forwards focus to the list and applies each key's callbacks before the next key.
+    ui.set_focus(Some(host_ref));
     start_startup_tui(&ui, options.settings_manager, options.env)?;
 
     let outcome = loop {

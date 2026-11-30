@@ -12,7 +12,7 @@ use pi_js_compat::js_json::{JsObject, JsString};
 use pi_tui::terminal::{Terminal, TerminalEvent};
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -27,19 +27,36 @@ struct State {
     keys: usize,
     writes: Vec<JsString>,
 }
-struct ScriptedTerminal(Arc<Mutex<State>>);
+struct KeyBatch {
+    after: Option<&'static str>,
+    keys: &'static [&'static str],
+}
+
+struct ScriptedTerminal {
+    state: Arc<Mutex<State>>,
+    batches: VecDeque<KeyBatch>,
+}
+
+impl ScriptedTerminal {
+    fn new(state: Arc<Mutex<State>>, batches: Vec<KeyBatch>) -> Self {
+        Self {
+            state,
+            batches: batches.into(),
+        }
+    }
+}
 impl Terminal for ScriptedTerminal {
     fn start(&mut self) -> Result<(), pi_js_compat::callback_error::CallbackError> {
-        self.0.lock().unwrap().started = true;
+        self.state.lock().unwrap().started = true;
         Ok(())
     }
     fn stop(&mut self) -> Result<(), pi_js_compat::callback_error::CallbackError> {
-        self.0.lock().unwrap().stopped = true;
+        self.state.lock().unwrap().stopped = true;
         Ok(())
     }
     fn drain_input(&mut self, _max_ms: u64, _idle_ms: u64) {}
     fn write(&mut self, text: &JsString) {
-        self.0.lock().unwrap().writes.push(text.clone());
+        self.state.lock().unwrap().writes.push(text.clone());
     }
     fn columns(&self) -> usize {
         90
@@ -59,14 +76,22 @@ impl Terminal for ScriptedTerminal {
     fn set_title(&mut self, _title: &JsString) {}
     fn set_progress(&mut self, _active: bool) {}
     fn poll_events(&mut self) -> Vec<TerminalEvent> {
-        let mut state = self.0.lock().unwrap();
-        let key = match state.keys {
-            0 => "\t",
-            1 => "\u{1b}",
-            _ => return Vec::new(),
+        let mut state = self.state.lock().unwrap();
+        let Some(batch) = self.batches.front() else {
+            return Vec::new();
         };
-        state.keys += 1;
-        vec![TerminalEvent::Input(key.into())]
+        if let Some(marker) = batch.after
+            && !state.writes.iter().any(|text| text.contains(marker))
+        {
+            return Vec::new();
+        }
+        let batch = self.batches.pop_front().unwrap();
+        state.keys += batch.keys.len();
+        batch
+            .keys
+            .iter()
+            .map(|key| TerminalEvent::Input((*key).into()))
+            .collect()
     }
 }
 struct PendingLoader(Arc<AtomicUsize>);
@@ -84,12 +109,11 @@ impl SessionLoader for PendingLoader {
         })
     }
 }
-#[test]
-fn pending_current_and_all_loads_do_not_block_picker_escape() {
+fn run_picker_probe(scenario: &str) -> std::process::Output {
     let temp = tempfile::tempdir().unwrap();
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "picker_probe", "--nocapture"])
-        .env("PI_PICKER_PROBE", "1")
+        .env("PI_PICKER_PROBE", scenario)
         .env("HOME", temp.path())
         .env("PI_CODING_AGENT_DIR", temp.path().join("agent"))
         .env("PI_PACKAGE_DIR", env!("CARGO_MANIFEST_DIR"))
@@ -107,24 +131,45 @@ fn pending_current_and_all_loads_do_not_block_picker_escape() {
             child.kill().unwrap();
             let output = child.wait_with_output().unwrap();
             panic!(
-                "picker blocked while current loader remains pending: {}",
+                "picker blocked in {scenario} probe: {}",
                 String::from_utf8(output.stderr).unwrap()
             );
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8(output.stderr).unwrap());
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    output
+}
+
+#[test]
+fn pending_current_and_all_loads_do_not_block_picker_escape() {
+    let output = run_picker_probe("pending");
     assert!(
         String::from_utf8(output.stdout)
             .unwrap()
             .contains("PICKER_CANCELLED_WITH_TWO_PENDING_LOADS")
     );
 }
+
+#[test]
+fn queued_picker_keys_cannot_act_on_the_previous_scope() {
+    let output = run_picker_probe("queued-scope");
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("PICKER_SCOPE_KEY_ORDER:ok")
+    );
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "private bounded process probe"]
 async fn picker_probe() {
-    if std::env::var_os("PI_PICKER_PROBE").is_none() {
+    let Ok(scenario) = std::env::var("PI_PICKER_PROBE") else {
+        return;
+    };
+    if scenario == "queued-scope" {
+        assert_queued_scope_key_order().await;
         return;
     }
     let settings = SettingsManager::in_memory(
@@ -134,7 +179,19 @@ async fn picker_probe() {
         },
     );
     let state = Arc::new(Mutex::new(State::default()));
-    let terminal = Rc::new(RefCell::new(ScriptedTerminal(state.clone())));
+    let terminal = Rc::new(RefCell::new(ScriptedTerminal::new(
+        state.clone(),
+        vec![
+            KeyBatch {
+                after: None,
+                keys: &["\t"],
+            },
+            KeyBatch {
+                after: None,
+                keys: &["\u{1b}"],
+            },
+        ],
+    )));
     let calls = Arc::new(AtomicUsize::new(0));
     let loader = Arc::new(PendingLoader(calls.clone()));
     let result = select_session(
@@ -161,4 +218,83 @@ async fn picker_probe() {
         "progress must render while both futures remain pending"
     );
     println!("PICKER_CANCELLED_WITH_TWO_PENDING_LOADS");
+}
+
+struct CurrentScopeLoader;
+impl SessionLoader for CurrentScopeLoader {
+    fn load<'a>(
+        &'a self,
+        _: Option<SessionListProgress<'a>>,
+    ) -> SessionListFuture<'a, Result<Vec<SessionInfo>, JsString>> {
+        Box::pin(async {
+            Ok(vec![SessionInfo {
+                path: "/sessions/current.jsonl".into(),
+                id: "current".into(),
+                cwd: "/work".into(),
+                name: Some("Current scope fixture".into()),
+                is_archived: Some(false),
+                parent_session_path: None,
+                created: 0.0,
+                modified: 0.0,
+                message_count: 1,
+                first_message: "message".into(),
+            }])
+        })
+    }
+}
+
+async fn assert_queued_scope_key_order() {
+    let mut settings = SettingsManager::in_memory(
+        JsObject::new(),
+        SettingsManagerCreateOptions {
+            project_trusted: Some(false),
+        },
+    );
+    settings.set_theme(&JsString::from("dark"));
+    for (keys, expected, expected_loads) in [
+        (&["\t", "\r"][..], SelectSessionOutcome::Cancelled, 1),
+        (
+            &["\t", "\t", "\t", "\r"][..],
+            SelectSessionOutcome::Selected("/sessions/current.jsonl".into()),
+            2,
+        ),
+    ] {
+        let state = Arc::new(Mutex::new(State::default()));
+        let terminal = Rc::new(RefCell::new(ScriptedTerminal::new(
+            state.clone(),
+            vec![
+                KeyBatch {
+                    after: Some("Current scope fixture"),
+                    keys,
+                },
+                KeyBatch {
+                    after: None,
+                    keys: &["\u{1b}"],
+                },
+            ],
+        )));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let pending = Arc::new(PendingLoader(calls.clone()));
+        let outcome = select_session(
+            Arc::new(CurrentScopeLoader),
+            pending.clone(),
+            SelectSessionOptions {
+                settings_manager: &settings,
+                terminal,
+                env: &BTreeMap::new(),
+                control_db_path: None,
+                archived_sessions_loader: Some(pending),
+                validate_selection: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, expected, "queued keys: {keys:?}");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            expected_loads,
+            "each queued Tab must switch scope"
+        );
+    }
+    println!("PICKER_SCOPE_KEY_ORDER:ok");
 }
