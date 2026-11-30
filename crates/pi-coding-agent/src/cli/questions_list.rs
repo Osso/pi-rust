@@ -16,7 +16,7 @@ use crate::core::keybindings::KeybindingsManager;
 use crate::modes::interactive::components::keybinding_hints::{key_hint, raw_key_hint};
 use crate::modes::interactive::theme::{ThemeColor, with_theme};
 use crate::questions::question_center::{
-    AgentQuestionEntry, AgentQuestionState, QuestionEntry, SessionAddress, session_name_key,
+    AgentQuestionEntry, QuestionEntry, SessionAddress, question_state_name, session_name_key,
 };
 
 const MAX_VISIBLE_ROWS: usize = 10;
@@ -271,7 +271,7 @@ fn question_cells(entry: &QuestionEntry, names: &IndexMap<JsString, JsString>, n
     vec![
         entry.ref_id().clone(),
         direction.into(),
-        question_state(entry).into(),
+        question_state_name(entry).into(),
         format_age(entry.created_at(), now_ms),
         session_label(entry.session(), names),
         one_line(&question),
@@ -321,7 +321,7 @@ fn chosen_answers(entry: &AgentQuestionEntry) -> JsString {
 }
 
 fn answer_source(entry: &QuestionEntry) -> JsString {
-    if question_state(entry) != "answered" {
+    if question_state_name(entry) != "answered" {
         return JsString::default();
     }
     match entry {
@@ -330,21 +330,6 @@ fn answer_source(entry: &QuestionEntry) -> JsString {
             Some(answered_by) if answered_by == "user" || answered_by == "local" => "you".into(),
             Some(answered_by) if answered_by == "supervisor" => "Supervisor".into(),
             _ => "unknown".into(),
-        },
-    }
-}
-
-fn question_state(entry: &QuestionEntry) -> &'static str {
-    match entry {
-        QuestionEntry::Agent(entry) => match entry.state {
-            AgentQuestionState::Supervisor => "supervisor",
-            AgentQuestionState::Open => "open",
-            AgentQuestionState::Answered => "answered",
-            AgentQuestionState::Cancelled => "cancelled",
-        },
-        QuestionEntry::User(entry) => match entry.state {
-            crate::core::session_control_db::UserQuestionStatus::Open => "open",
-            crate::core::session_control_db::UserQuestionStatus::Answered => "answered",
         },
     }
 }
@@ -438,7 +423,7 @@ fn widest(rows: &[Vec<JsString>], column: usize) -> usize {
 
 fn row_colors(entry: &QuestionEntry, selected: bool) -> Vec<ThemeColor> {
     let main = if selected { ThemeColor::Accent } else { ThemeColor::Text };
-    let state = match question_state(entry) {
+    let state = match question_state_name(entry) {
         "open" => ThemeColor::Warning,
         "supervisor" => ThemeColor::Accent,
         "answered" => ThemeColor::Success,

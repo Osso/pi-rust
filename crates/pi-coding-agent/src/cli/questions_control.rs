@@ -227,7 +227,7 @@ fn describe_entry(entry: &QuestionEntry) -> Result<JsString, CallbackError> {
     let head = js_format!(
         "{} {} {} {}",
         entry.ref_id(),
-        entry_state(entry),
+        crate::questions::question_center::question_state_name(entry),
         entry.created_at(),
         location
     );
@@ -275,7 +275,7 @@ fn agent_answer_source(entry: &AgentQuestionEntry) -> Result<JsString, CallbackE
         None | Some(JsValue::Null) => JsString::from("unknown"),
         Some(value) => js_json::to_js_string(value).map_err(|error| CallbackError::new(error.to_owned()))?,
     };
-    let revised = entry.revised_at.as_ref().is_some_and(js_truthy);
+    let revised = entry.revised_at.as_ref().is_some_and(pi_js_compat::js_json::is_truthy);
     Ok(js_format!(
         " by {}{}",
         answerer,
@@ -297,31 +297,6 @@ fn describe_agent_answer(entry: &AgentQuestionEntry, question: &JsValue) -> Resu
             js_json::to_js_string(answer).map_err(|error| CallbackError::new(error.to_owned()))?
         )),
         None => Ok(js_format!("  {}", question_text)),
-    }
-}
-
-fn js_truthy(value: &JsValue) -> bool {
-    match value {
-        JsValue::Null => false,
-        JsValue::Bool(value) => *value,
-        JsValue::Number(value) => *value != 0.0 && !value.is_nan(),
-        JsValue::String(value) => !value.is_empty(),
-        JsValue::Array(_) | JsValue::Object(_) => true,
-    }
-}
-
-fn entry_state(entry: &QuestionEntry) -> &'static str {
-    match entry {
-        QuestionEntry::Agent(entry) => match entry.state {
-            AgentQuestionState::Supervisor => "supervisor",
-            AgentQuestionState::Open => "open",
-            AgentQuestionState::Answered => "answered",
-            AgentQuestionState::Cancelled => "cancelled",
-        },
-        QuestionEntry::User(entry) => match entry.state {
-            crate::core::session_control_db::UserQuestionStatus::Open => "open",
-            crate::core::session_control_db::UserQuestionStatus::Answered => "answered",
-        },
     }
 }
 

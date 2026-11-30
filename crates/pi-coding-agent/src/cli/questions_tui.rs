@@ -825,7 +825,11 @@ fn asked_field(entry: &QuestionEntry) -> JsString {
 
 fn describe_user_question(entry: &UserQuestionEntry) -> JsString {
     let mut lines = vec![
-        js_format!("{}  you →  [{}]", entry.ref_id, user_state(entry.state)),
+        js_format!(
+            "{}  you →  [{}]",
+            entry.ref_id,
+            crate::questions::question_center::user_state_name(entry.state)
+        ),
         JsString::default(),
     ];
     lines.push(field("Question", &entry.question));
@@ -846,7 +850,11 @@ fn describe_user_question(entry: &UserQuestionEntry) -> JsString {
 
 fn describe_agent_question(entry: &AgentQuestionEntry) -> JsString {
     let mut lines = vec![
-        js_format!("{}  → you  [{}]", entry.ref_id, agent_state(entry.state)),
+        js_format!(
+            "{}  → you  [{}]",
+            entry.ref_id,
+            crate::questions::question_center::agent_state_name(entry.state)
+        ),
         JsString::default(),
     ];
     if let Some(questions) = entry.questions.as_ref().and_then(JsValue::as_array) {
@@ -893,7 +901,7 @@ fn agent_question_source(entry: &AgentQuestionEntry) -> Option<JsString> {
         .and_then(JsValue::as_string)
         .cloned()
         .unwrap_or_else(|| "unknown".into());
-    if !entry.revised_at.as_ref().is_some_and(truthy) {
+    if !entry.revised_at.as_ref().is_some_and(pi_js_compat::js_json::is_truthy) {
         return Some(answerer);
     }
     let revised_at = entry
@@ -903,32 +911,6 @@ fn agent_question_source(entry: &AgentQuestionEntry) -> Option<JsString> {
         .cloned()
         .unwrap_or_default();
     Some(js_format!("{}, revised {}", answerer, revised_at))
-}
-
-fn truthy(value: &JsValue) -> bool {
-    match value {
-        JsValue::Null => false,
-        JsValue::Bool(value) => *value,
-        JsValue::Number(value) => *value != 0.0 && !value.is_nan(),
-        JsValue::String(value) => !value.is_empty(),
-        JsValue::Array(_) | JsValue::Object(_) => true,
-    }
-}
-
-fn agent_state(state: AgentQuestionState) -> &'static str {
-    match state {
-        AgentQuestionState::Supervisor => "supervisor",
-        AgentQuestionState::Open => "open",
-        AgentQuestionState::Answered => "answered",
-        AgentQuestionState::Cancelled => "cancelled",
-    }
-}
-
-fn user_state(state: UserQuestionStatus) -> &'static str {
-    match state {
-        UserQuestionStatus::Open => "open",
-        UserQuestionStatus::Answered => "answered",
-    }
 }
 
 fn parse_manual_target(value: &JsString) -> SessionAddress {

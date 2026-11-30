@@ -606,7 +606,6 @@ async fn read_http_error(response: HttpResponse) -> GoogleRequestError {
         js_json(&json!({
             "error": {"message": text, "code": status, "status": response.status_text}
         }))
-        .into()
     };
     GoogleRequestError::new(message, Some(f64::from(status)))
 }

@@ -474,7 +474,15 @@ fn session_to_value(session: &SessionAddress) -> JsValue {
     JsValue::Object(value)
 }
 
-fn agent_state_name(state: AgentQuestionState) -> &'static str {
+/// Display/wire label of a question entry's state.
+pub(crate) fn question_state_name(entry: &QuestionEntry) -> &'static str {
+    match entry {
+        QuestionEntry::Agent(entry) => agent_state_name(entry.state),
+        QuestionEntry::User(entry) => user_state_name(entry.state),
+    }
+}
+
+pub(crate) fn agent_state_name(state: AgentQuestionState) -> &'static str {
     match state {
         AgentQuestionState::Supervisor => "supervisor",
         AgentQuestionState::Open => "open",
@@ -483,7 +491,7 @@ fn agent_state_name(state: AgentQuestionState) -> &'static str {
     }
 }
 
-fn user_state_name(state: UserQuestionStatus) -> &'static str {
+pub(crate) fn user_state_name(state: UserQuestionStatus) -> &'static str {
     match state {
         UserQuestionStatus::Open => "open",
         UserQuestionStatus::Answered => "answered",
