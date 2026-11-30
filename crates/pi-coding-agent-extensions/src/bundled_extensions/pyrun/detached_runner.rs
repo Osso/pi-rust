@@ -309,7 +309,7 @@ pub fn launch_detached_pyrun_runner(manifest_path: &JsString, cgroup: Option<&st
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     if !cfg!(windows) {
-        command.process_group(0);
+        pi_js_compat::node_child_process::set_node_detached(command.as_std_mut());
     }
     let mut child = command
         .spawn()

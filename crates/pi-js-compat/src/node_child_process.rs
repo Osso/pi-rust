@@ -51,3 +51,14 @@ pub fn validate_spawn_arguments(file: &JsString, args: &[JsString]) -> Result<()
     }
     Ok(())
 }
+
+/// Node `spawn(..., { detached: true })` on POSIX: the child calls `setsid()` before exec, so it
+/// leads a new session and process group without a controlling terminal.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+pub fn set_node_detached(command: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the hook runs between fork and exec and only calls `setsid`, which is
+    // async-signal-safe; it touches no allocator, lock or parent state.
+    unsafe { command.pre_exec(|| rustix::process::setsid().map(drop).map_err(std::io::Error::from)) }
+}

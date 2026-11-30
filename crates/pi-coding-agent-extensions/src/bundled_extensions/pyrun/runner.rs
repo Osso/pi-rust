@@ -689,7 +689,7 @@ impl PyrunRunnerClient {
             process_command.current_dir(js_json::encode_node_utf8(cwd));
         }
         if detached {
-            process_command.process_group(0);
+            pi_js_compat::node_child_process::set_node_detached(process_command.as_std_mut());
         }
         process_command.env_clear();
         if self.options.inherit_env != Some(false) {

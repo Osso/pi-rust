@@ -94,19 +94,19 @@ fn launch_index_with(session_path: &JsString, executable: &str, log_path: &Path)
         .map_err(|error| HandlerError::new(error_message(&error)))?;
 
     let spawn = {
-        use std::os::unix::process::CommandExt;
-        std::process::Command::new(executable)
-            .arg("index-file")
-            .arg(encode_node_utf8(session_path))
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(
-                log_file
-                    .try_clone()
-                    .map_err(|error| HandlerError::new(error_message(&error)))?,
-            ))
-            .stderr(Stdio::from(log_file))
-            .process_group(0)
-            .spawn()
+        pi_js_compat::node_child_process::set_node_detached(
+            std::process::Command::new(executable)
+                .arg("index-file")
+                .arg(encode_node_utf8(session_path))
+                .stdin(Stdio::null())
+                .stdout(Stdio::from(
+                    log_file
+                        .try_clone()
+                        .map_err(|error| HandlerError::new(error_message(&error)))?,
+                ))
+                .stderr(Stdio::from(log_file)),
+        )
+        .spawn()
     };
     match spawn {
         Ok(mut child) => {

@@ -10,7 +10,6 @@ use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -266,26 +265,27 @@ fn spawn_pyrun_session_proxy(
     log: std::fs::File,
 ) -> Result<Child, JsString> {
     let session_directory = node_dirname(&target.session_path);
-    Command::new("/bin/sh")
-        .args([
-            "-c",
-            PROXY_LAUNCH_SCRIPT,
-            "pi-pyrun-proxy",
-            log_path
-                .to_str()
-                .ok_or_else(|| JsString::from("Pyrun log path is not UTF-8"))?,
-        ])
-        .arg(executable)
-        .arg(PYRUN_SESSION_PROXY_MODE)
-        .current_dir(js_json::encode_node_utf8(&session_directory))
-        .env_clear()
-        .envs(pi_js_compat::process_env::vars())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::from(log))
-        .process_group(0)
-        .spawn()
-        .map_err(|error| JsString::from(error.to_string()))
+    pi_js_compat::node_child_process::set_node_detached(
+        Command::new("/bin/sh")
+            .args([
+                "-c",
+                PROXY_LAUNCH_SCRIPT,
+                "pi-pyrun-proxy",
+                log_path
+                    .to_str()
+                    .ok_or_else(|| JsString::from("Pyrun log path is not UTF-8"))?,
+            ])
+            .arg(executable)
+            .arg(PYRUN_SESSION_PROXY_MODE)
+            .current_dir(js_json::encode_node_utf8(&session_directory))
+            .env_clear()
+            .envs(pi_js_compat::process_env::vars())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(log)),
+    )
+    .spawn()
+    .map_err(|error| JsString::from(error.to_string()))
 }
 
 fn read_launched_proxy_pid(launcher: &mut Child) -> Result<u32, JsString> {

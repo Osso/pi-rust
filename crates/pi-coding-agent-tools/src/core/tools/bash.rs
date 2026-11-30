@@ -635,7 +635,7 @@ fn prepare_local_bash_command(
     builder.stdout(clone_bash_output_stdio(output_file)?);
     builder.stderr(clone_bash_output_stdio(output_file)?);
     #[cfg(unix)]
-    builder.process_group(0);
+    pi_js_compat::node_child_process::set_node_detached(builder.as_std_mut());
     pi_js_compat::node_child_process::validate_spawn_arguments(&shell.shell, &args)
         .map_err(|error| ToolError::new(error.message.clone()))?;
     validate_bash_environment(&env)?;

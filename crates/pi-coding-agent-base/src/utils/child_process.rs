@@ -193,10 +193,7 @@ pub fn spawn_process(command: &str, args: &[&str], stdio: ChildStdioOptions) -> 
 pub(super) fn spawn_detached_process(command: &str, args: &[&str], stdio: ChildStdioOptions) -> io::Result<Child> {
     let mut command = build_child_process_command(command, args, stdio);
     #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.as_std_mut().process_group(0);
-    }
+    pi_js_compat::node_child_process::set_node_detached(command.as_std_mut());
     command.spawn()
 }
 

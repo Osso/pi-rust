@@ -19,3 +19,4 @@ Differential test skipped: invoking the module opens a real browser.
 ## Proof inventory
 
 - Focused cases: 3.
+- Bug-hunt fix (w29): the launcher runs detached in its own session (`set_node_detached`, setsid) and is reaped; test `launcher_runs_in_its_own_session_and_is_reaped`.

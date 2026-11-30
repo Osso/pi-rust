@@ -38,7 +38,9 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `deny`, not `forbid`: the one allowed site is `pi_js_compat::node_child_process::set_node_detached`
+# (user decision 2026-11-30). Every other `unsafe` still fails the build.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 too_many_lines = "warn"

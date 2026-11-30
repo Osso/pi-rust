@@ -417,7 +417,7 @@ impl NodeExecutionEnv {
         process.stdout(std::process::Stdio::piped());
         process.stderr(std::process::Stdio::piped());
         #[cfg(unix)]
-        process.process_group(0);
+        pi_js_compat::node_child_process::set_node_detached(process.as_std_mut());
 
         process.spawn().map_err(|error| {
             let cause = NativeNodeError::from(pi_js_compat::node_fs::node_spawn_error_record(&error, &shell.shell));

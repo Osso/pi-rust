@@ -231,7 +231,7 @@ async fn execute_bwrap_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if !cfg!(windows) {
-        command.process_group(0);
+        pi_js_compat::node_child_process::set_node_detached(command.as_std_mut());
     }
     let mut child = command
         .spawn()
