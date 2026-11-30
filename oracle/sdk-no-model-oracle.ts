@@ -59,8 +59,16 @@ async function main(): Promise<void> {
 				settingsManager: settings,
 				resourceLoader,
 			});
+			let requestModel: string | null = null;
+			faux.setResponses([
+				(_context: unknown, _options: unknown, _state: unknown, model: { id: string }) => {
+					requestModel = model.id;
+					return fauxAssistantMessage("Second answer");
+				},
+			]);
+			await session.prompt("second question");
 			process.stdout.write(
-				`${JSON.stringify({ id: request.id, model: session.model.id, fallback: modelFallbackMessage ?? null })}\n`,
+				`${JSON.stringify({ id: request.id, model: session.model.id, fallback: modelFallbackMessage ?? null, requestModel })}\n`,
 			);
 			await session.dispose();
 			continue;

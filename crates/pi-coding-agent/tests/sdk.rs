@@ -147,6 +147,32 @@ async fn default_loader_factories_run_before_persisted_session_settings_restore_
     result.session.dispose();
 }
 
+async fn prompt_with_restored_model(session: &AgentSession, faux: &FauxProviderHandle) -> String {
+    let captured = Arc::new(Mutex::new(None));
+    let request_model = Arc::clone(&captured);
+    faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+        move |_, _, _, model| {
+            *request_model.lock().unwrap() = Some(model.id);
+            Box::pin(async {
+                Ok(faux_assistant_message(
+                    "Second answer",
+                    FauxAssistantMessageOptions::default(),
+                ))
+            })
+        },
+    ))]);
+    session
+        .prompt("second question", PromptOptions::default())
+        .await
+        .unwrap();
+    let model_id = captured
+        .lock()
+        .unwrap()
+        .take()
+        .expect("restored session provider request");
+    model_id
+}
+
 #[tokio::test]
 async fn transcript_model_overrides_settings_without_persisted_metadata() {
     use pi_coding_agent::core::settings_manager::SettingsManager;
@@ -202,8 +228,10 @@ async fn transcript_model_overrides_settings_without_persisted_metadata() {
         .unwrap();
         assert_eq!(result.session.model().id, "historical");
         assert!(result.model_fallback_message.is_none());
+        let request_model = prompt_with_restored_model(&result.session, &faux).await;
+        assert_eq!(request_model, "historical");
         assert_eq!(
-            json!({"id":id,"model":result.session.model().id,"fallback":result.model_fallback_message}),
+            json!({"id":id,"model":result.session.model().id,"fallback":result.model_fallback_message,"requestModel":request_model}),
             expected
         );
         result.session.dispose();
