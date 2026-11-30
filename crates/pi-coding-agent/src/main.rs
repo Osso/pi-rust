@@ -2395,6 +2395,7 @@ async fn create_startup_settings(
             &env,
         )
         .await?;
+        time(&"firstTimeSetup".into(), TimingLabel::Main);
     }
 
     Ok(startup_settings_manager)
@@ -2878,6 +2879,7 @@ async fn run_main_interactive(
                 if !result.ok {
                     return Ok::<Option<i32>, CallbackError>(Some(result.exit_code.unwrap_or(1)));
                 }
+                time(&"interactiveMode.init".into(), TimingLabel::Main);
                 // Allow terminal query replies before restoring the terminal.
                 tokio::time::sleep(std::time::Duration::from_millis(150)).await;
                 mode.stop()?;

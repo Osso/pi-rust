@@ -50,3 +50,54 @@ fn timings_probe_child() {
     time(&"second".into(), TimingLabel::Main);
     print_timings();
 }
+
+/// Frozen sdk.ts records `resourceLoader.reload` after building the default resource loader.
+#[test]
+fn sdk_default_resource_loader_reload_is_timed() {
+    let directory = tempfile::tempdir().unwrap();
+    let env = [
+        ("PI_TIMING", OsString::from("1")),
+        ("HOME", directory.path().as_os_str().to_owned()),
+        ("PI_OFFLINE", OsString::from("1")),
+    ];
+    let output = env_probe::run_probe("sdk_timing_probe_child", &env);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        Regex::new(r"\n  resourceLoader\.reload: \d+ms\n")
+            .unwrap()
+            .is_match(&stderr),
+        "{stderr:?}"
+    );
+}
+
+#[test]
+#[ignore = "child process probe"]
+fn sdk_timing_probe_child() {
+    use pi_coding_agent::core::auth_storage::AuthStorage;
+    use pi_coding_agent::core::model_registry::ModelRegistry;
+    use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
+    use pi_coding_agent::core::session_manager::SessionManager;
+    use pi_js_compat::js_json::JsString;
+    if !env_probe::in_probe() {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(directory.path().to_str().unwrap());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let result = create_agent_session(CreateAgentSessionOptions {
+            cwd: Some(cwd.clone()),
+            agent_dir: Some(cwd.clone()),
+            model_registry: Some(ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap()),
+            session_manager: Some(SessionManager::in_memory(Some(&cwd), None).unwrap()),
+            ..Default::default()
+        })
+        .await
+        .expect("session");
+        result.session.dispose();
+    });
+    print_timings();
+}

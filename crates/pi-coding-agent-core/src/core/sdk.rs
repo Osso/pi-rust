@@ -361,6 +361,7 @@ async fn load_session_resources(
                 ..Default::default()
             })?);
             loader.reload().await?;
+            crate::core::timings::time(&"resourceLoader.reload".into(), crate::core::timings::TimingLabel::Main);
             loader
         }
     };

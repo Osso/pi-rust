@@ -35,3 +35,5 @@ complete formatted output. Written but unexecuted: coding-library compilation is
 blocked by cross-lane diagnostics (extensions-red.log, 1877 errors). No Q18 PASS
 or renewed frozen-source parity claim. Existing scalar main/test call sites now
 construct native literals; no alternate scalar API.
+
+Bug hunt 2026-11-30: added the frozen timing checkpoints `firstTimeSetup`, `interactiveMode.init` (startup benchmark) and sdk `resourceLoader.reload`. Proof: `sdk_default_resource_loader_reload_is_timed`; the two main.rs labels are TTY-only and follow the same call.
