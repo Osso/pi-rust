@@ -81,8 +81,6 @@ pub mod differential_write_queue;
 pub mod differential_write_result_boundary;
 #[path = "end_turn_tool.rs"]
 pub mod end_turn_tool;
-#[path = "support/env_probe.rs"]
-mod env_probe;
 #[path = "file_mutation_queue.rs"]
 pub mod file_mutation_queue;
 #[path = "file_processor.rs"]

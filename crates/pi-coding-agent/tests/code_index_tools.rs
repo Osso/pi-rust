@@ -210,7 +210,7 @@ fn abort_sends_sigterm_and_rejects_without_waiting_for_exit() {
     let mut path = directory.path().as_os_str().to_owned();
     path.push(":");
     path.push(std::env::var_os("PATH").unwrap_or_default());
-    crate::env_probe::run_probe(
+    crate::ask_questions_tool::env_probe::run_probe(
         "code_index_tools::abort_probe_child",
         &[
             ("PATH", path),
@@ -225,7 +225,7 @@ fn abort_sends_sigterm_and_rejects_without_waiting_for_exit() {
 fn abort_probe_child() {
     use pi_coding_agent::core::tools::code_index::{CodeIndexOperations, LocalCodeIndexOperations};
 
-    if !crate::env_probe::in_probe() {
+    if !crate::ask_questions_tool::env_probe::in_probe() {
         return;
     }
     let directory = std::path::PathBuf::from(std::env::var_os("PI_PROBE_DIR").expect("probe dir"));
