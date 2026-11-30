@@ -13,6 +13,7 @@ type Worker = {
 	}>;
 	directQuestions: Map<string, unknown>;
 	answeredDirectQuestions: Map<string, unknown>;
+	pendingDialogs: Map<string, Record<string, unknown>>;
 	stderr: string;
 	toolSession?: boolean;
 };
@@ -61,6 +62,7 @@ function runParse(api: ServerWorkerApi): Record<string, unknown> {
 		]),
 		directQuestions: new Map(),
 		answeredDirectQuestions: new Map(),
+		pendingDialogs: new Map(),
 		stderr: "",
 	};
 
@@ -104,6 +106,7 @@ async function runRpc(api: ServerWorkerApi): Promise<Record<string, unknown>> {
 		clients: new Set(),
 		directQuestions: new Map(),
 		answeredDirectQuestions: new Map(),
+		pendingDialogs: new Map(),
 		stderr: "",
 		child: {
 			stdin: {

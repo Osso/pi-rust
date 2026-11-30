@@ -822,6 +822,201 @@ fn assert_supervisor_question_answer_recorded(fixture: &RealDaemonFixture) {
     assert_eq!(answer.get("reason"), Some(&JsValue::String("".into())));
 }
 
+#[tokio::test]
+async fn late_attaching_client_receives_pending_secret_dialog_and_answer_removes_it() {
+    use serde_json::json;
+    const SECRET: &str = "late-attach-secret-97e2";
+
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let destination = fixture.path("work/deploy.token");
+    let prompt = "Store the deployment token.";
+    daemon_rpc(&mut client, &session, json!({"type":"prompt","message":prompt})).await;
+    let (request, context) = provider.request().await;
+    assert!(context.to_string().contains(prompt));
+    let detached = daemon_request(
+        &mut client,
+        json!({"id":"detach-before-dialog","type":"detach_session","sessionId":session["sessionId"]}),
+    )
+    .await;
+    assert_eq!(detached["success"], true);
+    reply_with_tool(
+        request,
+        "secret-call",
+        "ask_secret",
+        json!({"path":destination.display().to_string(),"label":"Deploy token"}),
+        None,
+    )
+    .await;
+
+    let socket_path = fixture.path("runtime/pi/server.sock");
+    let mut late_client = tokio::io::BufReader::new(UnixStream::connect(&socket_path).await.unwrap());
+    let attached = attach_until_pending_dialog(&mut late_client, &session).await;
+    let dialogs = attached["snapshot"]["pending_dialogs"].clone();
+    assert_eq!(dialogs.as_array().expect("pending dialog list").len(), 1);
+    assert_eq!(dialogs[0]["type"], "extension_ui_request");
+    assert_eq!(dialogs[0]["method"], "input");
+    assert_eq!(dialogs[0]["title"], "Deploy token");
+    assert_eq!(dialogs[0]["secret"], true);
+
+    let mut source = oracle::TsOracle::spawn(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+    );
+    let expected_dialogs = source_pending_dialog_snapshot(&mut source, &fixture, &session, "control", &dialogs);
+    assert_eq!(dialogs, expected_dialogs);
+    daemon_rpc(
+        &mut late_client,
+        &session,
+        json!({"type":"extension_ui_response","id":dialogs[0]["id"],"value":SECRET}),
+    )
+    .await;
+    let (follow_up, context) = provider.request().await;
+    assert!(context.to_string().contains("Saved secret to"));
+    assert_eq!(std::fs::read_to_string(&destination).unwrap(), format!("{SECRET}\n"));
+    reply_with_tool(
+        follow_up,
+        "finish",
+        "end_turn",
+        json!({"reason":"secret saved"}),
+        Some("Saved."),
+    )
+    .await;
+    daemon_event(&mut late_client, |frame| frame["event"]["type"] == "agent_end").await;
+
+    let mut observer = tokio::io::BufReader::new(UnixStream::connect(socket_path).await.unwrap());
+    let observed = daemon_data(
+        daemon_request(
+            &mut observer,
+            json!({"id":"attach-after-answer","type":"attach_session","sessionId":session["sessionId"],"mode":"observe"}),
+        )
+        .await,
+    );
+    let remaining = observed["snapshot"]["pending_dialogs"].clone();
+    assert_eq!(remaining, json!([]));
+    assert_eq!(
+        remaining,
+        source_pending_dialog_snapshot(&mut source, &fixture, &session, "observe", &remaining)
+    );
+    drop((observer, late_client, client));
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn dismissed_dialog_is_not_replayed_to_a_late_attacher() {
+    use serde_json::json;
+
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    daemon_rpc(
+        &mut client,
+        &session,
+        json!({"type":"prompt","message":"Request a secret."}),
+    )
+    .await;
+    let (request, _) = provider.request().await;
+    reply_with_tool(
+        request,
+        "dismissed-secret-call",
+        "ask_secret",
+        json!({"path":fixture.path("work/never.token").display().to_string(),"label":"Deploy token"}),
+        None,
+    )
+    .await;
+    let dialog = daemon_event(&mut client, |frame| frame["event"]["method"] == "input").await["event"].clone();
+    daemon_rpc(&mut client, &session, json!({"type":"abort"})).await;
+    daemon_event(&mut client, |frame| {
+        frame["event"]["type"] == "extension_ui_dismiss" && frame["event"]["id"] == dialog["id"]
+    })
+    .await;
+
+    let socket_path = fixture.path("runtime/pi/server.sock");
+    let mut observer = tokio::io::BufReader::new(UnixStream::connect(&socket_path).await.unwrap());
+    let observed = daemon_data(
+        daemon_request(
+            &mut observer,
+            json!({"id":"attach-after-dismiss","type":"attach_session","sessionId":session["sessionId"],"mode":"observe"}),
+        )
+        .await,
+    );
+    let remaining = observed["snapshot"]["pending_dialogs"].clone();
+    assert_eq!(remaining, json!([]));
+    let mut source = oracle::TsOracle::spawn(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+    );
+    assert_eq!(
+        remaining,
+        source_pending_dialog_snapshot(&mut source, &fixture, &session, "observe", &remaining)
+    );
+    drop((observer, client));
+    fixture.stop(&mut server).await;
+}
+
+async fn attach_until_pending_dialog(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+) -> serde_json::Value {
+    use serde_json::json;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut attempt = 0;
+    loop {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "pending dialog was not in an attach snapshot"
+        );
+        attempt += 1;
+        let data = daemon_data(
+            daemon_request(
+                client,
+                json!({"id":format!("attach-late-{attempt}"),"type":"attach_session","sessionId":session["sessionId"],"mode":"control"}),
+            )
+            .await,
+        );
+        if data["snapshot"]["pending_dialogs"]
+            .as_array()
+            .is_some_and(|dialogs| !dialogs.is_empty())
+        {
+            return data;
+        }
+        let detached = daemon_request(
+            client,
+            json!({"id":format!("detach-late-{attempt}"),"type":"detach_session","sessionId":session["sessionId"]}),
+        )
+        .await;
+        assert_eq!(detached["success"], true);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn source_pending_dialog_snapshot(
+    source: &mut oracle::TsOracle,
+    fixture: &RealDaemonFixture,
+    session: &serde_json::Value,
+    mode: &str,
+    pending_dialogs: &serde_json::Value,
+) -> serde_json::Value {
+    use serde_json::json;
+    let response = source.request(&json!({
+        "id":1,
+        "frame":{"id":"attach-fixture","type":"attach_session","sessionId":session["sessionId"],"mode":mode},
+        "worker":{
+            "sessionId":session["sessionId"],
+            "runtimeInstanceId":session["runtimeInstanceId"],
+            "sessionPath":session["sessionPath"],
+            "cwd":fixture.path("work").display().to_string(),
+            "attachmentMode":mode,
+            "pendingDialogs":pending_dialogs,
+            "rpcResponses":["get_state","get_messages","get_agents"]
+        }
+    }));
+    response["result"]["responses"][0]["data"]["snapshot"]["pending_dialogs"].clone()
+}
+
 fn configure_supervisor_fixture(fixture: &RealDaemonFixture, host: &str) {
     use serde_json::json;
     let path = fixture.path("agent/settings.json");

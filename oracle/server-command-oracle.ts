@@ -22,6 +22,7 @@ type Worker = {
 	clients: Set<Client>;
 	directQuestions: Map<string, { dialogId: string; toolCallId: string; blocking: boolean; createdAt: string; questions: { question: string }[]; review: "none" | "supervisor" }>;
 	answeredDirectQuestions: Map<string, { answers: Record<string, string>; question: Record<string, unknown> }>;
+	pendingDialogs: Map<string, Frame>;
 	stderr: string;
 };
 type ServerState = {
@@ -54,6 +55,8 @@ type Request = {
 		directQuestionKey?: string;
 		directQuestionReview?: "none" | "supervisor";
 		captureQuestions?: boolean;
+		pendingDialogs?: Frame[];
+		capturePendingDialogs?: boolean;
 		answeredDirectQuestion?: boolean;
 		answeredAnswers?: Record<string, string>;
 		sessionPath?: string;
@@ -153,6 +156,9 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 			clients: new Set(),
 			directQuestions: new Map(),
 			answeredDirectQuestions: new Map(),
+			pendingDialogs: new Map(
+				(setup.pendingDialogs ?? []).map((dialog) => [String(dialog.id), dialog] as [string, Frame]),
+			),
 			stderr: "",
 		};
 		if (setup.directQuestion) {
@@ -237,6 +243,10 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 	if (request.worker?.captureQuestions) {
 		const worker = workers.get(request.worker.sessionId);
 		return { responses, writes, pendingQuestions: [...(worker?.directQuestions.keys() ?? [])], publishCount };
+	}
+	if (request.worker?.capturePendingDialogs) {
+		const worker = workers.get(request.worker.sessionId);
+		return { responses, writes, pendingDialogs: [...(worker?.pendingDialogs.values() ?? [])] };
 	}
 	return request.hub?.captureForwarding
 		? { responses, writes, forwarded, subscriptions: [...client.subscriptions] }
