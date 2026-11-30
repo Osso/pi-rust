@@ -23,3 +23,4 @@ No source delta or dependency added. Gap: adversarial malformed message/header s
 
 Bug hunt 2026-11-30: terminal export treats an empty `--session-dir` or `PI_CODING_AGENT_SESSION_DIR` as absent (frozen falsy check) by reusing the startup session-directory chooser. Proof: empty-environment case in `terminal_export_id_directory_precedence_and_compacted_projection_match_frozen`.
 - Bug-hunt fix (w31): argument diagnostics go through `writeDiagnosticsToStderr` (colored); test `argument_errors_are_colored_by_the_stdout_terminal`.
+- Bug-hunt fix (w48): export renders inside a LocalSet so Kitty JPEG conversion queued by tool rows no longer panics outside the interactive runtime. Test `terminal_export_with_kitty_and_a_saved_jpeg_tool_result_succeeds`.

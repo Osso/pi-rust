@@ -311,3 +311,54 @@ fn terminal_export_allows_an_existing_path_that_matches_an_external_alias() {
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
     assert_eq!(std::fs::read_dir(alias_path.parent().unwrap()).unwrap().count(), 1);
 }
+
+/// A saved JPEG tool result under Kitty must not panic the export (images are disabled there).
+#[test]
+fn terminal_export_with_kitty_and_a_saved_jpeg_tool_result_succeeds() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("history.jsonl");
+    let header = json!({"type":"session","version":3,"id":"11111111-1111-4111-8111-111111111111","timestamp":"2026-01-01T00:00:00.000Z","cwd":root.path()});
+    let messages = [
+        assistant(
+            "toolUse",
+            vec![json!({"type":"toolCall","id":"t1","name":"read","arguments":{"path":"photo.jpg"}})],
+        ),
+        json!({"role":"toolResult","toolCallId":"t1","toolName":"read","content":[{"type":"text","text":"Read image file [image/jpeg]"},{"type":"image","data":"/9j/4AAQSkZJRgABAQAAAQABAAD/2w==","mimeType":"image/jpeg"}],"isError":false,"timestamp":9}),
+    ];
+    let mut lines = vec![header.to_string()];
+    for (index, message) in messages.into_iter().enumerate() {
+        lines.push(json!({"type":"message","id":format!("m{index}"),"parentId":index.checked_sub(1).map(|i|format!("m{i}")),"timestamp":"2026-01-01T00:00:00.000Z","message":message}).to_string());
+    }
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    let args = [
+        "--export-terminal",
+        path.to_str().unwrap(),
+        "--export-columns",
+        "60",
+        "--offline",
+    ];
+    let plain = run_export(root.path(), &args);
+    let mut kitty = Command::new(env!("CARGO_BIN_EXE_pi"));
+    kitty
+        .args(args)
+        .current_dir(root.path())
+        .env("HOME", root.path().join("home"))
+        .env("PI_CODING_AGENT_DIR", root.path().join("agent"))
+        .env("PI_CODING_AGENT_STATE_DIR", root.path().join("state"))
+        .env("PI_OFFLINE", "1")
+        .env("NO_COLOR", "1")
+        .env("KITTY_WINDOW_ID", "1")
+        .env_remove("TMUX")
+        .env_remove("PI_PACKAGE_DIR")
+        .env_remove("PI_CODING_AGENT_SESSION_DIR")
+        .stdin(std::process::Stdio::null());
+    let kitty = kitty.output().unwrap();
+    assert_eq!(
+        kitty.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&kitty.stderr)
+    );
+    assert_eq!(plain.status.code(), Some(0));
+    assert_eq!(kitty.stdout, plain.stdout);
+}

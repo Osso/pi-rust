@@ -244,6 +244,10 @@ pub fn export_session_to_terminal(session_path: &JsString, columns: f64) -> Resu
         .header
         .cwd()
         .ok_or_else(|| CallbackError::from("Session header has no working directory"))?;
+    // Tool rows queue Kitty image conversion with `spawn_local`; export runs outside the
+    // interactive LocalSet and renders synchronously, so give those tasks a set to drop.
+    let conversions = tokio::task::LocalSet::new();
+    let _conversions = conversions.enter();
     let mut chat = Container::new();
     let mut pending = PendingTools::new();
     for entry in loaded.entries {
