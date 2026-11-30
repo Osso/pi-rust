@@ -509,6 +509,8 @@ use pi_coding_agent_tools::core::agent_session::serialize_thinking_level;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionStats {
+    /// Frozen `undefined` for in-memory sessions: omitted from RPC JSON.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub session_file: Option<JsString>,
     pub session_id: JsString,
     pub user_messages: u64,

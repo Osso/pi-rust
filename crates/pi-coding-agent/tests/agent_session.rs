@@ -1848,6 +1848,9 @@ async fn session_stats_count_messages_tools_and_usage() {
     assert_eq!(stats.assistant_messages, 1);
     assert_eq!(stats.tool_calls, 1);
     assert_eq!(stats.total_messages, 3);
+    // In-memory session: frozen RPC `get_session_stats` omits `sessionFile`.
+    let wire = serde_json::to_value(&stats).expect("stats json");
+    assert!(wire.get("sessionFile").is_none(), "{wire}");
 }
 
 #[tokio::test]
