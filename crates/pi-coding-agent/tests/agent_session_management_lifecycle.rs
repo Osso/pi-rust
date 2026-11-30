@@ -51,6 +51,57 @@ async fn name_and_clear_extension_effects_start_before_the_setter_returns() {
 }
 
 #[tokio::test]
+async fn required_request_auth_adds_login_guidance_for_a_bearer_provider_without_a_key() {
+    use pi_coding_agent::core::model_registry::ProviderConfigInput;
+    let fixture = fixture().await;
+    let registry = fixture.session.model_registry();
+    // Frozen registerProvider without models only overrides request config: bearer auth, no configured key.
+    registry
+        .register_provider(
+            "openai",
+            ProviderConfigInput {
+                auth_header: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let model = registry
+        .get_all()
+        .into_iter()
+        .find(|model| model.provider == "openai")
+        .expect("built-in openai model");
+    fixture.session.agent().set_model(model.clone());
+    let entry_id = fixture
+        .session
+        .session_manager()
+        .append_compaction(
+            &"checkpoint".into(),
+            &"first".into(),
+            10.0,
+            pi_coding_agent::core::session_manager::CompactionAppendOptions {
+                provider_native: Some(pi_ai::types::ProviderNativeContext {
+                    provider: model.provider.clone(),
+                    api: model.api.clone(),
+                    format: pi_ai::types::ProviderNativeFormat::OpenAIResponsesInput,
+                    value: pi_js_compat::js_json::JsValue::from(json!([])),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let failure = fixture
+        .session
+        .materialize_compaction_summary(&entry_id)
+        .await
+        .unwrap_err();
+    fixture.session.dispose();
+    assert_eq!(
+        failure.message(),
+        &pi_coding_agent::core::auth_guidance::format_no_api_key_found_message("openai").unwrap()
+    );
+}
+
+#[tokio::test]
 async fn materialization_auth_failure_clears_busy_state_and_permits_retry() {
     let fixture = fixture().await;
     let mut model = fixture.session.model();

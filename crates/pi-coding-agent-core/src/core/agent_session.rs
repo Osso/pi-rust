@@ -1103,7 +1103,7 @@ pub fn estimate_branch_context_tokens(branch_entries: &[SessionEntry], messages:
 }
 
 fn normalize_required_request_auth_error(message: JsString, provider: &str) -> AgentSessionError {
-    if message == "authHeader requires a resolved API key" {
+    if message.starts_with("No API key found") {
         return crate::core::auth_guidance::format_no_api_key_found_message(provider)
             .map(error)
             .unwrap_or_else(AgentSessionError::from);
