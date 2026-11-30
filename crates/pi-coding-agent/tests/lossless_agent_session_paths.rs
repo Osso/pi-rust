@@ -5,10 +5,11 @@ use pi_coding_agent::core::agent_session::{AgentSession, AgentSessionConfig};
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_coding_agent::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
-use pi_coding_agent::core::resource_loader::StaticResourceLoader;
+use pi_coding_agent::core::resource_loader::{LoadedSkills, StaticResourceLoader};
 use pi_coding_agent::core::session_control_db::RuntimeMailboxStoreRef;
 use pi_coding_agent::core::session_manager::SessionManager;
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
+use pi_coding_agent::core::skills::{LoadSkillsFromDirOptions, Skill, load_skills_from_dir};
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use std::sync::{Arc, Mutex};
 
@@ -241,10 +242,86 @@ fn model_reference_matching_does_not_replace_unmatched_units() {
     );
 }
 
+async fn create_skill_session(
+    cwd: &JsString,
+    skills: LoadedSkills,
+) -> pi_coding_agent::core::sdk::CreateAgentSessionResult {
+    let loader = StaticResourceLoader {
+        skills,
+        ..Default::default()
+    };
+    let runtime = ModelRegistry::in_memory(AuthStorage::in_memory(pi_js_compat::js_json::JsObject::new())).unwrap();
+    pi_coding_agent::core::sdk::create_agent_session(pi_coding_agent::core::sdk::CreateAgentSessionOptions {
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd.clone()),
+        model_registry: Some(runtime),
+        resource_loader: Some(Arc::new(loader)),
+        settings_manager: Some(Arc::new(Mutex::new(SettingsManager::in_memory(
+            Default::default(),
+            Default::default(),
+        )))),
+        session_manager: Some(SessionManager::in_memory(Some(cwd), None).unwrap()),
+        no_tools: Some(pi_coding_agent::core::sdk::NoTools::All),
+        control_db_path: Some(cwd.clone() + "/control.db"),
+        disable_runtime_coordination_inbound: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+}
+
+async fn create_demo_skill_session(root: &std::path::Path) -> (AgentSession, Skill) {
+    let dir = root.join("demo");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: demo\ndescription: Demo skill\n---\n\n# Demo\n\nUse the skill body.\n\n",
+    )
+    .unwrap();
+    let loaded = load_skills_from_dir(&LoadSkillsFromDirOptions {
+        dir: dir.to_str().unwrap().into(),
+        source: "project".into(),
+    })
+    .unwrap();
+    assert!(loaded.diagnostics.is_empty());
+    assert_eq!(loaded.skills.len(), 1);
+    let skill = loaded.skills[0].clone();
+    assert_eq!(skill.name, "demo");
+    let cwd = JsString::from(root.to_str().unwrap());
+    let created = create_skill_session(
+        &cwd,
+        LoadedSkills {
+            skills: loaded.skills,
+            diagnostics: loaded.diagnostics,
+        },
+    )
+    .await;
+    (created.session, skill)
+}
+
+#[tokio::test]
+async fn skill_commands_expand_across_ecmascript_whitespace() {
+    let root = tempfile::tempdir().unwrap();
+    let (session, skill) = create_demo_skill_session(root.path()).await;
+    let expected = pi_js_compat::js_format!(
+        "<skill name=\"demo\" location=\"{}\">\nReferences are relative to {}.\n\n# Demo\n\nUse the skill body.\n</skill>\n\nCheck the result\nThen explain.",
+        &skill.file_path,
+        &skill.base_dir
+    );
+    for separator in [" ", "\n", "\t", "\r\n", "\u{feff}", "\u{2028}"] {
+        let command = format!("/skill:demo{separator}Check the result\nThen explain.\u{a0}\n");
+        session.follow_up(command, &[]).await.unwrap();
+        assert_eq!(
+            session.clear_queue().1,
+            vec![expected.clone()],
+            "separator {separator:?}"
+        );
+    }
+    session.dispose();
+}
+
 #[tokio::test]
 async fn invalid_skill_frontmatter_emits_native_path_error_and_keeps_original_command() {
-    use pi_coding_agent::core::resource_loader::LoadedSkills;
-    use pi_coding_agent::core::skills::Skill;
     use pi_coding_agent::core::source_info::{SyntheticSourceInfoOptions, create_synthetic_source_info};
     let root = tempfile::tempdir().unwrap();
     let cwd = JsString::from(root.path().to_str().unwrap());
@@ -266,32 +343,14 @@ async fn invalid_skill_frontmatter_emits_native_path_error_and_keeps_original_co
         ),
         disable_model_invocation: false,
     };
-    let loader = StaticResourceLoader {
-        skills: LoadedSkills {
+    let created = create_skill_session(
+        &cwd,
+        LoadedSkills {
             skills: vec![skill],
             diagnostics: vec![],
         },
-        ..Default::default()
-    };
-    let runtime = ModelRegistry::in_memory(AuthStorage::in_memory(pi_js_compat::js_json::JsObject::new())).unwrap();
-    let created =
-        pi_coding_agent::core::sdk::create_agent_session(pi_coding_agent::core::sdk::CreateAgentSessionOptions {
-            cwd: Some(cwd.clone()),
-            agent_dir: Some(cwd.clone()),
-            model_registry: Some(runtime),
-            resource_loader: Some(Arc::new(loader)),
-            settings_manager: Some(Arc::new(Mutex::new(SettingsManager::in_memory(
-                Default::default(),
-                Default::default(),
-            )))),
-            session_manager: Some(SessionManager::in_memory(Some(&cwd), None).unwrap()),
-            no_tools: Some(pi_coding_agent::core::sdk::NoTools::All),
-            control_db_path: Some(cwd + "/control.db"),
-            disable_runtime_coordination_inbound: true,
-            ..Default::default()
-        })
-        .await
-        .unwrap();
+    )
+    .await;
     let seen = Arc::new(Mutex::new(Vec::new()));
     let captured = seen.clone();
     let _subscription = created

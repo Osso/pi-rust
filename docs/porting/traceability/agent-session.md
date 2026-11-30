@@ -609,3 +609,4 @@ Bug hunt 2026-11-30: `validateModelAuthentication` throws `formatNoModelSelected
 Manual `compact()` without a model also fails with `formatNoModelSelectedMessage()` (frozen agent-session.ts:3556-3558). Proof: same sdk no-model case.
 - Bug-hunt fix (w39): the branch-summary controller is cleared before `session_tree` handlers run, so a handler can navigate again. Test `session_tree_handler_can_start_another_navigation`.
 - Bug-hunt fix (w41): `getSessionStats` omits `sessionFile` for in-memory sessions (frozen `undefined`), so RPC `get_session_stats` has no `null`. Test `session_stats_count_messages_tools_and_usage`.
+- Bug-hunt fix (w52 finding 1, `0da55c1d3`): `_expandSkillCommand` (`agent-session.ts:2543-2544`) splits the skill name at ECMAScript whitespace and trims the remaining arguments, preserving interior newlines. Test `skill_commands_expand_across_ecmascript_whitespace`.
