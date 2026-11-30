@@ -1,6 +1,6 @@
 //! Ported from `packages/coding-agent/src/modes/interactive/components/session-selector-search.ts`.
 
-use pi_js_compat::string::is_js_whitespace_unit;
+use pi_js_compat::string::{is_js_whitespace_unit, split_js_whitespace};
 use pi_js_compat::{js_format, js_json::JsString, js_regex::JsRegex};
 use pi_tui::fuzzy::fuzzy_match;
 
@@ -72,14 +72,6 @@ fn normalize_whitespace_lower(text: &JsString) -> JsString {
         }
     }
     normalized
-}
-
-fn split_js_whitespace(text: &JsString) -> Vec<JsString> {
-    text.units()
-        .split(|unit| is_js_whitespace_unit(*unit))
-        .filter(|part| !part.is_empty())
-        .map(|part| JsString::from_utf16(part.to_vec()))
-        .collect()
 }
 
 fn get_session_search_text(session: &SessionInfo) -> JsString {

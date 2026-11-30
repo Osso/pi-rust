@@ -3137,26 +3137,3 @@ pub fn agent_to_value(agent: &AgentNode) -> Result<JsValue, MultiAgentStoreError
     validate_agent_paths(agent)?;
     js_json::to_value(agent).map_err(|error| MultiAgentStoreError::new(error.to_string()))
 }
-
-/// Set of agent ids reachable from `parent_id`, in insertion order.
-pub fn descendant_ids(agents: &[AgentNode], parent_id: &JsString) -> Vec<JsString> {
-    let mut result = Vec::new();
-    let mut seen = HashSet::new();
-    collect_descendant_ids(agents, parent_id, &mut result, &mut seen);
-    result
-}
-
-fn collect_descendant_ids(
-    agents: &[AgentNode],
-    parent_id: &JsString,
-    result: &mut Vec<JsString>,
-    seen: &mut HashSet<JsString>,
-) {
-    for agent in agents {
-        if agent.parent_id.as_ref() != Some(parent_id) || !seen.insert(agent.id.clone()) {
-            continue;
-        }
-        result.push(agent.id.clone());
-        collect_descendant_ids(agents, &agent.id, result, seen);
-    }
-}

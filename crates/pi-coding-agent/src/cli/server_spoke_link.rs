@@ -14,10 +14,12 @@ use tokio::task::JoinHandle;
 
 use crate::cli::server_command::{Client, ClientSend, ServerClients, ServerState, SharedClient, SharedWorker};
 use crate::cli::server_command_handlers::{handle_command, release_client};
+use crate::cli::server_hub_requests::LinkRequester;
+use crate::cli::server_load::{LOAD_INTERVAL, MachineLoad, MachineLoadSampler, load_frame};
 use crate::cli::server_relay::{LinkRelay, start_link_relay};
 use crate::core::host_relay_store::RelayRole;
 use pi_coding_agent_base::server_wire::{
-    DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, set_frame_field,
+    DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, frame_object, set_frame_field,
 };
 
 const INITIAL_DELAY_MS: u64 = 1_000;
@@ -36,12 +38,13 @@ pub fn start_spoke_link(
     hello: JsValue,
     state: Arc<ServerState>,
     clients: ServerClients,
+    requester: Arc<LinkRequester>,
 ) -> Result<(watch::Sender<bool>, JoinHandle<()>), JsString> {
     if command.first().is_none_or(JsString::is_empty) {
         return Err(JsString::from("server.hubCommand must start with an executable"));
     }
     let (stop, receiver) = watch::channel(false);
-    let task = tokio::spawn(reconnect_loop(command, hello, state, clients, receiver));
+    let task = tokio::spawn(reconnect_loop(command, hello, state, clients, requester, receiver));
     Ok((stop, task))
 }
 
@@ -50,6 +53,7 @@ async fn reconnect_loop(
     hello: JsValue,
     state: Arc<ServerState>,
     clients: ServerClients,
+    requester: Arc<LinkRequester>,
     mut stop: watch::Receiver<bool>,
 ) {
     let mut attempt = 0;
@@ -57,7 +61,7 @@ async fn reconnect_loop(
         if *stop.borrow() {
             return;
         }
-        run_link_child(&command, &hello, &state, &clients, &mut stop, &mut attempt).await;
+        run_link_child(&command, &hello, &state, &clients, &requester, &mut stop, &mut attempt).await;
         if *stop.borrow() {
             return;
         }
@@ -81,6 +85,7 @@ async fn run_link_child(
     hello: &JsValue,
     state: &Arc<ServerState>,
     clients: &ServerClients,
+    requester: &Arc<LinkRequester>,
     stop: &mut watch::Receiver<bool>,
     attempt: &mut usize,
 ) {
@@ -93,7 +98,10 @@ async fn run_link_child(
         terminate_and_wait(&mut child).await;
         return;
     }
-    let mut link = SpokeLinkState::default();
+    let mut link = SpokeLinkState {
+        requester: Arc::clone(requester),
+        ..SpokeLinkState::default()
+    };
     let outcome = {
         let read = read_hub_output(stdout, &mut link, state, clients, &writer, attempt);
         tokio::pin!(read);
@@ -103,6 +111,9 @@ async fn run_link_child(
             _ = wait_for_stop(stop) => LinkExit::Stopped,
         }
     };
+    if let Some(task) = link.load_task.take() {
+        task.abort();
+    }
     finish_link_child(&mut child, stop, outcome).await;
     drop(writer);
     if !writer_task.is_finished() {
@@ -112,6 +123,7 @@ async fn run_link_child(
         drop_client(&client, clients, &state.workers);
     }
     drop(link.relay);
+    link.requester.close();
 }
 
 async fn spawn_link_child(command: &[JsString]) -> Option<(Child, ChildStdin, ChildStdout)> {
@@ -168,6 +180,8 @@ enum HubReadExit {
 struct SpokeLinkState {
     clients: IndexMap<String, SharedClient>,
     relay: Option<LinkRelay>,
+    load_task: Option<JoinHandle<()>>,
+    requester: Arc<LinkRequester>,
 }
 
 async fn read_hub_output(
@@ -235,37 +249,122 @@ fn dispatch_hub_object(
         .and_then(|value| value.as_string().map(encode_node_utf8));
     let kind = body.get("type").and_then(JsValue::as_string).map(encode_node_utf8);
     match (kind.as_deref(), client_id) {
-        (Some("link_hello_ack"), _) => {
-            *attempt = 0;
-            if open_link_relay(link, &body, writer).is_break() {
-                return ControlFlow::Break(());
-            }
+        (Some("link_hello_ack"), _) => acknowledge_hub_link(&body, link, writer, attempt),
+        (Some("relay"), _) => receive_hub_relay(body, link),
+        (Some("link_reply"), _) => {
+            link.requester.receive(&JsValue::Object(body));
+            ControlFlow::Continue(())
         }
-        (Some("relay"), _) => {
-            if let Some(relay) = &link.relay {
-                relay.receive(&JsValue::Object(body));
-            }
-        }
-        (Some("link_hello_rejected"), _) => {
-            let error = body.get("error").map(stringify_lossless).unwrap_or_default();
-            eprintln!("pi server link: hub refused this host: {error}");
-            return ControlFlow::Break(());
-        }
-        (Some("client_closed"), Some(id)) => {
-            if let Some(client) = link.clients.shift_remove(&id) {
-                drop_client(&client, clients, &state.workers);
-            }
-        }
-        (_, Some(id)) => {
-            let client = client_for(id, &mut link.clients, clients, writer);
-            let state = Arc::clone(state);
-            tokio::spawn(async move {
-                handle_command(body, client, &state).await;
-            });
-        }
-        (_, None) => {}
+        (Some("link_hello_rejected"), _) => reject_hub_link(&body),
+        (Some("client_closed"), Some(id)) => close_hub_client(&id, link, clients, state),
+        (_, Some(id)) => dispatch_hub_client_command(body, id, link, clients, writer, state),
+        (_, None) => ControlFlow::Continue(()),
+    }
+}
+
+fn acknowledge_hub_link(
+    hello_ack: &JsObject,
+    link: &mut SpokeLinkState,
+    writer: &FrameWriteQueue,
+    attempt: &mut usize,
+) -> ControlFlow<()> {
+    *attempt = 0;
+    if open_link_relay(link, hello_ack, writer).is_break() {
+        return ControlFlow::Break(());
+    }
+    start_load_reports(link, writer);
+    ControlFlow::Continue(())
+}
+
+fn receive_hub_relay(body: JsObject, link: &SpokeLinkState) -> ControlFlow<()> {
+    if let Some(relay) = &link.relay {
+        relay.receive(&JsValue::Object(body));
     }
     ControlFlow::Continue(())
+}
+
+fn reject_hub_link(body: &JsObject) -> ControlFlow<()> {
+    let error = body.get("error").map(stringify_lossless).unwrap_or_default();
+    eprintln!("pi server link: hub refused this host: {error}");
+    ControlFlow::Break(())
+}
+
+fn close_hub_client(
+    id: &str,
+    link: &mut SpokeLinkState,
+    clients: &ServerClients,
+    state: &ServerState,
+) -> ControlFlow<()> {
+    if let Some(client) = link.clients.shift_remove(id) {
+        drop_client(&client, clients, &state.workers);
+    }
+    ControlFlow::Continue(())
+}
+
+fn dispatch_hub_client_command(
+    body: JsObject,
+    id: String,
+    link: &mut SpokeLinkState,
+    clients: &ServerClients,
+    writer: &FrameWriteQueue,
+    state: &Arc<ServerState>,
+) -> ControlFlow<()> {
+    let client = client_for(id, &mut link.clients, clients, writer);
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        handle_command(body, client, &state).await;
+    });
+    ControlFlow::Continue(())
+}
+
+fn start_load_reports(link: &mut SpokeLinkState, writer: &FrameWriteQueue) {
+    if let Some(task) = link.load_task.take() {
+        task.abort();
+    }
+    let mut sampler = MachineLoadSampler::new();
+    let Some(load) = sample_load(&mut sampler) else {
+        return;
+    };
+    if !send_load_report(writer, load) {
+        return;
+    }
+    let writer = writer.clone();
+    link.load_task = Some(tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(LOAD_INTERVAL).await;
+            let Some(load) = sample_load(&mut sampler) else {
+                return;
+            };
+            if !send_load_report(&writer, load) {
+                return;
+            }
+        }
+    }));
+}
+
+fn sample_load(sampler: &mut MachineLoadSampler) -> Option<MachineLoad> {
+    match sampler.sample() {
+        Ok(load) => load,
+        Err(error) => {
+            eprintln!(
+                "pi server link: machine load sampling failed: {}",
+                encode_node_utf8(&error)
+            );
+            None
+        }
+    }
+}
+
+fn send_load_report(writer: &FrameWriteQueue, load: MachineLoad) -> bool {
+    let frame = frame_object([
+        ("type", JsValue::String("link_load".into())),
+        ("load", load_frame(load)),
+    ]);
+    if let Err(error) = writer.enqueue(&frame) {
+        eprintln!("pi server link: {error}");
+        return false;
+    }
+    true
 }
 
 fn open_link_relay(link: &mut SpokeLinkState, hello: &JsObject, writer: &FrameWriteQueue) -> ControlFlow<()> {
@@ -280,13 +379,17 @@ fn open_link_relay(link: &mut SpokeLinkState, hello: &JsObject, writer: &FrameWr
         },
         None => "undefined".into(),
     };
-    let writer = writer.clone();
+    let relay_writer = writer.clone();
     let send: ClientSend = Arc::new(move |frame| {
-        let _ = writer.enqueue(&frame);
+        let _ = relay_writer.enqueue(&frame);
     });
     match start_link_relay(RelayRole::Spoke, peer, send) {
         Ok(relay) => {
             link.relay = Some(relay);
+            let writer = writer.clone();
+            link.requester.open(Arc::new(move |frame| {
+                let _ = writer.enqueue(&frame);
+            }));
             ControlFlow::Continue(())
         }
         Err(error) => {
@@ -321,6 +424,7 @@ fn client_for(
         attachments: Mutex::new(IndexMap::new()),
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
+        via_hub_link: true,
     }));
     local_clients.insert(id, Arc::clone(&client));
     clients.lock().expect("server clients lock").push(Arc::clone(&client));

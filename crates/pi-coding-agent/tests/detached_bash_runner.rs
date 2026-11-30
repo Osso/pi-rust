@@ -1176,10 +1176,11 @@ async fn foreground_cancellation_marker_kills_the_payload_group() {
     );
     let result = result.unwrap().expect("runner join").expect("runner result");
     assert_eq!(result.terminal_revision, 0);
-    let completion: serde_json::Value = serde_json::from_str(&fs::read_to_string(completion_path).unwrap()).unwrap();
-    assert_eq!(completion["cancelReason"], "foreground cancellation");
-    assert_eq!(completion["signal"], "SIGKILL");
-    assert_eq!(completion["timedOut"], false);
+    // Frozen marker bytes: `{ ...exit, cancelReason, timedOut }`.
+    assert_eq!(
+        fs::read_to_string(completion_path).unwrap(),
+        "{\"exitCode\":null,\"signal\":\"SIGKILL\",\"cancelReason\":\"foreground cancellation\",\"timedOut\":false}\n"
+    );
 }
 
 #[tokio::test]

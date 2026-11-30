@@ -8,6 +8,7 @@ type Client = {
 	attachments: Map<string, Attachment>;
 	subscriptions: Set<string>;
 	hubClient?: unknown;
+	viaHubLink?: true;
 };
 type Worker = {
 	child: ChildProcess;
@@ -31,6 +32,7 @@ type ServerState = {
 	revisions: { sessions: number; questions: number };
 	publishUpdates: () => void;
 	hub?: unknown;
+	allowRemoteExecution: boolean;
 };
 type Frame = Record<string, unknown>;
 type Request = {
@@ -44,6 +46,8 @@ type Request = {
 		questions?: Frame[];
 		onlineHost?: string;
 		hasClient?: boolean;
+		viaHubLink?: boolean;
+		allowRemoteExecution?: boolean;
 		captureForwarding?: boolean;
 	};
 	worker?: {
@@ -124,6 +128,7 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 		attachments: new Map(),
 		subscriptions: new Set(),
 		hubClient: request.hub?.hasClient ? { id: "c1" } : undefined,
+		viaHubLink: request.hub?.viaHubLink ? true : undefined,
 	};
 	const workers = new Map<string, Worker>();
 	if (request.worker) {
@@ -215,6 +220,7 @@ async function runRequest(api: ServerCommandApi, request: Request): Promise<Reco
 		serverInstanceId: "server-instance",
 		revisions: { sessions: 3, questions: 4 },
 		publishUpdates: () => { publishCount++; },
+		allowRemoteExecution: request.hub?.allowRemoteExecution ?? true,
 		hub: request.hub
 			? {
 					hostId: request.hub.hostId,

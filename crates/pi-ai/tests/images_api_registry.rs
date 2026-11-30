@@ -136,3 +136,26 @@ async fn later_registrations_replace_earlier_ones() {
         .expect_err("replacement provider is used");
     assert_eq!(error.message, "boom");
 }
+
+/// The bundled `openrouter-images` API is registered at import time, so an application registration
+/// made before the first generation replaces it (frozen `register-builtins` side effect).
+#[tokio::test]
+async fn application_registration_replaces_the_bundled_openrouter_images_api() {
+    assert!(get_images_api_provider("openrouter-images").is_some());
+    let fake = Arc::new(FakeImages {
+        calls: Mutex::new(Vec::new()),
+    });
+    register_images_api_provider(ImagesApiProvider {
+        api: "openrouter-images".to_owned(),
+        generate_images: fake.clone(),
+    });
+    let response = pi_ai::images::generate_images(
+        model("openrouter-images", "gateway-model"),
+        context(),
+        ImagesOptions::default(),
+    )
+    .await
+    .expect("generation uses the application implementation");
+    assert_eq!(response.model, "gateway-model");
+    assert_eq!(fake.calls.lock().expect("calls lock").as_slice(), ["gateway-model"]);
+}

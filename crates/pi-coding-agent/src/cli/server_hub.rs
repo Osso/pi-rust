@@ -1,5 +1,6 @@
 //! Hub routing and cached spoke inventories for `coding-agent/src/cli/server-hub.ts`.
 
+use crate::cli::server_load::{MachineLoad, MachineLoadSampler, load_frame};
 use pi_coding_agent_base::server_wire::{frame_object, set_frame_field};
 use std::sync::Arc;
 
@@ -39,6 +40,8 @@ struct PendingRequest {
 struct HubLink {
     host_id: String,
     server_instance_id: JsString,
+    home: Option<JsString>,
+    load: Option<MachineLoad>,
     write: HubWrite,
     online: bool,
     last_seen_at: String,
@@ -57,6 +60,14 @@ pub struct ServerHub {
     listeners: Vec<HubListener>,
     next_client_number: u64,
     next_link_generation: u64,
+    load_sampler: MachineLoadSampler,
+    own_load: Option<MachineLoad>,
+}
+
+impl HubLinkToken {
+    pub fn host_id(&self) -> &str {
+        &self.host_id
+    }
 }
 
 impl ServerHub {
@@ -68,11 +79,42 @@ impl ServerHub {
             listeners: Vec::new(),
             next_client_number: 0,
             next_link_generation: 0,
+            load_sampler: MachineLoadSampler::new(),
+            own_load: None,
         }
     }
 
     pub fn add_listener(&mut self, listener: HubListener) {
         self.listeners.push(listener);
+    }
+
+    pub fn sample_initial_load(&mut self) -> Result<(), JsString> {
+        self.own_load = self.load_sampler.sample()?;
+        Ok(())
+    }
+
+    pub fn sample_and_publish_load(&mut self) -> Result<(), JsString> {
+        self.sample_initial_load()?;
+        if self.own_load.is_none() {
+            return Ok(());
+        }
+        let machine = self.own_machine()?;
+        self.publish(frame_object([
+            ("type", JsValue::String("machine_updated".into())),
+            ("machine", machine),
+        ]));
+        Ok(())
+    }
+
+    pub fn set_load(&mut self, token: &HubLinkToken, load: MachineLoad) {
+        let Some(link) = self.current_link_mut(token) else {
+            return;
+        };
+        if !link.online {
+            return;
+        }
+        link.load = Some(load);
+        self.publish_machine_for(&token.host_id);
     }
 
     pub fn add_client(&mut self, send: HubWrite) -> HubClient {
@@ -106,6 +148,7 @@ impl ServerHub {
         host_id: JsString,
         server_instance_id: JsString,
         write: HubWrite,
+        home: Option<JsString>,
     ) -> Option<HubLinkToken> {
         let host_id = encode_node_utf8(&host_id);
         if self.links.get(&host_id).is_some_and(|link| link.online) {
@@ -113,7 +156,7 @@ impl ServerHub {
         }
 
         let (sessions, questions) = self.take_cached_inventory(&host_id);
-        let token = self.insert_link(host_id, server_instance_id, write, sessions, questions);
+        let token = self.insert_link(host_id, server_instance_id, write, home, sessions, questions);
         self.request_snapshot(&token, "list_sessions");
         self.request_snapshot(&token, "list_questions");
         self.publish_machine_for(&token.host_id);
@@ -137,6 +180,7 @@ impl ServerHub {
         host_id: String,
         server_instance_id: JsString,
         write: HubWrite,
+        home: Option<JsString>,
         sessions: IndexMap<String, JsValue>,
         questions: IndexMap<String, JsValue>,
     ) -> HubLinkToken {
@@ -149,6 +193,8 @@ impl ServerHub {
         let link = HubLink {
             host_id: host_id.clone(),
             server_instance_id,
+            home,
+            load: None,
             write,
             online: true,
             last_seen_at: crate::utils::iso_time::now_iso_string(),
@@ -195,17 +241,30 @@ impl ServerHub {
     }
 
     /// Lists the hub first, followed by spokes in their registration order.
-    pub fn machines(&self) -> Vec<JsValue> {
-        let mut machines = vec![frame_object([
+    pub fn machines(&mut self) -> Result<Vec<JsValue>, JsString> {
+        if self.own_load.is_none() {
+            self.sample_initial_load()?;
+        }
+        let mut machines = vec![self.own_machine()?];
+        machines.extend(self.links.values().map(|link| self.machine(link)));
+        Ok(machines)
+    }
+
+    fn own_machine(&self) -> Result<JsValue, JsString> {
+        let home = pi_js_compat::node_os::homedir().map_err(|error| error.message)?;
+        let mut fields = vec![
             ("hostId", JsValue::String(self.host_id.clone())),
             ("status", JsValue::String("online".into())),
             (
                 "lastSeenAt",
                 JsValue::String(crate::utils::iso_time::now_iso_string().into()),
             ),
-        ])];
-        machines.extend(self.links.values().map(|link| self.machine(link)));
-        machines
+            ("home", JsValue::String(home)),
+        ];
+        if let Some(load) = self.own_load {
+            fields.push(("load", load_frame(load)));
+        }
+        Ok(frame_object(fields))
     }
 
     /// Forwards a client frame to the spoke named by its host ID.
@@ -443,6 +502,14 @@ impl ServerHub {
             ),
             ("lastSeenAt", JsValue::String(link.last_seen_at.clone().into())),
         ];
+        if let Some(home) = &link.home {
+            fields.push(("home", JsValue::String(home.clone())));
+        }
+        if link.online
+            && let Some(load) = link.load
+        {
+            fields.push(("load", load_frame(load)));
+        }
         if link.online {
             fields.push(("serverInstanceId", JsValue::String(link.server_instance_id.clone())));
         }

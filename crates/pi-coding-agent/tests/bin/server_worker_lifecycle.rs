@@ -1819,6 +1819,7 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
         attachments: Mutex::new(IndexMap::new()),
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
+        via_hub_link: false,
     }));
     let state = ServerState {
         workers: Arc::clone(&workers),
@@ -1826,6 +1827,8 @@ async fn dispatch_process_lifecycle(cwd: &std::path::Path) {
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
         hub: Mutex::new(None),
+        allow_remote_execution: true,
+        hub_request: Mutex::new(None),
     };
     let (worker, runtime_id) = start_and_attach_dispatch_worker(&state, &client, &sent, &session_id, cwd).await;
 
@@ -2131,6 +2134,7 @@ fn recording_client() -> (Arc<Mutex<Client>>, Arc<Mutex<Vec<JsValue>>>) {
         attachments: Mutex::new(IndexMap::new()),
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
+        via_hub_link: false,
     }));
     (client, output)
 }

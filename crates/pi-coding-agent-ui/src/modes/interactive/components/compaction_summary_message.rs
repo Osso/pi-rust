@@ -44,10 +44,6 @@ impl CompactionSummaryMessageComponent {
         self.update_display();
     }
 
-    pub fn is_expanded(&self) -> bool {
-        self.expanded
-    }
-
     fn update_display(&mut self) {
         self.container.clear();
 

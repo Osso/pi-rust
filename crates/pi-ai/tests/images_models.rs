@@ -1,6 +1,7 @@
 use indexmap::IndexMap;
 use pi_js_compat::js_json::JsString;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use pi_ai::auth::{
     ApiKeyAuth, ApiKeyResolveInput, AuthContext, AuthError, AuthResult, ModelAuth, ProviderAuth, env_api_key_auth,
@@ -591,6 +592,48 @@ async fn retries_after_refresh_callback_panics_synchronously() {
     models.refresh(Some("dyn")).await.expect("second refresh retries");
 
     assert_eq!(*calls.lock().expect("refresh calls lock"), 2);
+    assert_eq!(
+        models
+            .get_models(Some("dyn"))
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["new"]
+    );
+}
+
+/// Frozen `inflightRefresh` is an independent promise: a caller that stops waiting does not
+/// strand later refresh callers.
+#[tokio::test]
+async fn abandoned_refresh_wait_does_not_block_later_refreshes() {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let refresh_gate = Arc::clone(&gate);
+    let refresh: RefreshFn = Arc::new(move || {
+        let gate = Arc::clone(&refresh_gate);
+        Box::pin(async move {
+            let _permit = gate.acquire().await.expect("gate open");
+            Ok(vec![test_model("dyn", "new")])
+        })
+    });
+    let models = create_images_models(Default::default());
+    models.set_provider(create_images_provider(CreateImagesProviderOptions {
+        id: "dyn".to_owned(),
+        name: None,
+        auth: ProviderAuth::api_key(static_auth(None)),
+        models: vec![test_model("dyn", "old")],
+        refresh_models: Some(refresh),
+        api: Arc::new(TestApi {
+            calls: Arc::new(Mutex::new(Vec::new())),
+        }),
+    }));
+
+    let abandoned = tokio::time::timeout(Duration::from_millis(20), models.refresh(Some("dyn"))).await;
+    assert!(abandoned.is_err(), "first refresh is still waiting on the gate");
+    gate.add_permits(1);
+    tokio::time::timeout(Duration::from_secs(5), models.refresh(Some("dyn")))
+        .await
+        .expect("later refresh is not stranded")
+        .expect("refresh succeeds");
     assert_eq!(
         models
             .get_models(Some("dyn"))

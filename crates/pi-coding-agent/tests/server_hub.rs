@@ -4,6 +4,7 @@ mod oracle;
 use std::sync::{Arc, Mutex};
 
 use pi_coding_agent::cli::server_hub::ServerHub;
+use pi_coding_agent::cli::server_load::MachineLoad;
 use pi_js_compat::js_json::{JsValue, parse_lossless};
 use serde_json::{Value, json};
 
@@ -13,6 +14,21 @@ fn frame(value: Value) -> JsValue {
 
 fn wire(value: &JsValue) -> Value {
     value.to_serde().expect("frame contains scalar JSON")
+}
+
+fn machine_summary(value: &JsValue, include_load: bool) -> Value {
+    let machine = wire(value);
+    let mut summary = json!({
+        "hostId": machine.get("hostId"),
+        "status": machine.get("status"),
+        "hasServerInstanceId": machine.get("serverInstanceId").is_some(),
+        "home": machine.get("home"),
+        "hasLoad": machine.get("load").is_some(),
+    });
+    if include_load {
+        summary["load"] = machine["load"].clone();
+    }
+    summary
 }
 
 fn string_array(values: &[JsValue], key: &str) -> Value {
@@ -44,6 +60,7 @@ fn hub_routes_requests_replies_and_events_with_host_tags() {
             "travel-laptop".into(),
             "travel-instance".into(),
             Arc::new(move |value| sent_copy.lock().expect("sent frames lock").push(value)),
+            None,
         )
         .expect("register spoke");
     let received = Arc::new(Mutex::new(Vec::new()));
@@ -89,6 +106,7 @@ fn hub_tags_spoke_session_and_question_list_responses() {
             "travel-laptop".into(),
             "travel-instance".into(),
             Arc::new(move |value| sent_copy.lock().expect("sent frames lock").push(value)),
+            None,
         )
         .expect("register spoke");
     let received = Arc::new(Mutex::new(Vec::new()));
@@ -144,7 +162,7 @@ fn hub_session_inventory_events_update_cache_and_publish_host_tags() {
         events_copy.lock().expect("events lock").push(value)
     }));
     let link = hub
-        .register("travel-laptop".into(), "travel-instance".into(), Arc::new(|_| {}))
+        .register("travel-laptop".into(), "travel-instance".into(), Arc::new(|_| {}), None)
         .expect("register spoke");
     hub.accept(
         &link,
@@ -189,8 +207,16 @@ fn hub_keeps_snapshots_stale_offline_and_refreshes_after_reconnect() {
             "travel-laptop".into(),
             "travel-instance".into(),
             Arc::new(move |value| sent_copy.lock().expect("sent frames lock").push(value)),
+            Some("/spoke/home".into()),
         )
         .expect("register spoke");
+    hub.set_load(
+        &link,
+        MachineLoad {
+            cpu: 13.0,
+            memory: 47.0,
+        },
+    );
     let initial = sent.lock().expect("sent frames lock").clone();
     hub.accept(
         &link,
@@ -206,11 +232,17 @@ fn hub_keeps_snapshots_stale_offline_and_refreshes_after_reconnect() {
         })),
     );
     let duplicate_refused = hub
-        .register("travel-laptop".into(), "duplicate-instance".into(), Arc::new(|_| {}))
+        .register(
+            "travel-laptop".into(),
+            "duplicate-instance".into(),
+            Arc::new(|_| {}),
+            None,
+        )
         .is_none();
     let cached_online = hub.cached_sessions();
+    let machines_online = hub.machines().expect("machine home resolves");
     hub.disconnect(&link);
-    let machines_offline = hub.machines();
+    let machines_offline = hub.machines().expect("machine home resolves");
     let cached_offline = hub.cached_sessions();
     let next_sent = Arc::new(Mutex::new(Vec::new()));
     let next_copy = Arc::clone(&next_sent);
@@ -219,6 +251,7 @@ fn hub_keeps_snapshots_stale_offline_and_refreshes_after_reconnect() {
             "travel-laptop".into(),
             "next-instance".into(),
             Arc::new(move |value| next_copy.lock().expect("sent frames lock").push(value)),
+            None,
         )
         .expect("reconnect spoke");
     let cached_reconnected = hub.cached_sessions();
@@ -244,11 +277,11 @@ fn hub_keeps_snapshots_stale_offline_and_refreshes_after_reconnect() {
         "initialRequestTypes": string_array(&initial, "type"),
         "duplicateRefused": duplicate_refused,
         "cachedOnline": cached_online.iter().map(wire).collect::<Vec<_>>(),
-        "machinesOffline": machines_offline.iter().map(|machine| json!({
-            "hostId": wire(machine).get("hostId"),
-            "status": wire(machine).get("status"),
-            "hasServerInstanceId": wire(machine).get("serverInstanceId").is_some(),
-        })).collect::<Vec<_>>(),
+        "machinesOnline": machines_online.iter().map(|machine| {
+            let include_load = wire(machine).get("hostId").is_some_and(|host| host == "travel-laptop");
+            machine_summary(machine, include_load)
+        }).collect::<Vec<_>>(),
+        "machinesOffline": machines_offline.iter().map(|machine| machine_summary(machine, false)).collect::<Vec<_>>(),
         "cachedOffline": cached_offline.iter().map(wire).collect::<Vec<_>>(),
         "cachedReconnected": cached_reconnected.iter().map(wire).collect::<Vec<_>>(),
         "questionsAfterAnswer": hub.cached_questions().iter().map(wire).collect::<Vec<_>>(),
@@ -265,7 +298,7 @@ fn hub_disconnect_fails_pending_requests_and_disables_forwarding() {
 
     let mut hub = ServerHub::new("agent-server".into());
     let link = hub
-        .register("aso".into(), "aso-instance".into(), Arc::new(|_| {}))
+        .register("aso".into(), "aso-instance".into(), Arc::new(|_| {}), None)
         .expect("register spoke");
     let received = Arc::new(Mutex::new(Vec::new()));
     let received_copy = Arc::clone(&received);
@@ -301,6 +334,7 @@ fn hub_client_removal_clears_pending_requests_and_closes_spoke_client_state() {
             "travel-laptop".into(),
             "travel-instance".into(),
             Arc::new(move |value| spoke_frames_copy.lock().expect("spoke frames lock").push(value)),
+            None,
         )
         .expect("register spoke");
     let client_frames = Arc::new(Mutex::new(Vec::new()));

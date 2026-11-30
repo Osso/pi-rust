@@ -343,9 +343,6 @@ impl SessionHeader {
     pub fn parent_session(&self) -> Option<&JsString> {
         self.fields.get("parentSession").and_then(JsValue::as_string)
     }
-    pub fn cwd_or_empty(&self) -> &JsString {
-        self.cwd().unwrap_or_else(|| empty_js_string())
-    }
     fn set_version(&mut self, version: f64) {
         self.fields.insert("version".into(), JsValue::Number(version));
     }
@@ -978,18 +975,6 @@ impl SessionEntry {
         match self {
             Self::Known(KnownSessionEntry::Label(entry)) => Some(Cow::Borrowed(entry)),
             Self::Unknown(object) if self.entry_type() == "label" => {
-                pi_js_compat::js_json::from_value(&JsValue::Object(object.0.clone()))
-                    .ok()
-                    .map(Cow::Owned)
-            }
-            _ => None,
-        }
-    }
-
-    pub fn as_session_info(&self) -> Option<Cow<'_, SessionInfoEntry>> {
-        match self {
-            Self::Known(KnownSessionEntry::SessionInfo(entry)) => Some(Cow::Borrowed(entry)),
-            Self::Unknown(object) if self.entry_type() == "session_info" => {
                 pi_js_compat::js_json::from_value(&JsValue::Object(object.0.clone()))
                     .ok()
                     .map(Cow::Owned)

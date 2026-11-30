@@ -158,8 +158,19 @@ const THROUGHPUT_LIMITED: ProviderErrorClassification =
 const TRANSIENT: ProviderErrorClassification = classification(ProviderErrorKind::Transient, true, false, false);
 const UNKNOWN: ProviderErrorClassification = classification(ProviderErrorKind::Unknown, false, false, false);
 
+/// Frozen `/i` over ASCII-folded text: lowercase literal letters only, so escapes like `\S` keep their class.
 fn build_provider_error_pattern(patterns: &[&str]) -> Regex {
-    Regex::with_flags(&patterns.join("|").to_ascii_lowercase(), "").expect("frozen provider error patterns are valid")
+    let mut source = String::new();
+    let mut escaped = false;
+    for character in patterns.join("|").chars() {
+        source.push(if escaped {
+            character
+        } else {
+            character.to_ascii_lowercase()
+        });
+        escaped = !escaped && character == '\\';
+    }
+    Regex::with_flags(&source, "").expect("frozen provider error patterns are valid")
 }
 
 fn quota_exhaustion_pattern() -> &'static Regex {

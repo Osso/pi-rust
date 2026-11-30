@@ -14,3 +14,4 @@ Pinned source: `packages/coding-agent/src/cli/questions-tui.ts` at `4d836f6c5`. 
 ## Re-pin 293fea626 — 1193d7dd6
 
 `handle_questions_command` checks stdin and stdout before allocating a TUI. The source and native process regression (`main_process::terminal_required_questions`) require status 1, empty stdout, and the diagnostic naming `pi control questions list`; the pipe stays open throughout. Control command dispatch remains first.
+- Bug-hunt fix (w38): the UI loop awaits between polls, so remote session-name lookups spawned on the current-thread runtime complete. Test `ui_loop_lets_spawned_tasks_report_back_on_the_current_thread_runtime`.

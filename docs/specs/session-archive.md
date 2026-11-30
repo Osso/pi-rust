@@ -13,4 +13,14 @@ Frozen contract: `4f9e6f8a4` plus deleted-control-data delta `04c240459`, `sessi
 
 Deletion diagnostics match Node's Linux executable handling, including executable text without a shebang. Stderr is capped at 200 UTF-16 units before trimming/first-line selection. Public error values and JSON serialization preserve lone surrogate units; only final terminal stderr encoding replaces them as Node does.
 
-Proof and remaining limits: [archive trace](../porting/traceability/session-archive.md), [delete trace](../porting/traceability/session-delete.md).
+## Server archived-session administration
+
+- [x] `list_archived_sessions` returns archived session summaries in the frozen shape, including health defaults, `ended` status, `eligibleToReceive: false`, `owner: external`, and no attachment.
+- [x] The list excludes empty and resident sessions.
+- [ ] The list excludes active duplicate IDs, keeps frozen order across multiple candidates, and returns no more than 500 rows.
+- [x] `unarchive_session` validates `sessionId`, reports `not_found` for an unavailable archived ID, restores the transcript and metadata, and returns the restored summary.
+- [ ] Unarchive publishes the frozen update events and reports `unarchive_failed` when restore fails.
+
+Tests: `archived_session_admin_commands_match_frozen_responses_and_persistence` compares archive/list/unarchive response frames and persisted metadata. `archived_session_listing_omits_empty_and_resident_sessions` compares filtering with the frozen oracle. `session_admin_error_responses_match_frozen_handlers` covers invalid and missing unarchive IDs.
+
+Proof and remaining limits: [archive trace](../porting/traceability/session-archive.md), [server admin trace](../porting/traceability/server-session-admin.md), [delete trace](../porting/traceability/session-delete.md).

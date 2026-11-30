@@ -17,3 +17,4 @@ Pinned sources at `532f7d12cd19235081bd4d6e425bde185652d86f`:
 - `oauth.ts` is type-only in TypeScript and therefore has no differential runtime surface.
 - `registerBunOAuthFlows` registers a GitHub Copilot placeholder because that flow is not ported in this slice.
 - The extension callback interface is typed; JavaScript callers may pass partial objects with optional members. Rust callers implement the trait, with optional members expressed as default methods.
+- Bug-hunt fix (w38): pasted `?code=…` query input drops the leading `?` (URLSearchParams); token responses decode through the shared BOM-stripping `decode_utf8_body` (`Response#text`). Tests `pasted_query_string_with_leading_question_mark_yields_code_and_state`, `anthropic_token_response_with_utf8_bom_is_accepted`.

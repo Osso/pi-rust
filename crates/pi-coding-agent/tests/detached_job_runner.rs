@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pi_coding_agent::core::detached_job_runner::{
     DetachedJobAgentType, DetachedJobArtifacts, DetachedJobError, DetachedJobLifecycleController,
     DetachedJobLifecycleControllerOptions, DetachedJobOutcome, DetachedJobOwnership, RegisterDetachedJobInput,
-    create_detached_job_artifacts, create_detached_job_terminal_input,
+    create_detached_job_artifacts, create_detached_job_terminal_input, reserve_detached_job_artifacts,
 };
 use pi_coding_agent::core::lifecycle_coordinator::{
     LifecycleCommandResult, LifecycleCoordinator, LifecycleCoordinatorOptions,
@@ -152,6 +152,24 @@ fn rejects_job_ids_that_escape_their_artifact_root() {
     let error = create_detached_job_artifacts(&root, "../escape").expect_err("invalid id");
     assert_eq!(error.to_string(), "Detached job ID must be one path segment");
     assert!(matches!(error, DetachedJobError::InvalidJobId));
+}
+
+#[test]
+fn reports_node_mkdir_errors_for_an_unwritable_artifact_root() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().expect("temp dir");
+    let parent = directory.path().join("readonly");
+    fs::create_dir(&parent).expect("parent");
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o500)).expect("read-only");
+    let root = format!("{}/detached-jobs", parent.to_str().expect("utf-8 test path"));
+    let error = reserve_detached_job_artifacts(&root, "job-1").expect_err("unwritable root");
+    let created = create_detached_job_artifacts(&root, "job-1").expect_err("unwritable root");
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).expect("restore");
+    assert_eq!(error.to_string(), format!("EACCES: permission denied, mkdir '{root}'"));
+    assert_eq!(
+        created.to_string(),
+        format!("EACCES: permission denied, mkdir '{root}/job-1'")
+    );
 }
 
 #[test]

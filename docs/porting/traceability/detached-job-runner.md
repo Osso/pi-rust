@@ -41,3 +41,4 @@ refute the recorded full-run failure. The child now waits for a parent release
 file, bounded to 30 seconds, written only after both exact running responses
 are checked. This preserves the test's required live-evaluation boundary
 without increasing the response timeout or changing runner behavior.
+- Bug-hunt fix (w40): artifact mkdir failures use Node `mkdirSync` text (`EACCES: permission denied, mkdir '<path>'`). Test `reports_node_mkdir_errors_for_an_unwritable_artifact_root`.

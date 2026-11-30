@@ -3,7 +3,7 @@ use crate::shared_executable_script as executable_script;
 use crate::shared_oracle as oracle;
 use crate::shared_tool_context as tool_context;
 #[path = "support/env_probe.rs"]
-mod env_probe;
+pub(crate) mod env_probe;
 use futures_util::FutureExt;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::desktop_notification::{DesktopNotification, DesktopNotificationHandle, DesktopNotifier};

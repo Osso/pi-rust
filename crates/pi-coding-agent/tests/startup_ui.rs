@@ -11,8 +11,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use pi_coding_agent::cli::startup_ui::{
-    is_official_distribution, load_startup_themes, load_themes, should_run_first_time_setup, show_startup_input,
-    show_startup_selector,
+    clear_startup_tui, is_official_distribution, load_startup_themes, load_themes, should_run_first_time_setup,
+    show_startup_input, show_startup_selector,
 };
 use pi_coding_agent::config;
 use pi_coding_agent::core::package_manager::ResolvedResource;
@@ -510,3 +510,31 @@ fn startup_input_returns_none_when_cancelled() {
 // Shared support is compiled once per integration target.
 #[path = "support/oracle.rs"]
 pub mod shared_oracle;
+
+/// Frozen `clearStartupTui` yields to the TUI timer, so the cleared frame reaches the terminal before stop.
+#[test]
+fn clearing_a_startup_dialog_renders_the_cleared_frame() {
+    let terminal = Rc::new(RefCell::new(ScriptedTerminal::new(Vec::new())));
+    let dyn_terminal: Rc<RefCell<dyn Terminal>> = terminal.clone();
+    use pi_tui::tui::{TuiExt, component};
+
+    let ui = pi_tui::TUI::new(dyn_terminal);
+    ui.add_child(component(pi_tui::components::text::Text::new(
+        "Trust this project?",
+        0,
+        0,
+    )));
+    ui.start().unwrap();
+    ui.flush_pending().unwrap();
+    let before = JsString::join(terminal.borrow().output.iter(), "").to_utf8_lossy();
+    assert!(before.contains("Trust this project?"));
+    let written = terminal.borrow().output.len();
+
+    clear_startup_tui(&ui);
+
+    assert!(
+        terminal.borrow().output.len() > written,
+        "the clearing frame was written"
+    );
+    ui.stop().unwrap();
+}

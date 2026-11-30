@@ -335,7 +335,10 @@ fn archive_transcript(
         Some(metadata) => Some(metadata),
         None => read_session_metadata(db, &archive).map_err(CallbackError::from)?,
     };
-    if metadata.as_ref().is_some_and(|metadata| resident(&metadata.id, path)) {
+    if metadata
+        .as_ref()
+        .is_some_and(|metadata| crate::core::resident_session::is_resident_session_identity(&metadata.id, path))
+    {
         return Ok(false);
     }
     if exists(&archive) {
@@ -378,15 +381,6 @@ fn archive_transcript(
     })();
     remove_force(&temp)?;
     outcome
-}
-
-fn resident(id: &JsString, path: &JsString) -> bool {
-    id == "supervisor"
-        || id == "architect"
-        || path
-            .split('/')
-            .flat_map(|part| part.split('\\').collect::<Vec<_>>())
-            .any(|part| part == "supervisor-sessions" || part == "architect-sessions")
 }
 
 fn compress_transcript(source: &JsString, target: &JsString, mode: u32) -> Result<(), CallbackError> {

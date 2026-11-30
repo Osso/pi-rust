@@ -509,6 +509,8 @@ use pi_coding_agent_tools::core::agent_session::serialize_thinking_level;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionStats {
+    /// Frozen `undefined` for in-memory sessions: omitted from RPC JSON.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub session_file: Option<JsString>,
     pub session_id: JsString,
     pub user_messages: u64,
@@ -7961,6 +7963,8 @@ impl AgentSession {
             from_extension,
             preparation.label,
         )?;
+        // The new leaf is installed: session_tree handlers may prompt or navigate again.
+        *lock(&self.inner.branch_summary_abort_controller) = None;
         drop(turn_start_guard);
         self.emit_session_tree_event(
             &runner,
@@ -7970,7 +7974,6 @@ impl AgentSession {
             from_extension,
         )
         .await;
-        *lock(&self.inner.branch_summary_abort_controller) = None;
         Ok(NavigateTreeResult {
             editor_text,
             cancelled: false,
