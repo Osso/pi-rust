@@ -1953,6 +1953,7 @@ fn http_error(status: u16, headers: &[(String, String)], body: &[u8]) -> Bedrock
     let request_id = response_header(headers, "x-amzn-requestid").map(str::to_owned);
     let text = String::from_utf8_lossy(body).into_owned();
     let parsed = serde_json::from_str::<Value>(&text).ok();
+    let code = code.or_else(|| parsed.as_ref().and_then(body_error_code));
     let parsed_message = parsed.as_ref().and_then(|value| {
         value
             .get("message")
@@ -1980,6 +1981,30 @@ fn http_error(status: u16, headers: &[(String, String)], body: &[u8]) -> Bedrock
         request_id,
         service_exception: is_service_exception,
     }
+}
+
+/// AWS SDK `loadRestJsonErrorCode` after the header: a `code` key (any case), then `__type`,
+/// sanitized like `sanitizeErrorCode` (first `,`/`:` segment, namespace after `#` removed).
+fn body_error_code(body: &Value) -> Option<String> {
+    let object = body.as_object()?;
+    let code = object
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("code"))
+        .map(|(_, value)| value)
+        .filter(|value| !value.is_null())
+        .or_else(|| object.get("__type"))?;
+    let raw = match code {
+        Value::String(value) => value.clone(),
+        Value::Number(value) => value.to_string(),
+        _ => return None,
+    };
+    let raw = raw.split(',').next().unwrap_or_default();
+    let raw = raw.split(':').next().unwrap_or_default();
+    let raw = match raw.split_once('#') {
+        Some((_, name)) => name.split('#').next().unwrap_or_default(),
+        None => raw,
+    };
+    Some(raw.to_owned())
 }
 
 fn response_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {

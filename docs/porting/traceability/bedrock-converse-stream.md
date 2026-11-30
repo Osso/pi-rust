@@ -41,3 +41,5 @@ The current pin replaces prefix-only tool-ID clipping with `truncateWithHash`; R
 | gap | Missing/exotic typed HTTP bodies, pathological wrong-typed JSON, numeric extremes, OS/runtime fault shapes, IDNA edges and Node scheduling oddities use the project bar. No new production carrier is added for those shapes; human protocol values retain the existing native carrier. |
 
 VERIFIED: after commit `60114d859`, `cargo test -p pi-ai --test suite_core_1 bedrock_converse_stream` passed 31/31 (14 current-source differentials and 17 native tests), including redacted replay/flush, 30 real-Smithy abort combinations, service-error formatting, strict final tool parsing and missing-index handling. `cargo check -p pi-ai`, `cargo clippy -p pi-ai --all-targets -- -D warnings`, `cargo fmt --all -- --check`, source inventory, and `git diff --check` also passed. [Exact ledger](../ai-api-repin-proof.md).
+
+Bug hunt 2026-11-29: an HTTP error without `x-amzn-errortype` takes its modeled name from the body `code` (any case) or `__type`, sanitized like AWS SDK `loadRestJsonErrorCode`. Proof: differential scenarios `body-type-error`, `body-code-error`.

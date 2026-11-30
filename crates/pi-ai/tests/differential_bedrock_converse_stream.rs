@@ -881,6 +881,31 @@ fn append_service_unavailable_scenario(scenarios: &mut Vec<Scenario>) {
 }
 
 fn append_stream_failure_scenarios(scenarios: &mut Vec<Scenario>) {
+    for (name, body) in [
+        (
+            "body-type-error",
+            r#"{"__type":"com.amazon.bedrock#ValidationException","message":"Invalid model identifier"}"#,
+        ),
+        (
+            "body-code-error",
+            r#"{"Code":"AccessDeniedException","message":"no access"}"#,
+        ),
+    ] {
+        scenarios.push(Scenario {
+            name,
+            model: model(),
+            context: context(),
+            options: options(),
+            process_env: BTreeMap::new(),
+            capture_payload: false,
+            simple: None,
+            script: vec![ResponseSpec::http(
+                400,
+                vec![("content-type", "application/json")],
+                body,
+            )],
+        });
+    }
     scenarios.push(Scenario {
         name: "gateway-plain-error",
         model: model(),
