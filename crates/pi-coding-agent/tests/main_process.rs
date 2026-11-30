@@ -5,11 +5,12 @@
 //! are covered by behavioral assertions because their output includes port-
 //! specific extension support and approved gaps.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -139,6 +140,79 @@ fn run_rust(fixture: &Fixture, args: &[&str]) -> ProcessOutput {
     let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
     command.args(args).current_dir(&fixture.work);
     run(&mut command, &environment(fixture, &fixture.package_dir))
+}
+
+const RPC_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct RpcProcess {
+    child: Child,
+    stdin: ChildStdin,
+    responses: Receiver<String>,
+}
+
+impl RpcProcess {
+    fn send(&mut self, command: Value) {
+        writeln!(self.stdin, "{command}").expect("RPC command write");
+        self.stdin.flush().expect("RPC command flush");
+    }
+
+    fn response(&self, id: &str) -> Value {
+        let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let line = self.responses.recv_timeout(remaining).expect("RPC response");
+            let response: Value = serde_json::from_str(&line).expect("RPC response JSON");
+            if response.get("id").and_then(Value::as_str) == Some(id) {
+                return response;
+            }
+        }
+    }
+}
+
+impl Drop for RpcProcess {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+}
+
+fn spawn_rpc_process(fixture: &Fixture, session_dir: &Path, session_id: &str) -> RpcProcess {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command
+        .args(["--mode", "rpc", "--offline", "--session-dir"])
+        .arg(session_dir)
+        .arg("--session")
+        .arg(session_id)
+        .current_dir(&fixture.work)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    for (name, value) in environment(fixture, &fixture.package_dir) {
+        command.env(name, value);
+    }
+    command.env("OPENAI_API_KEY", "fixture-openai-key");
+
+    let mut child = command.spawn().expect("RPC process must start");
+    let stdin = child.stdin.take().expect("RPC stdin must be piped");
+    let stdout = child.stdout.take().expect("RPC stdout must be piped");
+    let (sender, responses) = channel();
+    let _reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else {
+                break;
+            };
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    RpcProcess {
+        child,
+        stdin,
+        responses,
+    }
 }
 
 /// Runs the binary without `PI_PACKAGE_DIR`, so package.json and the built-in
@@ -719,6 +793,57 @@ fn json_mode_differential() {
 #[test]
 fn rpc_mode_empty_stdin_differential() {
     assert_model_differential(&source_lock(), &["--mode", "rpc"]);
+}
+
+#[test]
+fn rpc_keeps_running_without_a_restorable_model_until_set_model() {
+    use pi_ai::types::AssistantMessage;
+    use pi_coding_agent::core::session_manager::SessionManager;
+    use pi_js_compat::js_json::JsString;
+
+    let fixture = fixture(&source_lock());
+    let session_dir = fixture.agent_dir.join("sessions");
+    std::fs::create_dir_all(&session_dir).expect("session directory");
+    let cwd = JsString::from(fixture.work.to_str().unwrap());
+    let session_dir_string = JsString::from(session_dir.to_str().unwrap());
+    let mut manager = SessionManager::create(&cwd, Some(&session_dir_string), None).unwrap();
+    let assistant = AssistantMessage::empty("openai-completions", "gone", "missing-model", 1.0);
+    manager
+        .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
+        .unwrap();
+    let session_id = manager.get_session_id().to_utf8().unwrap();
+    drop(manager);
+
+    let mut rpc = spawn_rpc_process(&fixture, &session_dir, &session_id);
+    rpc.send(serde_json::json!({"id":"state","type":"get_state"}));
+    let state = rpc.response("state");
+    assert_eq!(
+        state["data"]["modelError"],
+        "Could not restore model gone/missing-model: it is not in the model registry. Select a model."
+    );
+    assert!(state["data"].get("model").is_none());
+    assert!(rpc.child.try_wait().unwrap().is_none(), "RPC must stay alive");
+
+    rpc.send(serde_json::json!({"id":"prompt","type":"prompt","message":"question"}));
+    let prompt = rpc.response("prompt");
+    assert_eq!(prompt["success"], false);
+    assert_eq!(
+        prompt["error"],
+        "Could not restore model gone/missing-model: it is not in the model registry. Select a model."
+    );
+
+    rpc.send(serde_json::json!({
+        "id":"select",
+        "type":"set_model",
+        "provider":"openai",
+        "modelId":"gpt-4o"
+    }));
+    assert_eq!(rpc.response("select")["success"], true);
+    rpc.send(serde_json::json!({"id":"selected-state","type":"get_state"}));
+    let selected_state = rpc.response("selected-state");
+    assert_eq!(selected_state["data"]["model"]["provider"], "openai");
+    assert_eq!(selected_state["data"]["model"]["id"], "gpt-4o");
+    assert!(selected_state["data"].get("modelError").is_none());
 }
 
 #[test]
