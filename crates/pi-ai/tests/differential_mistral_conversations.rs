@@ -188,7 +188,9 @@ async fn observe(scenario: &Value) -> Value {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    // Like the oracle's `{ "content-type": "text/event-stream", ...headers }`, an override replaces it.
     let mut headers = vec![("content-type".to_owned(), "text/event-stream".to_owned())];
+    headers.retain(|(name, _)| !response_headers.iter().any(|(override_name, _)| override_name == name));
     headers.extend(response_headers);
     let response = ScriptedResponse {
         status: scenario["response"]["status"].as_u64().unwrap_or(200) as u16,
@@ -483,6 +485,23 @@ fn append_stop_reason_and_error_scenarios(scenarios: &mut Vec<Value>) {
         json!({"messages": [user(json!("hello"))]}),
         json!({"apiKey": "test"}),
         json!({"status": 500, "chunks": []}),
+    ));
+    // HTTP 200 that is not an event stream (e.g. a proxy login page) is rejected by the SDK matcher.
+    for (id, chunks) in [(23, json!(["Proxy login required"])), (24, json!([]))] {
+        scenarios.push(scenario(
+            id,
+            model("mistral-large-latest", false),
+            json!({"messages": [user(json!("hello"))]}),
+            json!({"apiKey": "test"}),
+            json!({"headers": {"content-type": "text/plain"}, "chunks": chunks}),
+        ));
+    }
+    scenarios.push(scenario(
+        25,
+        model("mistral-large-latest", false),
+        json!({"messages": [user(json!("hello"))]}),
+        json!({"apiKey": "test"}),
+        json!({"headers": {"content-type": "Text/Event-Stream; charset=utf-8"}, "chunks": sse(&[terminal(json!("stop"))])}),
     ));
 
     scenarios.push(scenario(

@@ -359,6 +359,9 @@ enum MistralError {
         status: u16,
         content_type: String,
         body: JsString,
+        /// SDK `SDKError` message: "API error occurred" (4XX/5XX) or
+        /// "Unexpected Status or Content-Type" (no matcher, e.g. 200 without SSE).
+        sdk_message: &'static str,
     },
 }
 
@@ -374,10 +377,11 @@ fn format_mistral_error(error: &MistralError) -> JsString {
             status,
             body,
             content_type,
+            sdk_message,
         } => {
             let body_text = body.trim();
             if body_text.is_empty() {
-                let message = format_mistral_empty_http_error(*status, content_type, body);
+                let message = format_mistral_empty_http_error(sdk_message, *status, content_type, body);
                 return pi_js_compat::js_format!("Mistral API error ({}): {}", status, message);
             }
             JsString::join(
@@ -420,8 +424,8 @@ struct MistralResponse {
     signal: RequestSignal,
 }
 
-fn format_mistral_empty_http_error(status: u16, content_type: &str, body: &JsString) -> JsString {
-    let mut message = format!("API error occurred: Status {status}");
+fn format_mistral_empty_http_error(sdk_message: &str, status: u16, content_type: &str, body: &JsString) -> JsString {
+    let mut message = format!("{sdk_message}: Status {status}");
     let content_type = if content_type.is_empty() { "\"\"" } else { content_type };
     if content_type != "application/json" {
         message.push_str(" Content-Type ");
@@ -435,6 +439,23 @@ fn format_mistral_empty_http_error(status: u16, content_type: &str, body: &JsStr
     message.push_str("Body: ");
     let display = if body.is_empty() { "\"\"".into() } else { body.clone() };
     (JsString::from(message) + display).trim()
+}
+
+/// SDK `matchContentType(response, "text/event-stream")`: media type before any `;` parameter.
+fn is_event_stream(content_type: &str) -> bool {
+    let content_type = content_type.trim();
+    let content_type = if content_type.is_empty() {
+        "application/octet-stream"
+    } else {
+        content_type
+    };
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_lowercase();
+    media_type == "text/event-stream"
 }
 
 async fn request_mistral_stream(
@@ -468,17 +489,25 @@ async fn request_mistral_stream(
         body: Some(body),
     };
     let response = fetch_mistral_response(fetch.as_ref(), request, &signal, options).await?;
-    if !(200..300).contains(&response.status) {
+    let content_type = response
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    // SDK matchers: `M.sse(200)` needs text/event-stream; `M.fail("4XX"|"5XX")`; anything else is unmatched.
+    let sdk_message = match response.status {
+        200 if is_event_stream(&content_type) => None,
+        400..=599 => Some("API error occurred"),
+        _ => Some("Unexpected Status or Content-Type"),
+    };
+    if let Some(sdk_message) = sdk_message {
         let body = read_response_text(response.body, &signal).await?;
         return Err(MistralError::Http {
             status: response.status,
-            content_type: response
-                .headers
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-                .map(|(_, value)| value.clone())
-                .unwrap_or_default(),
+            content_type,
             body: body.into(),
+            sdk_message,
         });
     }
 
