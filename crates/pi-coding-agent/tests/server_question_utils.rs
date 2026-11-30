@@ -228,7 +228,7 @@ fn seed_agent_question(path: &JsString, session_id: &str, inbox: bool) -> i64 {
         host: None,
     })
     .expect("serialize reply route");
-    post_supervisor_request(
+    let request_id = post_supervisor_request(
         path,
         &PostSupervisorRequestInput {
             sender_session_id: session_id.into(),
@@ -239,7 +239,16 @@ fn seed_agent_question(path: &JsString, session_id: &str, inbox: bool) -> i64 {
             deadline_at: "9999-12-31T23:59:59.999Z".to_owned(),
         },
     )
-    .expect("store agent question")
+    .expect("store agent question");
+    let claim = JsString::from(format!("claim-{session_id}"));
+    let claimed = claim_next_supervisor_request(path.clone(), &claim)
+        .expect("claim agent question")
+        .expect("new question is claimable");
+    assert_eq!(claimed.id, request_id);
+    let response = js_json::to_value(&json!({"kind":"escalate","reason":"The user decides."}))
+        .expect("serialize escalation response");
+    complete_supervisor_request(path.clone(), request_id, &claim, &response).expect("mark agent question escalated");
+    request_id
 }
 
 fn source_state(source: &mut oracle::TsOracle) -> JsValue {

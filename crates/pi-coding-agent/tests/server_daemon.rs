@@ -832,17 +832,26 @@ async fn assert_escalated_dialog_is_the_only_listed_question(
     )
     .unwrap();
 
-    let update = daemon_event(client, |event| event["event"]["type"] == "extension_ui_update").await;
+    let update = tokio::time::timeout(
+        Duration::from_secs(10),
+        daemon_event(client, |event| event["event"]["type"] == "extension_ui_update"),
+    )
+    .await
+    .expect("RPC escalation update reaches the session client");
     assert_eq!(
         update["event"],
         json!({"type":"extension_ui_update","id":dialog_id,"review":"escalated"})
     );
-    let changed = daemon_event(inbox, |event| {
-        event["type"] == "question_updated"
-            && event["question"]["questionId"].as_str() == direct_id.as_str()
-            && event["question"]["review"] == "escalated"
-    })
-    .await;
+    let changed = tokio::time::timeout(
+        Duration::from_secs(10),
+        daemon_event(inbox, |event| {
+            event["type"] == "question_updated"
+                && event["question"]["questionId"].as_str() == direct_id.as_str()
+                && event["question"]["review"] == "escalated"
+        }),
+    )
+    .await
+    .expect("server publishes the escalated direct-question summary");
     assert_eq!(changed["question"]["sessionId"], session["sessionId"]);
 
     let list = daemon_data(daemon_request(inbox, json!({"id":"list","type":"list_questions"})).await);
