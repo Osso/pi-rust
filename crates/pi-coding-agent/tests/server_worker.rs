@@ -456,8 +456,8 @@ async fn session_summaries_and_path_lookup_match_frozen_source() {
         .find(|summary| summary.get("sessionId").and_then(JsValue::as_string) == Some(&"s-owned".into()))
         .expect("tool session summary");
     assert_eq!(
-        stringify_lossless(&JsValue::Object(owned_summary.clone())),
-        stringify_lossless(&expected_owned_summary["result"])
+        wire(&JsValue::Object(owned_summary.clone())),
+        expected_owned_summary["result"]
     );
     assert!(actual_summaries.iter().any(|summary| {
         summary["sessionId"] == "s-supervisor" && summary["name"] == "Supervisor" && summary["supervisor"] == true
