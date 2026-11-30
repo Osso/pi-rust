@@ -20,29 +20,32 @@ pub trait LoginIo: Send + Sync {
     fn read_line<'a>(&'a self, prompt: &'a JsString) -> BoxFuture<'a, Result<JsString, JsString>>;
 }
 
+/// Terminal input for login prompts. A dedicated reader thread owns stdin, so a
+/// pending prompt never blocks the async runtime or its shutdown (frozen readline
+/// is closed in `finally` when the browser callback wins).
 pub struct StdioLoginIo {
-    is_tty: bool,
-    lines: Mutex<Option<Result<Vec<JsString>, JsString>>>,
-    next_line: Mutex<usize>,
+    lines: tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Result<JsString, JsString>>>,
 }
 impl StdioLoginIo {
     pub fn new() -> Self {
-        Self {
-            is_tty: std::io::stdin().is_terminal(),
-            lines: Mutex::new(None),
-            next_line: Mutex::new(0),
-        }
+        Self::from_reader(std::io::stdin(), std::io::stdin().is_terminal())
     }
-    fn next_buffered_line(&self) -> Result<JsString, JsString> {
-        let mut lines = self.lines.lock().expect("login input lock poisoned");
-        let lines = lines
-            .get_or_insert_with(read_stdin_lines)
-            .as_ref()
-            .map_err(Clone::clone)?;
-        let mut index = self.next_line.lock().expect("login input index lock poisoned");
-        let line = lines.get(*index).cloned().unwrap_or_default();
-        *index += 1;
-        Ok(line)
+
+    /// TTY input answers each prompt with the next line; piped input is collected
+    /// until EOF first (frozen `collectInputLines`).
+    pub fn from_reader(reader: impl std::io::Read + Send + 'static, is_tty: bool) -> Self {
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            let mut reader = std::io::BufReader::new(reader);
+            if is_tty {
+                forward_terminal_lines(&mut reader, &sender);
+            } else {
+                forward_piped_lines(&mut reader, &sender);
+            }
+        });
+        Self {
+            lines: tokio::sync::Mutex::new(receiver),
+        }
     }
 }
 impl Default for StdioLoginIo {
@@ -50,14 +53,41 @@ impl Default for StdioLoginIo {
         Self::new()
     }
 }
-fn read_stdin_lines() -> Result<Vec<JsString>, JsString> {
-    use std::io::Read;
+type LineSender = tokio::sync::mpsc::UnboundedSender<Result<JsString, JsString>>;
+
+fn forward_terminal_lines(reader: &mut impl std::io::BufRead, sender: &LineSender) {
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) => return,
+            Ok(_) => {
+                if sender
+                    .send(Ok(JsString::from(line.trim_end_matches(['\r', '\n']))))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            Err(error) => {
+                let _ = sender.send(Err(JsString::from(error.to_string())));
+                return;
+            }
+        }
+    }
+}
+
+fn forward_piped_lines(reader: &mut impl std::io::Read, sender: &LineSender) {
     let mut bytes = Vec::new();
-    std::io::stdin()
-        .read_to_end(&mut bytes)
-        .map_err(|error| JsString::from(error.to_string()))?;
+    if let Err(error) = reader.read_to_end(&mut bytes) {
+        let _ = sender.send(Err(JsString::from(error.to_string())));
+        return;
+    }
     let text = String::from_utf8_lossy(&bytes);
-    Ok(text.replace("\r\n", "\n").split('\n').map(JsString::from).collect())
+    for line in text.replace("\r\n", "\n").split('\n') {
+        if sender.send(Ok(JsString::from(line))).is_err() {
+            return;
+        }
+    }
 }
 impl LoginIo for StdioLoginIo {
     fn stdout(&self, message: &JsString) {
@@ -69,18 +99,13 @@ impl LoginIo for StdioLoginIo {
     fn read_line<'a>(&'a self, prompt: &'a JsString) -> BoxFuture<'a, Result<JsString, JsString>> {
         Box::pin(async move {
             self.stdout(prompt);
-            if !self.is_tty {
-                return self.next_buffered_line();
-            }
-            tokio::task::spawn_blocking(|| {
-                let mut line = String::new();
-                std::io::stdin()
-                    .read_line(&mut line)
-                    .map_err(|error| JsString::from(error.to_string()))?;
-                Ok(JsString::from(line.trim_end_matches(['\r', '\n'])))
-            })
-            .await
-            .map_err(|error| JsString::from(error.to_string()))?
+            // Input closed: later prompts get an empty answer.
+            self.lines
+                .lock()
+                .await
+                .recv()
+                .await
+                .unwrap_or_else(|| Ok(JsString::default()))
         })
     }
 }

@@ -37,6 +37,7 @@ use pi_coding_agent::cli::login_command::{
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_js_compat::js_json::JsString;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[derive(Default)]
 struct TestIo {
@@ -312,9 +313,50 @@ async fn prints_usage_for_help_and_unknown_flags() {
         }
     }
 }
+/// An unanswered prompt must not block the runtime or its shutdown: frozen login
+/// returns once the browser callback wins, closing the pending readline question.
 #[test]
-fn default_stdio_io_is_constructible() {
-    let _io = StdioLoginIo::default();
+fn pending_stdio_prompts_do_not_block_the_runtime_or_its_shutdown() {
+    for is_tty in [true, false] {
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        let (done_sender, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let io = StdioLoginIo::from_reader(reader, is_tty);
+            let pending = runtime.block_on(async {
+                tokio::time::timeout(Duration::from_millis(50), io.read_line(&"Code: ".into()))
+                    .await
+                    .is_err()
+            });
+            drop(runtime);
+            done_sender.send(pending).unwrap();
+        });
+        let pending = done
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("tty={is_tty}: runtime blocked on an open stdin"));
+        assert!(pending, "tty={is_tty}: no input was written");
+        drop(writer);
+    }
+}
+
+#[tokio::test]
+async fn stdio_prompts_read_terminal_lines_and_collect_piped_input() {
+    use std::io::Write;
+    for (is_tty, expected) in [(true, ["a", "b", ""]), (false, ["a", "b", ""])] {
+        let (reader, mut writer) = std::io::pipe().expect("pipe");
+        writer.write_all(b"a\r\nb\n").unwrap();
+        drop(writer);
+        let io = StdioLoginIo::from_reader(reader, is_tty);
+        let mut answers = Vec::new();
+        for _ in 0..4 {
+            answers.push(io.read_line(&"Code: ".into()).await.unwrap().to_utf8_lossy());
+        }
+        assert_eq!(answers[..3], expected, "tty={is_tty}");
+        assert_eq!(answers[3], "", "tty={is_tty}: closed input answers empty");
+    }
 }
 
 // Shared support is compiled once per integration target.
