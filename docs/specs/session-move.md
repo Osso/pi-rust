@@ -5,32 +5,33 @@
 ## What it must do
 
 ### Transport
-- [ ] Run on the session's machine and send transcripts to the target through the hub link.
-- [ ] Accept target receive steps only through the hub-link request path.
+- [x] Run on the session's machine and send transcripts to the target through the hub link.
+- [x] Accept target receive steps only through the hub-link request path.
 - [ ] Transfer large files in 1 MiB chunks, with an acknowledgement before the next chunk.
 
 ### Eligibility
-- [ ] Refuse a session with a running turn or compaction with `not_idle` and leave it on its source machine.
+- [x] Refuse a session with a running turn with `not_idle` and leave it on its source machine.
+- [ ] Refuse a session that is compacting with `not_idle` and leave it on its source machine.
 - [ ] Refuse running sub-agents, background jobs, and sessions open in an external pi process with `not_idle` and a useful reason.
-- [ ] Stop an idle server-owned worker before the move.
-- [ ] Refuse an active target copy with `already_exists`.
+- [x] Stop an idle server-owned worker before the move.
+- [x] Refuse an active target copy with `already_exists`.
 
 ### Copy and registration
-- [ ] Keep the session ID and metadata, transfer its transcript, and register it on the target.
-- [ ] Transfer sub-agent transcripts and update their parent paths.
-- [ ] Archive the source transcript after the target commits, and report the source and target paths.
-- [ ] When moving back, remove stale archived copies and their control rows before registering the incoming files.
+- [x] Keep the session ID and metadata, transfer its transcript, and register it on the target.
+- [x] Transfer sub-agent transcripts and update their parent paths.
+- [x] Archive the source transcript after the target commits, and report the source and target paths.
+- [x] When moving back, remove stale archived copies and their control rows before registering the incoming files.
 
 ### Large sessions
-- [ ] Above the full-copy byte limit, send a new transcript with an `older_history` root and the current branch from the latest compaction.
-- [ ] Refuse a large session without a compaction with `no_compaction`.
+- [x] Above the full-copy byte limit, send a new transcript with an `older_history` root and the current branch from the latest compaction.
+- [x] Refuse a large session without a compaction with `no_compaction`.
 
 ### Folder and dry run
-- [ ] Use an existing target folder without changing it.
-- [ ] Create a missing non-repository folder and report that it is empty.
-- [ ] Refuse dirty repositories and local commits that are not on `origin/<branch>` with `unpublished_changes`.
-- [ ] Clone a clean repository or its worktree at the same path and branch on the target.
-- [ ] With `dryRun: true`, perform the checks and return the plan without changing files or stopping the worker.
+- [x] Use an existing target folder without changing it when both machines share the folder path.
+- [x] Create a missing non-repository folder and report that it is empty.
+- [x] Refuse dirty repositories and local commits that are not on `origin/<branch>` with `unpublished_changes`.
+- [x] Clone a clean repository or its worktree at the same path and branch on the target.
+- [x] With `dryRun: true`, perform the checks and return the plan without changing files or stopping the worker.
 
 ## How it works
 
@@ -57,7 +58,7 @@
 ## Known gaps (current cycle)
 
 - [ ] Tests do not yet cover running sub-agents, background jobs, or an external terminal writer.
-- [ ] Tests do not yet cover an already-existing target folder or assert the exact chunk acknowledgement boundary.
+- [ ] Tests do not yet assert the exact 1 MiB chunk acknowledgement boundary or incomplete-transfer cleanup.
 - [ ] The move transfers transcript files and session metadata, but it does not transfer multi-agent records or mailbox state.
 - [ ] Temporary files can remain on the target if the source stops during a transfer.
 

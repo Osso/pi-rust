@@ -4,7 +4,7 @@ Source: `packages/coding-agent/src/cli/server-hub-requests.ts` at the locked sou
 
 | Frozen behavior | Rust mapping | Proof | Remaining |
 | --- | --- | --- | --- |
-| A hub-local request uses ordinary hub forwarding and response correlation. | `cli::server_hub_requests::{HubRequest, create_local_hub_request}` | Mixed native/frozen moves exercise probe, prepare, begin, chunk, commit, and response paths in both directions in `tests/server_remote.rs` (verification pending). | No standalone forwarding-order comparison. |
+| A hub-local request uses ordinary hub forwarding and response correlation. | `cli::server_hub_requests::{HubRequest, create_local_hub_request}` | `native_hub_moves_to_frozen_spoke_and_frozen_spoke_moves_back_to_native_hub` and its reciprocal test exercise probe, prepare, begin, chunk, commit, and response paths. | No standalone forwarding-order comparison. |
 | A spoke request uses `link_request`, correlates a response by ID, and remains tied to the link that accepted it. | `LinkRequester::{open, close, receive, request}` | Mixed native/frozen moves exercise requests and responses over the real hub/spoke link in both directions. | Link replacement while a request is pending has no direct move test. |
 | A hub accepts `move_session_receive` from a spoke link and rejects other requests. | `LinkRequestHandler::{new, receive, close}` | Real mixed-process move tests exercise the allowed receive path. | No direct test for a disallowed link request. |
 

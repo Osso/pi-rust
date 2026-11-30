@@ -15,11 +15,12 @@ Deletion diagnostics match Node's Linux executable handling, including executabl
 
 ## Server archived-session administration
 
-- [ ] `list_archived_sessions` returns at most 500 archived sessions with messages, in frozen order and shape; it excludes resident sessions, empty sessions, and IDs already visible in the active session inventory.
-- [ ] Archived summaries include health defaults, `ended` status, `eligibleToReceive: false`, `owner: external`, and no attachment.
-- [ ] `unarchive_session` validates `sessionId`, reports `not_found` for an unavailable archived ID, restores the transcript and metadata, publishes updates, and returns the restored session summary.
-- [ ] Unarchive failures return `unarchive_failed` without claiming success.
+- [x] `list_archived_sessions` returns archived session summaries in the frozen shape, including health defaults, `ended` status, `eligibleToReceive: false`, `owner: external`, and no attachment.
+- [x] The list excludes empty and resident sessions.
+- [ ] The list excludes active duplicate IDs, keeps frozen order across multiple candidates, and returns no more than 500 rows.
+- [x] `unarchive_session` validates `sessionId`, reports `not_found` for an unavailable archived ID, restores the transcript and metadata, and returns the restored summary.
+- [ ] Unarchive publishes the frozen update events and reports `unarchive_failed` when restore fails.
 
-Tests: `crates/pi-coding-agent/tests/server_command.rs` compares frozen command frames and metadata for archive/list/unarchive, and covers list filtering and unarchive validation.
+Tests: `archived_session_admin_commands_match_frozen_responses_and_persistence` compares archive/list/unarchive response frames and persisted metadata. `archived_session_listing_omits_empty_and_resident_sessions` compares filtering with the frozen oracle. `session_admin_error_responses_match_frozen_handlers` covers invalid and missing unarchive IDs.
 
 Proof and remaining limits: [archive trace](../porting/traceability/session-archive.md), [server admin trace](../porting/traceability/server-session-admin.md), [delete trace](../porting/traceability/session-delete.md).
