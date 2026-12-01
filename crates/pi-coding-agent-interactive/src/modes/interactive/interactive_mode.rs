@@ -14287,6 +14287,7 @@ mod ui_tests {
     };
     use crate::core::agent_session_services::AgentSessionServices;
     use crate::core::auth_storage::AuthStorage;
+    use crate::core::extensions::InputEventResult;
     use crate::core::model_registry::ModelRegistry;
     use crate::core::resource_loader::StaticResourceLoader;
     use crate::core::session_manager::SessionManager;
@@ -21050,14 +21051,16 @@ mod ui_tests {
             .await;
     }
 
-    async fn blocked_prompt_input_loader(
+    async fn gated_input_loader(
         prompt: &'static str,
-        started: Arc<tokio::sync::Notify>,
-        release: Arc<tokio::sync::Notify>,
-        input_result: crate::core::extensions::InputEventResult,
+        started: &Arc<tokio::sync::Notify>,
+        release: &Arc<tokio::sync::Notify>,
+        input_result: InputEventResult,
     ) -> Arc<StaticResourceLoader> {
-        use crate::core::extensions::{ExtensionContext, ExtensionFactory, InputEvent, InputEventResult};
+        use crate::core::extensions::{ExtensionContext, ExtensionFactory, InputEvent};
 
+        let started = Arc::clone(started);
+        let release = Arc::clone(release);
         let factory: ExtensionFactory = Arc::new(move |api| {
             let started = Arc::clone(&started);
             let release = Arc::clone(&release);
@@ -21109,13 +21112,8 @@ mod ui_tests {
                 const QUEUED_PROMPT: &str = "Queued during branch summary";
                 let input_started = Arc::new(tokio::sync::Notify::new());
                 let release_input = Arc::new(tokio::sync::Notify::new());
-                let loader = blocked_prompt_input_loader(
-                    QUEUED_PROMPT,
-                    input_started.clone(),
-                    release_input.clone(),
-                    crate::core::extensions::InputEventResult::Continue,
-                )
-                .await;
+                let input_result = InputEventResult::Continue;
+                let loader = gated_input_loader(QUEUED_PROMPT, &input_started, &release_input, input_result).await;
                 let (mode, terminal, faux, _temp) = build_mode_with_loader(loader, None).await;
                 let mut events = start(&mode).await;
                 let session = mode.session();

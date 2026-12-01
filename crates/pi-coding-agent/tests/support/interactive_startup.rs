@@ -195,7 +195,7 @@ async fn read_two_prompt_turns(
 async fn submit_editor_input_while_hook_waits(
     options: InteractiveModeOptions,
     held_input: &'static str,
-    input_result: crate::core::extensions::InputEventResult,
+    input_result: InputEventResult,
     editor_prompt: &str,
 ) -> Vec<StartupPromptEvent> {
     use pi_ai::providers::faux::FauxResponseStep;
@@ -204,7 +204,7 @@ async fn submit_editor_input_while_hook_waits(
     let held_input_is_from_editor = options.initial_message.is_none();
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let loader = blocked_prompt_input_loader(held_input, started.clone(), release.clone(), input_result).await;
+    let loader = gated_input_loader(held_input, &started, &release, input_result).await;
     let (mode, terminal, faux, _temp) = build_startup_prompt_mode(options, loader).await;
     faux.set_responses(vec![
         FauxResponseStep::Factory(Arc::new(|_, _, _, _| {
@@ -263,8 +263,6 @@ fn assert_separate_prompt_turns(observed: Vec<StartupPromptEvent>, first: &str, 
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn editor_submission_waits_for_all_cli_startup_prompts() {
-    use crate::core::extensions::InputEventResult;
-
     tokio::task::LocalSet::new()
         .run_until(async {
             let handled = "Load project notes";
@@ -288,8 +286,6 @@ async fn editor_submission_waits_for_all_cli_startup_prompts() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn idle_editor_submission_waits_for_the_previous_turn_without_steering() {
-    use crate::core::extensions::InputEventResult;
-
     tokio::task::LocalSet::new()
         .run_until(async {
             let first = "Read the project notes";
