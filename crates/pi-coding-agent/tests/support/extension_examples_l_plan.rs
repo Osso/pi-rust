@@ -267,6 +267,18 @@ fn read_plan_entries(
             !persisted.contains("�..."),
             "native JSONL must not replace generated surrogate"
         );
+        // Frozen persistState literal order: enabled, todos, executing, toolsBeforePlanMode.
+        let plan_lines: Vec<_> = persisted
+            .lines()
+            .filter(|line| line.contains("\"customType\":\"plan-mode\""))
+            .collect();
+        assert!(!plan_lines.is_empty());
+        for line in plan_lines {
+            assert!(
+                line.contains("\"data\":{\"enabled\":") && line.find("\"todos\":") < line.find("\"executing\":"),
+                "plan-mode data order: {line}"
+            );
+        }
     }
     entries
 }
