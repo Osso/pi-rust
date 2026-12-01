@@ -33,7 +33,7 @@ Re-pin correction: the full-access operation now passes its configured shell int
   early argv mode `--internal-bwrap-fs-worker` (`internal_runner.rs`). Operations,
   payloads, stdout JSON, and exit codes match; argv differs only in the program
   path. Error stacks from Node are not reproduced; the worker writes the error
-  message and exits 1.
+  name and message and exits 1.
 - Full-access bash forwards the context lifecycle and detach registry; its lifecycle controller owns the same multi-agent store, so no parallel store field is introduced in BashBackgroundJobs.
 - `find`/`grep` matching now uses raw UTF-16 minimatch AST and the shared native
   ECMAScript regex adapter. Actual frozen worker/Node options, exact tested
@@ -83,3 +83,14 @@ The read-only skill tests use private temporary files and do not start a real bu
 Recorded gap (bug hunt 2026-11-28): grep line truncation at 500 UTF-16 units drops a surrogate pair that crosses the limit; frozen `line.slice(0, 500)` keeps the lone high surrogate, which the worker String output cannot carry (lone-surrogate carrier gap class in AGENTS.md).
 
 Bug hunt 2026-11-29: (1) worker filesystem failures report the Node `fs.promises` message (realpath/stat/scandir/open/mkdir; readFile and readRange EISDIR shapes) in place of Rust io text. Proof: `differential_bwrap::worker_filesystem_errors_match_node_messages` (Node fs-worker.cjs first stderr line). (2) grep collects files in a loop in place of frozen per-file recursion. Output is the same and large trees cannot exhaust the native stack. Gap: line truncation at 500 UTF-16 units drops a split surrogate pair; frozen keeps the lone high surrogate.
+
+## Worker parity fixes (`0da55c1d3`)
+
+| Frozen branch | Rust behavior and native regression |
+|---|---|
+| `fs-worker.cjs:128–139`, `readRange` | `read_file_range` opens the file and reads only the requested range at the given offset. `read_range_reads_only_the_requested_head_bytes` checks both the four returned bytes and the bytes read from an 8 MiB sparse file. |
+| `fs-worker.cjs:44–60`, `path.resolve` before filesystem checks | `resolve_workspace_path` uses the existing `utils::paths::node_resolve` before the lexical workspace and realpath checks. `grep_resolves_parent_components_before_accessing_the_filesystem` covers relative and absolute paths with a missing component canceled by `..`. |
+| `fs-worker.cjs:101–108,332–337`, regex constructor failure | The worker carries a native `SyntaxError` through `CallbackError`, so stderr has one error name. `empty_directory_still_rejects_invalid_regex_before_scanning` checks the exact formatted error, including the raw pattern units before UTF-8 encoding. |
+| `fs-worker.cjs:268–272`, optional grep glob | An empty glob is absent; nonempty globs still filter. `grep_treats_an_empty_glob_as_no_filter` checks the match text and details. |
+
+The worker tests call the worker directly. The related [settings drain regression](extensions-runner.md#sandbox-profile-settings-drain-0da55c1d3) checks the extension runner's file saves. Initial RED logs: `/tmp/pi-rust-fix-bwrap-worker/{worker,runner}-red.log`.

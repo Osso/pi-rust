@@ -7,17 +7,23 @@
 //! behavior are identical.
 
 use std::collections::BTreeSet;
+use std::fs::File;
 use std::io::Write;
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
+use pi_ai::request::CallbackError;
 use pi_js_compat::js_regex::JsRegex;
 use pi_js_compat::minimatch::{MinimatchOptions, minimatch};
+use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
+use pi_js_compat::node_fs::{decode_node_path, node_file_read_error_record};
 use pi_js_compat::{
     js_json as json,
     js_json::{self, JsString, JsValue as Value, encode_node_utf8},
 };
 
 use crate::utils::child_process::node_error_code;
+use crate::utils::paths::node_resolve;
 
 const EXPECTED_GREP_READ_ERROR_CODES: [&str; 5] = ["EACCES", "EISDIR", "ENOENT", "ENOTDIR", "EPERM"];
 
@@ -95,19 +101,15 @@ fn resolve_workspace_path(
     allow_missing: bool,
     read_only_skill: Option<&JsString>,
 ) -> Result<PathBuf, String> {
-    let encoded = value.map(encode_node_utf8);
-    let value = encoded.as_deref();
-    let resolved = match value {
-        Some(value) if !value.is_empty() => {
-            if Path::new(value).is_absolute() {
-                absolute(value)
-            } else {
-                absolute(&workspace.join(value).display().to_string())
-            }
+    let resolved = match value.filter(|value| !value.is_empty()) {
+        Some(value) => {
+            let base = decode_node_path(workspace.as_os_str());
+            let path = node_resolve(base, value).map_err(|error| error.to_string())?;
+            PathBuf::from(encode_node_utf8(&path))
         }
-        _ => workspace.to_path_buf(),
+        None => workspace.to_path_buf(),
     };
-    let display = value.unwrap_or_default();
+    let display = value.map(encode_node_utf8).unwrap_or_default();
     if is_designated_skill_file(&resolved, read_only_skill) {
         let metadata = std::fs::symlink_metadata(&resolved).map_err(fs_error("lstat", &resolved))?;
         if metadata.is_file() {
@@ -138,10 +140,6 @@ fn resolve_workspace_path(
             }
         }
     }
-}
-
-fn absolute(path: &str) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
 }
 
 fn symlink_stays_in_workspace(link_path: &Path, workspace: &Path) -> bool {
@@ -429,19 +427,30 @@ fn payload_usize(payload: &Value, key: &str) -> Option<usize> {
         .map(|value| value.max(0.0) as usize)
 }
 
-/// Executes one worker operation; exposed for the Node-vs-Rust differential.
-pub fn run_operation_json(operation: &str, payload: &Value) -> Result<Value, pi_ai::request::CallbackError> {
-    let workspace = match payload_string(payload, "workspace").filter(|workspace| !workspace.is_empty()) {
-        Some(workspace) => crate::utils::paths::node_resolve(JsString::default(), workspace)
-            .map_err(pi_ai::request::CallbackError::from)?,
-        None => pi_js_compat::process_cwd::cwd()
-            .map_err(|error| pi_ai::request::CallbackError::from_error(error.message.clone(), error))?,
-    };
-    run_worker_operation(operation, payload, &PathBuf::from(encode_node_utf8(&workspace)))
-        .map_err(pi_ai::request::CallbackError::from)
+fn read_file_range(path: &Path, start: usize, length: usize) -> Result<Vec<u8>, JsString> {
+    let file = File::open(path).map_err(fs_error("open", path))?;
+    let mut content = vec![0; length];
+    if length != 0 {
+        let bytes_read = file
+            .read_at(&mut content, start as u64)
+            .map_err(|error| node_file_read_error_record(&error).message)?;
+        content.truncate(bytes_read);
+    }
+    Ok(content)
 }
 
-fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> Result<Value, JsString> {
+/// Executes one worker operation; exposed for the Node-vs-Rust differential.
+pub fn run_operation_json(operation: &str, payload: &Value) -> Result<Value, CallbackError> {
+    let workspace = match payload_string(payload, "workspace").filter(|workspace| !workspace.is_empty()) {
+        Some(workspace) => node_resolve(JsString::default(), workspace).map_err(CallbackError::from)?,
+        None => {
+            pi_js_compat::process_cwd::cwd().map_err(|error| CallbackError::from_error(error.message.clone(), error))?
+        }
+    };
+    run_worker_operation(operation, payload, &PathBuf::from(encode_node_utf8(&workspace)))
+}
+
+fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> Result<Value, CallbackError> {
     let path_value = payload_string(payload, "path");
     let read_only_skill = payload_string(payload, "readOnlySkill");
     match operation {
@@ -464,19 +473,8 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
             let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
             let start = payload_usize(payload, "start").unwrap_or(0);
             let end = payload_usize(payload, "end").unwrap_or(0);
-            let length = end.saturating_sub(start);
-            // fs.open + handle.read: a directory opens, then `read` fails without a path.
-            let content = std::fs::read(&path).map_err(|error| {
-                pi_js_compat::node_fs::node_read_error(
-                    &error,
-                    &pi_js_compat::node_fs::decode_node_path(path.as_os_str()),
-                )
-                .to_utf8_lossy()
-            })?;
-            let slice = content
-                .get(start..(start + length).min(content.len()))
-                .unwrap_or_default();
-            Ok(json!({"data": pi_js_compat::base64::buffer_to_base64(slice)}))
+            let content = read_file_range(&path, start, end.saturating_sub(start))?;
+            Ok(json!({"data": pi_js_compat::base64::buffer_to_base64(&content)}))
         }
         "writeFile" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, true, read_only_skill.as_ref())?;
@@ -509,7 +507,7 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
             entries.sort();
             Ok(json!({"entries": entries}))
         }
-        "find" => run_worker_find(payload, workspace, read_only_skill.as_ref()),
+        "find" => run_worker_find(payload, workspace, read_only_skill.as_ref()).map_err(CallbackError::from),
         "grep" => run_worker_grep(payload, workspace, path_value.as_ref(), read_only_skill.as_ref()),
         "readText" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
@@ -552,7 +550,7 @@ fn run_worker_grep(
     workspace: &Path,
     path_value: Option<&JsString>,
     read_only_skill: Option<&JsString>,
-) -> Result<Value, JsString> {
+) -> Result<Value, CallbackError> {
     let root_path = resolve_workspace_path(path_value, workspace, false, read_only_skill)?;
     let root_is_directory = std::fs::metadata(&root_path)
         .map_err(fs_error("stat", &root_path))?
@@ -571,7 +569,7 @@ fn run_worker_grep(
         .unwrap_or(100);
     let options = GrepOptions {
         context,
-        glob: payload_string(payload, "glob"),
+        glob: payload_string(payload, "glob").filter(|glob| !glob.is_empty()),
         ignore_case: payload.get("ignoreCase").and_then(Value::as_bool).unwrap_or(false),
         limit,
         literal: payload.get("literal").and_then(Value::as_bool).unwrap_or(false),
@@ -579,7 +577,8 @@ fn run_worker_grep(
         root_is_directory,
         root_path,
     };
-    let matcher = compile_matcher(&options).map_err(|error| JsString::from("SyntaxError: ") + error)?;
+    let matcher = compile_matcher(&options)
+        .map_err(|message| NativeNodeError::from_constructor(NativeErrorClass::SyntaxError, message))?;
     let (count, lines_truncated, text_parts) = collect_grep_results(&files, &options, &matcher)?;
     if count == 0 {
         return Ok(json!({"text": "No matches found"}));

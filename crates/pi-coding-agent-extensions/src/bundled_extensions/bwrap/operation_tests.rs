@@ -43,6 +43,38 @@ fn operation_mime_extension_is_checked_without_projecting_filename() {
     assert_eq!(mime_type_for_path(&not_png), None);
 }
 
+#[cfg(target_os = "linux")]
+fn sample_thread_read_bytes() -> (u64, u64) {
+    let counters = std::fs::read_to_string("/proc/thread-self/io").unwrap();
+    let read_bytes = counters
+        .lines()
+        .find_map(|line| line.strip_prefix("rchar: "))
+        .unwrap()
+        .parse()
+        .unwrap();
+    (read_bytes, counters.len() as u64)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn read_range_reads_only_the_requested_head_bytes() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("log.txt");
+    let mut file = std::fs::File::create(&path).unwrap();
+    std::io::Write::write_all(&mut file, b"head\n").unwrap();
+    file.set_len(8 * 1024 * 1024).unwrap();
+    let workspace = directory.path().to_str().unwrap();
+    let payload = json!({"workspace": workspace, "path": "log.txt", "start": 0, "end": 4});
+
+    let (before, sample_bytes) = sample_thread_read_bytes();
+    let result = crate::bundled_extensions::bwrap::worker::run_operation_json("readRange", &payload).unwrap();
+    let (after, _) = sample_thread_read_bytes();
+
+    assert_eq!(result, json!({"data": "aGVhZA=="}));
+    // The first counter sample contributes its own bytes to the next sample.
+    assert_eq!(after - before - sample_bytes, 4);
+}
+
 fn unavailable_sandbox(directory: &Path) -> (SandboxParams, String) {
     let command = directory.join("missing-bwrap").display().to_string();
     let expected = format!("bubblewrap is required for sandbox profile but is unavailable: spawnSync {command} ENOENT");

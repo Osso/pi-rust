@@ -18,7 +18,7 @@ use crate::core::diagnostics::{ResourceDiagnostic, ResourceDiagnosticType};
 use crate::core::model_registry::ModelRegistry;
 use crate::core::permissions::presets::{SandboxProfileName, SandboxProfileScope, is_sandbox_platform_supported};
 use crate::core::session_manager::SharedSessionManager;
-use crate::core::settings_manager::{SettingsManager, SettingsScope};
+use crate::core::settings_manager::{SettingsManager, SettingsScope, SharedSettingsManager, lock_settings_manager};
 use crate::core::source_info::{SourceInfo, SourceOrigin, SourceScope};
 use crate::core::system_prompt::BuildSystemPromptOptions;
 use crate::utils::paths::resolve_path;
@@ -53,17 +53,13 @@ fn is_valid_user_bash_result(result: &JsValue) -> bool {
     matches!(result.get("fullOutputPath"), None | Some(JsValue::String(_)))
 }
 
-fn lock_settings(settings: &Mutex<SettingsManager>) -> std::sync::MutexGuard<'_, SettingsManager> {
-    settings.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 pub(super) fn persist_sandbox_profile(
     manager: &SharedSessionManager,
-    settings: &Arc<Mutex<SettingsManager>>,
+    settings: &SharedSettingsManager,
     profile: Option<SandboxProfileName>,
     scope: SandboxProfileScope,
 ) -> Result<Option<SandboxProfileName>, HandlerError> {
-    if scope == SandboxProfileScope::Session {
+    let settings = if scope == SandboxProfileScope::Session {
         let persisted = crate::core::session_manager::lock_session_manager(manager)
             .set_session_sandbox_profile(profile)
             .map_err(CallbackError::from)?;
@@ -72,7 +68,9 @@ pub(super) fn persist_sandbox_profile(
                 "Session sandbox profiles require a persisted session",
             ));
         }
-        lock_settings(settings).set_session_sandbox_profile(profile);
+        let mut settings = lock_settings_manager(settings);
+        settings.set_session_sandbox_profile(profile);
+        settings
     } else {
         let profile = profile
             .ok_or_else(|| HandlerError::new("Only session sandbox profiles can inherit configured settings"))?;
@@ -81,11 +79,13 @@ pub(super) fn persist_sandbox_profile(
         } else {
             SettingsScope::Project
         };
-        lock_settings(settings)
+        let mut settings = lock_settings_manager(settings);
+        settings
             .set_sandbox_profile(profile, scope)
             .map_err(CallbackError::from)?;
-    }
-    Ok(lock_settings(settings).get_explicit_sandbox_profile())
+        settings
+    };
+    Ok(settings.get_explicit_sandbox_profile())
 }
 
 pub(super) fn update_sandbox_status(
