@@ -4278,13 +4278,11 @@ impl InteractiveMode {
     /// `registerAgentSlotKeyHandlers`.
     fn register_agent_slot_key_handlers(self: &Rc<Self>) {
         for (keybinding, slot_index) in AGENT_SLOT_KEYBINDINGS {
-            let mode = Rc::clone(self);
             self.default_editor.borrow_mut().on_action(
                 keybinding,
-                Rc::new(move || {
+                Self::editor_action(self, move |mode| {
                     mode.select_agent_slot(slot_index)
-                        .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-                    true
+                        .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
                 }),
             );
         }
@@ -4297,6 +4295,9 @@ impl InteractiveMode {
         }
         let id = self.ui_id.get();
         let listener_id = self.ui.add_input_listener(Rc::new(move |data: &JsString| {
+            if pi_tui::keys::is_key_release(data) {
+                return TuiInputListenerResult::default();
+            }
             let consumed = with_mode(id, |mode| {
                 AGENT_SLOT_KEYBINDINGS.into_iter().any(|(keybinding, slot_index)| {
                     mode.keybindings.matches(data, keybinding)
@@ -4306,13 +4307,9 @@ impl InteractiveMode {
                 })
             })
             .unwrap_or(false);
-            if consumed {
-                TuiInputListenerResult {
-                    consume: true,
-                    data: None,
-                }
-            } else {
-                TuiInputListenerResult::default()
+            TuiInputListenerResult {
+                consume: consumed,
+                data: None,
             }
         }));
         self.agent_slot_input_listener.set(Some(listener_id));
@@ -7576,6 +7573,23 @@ fn expand_component(child: &ComponentRef, expanded: bool) {
     expand!(crate::modes::interactive::components::coordination_message::CoordinationMessageComponent);
 }
 
+/// Only an explicit `false` lets the editor continue dispatching the key.
+trait EditorActionOutcome {
+    fn handled(self) -> bool;
+}
+
+impl EditorActionOutcome for bool {
+    fn handled(self) -> bool {
+        self
+    }
+}
+
+impl EditorActionOutcome for () {
+    fn handled(self) -> bool {
+        true
+    }
+}
+
 impl InteractiveMode {
     /// Installs synchronous TUI callbacks that enqueue async work.
     fn bind_callbacks(self: &Rc<Self>) {
@@ -7623,12 +7637,12 @@ impl InteractiveMode {
         self.update_editor_border_color();
     }
 
-    fn editor_action(mode: &Rc<InteractiveMode>, handler: impl Fn(&InteractiveMode) + 'static) -> AppActionHandler {
+    fn editor_action<Outcome: EditorActionOutcome>(
+        mode: &Rc<Self>,
+        handler: impl Fn(&Self) -> Outcome + 'static,
+    ) -> AppActionHandler {
         let mode = Rc::clone(mode);
-        Rc::new(move || {
-            handler(&mode);
-            true
-        })
+        Rc::new(move || handler(&mode).handled())
     }
 
     fn bind_editor_actions(self: &Rc<Self>) {
@@ -7690,9 +7704,8 @@ impl InteractiveMode {
         self.default_editor.borrow_mut().on_action(
             "app.tool.background",
             Self::editor_action(self, |mode| {
-                // Frozen :3767 invokes this directly from its synchronous editor action.
                 mode.detach_running_tool()
-                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
             }),
         );
         self.default_editor.borrow_mut().on_action(
@@ -22833,6 +22846,51 @@ mod ui_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn kitty_agent_slot_release_does_not_reselect() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = test_store();
+                let child = spawn_agent(&store, "Child", Some(1), None, None);
+                let (mode, terminal, _faux, _temp) = build_mode_with_store(Arc::clone(&store)).await;
+                let _events = start_ui(&mode).await;
+
+                terminal.borrow_mut().send_read(b"\x1b[50;3:1u");
+                mode.ui.process_events();
+                assert_eq!(store.get_selected_agent_id(), Some(child));
+
+                terminal.borrow_mut().send_read(b"\x1b[49;3:1u");
+                mode.ui.process_events();
+                assert_eq!(store.get_selected_agent_id(), None);
+
+                terminal.borrow_mut().send_read(b"\x1b[50;3:3u");
+                mode.ui.process_events();
+                assert_eq!(
+                    store.get_selected_agent_id(),
+                    None,
+                    "releasing Alt+2 must leave the main transcript selected"
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn unassigned_agent_slot_binding_inserts_text() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, temp) = build_mode_with_store(test_store()).await;
+                std::fs::write(temp.path().join("keybindings.json"), r#"{"app.agent.slot2":"x"}"#).unwrap();
+                mode.keybindings.clone().reload();
+                assert!(mode.keybindings.matches("x", "app.agent.slot2"));
+                let _events = start_ui(&mode).await;
+
+                terminal.borrow_mut().send_input("x");
+                mode.ui.process_events();
+                assert_eq!(mode.editor().borrow().get_text().unwrap(), "x");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn inactive_agent_slot_reports_status_without_switching() {
         let local = tokio::task::LocalSet::new();
         local
@@ -26421,6 +26479,21 @@ mod ui_tests {
             self.detached.store(true, std::sync::atomic::Ordering::SeqCst);
             Ok(true)
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn ctrl_b_moves_cursor_without_a_detachable_tool() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, terminal, _faux, _temp) = build_mode().await;
+                let _events = start_ui(&mode).await;
+                assert!(!mode.session().has_detachable_tool());
+
+                terminal.borrow_mut().send_read(b"abc\x02X");
+                mode.ui.process_events();
+                assert_eq!(mode.editor().borrow().get_text().unwrap(), "abXc");
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]
