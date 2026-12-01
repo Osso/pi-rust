@@ -151,7 +151,7 @@ async fn assert_idle(session: &MovingSession, worker: Option<&SharedWorker>) -> 
             JsObject::from_iter([("type".into(), JsValue::String("get_state".into()))]),
         )
         .await
-        .map_err(|cause| error("move_failed", cause))?;
+        .map_err(|cause| error("server_error", cause))?;
         let state = response.get("data");
         if response.get("success").and_then(JsValue::as_bool) != Some(true) {
             reasons.push(JsString::from("it did not report its state"));
@@ -269,7 +269,7 @@ fn full_copy_max_bytes() -> f64 {
 }
 
 fn megabytes(bytes: f64) -> String {
-    format!("{:.1} MB", bytes / 1_000_000.0)
+    format!("{} MB", pi_js_compat::number::to_fixed(bytes / 1_000_000.0, 1))
 }
 
 async fn require_tail(session_path: &JsString, bytes: u64) -> Result<CompactionTail, MoveError> {

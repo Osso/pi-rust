@@ -5,6 +5,7 @@ use std::process::Stdio;
 
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
+use pi_js_compat::node_fs::node_fs_error;
 use tokio::process::Command;
 
 use crate::utils::paths::{node_basename, node_dirname, node_join};
@@ -264,7 +265,8 @@ async fn run_git(args: &[JsString]) -> Result<(), MoveError> {
 }
 
 fn create_directory(path: &JsString) -> Result<(), MoveError> {
-    std::fs::create_dir_all(encode_node_utf8(path)).map_err(|error| MoveError::new("folder_failed", error.to_string()))
+    std::fs::create_dir_all(encode_node_utf8(path))
+        .map_err(|error| MoveError::new("server_error", node_fs_error(&error, "mkdir", path)))
 }
 
 /// Carries out a folder plan on the target and returns the user-facing summary.
@@ -307,7 +309,7 @@ pub async fn prepare_folder(cwd: &JsString, plan: &FolderPlan) -> Result<JsStrin
             worktree_path,
         } => {
             let repo = target_folder(repo_path);
-            if is_directory(&repo) {
+            if Path::new(&encode_node_utf8(&repo)).exists() {
                 run_git(&["-C".into(), repo.clone(), "fetch".into(), "origin".into()]).await?;
             } else {
                 create_directory(&node_dirname(&repo))?;
