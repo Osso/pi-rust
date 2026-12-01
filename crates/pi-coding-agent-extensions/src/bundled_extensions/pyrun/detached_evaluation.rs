@@ -37,7 +37,7 @@ use crate::core::tool_detach_registry::{ToolDetachHandle, ToolDetachRegistry};
 use super::detached_runner::{
     DetachedPyrunLaunchManifest, DetachedPyrunLaunchManifestData, claim_foreground_bridge_request,
     launch_detached_pyrun_runner, read_detached_pyrun_activation, read_detached_pyrun_launch_manifest,
-    write_detached_pyrun_activation, write_detached_pyrun_launch_manifest,
+    write_detached_pyrun_activation, write_detached_pyrun_launch_manifest, write_private,
 };
 use super::eval_tool::{
     PyrunEvalParams, PyrunPiRequestDispatcher, PyrunProgressReporter, PyrunProgressUpdateCallback,
@@ -196,11 +196,11 @@ fn launch_foreground_pyrun_runner(
         &manifest_path,
         &DetachedPyrunLaunchManifestData {
             activation_path: activation_path.clone(),
-            artifacts: artifacts.clone(),
             bridge_request_path: bridge_request_path.clone(),
             bridge_response_path: bridge_response_path.clone(),
-            control_db_path: persistence.control_db_path.clone(),
             foreground_completion_path: foreground_completion_path.clone(),
+            artifacts: artifacts.clone(),
+            control_db_path: persistence.control_db_path.clone(),
             params: create_canonical_pyrun_eval_params(&input.params, &eval_context, input.pi_bridge_enabled)?,
             runner_address: crate::core::session_control_db::RuntimeMailboxAddress {
                 agent_id: Some(job_id.clone()),
@@ -232,7 +232,7 @@ fn launch_foreground_pyrun_runner(
 pub(crate) async fn ensure_pyrun_session_proxy(
     input: &DurablePyrunEvaluationInput,
 ) -> Result<Option<JsString>, HandlerError> {
-    if input.params.session_id.is_none() {
+    if input.params.session_id.as_ref().is_none_or(JsString::is_empty) {
         return Ok(None);
     }
     let socket_path = super::session_proxy::ensure_pyrun_session_proxy(super::session_proxy::PyrunSessionProxyTarget {
@@ -437,11 +437,7 @@ fn settle_foreground_evaluation(
         .find(|record| record.get("kind").and_then(Value::as_string) == Some(&JsString::from("error")))
         .and_then(|record| record.get("error").and_then(Value::as_string))
     {
-        std::fs::write(
-            js_json::encode_node_utf8(&runner.foreground_completion_path),
-            "failed\n",
-        )
-        .map_err(|error| HandlerError::new(error.to_string()))?;
+        write_private(&runner.foreground_completion_path, b"failed\n").map_err(HandlerError::new)?;
         return Err(HandlerError::new(error));
     }
     let Some(result) = result else {
@@ -452,11 +448,7 @@ fn settle_foreground_evaluation(
         }
         return Ok(None);
     };
-    std::fs::write(
-        js_json::encode_node_utf8(&runner.foreground_completion_path),
-        "completed\n",
-    )
-    .map_err(|error| HandlerError::new(error.to_string()))?;
+    write_private(&runner.foreground_completion_path, b"completed\n").map_err(HandlerError::new)?;
     Ok(Some(format_durable_pyrun_result(
         &input.params,
         result.clone(),
@@ -491,8 +483,7 @@ fn fail_foreground_pyrun_runner(
     completion_path: &JsString,
     runner_identity: &ProcessIdentity,
 ) -> Result<(), HandlerError> {
-    std::fs::write(js_json::encode_node_utf8(completion_path), "failed\n")
-        .map_err(|error| HandlerError::new(error.to_string()))?;
+    write_private(completion_path, b"failed\n").map_err(HandlerError::new)?;
     if is_process_identity_alive(runner_identity) {
         terminate_foreground_runner(runner_identity.pid, rustix::process::Signal::TERM).map_err(HandlerError::new)?;
     }
@@ -943,19 +934,12 @@ async fn respond_to_foreground_bridge_request(
             .transpose()?,
     )
     .await;
-    let mut body = Map::new();
-    body.insert("requestId".into(), Value::String(request_id.to_owned()));
-    match response {
-        Ok(Some(result)) => {
-            body.insert("result".into(), result);
-        }
-        Ok(None) => {}
-        Err(error) => {
-            body.insert("error".into(), Value::String(error.message));
-        }
-    }
-    append_artifact_record(&runner.bridge_response_path, &Value::Object(body))
-        .map_err(|error| HandlerError::new(error.to_string()))
+    let body = match response {
+        Ok(Some(result)) => json!({"requestId": request_id, "result": result}),
+        Ok(None) => json!({"requestId": request_id}),
+        Err(error) => json!({"error": error.message, "requestId": request_id}),
+    };
+    append_artifact_record(&runner.bridge_response_path, &body).map_err(|error| HandlerError::new(error.to_string()))
 }
 
 struct DetachFn {

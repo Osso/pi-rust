@@ -9156,7 +9156,7 @@ fn extension_action_call_command(weak: Weak<Inner>) -> crate::core::extensions::
             let context = session.create_command_context_for(&name);
             (command.handler)(args.unwrap_or_default(), context)
                 .await
-                .map(|()| JsValue::Null)
+                .map(|()| None)
         })
     })
 }

@@ -39,15 +39,16 @@ const CONTROL_POLL_MS: u64 = 1_000;
 const LAUNCH_MANIFEST_POLL_MS: u64 = 10;
 const LAUNCH_MANIFEST_TIMEOUT_MS: u64 = 30_000;
 
+/// Field order follows the foreground launch call in `detached-evaluation.ts`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetachedPyrunLaunchManifestData {
     pub activation_path: JsString,
-    pub artifacts: DetachedJobArtifacts,
     pub bridge_request_path: JsString,
     pub bridge_response_path: JsString,
-    pub control_db_path: JsString,
     pub foreground_completion_path: JsString,
+    pub artifacts: DetachedJobArtifacts,
+    pub control_db_path: JsString,
     pub params: CanonicalPyrunEvalParams,
     pub runner_address: RuntimeMailboxAddress,
     pub runner_options: PyrunRunnerOptions,
@@ -116,7 +117,7 @@ fn write_record_atomically(path: &JsString, content: &[u8]) -> Result<(), JsStri
     sync_path(&directory)
 }
 
-fn write_private(path: &JsString, content: &[u8]) -> Result<(), JsString> {
+pub(super) fn write_private(path: &JsString, content: &[u8]) -> Result<(), JsString> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]

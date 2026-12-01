@@ -212,6 +212,7 @@ for line in sys.stdin:
     let mut named_pid = None;
     let mut unnamed_pid = None;
     for (agent_id, session_id, expected_calls) in [
+        ("pyrun_5", Some(""), 1),
         ("pyrun_1", Some("work"), 1),
         ("pyrun_2", None, 1),
         ("pyrun_3", Some("work"), 2),
@@ -246,7 +247,8 @@ for line in sys.stdin:
         let value = result.details.unwrap()["value"].clone();
         assert_eq!(value["calls"], json!(expected_calls));
         assert_eq!(value["cwd"], json!(cwd));
-        assert_eq!(value["session"], json!(session_id.unwrap_or("unnamed")));
+        let named_session = session_id.filter(|id| !id.is_empty());
+        assert_eq!(value["session"], json!(named_session.unwrap_or("unnamed")));
         if agent_id == "pyrun_4" {
             assert_eq!(value["bridge"], json!({"result": {"ok": true}}));
         }
@@ -261,9 +263,14 @@ for line in sys.stdin:
                 &manifest_path.to_str().unwrap().into(),
             )
             .unwrap();
-        assert_eq!(manifest.data.session_socket_path.is_some(), session_id.is_some());
+        assert_eq!(manifest.data.params.session_id, session_id.map(JsString::from));
+        assert_eq!(
+            manifest.data.session_socket_path.is_some(),
+            named_session.is_some(),
+            "session {session_id:?}: the launch manifest must omit the proxy socket for unnamed calls"
+        );
         let pid = value["pid"].as_u64().unwrap();
-        if session_id.is_some() {
+        if named_session.is_some() {
             if let Some(previous) = named_pid {
                 assert_eq!(pid, previous);
             }

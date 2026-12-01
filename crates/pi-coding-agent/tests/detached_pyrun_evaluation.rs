@@ -8,7 +8,7 @@ use crate::shared_oracle as oracle;
 #[allow(dead_code)]
 mod support;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use pi_coding_agent::bundled_extensions::pyrun::detached_evaluation::{
@@ -711,10 +711,56 @@ async fn resumes_a_live_runner_and_reports_its_terminal_result() {
 
     assert_eq!(result.details.as_ref().expect("details")["value"], json!(7));
     assert_eq!(result.is_error, Some(false));
-    assert_eq!(
-        std::fs::read_to_string(artifact.directory.join("foreground-completed")).expect("completion"),
-        "completed\n"
+    assert_private_completion_marker(&artifact.directory, "completed\n");
+}
+
+fn assert_private_completion_marker(directory: &Path, expected_text: &str) {
+    let path = directory.join("foreground-completed");
+    assert_eq!(std::fs::read_to_string(&path).expect("completion"), expected_text);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = path.metadata().expect("completion metadata").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "foreground marker permissions");
+    }
+}
+
+#[tokio::test]
+async fn foreground_bridge_error_matches_frozen_jsonl_bytes() {
+    let fixture = fixture("foreground-bridge-error").await;
+    let artifact = write_artifact(&fixture, "pyrun_1", Some("bridge-call"), "bridge probe", "");
+    std::fs::write(
+        artifact.directory.join("bridge-requests.jsonl"),
+        b"{\"method\":\"commands.run\",\"params\":{\"name\":\"missing\"},\"requestId\":\"bridge-1\"}\n",
+    )
+    .unwrap();
+    let mut runner = spawn_live_runner(
+        &artifact,
+        r#"
+import pathlib, time
+output = pathlib.Path(r'OUTPUT_PATH')
+responses = output.with_name('bridge-responses.jsonl')
+for _ in range(500):
+    if responses.exists() and responses.read_bytes().count(b'\n') == 2:
+        output.write_bytes(b'{"kind":"result","result":{"type":"completed","value":7}}\n')
+        break
+    time.sleep(0.01)
+"#,
     );
+    set_runner_process_identity(&artifact, read_process_identity(runner.id()).unwrap());
+    let mut input = evaluation_input(&fixture, "pyrun_1", "bridge probe", Some("bridge-call"));
+    input.dispatch_pi_request = Arc::new(|_, _, _, _| Box::pin(async { Err("Command not found: missing".into()) }));
+    let result = run_durable_detachable_pyrun_evaluation(input).await;
+    runner.wait().unwrap();
+    assert_eq!(result.unwrap().details.unwrap()["value"], json!(7));
+
+    // Captured from runDurableDetachablePyrunEvaluation at 0da55c1d3 for bridge-1.
+    let frozen = concat!(
+        "{\"claimed\":true,\"requestId\":\"bridge-1\"}\n",
+        "{\"error\":\"Command not found: missing\",\"requestId\":\"bridge-1\"}\n",
+    );
+    let response = std::fs::read_to_string(artifact.directory.join("bridge-responses.jsonl")).unwrap();
+    assert_eq!(response, frozen);
 }
 
 #[tokio::test]
@@ -867,10 +913,7 @@ async fn repin_restored_runner_error_writes_failure_before_lost_runtime() {
             "runner setup failed"
         };
         assert_eq!(error.message, expected);
-        assert_eq!(
-            std::fs::read_to_string(artifact.directory.join("foreground-completed")).unwrap(),
-            "failed\n"
-        );
+        assert_private_completion_marker(&artifact.directory, "failed\n");
     }
 }
 
@@ -900,8 +943,5 @@ async fn repin_observed_runner_error_wakes_and_keeps_the_original_diagnostic() {
             .message,
         "live runner failed"
     );
-    assert_eq!(
-        std::fs::read_to_string(artifact.directory.join("foreground-completed")).unwrap(),
-        "failed\n"
-    );
+    assert_private_completion_marker(&artifact.directory, "failed\n");
 }

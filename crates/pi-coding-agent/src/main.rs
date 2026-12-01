@@ -351,9 +351,10 @@ fn pyrun_extension_factory(
         let handler = Arc::new(
             crate::bundled_extensions::agents_core::runtime::create_multi_agent_pi_request_handler(&agent_options),
         );
+        let handler_for_dispatch = Arc::clone(&handler);
         let dispatcher: crate::bundled_extensions::pyrun::eval_tool::PyrunPiRequestDispatcher =
             Arc::new(move |request, context, signal, active_tool_call_id| {
-                let handler = Arc::clone(&handler);
+                let handler = Arc::clone(&handler_for_dispatch);
                 Box::pin(async move {
                     if !handler.handles_method(&request.method) {
                         return Ok(None);
@@ -372,7 +373,10 @@ fn pyrun_extension_factory(
             .pi_request_handlers
             .push(crate::bundled_extensions::pyrun::index::PyrunPiRequestHandler {
                 dispatch: dispatcher,
-                dispose: None,
+                dispose: Some(Arc::new(move || {
+                    handler.dispose();
+                    Ok(())
+                })),
             });
         let result = crate::bundled_extensions::pyrun::install_pyrun_extension(pi, options);
         Box::pin(async move { result })

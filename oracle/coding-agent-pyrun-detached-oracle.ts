@@ -33,11 +33,35 @@ type PyrunArtifactApi = {
 	writeDetachedPyrunLaunchManifest(path: string, data: unknown): void;
 };
 
+// The frozen writer spreads its input. Supply the key order from the launch call
+// in detached-evaluation.ts, not the order received from the Rust serializer.
+function foregroundLaunchData(data: Record<string, unknown>): Record<string, unknown> {
+	const runnerOptions = data.runnerOptions as Record<string, unknown>;
+	const { args, command, detached, env, inheritEnv, inheritedProcessGroupId, cwd } = runnerOptions;
+	return {
+		activationPath: data.activationPath,
+		bridgeRequestPath: data.bridgeRequestPath,
+		bridgeResponsePath: data.bridgeResponsePath,
+		foregroundCompletionPath: data.foregroundCompletionPath,
+		artifacts: data.artifacts,
+		controlDbPath: data.controlDbPath,
+		params: data.params,
+		runnerAddress: data.runnerAddress,
+		runnerOptions: { args, command, detached, env, inheritEnv, inheritedProcessGroupId, cwd },
+		runnerProcessIdentity: data.runnerProcessIdentity,
+		sessionPath: data.sessionPath,
+		sessionSocketPath: data.sessionSocketPath,
+		startedAt: data.startedAt,
+		supervisorProcessIdentity: data.supervisorProcessIdentity,
+		toolCallId: data.toolCallId,
+	};
+}
+
 function writeCases(api: PyrunArtifactApi, cases: unknown[]): unknown[] {
 	return (cases as WriteCase[]).map((input) => {
 		mkdirSync(input.dir, { recursive: true });
 		const manifestPath = `${input.dir}/launch.json`;
-		api.writeDetachedPyrunLaunchManifest(manifestPath, input.data);
+		api.writeDetachedPyrunLaunchManifest(manifestPath, foregroundLaunchData(input.data));
 		const content = readFileSync(manifestPath, "utf8");
 		const activationPath = `${input.dir}/activation.json`;
 		api.writeDetachedPyrunActivation(activationPath, input.identity);

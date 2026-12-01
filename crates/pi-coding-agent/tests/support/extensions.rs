@@ -85,7 +85,7 @@ pub fn actions() -> ExtensionActions {
                 })
             })
         }),
-        call_command: Arc::new(|_, _| Box::pin(async { Ok(JsValue::Null) })),
+        call_command: Arc::new(|_, _| Box::pin(async { Ok(None) })),
         refresh_tools: Arc::new(|| Ok(())),
         get_commands: Arc::new(|| Ok(Vec::new())),
         set_model: Arc::new(|_| Box::pin(async { Ok(false) })),

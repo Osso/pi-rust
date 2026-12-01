@@ -238,7 +238,7 @@ pub fn actions(calls: &Arc<Mutex<Calls>>) -> ExtensionActions {
         get_all_tools: Arc::new(|| Ok(Vec::new())),
         set_active_tools: Arc::new(|_| Ok(())),
         call_tool: Arc::new(|_, _, _, _| Box::pin(async { Ok(empty_tool_result()) })),
-        call_command: Arc::new(|_, _| Box::pin(async { Ok(Value::Null) })),
+        call_command: Arc::new(|_, _| Box::pin(async { Ok(None) })),
         refresh_tools: Arc::new(|| Ok(())),
         get_commands: Arc::new(|| Ok(Vec::new())),
         set_model: Arc::new(|_| Box::pin(async { Ok(false) })),
