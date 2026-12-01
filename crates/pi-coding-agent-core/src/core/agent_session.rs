@@ -5767,7 +5767,8 @@ impl AgentSession {
         ));
         self.publish_child_agent_model(&model, effective)?;
         self.clear_compaction_failure();
-        let previous_model = self.inner.agent.model();
+        // TS `this.model` is undefined before any model is set; skip the native placeholder.
+        let previous_model = self.has_model().then(|| self.inner.agent.model());
         self.inner.agent.set_model(model.clone());
         lock(&self.inner.session_manager)
             .set_session_model(&JsString::from(&model.provider), &JsString::from(&model.id))
@@ -5777,7 +5778,7 @@ impl AgentSession {
                 .set_default_model_and_provider(&model.provider, &model.id);
         }
         self.set_thinking_level(thinking_level)?;
-        self.emit_model_select(&model, Some(&previous_model), source).await;
+        self.emit_model_select(&model, previous_model.as_ref(), source).await;
         Ok(())
     }
 
