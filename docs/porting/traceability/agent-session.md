@@ -177,6 +177,10 @@ VERIFIED (pinned source): `getReloadActiveToolNames` starts with current active 
 
 Rust `AgentSession::reload` now computes the same ordered selection before rebuilding the tool registry. VERIFIED (2026-11-26): `reload_active_tool_names_add_only_new_defaults_allowed_by_initial_configuration` passes 1/1 for missing/default names, order, duplicates, and the `None` versus `Some([])` distinction. `idle_compaction_arms_restored_context_at_startup_but_not_reload_observer_or_error` passes 1/1 and exercises the reload caller. The helper test targets the deterministic name-selection boundary; `session_updates_code_index_tools_when_executable_availability_changes` separately exercises a built-in tool appearing and disappearing under controlled `PATH`, covering the caller integration.
 
+## Runtime tool registration order (W108)
+
+At pin `0da55c1d3`, `agent-session.ts:4502–4529` iterates the tool registry's `Map` to restore allowlisted tools and to append newly registered tools without an allowlist. Rust collects the ordered definitions into an `IndexMap`, so both paths preserve the built-in and extension insertion order. `late_registration_reactivates_allowlisted_tools_in_registry_order` clears the active tools in a real extension command, registers `echo_test`, and checks the exact `getActiveTools()` order, including `end_turn`.
+
 ## Re-pin `bc4397cf9` / `27637022a`: refresh the current model on reload
 
 Frozen `agent-session.ts` refreshes the model registry from `models.json`, then replaces the active model when the same provider/model ID is present and calls `setThinkingLevel` to clamp the current level against refreshed metadata. Missing registry entries leave the current model unchanged. Rust `AgentSession::reload` now refreshes `ModelRegistry` instead of only resetting API providers, then refreshes the current model after rebuilding the runtime. The shared refresh helper also clamps after extension provider registration or removal.

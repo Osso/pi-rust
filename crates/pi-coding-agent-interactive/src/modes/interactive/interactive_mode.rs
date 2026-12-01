@@ -1951,7 +1951,6 @@ pub struct UiShared {
     owner_thread: std::thread::ThreadId,
     rows: std::sync::atomic::AtomicUsize,
     columns: std::sync::atomic::AtomicUsize,
-    editor_component_factory: std::sync::Mutex<Option<ExtensionEditorFactory>>,
 }
 
 impl UiShared {
@@ -1960,7 +1959,6 @@ impl UiShared {
             owner_thread: std::thread::current().id(),
             rows: std::sync::atomic::AtomicUsize::new(24),
             columns: std::sync::atomic::AtomicUsize::new(80),
-            editor_component_factory: std::sync::Mutex::new(None),
         }
     }
 }
@@ -1975,6 +1973,7 @@ struct PendingClipboardTempFileCleanup {
 enum UiRequest {
     LifecycleTransition(pi_ai::request::BoxFuture<'static, ()>),
     RendererCompletion(pi_ai::request::BoxFuture<'static, ()>),
+    CallOnOwner(Box<dyn FnOnce(&InteractiveMode) + Send>),
     BashOutput(JsString),
     ClipboardTempFilesSettled(u64),
     Select {
@@ -2017,10 +2016,6 @@ enum UiRequest {
     RequestRender,
     RequestComponentRender(usize),
     RequestRenderForce,
-    SetStatus {
-        key: JsString,
-        text: Option<ExtensionStatus>,
-    },
     SetWorkingMessage(Option<JsString>),
     SetWorkingVisible(bool),
     SetWorkingIndicator(Option<WorkingIndicatorOptions>),
@@ -2036,15 +2031,8 @@ enum UiRequest {
         placement: WidgetPlacement,
     },
     SetTitle(JsString),
-    PasteToEditor(JsString),
-    SetEditorText(JsString),
-    SetToolsExpanded(bool),
     SetFooter(Option<ExtensionUiFooterFactory>),
     SetDefaultFooter(Option<ExtensionUiFooterFactory>),
-    SetHeader {
-        factory: Option<ExtensionUiHeaderFactory>,
-        respond: std::sync::mpsc::Sender<Result<(), CallbackError>>,
-    },
     Custom {
         factory: ExtensionUiCustomFactory,
         options: Option<ExtensionUiCustomOptions>,
@@ -2056,7 +2044,6 @@ enum UiRequest {
     },
     RemoveTerminalInput(usize),
     AddAutocompleteProvider(ExtensionAutocompleteProviderFactory),
-    SetEditorComponent(Option<ExtensionEditorFactory>),
     ShowApprovalSelector,
     ShowSandboxSelector,
     RuntimeNewSession {
@@ -2242,6 +2229,26 @@ impl InteractiveUiContext {
         }
     }
 
+    /// Read or update live UI state before returning. The owner must not wait on its own queue.
+    fn call_on_owner<T: Send + 'static>(&self, call: impl FnOnce(&InteractiveMode) -> T + Send + 'static) -> Option<T> {
+        if std::thread::current().id() == self.shared.owner_thread {
+            return with_mode(self.id, |mode| call(&mode));
+        }
+        let (respond, response) = std::sync::mpsc::channel();
+        let request = UiRequest::CallOnOwner(Box::new(move |mode| {
+            let _ = respond.send(call(mode));
+        }));
+        self.sender.send(request).ok()?;
+        response.recv().ok()
+    }
+
+    fn update_state(
+        &self,
+        update: impl FnOnce(&InteractiveMode) -> Result<(), CallbackError> + Send + 'static,
+    ) -> Result<(), CallbackError> {
+        self.call_on_owner(update).unwrap_or(Ok(()))
+    }
+
     fn request_abortable_dialog<T: Default + Send + 'static>(
         &self,
         opts: Option<&ExtensionUiDialogOptions>,
@@ -2331,11 +2338,11 @@ impl ExtensionUiContext for InteractiveUiContext {
     }
 
     fn set_status(&self, key: &JsString, text: Option<ExtensionStatus>) -> Result<(), CallbackError> {
-        self.send(UiRequest::SetStatus {
-            key: key.to_owned(),
-            text,
-        });
-        Ok(())
+        let key = key.to_owned();
+        self.update_state(move |mode| {
+            mode.set_extension_status(&key, text);
+            Ok(())
+        })
     }
 
     fn set_working_message(&self, message: Option<&JsString>) {
@@ -2394,17 +2401,8 @@ impl ExtensionUiContext for InteractiveUiContext {
     }
 
     fn set_header(&self, factory: Option<ExtensionUiHeaderFactory>) -> Result<(), CallbackError> {
-        if std::thread::current().id() == self.shared.owner_thread {
-            return with_mode(self.id, |mode| mode.set_extension_header(factory))
-                .ok_or_else(|| CallbackError::new("Interactive UI is not available"))?;
-        }
-        let (respond, receiver) = std::sync::mpsc::channel();
-        self.sender
-            .send(UiRequest::SetHeader { factory, respond })
-            .map_err(|_| CallbackError::new("Interactive UI is not available"))?;
-        receiver
-            .recv()
-            .map_err(|_| CallbackError::new("Interactive UI is not available"))?
+        self.call_on_owner(move |mode| mode.set_extension_header(factory))
+            .ok_or_else(|| CallbackError::new("Interactive UI is not available"))?
     }
 
     fn custom<'a>(
@@ -2427,17 +2425,26 @@ impl ExtensionUiContext for InteractiveUiContext {
     }
 
     fn paste_to_editor(&self, text: &JsString) -> Result<(), CallbackError> {
-        self.send(UiRequest::PasteToEditor(text.to_owned()));
-        Ok(())
+        let paste = js_format!("\x1b[200~{}\x1b[201~", text);
+        self.update_state(move |mode| {
+            mode.editor().borrow_mut().handle_input(&paste);
+            mode.ui.request_render();
+            Ok(())
+        })
     }
 
     fn set_editor_text(&self, text: &JsString) -> Result<(), CallbackError> {
-        self.send(UiRequest::SetEditorText(text.to_owned()));
-        Ok(())
+        let text = text.to_owned();
+        self.update_state(move |mode| {
+            mode.editor().borrow_mut().set_text(&text)?;
+            mode.ui.request_render();
+            Ok(())
+        })
     }
 
     fn get_editor_text(&self) -> Result<JsString, CallbackError> {
-        with_mode(self.id, |mode| mode.editor().borrow().get_expanded_text()).unwrap_or_else(|| Ok(JsString::default()))
+        self.call_on_owner(|mode| mode.editor().borrow().get_expanded_text())
+            .unwrap_or_else(|| Ok(JsString::default()))
     }
 
     fn add_autocomplete_provider(&self, factory: ExtensionAutocompleteProviderFactory) {
@@ -2445,15 +2452,13 @@ impl ExtensionUiContext for InteractiveUiContext {
     }
 
     fn set_editor_component(&self, factory: Option<ExtensionEditorFactory>) {
-        self.send(UiRequest::SetEditorComponent(factory));
+        self.update_state(move |mode| mode.set_custom_editor_component(factory))
+            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
     }
 
     fn get_editor_component(&self) -> Option<ExtensionEditorFactory> {
-        self.shared
-            .editor_component_factory
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.call_on_owner(|mode| mode.editor_component_factory.borrow().clone())
+            .flatten()
     }
 
     fn editor<'a>(
@@ -2502,11 +2507,13 @@ impl ExtensionUiContext for InteractiveUiContext {
     }
 
     fn get_tools_expanded(&self) -> bool {
-        with_mode(self.id, |mode| mode.tool_output_expanded.get()).unwrap_or(false)
+        self.call_on_owner(|mode| mode.tool_output_expanded.get())
+            .unwrap_or(false)
     }
 
     fn set_tools_expanded(&self, expanded: bool) {
-        self.send(UiRequest::SetToolsExpanded(expanded));
+        self.update_state(move |mode| mode.set_tools_expanded(expanded))
+            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
     }
 
     fn theme(&self) -> Result<Arc<Theme>, CallbackError> {
@@ -6509,11 +6516,6 @@ impl InteractiveMode {
     /// `setCustomEditorComponent`.
     fn set_custom_editor_component(&self, factory: Option<ExtensionEditorFactory>) -> Result<(), CallbackError> {
         *self.editor_component_factory.borrow_mut() = factory.clone();
-        *self
-            .ui_shared
-            .editor_component_factory
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = factory.clone();
 
         let current_text = self.editor().borrow().get_expanded_text()?;
         let dialog_open = !self.extension_editor_dialogs.borrow().is_empty();
@@ -12118,6 +12120,7 @@ impl InteractiveMode {
 
     fn set_extension_status(&self, key: &JsString, text: Option<ExtensionStatus>) {
         self.footer_data_provider.set_extension_status(key, text);
+        self.footer.borrow_mut().invalidate();
         self.ui.request_render();
     }
 
@@ -12459,6 +12462,7 @@ impl InteractiveMode {
             UiRequest::LifecycleTransition(transition) | UiRequest::RendererCompletion(transition) => {
                 tokio::task::spawn_local(transition);
             }
+            UiRequest::CallOnOwner(call) => call(self),
             request @ (UiRequest::Select { .. }
             | UiRequest::Confirm { .. }
             | UiRequest::Input { .. }
@@ -12481,25 +12485,19 @@ impl InteractiveMode {
             UiRequest::RequestRender => self.ui.request_render(),
             UiRequest::RequestComponentRender(identity) => self.request_extension_component_render(identity)?,
             UiRequest::RequestRenderForce => self.ui.request_render_force(),
-            request @ (UiRequest::SetStatus { .. }
-            | UiRequest::SetWorkingMessage(..)
+            request @ (UiRequest::SetWorkingMessage(..)
             | UiRequest::SetWorkingVisible(..)
             | UiRequest::SetWorkingIndicator(..)
             | UiRequest::SetHiddenThinkingLabel(..)
             | UiRequest::SetWidget { .. }
             | UiRequest::SetWidgetComponent { .. }
             | UiRequest::SetTitle(..)
-            | UiRequest::PasteToEditor(..)
-            | UiRequest::SetEditorText(..)
-            | UiRequest::SetToolsExpanded(..)
             | UiRequest::SetFooter(..)
             | UiRequest::SetDefaultFooter(..)
-            | UiRequest::SetHeader { .. }
             | UiRequest::Custom { .. }
             | UiRequest::AddTerminalInput { .. }
             | UiRequest::RemoveTerminalInput(..)
-            | UiRequest::AddAutocompleteProvider(..)
-            | UiRequest::SetEditorComponent(..)) => self.apply_extension_ui_request(request)?,
+            | UiRequest::AddAutocompleteProvider(..)) => self.apply_extension_ui_request(request)?,
             UiRequest::AbortAndRestoreQueued => {
                 self.restore_queued_messages_to_editor(true)?;
             }
@@ -12557,11 +12555,6 @@ impl InteractiveMode {
 
     fn apply_extension_ui_request(&self, request: UiRequest) -> Result<(), CallbackError> {
         match request {
-            UiRequest::SetStatus { key, text } => {
-                self.footer_data_provider.set_extension_status(&key, text);
-                self.footer.borrow_mut().invalidate();
-                self.ui.request_render();
-            }
             UiRequest::SetWorkingMessage(message) => {
                 *self.interaction.working_message.borrow_mut() = message;
                 if let Some(loader) = self.loading_animation.borrow().as_ref() {
@@ -12596,25 +12589,11 @@ impl InteractiveMode {
                 self.add_extension_widget(&key, widget, placement);
             }
             UiRequest::SetTitle(title) => self.ui.terminal().borrow_mut().set_title(&title),
-            UiRequest::PasteToEditor(text) => {
-                self.editor()
-                    .borrow_mut()
-                    .handle_input(&pi_js_compat::js_format!("\x1b[200~{}\x1b[201~", text));
-                self.ui.request_render();
-            }
-            UiRequest::SetEditorText(text) => {
-                self.editor().borrow_mut().set_text(&text)?;
-                self.ui.request_render();
-            }
-            UiRequest::SetToolsExpanded(expanded) => self.set_tools_expanded(expanded)?,
             UiRequest::SetFooter(factory) => {
                 self.set_extension_footer(factory);
             }
             UiRequest::SetDefaultFooter(factory) => {
                 self.set_default_extension_footer(factory);
-            }
-            UiRequest::SetHeader { factory, respond } => {
-                let _ = respond.send(self.set_extension_header(factory));
             }
             UiRequest::Custom {
                 factory,
@@ -12632,7 +12611,6 @@ impl InteractiveMode {
                 self.autocomplete_provider_wrappers.borrow_mut().push(factory);
                 self.setup_autocomplete_provider();
             }
-            UiRequest::SetEditorComponent(factory) => self.set_custom_editor_component(factory)?,
             _ => unreachable!("not an extension presentation request"),
         }
         Ok(())
@@ -16353,6 +16331,95 @@ mod ui_tests {
                 mode.stop().unwrap();
             }
         }).await;
+    }
+
+    pub(super) async fn bind_test_extension_context() -> (
+        Rc<InteractiveMode>,
+        crate::core::extensions::ExtensionContext,
+        tempfile::TempDir,
+    ) {
+        let (mode, _terminal, _faux, temp) = build_mode().await;
+        mode.bind_extensions().await.unwrap();
+        let context = mode.session().extension_runner().create_context();
+        (mode, context, temp)
+    }
+
+    #[tokio::test]
+    async fn extension_status_is_visible_to_the_footer_before_draining_ui_requests() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, ctx, _temp) = bind_test_extension_context().await;
+                let footer_data = ctx.footer_data().unwrap().unwrap();
+                let ui = ctx.ui().unwrap();
+                let key = JsString::from("build");
+                let status = || footer_data.get_extension_statuses().unwrap().get(&key).cloned();
+
+                assert_eq!(status(), None);
+                ui.set_status(&key, Some(ExtensionStatus::Text("Ready".into())))
+                    .unwrap();
+                assert_eq!(status(), Some("Ready".into()));
+                ui.set_status(&key, None).unwrap();
+                assert_eq!(status(), None);
+
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn extension_editor_text_reads_set_and_paste_before_draining_ui_requests() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, ctx, _temp) = bind_test_extension_context().await;
+                let ui = ctx.ui().unwrap();
+                mode.editor().borrow_mut().set_text(&"draft".into()).unwrap();
+                ui.set_editor_text(&"Review current changes".into()).unwrap();
+                let replaced = ui.get_editor_text().unwrap();
+
+                mode.editor().borrow_mut().set_text(&"draft: ".into()).unwrap();
+                ui.paste_to_editor(&"pasted text".into()).unwrap();
+                let pasted = ui.get_editor_text().unwrap();
+
+                assert_eq!([replaced, pasted], ["Review current changes", "draft: pasted text"]);
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn extension_editor_factory_can_be_wrapped_before_draining_ui_requests() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, ctx, _temp) = bind_test_extension_context().await;
+                let ui = ctx.ui().unwrap();
+                assert!(ui.get_editor_component().is_none());
+                ui.set_editor_component(Some(Arc::new(|_, _, _| Rc::new(RefCell::new(TestEditorComponent)))));
+
+                let base = ui.get_editor_component().expect("installed editor factory");
+                ui.set_editor_component(Some(Arc::new(move |tui, theme, keys| base(tui, theme, keys))));
+                assert_eq!(mode.editor().borrow_mut().render(60), ["custom-editor"]);
+
+                ui.set_editor_component(None);
+                assert!(ui.get_editor_component().is_none());
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn extension_tools_expansion_is_visible_before_draining_ui_requests() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, ctx, _temp) = bind_test_extension_context().await;
+                let ui = ctx.ui().unwrap();
+                assert!(!ui.get_tools_expanded());
+                ui.set_tools_expanded(true);
+                assert!(ui.get_tools_expanded());
+                ui.set_tools_expanded(false);
+                assert!(!ui.get_tools_expanded());
+                mode.stop().unwrap();
+            })
+            .await;
     }
 
     #[tokio::test]
@@ -27511,63 +27578,66 @@ mod lossless_preview_tests {
 #[cfg(test)]
 mod lossless_ui_bridge_tests {
     use super::*;
-    #[test]
-    fn native_extension_ui_bridge_roundtrips_source_units() {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let context = InteractiveUiContext {
-            id: 0,
-            sender,
-            shared: Arc::new(UiShared::new()),
-        };
-        let key = JsString::from_utf16(vec![0xd800]);
-        let text = JsString::from_utf16(vec![0xdc00]);
-        context
-            .set_status(&key, Some(ExtensionStatus::Text(text.clone())))
-            .unwrap();
-        match receiver.recv().unwrap() {
-            UiRequest::SetStatus {
-                key: actual,
-                text: Some(ExtensionStatus::Text(value)),
-            } => {
-                assert_eq!(actual, key);
-                assert_eq!(value, text);
-            }
-            _ => panic!("status not delivered"),
-        }
-        context
-            .set_widget(&key, Some(std::slice::from_ref(&text)), None)
-            .unwrap();
-        match receiver.recv().unwrap() {
-            UiRequest::SetWidget {
-                key: actual,
-                content: Some(lines),
-                ..
-            } => {
-                assert_eq!(actual, key);
-                assert_eq!(lines, vec![text.clone()]);
-            }
-            _ => panic!("widget not delivered"),
-        }
-        context.set_title(&text).unwrap();
-        match receiver.recv().unwrap() {
-            UiRequest::SetTitle(value) => assert_eq!(value, text),
-            _ => panic!("title not delivered"),
-        }
-        let selected = context.select(&key, std::slice::from_ref(&text), None);
-        match receiver.recv().unwrap() {
-            UiRequest::Select {
-                title,
-                options,
-                respond,
-                ..
-            } => {
-                assert_eq!(title, key);
-                assert_eq!(options, vec![text.clone()]);
-                respond.send(Some(text.clone())).unwrap();
-            }
-            _ => panic!("selection not delivered"),
-        }
-        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        assert_eq!(runtime.block_on(selected).unwrap(), Some(text));
+    #[tokio::test]
+    async fn native_extension_ui_bridge_roundtrips_source_units() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (mode, extension, _temp) = super::ui_tests::bind_test_extension_context().await;
+                let (sender, receiver) = std::sync::mpsc::channel();
+                let context = InteractiveUiContext {
+                    id: mode.ui_id.get(),
+                    sender,
+                    shared: Arc::clone(&mode.ui_shared),
+                };
+                let key = JsString::from_utf16(vec![0xd800]);
+                let text = JsString::from_utf16(vec![0xdc00]);
+                context
+                    .set_status(&key, Some(ExtensionStatus::Text(text.clone())))
+                    .unwrap();
+                let statuses = extension
+                    .footer_data()
+                    .unwrap()
+                    .unwrap()
+                    .get_extension_statuses()
+                    .unwrap();
+                assert_eq!(statuses.get(&key), Some(&text));
+
+                context
+                    .set_widget(&key, Some(std::slice::from_ref(&text)), None)
+                    .unwrap();
+                match receiver.recv().unwrap() {
+                    UiRequest::SetWidget {
+                        key: actual,
+                        content: Some(lines),
+                        ..
+                    } => {
+                        assert_eq!(actual, key);
+                        assert_eq!(lines, vec![text.clone()]);
+                    }
+                    _ => panic!("widget not delivered"),
+                }
+                context.set_title(&text).unwrap();
+                match receiver.recv().unwrap() {
+                    UiRequest::SetTitle(value) => assert_eq!(value, text),
+                    _ => panic!("title not delivered"),
+                }
+                let selected = context.select(&key, std::slice::from_ref(&text), None);
+                match receiver.recv().unwrap() {
+                    UiRequest::Select {
+                        title,
+                        options,
+                        respond,
+                        ..
+                    } => {
+                        assert_eq!(title, key);
+                        assert_eq!(options, vec![text.clone()]);
+                        respond.send(Some(text.clone())).unwrap();
+                    }
+                    _ => panic!("selection not delivered"),
+                }
+                assert_eq!(selected.await.unwrap(), Some(text));
+                mode.stop().unwrap();
+            })
+            .await;
     }
 }

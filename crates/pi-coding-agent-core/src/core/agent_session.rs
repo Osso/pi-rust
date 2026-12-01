@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use futures_util::FutureExt;
+use indexmap::IndexMap;
 use pi_agent_core::agent::types::{
     AfterToolCallContext, AfterToolCallResult, AgentError, AgentEvent, AgentMessage, AgentState, AgentTool,
     AgentToolCall, BeforeToolCallContext, PrepareNextTurnContext, ShouldStopAfterTurnContext,
@@ -1148,7 +1149,7 @@ struct Inner {
     tool_definitions: Mutex<Vec<(String, ToolDefinitionEntry)>>,
     tool_prompt_snippets: Mutex<HashMap<String, JsString>>,
     tool_prompt_guidelines: Mutex<HashMap<String, Vec<JsString>>>,
-    tool_registry: Mutex<HashMap<String, Arc<dyn AgentTool>>>,
+    tool_registry: Mutex<IndexMap<String, Arc<dyn AgentTool>>>,
     initial_active_tool_names: Option<Vec<String>>,
     permission_prompt_tool: Option<String>,
     allowed_tool_names: Option<HashSet<String>>,
@@ -1561,7 +1562,7 @@ fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<
         tool_definitions: Mutex::new(Vec::new()),
         tool_prompt_snippets: Mutex::new(HashMap::new()),
         tool_prompt_guidelines: Mutex::new(HashMap::new()),
-        tool_registry: Mutex::new(HashMap::new()),
+        tool_registry: Mutex::new(IndexMap::new()),
         initial_active_tool_names: config.initial_active_tool_names,
         permission_prompt_tool: config.permission_prompt_tool,
         allowed_tool_names: config.allowed_tool_names.map(|names| names.into_iter().collect()),
@@ -2071,10 +2072,10 @@ impl AgentSession {
             }
         }
 
-        let mut tool_registry = HashMap::new();
-        for (name, entry) in &definition_registry {
-            tool_registry.insert(name.clone(), Arc::clone(&entry.definition.tool));
-        }
+        let tool_registry = definition_registry
+            .iter()
+            .map(|(name, entry)| (name.clone(), Arc::clone(&entry.definition.tool)))
+            .collect::<IndexMap<_, _>>();
 
         let mut next_active_tool_names = active_tool_names
             .clone()
