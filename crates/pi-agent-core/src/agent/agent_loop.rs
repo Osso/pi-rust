@@ -1,8 +1,9 @@
 //! Port of `packages/agent-core/src/agent-loop.ts`.
 
-use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::future::{Future, poll_fn};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 
 use pi_ai::request::{BoxFuture, CallbackError, SimpleStreamOptions};
 use pi_ai::types::{
@@ -13,7 +14,8 @@ use pi_ai::utils::event_stream::{AssistantMessageEventStream, EventStream, event
 use pi_ai::utils::validation::validate_tool_arguments;
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_json::{JsString, JsValue as Value};
-use tokio::task::JoinSet;
+use tokio::sync::mpsc;
+use tokio::task::{JoinHandle, JoinSet};
 
 use crate::agent::steering_interruption::interrupted_content_after_block;
 use crate::agent::stream_fn::default_stream_fn;
@@ -1277,7 +1279,7 @@ async fn apply_before_tool_call(
     }))
 }
 
-type UpdateTasks = Arc<Mutex<Vec<tokio::task::JoinHandle<Result<(), AgentError>>>>>;
+type UpdateTask = JoinHandle<Result<Option<AgentMessage>, AgentError>>;
 
 async fn execute_prepared_tool_call(
     prepared: PreparedToolCall,
@@ -1285,46 +1287,56 @@ async fn execute_prepared_tool_call(
     emit: &FinalizingEventSink,
     started_at: f64,
 ) -> Result<ExecutedToolCallOutcome, AgentError> {
-    let accepting_updates = Arc::new(AtomicBool::new(true));
-    let update_tasks: UpdateTasks = Arc::new(Mutex::new(Vec::new()));
-    let on_update = tool_update_callback(&prepared, emit, &accepting_updates, &update_tasks);
+    let (updates, queued_updates) = mpsc::unbounded_channel();
+    let on_update = tool_update_callback(&prepared, updates.downgrade());
+    let dispatch = tokio::spawn(dispatch_tool_updates(Arc::clone(emit), queued_updates));
 
     let outcome = run_prepared_tool(prepared, signal, on_update, started_at).await;
-    accepting_updates.store(false, Ordering::SeqCst);
-    await_update_tasks(&update_tasks).await?;
+    drop(updates);
+    dispatch.await.map_err(|error| AgentError::new(error.to_string()))??;
     Ok(outcome)
 }
 
 fn tool_update_callback(
     prepared: &PreparedToolCall,
-    emit: &FinalizingEventSink,
-    accepting_updates: &Arc<AtomicBool>,
-    update_tasks: &UpdateTasks,
+    updates: mpsc::WeakUnboundedSender<AgentEvent>,
 ) -> AgentToolUpdateCallback {
-    let accepting_updates = Arc::clone(accepting_updates);
-    let update_tasks = Arc::clone(update_tasks);
-    let emit = Arc::clone(emit);
     let tool_call_id = prepared.tool_call.id.clone();
     let tool_name = prepared.tool_call.name.clone();
     let args = prepared.args.clone();
     Arc::new(move |partial_result: AgentToolResult| {
-        if !accepting_updates.load(Ordering::SeqCst) {
+        // A retained callback must not keep accepting updates after the tool settles.
+        let Some(updates) = updates.upgrade() else {
             return Ok(());
-        }
+        };
         let event = AgentEvent::ToolExecutionUpdate {
             tool_call_id: tool_call_id.clone(),
             tool_name: tool_name.clone(),
             args: args.clone(),
             partial_result: cap_tool_result(partial_result),
         };
-        let emit = Arc::clone(&emit);
-        let task = tokio::spawn(async move { emit_event(&emit, event).await });
-        update_tasks
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(task);
+        // Any dispatcher failure is reported by its JoinHandle, not by the callback.
+        drop(updates.send(event));
         Ok(())
     })
+}
+
+async fn dispatch_tool_updates(
+    emit: FinalizingEventSink,
+    mut updates: mpsc::UnboundedReceiver<AgentEvent>,
+) -> Result<(), AgentError> {
+    let mut dispatches = Vec::new();
+    while let Some(event) = updates.recv().await {
+        let mut dispatch = emit(event);
+        // Enter the sink in producer order, but do not wait to start the next dispatch.
+        let first_poll = poll_fn(|cx| Poll::Ready(dispatch.as_mut().poll(cx))).await;
+        match first_poll {
+            Poll::Ready(Ok(_)) => {}
+            Poll::Ready(Err(error)) => dispatches.push(Err(error)),
+            Poll::Pending => dispatches.push(Ok(tokio::spawn(dispatch))),
+        }
+    }
+    await_update_tasks(dispatches).await
 }
 
 async fn run_prepared_tool(
@@ -1386,29 +1398,25 @@ async fn await_tool_execution<T: Send + 'static>(
     }
 }
 
-async fn await_update_tasks(update_tasks: &UpdateTasks) -> Result<(), AgentError> {
-    let mut tasks: Vec<_> = update_tasks
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .drain(..)
-        .collect();
+async fn await_update_tasks(mut tasks: Vec<Result<UpdateTask, AgentError>>) -> Result<(), AgentError> {
     // Poll all sinks, as Promise.all rejects without waiting for pending siblings.
     // Dropping their JoinHandles detaches (does not cancel) the remaining sinks.
-    std::future::poll_fn(move |cx| {
+    poll_fn(move |cx| {
         let mut index = 0;
         while index < tasks.len() {
-            match std::pin::Pin::new(&mut tasks[index]).poll(cx) {
-                std::task::Poll::Ready(joined) => {
+            let task = tasks[index].as_mut().map_err(|error| error.clone())?;
+            match Pin::new(task).poll(cx) {
+                Poll::Ready(joined) => {
                     drop(tasks.swap_remove(index));
                     joined.map_err(|error| AgentError::new(error.to_string()))??;
                 }
-                std::task::Poll::Pending => index += 1,
+                Poll::Pending => index += 1,
             }
         }
         if tasks.is_empty() {
-            std::task::Poll::Ready(Ok(()))
+            Poll::Ready(Ok(()))
         } else {
-            std::task::Poll::Pending
+            Poll::Pending
         }
     })
     .await

@@ -3,6 +3,10 @@
 Reference: immutable `e731bb033` (re-pinned from `258073c32`). Rust: `crates/pi-agent-core/src/agent/agent_loop.rs`.
 Current evidence and exclusions: [slice-1 proof ledger](agent-core-api-repin.md). Approved owned-value/event-snapshot and typed-input exclusions remain. Current e731 proof: 51 focused loop tests, 3 pinned-source differentials, and 3 steering-interruption helper tests.
 
+## Tool progress dispatch (`0da55c1d3`, finding w115.2)
+
+`agent-loop.ts:811–838` starts each update dispatch in producer order and awaits all dispatches before the tool end event. Rust had started dispatches in independently scheduled tasks. `burst_tool_updates_enter_sink_in_producer_order_before_end` fails on the original Rust code and proves that later updates enter in order while the first is pending, and that the end event follows its settlement. `rejected_update_does_not_wait_for_pending_sink` still covers rejection without waiting for a pending dispatch.
+
 ## Message-end replacements (`0da55c1d3`)
 
 `agent-loop.ts:537–548` returns the finalized assistant after awaiting `message_end`. The loop now uses the delivered message for its context, turn/tool decisions, `turn_end`, and `agent_end.messages`. The prompt, queued-message, and tool-result emitters use the same finalization path. The public observing `AgentEventSink` API is unchanged. The [live extension regressions](agent-session.md#live-extension-event-payloads-0da55c1d3-w82) cover the finalized assistant cost.
@@ -25,7 +29,7 @@ New actual-source `model_registry_agent_stream_throw::low_level_default_loops_pr
 | executeToolCalls / Sequential / Parallel | execute_tool_calls / execute_tool_calls_sequential / execute_tool_calls_parallel | modes, ordered preflight/results, completion-order events, termination differentials |
 | shouldTerminateToolBatch | should_terminate_tool_batch | terminate_all/terminate_mixed; blocking no longer terminates |
 | prepareToolCallArguments / prepareToolCall | prepare_tool_call_arguments / prepare_tool_call / apply_before_tool_call | validation, before mutation/error/block; preserve raw call after preparation; empty blocked reason |
-| executePreparedToolCall | execute_prepared_tool_call / run_prepared_tool / tool_update_callback / await_update_tasks | update settlement, abort ignoring tool, tool errors; rejection lifetime regression; `agent_verifier_regressions::lifetime` covers pending+rejected sinks and post-abort tool side effects |
+| executePreparedToolCall | execute_prepared_tool_call / run_prepared_tool / tool_update_callback / dispatch_tool_updates / await_update_tasks | ordered progress entry and settlement before end; abort ignoring tool, tool errors; `agent_verifier_regressions::lifetime` covers pending+rejected sinks and post-abort tool side effects |
 | finalizeExecutedToolCall | finalize_executed_tool_call / apply_after_tool_call / apply_after_tool_call_result | after override/termination/errors; nullish details and result error-hint regressions |
 | capFinalizedToolCallOutcome / capToolResult / Content / Details / stringify / Text / isTooLarge | cap_finalized_tool_call_outcome / cap_tool_result / cap_tool_result_text and helpers | existing byte/line/UTF-16/details capping tests + tool_result_cap differential; shared representation lane excluded |
 | emitToolExecutionEnd / Start / createToolResultMessage / emitToolResultMessage | corresponding snake_case functions | exact differential event/message output |
