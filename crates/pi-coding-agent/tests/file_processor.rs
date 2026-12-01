@@ -73,6 +73,75 @@ fn always_processes_png_images() {
     });
 }
 
+#[tokio::test]
+async fn file_processor_png_matches_frozen_session_jsonl_bytes() {
+    use pi_agent_core::agent::AgentMessage;
+    use pi_ai::types::{TextContent, UserContent, UserContentBlock, UserMessage, UserRole};
+    use pi_coding_agent::core::session_manager::{SessionManager, parse_session_entries};
+    use pi_coding_agent::core::session_tool_output::serialize_session_entry_for_persistence;
+    use serde_json::{Value, json};
+
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(dir.path().to_str().unwrap());
+    let photo = dir.path().join("photo.png");
+    std::fs::write(&photo, png_bytes()).unwrap();
+    let paths = [format!("@{}", photo.display())];
+    let mut source_files = crate::shared_oracle::TsOracle::spawn(
+        "file-processor-mime-errors-oracle.ts",
+        "packages/coding-agent/src/cli/file-processor.ts",
+    );
+    let response = source_files.request(&json!({"id": 1, "paths": paths}));
+    assert_eq!(response["ok"], true, "{response:?}");
+    let frozen_files = &response["output"]["result"];
+
+    let files = process_file_arguments(&paths, None, &cwd).await.unwrap();
+    let mut content = vec![UserContentBlock::Text(TextContent::new(files.text))];
+    content.extend(files.images.into_iter().map(UserContentBlock::Image));
+    let mut session = SessionManager::create(&cwd, Some(&cwd), None).unwrap();
+    session
+        .append_message(AgentMessage::User(UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Blocks(content),
+            input_source: None,
+            provider_native: None,
+            timestamp: 1.0,
+        }))
+        .unwrap();
+    session.persist_for_recovery().unwrap();
+    let session_path = session.get_session_file().unwrap().to_utf8().unwrap();
+    let bytes = std::fs::read_to_string(&session_path).unwrap();
+    let native_line = bytes.split_inclusive('\n').nth(1).unwrap();
+    let native_entry: Value = serde_json::from_str(native_line).unwrap();
+
+    // Reuse only the generated entry ID and timestamp in the frozen writer input.
+    let entry = json!({
+        "type": "message", "id": native_entry["id"], "parentId": null, "timestamp": native_entry["timestamp"],
+        "message": {"role": "user", "content": [
+            {"type": "text", "text": frozen_files["text"]}, frozen_files["images"][0]
+        ], "timestamp": 1}
+    });
+    let mut source_session = crate::shared_oracle::TsOracle::spawn(
+        "session-manager-oracle.ts",
+        "packages/coding-agent/src/core/session-manager.ts",
+    );
+    let encoded = source_session.request(&json!({"id": 1, "operation": "serialize_entries", "entries": [entry]}));
+    assert_eq!(encoded["ok"], true, "{encoded:?}");
+    let frozen_line = encoded["output"]["lines"][0].as_str().unwrap();
+    let native_read = parse_session_entries(frozen_line);
+    assert_eq!(
+        serialize_session_entry_for_persistence(&native_read[0]).unwrap(),
+        frozen_line
+    );
+
+    let frozen_read = source_session.request(&json!({"id": 2, "operation": "load_entries", "path": session_path}));
+    assert_eq!(frozen_read["ok"], true, "{frozen_read:?}");
+    assert_eq!(
+        frozen_read["output"]["entryLines"][1],
+        native_line.strip_suffix('\n').unwrap()
+    );
+    assert_eq!(native_line, format!("{frozen_line}\n"));
+}
+
 #[test]
 fn processes_bmp_images_from_disk_as_png_attachments() {
     runtime().block_on(async {

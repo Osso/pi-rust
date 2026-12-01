@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
-use pi_ai::types::ImageContent;
+use pi_ai::types::{ImageContent, ModelProperties};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::node_fs::node_promises_read_error;
@@ -119,7 +119,10 @@ async fn process_image_argument(
         },
         ProcessImageResult::Processed { data, mime_type, hints } => ProcessedFiles {
             text: js_format!("<file name=\"{}\">{}</file>\n", path, hints.join("\n")),
-            images: vec![ImageContent::new(data, mime_type)],
+            images: vec![ImageContent {
+                properties: ModelProperties::with_key_order(&["type", "mimeType", "data"]),
+                ..ImageContent::new(data, mime_type)
+            }],
         },
     }
 }
