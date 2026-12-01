@@ -1,9 +1,9 @@
 //! Source-side checks and streaming for `move_session`.
 
 use std::fs;
-use std::path::Path;
 
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use tokio::io::AsyncReadExt;
 
 use crate::cli::server_command::{CommandContext, ServerSessionSummary, SharedWorker};
@@ -230,7 +230,7 @@ fn moved_file(control_db: &JsString, path: &JsString) -> Result<Option<MovedFile
         return Ok(None);
     };
     let source_path = read_session_transcript_path(path.clone());
-    if !Path::new(&encode_node_utf8(&source_path)).exists() {
+    if !exists_sync(&source_path) {
         return Ok(None);
     }
     let size = fs::metadata(encode_node_utf8(&source_path))

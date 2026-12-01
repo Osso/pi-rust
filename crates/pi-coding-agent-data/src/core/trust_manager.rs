@@ -5,6 +5,7 @@
 //! share an agent directory.
 
 use pi_js_compat::js_json::JsValueParts;
+use pi_js_compat::node_fs::exists_sync;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -134,10 +135,6 @@ fn normalize_cwd(cwd: &JsString) -> Result<JsString, PathError> {
     Ok(canonicalize_path(resolve_from_process_cwd(cwd)?))
 }
 
-fn path_exists(path: &JsString) -> bool {
-    Path::new(&encode_node_utf8(path)).exists()
-}
-
 fn find_nearest_trust_entry(data: &JsObject, cwd: &JsString) -> Result<Option<ProjectTrustStoreEntry>, PathError> {
     let mut current_dir = normalize_cwd(cwd)?;
     loop {
@@ -224,7 +221,7 @@ pub fn get_project_trust_options(
 }
 
 fn read_trust_file(path: &JsString) -> Result<JsObject, TrustError> {
-    if !path_exists(path) {
+    if !exists_sync(path) {
         return Ok(JsObject::new());
     }
     let encoded_path = encode_node_utf8(path);
@@ -379,7 +376,7 @@ pub fn has_trust_requiring_project_resources(cwd: &JsString) -> Result<bool, Pat
     let config_dir = node_join(&canonical_cwd, &package_config().config_dir_name);
     if TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES
         .iter()
-        .any(|entry| path_exists(&node_join(&config_dir, *entry)))
+        .any(|entry| exists_sync(&node_join(&config_dir, *entry)))
     {
         return Ok(true);
     }
@@ -397,7 +394,7 @@ fn has_project_skill_dirs(start_dir: &JsString, user_skill_dirs: &[JsString; 3])
     loop {
         for tool in [".agents", ".codex", ".claude"] {
             let skills_dir = node_join(node_join(&current_dir, tool), "skills");
-            if path_exists(&skills_dir) && !user_skill_dirs.contains(&canonicalize_path(skills_dir)) {
+            if exists_sync(&skills_dir) && !user_skill_dirs.contains(&canonicalize_path(skills_dir)) {
                 return true;
             }
         }

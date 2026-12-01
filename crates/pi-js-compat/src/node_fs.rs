@@ -8,10 +8,16 @@ pub use temp::mkdtemp;
 
 use rustix::io::Errno;
 use std::io;
+use std::path::Path;
 
 use crate::js_format;
 use crate::js_json::{JsString, encode_node_utf8};
 use crate::node_error::NativeNodeError;
+
+/// Node's `existsSync`: encode the path at the filesystem boundary and return false on lookup errors.
+pub fn exists_sync(path: &JsString) -> bool {
+    Path::new(&encode_node_utf8(path)).exists()
+}
 
 /// Node fs.promises.realpath: validate before IO, retain the original native error.
 pub async fn realpath(path: &JsString) -> Result<JsString, Box<NativeNodeError>> {

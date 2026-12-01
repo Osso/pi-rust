@@ -1,9 +1,9 @@
 //! Frozen `extensions/session-archive/src/index.ts`: destructive work runs only at quit.
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::js_json::JsString;
+use pi_js_compat::node_fs::exists_sync;
 
 use crate::core::event_bus::EventRequest;
 use crate::core::extensions::types::{
@@ -58,8 +58,7 @@ fn read_current_session_and_notify(
         notify_session_not_persisted(ctx)?;
         return Ok(None);
     };
-    let transcript_path = encode_node_utf8(&path);
-    if !Path::new(&transcript_path).exists() {
+    if !exists_sync(&path) {
         notify_session_not_persisted(ctx)?;
         return Ok(None);
     }

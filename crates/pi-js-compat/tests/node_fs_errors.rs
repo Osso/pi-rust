@@ -2,8 +2,8 @@ use crate::shared_oracle_2 as oracle;
 
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::node_fs::{
-    NodeReadApi, node_errno_name, node_error_code, node_fs_dest_error, node_fs_error, node_fs_error_record,
-    node_promises_read_error, node_read_error, node_read_error_record,
+    NodeReadApi, exists_sync, mkdtemp, node_errno_name, node_error_code, node_fs_dest_error, node_fs_error,
+    node_fs_error_record, node_promises_read_error, node_read_error, node_read_error_record,
 };
 use serde_json::json;
 use std::fs;
@@ -33,6 +33,28 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).expect("remove isolated filesystem fixture");
+    }
+}
+
+#[test]
+fn exists_sync_checks_node_encoded_paths_and_follows_symlinks() {
+    let prefix = std::env::temp_dir().join("pi-exists-sync-");
+    let root = mkdtemp(&JsString::from(prefix.to_str().unwrap())).unwrap();
+    let fixture = Fixture(PathBuf::from(root.to_utf8().unwrap()));
+    fs::write(fixture.0.join("file-\u{fffd}"), "fixture").unwrap();
+    std::os::unix::fs::symlink("file-\u{fffd}", fixture.0.join("link")).unwrap();
+    std::os::unix::fs::symlink("missing", fixture.0.join("dangling")).unwrap();
+
+    for (path, expected) in [
+        (root.clone(), true),
+        (root.clone() + "/file-\u{fffd}", true),
+        (root.clone() + "/file-" + JsString::from_utf16(vec![0xd800]), true),
+        (root.clone() + "/link", true),
+        (root.clone() + "/missing", false),
+        (root.clone() + "/dangling", false),
+        (root + "/file-\u{fffd}\0", false),
+    ] {
+        assert_eq!(exists_sync(&path), expected, "{path:?}");
     }
 }
 

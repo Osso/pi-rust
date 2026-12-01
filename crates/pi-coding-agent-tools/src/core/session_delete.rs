@@ -1,9 +1,9 @@
 //! Frozen `session-delete.ts`: batch trash, unlink remaining files, clean removed control data.
-use std::path::Path;
 use std::process::Stdio;
 
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, stringify_lossless};
+use pi_js_compat::node_fs::exists_sync;
 use serde::{Serialize, Serializer};
 use tokio::io::AsyncReadExt;
 
@@ -97,9 +97,7 @@ fn chunk_session_paths(paths: &[JsString]) -> Vec<&[JsString]> {
 
 async fn delete_session_batch(paths: &[JsString], deleted: &mut Vec<JsString>) -> SessionDeleteResult {
     let trash_error = trash_session_files(paths).await;
-    let (remaining, removed): (Vec<&JsString>, Vec<&JsString>) = paths
-        .iter()
-        .partition(|path| Path::new(&encode_node_utf8(path)).exists());
+    let (remaining, removed): (Vec<&JsString>, Vec<&JsString>) = paths.iter().partition(|path| exists_sync(path));
     deleted.extend(removed.into_iter().cloned());
     let method = if remaining.is_empty() { "trash" } else { "unlink" };
     for path in remaining {

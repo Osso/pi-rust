@@ -8,6 +8,7 @@ use pi_coding_agent::core::session_manager::{
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
+use pi_js_compat::node_fs::exists_sync;
 use serde_json::{Value, json};
 
 fn call(ts: &mut oracle::TsOracle, mut request: Value) -> Value {
@@ -682,7 +683,7 @@ fn archive_restore_modes_metadata_rollback_and_surviving_plain_precedence() {
     assert!(restore_archived_session_file(&archive).is_err());
     assert_eq!(restore_archived_session(&JsString::from(&db), &archive).unwrap(), path);
     assert_eq!(std::fs::read(path).unwrap(), newer);
-    assert!(!std::path::Path::new(&encode_node_utf8(&archive)).exists());
+    assert!(!exists_sync(&archive));
     assert!(
         std::fs::read_dir(tmp.path())
             .unwrap()

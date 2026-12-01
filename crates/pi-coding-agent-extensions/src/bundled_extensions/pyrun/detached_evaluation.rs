@@ -3,6 +3,7 @@
 use crate::core::multi_agent_store::lifecycle_name;
 use crate::utils::paths::{node_basename, node_dirname, node_extname, node_join};
 use pi_js_compat::js_format;
+use pi_js_compat::node_fs::exists_sync;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -468,7 +469,7 @@ fn read_foreground_pyrun_runner_error(
     manifest_path: &JsString,
     activation_path: &JsString,
 ) -> Result<Option<JsString>, HandlerError> {
-    if Path::new(&js_json::encode_node_utf8(activation_path)).exists() {
+    if exists_sync(activation_path) {
         return Ok(None);
     }
     let error_path = manifest_path.clone() + ".runner-error";
@@ -628,7 +629,7 @@ struct PyrunManifestCandidate {
 
 fn read_pyrun_manifest_candidate(directory: &JsString) -> Result<Option<PyrunManifestCandidate>, HandlerError> {
     let manifest_path = node_join(directory, "launch.json");
-    if !Path::new(&js_json::encode_node_utf8(&manifest_path)).exists() {
+    if !exists_sync(&manifest_path) {
         return Ok(None);
     }
     let manifest = read_detached_pyrun_launch_manifest(&manifest_path).map_err(HandlerError::new)?;
@@ -640,7 +641,7 @@ fn read_pyrun_manifest_candidate(directory: &JsString) -> Result<Option<PyrunMan
 }
 
 fn read_complete_artifact_records(path: &JsString) -> Result<Vec<Value>, JsString> {
-    if !Path::new(&js_json::encode_node_utf8(path)).exists() {
+    if !exists_sync(path) {
         return Ok(Vec::new());
     }
     // readFileSync(path, "utf8")
@@ -806,7 +807,7 @@ fn restore_pyrun_candidate(
         return Ok(RestoredRunner::Lost(records, manifest.data.artifacts.output_path));
     }
     let script_path = node_join(&candidate.directory, "script.py");
-    if !Path::new(&js_json::encode_node_utf8(&script_path)).exists() {
+    if !exists_sync(&script_path) {
         return Err(HandlerError::new(js_format!(
             "Pyrun script artifact is missing: {}",
             script_path

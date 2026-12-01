@@ -16,6 +16,7 @@ use std::sync::OnceLock;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::collator::locale_compare_utf16;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::string::{is_js_whitespace_char, is_js_whitespace_unit};
 use regex::Regex;
 use tokio::io::AsyncReadExt;
@@ -1074,7 +1075,7 @@ async fn walk_directory_with_fd(
     ];
 
     let project_ignore_file = posix_join(&[fd_root.clone(), JsString::from(".gitignore")]);
-    if Path::new(&encode_node_utf8(&project_ignore_file)).exists() {
+    if exists_sync(&project_ignore_file) {
         args.push(JsString::from("--ignore-file"));
         args.push(project_ignore_file);
     }

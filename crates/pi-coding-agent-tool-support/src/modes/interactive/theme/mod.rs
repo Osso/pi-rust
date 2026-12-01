@@ -25,6 +25,7 @@ use pi_agent_core::ThinkingLevel;
 use pi_js_compat::collator::locale_compare_utf16;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue as Value, encode_node_utf8, parse_lossless};
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::number::parse_int;
 use pi_tui::components::editor::EditorTheme;
 use pi_tui::components::markdown::MarkdownTheme;
@@ -773,7 +774,7 @@ pub fn get_available_themes_with_paths() -> Result<Vec<ThemeInfo>, ThemeError> {
 fn get_custom_theme_infos() -> Result<Vec<ThemeInfo>, ThemeError> {
     let custom_themes_dir = get_custom_themes_dir()?;
     let mut result = Vec::new();
-    if !Path::new(&encode_node_utf8(&custom_themes_dir)).exists() {
+    if !exists_sync(&custom_themes_dir) {
         return Ok(result);
     }
     let directory = custom_themes_dir.clone();
@@ -1044,7 +1045,7 @@ fn load_theme_json(name: &JsString) -> Result<ThemeJson, ThemeError> {
         return parse_theme_json_content(&source_path, &content);
     }
     let theme_path = get_custom_themes_dir()? + "/" + name + ".json";
-    if !Path::new(&encode_node_utf8(&theme_path)).exists() {
+    if !exists_sync(&theme_path) {
         return Err(ThemeError::NotFound(name.into()));
     }
     let content = read_theme_file(&theme_path)?;
@@ -1516,7 +1517,7 @@ fn start_theme_watcher() -> Result<(), ThemeError> {
             (theme_file, theme_directory, watched_file_name)
         }
     };
-    if !Path::new(&encode_node_utf8(&theme_file)).exists() {
+    if !exists_sync(&theme_file) {
         return Ok(());
     }
 
@@ -1580,7 +1581,7 @@ fn schedule_theme_reload(watched_name: &JsString, theme_file: &JsString) {
     let timer = tokio::task::spawn_local(async move {
         tokio::time::sleep(Duration::from_millis(100)).await;
         with_state(|state| state.reload_timer = None);
-        if !is_current_theme(&watched_name) || !Path::new(&encode_node_utf8(&theme_file)).exists() {
+        if !is_current_theme(&watched_name) || !exists_sync(&theme_file) {
             return;
         }
         crate::utils::uncaught::swallow_panics(|| reload_watched_theme(watched_name, &theme_file));

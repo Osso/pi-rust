@@ -38,6 +38,7 @@ use pi_coding_agent::core::session_control_db::{
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::encode_node_utf8;
 use pi_js_compat::js_json::{self, JsString, JsValue as Value};
+use pi_js_compat::node_fs::exists_sync;
 use tempfile::TempDir;
 
 const TEST_RUNNER_ENV: &str = "PI_TEST_PYRUN_RUNNER_MANIFEST";
@@ -350,11 +351,7 @@ print(json.dumps({"executed": request["code"], "type": "completed", "value": 42}
         &runner_command,
     );
     let (ownership, runner) = launch_registered_runner(&fixture, &job_id, &mut data);
-    wait_for(
-        || Path::new(&encode_node_utf8(&data.artifacts.output_path)).exists(),
-        "output",
-    )
-    .await;
+    wait_for(|| exists_sync(&data.artifacts.output_path), "output").await;
 
     let requester = RuntimeMailboxAddress {
         agent_id: None,
@@ -445,7 +442,7 @@ while True:
     let (ownership, runner) = launch_registered_runner(&fixture, &JsString::from(job_id), &mut data);
     wait_for(
         || {
-            Path::new(&encode_node_utf8(&data.artifacts.output_path)).exists()
+            exists_sync(&data.artifacts.output_path)
                 && fs::read_to_string(encode_node_utf8(&data.artifacts.output_path))
                     .is_ok_and(|output| output.contains("working"))
         },

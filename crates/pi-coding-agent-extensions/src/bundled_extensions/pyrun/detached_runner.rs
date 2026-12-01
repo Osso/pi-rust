@@ -1,6 +1,5 @@
 //! Port of `packages/coding-agent/extensions/pyrun/src/detached-runner.ts`.
 
-use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,6 +8,7 @@ use crate::utils::paths::{node_dirname, node_extname, node_join};
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject as Map, JsString, JsValue as Value, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
@@ -176,7 +176,7 @@ fn parse_json_object_file(content: &str, label: &str, path: &JsString) -> Result
 
 /// `readDetachedPyrunActivation`.
 pub fn read_detached_pyrun_activation(path: &JsString) -> Result<Option<DetachedJobOwnershipIdentity>, JsString> {
-    if !Path::new(&encode_node_utf8(path)).exists() {
+    if !exists_sync(path) {
         return Ok(None);
     }
     let content = std::fs::read_to_string(encode_node_utf8(path)).map_err(|error| JsString::from(error.to_string()))?;
@@ -448,7 +448,7 @@ async fn run_detached_pyrun_settlement(
 
 async fn wait_for_detached_pyrun_launch_manifest(path: &JsString) -> Result<DetachedPyrunLaunchManifest, JsString> {
     let deadline = std::time::Instant::now() + Duration::from_millis(LAUNCH_MANIFEST_TIMEOUT_MS);
-    while !Path::new(&encode_node_utf8(path)).exists() {
+    while !exists_sync(path) {
         if std::time::Instant::now() >= deadline {
             return Err(js_format!(
                 "Timed out waiting for detached Pyrun launch manifest: {}",
@@ -742,7 +742,7 @@ async fn wait_for_pyrun_ownership_decision(
         if let Some(identity) = read_detached_pyrun_activation(&manifest.data.activation_path)? {
             return Ok(Some(identity));
         }
-        if Path::new(&encode_node_utf8(&manifest.data.foreground_completion_path)).exists() {
+        if exists_sync(&manifest.data.foreground_completion_path) {
             return Ok(None);
         }
         if !is_process_identity_alive(&manifest.data.supervisor_process_identity) {

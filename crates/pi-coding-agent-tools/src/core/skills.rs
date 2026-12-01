@@ -5,6 +5,7 @@ use std::fs;
 use indexmap::IndexMap;
 use pi_agent_core::harness::skills::{IgnoreMatcher, prefix_ignore_pattern};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use serde::{Deserialize, Serialize};
 
 use crate::config::package_config;
@@ -84,7 +85,7 @@ pub fn load_skills(options: &LoadSkillsOptions) -> Result<LoadSkillsResult, JsSt
             },
         )
         .map_err(|error| error.message().clone())?;
-        if !std::path::Path::new(&encode_node_utf8(&path)).exists() {
+        if !exists_sync(&path) {
             loaded.diagnostics.push(warning("skill path does not exist", &path));
             continue;
         }
@@ -185,7 +186,7 @@ fn load_skills_from_dir_internal(
     root: Option<&JsString>,
 ) -> Result<LoadSkillsResult, JsString> {
     let mut result = LoadSkillsResult::default();
-    if !std::path::Path::new(&encode_node_utf8(dir)).exists() {
+    if !exists_sync(dir) {
         return Ok(result);
     }
     let root = root.unwrap_or(dir);

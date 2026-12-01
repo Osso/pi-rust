@@ -1,7 +1,6 @@
 //! Port of `packages/coding-agent/src/core/external-session-importer.ts`.
 
 use std::fs;
-use std::path::Path;
 
 use pi_agent_core::agent::AgentMessage;
 use pi_ai::types::{
@@ -11,7 +10,7 @@ use pi_ai::types::{
 use pi_ai::utils::random_uuid::random_uuid;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
-use pi_js_compat::node_fs::{node_fs_error, node_read_error};
+use pi_js_compat::node_fs::{exists_sync, node_fs_error, node_read_error};
 
 use crate::core::session_manager::{
     FileEntry, KnownSessionEntry, SessionEntry, SessionHeader, SessionManagerError, SessionMessageEntry,
@@ -117,7 +116,7 @@ pub fn import_external_session_alias(
     };
     let destination_path = node_join(destination_dir, js_format!("{}.jsonl", sanitize_file_name(&session_id)));
     let existing_destination_path = read_session_transcript_path(&destination_path);
-    if !Path::new(&encode_node_utf8(&existing_destination_path)).exists() {
+    if !exists_sync(&existing_destination_path) {
         write_imported_session(&destination_path, &session_id, &source)?;
     }
 
@@ -184,7 +183,7 @@ fn file_name_matches_alias(path: &JsString, alias: &ExternalSessionAlias) -> boo
 }
 
 fn list_jsonl_files(root: &JsString) -> Result<Vec<JsString>, SessionManagerError> {
-    if !Path::new(&encode_node_utf8(root)).exists() {
+    if !exists_sync(root) {
         return Ok(Vec::new());
     }
     let mut files = Vec::new();

@@ -1,3 +1,4 @@
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::{
     js_json as json,
     js_json::{JsString, JsValue as Value, encode_node_utf8},
@@ -291,10 +292,10 @@ async fn serve_startup_cleanup_and_idempotent_shutdown() {
     let runtime = pi_orchestrator::serve::RunningOrchestrator::start(config.clone(), supervisor, radius)
         .await
         .unwrap();
-    assert!(std::path::Path::new(&encode_node_utf8(&config.socket_path())).exists());
+    assert!(exists_sync(&config.socket_path()));
     runtime.shutdown().await.unwrap();
     runtime.shutdown().await.unwrap();
-    assert!(!std::path::Path::new(&encode_node_utf8(&config.socket_path())).exists());
+    assert!(!exists_sync(&config.socket_path()));
     std::fs::write(encode_node_utf8(&config.instances_path()), "{").unwrap();
     let supervisor = create(storage.clone());
     let radius = RadiusPresence::new(
@@ -316,7 +317,7 @@ async fn serve_startup_cleanup_and_idempotent_shutdown() {
             .await
             .is_err()
     );
-    assert!(!std::path::Path::new(&encode_node_utf8(&config.socket_path())).exists());
+    assert!(!exists_sync(&config.socket_path()));
 }
 
 #[tokio::test]
@@ -363,7 +364,7 @@ async fn serve_startup_logs_and_signal_cleanup_match_frozen() {
         .unwrap()
         .unwrap();
     assert!(status.success(), "{status}");
-    assert!(!std::path::Path::new(&encode_node_utf8(&config.socket_path())).exists());
+    assert!(!exists_sync(&config.socket_path()));
     let storage = Storage(config.dir.clone());
     let supervisor = create(storage.clone());
     let radius = RadiusPresence::new(
@@ -385,7 +386,7 @@ async fn serve_startup_logs_and_signal_cleanup_match_frozen() {
         .unwrap();
     assert_eq!(runtime.logs, logs);
     runtime.shutdown().await.unwrap();
-    assert!(!std::path::Path::new(&encode_node_utf8(&config.socket_path())).exists());
+    assert!(!exists_sync(&config.socket_path()));
 }
 
 #[tokio::test]

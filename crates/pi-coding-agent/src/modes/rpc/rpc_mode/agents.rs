@@ -1,7 +1,6 @@
-use std::path::Path;
-
 use pi_ai::request::CallbackError;
-use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
+use pi_js_compat::js_json::{JsString, JsValue};
+use pi_js_compat::node_fs::exists_sync;
 
 use crate::core::multi_agent_store::AgentSnapshot;
 use crate::core::session_manager::SessionManager;
@@ -97,7 +96,7 @@ fn read_agent_messages(
         return Ok(Vec::new());
     };
     let path = read_session_transcript_path(path);
-    if !Path::new(&encode_node_utf8(&path)).exists() {
+    if !exists_sync(&path) {
         return Ok(Vec::new());
     }
     let manager = SessionManager::open_read_only(&path, Some(session_dir))?;
@@ -108,7 +107,7 @@ fn read_agent_messages(
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use pi_js_compat::js_json::JsObject;
+    use pi_js_compat::js_json::{JsObject, encode_node_utf8};
 
     use super::*;
     use crate::core::multi_agent_store::{AgentLifecycle, AgentPermission, AgentTranscriptMetadata, MultiAgentStore};

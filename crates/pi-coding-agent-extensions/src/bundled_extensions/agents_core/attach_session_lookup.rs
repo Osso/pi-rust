@@ -12,7 +12,7 @@ use crate::core::extensions::types::HandlerError;
 use crate::core::multi_agent_store::AgentModel;
 use crate::core::session_control_db::{SessionMetadata, list_active_session_metadata, read_session_metadata};
 use crate::core::session_manager::SessionInfo;
-use crate::core::tools::path_utils::path_exists_sync;
+use pi_js_compat::node_fs::exists_sync;
 
 const SESSION_FILE_SUFFIX: &str = ".jsonl";
 
@@ -60,7 +60,7 @@ fn read_matching_session_metadata(
         if !session.id.starts_with(session_id) {
             continue;
         }
-        if !path_exists_sync(&session.session_path) {
+        if !exists_sync(&session.session_path) {
             continue;
         }
         let session = attach_session_info_from_metadata(session);

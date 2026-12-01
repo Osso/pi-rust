@@ -167,8 +167,8 @@ fn unlink_failure_unarchives_metadata_and_removes_published_target() {
         error.message,
         pi_js_compat::js_format!("EISDIR: illegal operation on a directory, unlink '{}'", path)
     );
-    assert!(!exists(&target));
-    assert!(exists(&temp));
+    assert!(!exists_sync(&target));
+    assert!(exists_sync(&temp));
     assert_eq!(
         read_session_metadata(&db, &path).unwrap().unwrap().is_archived,
         Some(false)

@@ -1,5 +1,6 @@
 use super::*;
 use crate::shared_executable_script as executable_script;
+use pi_js_compat::node_fs::exists_sync;
 #[path = "auth_refresh_provider.rs"]
 mod auth_refresh_provider;
 use std::time::Duration;
@@ -520,7 +521,7 @@ async fn switch_restores_archive_and_binds_metadata_before_the_factory_like_froz
     let factory: pi_coding_agent::core::agent_session_runtime::CreateAgentSessionRuntimeFactory = Arc::new(
         move |request| {
             *capture.lock().unwrap() = Some(
-                json!({"restored":request.session_manager.get_session_file()==Some(&plain),"metadataBound":request.session_manager.get_metadata_control_db_path()==Some(&db),"plainExists":std::path::Path::new(&encode_node_utf8(&plain)).exists(),"archiveExists":std::path::Path::new(&encode_node_utf8(&target_archive)).exists()}),
+                json!({"restored":request.session_manager.get_session_file()==Some(&plain),"metadataBound":request.session_manager.get_metadata_control_db_path()==Some(&db),"plainExists":exists_sync(&plain),"archiveExists":exists_sync(&target_archive)}),
             );
             Box::pin(async { Err(pi_ai::request::CallbackError::new("fixture factory stop")) })
         },
@@ -576,7 +577,7 @@ async fn switch_reads_the_manager_db_before_any_archive_side_effect_like_frozen(
         .switch_session(&archive, Default::default())
         .await
         .unwrap_err();
-    let actual = json!({"error":pi_coding_agent::utils::uncaught::format_uncaught(&error),"plainExists":std::path::Path::new(&encode_node_utf8(&plain)).exists(),"archiveExists":std::path::Path::new(&encode_node_utf8(&archive)).exists()});
+    let actual = json!({"error":pi_coding_agent::utils::uncaught::format_uncaught(&error),"plainExists":exists_sync(&plain),"archiveExists":exists_sync(&archive)});
     assert_eq!(actual, expected);
 }
 

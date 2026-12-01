@@ -2,7 +2,6 @@
 
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue};
-use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use crate::core::extensions::types::ContextTool;
@@ -12,6 +11,7 @@ use pi_agent_core::{
 use pi_ai::request::BoxFuture;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsObject as Map, JsValue as Value, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use pi_tui::tui::ComponentRef;
 use serde_json::Value as SchemaValue;
 
@@ -167,9 +167,7 @@ fn stat_directory_path(cwd: &JsString) -> Result<std::fs::Metadata, pi_js_compat
 }
 
 fn assert_existing_directory(cwd: &JsString) -> Result<(), ToolError> {
-    let encoded = encode_node_utf8(cwd);
-    let path = Path::new(&encoded);
-    if !path.exists() {
+    if !exists_sync(cwd) {
         return Err(ToolError::new(js_format!("Directory does not exist: {}", cwd)));
     }
     let metadata = stat_directory_path(cwd).map_err(|error| ToolError::new(error.message))?;

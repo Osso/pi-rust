@@ -1,7 +1,5 @@
 //! Port of `packages/coding-agent/src/core/export-html/index.ts`.
 
-use std::path::Path;
-
 use indexmap::IndexMap;
 use pi_agent_core::agent::AgentState;
 use pi_ai::types::TextOrImageContent;
@@ -9,6 +7,7 @@ use pi_js_compat::base64::btoa;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use pi_js_compat::js_regex::JsRegex;
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::number::{js_number_to_string, parse_int};
 use serde::Serialize;
 
@@ -476,10 +475,6 @@ fn session_output_path(
     Ok(resolve_path(output_path, cwd.clone(), &PathInputOptions::default())?)
 }
 
-fn path_exists(path: &JsString) -> bool {
-    Path::new(&encode_node_utf8(path)).exists()
-}
-
 fn write_html(output_path: &JsString, html: JsString) -> Result<(), ExportError> {
     std::fs::write(encode_node_utf8(output_path), encode_node_utf8(&html))
         .map_err(|error| ExportError::Message(pi_js_compat::node_fs::node_fs_error(&error, "open", output_path)))?;
@@ -497,7 +492,7 @@ pub async fn export_session_to_html(
         .get_session_file()
         .ok_or_else(|| ExportError::Message("Cannot export in-memory session to HTML".into()))?
         .clone();
-    if !path_exists(&session_file) {
+    if !exists_sync(&session_file) {
         return Err(ExportError::Message(
             "Nothing to export yet - start a conversation first".into(),
         ));
@@ -545,7 +540,7 @@ pub async fn export_from_file(input_path: &JsString, options: Option<ExportOptio
         &PathInputOptions::default(),
     )?);
 
-    if !path_exists(&resolved_input_path) {
+    if !exists_sync(&resolved_input_path) {
         return Err(ExportError::Message(js_format!(
             "File not found: {}",
             resolved_input_path

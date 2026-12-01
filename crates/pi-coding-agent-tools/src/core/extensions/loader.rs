@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::{
     js_format,
     js_json::{JsString, JsValue, encode_node_utf8, parse_lossless},
@@ -228,7 +229,7 @@ async fn load_extension_from_factory_resolved(
 /// Resolve extension entry points from a directory.
 fn resolve_extension_entries(dir: &JsString) -> Option<Vec<JsString>> {
     let package_json_path = node_join(dir, "package.json");
-    if Path::new(&encode_node_utf8(&package_json_path)).exists()
+    if exists_sync(&package_json_path)
         && let Some(manifest) = read_pi_manifest(&package_json_path)
         && let Some(declared) = manifest.extensions.filter(|entries| !entries.is_empty())
     {
@@ -239,7 +240,7 @@ fn resolve_extension_entries(dir: &JsString) -> Option<Vec<JsString>> {
             } else {
                 node_join(dir, extension_path)
             };
-            if Path::new(&encode_node_utf8(&resolved)).exists() {
+            if exists_sync(&resolved) {
                 entries.push(resolved);
             }
         }
@@ -249,11 +250,11 @@ fn resolve_extension_entries(dir: &JsString) -> Option<Vec<JsString>> {
     }
 
     let index_ts = node_join(dir, "index.ts");
-    if Path::new(&encode_node_utf8(&index_ts)).exists() {
+    if exists_sync(&index_ts) {
         return Some(vec![index_ts]);
     }
     let index_js = node_join(dir, "index.js");
-    if Path::new(&encode_node_utf8(&index_js)).exists() {
+    if exists_sync(&index_js) {
         return Some(vec![index_js]);
     }
     None
@@ -265,7 +266,7 @@ fn is_extension_file(name: &JsString) -> bool {
 
 /// Discover extension entry points one level below `dir`.
 fn discover_extensions_in_dir(dir: &JsString) -> Vec<JsString> {
-    if !Path::new(&encode_node_utf8(dir)).exists() {
+    if !exists_sync(dir) {
         return Vec::new();
     }
     let Ok(entries) = std::fs::read_dir(encode_node_utf8(dir)) else {
@@ -422,7 +423,7 @@ fn read_native_extension_id(resolved_path: &JsString) -> JsString {
     let mut directory = node_dirname(resolved_path);
     for _ in 0..MAX_PACKAGE_DIRECTORIES {
         let manifest_path = node_join(&directory, "package.json");
-        if Path::new(&encode_node_utf8(&manifest_path)).exists() {
+        if exists_sync(&manifest_path) {
             let name = std::fs::read(encode_node_utf8(&manifest_path))
                 .ok()
                 .and_then(|bytes| parse_lossless(String::from_utf8_lossy(&bytes).as_ref()).ok())

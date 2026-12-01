@@ -1,12 +1,12 @@
 //! Tool path expansion and read-path variant resolution.
 
-use std::path::Path;
 use std::sync::OnceLock;
 
 use super::unicode::normalize_nfd;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::js_regex::JsRegex;
+use pi_js_compat::node_fs::exists_sync;
 
 use crate::utils::paths::{PathError, PathInputOptions, node_dirname, node_join, normalize_path, resolve_path};
 
@@ -28,11 +28,6 @@ pub fn expand_path(file_path: impl Into<JsString>) -> Result<JsString, PathError
 /// Resolves a path relative to `cwd`, expanding `~` and accepting absolute paths.
 pub fn resolve_to_cwd(file_path: impl Into<JsString>, cwd: impl Into<JsString>) -> Result<JsString, PathError> {
     resolve_path(file_path, cwd, &tool_path_options())
-}
-
-/// Synchronous existence check equivalent to `access(path, F_OK)`.
-pub fn path_exists_sync(file_path: &JsString) -> bool {
-    Path::new(&encode_node_utf8(file_path)).exists()
 }
 
 /// Asynchronous existence check equivalent to `access(path, F_OK)`.
@@ -62,7 +57,7 @@ pub fn resolve_read_path(file_path: impl Into<JsString>, cwd: impl Into<JsString
     let resolved = resolve_to_cwd(file_path, cwd)?;
     Ok(read_path_variants(&resolved)
         .into_iter()
-        .find(path_exists_sync)
+        .find(exists_sync)
         .unwrap_or(resolved))
 }
 

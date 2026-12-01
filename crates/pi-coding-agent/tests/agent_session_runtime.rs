@@ -4,6 +4,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
+use pi_js_compat::node_fs::exists_sync;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -1162,11 +1163,11 @@ async fn teardown_removes_a_persisted_empty_session_before_disposal() {
             manager.get_metadata_control_db_path().unwrap().clone(),
         )
     };
-    assert!(std::path::Path::new(&encode_node_utf8(&file)).exists());
+    assert!(exists_sync(&file));
     assert!(read_session_metadata(&db, &file).unwrap().is_some());
     let context = session.extension_runner().create_context();
     harness.runtime.dispose().await.unwrap();
-    let actual = json!({"ok":true,"fileExists":std::path::Path::new(&encode_node_utf8(&file)).exists(),"metadataExists":read_session_metadata(&db,&file).unwrap().is_some(),"disposed":context.cwd().is_err()});
+    let actual = json!({"ok":true,"fileExists":exists_sync(&file),"metadataExists":read_session_metadata(&db,&file).unwrap().is_some(),"disposed":context.cwd().is_err()});
     assert_eq!(actual, expected);
 }
 
@@ -1197,7 +1198,7 @@ async fn cleanup_unlink_failure_keeps_session_live_after_metadata_has_been_remov
         reason => panic!("native unlink Error: {reason:?}"),
     };
     let value = native.value();
-    let actual = json!({"ok":false,"fileExists":std::path::Path::new(&encode_node_utf8(&file)).exists(),"metadataExists":read_session_metadata(&db,&file).unwrap().is_some(),"disposed":context.cwd().is_err(),"error":{
+    let actual = json!({"ok":false,"fileExists":exists_sync(&file),"metadataExists":read_session_metadata(&db,&file).unwrap().is_some(),"disposed":context.cwd().is_err(),"error":{
         "name":native.name,"message":native.message.units(),"code":value.get("code"),"errno":value.get("errno"),"syscall":value.get("syscall"),"path":value.get("path").unwrap().as_string().unwrap().units()
     }});
     assert_eq!(actual, expected);
@@ -1294,7 +1295,7 @@ async fn prepared_relocation_keeps_the_transcript_in_place_until_activation() {
     assert_eq!(session_manager_cwd, target_cwd);
     assert!(has_cwd_note, "activation appends a cwd_changed entry");
     let active_session_file = session.session_file().expect("active session file");
-    assert!(std::path::Path::new(&encode_node_utf8(&active_session_file)).exists());
+    assert!(exists_sync(&active_session_file));
 }
 
 #[tokio::test]

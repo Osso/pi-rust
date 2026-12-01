@@ -9,9 +9,10 @@ use pi_coding_agent::core::detached_job_cleanup::{
     DetachedJobCleanupOptions, cleanup_detached_job_artifacts, run_detached_job_artifact_cleanup,
 };
 use pi_coding_agent::core::session_control_db::bootstrap_multi_agent_agent;
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::{
     js_json as json,
-    js_json::{JsString, JsValue as Value, encode_node_utf8},
+    js_json::{JsString, JsValue as Value},
 };
 use tempfile::TempDir;
 
@@ -513,7 +514,7 @@ fn reports_quarantine_paths_and_removes_them_on_success() {
     let paths = quarantined.lock().expect("quarantine");
     assert_eq!(paths.len(), 1);
     assert!(paths[0].contains(".cleanup-pyrun_quarantine-"));
-    assert!(!std::path::Path::new(&encode_node_utf8(&paths[0])).exists());
+    assert!(!exists_sync(&paths[0]));
 }
 
 #[test]

@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 use pi_ai::request::CallbackError;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_error::NativeNodeError;
+use pi_js_compat::node_fs::exists_sync;
 use rusqlite::Connection;
 
 use crate::core::detached_job_cleanup::read_linux_process_references;
@@ -62,7 +63,7 @@ pub async fn archive_idle_session_transcripts(
     options: IdleSessionArchiveOptions,
 ) -> Result<IdleSessionArchiveResult, CallbackError> {
     let root = archive_root(&options)?;
-    if !exists(&root) {
+    if !exists_sync(&root) {
         return Ok(IdleSessionArchiveResult::default());
     }
     let compromised = Arc::new(Mutex::new(None::<LockError>));
@@ -76,7 +77,7 @@ pub async fn archive_idle_session_transcripts(
     let guard = match crate::utils::lockfile::acquire(Path::new(&encode_node_utf8(&root)), &lock_options).await {
         Ok(guard) => guard,
         Err(error) if error.code == LockErrorCode::Locked => return Ok(IdleSessionArchiveResult::default()),
-        Err(error) if !exists(&root) && error.message.contains("No such file or directory") => {
+        Err(error) if !exists_sync(&root) && error.message.contains("No such file or directory") => {
             return Ok(IdleSessionArchiveResult::default());
         }
         Err(error) => return Err(CallbackError::new(error.message)),
@@ -181,7 +182,7 @@ fn archive_pass(
     assert_claim: &ClaimCheck,
 ) -> Result<IdleSessionArchiveResult, CallbackError> {
     let mut result = IdleSessionArchiveResult::default();
-    if !exists(root) {
+    if !exists_sync(root) {
         return Ok(result);
     }
     let Some(references) = read_linux_process_references().map_err(CallbackError::from)? else {
@@ -216,10 +217,6 @@ fn archive_pass(
 
 fn node_io(error: std::io::Error, syscall: &str, path: &JsString) -> CallbackError {
     NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(&error, syscall, path)).into()
-}
-
-fn exists(path: &JsString) -> bool {
-    Path::new(&encode_node_utf8(path)).exists()
 }
 
 fn realpath(path: &JsString) -> Result<JsString, CallbackError> {
@@ -341,7 +338,7 @@ fn archive_transcript(
     {
         return Ok(false);
     }
-    if exists(&archive) {
+    if exists_sync(&archive) {
         return recover_published_archive(db, path, &before, assert_claim);
     }
     if mtime_ms(&before) >= cutoff {

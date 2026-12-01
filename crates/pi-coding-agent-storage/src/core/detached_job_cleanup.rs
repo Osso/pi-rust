@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::{
     js_format,
     js_json::{JsString, encode_node_utf8},
@@ -350,7 +351,7 @@ fn remove_quarantined_directory_if_unreferenced(
 }
 
 fn restore_quarantined_directory(quarantine: &JsString, directory: &JsString, errors: &mut Vec<JsString>) {
-    if !Path::new(&encode_node_utf8(quarantine)).exists() || Path::new(&encode_node_utf8(directory)).exists() {
+    if !exists_sync(quarantine) || exists_sync(directory) {
         return;
     }
     if let Err(error) = fs::rename(encode_node_utf8(quarantine), encode_node_utf8(directory)) {
@@ -439,7 +440,7 @@ fn is_expired_row_without_output_directory(agent: &AgentSnapshot, expired_at: f6
     if !output_path.starts_with("/") || !updated_at.is_finite() || updated_at > expired_at {
         return false;
     }
-    !Path::new(&encode_node_utf8(&node_dirname(&output_path))).exists()
+    !exists_sync(&node_dirname(&output_path))
 }
 
 struct OrphanJobPolicy {

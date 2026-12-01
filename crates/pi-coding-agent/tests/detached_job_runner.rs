@@ -1,6 +1,7 @@
 //! `core/detached-job-runner.ts` behavioral tests.
 
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use std::fs;
 use std::sync::Arc;
 
@@ -267,13 +268,13 @@ fn reserves_distinct_jobs_without_reusing_retained_artifact_directories() {
     assert_ne!(first.artifacts.directory, retained.directory);
     assert_ne!(first.artifacts.directory, second.artifacts.directory);
     assert_ne!(first.artifacts.output_path, second.artifacts.output_path);
-    assert!(std::path::Path::new(&encode_node_utf8(&first.artifacts.directory)).exists());
-    assert!(std::path::Path::new(&encode_node_utf8(&second.artifacts.directory)).exists());
+    assert!(exists_sync(&first.artifacts.directory));
+    assert!(exists_sync(&second.artifacts.directory));
     assert_eq!(
         fs::read_to_string(&marker_path).expect("marker"),
         "preserve this evidence"
     );
-    assert!(std::path::Path::new(&encode_node_utf8(&retained.directory)).exists());
+    assert!(exists_sync(&retained.directory));
 }
 
 #[test]

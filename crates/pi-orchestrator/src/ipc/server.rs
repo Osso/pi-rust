@@ -2,6 +2,7 @@
 use super::protocol::{encode_message, error_response, parse_request_line, parse_rpc_client_message};
 use pi_ai::request::BoxFuture;
 use pi_js_compat::js_json as json;
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::{
     js_format,
     js_json::{JsString, JsValue as Value, encode_node_utf8},
@@ -82,7 +83,7 @@ pub async fn start_ipc_server(path: &JsString, handler: Arc<dyn IpcRequestHandle
 }
 
 async fn remove_stale_socket(path: &JsString) -> Result<(), JsString> {
-    if !std::path::Path::new(&encode_node_utf8(path)).exists() {
+    if !exists_sync(path) {
         return Ok(());
     }
     match UnixStream::connect(encode_node_utf8(path)).await {

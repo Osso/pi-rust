@@ -2,6 +2,7 @@
 
 use pi_ai::request::CallbackError;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use std::collections::BTreeMap;
 use std::io::Write;
 
@@ -56,7 +57,7 @@ pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError
     if crate::core::external_session_importer::is_external_session_alias(&session.as_str().into()) {
         let path = resolve_path(&session, &cwd, &PathInputOptions::default())
             .map_err(|error| CallbackError::from(error.message().clone()))?;
-        if !std::path::Path::new(&encode_node_utf8(&path)).exists() {
+        if !exists_sync(&path) {
             return Err(CallbackError::from(
                 "External session aliases are not supported by read-only terminal export",
             ));

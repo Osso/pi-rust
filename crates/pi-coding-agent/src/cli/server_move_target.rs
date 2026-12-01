@@ -3,10 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
+use pi_js_compat::node_fs::exists_sync;
 
 use crate::cli::server_command::CommandContext;
 use crate::cli::server_move_folder::{MoveError, folder_plan_from_frame, is_directory, prepare_folder, target_folder};
@@ -115,7 +115,7 @@ fn target_path_for(file: &MovedFile) -> Result<JsString, JsString> {
     let directory = session_dir_for(&file.metadata.cwd)?;
     let named = crate::utils::paths::node_join(&directory, crate::utils::paths::node_basename(&file.source_path));
     let aliases = plain_and_archived(&named);
-    if !Path::new(&encode_node_utf8(&aliases.0)).exists() && !Path::new(&encode_node_utf8(&aliases.1)).exists() {
+    if !exists_sync(&aliases.0) && !exists_sync(&aliases.1) {
         return Ok(named);
     }
     let timestamp = crate::utils::iso_time::now_iso_string().replace([':', '.'], "-");

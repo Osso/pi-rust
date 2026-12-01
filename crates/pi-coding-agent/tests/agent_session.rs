@@ -42,6 +42,7 @@ use crate::shared_oracle as tools_oracle;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
+use pi_js_compat::node_fs::exists_sync;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -4990,7 +4991,7 @@ async fn update_compaction_summary_returns_the_persistence_error() {
             manager.get_session_file().expect("persisted session file").to_owned(),
         )
     };
-    if std::path::Path::new(&encode_node_utf8(&session_file)).exists() {
+    if exists_sync(&session_file) {
         std::fs::remove_file(encode_node_utf8(&session_file)).expect("remove session file");
     }
     std::fs::create_dir(encode_node_utf8(&session_file)).expect("replace with directory");

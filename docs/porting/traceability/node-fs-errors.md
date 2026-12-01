@@ -22,6 +22,7 @@ Rust: `crates/pi-js-compat/src/node_fs.rs`. Pure compatibility prerequisite for 
 
 | Public API / branch | Behavioral proof |
 |---|---|
+| `exists_sync`: shared synchronous existence probe; Node UTF-8 path encoding, false on lookup errors | `node_fs_errors::exists_sync_checks_node_encoded_paths_and_follows_symlinks`: files, directories, lone UTF-16 units, symlinks, missing paths and NUL |
 | `NodeFsError`, `node_fs_error_record`: Error name, message, negative Unix errno, code, syscall, optional path | `pi-js-compat/tests/node_fs_errors.rs::real_filesystem_messages_and_own_metadata_match_node`: 13 actual filesystem cases, exact message and complete own metadata (stack excluded from comparison) |
 | `NodeFsError::console_message`: uncaught Error line and own-property block, optional spawnargs, inspect quoting/layout | `pi-evals/tests/run_evals.rs`: Node ENOTDIR/EACCES and spawnSync ENOENT differentials; `node_fs_errors.rs::console_messages_match_node_inspection`: Node inspect comparison for quotes, controls and array truncation |
 | `node_fs_error`: message projection | Same corpus: missing-parent write/read, directory write/read, ENOTDIR write/read, EEXIST mkdir, symlink-loop read |

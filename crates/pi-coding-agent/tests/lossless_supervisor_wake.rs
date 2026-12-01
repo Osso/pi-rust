@@ -1,7 +1,8 @@
 use pi_coding_agent::supervisor::request_wake::{
     SupervisorRequestWakeServer, get_supervisor_request_socket_path, notify_supervisor_request,
 };
-use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::js_json::JsString;
+use pi_js_compat::node_fs::exists_sync;
 
 #[tokio::test]
 async fn wake_socket_retains_raw_path_until_bind_and_connect() {
@@ -24,5 +25,5 @@ async fn wake_socket_retains_raw_path_until_bind_and_connect() {
     .unwrap();
     assert!(server.current_generation() > observed);
     server.close().await.unwrap();
-    assert!(!std::path::Path::new(&encode_node_utf8(&socket)).exists());
+    assert!(!exists_sync(&socket));
 }

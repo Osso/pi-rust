@@ -9,6 +9,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 
 use pi_ai::request::{BoxFuture, CallbackError};
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::{
     js_format,
     js_json::{JsString, JsValue, encode_node_utf8, parse_lossless},
@@ -58,7 +59,7 @@ pub fn inline_extension_name(extension_path: &JsString) -> Option<JsString> {
 /// Reads a prompt option that may be a file path or literal text.
 pub fn resolve_prompt_input(input: Option<&JsString>, description: &str) -> Option<JsString> {
     let input = input.filter(|value| !value.is_empty())?;
-    if !path_exists(input) {
+    if !exists_sync(input) {
         return Some(input.to_owned());
     }
 
@@ -299,11 +300,6 @@ fn list_ancestor_dirs(cwd: &JsString) -> Vec<JsString> {
     }
     ancestor_dirs.reverse();
     ancestor_dirs
-}
-
-/// Native path identity is encoded only for the filesystem operation.
-fn path_exists(path: &JsString) -> bool {
-    Path::new(&encode_node_utf8(path)).exists()
 }
 
 fn read_text_file(path: &JsString) -> std::io::Result<JsString> {
@@ -999,7 +995,7 @@ impl DefaultResourceLoader {
                 continue;
             }
             let resolved = self.resolve_resource_path(path)?;
-            if !path_exists(&resolved) {
+            if !exists_sync(&resolved) {
                 extensions_result
                     .errors
                     .push(crate::core::extensions::types::ExtensionLoadError {
@@ -1092,7 +1088,7 @@ impl DefaultResourceLoader {
                 continue;
             }
             let resolved = self.resolve_resource_path(path)?;
-            if path_exists(&resolved) {
+            if exists_sync(&resolved) {
                 continue;
             }
             let already_reported = diagnostics
@@ -1607,7 +1603,7 @@ impl DefaultResourceLoader {
 
         for path in paths {
             let resolved = self.resolve_resource_path(path)?;
-            if !path_exists(&resolved) {
+            if !exists_sync(&resolved) {
                 diagnostics.push(ResourceDiagnostic {
                     diagnostic_type: ResourceDiagnosticType::Warning,
                     message: "theme path does not exist".into(),
@@ -1644,7 +1640,7 @@ impl DefaultResourceLoader {
     }
 
     fn load_themes_from_dir(&self, dir: &JsString, themes: &mut Vec<Theme>, diagnostics: &mut Vec<ResourceDiagnostic>) {
-        if !path_exists(dir) {
+        if !exists_sync(dir) {
             return;
         }
         let entries = match fs::read_dir(encode_node_utf8(dir)) {
@@ -1745,11 +1741,11 @@ impl DefaultResourceLoader {
 
     fn discover_system_prompt_file(&self) -> Option<JsString> {
         let project_path = node_join(node_join(&self.cwd, &package_config().config_dir_name), "SYSTEM.md");
-        if self.settings().is_project_trusted() && path_exists(&project_path) {
+        if self.settings().is_project_trusted() && exists_sync(&project_path) {
             return Some(project_path);
         }
         let global_path = node_join(&self.agent_dir, "SYSTEM.md");
-        if path_exists(&global_path) {
+        if exists_sync(&global_path) {
             return Some(global_path);
         }
         None
@@ -1760,11 +1756,11 @@ impl DefaultResourceLoader {
             node_join(&self.cwd, &package_config().config_dir_name),
             "APPEND_SYSTEM.md",
         );
-        if self.settings().is_project_trusted() && path_exists(&project_path) {
+        if self.settings().is_project_trusted() && exists_sync(&project_path) {
             return Some(project_path);
         }
         let global_path = node_join(&self.agent_dir, "APPEND_SYSTEM.md");
-        if path_exists(&global_path) {
+        if exists_sync(&global_path) {
             return Some(global_path);
         }
         None
@@ -1941,7 +1937,7 @@ fn map_skill_path(resource: &ResolvedResource, metadata_by_path: &mut IndexMap<J
         return resource.path.clone();
     }
     let skill_file = node_join(&resource.path, "SKILL.md");
-    if path_exists(&skill_file) {
+    if exists_sync(&skill_file) {
         metadata_by_path
             .entry(skill_file.clone())
             .or_insert_with(|| resource.metadata.clone());

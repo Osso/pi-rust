@@ -6,6 +6,7 @@
 
 use crate::utils::paths::node_join;
 use pi_js_compat::js_json::encode_node_utf8;
+use pi_js_compat::node_fs::exists_sync;
 use std::path::Path;
 
 use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value};
@@ -296,7 +297,7 @@ fn join(base: &JsString, segment: impl Into<JsString>) -> JsString {
 }
 
 fn read_settings(path: &JsString) -> Result<Map, RuleStoreError> {
-    if !Path::new(&encode_node_utf8(path)).exists() {
+    if !exists_sync(path) {
         return Ok(Map::new());
     }
     let content = std::fs::read(encode_node_utf8(path))

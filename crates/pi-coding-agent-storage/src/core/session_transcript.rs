@@ -1,11 +1,10 @@
 //! Frozen `session-transcript.ts`: archive-aware, non-mutating transcript reads.
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
-use std::path::Path;
 
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::node_error::NativeNodeError;
-use pi_js_compat::node_fs::{node_fs_error_record, node_path_argument_error};
+use pi_js_compat::node_fs::{exists_sync, node_fs_error_record, node_path_argument_error};
 mod errors;
 use errors::ZstdReadFailure;
 
@@ -18,16 +17,12 @@ pub fn is_session_transcript_file(path: impl Into<JsString>) -> bool {
 pub fn read_session_transcript_path(path: impl Into<JsString>) -> JsString {
     let path = path.into();
     let archived = path.clone() + ".zst";
-    let plain_exists = path_exists(&path);
-    if !plain_exists && path.ends_with(".jsonl") && path_exists(&archived) {
+    let plain_exists = exists_sync(&path);
+    if !plain_exists && path.ends_with(".jsonl") && exists_sync(&archived) {
         archived
     } else {
         path
     }
-}
-
-fn path_exists(path: &JsString) -> bool {
-    Path::new(&encode_node_utf8(path)).exists()
 }
 
 /// Byte stream; callers decode UTF-8 across read boundaries, never per chunk.
