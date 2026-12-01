@@ -4,7 +4,7 @@ use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, stringify_lossl
 
 use super::types::AgentToolResult;
 use crate::harness::utils::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES};
-use pi_ai::types::{TextContent, TextOrImageContent};
+use pi_ai::types::TextOrImageContent;
 
 const MAX_TOOL_RESULT_TEXT_BYTES: usize = DEFAULT_MAX_BYTES + 1024;
 const MAX_TOOL_RESULT_TEXT_LINES: usize = DEFAULT_MAX_LINES + 10;
@@ -17,26 +17,13 @@ pub fn is_tool_result_text_too_large(text: &JsString) -> bool {
 }
 
 pub(crate) fn cap_tool_result(mut result: AgentToolResult) -> AgentToolResult {
-    result.content = cap_tool_result_content(result.content);
+    for part in &mut result.content {
+        if let TextOrImageContent::Text(text) = part {
+            text.text = cap_tool_result_text(std::mem::take(&mut text.text));
+        }
+    }
     result.details = cap_tool_result_details(result.details);
     result
-}
-
-fn cap_tool_result_content(content: Vec<TextOrImageContent>) -> Vec<TextOrImageContent> {
-    content
-        .into_iter()
-        .map(|part| match part {
-            TextOrImageContent::Text(text) => {
-                let capped = cap_tool_result_text(&text.text);
-                if capped == text.text {
-                    TextOrImageContent::Text(text)
-                } else {
-                    TextOrImageContent::Text(TextContent { text: capped, ..text })
-                }
-            }
-            other => other,
-        })
-        .collect()
 }
 
 fn cap_tool_result_details(details: Option<JsValue>) -> Option<JsValue> {
@@ -46,7 +33,7 @@ fn cap_tool_result_details(details: Option<JsValue>) -> Option<JsValue> {
         return Some(details);
     }
 
-    let preview = cap_tool_result_text(&JsString::from(serialized));
+    let preview = cap_tool_result_text(JsString::from(serialized));
     Some(JsValue::object([
         ("truncated", JsValue::Bool(true)),
         (
@@ -58,9 +45,9 @@ fn cap_tool_result_details(details: Option<JsValue>) -> Option<JsValue> {
     ]))
 }
 
-fn cap_tool_result_text(text: &JsString) -> JsString {
-    if !is_tool_result_text_too_large(text) {
-        return text.clone();
+fn cap_tool_result_text(text: JsString) -> JsString {
+    if !is_tool_result_text_too_large(&text) {
+        return text;
     }
 
     let lines: Vec<_> = text.units().split(|unit| *unit == u16::from(b'\n')).collect();

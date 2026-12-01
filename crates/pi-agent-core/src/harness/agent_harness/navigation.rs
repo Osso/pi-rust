@@ -1,8 +1,8 @@
 use super::super::compaction::{self, CompactOptions, DEFAULT_COMPACTION_SETTINGS, GenerateBranchSummaryOptions};
-use super::super::messages::CustomMessageContent;
+use super::super::messages::{CustomMessageContent, join_text_blocks};
 use super::super::session::{CompactionAppendOptions, KnownSessionEntry, MoveSummary};
 use super::*;
-use pi_ai::types::{TextOrImageContent, UserContent};
+use pi_ai::types::UserContent;
 use pi_js_compat::js_format;
 
 impl<M: SessionMetadataValue> AgentHarness<M> {
@@ -281,26 +281,17 @@ fn navigation_target(
         }) => {
             let text = match &user.content {
                 UserContent::Text(text) => text.clone(),
-                UserContent::Blocks(blocks) => text_blocks(blocks),
+                UserContent::Blocks(blocks) => join_text_blocks(blocks),
             };
             (base.parent_id.clone(), Some(text))
         }
         Some(KnownSessionEntry::CustomMessage { base, content, .. }) => {
             let text = match content {
                 CustomMessageContent::Text(text) => text.clone(),
-                CustomMessageContent::Blocks(blocks) => text_blocks(blocks),
+                CustomMessageContent::Blocks(blocks) => join_text_blocks(blocks),
             };
             (base.parent_id.clone(), Some(text))
         }
         _ => (Some(target_id.clone()), None),
     }
-}
-fn text_blocks(blocks: &[TextOrImageContent]) -> JsString {
-    JsString::join(
-        blocks.iter().filter_map(|block| match block {
-            TextOrImageContent::Text(text) => Some(text.text.clone()),
-            _ => None,
-        }),
-        "",
-    )
 }

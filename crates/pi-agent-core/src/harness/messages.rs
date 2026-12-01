@@ -152,13 +152,22 @@ pub fn bash_execution_to_text(message: &BashExecutionMessage) -> JsString {
     text
 }
 
+pub(crate) fn join_text_blocks(blocks: &[TextOrImageContent]) -> JsString {
+    let mut units = Vec::new();
+    for block in blocks {
+        if let TextOrImageContent::Text(text) = block {
+            units.extend_from_slice(text.text.units());
+        }
+    }
+    JsString::from_utf16(units)
+}
+
 /// Map agent messages onto provider messages before an LLM request.
 pub fn convert_to_llm(messages: &[AgentMessage]) -> Result<Vec<Message>, AgentError> {
-    let converted = messages
+    messages
         .iter()
-        .map(convert_message_to_llm)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(converted.into_iter().flatten().collect())
+        .filter_map(|message| convert_message_to_llm(message).transpose())
+        .collect()
 }
 
 fn convert_message_to_llm(message: &AgentMessage) -> Result<Option<Message>, AgentError> {

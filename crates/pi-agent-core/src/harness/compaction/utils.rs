@@ -1,11 +1,12 @@
 //! Port of `packages/agent-core/src/harness/compaction/utils.ts`.
 
 use indexmap::IndexSet;
-use pi_ai::types::{AssistantContent, AssistantMessage, Message, StopReason, TextOrImageContent, UserContent};
+use pi_ai::types::{AssistantContent, AssistantMessage, Message, StopReason, UserContent};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue as Value};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 
 use crate::agent::AgentMessage;
+use crate::harness::messages::join_text_blocks;
 
 const TOOL_CALL_ARGUMENT_MAX_CHARS: usize = 1000;
 const TOOL_RESULT_MAX_CHARS: usize = 2000;
@@ -182,7 +183,7 @@ fn serialize_conversation_inner(
             Message::User(user) => {
                 let content = match &user.content {
                     UserContent::Text(text) => text.clone(),
-                    UserContent::Blocks(blocks) => text_blocks(blocks),
+                    UserContent::Blocks(blocks) => join_text_blocks(blocks),
                 };
                 if !content.is_empty() {
                     parts.push(JsString::join([JsString::from("[User]: "), content], ""));
@@ -192,7 +193,7 @@ fn serialize_conversation_inner(
                 serialize_assistant_message(&assistant.content, serialize_argument, assistant_text, &mut parts);
             }
             Message::ToolResult(result) => {
-                let content = text_blocks(&result.content);
+                let content = join_text_blocks(&result.content);
                 if !content.is_empty() {
                     parts.push(JsString::join(
                         [
@@ -207,16 +208,6 @@ fn serialize_conversation_inner(
     }
 
     JsString::join(parts, "\n\n")
-}
-
-fn text_blocks(blocks: &[TextOrImageContent]) -> JsString {
-    JsString::join(
-        blocks.iter().filter_map(|block| match block {
-            TextOrImageContent::Text(text) => Some(&text.text),
-            TextOrImageContent::Image(_) => None,
-        }),
-        "",
-    )
 }
 
 fn serialize_assistant_message(
