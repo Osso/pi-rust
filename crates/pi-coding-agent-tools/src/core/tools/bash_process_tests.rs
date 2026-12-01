@@ -95,18 +95,10 @@ async fn failed_preaborted_detach_activation_returns_before_reading_completion()
     child.wait().unwrap();
 
     writer_result.expect("completion fixture writer completes");
-    let error_message = match result {
-        Err(error) => error.message.to_utf8().unwrap(),
-        Ok(completion) => panic!(
-            "failed activation must precede completion, got exit_code={:?}, detached={:?}",
-            completion.exit_code, completion.detached
-        ),
-    };
-    assert!(
-        error_message.starts_with("ENOTDIR: not a directory, mkdir '")
-            && error_message.ends_with("artifact-root-file/detached-jobs/session/job'"),
-        "{error_message}"
-    );
+    let error = result.err().expect("failed activation must precede completion");
+    let job_path = artifact_root_file.join("detached-jobs/session/job");
+    let expected = format!("ENOTDIR: not a directory, mkdir '{}'", job_path.display());
+    assert_eq!(error.message.to_utf8().unwrap(), expected);
     assert_eq!(
         std::fs::read(&completion_path).unwrap(),
         br#"{"timedOut":false,"exitCode":0,"signal":null}"#
