@@ -217,10 +217,10 @@ fn register_interface_extensions(registry: &mut ExtensionRegistry, options: &Sma
 }
 
 fn register_session_extensions(registry: &mut ExtensionRegistry, options: &SmallExtensionsOptions) {
-    let supervisor_due_tasks = supervisor_session::due_tasks::DueTaskOptions {
-        fetch: options.fetch.clone().unwrap_or_else(pi_ai::http::default_fetch),
-        ..Default::default()
-    };
+    let mut supervisor_due_tasks = supervisor_session::due_tasks::DueTaskOptions::default();
+    if let Some(fetch) = &options.fetch {
+        supervisor_due_tasks.fetch = Arc::clone(fetch);
+    }
     registry.register("<first-party:supervisor-session>", {
         Arc::new(move |pi| {
             let result = supervisor_session::supervisor_session_extension(pi, supervisor_due_tasks.clone());

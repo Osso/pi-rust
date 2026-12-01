@@ -46,3 +46,7 @@ Delta audit 2026-11-29: session-verify warnings give debug-log guidance only, no
 Delta audit 2026-11-29: provider account selection rejects an account whose credential file holds no usable login (no reset time) and serves the next account, logging the frozen debug line (3464428b0). Proof: `claude_bridge_selection_skips_an_account_whose_login_was_cleared`.
 
 Bug hunt 2026-11-29: stream output and usage clock use integer `Date.now()` milliseconds.
+
+At `0da55c1d3`, `claude-usage.ts::createUsageRuntime` defaults to `globalThis.fetch`.
+Rust's `UsageRuntime::default` uses the [shared request-time dispatcher](http-dispatcher.md#bundled-extension-requests)
+for usage reports and subscription capacity checks.

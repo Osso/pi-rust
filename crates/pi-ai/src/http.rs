@@ -33,7 +33,7 @@ fn default_fetch_slot() -> &'static RwLock<Arc<dyn Fetch>> {
     })
 }
 
-/// Process-wide default HTTP authority; explicit per-request Fetch overrides are separate.
+/// Snapshot of the currently installed default HTTP client.
 pub fn default_fetch() -> Arc<dyn Fetch> {
     Arc::clone(
         &default_fetch_slot()
@@ -42,11 +42,30 @@ pub fn default_fetch() -> Arc<dyn Fetch> {
     )
 }
 
-/// Installs the dispatcher used by subsequent default provider requests.
+/// Installs the dispatcher used by subsequent default requests.
 pub fn install_default_fetch(fetch: Arc<dyn Fetch>) {
     *default_fetch_slot()
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = fetch;
+}
+
+/// A handle like `globalThis.fetch`: each request uses the dispatcher installed
+/// at the time of the call, even if the handle was saved during startup.
+pub fn global_fetch() -> Arc<dyn Fetch> {
+    Arc::new(GlobalFetch)
+}
+
+struct GlobalFetch;
+
+impl Fetch for GlobalFetch {
+    fn fetch(
+        &self,
+        request: HttpRequest,
+        signal: Option<AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        let fetch = default_fetch();
+        Box::pin(async move { fetch.fetch(request, signal).await })
+    }
 }
 
 /// Send a request through reqwest, optionally through `proxy`.

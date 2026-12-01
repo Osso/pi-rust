@@ -7,7 +7,10 @@ use oracle::TsOracle;
 
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use std::collections::{HashMap, VecDeque};
+use std::path::Path;
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bundled::{Harness, HarnessOptions, StubFetch, test_model};
 use pi_ai::auth::AuthError;
@@ -20,6 +23,9 @@ use pi_coding_agent::core::extensions::types::{CustomMessageContent, ExtensionAp
 use pi_coding_agent::core::extensions::{Extension, ExtensionRuntime, create_extension_runtime};
 use pi_js_compat::base64::buffer_to_base64;
 use serde_json::{Map, Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
 
 const USAGE_REPIN_SOURCE: &str = "packages/coding-agent/extensions/codex-usage/src/index.ts";
 
@@ -1440,6 +1446,154 @@ async fn usage_deepseek_reports_a_failed_openrouter_key_request_without_waiting_
     let report = text.to_utf8().unwrap();
     assert!(
         report.contains("error: OpenRouter usage request failed (503): busy"),
+        "{report}"
+    );
+}
+
+const STALLED_RESPONSE_BOUND: Duration = Duration::from_secs(3);
+
+async fn receive_loopback_request(listener: TcpListener, request_line: &str) -> TcpStream {
+    let (mut stream, _) = listener.accept().await.unwrap();
+    let mut reader = BufReader::new(&mut stream);
+    let mut headers = String::new();
+    while !headers.ends_with("\r\n\r\n") {
+        let received = reader.read_line(&mut headers).await.unwrap();
+        assert_ne!(received, 0, "client closed before sending complete headers");
+    }
+    assert_eq!(headers.lines().next(), Some(request_line));
+    stream
+}
+
+fn spawn_usage_with_proxy(root: &Path, proxy_url: &str) -> tokio::process::Child {
+    let agent_dir = root.join("agent");
+    std::fs::create_dir(&agent_dir).unwrap();
+    let token = token_with_claims(json!({"https://api.openai.com/auth": {"chatgpt_account_id": "acct_123"}}));
+    let credentials = JsValue::Object(auth(&token).unwrap());
+    std::fs::write(
+        agent_dir.join("auth.json"),
+        pi_js_compat::js_json::stringify_lossless(&credentials),
+    )
+    .unwrap();
+    std::fs::write(
+        agent_dir.join("settings.json"),
+        json!({"httpIdleTimeoutMs": 500}).to_string(),
+    )
+    .unwrap();
+    tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args([
+            "--mode",
+            "json",
+            "--offline",
+            "--no-session",
+            "--no-supervisor",
+            "--provider",
+            "openai-codex",
+            "--model",
+            "gpt-5.5",
+            "/usage",
+        ])
+        .current_dir(root)
+        .env("PI_CODING_AGENT_DIR", agent_dir)
+        .env("PI_CODING_AGENT_STATE_DIR", root.join("state"))
+        .env("https_proxy", proxy_url)
+        .env("no_proxy", "")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn bundled_usage_uses_the_runtime_http_idle_timeout() {
+    let proxy = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let mut output = Box::pin(spawn_usage_with_proxy(root.path(), &proxy_url).wait_with_output());
+    let connect = receive_loopback_request(proxy, "CONNECT chatgpt.com:443 HTTP/1.1");
+    let socket = tokio::select! {
+        early = &mut output => panic!("pi exited before the usage request reached the proxy: {early:?}"),
+        connected = timeout(Duration::from_secs(10), connect) => connected.expect("pi must reach the usage proxy"),
+    };
+
+    // Keep the proxy connected without sending response headers.
+    let output = timeout(STALLED_RESPONSE_BOUND, output)
+        .await
+        .expect("/usage must stop waiting for headers after the configured 500 ms idle timeout")
+        .unwrap();
+    drop(socket);
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line == "Extension error (command:usage): fetch failed"),
+        "{stderr}"
+    );
+}
+
+struct CommandCodeLoopbackFetch {
+    endpoint: String,
+    fetch: Arc<dyn Fetch>,
+}
+
+impl Fetch for CommandCodeLoopbackFetch {
+    fn fetch(
+        &self,
+        mut request: HttpRequest,
+        signal: Option<pi_js_compat::abort::AbortSignal>,
+    ) -> FetchFuture<'_, Result<HttpResponse, CallbackError>> {
+        assert_eq!(request.url, "https://api.commandcode.ai/alpha/whoami");
+        request.url = self.endpoint.clone();
+        self.fetch.fetch(request, signal)
+    }
+}
+
+#[tokio::test]
+async fn usage_deepseek_reports_command_code_status_without_waiting_for_the_error_body() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let fetch = Arc::new(CommandCodeLoopbackFetch {
+        endpoint: format!("http://{}/alpha/whoami", listener.local_addr().unwrap()),
+        fetch: pi_ai::http::fetch_with_options(Default::default()).unwrap(),
+    });
+    let runtime = create_extension_runtime();
+    let extension = load_with_fetch(&runtime, fetch, None).await;
+    let mut options = HarnessOptions::new("/repo");
+    options.auth = api_key_auth(&[("commandcode", "command-key")]);
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let handler = extension.read().commands["usage"].handler.clone();
+
+    let serve = async {
+        let mut socket = receive_loopback_request(listener, "GET /alpha/whoami HTTP/1.1").await;
+        socket
+            .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 32\r\n\r\npartial")
+            .await
+            .unwrap();
+        socket
+    };
+    let mut report = handler("deepseek".into(), harness.command_context());
+    let socket = tokio::select! {
+        early = &mut report => panic!("usage returned before the fixture sent the 503 response: {early:?}"),
+        sent = timeout(STALLED_RESPONSE_BOUND, serve) => sent.expect("Command Code usage must reach the server"),
+    };
+    timeout(STALLED_RESPONSE_BOUND, report)
+        .await
+        .expect("the Command Code row must settle with the HTTP status while the error body is stalled")
+        .expect("DeepSeek report");
+    drop(socket);
+
+    let messages = harness.actions.messages.lock().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].custom_type, "usage-deepseek");
+    let CustomMessageContent::Text(text) = &messages[0].content else {
+        panic!("text report expected");
+    };
+    let report = text.to_utf8().unwrap();
+    assert!(
+        report.lines().any(
+            |line| line.contains("commandcode") && line.ends_with("error: Command Code usage request failed (503)")
+        ),
         "{report}"
     );
 }

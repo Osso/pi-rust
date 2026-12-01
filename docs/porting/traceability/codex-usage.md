@@ -34,8 +34,8 @@ Source: `packages/coding-agent/extensions/codex-usage/src/index.ts`. Rust:
 
 - `crypto.randomUUID()` is `pi_ai::utils::uuid::random_uuid()`; both are random
   UUIDv4 values and are normalized in the differential.
-- HTTP goes through `pi_ai::request::Fetch`; the extension factory accepts an
-  injected fetch, defaulting to `pi_ai::http::default_fetch`.
+- HTTP goes through `pi_ai::request::Fetch`. Explicit test or embedding overrides
+  stay fixed; the [default follows the dispatcher per request](http-dispatcher.md#bundled-extension-requests).
 
 ## Q18 missing reset-credit DRIFT
 
@@ -155,3 +155,11 @@ Delta audit 2026-11-29: a token payload that is not a JSON object reports `Inval
 
 Bug hunt 2026-11-29: (1) OpenRouter key/credits and Command Code credits/subscription reads fail fast like `Promise.all` (`try_join!`). Proof: `usage_deepseek_reports_a_failed_openrouter_key_request_without_waiting_for_credits`. (2) The admin key file is read with lossy UTF-8 decoding and JS `trim()` (removing U+FEFF), and other read failures use the Node `readFile` text. Proof: `usage_openai_scope_reads_account_and_admin_keys_for_platform_spend` (BOM key).
 - Bug-hunt fix (w39): an empty Command Code `org.id` sends no `orgId` selector (JS truthiness). Test `usage_deepseek_omits_an_empty_command_code_org_id`.
+
+## Current pin `0da55c1d3`: Command Code error status
+
+`deepseek-usage.ts::readCommandCodeUsage` checks `response.ok` before reading JSON;
+`deepseek::parse_usage_response` now reports that status without reading the error
+body. Other pool providers still read their error bodies for details.
+`usage_deepseek_reports_command_code_status_without_waiting_for_the_error_body`
+keeps a local 503 response body incomplete and checks the Command Code report row.

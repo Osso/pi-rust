@@ -34,3 +34,7 @@ The earlier broad verification at `cc5a1cb42` is historical. For this re-pin, `c
 The extension has focused Rust behavior tests rather than one full TypeScript extension oracle. Due-task HTTP tests bind a local server and inject the existing Fetch implementation; no live tracker or credentials are used. Extension-level TUI cancellation and remote `inspect_session` dispatch pass their focused tests. The shared ask-question panel and bidirectional relay protocol retain their own test coverage.
 
 Bug hunt 2026-11-29: a token read failure reports the Node `readFileSync` text (for example `ENOENT: no such file or directory, open ...`). Proof: `missing_token_reports_the_node_open_error`.
+
+At `0da55c1d3`, `DueTaskDelivery::request` uses global `fetch` for each poll and
+acknowledgement. Rust uses the [shared request-time dispatcher](http-dispatcher.md#bundled-extension-requests)
+for both operations when no fetch override is set.

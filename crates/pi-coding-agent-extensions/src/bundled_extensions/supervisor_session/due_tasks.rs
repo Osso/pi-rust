@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use indexmap::IndexMap;
-use pi_ai::http::default_fetch;
+use pi_ai::http::global_fetch;
 use pi_ai::request::{Fetch, HttpRequest, HttpResponse, header_value, read_body_text};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
@@ -36,7 +36,7 @@ impl Default for DueTaskOptions {
     fn default() -> Self {
         Self {
             interval_ms: DEFAULT_INTERVAL_MS,
-            fetch: default_fetch(),
+            fetch: global_fetch(),
             read_token: Arc::new(read_llm_tasks_token),
         }
     }

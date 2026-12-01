@@ -25,3 +25,19 @@ Parent decision 2026-10-25 supersedes the earlier injection-only deviation: conf
 
 Bug hunt 2026-11-30: `pi-ai/src/http/environment_proxy.rs` (EnvHttpProxyAgent NO_PROXY) follows the pinned undici `#parseNoProxy`/`#shouldProxy`: a bare `*` entry anywhere in the list bypasses all hosts (port-scoped `*:80` only that port), `*.example.com` excludes the apex, and trailing root-label dots on the target and entries are dropped. Proof: `environment_proxy::tests::matches_pinned_undici_no_proxy_semantics`.
 - w26 re-check: NO_PROXY `*` anywhere in the list, `*.host` subdomain-only and trailing-dot hosts already follow pinned Undici `#shouldProxy`/`#parseNoProxy` (`pi-ai/src/http/environment_proxy.rs`).
+
+## Bundled extension requests
+
+At `0da55c1d3`, `main.ts` replaces the bootstrap dispatcher after loading runtime
+settings. Codex usage and Supervisor due-task requests call global `fetch`; the
+Claude bridge usage runtime also obtains global `fetch`. The pinned Undici fetch
+uses the installed dispatcher even when the function was saved earlier.
+
+Rust's Codex usage, Supervisor due-task delivery, and Claude bridge usage now
+share `pi_ai::http::global_fetch()`. The handle selects the installed client for
+each request. Explicit overrides and the configured client handles returned to
+other callers are unchanged.
+
+`bundled_usage_uses_the_runtime_http_idle_timeout` runs `/usage` through the real
+CLI with a 500 ms setting and a loopback HTTP proxy that withholds CONNECT
+response headers. It checks the command error before releasing the socket.

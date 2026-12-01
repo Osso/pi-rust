@@ -4,7 +4,7 @@ Preserve frozen `core/http-dispatcher.ts` behavior through one [HTTP authority](
 
 ## What it must do
 
-- [x] Installing a dispatcher changes subsequent default provider traffic, not only a returned client handle.
+- [x] Installing a dispatcher changes subsequent default provider and bundled extension traffic, including requests from extensions loaded before reconfiguration.
 - [x] A global settings proxy reaches real provider requests through the process-env overlay.
 - [x] Reconfiguration replaces the installed idle timeout; zero disables it.
 - [x] Explicit per-request Fetch overrides remain independent.
@@ -23,6 +23,7 @@ Preserve frozen `core/http-dispatcher.ts` behavior through one [HTTP authority](
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/http_dispatcher.rs`: isolated-process real provider/proxy and reconfigured-default idle timeout; existing timeout and helper tests.
+- `crates/pi-coding-agent/tests/codex_usage_extension.rs`: the bundled `/usage` command uses the runtime idle timeout for a loopback proxy.
 
 ## Known gaps (current cycle)
 
