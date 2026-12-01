@@ -1,6 +1,3 @@
-#[path = "support/sdk_error_http.rs"]
-mod sdk_error_http;
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,6 +12,8 @@ use pi_ai::types::{
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
+
+use super::google_api::sdk_error_http;
 
 const BASE_URL: &str = "https://api.mistral.ai";
 

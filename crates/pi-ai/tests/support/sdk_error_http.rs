@@ -4,7 +4,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-pub(super) async fn serve_error_once(status: &str, headers: &[(&str, &str)], body: &str) -> (String, JoinHandle<()>) {
+pub(crate) async fn serve_error_once(status: &str, headers: &[(&str, &str)], body: &str) -> (String, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind error server");
     let base_url = format!("http://{}", listener.local_addr().expect("error server address"));
     let mut response = format!(

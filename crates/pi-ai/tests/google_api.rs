@@ -3,7 +3,7 @@
 #[path = "support/google_fetch.rs"]
 mod google_fetch;
 #[path = "support/sdk_error_http.rs"]
-mod sdk_error_http;
+pub(super) mod sdk_error_http;
 
 use std::sync::Arc;
 use std::time::Duration;
