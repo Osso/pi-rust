@@ -2738,7 +2738,7 @@ impl DefaultPackageManager {
             JsString::from("0"),
             JsString::from("--json"),
         ])?;
-        let Ok(JsValue::Array(entries)) = js_json::parse_lossless(&output) else {
+        let Ok(JsValue::Array(ref entries)) = js_json::parse_lossless(&output) else {
             return Ok(None);
         };
         for entry in entries {
