@@ -14,6 +14,10 @@ Status: **done** for the pinned CLI contract. Prior-pin proof: [Q3 proof and nat
 
 The pinned source uses `parseRpcClientMessage` for one-shot and streamed RPC input. One-shot `extension_ui_response` is rejected; invalid stream frames are written to stderr and skipped. Native parser and CLI paths are updated. **VERIFIED (Node v26.11.1):** `cargo test -p pi-orchestrator --test cli` passes 5/5, including one-shot validation and invalid-stream-frame continuation; `cli_serve_process` passes 2/2 with one ignored child helper. Exact package-version output is `1.0.0`.
 
+## Parity fix at `0da55c1d3`
+
+- `parity_unknown_command_prints_diagnostic_before_usage` checks exit 1 and exact merged output for `stats`. The native CLI flushes the stderr diagnostic before it writes usage to stdout.
+
 ## Explicit proof gaps
 - Process-global CLI serve and error behavior is now proved in cli_serve_process.rs; the only ignored function is its parent-invoked child helper.
 

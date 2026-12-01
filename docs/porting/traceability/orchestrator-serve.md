@@ -18,6 +18,10 @@ Status: **done**, whole-module audit completed 2026-10-25 under the lighter-proo
 
 The previous enabled-path and direct-normal-signal proof blockers are closed. No production serve discrepancy was found in this audit.
 
+## Parity fix at `0da55c1d3`
+
+- `parity_serve_creates_normalized_socket_parent` verifies that startup resolves `link/..` lexically before creating the socket parent. The socket serves IPC, and `instances.json` is in the normalized directory, not the directory reached by following the symlink.
+
 ## Discrepancies / gaps
 
 - DISCREPANCY (preserved frozen behavior): shutdown rejection stops later cleanup rather than retrying it; startup rejection closes IPC/removes its socket but does not run supervisor.shutdown or radius.stop. No new recovery path is added.

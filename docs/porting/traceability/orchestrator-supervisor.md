@@ -22,6 +22,10 @@ VERIFIED — source pin `e731bb033` stores every open RPC stream's dialog handle
 
 VERIFIED — Rust stores the open-stream handlers and removes the matching handler on close. The native dialog-routing test proves that the newest stream receives dialogs and that closing it restores the remaining stream. The cleanup regression proves that a failed Radius disconnect still disposes the child and stops the instance. `cargo test --offline -p pi-orchestrator --test supervisor` passed 9/9; `cargo test --offline -p pi-orchestrator --test runtime_services` passed 2/2. `cargo check`, Clippy, formatting, diff check, and source inventory also passed.
 
+## Parity fix at `0da55c1d3`
+
+- `parity_unexpected_exit_logs_radius_http_error_class` uses an owned RPC child and an injected Radius HTTP 503. It checks the exact stderr line with `RadiusHttpError`, removal from the live map, and persisted `error` status.
+
 ## Discrepancies / gaps
 
 - Historical discrepancy, superseded at e731bb033: a failed Radius disconnect previously skipped child disposal while stopInstance removed the record. The re-pin disposes the child in the cleanup `finally` path.

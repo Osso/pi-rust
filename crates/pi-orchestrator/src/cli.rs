@@ -129,12 +129,16 @@ async fn execute_cli<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, E: AsyncWrite 
             stderr: error,
             exit_code,
         } => {
+            if !error.is_empty() {
+                stderr
+                    .write_all(encode_node_utf8(&error).as_bytes())
+                    .await
+                    .map_err(|e| JsString::from(e.to_string()))?;
+                // Merged streams must show the diagnostic before usage text.
+                stderr.flush().await.map_err(|e| JsString::from(e.to_string()))?;
+            }
             stdout
                 .write_all(encode_node_utf8(&text).as_bytes())
-                .await
-                .map_err(|e| JsString::from(e.to_string()))?;
-            stderr
-                .write_all(encode_node_utf8(&error).as_bytes())
                 .await
                 .map_err(|e| JsString::from(e.to_string()))?;
             Ok(exit_code)
