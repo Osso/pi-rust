@@ -1384,7 +1384,6 @@ impl TreeList {
     fn render_tree_row(&self, i: usize) -> HorizontalViewportRow {
         let flat_index = self.filtered_indices[i];
         let flat_node = &self.flat_nodes[flat_index];
-        let entry = &flat_node.node.entry;
         let is_selected = i as f64 == self.selected_index;
         let entry_id = flat_node.entry_id();
         let cursor = if is_selected {
