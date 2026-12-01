@@ -71,13 +71,13 @@ impl std::error::Error for LockError {}
 type CompromisedCallback = Arc<dyn Fn(LockError) + Send + Sync>;
 
 /// `proper-lockfile` lock options.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct LockOptions {
     /// Milliseconds after which an unrefreshed lock is stale. Defaults to ten seconds, clamped to at least two.
     pub stale_ms: u64,
     /// Refresh interval; defaults to `stale / 2`, clamped to `[1s, stale / 2]`.
     pub update_ms: Option<u64>,
-    /// Additional acquisition attempts; rejected by the synchronous API.
+    /// Additional acquisition attempts. Defaults to zero; rejected by the synchronous API.
     pub retries: usize,
     /// Overrides the default `<file>.lock` directory.
     pub lockfile_path: Option<PathBuf>,
@@ -85,6 +85,19 @@ pub struct LockOptions {
     pub realpath: bool,
     /// Called when the lock can no longer be refreshed.
     pub on_compromised: Option<CompromisedCallback>,
+}
+
+impl Default for LockOptions {
+    fn default() -> Self {
+        Self {
+            stale_ms: DEFAULT_STALE_MS,
+            update_ms: None,
+            retries: 0,
+            lockfile_path: None,
+            realpath: true,
+            on_compromised: None,
+        }
+    }
 }
 
 impl std::fmt::Debug for LockOptions {

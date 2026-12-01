@@ -2,6 +2,7 @@ use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use pi_coding_agent::core::permissions::presets::{ApprovalPresetName, SandboxProfileName};
 use pi_coding_agent::core::settings_manager::{
@@ -108,6 +109,30 @@ fn file_settings_storage_reloads_a_file_created_before_lock_acquisition() {
         read_json(&settings_path),
         json!({"theme":"light","defaultModel":"model-a"})
     );
+}
+
+#[test]
+fn four_second_settings_lock_blocks_global_save() {
+    let workspace = Workspace::new();
+    let original_settings = "{ \"theme\": \"light\" }\n";
+    workspace.write_global(original_settings);
+    let mut manager = workspace.manager();
+    let lock_path = workspace.agent_dir.join("settings.json.lock");
+    fs::create_dir(&lock_path).unwrap();
+    let lock = fs::File::open(&lock_path).unwrap();
+    lock.set_modified(SystemTime::now() - Duration::from_secs(4)).unwrap();
+    let lock_mtime = lock.metadata().unwrap().modified().unwrap();
+
+    manager.set_theme(&JsString::from("dark"));
+    manager.flush();
+
+    let errors = manager.drain_errors();
+    assert_eq!(errors.len(), 1, "a four-second-old lock must block the save");
+    assert_eq!(errors[0].scope, SettingsScope::Global);
+    assert_eq!(errors[0].message, "Lock file is already being held");
+    let settings_path = workspace.agent_dir.join("settings.json");
+    assert_eq!(fs::read(settings_path).unwrap(), original_settings.as_bytes());
+    assert_eq!(fs::metadata(lock_path).unwrap().modified().unwrap(), lock_mtime);
 }
 
 #[test]

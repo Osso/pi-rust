@@ -47,6 +47,10 @@ VERIFIED (2026-11-26): RED differentials captured all three mismatches before th
 
 The pinned `Settings.server` type adds optional `allowRemoteExecution`. Rust `Settings` is the existing ordered lossless `JsObject`, so no settings schema or persistence change is required. `server_daemon::load_server_settings` reads literal `false` and defaults all other values to true. The bidirectional native/frozen process test `server_remote::server_allow_remote_execution_refusal_interoperates_in_both_directions` proves the persisted setting controls the remote refusal while local and normal remote sessions remain available. No settings file outside private test fixtures is read or changed.
 
+## Common-pin lock staleness — `0da55c1d3`
+
+`FileSettingsStorage` passes `realpath: false` and inherits the [10-second stale window](lockfile.md#common-pin-defaults--0da55c1d3). Like `settings-manager.ts:242–258`, it makes at most ten sync attempts with a 20 ms delay between `ELOCKED` failures. `settings_manager::four_second_settings_lock_blocks_global_save` fails with no error on the old default. With the corrected default, it asserts the exact global `Lock file is already being held` error, unchanged settings bytes, and unchanged lock mtime.
+
 ## Exported types / lifecycle
 
 | Frozen export | Literal Rust representation | Proof / explicit boundary |
