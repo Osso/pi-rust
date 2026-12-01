@@ -1,5 +1,10 @@
 //! Offline SDK 0.3.293 process captures; see docs/porting/bridge-sdk-proof.md.
-use super::{integration_tests::setup, process::ClaudeProcess, provider::BridgeProvider, *};
+use super::{
+    integration_tests::{rerun_fixture_test, setup},
+    process::ClaudeProcess,
+    provider::BridgeProvider,
+    *,
+};
 use pi_ai::{
     request::SimpleStreamOptions,
     types::{Context, ModelThinkingLevel, ThinkingLevel, Tool},
@@ -53,6 +58,113 @@ async fn capture(launch: &process::LaunchOptions) -> JsValue {
     }
     child.close().await.unwrap();
     js_json::parse_lossless(std::fs::read_to_string(launch.cwd.join(".fixture-launch.json")).unwrap()).unwrap()
+}
+
+async fn capture_default_provider_launch() -> JsValue {
+    let (dir, config, _) = setup().await;
+    let bridge = BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let launch = bridge
+        .launch_options(
+            &integration_tests::model(&config),
+            &Context {
+                system_prompt: None,
+                messages: Vec::new(),
+                tools: None,
+            },
+            &SimpleStreamOptions::default(),
+            dir.path().into(),
+            "provider",
+        )
+        .unwrap();
+    capture(&launch).await
+}
+
+#[tokio::test]
+async fn claude_bridge_sdk_child_inherits_the_process_env_overlay() {
+    const INHERITED: &str = "/project/stale/PLAN.md";
+    if std::env::var("PLAN_PATH").as_deref() != Ok(INHERITED) {
+        let output = rerun_fixture_test(
+            module_path!(),
+            "claude_bridge_sdk_child_inherits_the_process_env_overlay",
+        )
+        .env("PLAN_PATH", INHERITED)
+        .output()
+        .unwrap();
+        assert!(output.stdout.starts_with(b"\nrunning 1 test\n"), "{output:?}");
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+
+    const SELECTED: &str = "/project/selected/PLAN.md";
+    pi_js_compat::process_env::set("PLAN_PATH", SELECTED);
+    let actual = capture_default_provider_launch().await;
+    let plan = actual
+        .get("env")
+        .unwrap()
+        .get("PLAN_PATH")
+        .unwrap()
+        .as_string()
+        .unwrap();
+    assert_eq!(plan, SELECTED);
+
+    pi_js_compat::process_env::remove("PLAN_PATH");
+    let actual = capture_default_provider_launch().await;
+    assert_eq!(actual.get("env").unwrap().get("PLAN_PATH"), None);
+}
+
+#[tokio::test]
+async fn claude_bridge_sdk_debug_env_announces_and_passes_log_file() {
+    const PROBE: &str = "PI_TEST_CLAUDE_SDK_DEBUG_PROBE";
+    if std::env::var_os(PROBE).is_some() {
+        let mut paths = Vec::new();
+        for _ in 0..2 {
+            let launch = capture_default_provider_launch().await;
+            let argv = launch.get("argv").unwrap().as_array().unwrap();
+            let debug_flag = argv
+                .iter()
+                .position(|arg| arg.as_string().is_some_and(|s| s == "--debug-file"));
+            let index = debug_flag.expect("the Claude child must receive --debug-file");
+            paths.push(argv[index + 1].as_string().unwrap().to_utf8().unwrap());
+            assert_eq!(stream::string(launch.get("env").unwrap(), "DEBUG"), "1");
+        }
+        assert_eq!(paths[0], paths[1]);
+        println!("Claude debug file: {}", paths[0]);
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("claude-cafe\u{301}");
+    let output = rerun_fixture_test(
+        module_path!(),
+        "claude_bridge_sdk_debug_env_announces_and_passes_log_file",
+    )
+    .env(PROBE, "1")
+    .env("CLAUDE_CONFIG_DIR", &config)
+    .env("DEBUG_CLAUDE_AGENT_SDK", "1")
+    .env_remove("CLAUDE_BRIDGE_DEBUG")
+    .output()
+    .unwrap();
+    assert!(output.stdout.starts_with(b"\nrunning 1 test\n"), "{output:?}");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let path = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Claude debug file: "))
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        format!("SDK debug logs: {path}\n")
+    );
+    let path = std::path::Path::new(path);
+    assert_eq!(path.parent().unwrap(), dir.path().join("claude-café/debug"));
+    let basename = path.file_name().unwrap().to_str().unwrap();
+    assert!(basename.starts_with("sdk-") && basename.ends_with(".txt"), "{basename}");
+    assert!(path.is_file(), "the SDK debug log must exist: {path:?}");
+    assert!(
+        std::fs::read_to_string(path)
+            .unwrap()
+            .contains(" Spawning Claude Code: ")
+    );
 }
 
 #[tokio::test]

@@ -38,6 +38,8 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 | 3 | `fresh-query.ts:224–244, 295–302`: abort marks an existing mirror for rebuild and rotation without a captured session ID. | `claude_bridge_abort_before_init_rotates_the_existing_mirror` |
 | 4 | `stream-events.ts:467–484, 546–569`, `isolated-summary.ts:201–233`, SDK `0.3.293`: stop sending input at `result`; continue reading through EOF. Provider recordings include trailing SDK messages; summaries still do not write stream recordings. | `claude_bridge_drains_stdout_after_result` |
 | 5 | SDK `0.3.293` `ProcessTransport.readMessages`: skip blank and non-JSON stdout lines before and after initialization. | `claude_bridge_skips_non_json_lines_from_the_configured_cli` |
+| 6 | `fresh-query.ts:101–108`, `isolated-summary.ts:328–332`: launch from the current `process.env` snapshot, including values set or removed by Pi extensions. | `claude_bridge_sdk_child_inherits_the_process_env_overlay` |
+| 7 | SDK `0.3.293` `vB`, `AB`, and `ProcessTransport.initialize`: SDK debug mode announces and creates one log in the parent Claude config directory, uses its path as `--debug-file`, and preserves explicit CLI debug-file precedence. | `claude_bridge_sdk_debug_env_announces_and_passes_log_file`; existing explicit-option capture in `claude_bridge_sdk_launch_matches_offline_sdk_captures` |
 | 8 | `stream-events.ts:401–426`: a complete served tool call emits start and end with mapped arguments, without a delta. | `claude_bridge_complete_tool_call_emits_mapped_start_and_end_without_delta` |
 
 ## Source coverage

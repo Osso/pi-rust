@@ -1,19 +1,21 @@
 //! The subset of the Agent SDK subprocess protocol used by the bridge.
-use std::path::PathBuf;
+use super::logging::{self, CliDebug};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use pi_js_compat::callback_error::CallbackError;
-use pi_js_compat::js_json::{self, JsString, JsValue};
+use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_readline::LineBuffer;
-use pi_js_compat::string::js_trim;
+use pi_js_compat::{process_env, string::js_trim};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 
 pub const CLAUDE_MD_EXCLUDES: [&str; 3] = ["**/CLAUDE.md", "**/AGENTS.md", "**/.claude/rules/**"];
 
 pub struct LaunchOptions {
     pub executable: PathBuf,
-    pub cli_debug: Option<super::logging::CliDebug>,
+    pub cli_debug: Option<CliDebug>,
     pub cwd: PathBuf,
     pub model: String,
     pub provider: JsValue,
@@ -30,7 +32,40 @@ pub struct LaunchOptions {
 }
 
 impl LaunchOptions {
-    pub fn arguments(&self) -> Result<Vec<String>, CallbackError> {
+    fn build_command(
+        &self,
+        env: BTreeMap<String, String>,
+        sdk_debug_file: Option<&Path>,
+    ) -> Result<Command, CallbackError> {
+        let script = [b".js".as_slice(), b".mjs", b".tsx", b".ts", b".jsx"]
+            .iter()
+            .any(|suffix| self.executable.as_os_str().as_encoded_bytes().ends_with(suffix));
+        let mut command = if script {
+            let mut command = Command::new("node");
+            command.arg(&self.executable);
+            command
+        } else {
+            Command::new(&self.executable)
+        };
+        command
+            .args(self.arguments(sdk_debug_file)?)
+            .current_dir(&self.cwd)
+            .env_clear()
+            .envs(env)
+            .env(DISABLE_NONESSENTIAL_TRAFFIC.0, DISABLE_NONESSENTIAL_TRAFFIC.1)
+            .env("ENABLE_CLAUDEAI_MCP_SERVERS", "0")
+            .env("DISABLE_AUTO_COMPACT", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        if let Some(dir) = &self.claude_dir {
+            command.env("CLAUDE_CONFIG_DIR", dir);
+        }
+        Ok(command)
+    }
+
+    fn arguments(&self, sdk_debug_file: Option<&Path>) -> Result<Vec<String>, CallbackError> {
         let mut args = [
             "--output-format",
             "stream-json",
@@ -40,20 +75,20 @@ impl LaunchOptions {
         ]
         .map(str::to_owned)
         .to_vec();
-        self.append_sdk_arguments(&mut args)?;
+        self.append_sdk_arguments(&mut args, sdk_debug_file)?;
         self.append_extra_arguments(&mut args);
         args.extend(["--settings".into(), js_json::stringify_lossless(&self.settings())]);
         Ok(args)
     }
 
-    fn append_sdk_arguments(&self, args: &mut Vec<String>) -> Result<(), CallbackError> {
+    fn append_sdk_arguments(&self, args: &mut Vec<String>, sdk_debug_file: Option<&Path>) -> Result<(), CallbackError> {
         if let Some(effort) = &self.effort {
             args.extend(["--effort".into(), effort.clone()]);
         }
         if self.summary {
             args.extend(["--max-turns".into(), "1".into(), "--model".into(), self.model.clone()]);
         }
-        self.append_debug_arguments(args)?;
+        self.append_debug_arguments(args, sdk_debug_file)?;
         if let Some(resume) = &self.resume {
             args.push(format!("--resume={resume}"));
         }
@@ -70,8 +105,13 @@ impl LaunchOptions {
         Ok(())
     }
 
-    fn append_debug_arguments(&self, args: &mut Vec<String>) -> Result<(), CallbackError> {
-        if let Some(path) = self.cli_debug.as_ref().and_then(|debug| debug.debug_file.as_ref()) {
+    fn append_debug_arguments(
+        &self,
+        args: &mut Vec<String>,
+        sdk_debug_file: Option<&Path>,
+    ) -> Result<(), CallbackError> {
+        let explicit = self.cli_debug.as_ref().and_then(|debug| debug.debug_file.as_deref());
+        if let Some(path) = explicit.or(sdk_debug_file) {
             let path = path
                 .to_str()
                 .ok_or_else(|| CallbackError::new("Invalid Claude debug path"))?;
@@ -175,32 +215,63 @@ impl LaunchOptions {
 /// Claude Code child it spawns inherits it.
 pub const DISABLE_NONESSENTIAL_TRAFFIC: (&str, &str) = ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
 
-fn sdk_environment(
-    mut env: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
-) -> std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> {
+fn sdk_environment() -> BTreeMap<String, String> {
+    let mut env: BTreeMap<_, _> = process_env::vars().into_iter().collect();
     for (key, value) in [
         ("CLAUDE_CODE_ENTRYPOINT", "sdk-ts"),
         ("CLAUDE_AGENT_SDK_VERSION", "0.3.293"),
     ] {
-        if env.get(std::ffi::OsStr::new(key)).is_none_or(|value| value.is_empty()) {
+        if env.get(key).is_none_or(String::is_empty) {
             env.insert(key.into(), value.into());
         }
     }
-    if !env.keys().any(|key| {
-        key.as_encoded_bytes()
-            .eq_ignore_ascii_case(b"CLAUDE_CODE_SDK_READS_SESSION_STATE")
-    }) {
-        env.insert("CLAUDE_CODE_SDK_READS_SESSION_STATE".into(), "1".into());
+    let session_state = "CLAUDE_CODE_SDK_READS_SESSION_STATE";
+    if !env.keys().any(|key| key.eq_ignore_ascii_case(session_state)) {
+        env.insert(session_state.into(), "1".into());
     }
-    env.remove(std::ffi::OsStr::new("NODE_OPTIONS"));
-    env.remove(std::ffi::OsStr::new("DEBUG"));
-    let debug = env
-        .get(std::ffi::OsStr::new("DEBUG_CLAUDE_AGENT_SDK"))
-        .and_then(|value| value.to_str());
-    if debug.is_some_and(|value| ["1", "true", "yes", "on"].contains(&value.trim().to_ascii_lowercase().as_str())) {
+    env.remove("NODE_OPTIONS");
+    env.remove("DEBUG");
+    if env.get("DEBUG_CLAUDE_AGENT_SDK").is_some_and(|value| {
+        let value = js_trim(value);
+        ["1", "true", "yes", "on"]
+            .iter()
+            .any(|flag| value.eq_ignore_ascii_case(flag))
+    }) {
         env.insert("DEBUG".into(), "1".into());
     }
     env
+}
+
+async fn collect_child_stderr(
+    mut stderr: ChildStderr,
+    bridge_debug: Option<CliDebug>,
+    sdk_debug_file: Option<&Path>,
+) -> std::io::Result<String> {
+    let mut text = String::new();
+    let mut decoder = pi_js_compat::text_decoder::Utf8StreamDecoder::new();
+    let mut bytes = [0; 4096];
+    loop {
+        let count = stderr.read(&mut bytes).await?;
+        let chunk = if count == 0 {
+            decoder.finish()
+        } else {
+            decoder.decode(&bytes[..count])
+        };
+        if !chunk.is_empty()
+            && let Some(path) = sdk_debug_file
+        {
+            logging::append_sdk_debug_line(path, &chunk);
+        }
+        if let Some(debug) = &bridge_debug {
+            debug
+                .stderr(&chunk)
+                .map_err(|e| std::io::Error::other(encode_node_utf8(&e.message)))?;
+        }
+        text.push_str(&chunk);
+        if count == 0 {
+            return Ok(text);
+        }
+    }
 }
 
 struct ClaudeStdout {
@@ -232,34 +303,16 @@ pub struct ClaudeProcess {
     input: Option<ChildStdin>,
     output: ClaudeStdout,
     stderr: Option<tokio::task::JoinHandle<Result<String, std::io::Error>>>,
+    sdk_debug_file: Option<&'static Path>,
 }
 
 impl ClaudeProcess {
     pub fn spawn_child(options: &LaunchOptions) -> Result<Self, CallbackError> {
-        let script = [b".js".as_slice(), b".mjs", b".tsx", b".ts", b".jsx"]
-            .iter()
-            .any(|suffix| options.executable.as_os_str().as_encoded_bytes().ends_with(suffix));
-        let mut command = if script {
-            let mut command = Command::new("node");
-            command.arg(&options.executable);
-            command
-        } else {
-            Command::new(&options.executable)
-        };
-        command
-            .args(options.arguments()?)
-            .current_dir(&options.cwd)
-            .env_clear()
-            .envs(sdk_environment(std::env::vars_os().collect()))
-            .env(DISABLE_NONESSENTIAL_TRAFFIC.0, DISABLE_NONESSENTIAL_TRAFFIC.1)
-            .env("ENABLE_CLAUDEAI_MCP_SERVERS", "0")
-            .env("DISABLE_AUTO_COMPACT", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        if let Some(dir) = &options.claude_dir {
-            command.env("CLAUDE_CONFIG_DIR", dir);
+        let env = sdk_environment();
+        let sdk_debug_file = logging::sdk_debug_file(&env)?;
+        let mut command = options.build_command(env, sdk_debug_file)?;
+        if let Some(path) = sdk_debug_file {
+            logging::log_sdk_spawn(path, command.as_std());
         }
         let mut child = command
             .spawn()
@@ -272,35 +325,12 @@ impl ClaudeProcess {
             .stdout
             .take()
             .ok_or_else(|| CallbackError::new("Claude stdout unavailable"))?;
-        let mut stderr = child
+        let stderr = child
             .stderr
             .take()
             .ok_or_else(|| CallbackError::new("Claude stderr unavailable"))?;
-        let debug = options.cli_debug.clone();
-        let stderr = tokio::spawn(async move {
-            let mut text = String::new();
-            let mut decoder = pi_js_compat::text_decoder::Utf8StreamDecoder::new();
-            let mut bytes = [0; 4096];
-            loop {
-                let count = stderr.read(&mut bytes).await?;
-                let chunk = if count == 0 {
-                    decoder.finish()
-                } else {
-                    decoder.decode(&bytes[..count])
-                };
-                if let Some(debug) = &debug {
-                    debug
-                        .stderr(&chunk)
-                        .map_err(|e| std::io::Error::other(pi_js_compat::js_json::encode_node_utf8(&e.message)))?;
-                }
-                text.push_str(&chunk);
-                if count == 0 {
-                    break;
-                }
-            }
-            Ok(text)
-        });
-        let process = Self {
+        let stderr = tokio::spawn(collect_child_stderr(stderr, options.cli_debug.clone(), sdk_debug_file));
+        Ok(Self {
             child,
             input: Some(input),
             output: ClaudeStdout {
@@ -309,8 +339,8 @@ impl ClaudeProcess {
                 ready: Default::default(),
             },
             stderr: Some(stderr),
-        };
-        Ok(process)
+            sdk_debug_file,
+        })
     }
 
     pub async fn initialize(&mut self, options: &LaunchOptions) -> Result<(), CallbackError> {
@@ -364,10 +394,14 @@ impl ClaudeProcess {
             .map_err(|e| CallbackError::new(format!("Claude Code stdout: {e}")))?
         {
             // SDK ProcessTransport.readMessages skips wrapper banners and blank lines.
-            if !js_trim(&line).is_empty()
-                && let Ok(frame) = js_json::parse_lossless(line)
-            {
+            if js_trim(&line).is_empty() {
+                continue;
+            }
+            if let Ok(frame) = js_json::parse_lossless(line.as_str()) {
                 return Ok(Some(frame));
+            }
+            if let Some(path) = self.sdk_debug_file {
+                logging::append_sdk_debug_line(path, &format!("Non-JSON stdout: {line}"));
             }
         }
         Ok(None)

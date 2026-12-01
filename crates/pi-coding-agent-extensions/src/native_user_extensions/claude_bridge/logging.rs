@@ -1,11 +1,13 @@
 //! Source log-paths.ts and index.ts debug/diagnostic sinks.
 use pi_js_compat::{
     callback_error::CallbackError,
-    js_json::{self, JsObject, JsString, JsValue},
+    js_json::{self, JsObject, JsString, JsValue, encode_node_utf8},
 };
+use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
 
@@ -345,6 +347,61 @@ impl Logs {
         })
     }
 }
+/// The SDK shares one debug log per host even when a launch supplies its own CLI debug file.
+pub(super) fn sdk_debug_file(env: &BTreeMap<String, String>) -> Result<Option<&'static Path>, CallbackError> {
+    static FILE: OnceLock<Result<Option<PathBuf>, CallbackError>> = OnceLock::new();
+    let file = FILE.get_or_init(|| {
+        if env.contains_key("DEBUG") {
+            initialize_sdk_debug_path(env.get("CLAUDE_CONFIG_DIR").map(String::as_str)).map(Some)
+        } else {
+            Ok(None)
+        }
+    });
+    file.as_ref().map(Option::as_deref).map_err(Clone::clone)
+}
+
+fn initialize_sdk_debug_path(config_dir: Option<&str>) -> Result<PathBuf, CallbackError> {
+    use crate::core::tools::unicode::normalize_nfc;
+    use crate::utils::paths::node_join;
+    let config_dir = match config_dir {
+        Some(dir) => dir.into(),
+        None => {
+            let home = pi_js_compat::node_os::homedir().map_err(|e| CallbackError::new(e.message))?;
+            node_join(home, ".claude")
+        }
+    };
+    let dir = node_join(normalize_nfc(&config_dir), "debug");
+    let dir = PathBuf::from(encode_node_utf8(&dir));
+    let id = pi_ai::utils::random_uuid::random_uuid().map_err(|e| CallbackError::new(e.message))?;
+    let path = dir.join(format!("sdk-{id}.txt"));
+    writeln!(std::io::stderr().lock(), "SDK debug logs: {}", path.display())
+        .map_err(|e| CallbackError::new(e.to_string()))?;
+    // SDK vB/Kt announce the path even if creating the directory or writing diagnostics fails.
+    let _ = std::fs::create_dir_all(dir);
+    Ok(path)
+}
+
+pub(super) fn log_sdk_spawn(path: &Path, command: &std::process::Command) {
+    let argv = std::iter::once(command.get_program())
+        .chain(command.get_args())
+        .map(|arg| arg.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ");
+    append_sdk_debug_line(path, &format!("Spawning Claude Code: {argv}"));
+}
+
+pub(super) fn append_sdk_debug_line(path: &Path, message: &str) {
+    let Ok(timestamp) = timestamp() else {
+        return;
+    };
+    let entry = format!("{timestamp} {message}\n");
+    let _ = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(entry.as_bytes()));
+}
+
 #[derive(Clone)]
 pub(super) struct CliDebug {
     pub(super) logs: Logs,
