@@ -496,14 +496,16 @@ fn run_clear_goal_action(
     Ok(text_result(message, empty_details()))
 }
 
+fn goal_status_message(goal: Option<&Goal>) -> JsString {
+    let no_goal = "No active goal — use /goal set <objective>";
+    goal.map_or_else(|| no_goal.into(), goal_view_message)
+}
+
 fn run_goal_status_action(ctx: &ExtensionContext) -> Result<AgentToolResult, HandlerError> {
     let cwd = ctx.cwd()?;
     let session = ctx.session_manager()?;
     let goal = load_or_migrate_active_goal(&cwd, &session)?;
-    let message = match &goal {
-        Some(goal) => goal_view_message(goal),
-        None => "No active goal — use /goal set <objective>".into(),
-    };
+    let message = goal_status_message(goal.as_ref());
     let details = match &goal {
         Some(goal) => {
             let mut details = Map::new();
@@ -1368,12 +1370,9 @@ fn show_goal(ctx: &ExtensionCommandContext) -> Result<(), HandlerError> {
     let cwd = ctx.cwd()?;
     let session = ctx.session_manager()?;
     let goal = load_or_migrate_active_goal(&cwd, &session)?;
-    let message = match &goal {
-        Some(goal) => goal_view_message(goal),
-        None => "No active goal — use /goal set <objective>".into(),
-    };
+    let message = goal_status_message(goal.as_ref());
     let ui = ctx.ui()?;
-    ui.notify(&JsString::from(&message), Some(NotifyType::Info))?;
+    ui.notify(&message, Some(NotifyType::Info))?;
     Ok(())
 }
 

@@ -62,14 +62,14 @@ async fn run_ask(args: JsString, context: ExtensionCommandContext) -> Result<(),
     let center = open_question_center(&context)?;
     let own_session_id = context
         .session_manager()
-        .map_err(handler_error_message)?
+        .map_err(|error| error.message)?
         .get_session_id()
         .clone();
     let targets = list_ask_targets(&center)?
         .into_iter()
         .filter(|target| target.session_id != own_session_id)
         .collect::<Vec<_>>();
-    let ui = context.ui().map_err(handler_error_message)?;
+    let ui = context.ui().map_err(|error| error.message)?;
     let Some(ask) = read_ask(args, &targets, ui.as_ref()).await? else {
         return Ok(());
     };
@@ -85,7 +85,7 @@ fn open_question_center(context: &ExtensionCommandContext) -> Result<QuestionCen
     require_local_question_store(&supervisor)?;
     let control_db_path = context
         .control_db_path()
-        .map_err(handler_error_message)?
+        .map_err(|error| error.message)?
         .filter(|path| !path.is_empty())
         .ok_or_else(|| JsString::from(NO_CONTROL_DB))?;
     let supervisor_session_id = supervisor.get("sessionId").and_then(JsValue::as_string).cloned();
@@ -98,7 +98,7 @@ fn open_question_center(context: &ExtensionCommandContext) -> Result<QuestionCen
 fn read_supervisor_settings(context: &ExtensionCommandContext) -> Result<JsObject, JsString> {
     let settings_manager = context
         .settings_manager()
-        .map_err(handler_error_message)?
+        .map_err(|error| error.message)?
         .ok_or_else(|| JsString::from(NO_SETTINGS))?;
     let merged_settings = settings_manager
         .lock()
@@ -354,10 +354,6 @@ fn user_question_mailbox_message(message_id: &JsString, body: &JsString, created
         "body": body,
         "createdAt": created_at
     })
-}
-
-fn handler_error_message(error: HandlerError) -> JsString {
-    error.message
 }
 
 fn control_db_error_message(error: impl std::fmt::Display) -> JsString {

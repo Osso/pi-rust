@@ -943,7 +943,7 @@ async fn write_queued_request(state: Arc<Mutex<RunnerState>>, mut pending_write:
     }
 }
 
-fn is_final_result(value: &Value) -> bool {
+pub(super) fn is_final_result(value: &Value) -> bool {
     matches!(
         value.get("type").and_then(Value::as_string),
         Some(kind) if kind == "completed" || kind == "error" || kind == "needs_approval"
