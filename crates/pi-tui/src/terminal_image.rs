@@ -252,6 +252,14 @@ pub fn detect_capabilities_in(
             hyperlinks: true,
         };
     }
+    // Rio supports the Kitty graphics protocol and OSC 8 hyperlinks.
+    if term_program == "rio" {
+        return TerminalCapabilities {
+            images: Some(ImageProtocol::Kitty),
+            true_color: true,
+            hyperlinks: true,
+        };
+    }
     if term_program == "warpterminal" || environment.warp_session_id || environment.warp_terminal_session_uuid {
         return TerminalCapabilities {
             images: Some(ImageProtocol::Kitty),
