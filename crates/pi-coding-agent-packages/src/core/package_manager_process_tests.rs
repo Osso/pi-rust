@@ -287,8 +287,12 @@ async fn spawn_validation_and_exec_error_fields_match_frozen() {
 }
 
 fn process_test_manager(directory: &Path) -> DefaultPackageManager {
+    process_test_manager_with_settings(directory, Settings::new())
+}
+
+fn process_test_manager_with_settings(directory: &Path, settings: Settings) -> DefaultPackageManager {
     let cwd = pi_js_compat::node_fs::decode_node_path(directory.as_os_str());
-    let settings = SettingsManager::in_memory(Settings::new(), Default::default());
+    let settings = SettingsManager::in_memory(settings, Default::default());
     DefaultPackageManager::new(
         &cwd,
         &node_join(&cwd, "agent"),
@@ -319,6 +323,38 @@ async fn readonly_npm_directory_reports_node_fs_error() {
     let expected = JsString::from(format!("EACCES: permission denied, open '{}'", ignore_path.display()));
     assert_eq!(result.unwrap_err().message(), &expected);
     assert!(!ignore_path.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn readonly_npm_directory_reports_the_manifest_open_error() {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut settings = Settings::new();
+    settings.insert("npmCommand".into(), js_json!([directory.path().join("must-not-spawn")]));
+    let manager = process_test_manager_with_settings(directory.path(), settings);
+    let npm_dir = directory.path().join("agent/npm");
+    fs::create_dir_all(&npm_dir).unwrap();
+    fs::write(npm_dir.join(".gitignore"), "*\n!.gitignore\n").unwrap();
+    let manifest = npm_dir.join("package.json");
+    fs::set_permissions(&npm_dir, Permissions::from_mode(0o555)).unwrap();
+
+    let result = manager.install_and_persist(&"npm:demo".into(), false).await;
+    fs::set_permissions(&npm_dir, Permissions::from_mode(0o755)).unwrap();
+
+    let error = result.expect_err("cannot write package.json in a read-only npm directory");
+    let path = pi_js_compat::node_fs::decode_node_path(manifest.as_os_str());
+    assert_eq!(
+        error.message(),
+        &js_format!("EACCES: permission denied, open '{}'", path)
+    );
+    let node_error = error.native_error().expect("Node filesystem error").value();
+    assert_eq!(node_error["code"], js_json!("EACCES"));
+    assert_eq!(node_error["syscall"], js_json!("open"));
+    assert_eq!(node_error["path"], js_json!(path));
+    assert!(!manifest.exists());
 }
 
 #[test]
@@ -370,7 +406,87 @@ fn pnpm_global_lookup_ignores_non_array_json() {
         Arc::new(SettingsManagerStore::new(settings)),
     )
     .unwrap();
-    assert!(manager.get_pnpm_global_package_path(&"pi-pkg".into()).is_none());
+    assert!(
+        manager
+            .get_pnpm_global_package_path(&"pi-pkg".into())
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn failed_pnpm_global_list_does_not_use_the_global_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let binary = directory.path().join("pnpm");
+    let global_root = directory.path().join("global/node_modules");
+    let calls = directory.path().join("pnpm.log");
+    std::fs::create_dir_all(global_root.join("demo")).unwrap();
+    executable_script::write_executable_script(
+        &binary,
+        r#"#!/bin/sh
+root=$1
+log=$2
+shift 2
+printf '%s\n' "$*" >> "$log"
+case "$*" in
+    'list -g --depth 0 --json') exit 1;;
+    'root -g') printf '%s\n' "$root";;
+    *) exit 2;;
+esac
+"#,
+    );
+    let mut settings = Settings::new();
+    settings.insert("packages".into(), js_json!(["npm:demo"]));
+    settings.insert("npmCommand".into(), js_json!([binary, global_root, calls]));
+    let manager = process_test_manager_with_settings(directory.path(), settings);
+
+    let configured = manager.list_configured_packages().unwrap();
+    assert_eq!(configured.len(), 1);
+    assert_eq!(configured[0].source, "npm:demo");
+    assert_eq!(configured[0].installed_path, None);
+    assert_eq!(std::fs::read_to_string(calls).unwrap(), "list -g --depth 0 --json\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn temporary_extension_folders_use_private_creation_modes() {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    const CHILD: &str = "PI_PACKAGE_TEMP_MODES_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "core::package_manager::process_tests::temporary_extension_folders_use_private_creation_modes",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed; 0 failed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
+    let directory = tempfile::tempdir().unwrap();
+    let agent_dir = pi_js_compat::node_fs::decode_node_path(directory.path().as_os_str());
+    let parent = directory.path().join("tmp");
+    let extensions = parent.join("extensions");
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    get_extension_temp_folder(&agent_dir).unwrap();
+    assert_eq!(mode(&parent), 0o700, "new parent directory");
+    assert_eq!(mode(&extensions), 0o700, "new extensions directory");
+
+    fs::set_permissions(&parent, Permissions::from_mode(0o750)).unwrap();
+    fs::set_permissions(&extensions, Permissions::from_mode(0o755)).unwrap();
+    get_extension_temp_folder(&agent_dir).unwrap();
+    assert_eq!(mode(&parent), 0o750, "existing parent directory");
+    assert_eq!(mode(&extensions), 0o700, "existing extensions directory");
 }
 
 #[test]
