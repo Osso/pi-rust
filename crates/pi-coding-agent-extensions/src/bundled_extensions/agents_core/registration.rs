@@ -32,8 +32,7 @@ use super::runtime::{
 };
 use super::runtime_utils::abort_agent_handle_safely;
 use super::session_factories::{
-    background_prompt_validation_message as background_validation_message, is_production_child_session_factory,
-    validate_goal_objective,
+    background_prompt_validation_message as background_validation_message, validate_goal_objective,
 };
 use super::shared::{
     AttachedSessionFactory, CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, ChildAgentSession, ChildAgentSessionFactory,
@@ -265,7 +264,7 @@ fn register_jobs_command(pi: &ExtensionApi, registration: &AgentsCoreRegistratio
 pub(super) fn tool_definition(
     name: &str,
     label: &str,
-    description: &str,
+    description: impl Into<JsString>,
     prompt_guidelines: Option<Vec<JsString>>,
     parameters: Value,
     execute: crate::core::extensions::types::ToolExecute,
@@ -713,7 +712,7 @@ fn validate_and_notify_background_command(
         return Ok(None);
     };
     let prompt = args.trim();
-    if !is_production_child_session_factory(create_child_session) {
+    if !create_child_session.is_production() {
         return Ok(Some(prompt));
     }
     let validation = validate_goal_objective(&prompt);

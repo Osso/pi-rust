@@ -19,7 +19,7 @@ use pi_js_compat::{
 use crate::core::assistant_narration::{get_assistant_content_text, get_raw_assistant_content_text};
 use crate::core::desktop_notification::{DesktopNotifier, SystemDesktopNotifier};
 use crate::core::extensions::types::{
-    ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError, NotifyType, ToolDefinition,
+    ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError, NotifyType,
 };
 use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore, MultiAgentStoreOptions, is_active_lifecycle};
 use crate::core::session_manager::{KnownSessionEntry, SessionEntry};
@@ -597,12 +597,8 @@ fn truncate_text(text: &JsString) -> SummarizedText {
     }
     SummarizedText {
         truncated: true,
-        value: slice_utf16(text, MESSAGE_CONTENT_LIMIT),
+        value: text.slice(0, MESSAGE_CONTENT_LIMIT),
     }
-}
-
-fn slice_utf16(text: &JsString, limit: usize) -> JsString {
-    text.slice(0, limit)
 }
 
 pub fn register_agent_viewer_tools(
@@ -610,20 +606,13 @@ pub fn register_agent_viewer_tools(
     options: &MultiAgentExtensionOptions,
 ) -> Result<(), HandlerError> {
     let store = resolve_multi_agent_store(options);
-    pi.register_tool(ToolDefinition {
-        name: "agent_viewer".to_owned(),
-        label: "Agent Viewer".into(),
-        description: "Inspect one agent by ID, with status, transcript, child IDs, command descriptors, and optional historical lifecycle and descendant trace.".into(),
-        prompt_snippet: None,
-        prompt_guidelines: None,
-        approval_required: Some(false),
-        approval_kind: None,
-        parameters: agent_viewer_schema(),
-        render_shell: None,
-        prepare_arguments: None,
-        prepare_execution: None,
-        execution_mode: None,
-        execute: Arc::new(move |_tool_call_id, params, _signal, _on_update, ctx| {
+    pi.register_tool(super::registration::tool_definition(
+        "agent_viewer",
+        "Agent Viewer",
+        "Inspect one agent by ID, with status, transcript, child IDs, command descriptors, and optional historical lifecycle and descendant trace.",
+        None,
+        agent_viewer_schema(),
+        Arc::new(move |_tool_call_id, params, _signal, _on_update, ctx| {
             let store = Arc::clone(&store);
             Box::pin(async move {
                 let params: AgentViewerParams =
@@ -631,9 +620,7 @@ pub fn register_agent_viewer_tools(
                 super::viewer::agent_viewer(&store, &params, ctx.as_ref())
             })
         }),
-        render_call: None,
-        render_result: None,
-    })
+    ))
 }
 
 fn agent_viewer_schema() -> serde_json::Value {

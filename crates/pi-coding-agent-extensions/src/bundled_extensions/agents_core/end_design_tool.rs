@@ -30,23 +30,14 @@ pub fn create_end_design_tool_definition(implement_as: JsString) -> ToolDefiniti
         "End the design phase and continue implementing in this session on the \"{}\" profile's model. Call it once, after the design is decided and its acceptance tests are committed.",
         implement_as
     );
-    ToolDefinition {
-        name: "end_design".to_owned(),
-        label: "End Design".into(),
+    super::registration::tool_definition(
+        "end_design",
+        "End Design",
         description,
-        prompt_snippet: None,
-        prompt_guidelines: Some(vec![END_DESIGN_GUIDELINE.into()]),
-        approval_required: Some(false),
-        approval_kind: None,
-        parameters: end_design_schema(),
-        render_shell: None,
-        prepare_arguments: None,
-        prepare_execution: None,
-        execution_mode: None,
-        execute: end_design_execute(implement_as),
-        render_call: None,
-        render_result: None,
-    }
+        Some(vec![END_DESIGN_GUIDELINE.into()]),
+        end_design_schema(),
+        end_design_execute(implement_as),
+    )
 }
 
 fn end_design_execute(implement_as: JsString) -> crate::core::extensions::types::ToolExecute {

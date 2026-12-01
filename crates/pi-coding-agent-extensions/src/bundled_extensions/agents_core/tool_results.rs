@@ -16,9 +16,7 @@ pub fn tool_result(text: impl Into<JsString>, details: impl Into<JsValue>) -> Ag
     }
 }
 
-pub fn error_tool_result(text: impl Into<JsString>, details: impl Into<JsValue>) -> AgentToolResult {
-    tool_result(text, details)
-}
+pub use tool_result as error_tool_result;
 
 pub fn empty_tool_result() -> AgentToolResult {
     AgentToolResult {

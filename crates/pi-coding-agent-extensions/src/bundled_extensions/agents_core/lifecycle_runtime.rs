@@ -6,7 +6,8 @@ use std::sync::Arc;
 use crate::core::lifecycle_coordinator::{LifecycleCoordinator, LifecycleCoordinatorOptions};
 use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore, is_active_lifecycle};
 use crate::core::sqlite::ControlDbError;
-use crate::core::terminal_outbox_delivery::{DeliverTerminalOutboxOptions, deliver_terminal_outbox_projections};
+
+use super::runtime::deliver_terminal_outbox_for_store;
 
 pub use crate::core::runtime_process_identity::runtime_process_identity;
 
@@ -36,15 +37,6 @@ pub fn publish_coordinator_snapshot(
     if is_active_lifecycle(agent.lifecycle) {
         return Ok(());
     }
-    let Some(persistence) = store.get_persistence_target() else {
-        return Ok(());
-    };
-    deliver_terminal_outbox_projections(&DeliverTerminalOutboxOptions {
-        artifact_root: super::runtime::artifact_root_for_store(store),
-        claim_id: pi_ai::utils::random_uuid::random_uuid()?.into(),
-        control_db_path: persistence.control_db_path,
-        now: Arc::new(|| Ok(crate::utils::iso_time::now_iso_string().into())),
-        store: Arc::clone(store),
-    })?;
+    deliver_terminal_outbox_for_store(store)?;
     Ok(())
 }

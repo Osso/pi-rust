@@ -5,7 +5,6 @@ use pi_js_compat::js_format;
 use std::sync::{Arc, Mutex};
 
 use pi_agent_core::AgentToolResult;
-use pi_agent_core::agent::types::AgentToolUpdateCallback;
 use pi_js_compat::{
     js_json as json,
     js_json::{self, JsString, JsValue as Value},
@@ -13,7 +12,7 @@ use pi_js_compat::{
 use serde::Deserialize;
 use serde_json::json as schema_json;
 
-use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError, ToolDefinition};
+use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError};
 use crate::core::multi_agent_store::{
     AgentLifecycle, AgentMailboxMessage, AgentSnapshot, ContactParentInput, LifecycleNotificationLifecycle,
     MailboxMessageKindValue, MailboxMessageStatusValue, MultiAgentStore, RecordOutboundSessionMessageInput,
@@ -23,13 +22,14 @@ use crate::core::session_control_db::{
     EnqueueRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
     enqueue_runtime_mailbox_message,
 };
-use pi_js_compat::abort::AbortSignal;
 
+use super::registration::tool_definition;
 use super::runtime_utils::create_failed_mailbox_message;
 use super::shared::empty_agent;
 use super::tool_results::tool_result;
 
 const MAIN_THREAD_AGENT_ID: &str = "main";
+const OUTGOING_BODY_GUIDELINE: &str = "For send_agent_message and contact_parent, put the complete outgoing message in the required body argument. It is sent verbatim; assistant narration and reasoning are never read. No assistant text is required, and multiple calls in one turn can send distinct bodies.";
 
 pub type OnSessionMessageSent = Arc<dyn Fn(&AgentMailboxMessage, &JsString) -> Result<(), HandlerError> + Send + Sync>;
 
@@ -897,67 +897,39 @@ pub fn register_mailbox_tools(
 ) -> Result<(), crate::core::extensions::types::HandlerError> {
     let send_store = Arc::clone(&store);
     let send_callback = on_session_message_sent.clone();
-    pi.register_tool(ToolDefinition {
-        name: "send_agent_message".to_owned(),
-        label: "Send Agent Message".into(),
-        description: "Send the required body verbatim across a direct parent-child edge, or to another session via toSessionId (with toAgentId 'main'). For another host, also pass toHost; the message queues locally until relay delivery. Unknown local sessions are rejected. Supply the complete message in body; assistant narration and reasoning are never read.".into(),
-        prompt_snippet: None,
-        prompt_guidelines: Some(vec!["For send_agent_message and contact_parent, put the complete outgoing message in the required body argument. It is sent verbatim; assistant narration and reasoning are never read. No assistant text is required, and multiple calls in one turn can send distinct bodies.".into(), "For a cross-host reply, use the sender's hostname as toHost plus its session ID as toSessionId. Never infer host ownership from a session ID.".into()]), 
-        approval_required: Some(false),
-        approval_kind: None,
-        parameters: send_agent_message_schema(),
-        render_shell: None,
-        prepare_arguments: None,
-        prepare_execution: None,
-        execution_mode: None,
-        execute: Arc::new(
-            move |_tool_call_id: String,
-                  params: Value,
-                  _signal: Option<AbortSignal>,
-                  _on_update: Option<AgentToolUpdateCallback>,
-                  ctx: Option<ExtensionContext>| {
-                let store = Arc::clone(&send_store);
-                let callback = send_callback.clone();
-                Box::pin(async move {
-                    let params: SendAgentMessageParams =
-                        js_json::from_value(&model_mailbox_params(params)?).map_err(|error| HandlerError::new(error.to_string()))?;
-                    send_agent_message(&store, &params, ctx.as_ref(), callback.as_ref())
-                })
-            },
-        ),
-        render_call: None,
-        render_result: None,
-    })?;
+    pi.register_tool(tool_definition(
+        "send_agent_message",
+        "Send Agent Message",
+        "Send the required body verbatim across a direct parent-child edge, or to another session via toSessionId (with toAgentId 'main'). For another host, also pass toHost; the message queues locally until relay delivery. Unknown local sessions are rejected. Supply the complete message in body; assistant narration and reasoning are never read.",
+        Some(vec![
+            OUTGOING_BODY_GUIDELINE.into(),
+            "For a cross-host reply, use the sender's hostname as toHost plus its session ID as toSessionId. Never infer host ownership from a session ID.".into(),
+        ]),
+        send_agent_message_schema(),
+        Arc::new(move |_tool_call_id, params, _signal, _on_update, ctx| {
+            let store = Arc::clone(&send_store);
+            let callback = send_callback.clone();
+            Box::pin(async move {
+                let params: SendAgentMessageParams = js_json::from_value(&model_mailbox_params(params)?)
+                    .map_err(|error| HandlerError::new(error.to_string()))?;
+                send_agent_message(&store, &params, ctx.as_ref(), callback.as_ref())
+            })
+        }),
+    ))?;
 
-    pi.register_tool(ToolDefinition {
-        name: "contact_parent".to_owned(),
-        label: "Contact Parent".into(),
-        description: "Send the required body verbatim as a child-agent mailbox request to its direct parent. Supply the complete message in body; assistant narration and reasoning are never read.".into(),
-        prompt_snippet: None,
-        prompt_guidelines: Some(vec!["For send_agent_message and contact_parent, put the complete outgoing message in the required body argument. It is sent verbatim; assistant narration and reasoning are never read. No assistant text is required, and multiple calls in one turn can send distinct bodies.".into()]), 
-        approval_required: Some(false),
-        approval_kind: None,
-        parameters: contact_parent_schema(),
-        render_shell: None,
-        prepare_arguments: None,
-        prepare_execution: None,
-        execution_mode: None,
-        execute: Arc::new(
-            move |_tool_call_id: String,
-                  params: Value,
-                  _signal: Option<AbortSignal>,
-                  _on_update: Option<AgentToolUpdateCallback>,
-                  ctx: Option<ExtensionContext>| {
-                let store = Arc::clone(&store);
-                Box::pin(async move {
-                    let params: ContactParentParams =
-                        js_json::from_value(&model_mailbox_params(params)?).map_err(|error| HandlerError::new(error.to_string()))?;
-                    contact_parent(&store, &params, ctx.as_ref())
-                })
-            },
-        ),
-        render_call: None,
-        render_result: None,
-    })?;
-    Ok(())
+    pi.register_tool(tool_definition(
+        "contact_parent",
+        "Contact Parent",
+        "Send the required body verbatim as a child-agent mailbox request to its direct parent. Supply the complete message in body; assistant narration and reasoning are never read.",
+        Some(vec![OUTGOING_BODY_GUIDELINE.into()]),
+        contact_parent_schema(),
+        Arc::new(move |_tool_call_id, params, _signal, _on_update, ctx| {
+            let store = Arc::clone(&store);
+            Box::pin(async move {
+                let params: ContactParentParams = js_json::from_value(&model_mailbox_params(params)?)
+                    .map_err(|error| HandlerError::new(error.to_string()))?;
+                contact_parent(&store, &params, ctx.as_ref())
+            })
+        }),
+    ))
 }
