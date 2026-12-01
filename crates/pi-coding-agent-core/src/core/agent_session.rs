@@ -7639,20 +7639,7 @@ impl AgentSession {
             lock(&self.inner.pending_bash_messages).push(bash_message);
             return;
         }
-        let message = bash_message_to_agent_message(&bash_message);
-        let identity = self.inner.agent.append_message(message.clone());
-        let mut manager = lock(&self.inner.session_manager);
-        if let Err(error) = manager
-            .append_message(message.clone())
-            .and_then(|id| manager.bind_message_identity(&id, identity))
-        {
-            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
-        }
-        drop(manager);
-        self.emit(AgentSessionEvent::BashMessagesCommitted(BashMessagesCommittedEvent {
-            event_type: "bash_messages_committed",
-            messages: vec![message],
-        }));
+        self.commit_bash_messages(std::iter::once(bash_message));
     }
 
     /// Cancels a running bash command.
@@ -7711,6 +7698,10 @@ impl AgentSession {
         }
         let messages = std::mem::take(&mut *pending);
         drop(pending);
+        self.commit_bash_messages(messages);
+    }
+
+    fn commit_bash_messages(&self, messages: impl IntoIterator<Item = BashExecutionMessage>) {
         let mut committed = Vec::new();
         for bash_message in messages {
             let message = bash_message_to_agent_message(&bash_message);
@@ -7722,6 +7713,7 @@ impl AgentSession {
             {
                 crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
             }
+            drop(manager);
             committed.push(message);
         }
         self.emit(AgentSessionEvent::BashMessagesCommitted(BashMessagesCommittedEvent {
