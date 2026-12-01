@@ -831,6 +831,50 @@ fn rpc_mode_empty_stdin_differential() {
     assert_model_differential(&source_lock(), &["--mode", "rpc"]);
 }
 
+#[tokio::test]
+async fn rpc_replies_to_final_state_query_at_stdin_eof() {
+    use tokio::io::AsyncWriteExt;
+
+    let fixture = fixture(&source_lock());
+    let env = environment(&fixture, &fixture.package_dir);
+    for attempt in 1..=20 {
+        for ending in ["", "\n"] {
+            let input = format!("{}{ending}", r#"{"id":"state","type":"get_state"}"#);
+            let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+                .args(["--mode", "rpc", "--no-session", "--no-supervisor", "-ne"])
+                .current_dir(&fixture.work)
+                .envs(env.iter().cloned())
+                .env("OPENAI_API_KEY", "fixture-openai-key")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .expect("start RPC process");
+            let mut stdin = child.stdin.take().expect("piped RPC stdin");
+            stdin
+                .write_all(input.as_bytes())
+                .await
+                .expect("write final RPC command");
+            drop(stdin);
+
+            let output = tokio::time::timeout(RPC_RESPONSE_TIMEOUT, child.wait_with_output())
+                .await
+                .expect("RPC must exit on stdin EOF")
+                .expect("collect RPC output");
+            assert_eq!(output.status.code(), Some(0), "{output:?}");
+            let response: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+                panic!("expected one state response on attempt {attempt} with ending {ending:?}: {error}; {output:?}")
+            });
+            assert_eq!(response["id"], "state");
+            assert_eq!(response["type"], "response");
+            assert_eq!(response["command"], "get_state");
+            assert_eq!(response["success"], true);
+            assert_eq!(response["data"]["isStreaming"], false);
+        }
+    }
+}
+
 #[test]
 fn rpc_keeps_running_without_a_restorable_model_until_set_model() {
     let fixture = fixture(&source_lock());

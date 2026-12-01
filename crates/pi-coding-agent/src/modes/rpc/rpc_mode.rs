@@ -235,12 +235,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
                 tokio::select! {
                     line = receiver.recv() => {
                         match line {
-                            Some(line) => {
-                                let state = Arc::clone(&state);
-                                tokio::task::spawn_local(async move {
-                                    handle_input_line(&state, line).await;
-                                });
-                            }
+                            Some(line) => dispatch_input_line(Arc::clone(&state), line).await,
                             None => {
                                 // Frozen detachInput removes onInputEnd. Detaching our reader also closes
                                 // this channel; only an attached input subscription can report real EOF.
@@ -280,6 +275,14 @@ fn resume_interrupted_session(session: AgentSession) {
             );
         }
     });
+}
+
+async fn dispatch_input_line(state: Arc<RpcState>, line: String) {
+    // Start the handler before the next receive can observe EOF, without joining it.
+    let mut handler = Box::pin(async move { handle_input_line(&state, line).await });
+    if futures_util::poll!(handler.as_mut()).is_pending() {
+        tokio::task::spawn_local(handler);
+    }
 }
 
 async fn handle_input_line(state: &Arc<RpcState>, line: String) {
