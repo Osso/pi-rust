@@ -505,13 +505,11 @@ impl ServerHub {
         if let Some(home) = &link.home {
             fields.push(("home", JsValue::String(home.clone())));
         }
-        if link.online
-            && let Some(load) = link.load
-        {
-            fields.push(("load", load_frame(load)));
-        }
         if link.online {
             fields.push(("serverInstanceId", JsValue::String(link.server_instance_id.clone())));
+            if let Some(load) = link.load {
+                fields.push(("load", load_frame(load)));
+            }
         }
         frame_object(fields)
     }

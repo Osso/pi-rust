@@ -445,6 +445,70 @@ async fn wait_machine_load(hub: &mut Client, host: &str) -> Value {
     .expect("machine load reaches the hub")
 }
 
+#[tokio::test]
+async fn loaded_spoke_machine_records_match_frozen_wire_order() {
+    let expected = loaded_spoke_machine_records(Engine::Frozen).await;
+    let actual = loaded_spoke_machine_records(Engine::Native).await;
+    assert_eq!(actual, expected, "machine_updated and list_machines records");
+}
+
+async fn loaded_spoke_machine_records(engine: Engine) -> [String; 2] {
+    let machine = Machine::new(engine, "wire-hub", "127.0.0.1:0".parse().unwrap(), None);
+    let (daemon, mut dashboard) = machine.start_daemon().await;
+    dashboard.checked("list_machines", json!({})).await; // Subscribe before sending link_load.
+
+    let host = "wire-spoke";
+    let mut spoke = UnixStream::connect(machine.socket_path()).await.unwrap();
+    for frame in [
+        json!({"type":"link_hello","version":1,"hostId":host,"serverInstanceId":"spoke-1","home":"/spoke/home"}),
+        json!({"type":"link_load","load":{"cpu":13,"memory":47}}),
+    ] {
+        spoke.write_all(format!("{frame}\n").as_bytes()).await.unwrap();
+    }
+    let updated = read_loaded_spoke_event(&mut dashboard, host).await;
+    let listed = dashboard.checked("list_machines", json!({})).await;
+    let listed = listed["machines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|record| record["hostId"] == host)
+        .expect("loaded spoke is listed");
+
+    drop(spoke);
+    drop(dashboard);
+    daemon.stop().await;
+    [stable_machine_wire(&updated), stable_machine_wire(listed)]
+}
+
+async fn read_loaded_spoke_event(client: &mut Client, host: &str) -> Value {
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let mut line = String::new();
+            assert_ne!(client.socket.read_line(&mut line).await.unwrap(), 0);
+            let event: Value = serde_json::from_str(&line).unwrap();
+            let machine = &event["machine"];
+            if event["type"] == "machine_updated" && machine["hostId"] == host && machine["load"].is_object() {
+                return machine.clone();
+            }
+        }
+    })
+    .await
+    .expect("loaded spoke update arrives")
+}
+
+fn stable_machine_wire(machine: &Value) -> String {
+    let mut machine = machine.clone();
+    let last_seen = machine.get_mut("lastSeenAt").expect("machine timestamp");
+    let timestamp = last_seen.as_str().expect("timestamp is a string");
+    assert!(
+        pi_js_compat::date::date_parse_millis(timestamp).is_some(),
+        "{timestamp}"
+    );
+    *last_seen = json!("timestamp");
+    // serde_json preserves the key order read off the socket, even through this replacement.
+    machine.to_string()
+}
+
 fn seed_movable_session(machine: &Machine, id: &str, first_message: &str) -> PathBuf {
     seed_movable_session_at(machine, id, first_message, &machine.path("work"))
 }

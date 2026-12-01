@@ -86,3 +86,28 @@ async fn list_directory_matches_frozen_entries_errors_and_limit() {
     let capped = run_command(cases[1].clone()).await;
     assert_eq!(capped["data"]["entries"].as_array().unwrap().len(), 500);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn list_directory_stats_symlinks_with_frozen_path_join() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().expect("directory fixture");
+    let nested = root.path().join("nested");
+    let child = nested.join("child");
+    std::fs::create_dir_all(&child).expect("create nested directories");
+    symlink(&child, root.path().join("link")).expect("symlink used by readdir");
+    symlink(&child, nested.join("shortcut")).expect("directory symlink inside the listing");
+    let frame = json!({"id":"joined","type":"list_directory","path":root.path().join("link/..")});
+    let mut source = oracle::TsOracle::spawn(
+        "server-command-oracle.ts",
+        "packages/coding-agent/src/cli/server-command.ts",
+    );
+    let result: Value = source.request(&json!({"id":1,"frame":frame}));
+    let expected = &result["result"]["responses"][0];
+    assert_eq!(
+        expected["data"]["entries"],
+        json!([{"name":"child","dir":true},{"name":"shortcut","dir":false}])
+    );
+    assert_eq!(&run_command(frame).await, expected);
+}
