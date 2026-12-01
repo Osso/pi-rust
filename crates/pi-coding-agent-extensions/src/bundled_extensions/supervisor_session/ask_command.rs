@@ -10,16 +10,12 @@ use pi_js_compat::string::is_js_whitespace_unit;
 use crate::core::extensions::types::{
     CommandHandler, ExtensionApi, ExtensionCommandContext, ExtensionUiContext, HandlerError, NotifyType,
 };
-use crate::core::session_control_db::{
-    EnqueueStoredRuntimeMailboxMessageInput, PostUserQuestionInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
-    RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message, list_question_requests, list_user_questions,
-    post_user_question,
-};
+use crate::core::session_control_db::{list_question_requests, list_user_questions};
 use crate::core::session_directory::{SessionDirectoryOptions, list_sessions};
+use crate::core::user_questions::ask_user_question;
 
 const USAGE: &str = "Usage: /ask [<session-id-prefix> <question>]";
 const DESCRIPTION: &str = "Ask another session a question; the answer shows in pi questions";
-const USER_QUESTION_STORE_PATH: &str = "user-questions";
 const NO_SETTINGS: &str = "Settings are unavailable; /ask cannot find the question store.";
 const NO_CONTROL_DB: &str = "The question store is unavailable; /ask cannot find the question store.";
 
@@ -73,7 +69,14 @@ async fn run_ask(args: JsString, context: ExtensionCommandContext) -> Result<(),
     let Some(ask) = read_ask(args, &targets, ui.as_ref()).await? else {
         return Ok(());
     };
-    let id = store_and_queue_user_question(&center, &ask.target, &ask.question)?;
+    let id = ask_user_question(
+        &center.control_db_path,
+        &ask.target.session_id,
+        ask.target.host.as_ref(),
+        &ask.question,
+        None,
+    )
+    .map_err(|error| error.message().clone())?;
     let notification = js_format!("Asked u{}. The answer shows in pi questions.", id);
     ui.notify(&notification, Some(NotifyType::Info))
         .map_err(|error| JsString::from(error.to_string()))?;
@@ -267,93 +270,6 @@ async fn pick_target(targets: &[AskTarget], ui: &dyn ExtensionUiContext) -> Resu
         return Ok(None);
     };
     Ok(targets.iter().find(|target| target.label == selected).cloned())
-}
-
-fn store_and_queue_user_question(
-    center: &QuestionCenter,
-    target: &AskTarget,
-    question: &JsString,
-) -> Result<i64, JsString> {
-    let id = post_user_question(
-        center.control_db_path.clone(),
-        &PostUserQuestionInput {
-            target_host: target.host.clone(),
-            target_session_id: target.session_id.clone(),
-            question: question.clone(),
-            parent_id: None,
-        },
-    )
-    .map_err(control_db_error_message)?;
-    let created_at = current_iso_timestamp();
-    let input = user_question_mailbox_input(center, target, question, id, created_at);
-    enqueue_stored_runtime_mailbox_message(center.control_db_path.clone(), &input).map_err(control_db_error_message)?;
-    Ok(id)
-}
-
-fn user_question_mailbox_input(
-    center: &QuestionCenter,
-    target: &AskTarget,
-    question: &JsString,
-    id: i64,
-    created_at: JsString,
-) -> EnqueueStoredRuntimeMailboxMessageInput {
-    let message_id = user_question_mailbox_message_id(id);
-    let body = user_question_mailbox_body(id, question);
-    let supervisor_session_id = center
-        .supervisor_session_id
-        .clone()
-        .unwrap_or_else(|| "pi-questions".into());
-    EnqueueStoredRuntimeMailboxMessageInput {
-        recipient_host: target.host.clone(),
-        recipient: RuntimeMailboxAddress {
-            agent_id: None,
-            session_id: target.session_id.clone(),
-        },
-        sender: RuntimeMailboxAddress {
-            agent_id: None,
-            session_id: supervisor_session_id,
-        },
-        kind: RuntimeMailboxMessageKind::Message,
-        store_ref: RuntimeMailboxStoreRef {
-            message_id: message_id.clone(),
-            session_path: USER_QUESTION_STORE_PATH.into(),
-        },
-        message: user_question_mailbox_message(&message_id, &body, created_at),
-        updated_at: None,
-    }
-}
-
-fn user_question_mailbox_message_id(id: i64) -> JsString {
-    js_format!("user_question:{}", id)
-}
-
-fn user_question_mailbox_body(id: i64, question: &JsString) -> JsString {
-    let id_text = JsString::from(id.to_string());
-    JsString::from("User question ")
-        + &id_text
-        + ": "
-        + question
-        + "\nAnswer it with answer_user_question { id: "
-        + &id_text
-        + ", answer }."
-}
-
-fn current_iso_timestamp() -> JsString {
-    JsString::from(pi_js_compat::date::to_iso_string(
-        pi_js_compat::date::js_now_millis() as i64
-    ))
-}
-
-fn user_question_mailbox_message(message_id: &JsString, body: &JsString, created_at: JsString) -> JsValue {
-    pi_js_compat::js_json!({
-        "id": message_id,
-        "kind": "message",
-        "status": "pending",
-        "fromAgentId": "main",
-        "toAgentId": "main",
-        "body": body,
-        "createdAt": created_at
-    })
 }
 
 fn control_db_error_message(error: impl std::fmt::Display) -> JsString {

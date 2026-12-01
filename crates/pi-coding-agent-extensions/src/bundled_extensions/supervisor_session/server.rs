@@ -31,7 +31,6 @@ use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
 
 use crate::bundled_extensions::supervisor_session::inspect_session_tool::create_inspect_session_tool;
 use crate::bundled_extensions::supervisor_session::interrupt_session_tool::create_interrupt_session_tool;
@@ -61,7 +60,6 @@ struct ServerState {
     abort_controller: Option<AbortController>,
     wake_server: Option<Arc<SupervisorRequestWakeServer>>,
     control_db_path: Option<JsString>,
-    serve_task: Option<JoinHandle<()>>,
 }
 
 /// Serves requests only inside the configured Supervisor session.
@@ -87,7 +85,6 @@ impl SupervisorSessionServer {
                 abort_controller: None,
                 wake_server: None,
                 control_db_path: None,
-                serve_task: None,
             }),
             turn_end_waiters: Mutex::new(Vec::new()),
             chat_interrupted: AtomicBool::new(false),
@@ -121,54 +118,41 @@ impl SupervisorSessionServer {
         wake_server.start().await.map_err(HandlerError::new)?;
         let controller = AbortController::new();
         let signal = controller.signal();
+        {
+            let mut state = lock(&self.state);
+            state.control_db_path = Some(control_db_path.clone());
+            state.wake_server = Some(Arc::clone(&wake_server));
+            state.abort_controller = Some(controller);
+        }
         let server = Arc::clone(self);
-        let task_context = context.clone();
-        let task_path = control_db_path.clone();
-        let task_wake = Arc::clone(&wake_server);
-        let serve_task = tokio::spawn(async move {
-            if let Err(error) = server.serve(task_context.clone(), task_path, task_wake, signal).await {
+        // Shutdown stops the queue, but a pending evaluation can finish independently.
+        tokio::spawn(async move {
+            if let Err(error) = server
+                .serve(context.clone(), control_db_path, wake_server, signal)
+                .await
+            {
                 server.notify_error(
-                    &task_context,
+                    &context,
                     js_format!("Supervisor request loop stopped: {}", error.message),
                 );
             }
         });
-        let mut state = lock(&self.state);
-        state.control_db_path = Some(control_db_path);
-        state.wake_server = Some(wake_server);
-        state.abort_controller = Some(controller);
-        state.serve_task = Some(serve_task);
         Ok(())
     }
 
     pub async fn stop(&self) -> Result<(), HandlerError> {
-        let (controller, wake_server, serve_task) = {
+        let (controller, wake_server) = {
             let mut state = lock(&self.state);
-            (
-                state.abort_controller.take(),
-                state.wake_server.take(),
-                state.serve_task.take(),
-            )
+            (state.abort_controller.take(), state.wake_server.take())
         };
         if let Some(controller) = controller {
             controller.abort(None);
         }
         self.release_turn_waiters();
-        self.chat_interrupted.store(false, Ordering::Release);
-        self.serving_request.store(false, Ordering::Release);
-        for controller in lock(&self.open_escalations).drain().map(|(_, controller)| controller) {
-            controller.abort(None);
-        }
-
-        let close_result = match wake_server {
+        match wake_server {
             Some(wake_server) => wake_server.close().await.map_err(HandlerError::new),
             None => Ok(()),
-        };
-        if let Some(task) = serve_task {
-            task.await.map_err(|error| HandlerError::new(error.to_string()))?;
         }
-        lock(&self.state).control_db_path = None;
-        close_result
     }
 
     pub fn on_agent_settled(&self) {
@@ -342,6 +326,28 @@ impl SupervisorSessionServer {
         prompt: JsString,
         signal: AbortSignal,
     ) -> Result<JsValue, JsString> {
+        let response = self.run_request_turn(&context, request.id, prompt, &signal).await?;
+        let send_feedback: SupervisorFeedbackSender = {
+            let pi = self.pi.clone();
+            Arc::new(move |message| {
+                let pi = pi.clone();
+                Some(Box::pin(async move {
+                    pi.send_message(message, None)
+                        .map_err(|error| JsString::from(error.to_string()))
+                }))
+            })
+        };
+        let reviewer = self.instruction_reviewer(context);
+        apply_supervisor_instruction_veto(&request, response, &send_feedback, &reviewer, signal).await
+    }
+
+    async fn run_request_turn(
+        &self,
+        context: &ExtensionContext,
+        request_id: i64,
+        prompt: JsString,
+        signal: &AbortSignal,
+    ) -> Result<JsValue, JsString> {
         if signal.aborted() {
             return Err("Supervisor request aborted".into());
         }
@@ -350,48 +356,20 @@ impl SupervisorSessionServer {
         lock(&self.turn_end_waiters).push(sender);
         self.serving_request.store(true, Ordering::Release);
         let result = async {
-            let message = custom_text_message(SUPERVISOR_REQUEST_MESSAGE_TYPE, prompt, Some(request.id));
-            self.pi
-                .send_message(
-                    message,
-                    Some(SendMessageOptions {
-                        trigger_turn: Some(true),
-                        ..Default::default()
-                    }),
-                )
-                .map_err(|error| JsString::from(error.to_string()))?;
-
-            let wait_result = tokio::select! {
-                biased;
-                _ = signal.wait() => {
-                    context.abort().map_err(|error| error.message)?;
-                    self.release_turn_waiters();
-                    Err(JsString::from("Supervisor request aborted"))
-                }
-                result = receiver => result.map_err(|error| JsString::from(error.to_string())),
+            let message = custom_text_message(SUPERVISOR_REQUEST_MESSAGE_TYPE, prompt, Some(request_id));
+            let options = SendMessageOptions {
+                trigger_turn: Some(true),
+                ..Default::default()
             };
-            wait_result?;
-            if signal.aborted() {
-                return Err("Supervisor request aborted".into());
-            }
-
+            self.pi
+                .send_message(message, Some(options))
+                .map_err(|error| JsString::from(error.to_string()))?;
+            self.wait_for_request_turn(context, signal, receiver).await?;
             let branch = context
                 .session_manager()
                 .map_err(|error| error.message)?
                 .get_branch(None);
-            let response = read_supervisor_response_after(&branch, previous_leaf_id.as_ref())?;
-            let send_feedback: SupervisorFeedbackSender = {
-                let pi = self.pi.clone();
-                Arc::new(move |message| {
-                    let pi = pi.clone();
-                    Some(Box::pin(async move {
-                        pi.send_message(message, None)
-                            .map_err(|error| JsString::from(error.to_string()))
-                    }))
-                })
-            };
-            let reviewer = self.instruction_reviewer(context);
-            apply_supervisor_instruction_veto(&request, response, &send_feedback, &reviewer, signal).await
+            read_supervisor_response_after(&branch, previous_leaf_id.as_ref())
         }
         .await;
         if result.is_err() {
@@ -399,6 +377,27 @@ impl SupervisorSessionServer {
         }
         self.serving_request.store(false, Ordering::Release);
         result
+    }
+
+    async fn wait_for_request_turn(
+        &self,
+        context: &ExtensionContext,
+        signal: &AbortSignal,
+        receiver: oneshot::Receiver<()>,
+    ) -> Result<(), JsString> {
+        tokio::select! {
+            biased;
+            _ = signal.wait() => {
+                context.abort().map_err(|error| error.message)?;
+                self.release_turn_waiters();
+                Err(JsString::from("Supervisor request aborted"))
+            }
+            result = receiver => result.map_err(|error| JsString::from(error.to_string())),
+        }?;
+        if signal.aborted() {
+            return Err("Supervisor request aborted".into());
+        }
+        Ok(())
     }
 
     fn instruction_reviewer(self: &Arc<Self>, context: ExtensionContext) -> SupervisorInstructionReviewer {

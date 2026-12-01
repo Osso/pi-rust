@@ -1,5 +1,6 @@
 //! Behavioral tests for the pinned `supervisor-session` extension.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -8,7 +9,8 @@ use crate::shared_extensions as extension_support;
 use pi_agent_core::agent::AgentMessage;
 use pi_ai::http::{FetchClientOptions, fetch_with_options};
 use pi_ai::request::BoxFuture;
-use pi_ai::types::{AssistantContent, AssistantMessage, StopReason, ToolCall};
+use pi_ai::types::{AssistantContent, AssistantMessage, Modality, StopReason, TextContent, ToolCall};
+use pi_ai::utils::event_stream::{AssistantMessageEventSender, create_assistant_message_event_stream};
 use pi_coding_agent::bundled_extensions::supervisor_session::due_tasks::DueTaskOptions;
 use pi_coding_agent::bundled_extensions::supervisor_session::server::{
     SUPERVISOR_SESSION_TOOL_NAMES, before_supervisor_agent_start,
@@ -23,6 +25,7 @@ use pi_coding_agent::core::extensions::types::{
 };
 use pi_coding_agent::core::extensions::{ExtensionRunner, create_extension_runtime};
 use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
+use pi_coding_agent::core::model_registry::{ModelRegistry, ProviderConfigInput, ProviderModelInput};
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, PostUserQuestionInput, RuntimeMailboxAddress, RuntimeMailboxMessage,
     RuntimeMailboxMessageKind, RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, SupervisorRequest,
@@ -33,14 +36,17 @@ use pi_coding_agent::core::session_control_db::{
 };
 use pi_coding_agent::core::session_manager::SharedSessionManager;
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
-use pi_coding_agent::supervisor::request_wake::notify_supervisor_request;
+use pi_coding_agent::supervisor::request_wake::{get_supervisor_request_socket_path, notify_supervisor_request};
 use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
+const REVIEW_PROVIDER: &str = "supervisor-review-test";
+const REVIEW_MODEL: &str = "policy";
+const REVIEW_INSTRUCTIONS: &str = "The saved evidence still lacks a passing build.";
 const DUE_TASK_JSON: &str = r#"[{"id":"lt-7ccc","title":"Review pool order","description":"Move open-grove after paid members.","due_at":"2026-11-15T02:00:00Z"}]"#;
 
 type SelectCallLog = Arc<Mutex<Vec<(JsString, Vec<JsString>)>>>;
@@ -140,10 +146,14 @@ impl Harness {
     }
 
     async fn shutdown(&self) {
+        self.shutdown_with_reason(SessionShutdownReason::Quit).await;
+    }
+
+    async fn shutdown_with_reason(&self, reason: SessionShutdownReason) {
         emit_session_shutdown_event(
             self.runner.as_ref(),
             SessionShutdownEvent {
-                reason: SessionShutdownReason::Quit,
+                reason,
                 target_session_file: None,
                 close_transcript: None,
             },
@@ -218,24 +228,30 @@ async fn build_harness_with_supervisor_host(
     due_task_options: DueTaskOptions,
     supervisor_host: Option<JsString>,
 ) -> Harness {
+    let model_registry = extension_support::model_registry().await;
+    build_harness_with_settings(due_task_options, model_registry, |_, session_id| {
+        let supervisor_id = if supervisor {
+            session_id
+        } else {
+            "another-session".into()
+        };
+        let settings = supervisor_settings(supervisor_id, tasks_url, supervisor_host);
+        SettingsManager::in_memory(settings, SettingsManagerCreateOptions::default())
+    })
+    .await
+}
+
+async fn build_harness_with_settings(
+    due_task_options: DueTaskOptions,
+    model_registry: Arc<ModelRegistry>,
+    create_settings: impl FnOnce(&str, JsString) -> SettingsManager,
+) -> Harness {
     let directory = tempfile::tempdir().unwrap();
     let cwd = directory.path().to_str().unwrap().to_owned();
     let session = extension_support::session_manager(&cwd);
     let session_id = session.lock().unwrap().get_session_id().clone();
-    let control_db_path = get_control_db_path(directory.path().to_str().unwrap());
-    let settings = supervisor_settings(
-        if supervisor {
-            session_id
-        } else {
-            "another-session".into()
-        },
-        tasks_url,
-        supervisor_host,
-    );
-    let settings_manager = Arc::new(Mutex::new(SettingsManager::in_memory(
-        settings,
-        SettingsManagerCreateOptions::default(),
-    )));
+    let control_db_path = get_control_db_path(&cwd);
+    let settings_manager = Arc::new(Mutex::new(create_settings(&cwd, session_id)));
     let runtime = create_extension_runtime();
     let extension = extension_support::extension(&runtime, &cwd, "<first-party:supervisor-session>", move |api| {
         supervisor_session_extension(api, due_task_options.clone()).unwrap();
@@ -258,7 +274,7 @@ async fn build_harness_with_supervisor_host(
         runtime,
         cwd,
         Arc::clone(&session),
-        extension_support::model_registry().await,
+        model_registry,
         Some(settings_manager),
     );
     runner.set_ui_context(
@@ -546,6 +562,177 @@ async fn run_ask_command(harness: &Harness, args: &str) {
     handler(args.into(), harness.runner.create_command_context())
         .await
         .expect("command reports failures through notifications");
+}
+
+// Settings and the provider registry are process-wide. Run these fixtures in a child
+// so no test can read or change another test's configuration.
+fn isolate_agent_dir(test_name: &str) -> Option<PathBuf> {
+    const CHILD_AGENT_DIR: &str = "PI_TEST_SUPERVISOR_SESSION_AGENT_DIR";
+    if let Some(path) = std::env::var_os(CHILD_AGENT_DIR) {
+        return Some(path.into());
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let test_name = format!("supervisor_session::{test_name}");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &test_name, "--nocapture"])
+        .env(CHILD_AGENT_DIR, directory.path())
+        .env("PI_CODING_AGENT_DIR", directory.path())
+        .output()
+        .expect("run the Supervisor fixture in a private test process");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("1 passed; 0 failed"),
+        "{stdout}\n{stderr}"
+    );
+    None
+}
+
+fn register_deferred_reviewer(registry: &ModelRegistry, started: oneshot::Sender<AssistantMessageEventSender>) {
+    let started = Mutex::new(Some(started));
+    let model = ProviderModelInput {
+        id: REVIEW_MODEL.to_owned(),
+        name: "Deferred policy reviewer".into(),
+        api: None,
+        base_url: None,
+        reasoning: false,
+        thinking_level_map: None,
+        input: vec![Modality::Text],
+        cost: Default::default(),
+        context_window: 16_384.0,
+        max_tokens: 512.0,
+        headers: None,
+        compat: None,
+    };
+    registry
+        .register_provider(
+            REVIEW_PROVIDER,
+            ProviderConfigInput {
+                api: Some(REVIEW_PROVIDER.to_owned()),
+                base_url: Some("https://unused.invalid".into()),
+                api_key: Some("fixture-key".into()),
+                models: Some(vec![model]),
+                stream_simple: Some(Arc::new(move |_, _, _| {
+                    let (reply, stream) = create_assistant_message_event_stream();
+                    let started = started.lock().unwrap().take().expect("one review request");
+                    assert!(started.send(reply).is_ok(), "fixture is waiting for the review");
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+async fn start_deferred_goal_review(agent_dir: &Path) -> (Harness, i64, AssistantMessageEventSender) {
+    let global_settings = format!(r#"{{"supervisorModel":"{REVIEW_PROVIDER}/{REVIEW_MODEL}"}}"#);
+    std::fs::write(agent_dir.join("settings.json"), global_settings).unwrap();
+    let registry = extension_support::model_registry().await;
+    let (started, review) = oneshot::channel();
+    register_deferred_reviewer(&registry, started);
+    let mut harness = build_harness_with_settings(DueTaskOptions::default(), registry, |_, session_id| {
+        SettingsManager::in_memory(supervisor_settings(session_id, None, None), Default::default())
+    })
+    .await;
+    harness.start().await;
+
+    let request_id = post_supervisor_request(
+        &harness.control_db_path,
+        &PostSupervisorRequestInput {
+            sender_session_id: "asking-session".into(),
+            project_id: "pi".into(),
+            kind: SupervisorRequestKind::GoalIdleReview,
+            payload: JsObject::from([("objective".into(), JsValue::String("Verify the build".into()))]),
+            reply_to: None,
+            deadline_at: future_deadline(),
+        },
+    )
+    .unwrap();
+    notify_supervisor_request(&harness.control_db_path);
+    harness.receive_message("supervisor_request").await;
+    harness.append_response(JsObject::from([
+        ("kind".into(), JsValue::String("continue".into())),
+        ("reason".into(), JsValue::String("The goal is not done".into())),
+        ("instructions".into(), JsValue::String(REVIEW_INSTRUCTIONS.into())),
+    ]));
+    harness.settle().await;
+    let reply = tokio::time::timeout(Duration::from_secs(5), review)
+        .await
+        .expect("the separate instruction review starts")
+        .expect("the reviewer supplies a pending response stream");
+    (harness, request_id, reply)
+}
+
+async fn finish_deferred_goal_review(harness: &Harness, request_id: i64, reply: AssistantMessageEventSender) {
+    let mut answer = AssistantMessage::empty(REVIEW_PROVIDER, REVIEW_PROVIDER, REVIEW_MODEL, 1.0);
+    answer.content = vec![AssistantContent::Text(TextContent::new("ACCEPT"))];
+    answer.stop_reason = StopReason::Stop;
+    reply.end(Some(answer));
+    let completed = wait_for_completed_request(&harness.control_db_path, request_id).await;
+    assert_eq!(
+        completed
+            .response
+            .unwrap()
+            .get("instructions")
+            .and_then(JsValue::as_string),
+        Some(&JsString::from(REVIEW_INSTRUCTIONS))
+    );
+}
+
+#[tokio::test]
+async fn reload_shutdown_closes_socket_without_waiting_for_instruction_review() {
+    let Some(agent_dir) = isolate_agent_dir("reload_shutdown_closes_socket_without_waiting_for_instruction_review")
+    else {
+        return;
+    };
+    let (harness, request_id, reply) = start_deferred_goal_review(&agent_dir).await;
+    let socket = get_supervisor_request_socket_path(&harness.control_db_path)
+        .to_utf8()
+        .unwrap();
+    std::os::unix::net::UnixStream::connect(&socket).expect("the Supervisor wake socket is open");
+
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        harness.shutdown_with_reason(SessionShutdownReason::Reload),
+    )
+    .await
+    .expect("reload shutdown must not wait for the instruction reviewer");
+    assert_eq!(
+        std::os::unix::net::UnixStream::connect(&socket).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    let pending = read_supervisor_request(&harness.control_db_path, request_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending.status, SupervisorRequestStatus::Claimed);
+    finish_deferred_goal_review(&harness, request_id, reply).await;
+}
+
+#[tokio::test]
+async fn chat_cannot_use_supervisor_response_while_instruction_review_is_pending() {
+    let Some(agent_dir) = isolate_agent_dir("chat_cannot_use_supervisor_response_while_instruction_review_is_pending")
+    else {
+        return;
+    };
+    let (harness, request_id, reply) = start_deferred_goal_review(&agent_dir).await;
+
+    let blocked = harness
+        .runner
+        .emit_tool_gates(&mut tool_call_event("supervisor_response"))
+        .await
+        .unwrap()
+        .expect("a chat tool call must be blocked after the request turn settles");
+    assert_eq!(blocked.block, Some(true));
+    assert_eq!(
+        blocked.reason,
+        Some(
+            "supervisor_response answers [Supervisor request] messages only. Answer the user's message in plain text."
+                .into()
+        )
+    );
+    finish_deferred_goal_review(&harness, request_id, reply).await;
+    harness.shutdown().await;
 }
 
 #[tokio::test]
@@ -1031,6 +1218,14 @@ fn remote_ask_host() -> String {
 
 #[tokio::test]
 async fn ask_command_stores_prefixed_question_and_queues_remote_delivery() {
+    let Some(agent_dir) = isolate_agent_dir("ask_command_stores_prefixed_question_and_queues_remote_delivery") else {
+        return;
+    };
+    std::fs::write(
+        agent_dir.join("settings.json"),
+        r#"{"supervisor":{"sessionId":"another-session"}}"#,
+    )
+    .unwrap();
     let harness = build_harness(false, None, DueTaskOptions::default()).await;
     let host_text = remote_ask_host();
     let host = JsString::from(host_text.clone());
@@ -1060,6 +1255,61 @@ async fn ask_command_stores_prefixed_question_and_queues_remote_delivery() {
     assert_eq!(
         messages[0].body,
         "User question 1: Why did the   build fail?\nAnswer it with answer_user_question { id: 1, answer }."
+    );
+}
+
+fn trusted_ask_settings(cwd: &str) -> SettingsManager {
+    // Only the isolated child changes cwd so /ask and the settings reader see the same project.
+    std::env::set_current_dir(cwd).unwrap();
+    let settings_dir = Path::new(cwd).join(".pi");
+    std::fs::create_dir(&settings_dir).unwrap();
+    std::fs::write(
+        settings_dir.join("settings.json"),
+        r#"{"supervisor":{"sessionId":"build-supervisor"}}"#,
+    )
+    .unwrap();
+    SettingsManager::create(
+        &cwd.into(),
+        None,
+        SettingsManagerCreateOptions {
+            project_trusted: Some(true),
+        },
+    )
+    .unwrap()
+}
+
+async fn ask_and_read_mailbox_sender(harness: &Harness, target_prefix: &str, target_session_id: &str) -> JsString {
+    run_ask_command(harness, &format!("{target_prefix} Is the build ready?")).await;
+    list_runtime_mailbox_messages(&harness.control_db_path)
+        .unwrap()
+        .into_iter()
+        .find(|message| message.recipient.session_id == target_session_id)
+        .expect("the question is queued for the worker")
+        .sender
+        .session_id
+}
+
+#[tokio::test]
+async fn ask_command_uses_global_mailbox_sender_even_in_a_trusted_project() {
+    let Some(agent_dir) = isolate_agent_dir("ask_command_uses_global_mailbox_sender_even_in_a_trusted_project") else {
+        return;
+    };
+    let global_settings = agent_dir.join("settings.json");
+    std::fs::write(&global_settings, r#"{"supervisor":{"sessionId":"global-supervisor"}}"#).unwrap();
+    let registry = extension_support::model_registry().await;
+    let harness =
+        build_harness_with_settings(DueTaskOptions::default(), registry, |cwd, _| trusted_ask_settings(cwd)).await;
+    seed_local_ask_target(&harness, "build-worker", "Build worker");
+    assert_eq!(
+        ask_and_read_mailbox_sender(&harness, "build", "build-worker").await,
+        "global-supervisor"
+    );
+
+    std::fs::remove_file(global_settings).unwrap();
+    seed_local_ask_target(&harness, "test-worker", "Test worker");
+    assert_eq!(
+        ask_and_read_mailbox_sender(&harness, "test", "test-worker").await,
+        "pi-questions"
     );
 }
 
