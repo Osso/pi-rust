@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
+use futures_util::FutureExt;
 use indexmap::IndexMap;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless, to_js_string};
 
 use crate::cli::server_command::{
     Attachment, AttachmentMode, Client, CommandContext, PROTOCOL_VERSION, ServerSessionSummary, ServerState,
-    SharedWorker, Subscription, Worker,
+    SharedClient, SharedWorker, Subscription, Worker,
 };
 use crate::cli::server_hub::ServerHub;
 use crate::cli::server_move_folder::is_directory;
@@ -29,6 +30,16 @@ use crate::cli::server_worker::{
 use crate::core::session_control_db::ControlDbError;
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
 use pi_coding_agent_base::server_wire::server_host_id;
+
+/// Dispatches a received frame before the transport processes the next frame or closes the client.
+pub(super) fn dispatch_command(frame: JsObject, client: SharedClient, state: &Arc<ServerState>) {
+    let state = Arc::clone(state);
+    let mut command = Box::pin(async move { handle_command(frame, client, &state).await });
+    // Poll through routing and attachment changes inline; run any suspended work separately.
+    if command.as_mut().now_or_never().is_none() {
+        tokio::spawn(command);
+    }
+}
 
 /// Runs one frame locally or forwards it to a linked spoke.
 pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client>>, state: &ServerState) {
