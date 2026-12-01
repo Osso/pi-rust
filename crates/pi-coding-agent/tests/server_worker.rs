@@ -444,7 +444,6 @@ fn assert_tool_session_is_hidden(source: &mut oracle::TsOracle, workers: &IndexM
         "id": 6,
         "operation": "summaries",
         "toolSession": true,
-        "includeToolSessions": true,
     }));
     let actual_hidden = session_summaries(workers).expect("tool session is hidden");
     let actual_hidden_json = actual_hidden
