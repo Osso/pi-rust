@@ -144,7 +144,8 @@ impl HeaderList {
         let value = value.trim_matches(|character| matches!(character, ' ' | '\t' | '\n' | '\r'));
         match self.entries.iter_mut().find(|(existing, _)| existing == &name) {
             Some((_, existing)) => {
-                existing.push_str(", ");
+                let separator = if name == "cookie" { "; " } else { ", " };
+                existing.push_str(separator);
                 existing.push_str(value);
             }
             None => self.entries.push((name, value.to_owned())),

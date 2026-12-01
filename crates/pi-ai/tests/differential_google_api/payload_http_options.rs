@@ -158,14 +158,16 @@ async fn headers_replace_exact_keys_then_append_case_variants_before_auth() {
             json!({"headers": {
                 "X-Duplicate": "hook-exact", "x-duplicate": "hook-variant",
                 "Content-Type": "application/json; charset=utf-8", "X-Goog-Api-Key": "hook-key",
-                "x-client-trace": "chat-123",
+                "x-client-trace": "chat-123", "cookie": "route=beta",
             }}),
         )
         .stream(json!({"apiKey":"client-key", "headers":{"X-Duplicate":"caller", "x-only-caller":"keep"}}));
-        case.model["headers"] = json!({"x-duplicate": "model", "x-only-model": "keep-model"});
+        case.model["headers"] =
+            json!({"x-duplicate": "model", "x-only-model": "keep-model", "Cookie": "session=alpha"});
         let request = capture_payload_request(&mut source, case, default_fetch(), accept_capture(listener)).await;
         assert_eq!(request.headers["x-duplicate"], "hook-exact, hook-variant");
         assert_eq!(request.headers["x-goog-api-key"], "hook-key");
+        assert_eq!(request.headers["cookie"], "session=alpha; route=beta");
     }
 
     let (listener, origin) = bind_capture().await;
