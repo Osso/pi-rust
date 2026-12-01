@@ -635,12 +635,12 @@ fn spawn_resume_picker_with_visible_row(fixture: &Fixture) -> crate::shared_pty:
     child
 }
 
-fn cancel_resume_picker_with_batch(child: &mut crate::shared_pty::PtyChild, keys: &str) -> JsString {
+fn cancel_resume_picker_with_batch(child: &mut crate::shared_pty::PtyChild, keys: &str) -> String {
     let timeout = Duration::from_secs(20);
     child.write_input(keys);
     child.wait_for("No session selected", timeout);
     let code = child.wait(timeout);
-    let text = visible(&child.output());
+    let text = encode_node_utf8(&visible(&child.output()));
     assert_eq!(code, 0, "stdout:\n{text}");
     text
 }
