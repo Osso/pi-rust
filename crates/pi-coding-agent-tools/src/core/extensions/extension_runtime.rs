@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use indexmap::IndexMap;
 
-use crate::core::event_bus::Subscription;
+use crate::core::event_bus::{EventBusSubscriptions, Subscription};
 
 use super::types::{
     ExtensionActions, ExtensionError, ExtensionFlag, FlagValue, HandlerError, ProviderConfig, RegisterProviderHandler,
@@ -43,7 +43,7 @@ pub struct RuntimeInner {
     actions: RwLock<ExtensionActions>,
     provider_handlers: RwLock<Option<ProviderHandlers>>,
     error_reporter: RwLock<Option<ExtensionErrorReporter>>,
-    event_bus_unsubscribers: Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>,
+    event_bus_subscriptions: EventBusSubscriptions,
 }
 
 /// Registrations captured while an extension factory runs. A failed factory must leave
@@ -53,43 +53,27 @@ pub(crate) struct FactoryRegistrationRollback {
     flag_values: IndexMap<String, FlagValue>,
     registered_flag_names: HashSet<String>,
     pending_provider_registrations: Vec<PendingProviderRegistration>,
-    previous_event_bus_unsubscribers: Vec<Arc<dyn Fn() + Send + Sync>>,
+    previous_event_bus_subscriptions: Vec<Subscription>,
 }
 
 impl FactoryRegistrationRollback {
     pub(crate) fn capture(runtime: ExtensionRuntime) -> Self {
-        let previous_event_bus_unsubscribers = lock(&runtime.inner.event_bus_unsubscribers).clone();
+        let previous_event_bus_subscriptions = runtime.inner.event_bus_subscriptions.snapshot();
         let registered_flag_names = lock(&runtime.inner.registered_flag_names).clone();
         Self {
             flag_values: runtime.flag_values(),
             registered_flag_names,
             pending_provider_registrations: runtime.pending_provider_registrations(),
-            previous_event_bus_unsubscribers,
+            previous_event_bus_subscriptions,
             runtime,
         }
     }
 
     pub(crate) fn rollback(self) {
-        let new_unsubscribers = {
-            let mut unsubscribers = lock(&self.runtime.inner.event_bus_unsubscribers);
-            let mut added = Vec::new();
-            unsubscribers.retain(|unsubscribe| {
-                let existed = self
-                    .previous_event_bus_unsubscribers
-                    .iter()
-                    .any(|previous| Arc::ptr_eq(previous, unsubscribe));
-                if existed {
-                    true
-                } else {
-                    added.push(Arc::clone(unsubscribe));
-                    false
-                }
-            });
-            added
-        };
-        for unsubscribe in new_unsubscribers {
-            unsubscribe();
-        }
+        self.runtime
+            .inner
+            .event_bus_subscriptions
+            .unsubscribe_added_since(&self.previous_event_bus_subscriptions);
         *lock(&self.runtime.inner.flag_values) = self.flag_values;
         *lock(&self.runtime.inner.registered_flag_names) = self.registered_flag_names;
         *lock(&self.runtime.inner.pending_provider_registrations) = self.pending_provider_registrations;
@@ -147,7 +131,7 @@ impl ExtensionRuntime {
                 actions: RwLock::new(uninitialized_actions()),
                 provider_handlers: RwLock::new(None),
                 error_reporter: RwLock::new(None),
-                event_bus_unsubscribers: Mutex::new(Vec::new()),
+                event_bus_subscriptions: EventBusSubscriptions::default(),
             }),
         }
     }
@@ -183,23 +167,12 @@ impl ExtensionRuntime {
         }
         *stale = Some(message.map_or_else(|| DEFAULT_STALE_MESSAGE.to_owned(), str::to_owned));
         drop(stale);
-        let unsubscribers = std::mem::take(&mut *lock(&self.inner.event_bus_unsubscribers));
-        for unsubscribe in unsubscribers {
-            unsubscribe();
-        }
+        self.inner.event_bus_subscriptions.unsubscribe_all();
     }
 
     pub fn track_event_bus_subscription(&self, subscription: Subscription) -> Arc<dyn Fn() + Send + Sync> {
-        let subscription = Arc::new(Mutex::new(Some(subscription)));
-        let tracked_subscription = Arc::clone(&subscription);
-        let tracked = Arc::new(move || {
-            if let Some(subscription) = lock(&tracked_subscription).take() {
-                subscription.unsubscribe();
-            }
-        });
-        let cleanup = Arc::clone(&tracked);
-        lock(&self.inner.event_bus_unsubscribers).push(cleanup);
-        tracked
+        self.inner.event_bus_subscriptions.track(&subscription);
+        subscription.into_unsubscriber()
     }
 
     /// Snapshot of the bound actions; cloning keeps no lock across await points.
@@ -288,4 +261,45 @@ impl ExtensionRuntime {
 /// Create a runtime with action stubs that `ExtensionRunner::bindCore` replaces.
 pub fn create_extension_runtime() -> ExtensionRuntime {
     ExtensionRuntime::create()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::event_bus::{create_event_bus, create_reloadable_event_bus};
+    use crate::core::extensions::types::ExtensionEventBus;
+    use pi_js_compat::js_json::JsValue;
+    use std::sync::mpsc::{self, TryRecvError};
+
+    #[test]
+    fn manual_unsubscribe_releases_cleanup_before_reload() {
+        let bus = Arc::new(create_reloadable_event_bus(Arc::new(create_event_bus())));
+        let runtime = create_extension_runtime();
+        let events = ExtensionEventBus::new(bus.clone(), runtime.clone(), "<progress-extension>".into());
+        let channel = JsString::from("build:progress");
+        let (send, receive) = mpsc::channel();
+        let unsubscribe = events
+            .on(
+                &channel,
+                Arc::new(move |value| {
+                    send.send(value.clone()).unwrap();
+                    Ok(())
+                }),
+            )
+            .unwrap();
+        let cleanup = Arc::downgrade(&unsubscribe);
+
+        let progress = JsValue::String("compiling".into());
+        assert!(events.emit(&channel, progress.clone()).unwrap().is_empty());
+        assert_eq!(receive.try_recv().unwrap(), progress);
+
+        unsubscribe();
+        unsubscribe();
+        drop(unsubscribe);
+        assert_eq!(receive.try_recv(), Err(TryRecvError::Disconnected));
+        assert!(cleanup.upgrade().is_none(), "cleanup retained after unsubscribe");
+
+        bus.renew()();
+        runtime.invalidate(None);
+    }
 }

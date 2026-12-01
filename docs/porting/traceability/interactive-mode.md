@@ -637,6 +637,17 @@ Frozen `main.ts` marks the interactive view as user-owned after it creates the m
   component factories, runtime new-session/fork/tree/switch/reload/restart
   requests, abort and shutdown handlers.
 
+### Interactive extension state readback (W108/W109)
+
+At pin `0da55c1d3`, these setters update the state that their getters read before returning. Rust uses one synchronous UI-owner call for both updates and reads. Worker calls wait for the owner to apply the operation; owner calls run inline. Rendering remains scheduled, not inline. RPC is unchanged.
+
+| Frozen surface | Immediate readback regression |
+| --- | --- |
+| `interactive-mode.ts:1623–1625,2135`: `setStatus` → footer data provider | `extension_status_is_visible_to_the_footer_before_draining_ui_requests` sets and clears a status. |
+| `:2149–2157`: `setEditorText` / `pasteToEditor` → `getEditorText` | `extension_editor_text_reads_set_and_paste_before_draining_ui_requests` checks replacement and bracketed paste. |
+| `:2163–2164,2326–2335`: `setEditorComponent` → `getEditorComponent` | `extension_editor_factory_can_be_wrapped_before_draining_ui_requests` wraps the returned factory and renders its editor. |
+| `:2180–2181,4709–4722`: `setToolsExpanded` → `getToolsExpanded` | `extension_tools_expansion_is_visible_before_draining_ui_requests` expands and collapses tool output. |
+
 ## Process-wide crash restoration
 
 `uncaught::ProcessCrashHandler` is an `Arc<dyn Fn + Send + Sync>` published

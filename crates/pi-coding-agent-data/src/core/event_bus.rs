@@ -105,15 +105,18 @@ impl EventBusController {
             channel: channel.clone(),
             handler,
         });
-        Subscription {
-            listeners: Arc::downgrade(&self.listeners),
-            id,
-            active,
-        }
+        let listeners = Arc::downgrade(&self.listeners);
+        Subscription::new(move || {
+            if active.swap(false, Ordering::AcqRel)
+                && let Some(listeners) = listeners.upgrade()
+            {
+                lock(&listeners).retain(|listener| listener.id != id);
+            }
+        })
     }
 
     fn listeners(&self) -> MutexGuard<'_, Vec<Listener>> {
-        self.listeners.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.listeners)
     }
 }
 
@@ -166,50 +169,101 @@ impl EventBus for EventBusController {
     }
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+type SubscriptionRecords = Mutex<Vec<Subscription>>;
+type SubscriptionOwners = Mutex<Option<Vec<Weak<SubscriptionRecords>>>>;
+
 #[derive(Clone)]
 pub struct Subscription {
-    listeners: Weak<Mutex<Vec<Listener>>>,
-    id: u64,
-    // Reload and runtime cleanup may unsubscribe the same listener.
-    active: Arc<AtomicBool>,
+    owners: Arc<SubscriptionOwners>,
+    unsubscribe: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Subscription {
-    pub fn unsubscribe(self) {
-        self.unsubscribe_ref();
+    fn new(remove_listener: impl Fn() + Send + Sync + 'static) -> Self {
+        let owners = Arc::new(SubscriptionOwners::new(Some(Vec::new())));
+        let tracked_owners = Arc::clone(&owners);
+        let unsubscribe = Arc::new(move || {
+            remove_owner_records(&tracked_owners);
+            remove_listener();
+        });
+        Self { owners, unsubscribe }
     }
 
-    fn unsubscribe_ref(&self) {
-        if !self.active.swap(false, Ordering::AcqRel) {
-            return;
+    pub fn unsubscribe(self) {
+        (self.unsubscribe)();
+    }
+
+    pub fn into_unsubscriber(self) -> Arc<dyn Fn() + Send + Sync> {
+        self.unsubscribe
+    }
+}
+
+fn remove_owner_records(owners: &Arc<SubscriptionOwners>) {
+    let mut current_owners = lock(owners);
+    let Some(previous_owners) = current_owners.take() else {
+        return;
+    };
+    for owner in previous_owners.into_iter().filter_map(|owner| owner.upgrade()) {
+        lock(&owner).retain(|subscription| !Arc::ptr_eq(&subscription.owners, owners));
+    }
+}
+
+/// Subscriptions owned by an extension runtime or a reload generation.
+#[derive(Default)]
+pub struct EventBusSubscriptions {
+    records: Arc<SubscriptionRecords>,
+}
+
+impl EventBusSubscriptions {
+    pub fn track(&self, subscription: &Subscription) {
+        let mut owners = lock(&subscription.owners);
+        if let Some(owners) = owners.as_mut() {
+            // Do not keep the owner alive from the subscription it owns.
+            owners.push(Arc::downgrade(&self.records));
+            lock(&self.records).push(subscription.clone());
         }
-        if let Some(listeners) = self.listeners.upgrade() {
-            listeners
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .retain(|listener| listener.id != self.id);
+    }
+
+    pub fn snapshot(&self) -> Vec<Subscription> {
+        lock(&self.records).clone()
+    }
+
+    pub fn unsubscribe_added_since(&self, previous: &[Subscription]) {
+        let added = lock(&self.records)
+            .extract_if(.., |record| {
+                !previous.iter().any(|old| Arc::ptr_eq(&record.owners, &old.owners))
+            })
+            .collect::<Vec<_>>();
+        for subscription in added {
+            subscription.unsubscribe();
         }
+    }
+
+    pub fn unsubscribe_all(&self) {
+        self.unsubscribe_added_since(&[]);
     }
 }
 
 pub struct ReloadableEventBus {
     bus: Arc<dyn EventBus>,
-    extension_listeners: Mutex<Vec<Subscription>>,
+    extension_listeners: Mutex<EventBusSubscriptions>,
 }
 
 impl ReloadableEventBus {
     pub fn renew(&self) -> impl Fn() + Send + Sync + 'static {
-        let previous = std::mem::take(
-            &mut *self
-                .extension_listeners
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
-        move || {
-            for subscription in &previous {
-                subscription.unsubscribe_ref();
-            }
-        }
+        let previous = std::mem::take(&mut *lock(&self.extension_listeners));
+        move || previous.unsubscribe_all()
+    }
+
+    fn subscribe(&self, subscribe: impl FnOnce() -> Subscription) -> Subscription {
+        let generation = lock(&self.extension_listeners);
+        let subscription = subscribe();
+        generation.track(&subscription);
+        subscription
     }
 }
 
@@ -219,13 +273,7 @@ impl EventBus for ReloadableEventBus {
     }
 
     fn on(&self, channel: &JsString, handler: Arc<Handler>) -> Subscription {
-        let mut extension_listeners = self
-            .extension_listeners
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let subscription = self.bus.on(channel, handler);
-        extension_listeners.push(subscription.clone());
-        subscription
+        self.subscribe(|| self.bus.on(channel, handler))
     }
 
     fn emit_request(&self, channel: &JsString, request: &mut EventRequest) -> Vec<HandlerError> {
@@ -233,13 +281,7 @@ impl EventBus for ReloadableEventBus {
     }
 
     fn on_request(&self, channel: &JsString, handler: Arc<RequestHandler>) -> Subscription {
-        let mut extension_listeners = self
-            .extension_listeners
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let subscription = self.bus.on_request(channel, handler);
-        extension_listeners.push(subscription.clone());
-        subscription
+        self.subscribe(|| self.bus.on_request(channel, handler))
     }
 }
 
@@ -250,6 +292,6 @@ pub fn create_event_bus() -> EventBusController {
 pub fn create_reloadable_event_bus(bus: Arc<dyn EventBus>) -> ReloadableEventBus {
     ReloadableEventBus {
         bus,
-        extension_listeners: Mutex::new(Vec::new()),
+        extension_listeners: Mutex::default(),
     }
 }

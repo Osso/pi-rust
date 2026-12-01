@@ -11,7 +11,7 @@ Source: `packages/coding-agent/src/core/extensions/extension-runtime.ts`
 | `flagValues` | `flag_value`, `set_flag_value`, `set_default_flag_value`, `flag_values` | differential `flags` |
 | `assertActive` | `assert_active` | `stale_contexts_reject_actions` |
 | `invalidate` | same (first message wins, unsubscribes event bus) | `stale_contexts_reject_actions` |
-| `trackEventBusSubscription` | same (idempotent tracked unsubscribe) | compile-time |
+| `event-bus.ts:42–61` generation cleanup | `track_event_bus_subscription` shares the idempotent remover with the reload generation and drops the runtime record on unsubscribe | `manual_unsubscribe_releases_cleanup_before_reload`; [event-bus trace](event-bus.md) |
 | `pendingProviderRegistrations` | `pending_provider_registrations` / `clear_pending…` | differential `providers` |
 | `pendingNativeProviderRegistrations` | same | compile-time |
 | `registerProvider` | `register_provider` (queue before bind, delegate after) | differential `providers` |
