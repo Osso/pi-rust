@@ -2376,6 +2376,26 @@ async fn navigate_tree_empty_extension_summary_and_label_match_frozen() {
     assert_eq!(actual, expected["value"]);
 }
 
+fn write_tree_summary_transcript(cwd: &JsString, model_registry: &ModelRegistry) -> (JsString, JsString, JsString) {
+    let model = model_registry
+        .find("anthropic", "claude-sonnet-4-5")
+        .expect("saved model");
+    let append_reply = |manager: &mut SessionManager, text: &str| {
+        let mut reply = pi_ai::AssistantMessage::empty(&model.api, &model.provider, &model.id, 1.0);
+        reply.content = vec![pi_ai::providers::faux::faux_text(text)];
+        manager
+            .append_message(AgentMessage::Assistant(Box::new(reply)))
+            .expect("save reply")
+    };
+    let mut manager = SessionManager::create(cwd, Some(cwd), None).expect("original session");
+    let target = append_context_user(&mut manager, "first request");
+    append_reply(&mut manager, "first reply");
+    append_context_user(&mut manager, "second request");
+    let old_leaf = append_reply(&mut manager, "second reply");
+    let session_file = manager.get_session_file().expect("saved session file").clone();
+    (session_file, target, old_leaf)
+}
+
 #[tokio::test]
 async fn navigate_tree_with_placeholder_model_checks_entry_and_runs_hook_before_auth() {
     use pi_coding_agent::core::extensions::types::{
@@ -2392,23 +2412,7 @@ async fn navigate_tree_with_placeholder_model_checks_entry_and_runs_hook_before_
     auth.set("anthropic", json!({"type": "api_key", "key": "fixture"}))
         .expect("save provider credentials");
     let model_registry = ModelRegistry::in_memory(auth.clone()).expect("model registry");
-    let model = model_registry
-        .find("anthropic", "claude-sonnet-4-5")
-        .expect("saved model");
-    let append_reply = |manager: &mut SessionManager, text: &str| {
-        let mut reply = pi_ai::AssistantMessage::empty(&model.api, &model.provider, &model.id, 1.0);
-        reply.content = vec![pi_ai::providers::faux::faux_text(text)];
-        manager
-            .append_message(AgentMessage::Assistant(Box::new(reply)))
-            .expect("save reply")
-    };
-    let mut manager = SessionManager::create(&cwd, Some(&cwd), None).expect("original session");
-    let target = append_context_user(&mut manager, "first request");
-    append_reply(&mut manager, "first reply");
-    append_context_user(&mut manager, "second request");
-    let old_leaf = append_reply(&mut manager, "second reply");
-    let session_file = manager.get_session_file().expect("saved session file").clone();
-    drop(manager);
+    let (session_file, target, old_leaf) = write_tree_summary_transcript(&cwd, &model_registry);
     auth.remove("anthropic").expect("remove saved key");
 
     let tree_hook_calls = Arc::new(AtomicUsize::new(0));
