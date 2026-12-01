@@ -17,3 +17,5 @@ Mechanical fallout: async disposal propagation in dispatch, registration and spa
 Gap: adversarial entry identities and OS/runtime fault shapes follow the project parity boundary. JS error.stack remains the approved omission.
 
 Delta audit 2026-11-29: the production child prompt queues as a follow-up behind a mailbox-started turn and waits for idle (5bb25e49c). Proof: `child_dispatch_prompt_queues_behind_a_running_turn_and_waits_for_idle`.
+
+Common pin `0da55c1d3`, `child-session.ts:33–56`: `AgentSessionChildSession::prompt` waits on `AgentSession::wait_for_idle`, not just the lower-level agent run. `agent_session::child_dispatch_prompt_waits_for_its_report_after_retry_backoff` simulates a mailbox turn already in progress and queues a recovered assignment behind it. It checks that the prompt stays pending during retry backoff and that the dispatcher can read the assignment's report as soon as the prompt returns.

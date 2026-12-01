@@ -34,9 +34,13 @@ At `0da55c1d3`, frozen ID lookup awaits directory and header reads. Rust now run
 
 `runtime.ts` passes the `spawn_agent` tool-call signal to the dispatch path. If the signal aborts while the factory is pending, the factory signal receives the same abort reason. If the factory then returns a session, Rust disposes it and commits a `runtime_spawn_failed` child with the frozen message; it does not start dispatch. A factory or disposal error uses the existing construction-failure path.
 
-Rust mapping: `registration.rs` and `runtime.rs` pass the tool signal into `SpawnAgentRuntimeInput.signal`; `spawn_attach_runtime.rs::construct_child_session` forwards it to the internal controller, checks the parent signal after construction, and disposes the late child. `commit_failed_spawn_construction` preserves failed-child persistence and result formatting.
+Rust mapping: `registration.rs` passes the direct tool signal into `SpawnAgentRuntimeInput.signal`; `spawn_attach_runtime.rs::construct_child_session` forwards it to the internal controller, checks the parent signal after construction, and disposes the late child. `commit_failed_spawn_construction` preserves failed-child persistence and result formatting.
 
 Behavioral proof: `agents_core_runtime::spawn_agent_fails_if_parent_turn_aborts_during_child_construction` gates construction, aborts the parent while the factory waits, then checks the exact failure text, forwarded abort reason, failed lifecycle, undispatched result and zero child prompts.
+
+## Common pin `0da55c1d3` — Pyrun spawn abort
+
+`pyrun/src/eval-tool.ts:274–288` forwards the evaluation signal to the Pi request handler. `agents-core/src/runtime.ts:144–163` omits it when calling `spawnAgent` and still uses it for `agents.wait`. Rust `MultiAgentPiRequestHandler::dispatch` does the same. `agents_core_runtime::pyrun_bridge_spawn_dispatches_after_eval_abort_during_child_construction` aborts the evaluation signal while the factory is pending, then checks that the child dispatches and saves its completed report. The direct tool still fails an interrupted construction as tested above.
 
 ## Re-pin delta e731bb033 — bridge wait, selection ownership, and factory policy (2026-11-26)
 

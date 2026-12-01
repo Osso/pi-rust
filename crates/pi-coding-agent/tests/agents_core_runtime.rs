@@ -749,6 +749,88 @@ async fn spawn_agent_fails_if_parent_turn_aborts_during_child_construction() {
 }
 
 #[tokio::test]
+async fn pyrun_bridge_spawn_dispatches_after_eval_abort_during_child_construction() {
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    const TIMEOUT: Duration = Duration::from_secs(5);
+    const REPORT: &str = "The child report is ready.";
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let construction_started = Arc::new(Notify::new());
+    let release_construction = Arc::new(Notify::new());
+    let release_prompt = Arc::new(Notify::new());
+    let factory = ChildAgentSessionFactory::new({
+        let started = Arc::clone(&construction_started);
+        let release = Arc::clone(&release_construction);
+        let prompt_gate = Arc::clone(&release_prompt);
+        move |_| {
+            let started = Arc::clone(&started);
+            let release = Arc::clone(&release);
+            let prompt_gate = Arc::clone(&prompt_gate);
+            Box::pin(async move {
+                started.notify_one();
+                release.notified().await;
+                let mut child = FakeSession::new(REPORT, None);
+                child.prompt_gate = Some(prompt_gate);
+                Ok(Arc::new(child) as Arc<dyn ChildAgentSession>)
+            })
+        }
+    });
+    let handler = create_multi_agent_pi_request_handler(&MultiAgentExtensionOptions {
+        store: Some(store),
+        runtime_handles: Some(handles.clone()),
+        create_child_session: Some(factory),
+        desktop_notifier: Some(Arc::new(RecordingNotifier::default())),
+        ..Default::default()
+    });
+    let eval_abort = pi_js_compat::abort::AbortController::new();
+    let signal = eval_abort.signal();
+    let bridge_spawn = tokio::spawn(async move {
+        handler
+            .handle(
+                &json!({"method":"agents.spawn","params":{"prompt":"Write the report","context":"fresh"}}),
+                &ctx,
+                Some(signal),
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(TIMEOUT, construction_started.notified())
+        .await
+        .expect("child construction starts before eval abort");
+    eval_abort.abort(None);
+    release_construction.notify_one();
+
+    let details = tokio::time::timeout(TIMEOUT, bridge_spawn)
+        .await
+        .expect("bridge spawn settles")
+        .expect("bridge task joins")
+        .expect("bridge spawn result");
+    assert_eq!(details["dispatched"], json!(true), "{details:?}");
+    let agent_id = details["agent"]["id"].as_string().expect("agent id");
+    let dispatch = handles
+        .dispatches
+        .lock()
+        .unwrap()
+        .get(agent_id)
+        .cloned()
+        .expect("child dispatch");
+    release_prompt.notify_one();
+    tokio::time::timeout(TIMEOUT, dispatch)
+        .await
+        .expect("child dispatch settles")
+        .expect("child dispatch succeeds");
+    let persisted = read_multi_agent_agent(&test.control_db_path, &test.session_path, agent_id)
+        .expect("read persisted child")
+        .expect("child persisted after interrupted eval");
+    assert_eq!(persisted.lifecycle, AgentLifecycle::Completed);
+    assert_eq!(persisted.result.expect("child report").summary, Some(REPORT.into()));
+}
+
+#[tokio::test]
 async fn spawn_agent_rejects_missing_runtime_and_invalid_prompts() {
     let test = test_dir();
     let store = store_with_persistence(&test);

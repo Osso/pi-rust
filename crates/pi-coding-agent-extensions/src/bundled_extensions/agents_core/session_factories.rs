@@ -216,8 +216,8 @@ impl ChildAgentSession for AgentSessionChildSession {
         expand_prompt_templates: bool,
     ) -> BoxFuture<'static, Result<(), pi_js_compat::js_json::JsString>> {
         let session = self.session.clone();
-        // The dispatcher reads the child's result when this resolves. The runtime mailbox can start a
-        // turn first (restart recovery delivering pending steering): queue behind it, then wait for idle.
+        // The dispatcher reads the child's result when this resolves. If recovery steering starts
+        // a turn first, queue the prompt and wait for the session to settle, including retries.
         Box::pin(async move {
             session
                 .prompt(
@@ -230,7 +230,7 @@ impl ChildAgentSession for AgentSessionChildSession {
                 )
                 .await
                 .map_err(|error| error.message().to_owned())?;
-            session.agent().wait_for_idle().await;
+            session.wait_for_idle().await;
             Ok(())
         })
     }
