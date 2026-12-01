@@ -1,12 +1,14 @@
 //! Receiving, writing, and registering transcripts for `move_session_receive`.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
 
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
-use pi_js_compat::node_fs::exists_sync;
+use pi_js_compat::node_fs::{
+    exists_sync, node_file_write_error_record, node_fs_dest_error, node_fs_error, node_read_error, node_rm_error,
+};
 
 use crate::cli::server_command::CommandContext;
 use crate::cli::server_move_folder::{MoveError, folder_plan_from_frame, is_directory, prepare_folder, target_folder};
@@ -70,7 +72,7 @@ fn session_dir_for(cwd: &JsString) -> Result<JsString, JsString> {
     let configured = if let Some(directory) = env_directory {
         Some(crate::config::expand_tilde_path(directory).map_err(|error| error.message().clone())?)
     } else {
-        let cwd_now = crate::utils::paths::process_cwd().map_err(|error| JsString::from(error.to_string()))?;
+        let cwd_now = crate::utils::paths::process_cwd().map_err(|error| error.message().clone())?;
         let agent_dir = crate::config::get_agent_dir().map_err(|error| error.message().clone())?;
         let manager = crate::core::settings_manager::SettingsManager::create(
             &cwd_now,
@@ -80,14 +82,12 @@ fn session_dir_for(cwd: &JsString) -> Result<JsString, JsString> {
             },
         )
         .map_err(|error| error.message().clone())?;
-        manager
-            .get_session_dir()
-            .map_err(|error| JsString::from(error.to_string()))?
+        manager.get_session_dir().map_err(|error| error.message().clone())?
     };
     let Some(configured) = configured.filter(|directory| !directory.is_empty()) else {
         return get_default_session_dir(cwd, None).map_err(|error| error.message().clone());
     };
-    fs::create_dir_all(encode_node_utf8(&configured)).map_err(|error| JsString::from(error.to_string()))?;
+    fs::create_dir_all(encode_node_utf8(&configured)).map_err(|error| node_fs_error(&error, "mkdir", &configured))?;
     Ok(configured)
 }
 
@@ -206,7 +206,7 @@ fn remove_archived_copies(files: &[ReceivingFile]) -> Result<(), JsString> {
             match fs::remove_file(encode_node_utf8(&alias)) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(JsString::from(error.to_string())),
+                Err(error) => return Err(node_rm_error(&error, &alias)),
             }
         }
     }
@@ -324,7 +324,7 @@ fn begin(context: &CommandContext<'_>) -> ReceiveResult {
         }
         if let Err(error) = options.open(encode_node_utf8(&file.temp_path)) {
             discard(&receiving);
-            return Err(JsString::from(error.to_string()).into());
+            return Err(node_fs_error(&error, "open", &file.temp_path).into());
         }
     }
     let paths = receiving
@@ -384,10 +384,10 @@ fn chunk(context: &CommandContext<'_>) -> ReceiveResult {
     let mut output = OpenOptions::new()
         .append(true)
         .open(encode_node_utf8(&file.temp_path))
-        .map_err(|error| JsString::from(error.to_string()))?;
+        .map_err(|error| node_fs_error(&error, "open", &file.temp_path))?;
     output
         .write_all(&bytes)
-        .map_err(|error| JsString::from(error.to_string()))?;
+        .map_err(|error| node_file_write_error_record(&error).message)?;
     file.written += bytes.len() as u64;
     let written = file.written;
     drop(guard);
@@ -396,7 +396,8 @@ fn chunk(context: &CommandContext<'_>) -> ReceiveResult {
 }
 
 fn map_parent_header(file: &ReceivingFile, files: &[ReceivingFile]) -> Result<(), JsString> {
-    let bytes = fs::read(encode_node_utf8(&file.temp_path)).map_err(|error| JsString::from(error.to_string()))?;
+    let bytes =
+        fs::read(encode_node_utf8(&file.temp_path)).map_err(|error| node_read_error(&error, &file.temp_path))?;
     let archived = file.moved.source_path.ends_with(ARCHIVED_SESSION_SUFFIX);
     let raw = if archived {
         zstd::stream::decode_all(bytes.as_slice()).map_err(|error| JsString::from(error.to_string()))?
@@ -429,7 +430,11 @@ fn map_parent_header(file: &ReceivingFile, files: &[ReceivingFile]) -> Result<()
     } else {
         rewritten.into_bytes()
     };
-    fs::write(encode_node_utf8(&file.temp_path), output).map_err(|error| JsString::from(error.to_string()))
+    let mut transcript = File::create(encode_node_utf8(&file.temp_path))
+        .map_err(|error| node_fs_error(&error, "open", &file.temp_path))?;
+    transcript
+        .write_all(&output)
+        .map_err(|error| node_file_write_error_record(&error).message)
 }
 
 fn commit(context: &CommandContext<'_>) -> ReceiveResult {
@@ -456,7 +461,7 @@ fn commit(context: &CommandContext<'_>) -> ReceiveResult {
         }
         for file in &files {
             fs::rename(encode_node_utf8(&file.temp_path), encode_node_utf8(&file.target_path))
-                .map_err(|error| JsString::from(error.to_string()))?;
+                .map_err(|error| node_fs_dest_error(&error, "rename", &file.temp_path, &file.target_path))?;
         }
         remove_archived_copies(&files)?;
         for file in &files {
