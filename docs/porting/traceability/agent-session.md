@@ -1,5 +1,14 @@
 # agent-session.ts traceability
 
+## Live extension event payloads (`0da55c1d3`, w82)
+
+| Frozen branch | Rust mapping | Native proof |
+| --- | --- | --- |
+| `agent-session.ts:924–936,953–965`: pass the tool name to `tool_call` and `tool_result` | Both live hooks use the extension `ToolName::parse`. It maps the ten named variants and keeps other names as `Custom`; serialized names are unchanged. Audit: deserialization already uses this parser; remaining direct `Custom` values are test fixtures for custom names. The separate built-in tool registry uses `core::tools::ToolName::from_name`. | `agent_session::extension_events::live_tool_hooks_classify_builtin_write`: the protected-paths extension blocks a live write to `.env.example`; an allowed write runs and its `tool_result` carries `ToolName::Write`. |
+| `agent-session.ts:1645–1658,1706–1714`: apply a same-role `message_end` replacement to the completed message | `handle_agent_event` applies the normalized replacement to the Agent's scoped message before it notifies session listeners and persists the message. [Agent dispatch](agent.md#message-end-replacements-0da55c1d3) and [agent loop](agent-loop.md#message-end-replacements-0da55c1d3) retain the replacement for later events. | `agent_session::extension_events::message_end_override_reaches_finalized_assistant_message` ports pinned regression `3982-message-end-cost-override.test.ts` and checks the exact `0.123` cost in the session event, the live state, the transcript, a later Agent listener, `turn_end`, and `agent_end.messages`. |
+
+**VERIFIED (reverted Rust source):** both tests fail on the original behavior. The protected write creates the file and the hooks report `Custom("write")`; the override reaches the session event and transcript but later Agent events and live state report `0.0`.
+
 ## Re-pin 293fea626: remote calls and delegation (`0cc3331b7`, `7684706ef`)
 
 `AgentSession::call_active_tool` is public for RPC `call_tool`; its prefix and hook guard match [the tool-call delta](agent-session-tool-call.md). `rebuild_system_prompt` sets the child role from either a runtime agent ID or a required agent ID, preserving explore-only delegation guidance ([system prompt](coding-agent-system-prompt.md)).

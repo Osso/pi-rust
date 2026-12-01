@@ -3,6 +3,10 @@
 Reference: immutable `e731bb033` (re-pinned from `258073c32`). Rust: `crates/pi-agent-core/src/agent/agent_loop.rs`.
 Current evidence and exclusions: [slice-1 proof ledger](agent-core-api-repin.md). Approved owned-value/event-snapshot and typed-input exclusions remain. Current e731 proof: 51 focused loop tests, 3 pinned-source differentials, and 3 steering-interruption helper tests.
 
+## Message-end replacements (`0da55c1d3`)
+
+`agent-loop.ts:537–548` returns the finalized assistant after awaiting `message_end`. The loop now uses the delivered message for its context, turn/tool decisions, `turn_end`, and `agent_end.messages`. The prompt, queued-message, and tool-result emitters use the same finalization path. The public observing `AgentEventSink` API is unchanged. The [live extension regressions](agent-session.md#live-extension-event-payloads-0da55c1d3-w82) cover the finalized assistant cost.
+
 ## Registered stream-acquisition propagation (2026-10-24)
 
 New actual-source `model_registry_agent_stream_throw::low_level_default_loops_preserve_registered_rejection_without_text_conversion` exercises both agentLoop and agentLoopContinue with default dispatch, TypeError+properties, raw lone UTF16, and raw object values. Full events plus iteration/result rejections are compared; only independently bounded timestamps are masked. RED q15e-low-level-stream-rejection-red-2: native `.fail(StreamFailure::new(error.message()))` invents an Error/text projection where source :54/:85 fails with the original rejection. Native Agent.prompt's outer catch is separately GREEN atbcf84da0; it must not be copied into these no-catch exports. Low-level failures now retain the CallbackError authority through the existing StreamFailure wrapper, without message conversion. StreamFailure::new remains the legacy Error(message) constructor; its source exposes the exact carrier to typed Rust wrappers. All6actual-source/native loop/continue cases GREEN946208f0, renewed after fixture extraction at561c6693;43existing loop tests also GREEN.
