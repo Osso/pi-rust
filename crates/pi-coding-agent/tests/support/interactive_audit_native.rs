@@ -100,6 +100,8 @@ async fn native_audit_main_input_uses_trimmed_submission() {
             let (mode, _, faux, _temp) = build_mode().await;
             faux.set_responses(vec![completed_fixture_response("done")]);
             mode.submit("  Main prompt  ".into()).await.unwrap();
+            let input = take_test_user_input(&mode).await;
+            mode.submit_main_loop_input(&input).await;
             let users = mode
                 .session()
                 .agent()

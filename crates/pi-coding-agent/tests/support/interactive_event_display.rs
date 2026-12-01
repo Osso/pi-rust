@@ -212,9 +212,6 @@ async fn drive_editor_display_fixture(
     request: &mut serde_json::Value,
 ) -> Vec<serde_json::Value> {
     if case.starts_with("editor-follow-up-") {
-        let inputs = Rc::new(RefCell::new(Vec::<JsString>::new()));
-        let observed = Rc::clone(&inputs);
-        *mode.on_input_callback.borrow_mut() = Some(Rc::new(move |text| observed.borrow_mut().push(text)));
         request["observeInput"] = serde_json::json!(true);
         request["editorActions"] = serde_json::json!(["follow-up"]);
         if case == "editor-follow-up-paste" {
@@ -235,15 +232,9 @@ async fn drive_editor_display_fixture(
         }
         mode.handle_follow_up().await.unwrap();
         mode.drain_actions().await;
-        tokio::task::yield_now().await;
         let mut frame = capture_event_display_frame(mode, terminal);
-        frame["inputs"] = serde_json::json!(
-            inputs
-                .borrow()
-                .iter()
-                .map(|text| text.units().to_vec())
-                .collect::<Vec<_>>()
-        );
+        let inputs = take_test_user_inputs(mode);
+        frame["inputs"] = serde_json::json!(inputs.iter().map(|text| text.units()).collect::<Vec<_>>());
         frame["queuedFollowUp"] = serde_json::json!(
             mode.session()
                 .get_follow_up_messages()

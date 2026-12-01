@@ -132,6 +132,17 @@ Frozen `main.ts:1326–1329` passes the initial prompt and images separately fro
 
 `startup_cli_prompts_open_separate_turns` runs the actual mode with a slow faux image reply and requires `agent_end` before the second `agent_start`, without a steering event. `startup_cli_prompts_display_rejections_and_continue` checks both error texts in order before the final reply. With the original source, the second prompt entered the steering queue and the non-Error message was absent. Proof logs: `/tmp/pi-rust-fix-startup-prompts-sequential-{red,green}.log`.
 
+## Pin 0da55c1d3: idle editor input consumer
+
+Frozen `interactive-mode.ts:1142–1198,3483–3503,4357–4368` takes idle editor input from a FIFO after all startup prompts finish and awaits each submission before taking another. Rust's `consume_user_inputs` runs startup and the FIFO on one task. The editor callback still handles commands, compaction, and already-streaming turns directly. There is no task per editor submission. The main-loop prompt still permits steering if independent work, such as mailbox delivery, starts a turn before it can submit.
+
+| Finding | Behavioral regression | RED on reverted source |
+| --- | --- | --- |
+| w82.1: editor input during a handled startup input hook | `editor_submission_waits_for_all_cli_startup_prompts` | Editor text runs before the remaining CLI prompt, which enters the steering queue. |
+| w82.2: second idle submission during an input hook | `idle_editor_submission_waits_for_the_previous_turn_without_steering` | The second input enters the steering queue after the first turn starts. |
+
+Both regressions require two ordered `AgentStart` → user message → `AgentEnd` sequences with no `SteeringMessageQueued` event. Proof: `/tmp/pi-rust-fix-input-consumer-red-reverted.log` and `/tmp/pi-rust-fix-input-consumer-interactive-lib.log`.
+
 ## Re-pin 258073c32: startup prompt steering
 
 VERIFIED: pinned hunks 32–33 and 35 pass `streamingBehavior: "steer"` for the initial message, startup message list, and control-DB message. Rust now routes all three through `prompt_startup_message`, which uses `StreamingBehavior::Steer` and preserves optional images. `native_audit_startup_prompt_steers_into_a_running_turn` blocks an active response, submits the startup message, and checks that it enters the steering queue; it passes 1/1 at `/tmp/pi-rust-repin2/interactive2/startup-steer-regression.log`.

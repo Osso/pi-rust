@@ -24,6 +24,7 @@ impl StartupPromptEvent {
 
 async fn build_startup_prompt_mode(
     options: InteractiveModeOptions,
+    loader: Arc<StaticResourceLoader>,
 ) -> (
     Rc<InteractiveMode>,
     Rc<RefCell<CaptureTerminal>>,
@@ -36,16 +37,7 @@ async fn build_startup_prompt_mode(
         interactive_options: options,
         ..Default::default()
     };
-    build_mode_with_extra_providers(
-        StaticResourceLoader::new(),
-        None,
-        settings,
-        Vec::new(),
-        serde_json::Map::new(),
-        false,
-        setup,
-    )
-    .await
+    build_mode_with_extra_providers(loader, None, settings, Vec::new(), serde_json::Map::new(), false, setup).await
 }
 
 async fn stop_startup_prompt_mode(mode: &InteractiveMode, run: tokio::task::JoinHandle<Result<(), CallbackError>>) {
@@ -68,12 +60,15 @@ async fn startup_cli_prompts_open_separate_turns() {
             let png =
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
             let image = ImageContent::new(png, "image/png");
-            let (mode, _, _, _temp) = build_startup_prompt_mode(InteractiveModeOptions {
-                initial_message: Some(first.into()),
-                initial_images: Some(vec![image.clone()]),
-                initial_messages: vec![second.into()],
-                ..Default::default()
-            })
+            let (mode, _, _, _temp) = build_startup_prompt_mode(
+                InteractiveModeOptions {
+                    initial_message: Some(first.into()),
+                    initial_images: Some(vec![image.clone()]),
+                    initial_messages: vec![second.into()],
+                    ..Default::default()
+                },
+                StaticResourceLoader::new(),
+            )
             .await;
             let faux = faux_provider(RegisterFauxProviderOptions {
                 api: Some("faux".into()),
@@ -92,27 +87,9 @@ async fn startup_cli_prompts_open_separate_turns() {
                     Box::pin(async move { stream.map_err(pi_agent_core::AgentError::from) })
                 }));
 
-            let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-            mode.session().subscribe(Arc::new(move |event| {
-                if let Some(event) = StartupPromptEvent::from_session_event(event) {
-                    let _ = sender.send(event);
-                }
-            }));
+            let receiver = capture_startup_prompt_events(&mode);
             let run = tokio::task::spawn_local(Rc::clone(&mode).run());
-            let observed = tokio::time::timeout(Duration::from_secs(5), async {
-                let mut observed = Vec::new();
-                let mut user_count = 0;
-                loop {
-                    let event = receiver.recv().await.expect("startup prompt event");
-                    user_count += usize::from(matches!(event, StartupPromptEvent::User(_)));
-                    let finished = user_count >= 2 && event == StartupPromptEvent::AgentEnd;
-                    observed.push(event);
-                    if finished {
-                        break observed;
-                    }
-                }
-            })
-            .await;
+            let observed = read_two_prompt_turns(receiver).await;
             stop_startup_prompt_mode(&mode, run).await;
             let first_content = UserContent::Blocks(vec![
                 TextOrImageContent::Text(TextContent::new(first)),
@@ -140,11 +117,14 @@ async fn startup_cli_prompts_display_rejections_and_continue() {
 
     tokio::task::LocalSet::new()
         .run_until(async {
-            let (mode, terminal, faux, _temp) = build_startup_prompt_mode(InteractiveModeOptions {
-                initial_message: Some("First request".into()),
-                initial_messages: vec!["/not-a-startup-command".into(), "Last request".into()],
-                ..Default::default()
-            })
+            let (mode, terminal, faux, _temp) = build_startup_prompt_mode(
+                InteractiveModeOptions {
+                    initial_message: Some("First request".into()),
+                    initial_messages: vec!["/not-a-startup-command".into(), "Last request".into()],
+                    ..Default::default()
+                },
+                StaticResourceLoader::new(),
+            )
             .await;
             let reject_first = AtomicBool::new(true);
             mode.session()
@@ -179,6 +159,149 @@ async fn startup_cli_prompts_display_rejections_and_continue() {
                 unknown_error < unknown_command && unknown_command < reply_start,
                 "{chat:?}"
             );
+        })
+        .await;
+}
+
+fn capture_startup_prompt_events(mode: &InteractiveMode) -> tokio::sync::mpsc::UnboundedReceiver<StartupPromptEvent> {
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    mode.session().subscribe(Arc::new(move |event| {
+        if let Some(event) = StartupPromptEvent::from_session_event(event) {
+            let _ = sender.send(event);
+        }
+    }));
+    receiver
+}
+
+async fn read_two_prompt_turns(
+    mut receiver: tokio::sync::mpsc::UnboundedReceiver<StartupPromptEvent>,
+) -> Result<Vec<StartupPromptEvent>, tokio::time::error::Elapsed> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut observed = Vec::new();
+        let mut user_count = 0;
+        loop {
+            let event = receiver.recv().await.expect("prompt event");
+            user_count += usize::from(matches!(event, StartupPromptEvent::User(_)));
+            let finished = user_count >= 2 && event == StartupPromptEvent::AgentEnd;
+            observed.push(event);
+            if finished {
+                break observed;
+            }
+        }
+    })
+    .await
+}
+
+async fn submit_editor_input_while_hook_waits(
+    options: InteractiveModeOptions,
+    held_input: &'static str,
+    input_result: crate::core::extensions::InputEventResult,
+    editor_prompt: &str,
+) -> Vec<StartupPromptEvent> {
+    use pi_ai::providers::faux::FauxResponseStep;
+    use tokio::sync::Notify;
+
+    let held_input_is_from_editor = options.initial_message.is_none();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let loader = blocked_prompt_input_loader(held_input, started.clone(), release.clone(), input_result).await;
+    let (mode, terminal, faux, _temp) = build_startup_prompt_mode(options, loader).await;
+    faux.set_responses(vec![
+        FauxResponseStep::Factory(Arc::new(|_, _, _, _| {
+            Box::pin(async {
+                // Keep the first turn streaming while any competing submission can run.
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                Ok(faux_assistant_message("First reply", Default::default()))
+            })
+        })),
+        faux_assistant_message("Second reply", Default::default()).into(),
+    ]);
+    let receiver = capture_startup_prompt_events(&mode);
+    let run = tokio::task::spawn_local(Rc::clone(&mode).run());
+    if held_input_is_from_editor {
+        assert!(wait_for_terminal_text(&terminal, "faux-1").await, "startup");
+        terminal.borrow_mut().send_read(format!("{held_input}\r").as_bytes());
+    }
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("input hook starts");
+    assert!(!mode.session().is_streaming(), "no turn has started at submit time");
+
+    // The key after Enter proves that the terminal loop has dispatched the submission.
+    terminal.borrow_mut().send_read(format!("{editor_prompt}\rN").as_bytes());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while mode.editor().borrow().get_text().unwrap() != "N" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("editor accepts the next key while the input hook waits");
+    release.notify_one();
+
+    let observed = read_two_prompt_turns(receiver).await;
+    stop_startup_prompt_mode(&mode, run).await;
+    observed.expect("both prompts reach agent_end")
+}
+
+fn assert_separate_prompt_turns(observed: Vec<StartupPromptEvent>, first: &str, second: &str) {
+    use pi_ai::types::{TextContent, TextOrImageContent, UserContent};
+
+    let user_event = |text| StartupPromptEvent::User(UserContent::Blocks(vec![TextOrImageContent::Text(TextContent::new(text))]));
+    assert_eq!(
+        observed,
+        [
+            StartupPromptEvent::AgentStart,
+            user_event(first),
+            StartupPromptEvent::AgentEnd,
+            StartupPromptEvent::AgentStart,
+            user_event(second),
+            StartupPromptEvent::AgentEnd,
+        ],
+        "each prompt must open its own turn without steering"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn editor_submission_waits_for_all_cli_startup_prompts() {
+    use crate::core::extensions::InputEventResult;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let handled = "Load project notes";
+            let startup_prompt = "Summarize the repository";
+            let editor_prompt = "List the test suites";
+            let observed = submit_editor_input_while_hook_waits(
+                InteractiveModeOptions {
+                    initial_message: Some(handled.into()),
+                    initial_messages: vec![startup_prompt.into()],
+                    ..Default::default()
+                },
+                handled,
+                InputEventResult::Handled,
+                editor_prompt,
+            )
+            .await;
+            assert_separate_prompt_turns(observed, startup_prompt, editor_prompt);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn idle_editor_submission_waits_for_the_previous_turn_without_steering() {
+    use crate::core::extensions::InputEventResult;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let first = "Read the project notes";
+            let second = "List the test suites";
+            let observed = submit_editor_input_while_hook_waits(
+                InteractiveModeOptions::default(),
+                first,
+                InputEventResult::Continue,
+                second,
+            )
+            .await;
+            assert_separate_prompt_turns(observed, first, second);
         })
         .await;
 }
