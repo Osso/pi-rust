@@ -378,6 +378,55 @@ fn resume_flag_opens_the_session_picker_and_cancels_with_escape() {
 }
 
 #[test]
+fn resume_picker_uses_stderr_when_stdout_is_redirected() {
+    let fixture = fixture();
+    write_resume_picker_fixture(&fixture);
+    std::fs::write(fixture.agent_dir.join("settings.json"), r#"{"theme":"dark"}"#).unwrap();
+
+    let answer = fixture.work.join("answer.txt");
+    let stdout = std::fs::File::create(&answer).expect("redirected stdout file");
+    let mut child = crate::shared_pty::spawn_with_stdout(
+        Path::new(env!("CARGO_BIN_EXE_pi")),
+        &["--resume"],
+        &agent_environment(&fixture),
+        &fixture.work,
+        Some(stdout),
+    );
+    wait_for_picker_on_either_stream(&child, &answer);
+    child.write_input(ESCAPE);
+    let timeout = Duration::from_secs(20);
+    child.wait_for("No session selected", timeout);
+    let code = child.wait(timeout);
+
+    let stdout = std::fs::read(&answer).expect("read redirected stdout");
+    let stderr = child.output();
+    assert_eq!(code, 0, "stderr: {stderr:?}");
+    assert!(stdout.is_empty(), "stdout: {:?}", String::from_utf8_lossy(&stdout));
+    let text = visible(&stderr);
+    assert!(text.contains("Resume Session"), "stderr: {text:?}");
+    assert!(text.contains("resume-pick-test"), "stderr: {text:?}");
+    assert!(stderr.contains("\x1b[?2004l"), "missing terminal cleanup: {stderr:?}");
+}
+
+// Send Escape after the picker renders, even if a regression sends it to the file.
+fn wait_for_picker_on_either_stream(child: &crate::shared_pty::PtyChild, answer: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let stderr = child.output();
+        let stdout = std::fs::read(answer).expect("read redirected stdout");
+        let stdout = String::from_utf8_lossy(&stdout);
+        if stderr.contains("resume-pick-test") || stdout.contains("resume-pick-test") {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "picker missing; stdout: {stdout:?}; stderr: {stderr:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn closing_resume_does_not_abandon_a_confirmed_deletion() {
     use pi_coding_agent::core::session_control_db::{
         get_control_db_path, read_session_metadata, write_session_metadata,
@@ -556,9 +605,7 @@ fn quit_prints_the_resume_command() {
     );
 }
 
-#[test]
-fn resume_flag_selects_a_session_and_starts_interactive_mode() {
-    let fixture = fixture();
+fn write_resume_picker_fixture(fixture: &Fixture) {
     let work = fixture.work.display().to_string();
     let session_dir = pi_coding_agent::core::session_manager::get_default_session_dir(
         &JsString::from(&work),
@@ -576,7 +623,12 @@ fn resume_flag_selects_a_session_and_starts_interactive_mode() {
         jsonl,
     )
     .expect("session file");
+}
 
+#[test]
+fn resume_flag_selects_a_session_and_starts_interactive_mode() {
+    let fixture = fixture();
+    write_resume_picker_fixture(&fixture);
     let inputs = vec![
         input("resume-pick-test", "\r"),
         input("to show full startup help and loaded resources.", CTRL_C),

@@ -1,11 +1,7 @@
-//! Minimal pty harness for process-boundary crash tests.
+//! Spawn a child with a pty that is not its controlling terminal.
 //!
-//! `main_interactive.rs` runs the binary through `script(1)`, which makes the
-//! pty the child's controlling terminal: closing the master delivers `SIGHUP`.
-//! The crash tests need a pty *without* a controlling terminal so that closing
-//! the master only makes later terminal I/O fail (`EIO`/`EPIPE`) without
-//! signalling the child. `openpty` gives the child a tty on stdin/stdout/stderr
-//! while it stays in the test's session.
+//! Unlike `script(1)`, this lets tests close the master to trigger I/O errors
+//! without sending `SIGHUP`. Tests can also redirect stdout separately.
 
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
@@ -31,6 +27,17 @@ const READER_POLL_INTERVAL_MS: u8 = 20;
 
 /// Spawn `binary` with the pty slave as stdin/stdout/stderr.
 pub fn spawn(binary: &Path, args: &[&str], environment: &[(String, String)], cwd: &Path) -> PtyChild {
+    spawn_with_stdout(binary, args, environment, cwd, None)
+}
+
+/// Spawn with stdin and stderr on the pty and an optional stdout redirect.
+pub fn spawn_with_stdout(
+    binary: &Path,
+    args: &[&str],
+    environment: &[(String, String)],
+    cwd: &Path,
+    stdout: Option<File>,
+) -> PtyChild {
     let winsize = nix::pty::Winsize {
         ws_row: 40,
         ws_col: 120,
@@ -44,12 +51,13 @@ pub fn spawn(binary: &Path, args: &[&str], environment: &[(String, String)], cwd
     rustix::io::fcntl_setfd(&openpty.master, rustix::io::FdFlags::CLOEXEC).expect("master must close on exec");
     let master = File::from(openpty.master);
     let slave = File::from(openpty.slave);
+    let stdout = stdout.unwrap_or_else(|| slave.try_clone().expect("clone slave for stdout"));
     let mut command = Command::new(binary);
     command
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::from(slave.try_clone().expect("clone slave for stdin")))
-        .stdout(Stdio::from(slave.try_clone().expect("clone slave for stdout")))
+        .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(slave.try_clone().expect("clone slave for stderr")));
     for (name, value) in environment {
         command.env(name, value);

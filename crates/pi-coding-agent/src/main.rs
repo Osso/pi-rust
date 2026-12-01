@@ -66,7 +66,7 @@ use crate::core::model_resolver::{
     resolve_model_scope_with_diagnostics,
 };
 use crate::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
-use crate::core::output_guard::{restore_stdout, take_over_stdout};
+use crate::core::output_guard::{is_stdout_taken_over, restore_stdout, take_over_stdout};
 use crate::core::project_trust::{AppMode, ResolveProjectTrustedOptions, resolve_project_trusted};
 use crate::core::resource_loader::{DefaultResourceLoaderOptions, InlineExtension, ResourceLoader};
 use crate::core::sdk::{CreateAgentSessionOptions, NoTools};
@@ -1498,12 +1498,17 @@ async fn select_session_for_process(
         }) as Arc<dyn Fn(&JsString) -> Result<(), JsString>>
     });
     let env: BTreeMap<String, String> = pi_js_compat::process_env::vars().into_iter().collect();
+    let terminal = if is_stdout_taken_over() {
+        pi_tui::terminal::ProcessTerminal::with_output(Box::new(std::io::stderr()))
+    } else {
+        pi_tui::terminal::ProcessTerminal::new()
+    };
     crate::cli::session_picker::select_session(
         loader(MainSessionsScope::Current),
         loader(MainSessionsScope::All),
         crate::cli::session_picker::SelectSessionOptions {
             settings_manager,
-            terminal: Rc::new(RefCell::new(pi_tui::terminal::ProcessTerminal::new())),
+            terminal: Rc::new(RefCell::new(terminal)),
             env: &env,
             control_db_path,
             archived_sessions_loader: Some(loader(MainSessionsScope::Archived)),
