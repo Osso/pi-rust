@@ -306,7 +306,7 @@ fn persist(pi: &ExtensionApi, s: &State) -> Result<(), HandlerError> {
         .iter()
         .map(|t| json!({"step":t.step,"text":t.text.clone(),"completed":t.completed}))
         .collect();
-    let mut data = json!({"enabled":s.enabled,"executing":s.executing,"todos":todos});
+    let mut data = json!({"enabled":s.enabled,"todos":todos,"executing":s.executing});
     if let Some(tools) = &s.tools {
         data["toolsBeforePlanMode"] = json!(tools)
     }
