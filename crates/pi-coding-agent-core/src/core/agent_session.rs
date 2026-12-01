@@ -2034,7 +2034,7 @@ impl AgentSession {
         let is_allowed =
             |name: &str| is_allowed_session_tool(name, allowed.as_ref(), excluded.as_ref(), self.inner.no_supervisor);
 
-        let runner = self.runner();
+        let runner = self.extension_runner();
         let mut definition_registry = self.collect_base_tool_entries(&runner, &is_allowed);
 
         let extension_tools = collect_extension_tool_entries(&runner, &is_allowed);
@@ -2294,7 +2294,7 @@ impl AgentSession {
                 )),
             }));
         }
-        let runner = self.runner();
+        let runner = self.extension_runner();
         let mut event = ToolCallEvent {
             tool_name: crate::core::extensions::types::ToolName::parse(&context.tool_call.name),
             tool_call_id: context.tool_call.id.clone(),
@@ -2638,14 +2638,14 @@ impl AgentSession {
                 let human_session = session.clone();
                 let human_event = event.clone();
                 let ask_human: Option<crate::supervisor::approval_reviewer::SupervisorHumanReviewer> =
-                    if human_session.runner().has_ui() {
+                    if human_session.extension_runner().has_ui() {
                         Some(Arc::new(move |reason: JsString| {
                             let human_session = human_session.clone();
                             let human_event = human_event.clone();
                             Box::pin(async move {
                                 let Some(reviewer) = human_session.create_tool_approval_human_reviewer(
                                     &human_event,
-                                    &human_session.runner(),
+                                    &human_session.extension_runner(),
                                     Some(reason),
                                     true,
                                 ) else {
@@ -2669,7 +2669,7 @@ impl AgentSession {
     }
 
     async fn after_tool_call(&self, context: AfterToolCallContext) -> Option<AfterToolCallResult> {
-        let runner = self.runner();
+        let runner = self.extension_runner();
         let hook_result = if runner.has_handlers("tool_result") {
             let event = crate::core::extensions::types::ToolResultEvent {
                 tool_name: crate::core::extensions::types::ToolName::parse(&context.tool_call.name),
@@ -3149,7 +3149,7 @@ impl AgentSession {
         &self,
         message: &RuntimeMailboxMessage,
     ) -> Result<bool, AgentSessionError> {
-        let runner = self.runner();
+        let runner = self.extension_runner();
         if !runner.has_handlers("runtime_mailbox") {
             return Ok(false);
         }
@@ -3844,7 +3844,7 @@ impl AgentSession {
             AgentEvent::AgentEnd { .. } if lock(&self.inner.codex_restriction.validation).is_some() => {
                 Some(crate::core::extensions::types::AgentEndSessionContinuation::CodexRestrictionValidation)
             }
-            AgentEvent::AgentEnd { .. } if self.runner().has_prepared_tool_result_relocation() => {
+            AgentEvent::AgentEnd { .. } if self.extension_runner().has_prepared_tool_result_relocation() => {
                 Some(crate::core::extensions::types::AgentEndSessionContinuation::CwdRelocation)
             }
             _ => None,
@@ -3883,7 +3883,7 @@ impl AgentSession {
         if let AgentEvent::MessageEnd { message } = &event {
             self.persist_completed_message(message, mailbox_delivery.as_ref());
             if let Some(tool_call_id) = original_tool_call_id.as_deref() {
-                self.runner()
+                self.extension_runner()
                     .deliver_tool_result_relocation(tool_call_id)
                     .await
                     .map_err(|cause| AgentError::from(pi_ai::request::CallbackError::from(cause)))?;
@@ -3897,7 +3897,7 @@ impl AgentSession {
         if matches!(event, AgentEvent::AgentEnd { .. })
             && session_continuation == Some(crate::core::extensions::types::AgentEndSessionContinuation::CwdRelocation)
         {
-            self.runner()
+            self.extension_runner()
                 .activate_tool_result_relocation()
                 .await
                 .map_err(|error| AgentError::new(error.message))?;
@@ -4171,7 +4171,7 @@ impl AgentSession {
         }
         let model = self.inner.agent.model();
         let settings = compaction_settings(&self.inner.settings_manager)?;
-        if !settings.enabled && !self.runner().has_handlers("compaction") {
+        if !settings.enabled && !self.extension_runner().has_handlers("compaction") {
             return Ok(());
         }
         let branch_entries = lock(&self.inner.session_manager).get_branch(None);
@@ -4211,7 +4211,7 @@ impl AgentSession {
             model_api: model.api.clone(),
             thinking_level: self.thinking_level(),
             system_prompt: self.system_prompt(),
-            runner: self.runner(),
+            runner: self.extension_runner(),
             abort: AbortController::new(),
             compaction: None,
             from_extension: false,
@@ -4337,7 +4337,7 @@ impl AgentSession {
         will_retry: bool,
         abort: &AbortSignal,
     ) -> bool {
-        let runner = self.runner();
+        let runner = self.extension_runner();
         if !runner.has_handlers("session_before_compact") {
             return false;
         }
@@ -4433,7 +4433,7 @@ impl AgentSession {
             && cache.model_api == model.api
             && cache.thinking_level == self.thinking_level()
             && cache.system_prompt == self.system_prompt()
-            && cache.runner.same_instance(&self.runner())
+            && cache.runner.same_instance(&self.extension_runner())
             && cache.settings.enabled == settings.enabled
             && cache.settings.reserve_tokens == settings.reserve_tokens
             && cache.settings.keep_recent_messages == settings.keep_recent_messages)
@@ -4848,7 +4848,7 @@ impl AgentSession {
                 && self
                     .find_last_assistant_message()
                     .is_some_and(|message| message.stop_reason == StopReason::Aborted));
-        let runner = self.runner();
+        let runner = self.extension_runner();
         let event = AgentSettledEvent {
             event_type: "agent_settled",
             aborted,
@@ -5277,7 +5277,7 @@ impl AgentSession {
                 if args.is_empty() { block } else { block + "\n\n" + args }
             }
             Err(error) => {
-                self.runner()
+                self.extension_runner()
                     .emit_error(crate::core::extensions::types::ExtensionError {
                         extension_path: skill.file_path.clone(),
                         event: "skill_expansion".into(),
@@ -5381,7 +5381,7 @@ impl AgentSession {
     fn throw_if_unqueueable_slash_command(&self, text: &JsString) -> Result<(), AgentSessionError> {
         let name_with_slash = slash_command_name(text);
         let command_name = name_with_slash.slice(1, name_with_slash.len());
-        if self.runner().get_command(&command_name).is_some() {
+        if self.extension_runner().get_command(&command_name).is_some() {
             return Err(AgentSessionError::new(
                 JsString::from("Extension command \"/")
                     + &command_name
@@ -6660,7 +6660,7 @@ impl AgentSession {
             timer.abort();
         }
         *lock(&self.inner.thinking_phase_timeout_error) = None;
-        self.runner().invalidate(None);
+        self.extension_runner().invalidate(None);
         self.stop_runtime_mailbox_polling();
         self.stop_runtime_mailbox_signal_wake();
         if let Some(subscription) = lock(&self.inner.agent_subscription).take() {
@@ -6795,7 +6795,7 @@ impl AgentSession {
             return Err(error("Compaction cancelled"));
         }
         match emit_compaction_event(
-            &self.runner(),
+            &self.extension_runner(),
             preparation,
             path_entries,
             custom_instructions,
@@ -6904,7 +6904,7 @@ impl AgentSession {
             reason: compaction_reason(reason),
             will_retry,
         });
-        self.runner().emit(&mut event).await;
+        self.extension_runner().emit(&mut event).await;
     }
 
     fn clear_auto_compaction_controller(&self, expected: &AbortController) {
@@ -6976,7 +6976,7 @@ impl AgentSession {
         reason: &str,
         will_retry: bool,
     ) -> Option<crate::core::compaction::CompactionSourceInfo> {
-        let runner = self.runner();
+        let runner = self.extension_runner();
         if runner.has_handlers("session_compaction_source") {
             let mut event =
                 ExtensionEvent::SessionCompactionSource(crate::core::extensions::types::SessionCompactionSourceEvent {
@@ -7362,7 +7362,7 @@ impl AgentSession {
         }
         if cached.is_none() {
             match emit_compaction_event(
-                &self.runner(),
+                &self.extension_runner(),
                 &preparation,
                 &path_entries,
                 None,
@@ -7869,7 +7869,7 @@ impl AgentSession {
         let controller_abort = AbortController::new();
         let abort = controller_abort.signal();
         *lock(&self.inner.branch_summary_abort_controller) = Some(controller_abort.clone());
-        let runner = self.runner();
+        let runner = self.extension_runner();
         let extension_summary = match self.apply_tree_preparation(&runner, &mut preparation, &abort).await {
             Ok(summary) => summary,
             Err(aborted) => return Ok(self.cancel_tree_navigation(aborted)),
@@ -8176,7 +8176,7 @@ impl AgentSession {
         prepare_tool_result: crate::core::extensions::types::RelocateCallback,
         activate_tool_result: crate::core::extensions::types::ActivateToolResultRelocationHandler,
     ) {
-        let mut runner = self.runner();
+        let mut runner = self.extension_runner();
         runner.set_relocate_handler(relocate);
         runner.set_tool_result_relocation_handlers(prepare_tool_result, activate_tool_result);
     }
@@ -8310,7 +8310,7 @@ impl AgentSession {
 
     /// Whether extensions have handlers for a given event type.
     pub fn has_extension_handlers(&self, event_type: &str) -> bool {
-        self.runner().has_handlers(event_type)
+        self.extension_runner().has_handlers(event_type)
     }
 }
 
@@ -8398,13 +8398,9 @@ pub struct ExtensionBindings {
 }
 
 impl AgentSession {
-    fn runner(&self) -> ExtensionRunner {
-        lock(&self.inner.extension_runner).clone()
-    }
-
     /// The extension runner bound to this session (`session.extensionRunner`).
     pub fn extension_runner(&self) -> ExtensionRunner {
-        self.runner()
+        lock(&self.inner.extension_runner).clone()
     }
 
     /// Binds extension host callbacks and emits `session_start`.
@@ -8436,7 +8432,7 @@ impl AgentSession {
             *lock(&self.inner.extension_error_listener) = Some(listener);
         }
         self.inner.extensions_bound.store(true, Ordering::SeqCst);
-        let runner = self.runner();
+        let runner = self.extension_runner();
         self.apply_extension_bindings(&runner);
         wait_for_headless_session_start_release().await?;
         let mut event = ExtensionEvent::SessionStart(self.inner.session_start_event.clone());
@@ -8451,7 +8447,7 @@ impl AgentSession {
         &self,
         before_session_start: Option<Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>>,
     ) -> Result<(), AgentSessionError> {
-        let old_runner = self.runner();
+        let old_runner = self.extension_runner();
         let previous_flag_values = old_runner.get_flag_values();
         emit_session_shutdown_event(
             &old_runner,
@@ -8492,7 +8488,7 @@ impl AgentSession {
             reason: crate::core::extensions::types::SessionStartReason::Reload,
             previous_session_file: None,
         });
-        self.runner().emit(&mut event).await;
+        self.extension_runner().emit(&mut event).await;
         self.extend_resources_with_reason(crate::core::extensions::types::ResourcesDiscoverReason::Reload)
             .await?;
         Ok(())
@@ -8531,7 +8527,7 @@ impl AgentSession {
         &self,
         reason: crate::core::extensions::types::ResourcesDiscoverReason,
     ) -> Result<(), AgentSessionError> {
-        let runner = self.runner();
+        let runner = self.extension_runner();
         if !runner.has_handlers("resources_discover") {
             return Ok(());
         }
@@ -8617,7 +8613,7 @@ impl AgentSession {
         event: &AgentEvent,
         session_continuation: Option<crate::core::extensions::types::AgentEndSessionContinuation>,
     ) -> Option<AgentMessage> {
-        let runner = self.runner();
+        let runner = self.extension_runner();
         let increment_turn = matches!(event, AgentEvent::TurnEnd { .. });
         let mut extension_event = match event {
             AgentEvent::AgentStart => {
@@ -8713,7 +8709,7 @@ impl AgentSession {
             previous_model: previous_model.cloned(),
             source,
         }));
-        self.runner().emit(&mut event).await;
+        self.extension_runner().emit(&mut event).await;
     }
 
     fn start_extension_event(
@@ -8737,13 +8733,13 @@ impl AgentSession {
             level,
             previous_level: previous,
         });
-        self.runner().emit(&mut event).await;
+        self.extension_runner().emit(&mut event).await;
     }
 
     async fn emit_session_info_changed(&self, name: Option<JsString>) {
         let mut event =
             ExtensionEvent::SessionInfoChanged(crate::core::extensions::types::SessionInfoChangedEvent { name });
-        self.runner().emit(&mut event).await;
+        self.extension_runner().emit(&mut event).await;
     }
 
     async fn try_execute_extension_command(
@@ -8752,7 +8748,7 @@ impl AgentSession {
         options: &PromptOptions,
     ) -> Result<bool, AgentSessionError> {
         let (command_name, args) = split_prompt_command(text);
-        let runner = self.runner();
+        let runner = self.extension_runner();
         let Some(command) = runner.get_prompt_command(&command_name) else {
             return Ok(false);
         };
@@ -8794,7 +8790,7 @@ impl AgentSession {
         source: Option<InputSource>,
         streaming_behavior: Option<StreamingBehavior>,
     ) -> InputEventResult {
-        let runner = self.runner();
+        let runner = self.extension_runner();
         if !runner.has_handlers("input") {
             return InputEventResult::Continue;
         }
@@ -8821,7 +8817,7 @@ impl AgentSession {
         images: Option<&[ImageContent]>,
         options: &BuildSystemPromptOptions,
     ) -> Option<BeforeAgentStartCombinedResult> {
-        let runner = self.runner();
+        let runner = self.extension_runner();
         let base_prompt = lock(&self.inner.base_system_prompt).clone();
         runner
             .emit_before_agent_start(
@@ -8906,7 +8902,7 @@ fn send_custom_message_from_extension(
         Some(MessageDelivery::FollowUp) => Some(StreamingBehavior::FollowUp),
         _ => None,
     };
-    let runner = session.runner();
+    let runner = session.extension_runner();
     let session = session.clone();
     start_extension_send(runner, "send_message", async move {
         session
@@ -8942,7 +8938,7 @@ fn send_user_message_from_extension(
         .as_ref()
         .and_then(|options| options.expand_prompt_templates)
         .unwrap_or(false);
-    let runner = session.runner();
+    let runner = session.extension_runner();
     let session = session.clone();
     start_extension_send(runner, "send_user_message", async move {
         session.send_user_message(content, deliver_as, expand).await
@@ -9128,7 +9124,7 @@ fn extension_action_call_command(weak: Weak<Inner>) -> crate::core::extensions::
         };
         let session = AgentSession { inner };
         Box::pin(async move {
-            let runner = session.runner();
+            let runner = session.extension_runner();
             let Some(command) = runner.get_prompt_command(&name) else {
                 return Err(crate::core::extensions::types::HandlerError::new(
                     pi_js_compat::js_format!("Command not found: {}", name),
@@ -9526,7 +9522,7 @@ fn extension_provider_actions(weak: Weak<Inner>) -> ProviderActions {
 
 impl AgentSession {
     fn create_command_context(&self) -> ExtensionCommandContext {
-        self.runner().create_command_context()
+        self.extension_runner().create_command_context()
     }
 
     /// `_createCommandContext`: `model` and `effort` commands from a main
@@ -9547,7 +9543,7 @@ impl AgentSession {
 
     /// `createReplacedSessionContext`.
     pub fn create_replaced_session_context(&self) -> crate::core::extensions::types::ReplacedSessionContext {
-        let command = self.runner().create_command_context();
+        let command = self.extension_runner().create_command_context();
         let send_session = self.clone();
         let send_message: crate::core::extensions::types::ReplacedSendMessageCallback =
             Arc::new(move |message, options| {
@@ -9568,7 +9564,7 @@ impl AgentSession {
     }
 
     fn slash_commands(&self) -> Vec<SlashCommandInfo> {
-        let runner = self.runner();
+        let runner = self.extension_runner();
         let mut commands: Vec<SlashCommandInfo> = runner
             .get_registered_commands()
             .into_iter()
