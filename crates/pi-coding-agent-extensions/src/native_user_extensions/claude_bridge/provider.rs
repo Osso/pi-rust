@@ -737,34 +737,16 @@ impl BridgeProvider {
         cwd: PathBuf,
         tag: &str,
     ) -> Result<LaunchOptions, CallbackError> {
-        self.launch_options_for_profile(model, context, options, cwd, None, tag)
-    }
-
-    pub(super) fn launch_options_for_profile(
-        &self,
-        model: &Model,
-        context: &Context,
-        options: &SimpleStreamOptions,
-        cwd: PathBuf,
-        pending: Option<&str>,
-        tag: &str,
-    ) -> Result<LaunchOptions, CallbackError> {
+        let logs = self.logs.as_ref().map_err(|e| e.clone())?;
         let account = {
             let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             match accounts.as_mut().map_err(|e| e.clone())? {
-                Some(manager) => Some(if let Some(name) = pending {
-                    (
-                        name.into(),
-                        super::account_profiles::prepare_profile(manager.home(), name)?,
-                    )
-                } else {
-                    let logs = self.logs.as_ref().map_err(|e| e.clone())?;
-                    manager.prepare_selected(super::account_state::now_seconds()?, |line| logs.debug(line))?
-                }),
+                Some(manager) => {
+                    Some(manager.prepare_selected(super::account_state::now_seconds()?, |line| logs.debug(line))?)
+                }
                 None => None,
             }
         };
-        let logs = self.logs.as_ref().map_err(|e| e.clone())?;
         let profile = if let Some((name, _)) = &account {
             let accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             accounts
@@ -979,21 +961,7 @@ impl QueryActor {
                 },
                 frame = process.read() => match frame? {
                     None => break,
-                    Some(mut frame) => {
-                        // The SDK consumes these frames itself (sdk.mjs readMessages); only yielded messages are recorded (index.ts:1858).
-                        let sdk_internal = ["control_request", "control_response", "control_cancel_request", "keep_alive", "transcript_mirror"].iter().any(|kind| string(&frame,"type") == *kind);
-                        if !sdk_internal && let Some(path)=std::env::var_os("CLAUDE_BRIDGE_RECORD_STREAM").filter(|s|!s.is_empty()) {super::logging::append_line(Path::new(&path),&frame)?;}
-                        self.settle_account_frame(&mut frame, launch)?;
-                        if string(&frame,"type") == "system" && string(&frame,"subtype") == "init" {
-                            self.native_session = Some(string(&frame,"session_id").to_utf8().map_err(|e| CallbackError::new(e.to_string()))?);
-                            self.observations.lock().unwrap_or_else(std::sync::PoisonError::into_inner).session_id = self.native_session.clone();
-                        }
-                        if string(&frame,"type") == "control_request" { self.control(&frame,process).await?; }
-                        else {
-                            self.decode(&frame)?;
-                            if string(&frame,"type") == "result" { break; }
-                        }
-                    }
+                    Some(frame) => self.consume_frame(frame, launch, process).await?,
                 }
             }
         }
@@ -1009,8 +977,35 @@ impl QueryActor {
             ))?;
         self.release_pending_calls(&"Query ended".into(), process).await?;
 
-        process.close().await?;
-        Ok(())
+        process.close().await
+    }
+
+    async fn consume_frame(
+        &mut self,
+        mut frame: JsValue,
+        launch: &LaunchOptions,
+        process: &mut ClaudeProcess,
+    ) -> Result<(), CallbackError> {
+        let kind = string(&frame, "type");
+        record_sdk_message(&kind, &frame)?;
+        if kind == "control_request" {
+            return self.control(&frame, process).await;
+        }
+        if kind == "result" {
+            process.end_input();
+        }
+        self.settle_account_frame(&mut frame, launch)?;
+        if kind == "system" && string(&frame, "subtype") == "init" {
+            let id = string(&frame, "session_id")
+                .to_utf8()
+                .map_err(|e| CallbackError::new(e.to_string()))?;
+            self.native_session = Some(id.clone());
+            self.observations
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .session_id = Some(id);
+        }
+        self.decode(&frame)
     }
 
     fn settle_account_frame(&mut self, frame: &mut JsValue, launch: &LaunchOptions) -> Result<(), CallbackError> {
@@ -1143,7 +1138,7 @@ impl QueryActor {
         // resulting transport writes. A blocked peer must not delay teardown.
         tokio::select! {
             biased;
-            result = async { for frame in frames {process.write(&frame).await?;} Ok(()) } => result,
+            result = async { for frame in frames {process.write_control_reply(&frame).await?;} Ok(()) } => result,
             _ = std::future::ready(()) => Ok(()),
         }
     }
@@ -1291,7 +1286,7 @@ impl QueryActor {
         } else {
             StopReason::Error
         };
-        self.decoder.output.error_message = Some(error.message);
+        self.decoder.output.error_message.get_or_insert(error.message);
         self.finish();
     }
 
@@ -1519,11 +1514,11 @@ impl QueryActor {
                 } else {
                     JsValue::Object(Default::default())
                 };
-                process.write(&control_response(frame, result)).await?;
+                process.write_control_reply(&control_response(frame, result)).await?;
             }
             _ => {
                 process
-                    .write(&control_response(frame, JsValue::Object(Default::default())))
+                    .write_control_reply(&control_response(frame, JsValue::Object(Default::default())))
                     .await?;
             }
         }
@@ -1536,8 +1531,29 @@ impl QueryActor {
         result: Result<JsValue, JsString>,
         process: &mut ClaudeProcess,
     ) -> Result<(), CallbackError> {
-        process.write(&mcp_response_frame(request, result)).await
+        process.write_control_reply(&mcp_response_frame(request, result)).await
     }
+}
+
+fn record_sdk_message(kind: &JsString, frame: &JsValue) -> Result<(), CallbackError> {
+    // The SDK handles these frames internally; consumeQuery records only yielded messages.
+    let internal = [
+        "control_request",
+        "control_response",
+        "control_cancel_request",
+        "keep_alive",
+        "transcript_mirror",
+    ];
+    let host_only = kind == "system"
+        && string(frame, "subtype") == "session_state_changed"
+        && frame.get("sdk_host_only").and_then(JsValue::as_bool) == Some(true);
+    if host_only || internal.iter().any(|name| kind == *name) {
+        return Ok(());
+    }
+    if let Some(path) = std::env::var_os("CLAUDE_BRIDGE_RECORD_STREAM").filter(|path| !path.is_empty()) {
+        super::logging::append_line(Path::new(&path), frame)?;
+    }
+    Ok(())
 }
 
 fn prompt_capture_diagnostic_data(
@@ -1602,18 +1618,21 @@ fn persist_query_session(
     preserve_shared_session: bool,
     failed: bool,
 ) -> Result<(), CallbackError> {
-    let Some(native_id) = actor.native_session.clone() else {
+    let aborted = actor.decoder.output.stop_reason == StopReason::Aborted;
+    if actor.native_session.is_none() && !aborted {
         return Ok(());
-    };
+    }
     let mut sessions = bridge
         .sessions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let store = sessions.as_mut().map_err(|error| error.clone())?;
-    if preserve_shared_session {
-        store.delete_ephemeral(key, &native_id, cwd)?;
-    } else {
-        store.complete(key, native_id, actor.latest_cursor, cwd)?;
+    if let Some(native_id) = &actor.native_session {
+        if preserve_shared_session {
+            store.delete_ephemeral(key, native_id, cwd)?;
+        } else {
+            store.complete(key, native_id.clone(), actor.latest_cursor, cwd)?;
+        }
     }
     if actor.missed_steer {
         store.mark_rebuild(key, false);
@@ -1633,11 +1652,12 @@ fn record_query_attempt_auth(
     let Some(profile) = launch.cli_debug.as_ref().and_then(|debug| debug.profile.as_ref()) else {
         return Ok(());
     };
-    let error = attempt
+    let error = actor
+        .decoder
+        .output
+        .error_message
         .as_ref()
-        .err()
-        .map(|error| &error.message)
-        .or(actor.decoder.output.error_message.as_ref());
+        .or_else(|| attempt.as_ref().err().map(|error| &error.message));
     super::auth_trace::record(profile, "settled", Some("isolated"))?;
     if let Some(error) = error {
         super::auth_trace::record_failure(profile, error)?;

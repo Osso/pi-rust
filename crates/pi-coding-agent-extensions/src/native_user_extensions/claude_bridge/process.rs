@@ -4,7 +4,9 @@ use std::process::Stdio;
 
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_json::{self, JsString, JsValue};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use pi_js_compat::node_readline::LineBuffer;
+use pi_js_compat::string::js_trim;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 pub const CLAUDE_MD_EXCLUDES: [&str; 3] = ["**/CLAUDE.md", "**/AGENTS.md", "**/.claude/rules/**"];
@@ -201,11 +203,34 @@ fn sdk_environment(
     env
 }
 
+struct ClaudeStdout {
+    pipe: ChildStdout,
+    lines: LineBuffer,
+    ready: std::vec::IntoIter<String>,
+}
+
+impl ClaudeStdout {
+    async fn read_line(&mut self) -> std::io::Result<Option<String>> {
+        let mut bytes = [0; 4096];
+        loop {
+            if let Some(line) = self.ready.next() {
+                return Ok(Some(line));
+            }
+            let count = self.pipe.read(&mut bytes).await?;
+            if count == 0 {
+                let lines = std::mem::take(&mut self.lines).finish();
+                return Ok(lines.into_iter().next());
+            }
+            self.lines.feed(&bytes[..count], None);
+            self.ready = self.lines.take_completed_lines().into_iter();
+        }
+    }
+}
+
 pub struct ClaudeProcess {
     child: Child,
-    /// `None` once closed: tokio's `shutdown()` on a pipe only flushes, so EOF needs the drop.
     input: Option<ChildStdin>,
-    output: tokio::io::Lines<BufReader<ChildStdout>>,
+    output: ClaudeStdout,
     stderr: Option<tokio::task::JoinHandle<Result<String, std::io::Error>>>,
 }
 
@@ -253,7 +278,6 @@ impl ClaudeProcess {
             .ok_or_else(|| CallbackError::new("Claude stderr unavailable"))?;
         let debug = options.cli_debug.clone();
         let stderr = tokio::spawn(async move {
-            use tokio::io::AsyncReadExt;
             let mut text = String::new();
             let mut decoder = pi_js_compat::text_decoder::Utf8StreamDecoder::new();
             let mut bytes = [0; 4096];
@@ -279,7 +303,11 @@ impl ClaudeProcess {
         let process = Self {
             child,
             input: Some(input),
-            output: BufReader::new(output).lines(),
+            output: ClaudeStdout {
+                pipe: output,
+                lines: LineBuffer::default(),
+                ready: Default::default(),
+            },
             stderr: Some(stderr),
         };
         Ok(process)
@@ -320,19 +348,38 @@ impl ClaudeProcess {
             .map_err(|e| CallbackError::new(format!("Claude Code stdin: {e}")))
     }
 
+    pub async fn write_control_reply(&mut self, frame: &JsValue) -> Result<(), CallbackError> {
+        // The SDK can settle callbacks after endInput, when no reply can reach the CLI.
+        if self.input.is_some() {
+            self.write(frame).await?;
+        }
+        Ok(())
+    }
+
     pub async fn read(&mut self) -> Result<Option<JsValue>, CallbackError> {
-        self.output
-            .next_line()
+        while let Some(line) = self
+            .output
+            .read_line()
             .await
             .map_err(|e| CallbackError::new(format!("Claude Code stdout: {e}")))?
-            .map(|line| js_json::parse_lossless(line.as_str()).map_err(|e| CallbackError::new(e.to_string())))
-            .transpose()
+        {
+            // SDK ProcessTransport.readMessages skips wrapper banners and blank lines.
+            if !js_trim(&line).is_empty()
+                && let Ok(frame) = js_json::parse_lossless(line)
+            {
+                return Ok(Some(frame));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn end_input(&mut self) {
+        // Every write flushes. Dropping the pipe sends EOF without closing stdout.
+        self.input = None;
     }
 
     pub async fn close(&mut self) -> Result<(), CallbackError> {
-        if let Some(mut input) = self.input.take() {
-            input.shutdown().await.map_err(|e| CallbackError::new(e.to_string()))?;
-        }
+        self.end_input();
         let status = self.child.wait().await.map_err(|e| CallbackError::new(e.to_string()))?;
         let stderr = self.read_stderr().await?;
         if !status.success() {

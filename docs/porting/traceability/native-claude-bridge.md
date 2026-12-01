@@ -29,6 +29,17 @@ The source's TypeScript loader is not executed at runtime. Its SDK/MCP/cc-sessio
 - `claude_bridge_one_off_summary_uses_executable_from_summary_cwd_config` uses an offline fake executable that rejects profile `a` and succeeds on `b`; both launches write the current-cwd executable marker. The one-off summary tests also cover text joining, raw system prompt, success/error/empty results and no mirror writes. `claude_bridge_summary_abort_reaps_its_child_before_terminal_output` covers abort cleanup.
 - **VERIFIED:** Re-pin commits `a56fd15dd` and `981d71a63` preserve finite quota reset delays on non-aborted terminal summary errors (but omit them when all accounts are exhausted) and continue account rotation when the SDK throws after a quota error result. Source tests: `claude-bridge-delivered-message.test.ts::sets retryAfterMs from rejected quota reset times on provider and summary errors` and `claude-bridge-account-rotation.test.ts::summarizes /compact on the next account when the SDK throws after the quota error result`; the provider half belongs to the separate `stream-events.ts` row. VERIFIED: the five-test `claude_bridge_one_off_summary_` target passes, including `claude_bridge_one_off_summary_error_preserves_quota_retry_after`, `claude_bridge_one_off_summary_omits_retry_after_when_accounts_are_exhausted`, and `claude_bridge_one_off_summary_rotates_after_nonzero_exit_after_quota_result`; the abort/reap test passes 1/1. Strict all-targets Clippy, `cargo check`, and formatting check pass.
 
+## W114 query parity at the common pin `0da55c1d3`
+
+| Finding | Frozen source and scope | Native fake-Claude regression |
+|---|---|---|
+| 1 | `fresh-query.ts:199–205, 308–327`, `index.ts:104–126`: the provider keeps the result error across a nonzero child exit, including account exhaustion. | `claude_bridge_nonzero_exit_keeps_the_structured_result_error` |
+| 2 | `isolated-summary.ts:353–366`, `account-runtime.ts:103–122`: summary rotation prepares the selected account again and skips a cleared login. A missing credential file is still a file error in `account-profiles.ts::readCredentials`. | `claude_bridge_summary_rotation_skips_a_logged_out_account` |
+| 3 | `fresh-query.ts:224–244, 295–302`: abort marks an existing mirror for rebuild and rotation without a captured session ID. | `claude_bridge_abort_before_init_rotates_the_existing_mirror` |
+| 4 | `stream-events.ts:467–484, 546–569`, `isolated-summary.ts:201–233`, SDK `0.3.293`: stop sending input at `result`; continue reading through EOF. Provider recordings include trailing SDK messages; summaries still do not write stream recordings. | `claude_bridge_drains_stdout_after_result` |
+| 5 | SDK `0.3.293` `ProcessTransport.readMessages`: skip blank and non-JSON stdout lines before and after initialization. | `claude_bridge_skips_non_json_lines_from_the_configured_cli` |
+| 8 | `stream-events.ts:401–426`: a complete served tool call emits start and end with mapped arguments, without a delta. | `claude_bridge_complete_tool_call_emits_mapped_start_and_end_without_delta` |
+
 ## Source coverage
 
 | Source module | Native representation and evidence | Remaining work |
