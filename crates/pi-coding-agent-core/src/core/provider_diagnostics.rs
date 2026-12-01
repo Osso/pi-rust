@@ -823,7 +823,7 @@ mod tests {
         let retry = wrap_on_retry(logger, context("session-42", 11), Some(callback));
 
         let error = retry(retry_event(), &model).expect_err("caller callback error");
-        assert_eq!(error.message(), "caller retry callback failed");
+        assert_eq!(error, CallbackError::new("caller retry callback failed"));
         assert_eq!(callback_count.load(Ordering::SeqCst), 1);
     }
 
