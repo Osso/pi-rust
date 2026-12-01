@@ -479,16 +479,15 @@ impl Lexer {
                 }
                 | Token::Paragraph {
                     inline_source, tokens, ..
-                } => {
-                    if let Some(source) = inline_source.take() {
-                        *tokens = self.inline_tokens(&source);
-                    }
                 }
-                Token::Text {
-                    inline_source, tokens, ..
+                | Token::Text {
+                    inline_source,
+                    tokens: Some(tokens),
+                    ..
                 } => {
                     if let Some(source) = inline_source.take() {
-                        *tokens = Some(self.inline_tokens(&source));
+                        // Keep the checkbox that block lexing can insert before the label.
+                        tokens.extend(self.inline_tokens(&source));
                     }
                 }
                 Token::Blockquote { tokens, .. } => self.resolve_inline(tokens),
@@ -1245,7 +1244,7 @@ impl Lexer {
             raw: raw.clone(),
             text: raw.clone(),
             escaped: None,
-            tokens: None,
+            tokens: Some(Vec::new()),
             inline_source: Some(raw),
         })
     }
@@ -1405,7 +1404,11 @@ impl Lexer {
         if is_match(&self.rules.start_angle_bracket, &href) {
             href = slice_utf16(&href, 1, Some(-1)).clone();
         }
-        let title = title.map(|value| slice_utf16(&value, 1, Some(-1)).clone());
+        let href = self.rules.any_punctuation.replace_all(&href, "$1");
+        let title = title.map(|value| {
+            let unquoted = slice_utf16(&value, 1, Some(-1));
+            self.rules.any_punctuation.replace_all(unquoted, "$1")
+        });
         Some(self.output_link(&raw, &label, href, title))
     }
 
@@ -1440,14 +1443,7 @@ impl Lexer {
 
     fn output_link(&mut self, raw: &JsString, label: &JsString, href: JsString, title: Option<JsString>) -> Token {
         let text = self.rules.output_link_replace.replace_all(label, "$1");
-        let href = if href.is_empty() {
-            href
-        } else {
-            self.rules.any_punctuation.replace_all(&href, "$1")
-        };
-        let title = title
-            .filter(|value| !value.is_empty())
-            .map(|value| self.rules.any_punctuation.replace_all(&value, "$1"));
+        let title = title.filter(|value| !value.is_empty());
         self.in_link = true;
         let tokens = self.inline_tokens(&text);
         self.in_link = false;
