@@ -605,7 +605,7 @@ fn quit_prints_the_resume_command() {
     );
 }
 
-fn write_resume_picker_fixture(fixture: &Fixture) {
+fn write_resume_picker_fixture(fixture: &Fixture) -> PathBuf {
     let work = fixture.work.display().to_string();
     let session_dir = pi_coding_agent::core::session_manager::get_default_session_dir(
         &JsString::from(&work),
@@ -618,11 +618,71 @@ fn write_resume_picker_fixture(fixture: &Fixture) {
         serde_json::json!({"type":"message","id":"m-1","parentId":null,"timestamp":"2026-08-04T00:00:01.000Z","message":{"role":"user","content":"resume-pick-test","timestamp":1}}),
     ];
     let jsonl: String = entries.iter().map(|entry| format!("{entry}\n")).collect();
-    std::fs::write(
-        Path::new(&encode_node_utf8(&session_dir)).join("resume-pick.jsonl"),
-        jsonl,
-    )
-    .expect("session file");
+    let session_file = Path::new(&encode_node_utf8(&session_dir)).join("resume-pick.jsonl");
+    std::fs::write(&session_file, jsonl).expect("session file");
+    session_file
+}
+
+fn spawn_resume_picker_with_visible_row(fixture: &Fixture) -> crate::shared_pty::PtyChild {
+    std::fs::write(fixture.agent_dir.join("settings.json"), r#"{"theme":"dark"}"#).unwrap();
+    let child = crate::shared_pty::spawn(
+        Path::new(env!("CARGO_BIN_EXE_pi")),
+        &["--resume"],
+        &agent_environment(fixture),
+        &fixture.work,
+    );
+    child.wait_for("resume-pick-test", Duration::from_secs(20));
+    child
+}
+
+fn cancel_resume_picker_with_batch(child: &mut crate::shared_pty::PtyChild, keys: &str) -> JsString {
+    let timeout = Duration::from_secs(20);
+    child.write_input(keys);
+    child.wait_for("No session selected", timeout);
+    let code = child.wait(timeout);
+    let text = visible(&child.output());
+    assert_eq!(code, 0, "stdout:\n{text}");
+    text
+}
+
+#[test]
+fn resume_picker_cancel_discards_later_archive_in_same_pty_write() {
+    let fixture = fixture();
+    let session_file = write_resume_picker_fixture(&fixture);
+    let transcript = std::fs::read(&session_file).unwrap();
+    let mut child = spawn_resume_picker_with_visible_row(&fixture);
+    let db_path = fixture.state_dir.join("control.sqlite");
+    let control_db = std::fs::read(&db_path).expect("control DB after the picker has loaded the row");
+
+    let text = cancel_resume_picker_with_batch(&mut child, "\x03\x01"); // Ctrl+C, then Ctrl+A.
+
+    assert!(
+        std::fs::read(&db_path).unwrap() == control_db,
+        "cancelling must leave the control DB unchanged; stdout:\n{text}"
+    );
+    assert_eq!(std::fs::read(&session_file).expect("active transcript"), transcript);
+    assert!(!session_file.with_extension("jsonl.zst").exists());
+    assert!(!text.contains("Session archived"), "stdout:\n{text}");
+}
+
+#[test]
+fn resume_picker_keeps_archive_before_cancel_in_same_pty_write() {
+    use pi_coding_agent::core::session_control_db::{get_control_db_path, list_session_metadata};
+
+    let fixture = fixture();
+    let session_file = write_resume_picker_fixture(&fixture);
+    let archived_file = session_file.with_extension("jsonl.zst");
+    let mut child = spawn_resume_picker_with_visible_row(&fixture);
+
+    cancel_resume_picker_with_batch(&mut child, "\x01\x03"); // Ctrl+A, then Ctrl+C.
+
+    assert!(!session_file.exists(), "active transcript must move to the archive");
+    assert!(archived_file.is_file(), "archived transcript must exist");
+    let db_path = get_control_db_path(fixture.state_dir.to_str().unwrap());
+    let rows = list_session_metadata(&db_path).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session_path, archived_file.to_str().unwrap());
+    assert!(rows[0].archived_at.is_some());
 }
 
 #[test]
