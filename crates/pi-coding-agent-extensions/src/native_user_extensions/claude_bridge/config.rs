@@ -2,7 +2,7 @@
 use std::path::Path;
 
 use pi_js_compat::callback_error::CallbackError;
-use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
+use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_fs::{NodeReadApi, decode_node_path, node_read_error_record};
 
 pub fn merge_config(global: &JsValue, project: &JsValue) -> JsValue {
@@ -42,7 +42,7 @@ fn read_config(path: &Path) -> JsValue {
         Err(error) => {
             let path_text = decode_node_path(path.as_os_str());
             let failure = node_read_error_record(&error, &path_text, NodeReadApi::ReadFileSync);
-            Err(format!("{}: {}", failure.name, failure.message))
+            Err(format!("{}: {}", failure.name, encode_node_utf8(&failure.message)))
         }
     };
     match result {
