@@ -207,10 +207,10 @@ fn estimate_custom_tokens(object: &JsObject) -> f64 {
         if object.get("excludeFromContext").is_some_and(is_truthy) {
             0.0
         } else {
-            ceil_tokens(js_len(string_field(object, "command")) + js_len(string_field(object, "output")))
+            ceil_tokens(string_len(object.get("command")) + string_len(object.get("output")))
         }
     } else if role == "branchSummary" || role == "compactionSummary" {
-        ceil_tokens(js_len(string_field(object, "summary")))
+        ceil_tokens(string_len(object.get("summary")))
     } else {
         0.0
     }
@@ -229,11 +229,7 @@ fn content_block_chars(block: &Value) -> usize {
         return 0;
     };
     if kind == "text" {
-        block
-            .get("text")
-            .and_then(Value::as_string)
-            .map(JsString::len)
-            .unwrap_or(0)
+        string_len(block.get("text"))
     } else if kind == "image" {
         ESTIMATED_IMAGE_CHARS
     } else {
@@ -245,12 +241,8 @@ fn ceil_tokens(chars: usize) -> f64 {
     (chars as f64 / 4.0).ceil()
 }
 
-fn string_field(object: &JsObject, key: &str) -> JsString {
-    object.get(key).and_then(Value::as_string).cloned().unwrap_or_default()
-}
-
-fn js_len(text: impl Into<JsString>) -> usize {
-    text.into().len()
+fn string_len(field: Option<&Value>) -> usize {
+    field.and_then(Value::as_string).map_or(0, JsString::len)
 }
 
 fn get_assistant_usage(message: &AgentMessage) -> Option<&Usage> {

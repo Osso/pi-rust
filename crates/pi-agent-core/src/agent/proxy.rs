@@ -190,7 +190,6 @@ pub fn stream_proxy(model: Model, context: Context, options: ProxyStreamOptions)
 
 struct PartialState {
     message: AssistantMessage,
-    content: Vec<Option<AssistantContent>>,
     decoder_at_start: bool,
 }
 
@@ -203,13 +202,8 @@ impl PartialState {
                 model.id.clone(),
                 pi_ai::request::now_millis() as f64,
             ),
-            content: Vec::new(),
             decoder_at_start: true,
         }
-    }
-
-    fn sync(&mut self) {
-        self.message.content = self.content.iter().flatten().cloned().collect();
     }
 }
 
@@ -448,17 +442,17 @@ fn process_proxy_event(
     proxy_event: ProxyAssistantMessageEvent,
     state: &mut PartialState,
 ) -> Result<Option<AssistantMessageEvent>, String> {
-    if let Some(index) = proxy_content_index(&proxy_event).filter(|index| *index > state.content.len()) {
+    let next_index = state.message.content.len();
+    if let Some(index) = proxy_content_index(&proxy_event).filter(|index| *index > next_index) {
         return Err(format!(
-            "Proxy protocol error: non-contiguous contentIndex {index} (next index: {})",
-            state.content.len()
+            "Proxy protocol error: non-contiguous contentIndex {index} (next index: {next_index})"
         ));
     }
     match proxy_event {
         ProxyAssistantMessageEvent::Start => Ok(Some(AssistantMessageEvent::Start {
             partial: state.message.clone(),
         })),
-        ProxyAssistantMessageEvent::TextStart { content_index } => process_text_start(state, content_index).map(Some),
+        ProxyAssistantMessageEvent::TextStart { content_index } => Ok(Some(process_text_start(state, content_index))),
         ProxyAssistantMessageEvent::TextDelta { content_index, delta } => {
             process_text_delta(state, content_index, delta).map(Some)
         }
@@ -467,7 +461,7 @@ fn process_proxy_event(
             content_signature,
         } => process_text_end(state, content_index, content_signature).map(Some),
         ProxyAssistantMessageEvent::ThinkingStart { content_index } => {
-            process_thinking_start(state, content_index).map(Some)
+            Ok(Some(process_thinking_start(state, content_index)))
         }
         ProxyAssistantMessageEvent::ThinkingDelta { content_index, delta } => {
             process_thinking_delta(state, content_index, delta).map(Some)
@@ -480,11 +474,11 @@ fn process_proxy_event(
             content_index,
             id,
             tool_name,
-        } => process_toolcall_start(state, content_index, id, tool_name).map(Some),
+        } => Ok(Some(process_toolcall_start(state, content_index, id, tool_name))),
         ProxyAssistantMessageEvent::ToolcallDelta { content_index, delta } => {
             process_toolcall_delta(state, content_index, delta).map(Some)
         }
-        ProxyAssistantMessageEvent::ToolcallEnd { content_index } => process_toolcall_end(state, content_index),
+        ProxyAssistantMessageEvent::ToolcallEnd { content_index } => Ok(process_toolcall_end(state, content_index)),
         ProxyAssistantMessageEvent::Done { reason, usage } => process_done(state, reason, usage).map(Some),
         ProxyAssistantMessageEvent::Error {
             reason,
@@ -501,17 +495,16 @@ fn process_proxy_event(
     }
 }
 
-fn process_text_start(state: &mut PartialState, content_index: usize) -> Result<AssistantMessageEvent, String> {
+fn process_text_start(state: &mut PartialState, content_index: usize) -> AssistantMessageEvent {
     set_slot(
-        &mut state.content,
+        &mut state.message.content,
         content_index,
-        Some(AssistantContent::Text(TextContent::new(""))),
-    )?;
-    state.sync();
-    Ok(AssistantMessageEvent::TextStart {
+        AssistantContent::Text(TextContent::new("")),
+    );
+    AssistantMessageEvent::TextStart {
         content_index,
         partial: state.message.clone(),
-    })
+    }
 }
 
 fn process_text_delta(
@@ -519,10 +512,9 @@ fn process_text_delta(
     content_index: usize,
     delta: JsString,
 ) -> Result<AssistantMessageEvent, String> {
-    text_mut(&mut state.content, content_index, "text_delta")?
+    text_mut(&mut state.message.content, content_index, "text_delta")?
         .text
         .push_str(delta.clone());
-    state.sync();
     Ok(AssistantMessageEvent::TextDelta {
         content_index,
         delta,
@@ -535,10 +527,9 @@ fn process_text_end(
     content_index: usize,
     content_signature: Option<String>,
 ) -> Result<AssistantMessageEvent, String> {
-    let text = text_mut(&mut state.content, content_index, "text_end")?;
+    let text = text_mut(&mut state.message.content, content_index, "text_end")?;
     text.text_signature = content_signature;
     let content = text.text.clone();
-    state.sync();
     Ok(AssistantMessageEvent::TextEnd {
         content_index,
         content,
@@ -546,17 +537,16 @@ fn process_text_end(
     })
 }
 
-fn process_thinking_start(state: &mut PartialState, content_index: usize) -> Result<AssistantMessageEvent, String> {
+fn process_thinking_start(state: &mut PartialState, content_index: usize) -> AssistantMessageEvent {
     set_slot(
-        &mut state.content,
+        &mut state.message.content,
         content_index,
-        Some(AssistantContent::Thinking(ThinkingContent::new(""))),
-    )?;
-    state.sync();
-    Ok(AssistantMessageEvent::ThinkingStart {
+        AssistantContent::Thinking(ThinkingContent::new("")),
+    );
+    AssistantMessageEvent::ThinkingStart {
         content_index,
         partial: state.message.clone(),
-    })
+    }
 }
 
 fn process_thinking_delta(
@@ -564,10 +554,9 @@ fn process_thinking_delta(
     content_index: usize,
     delta: JsString,
 ) -> Result<AssistantMessageEvent, String> {
-    thinking_mut(&mut state.content, content_index, "thinking_delta")?
+    thinking_mut(&mut state.message.content, content_index, "thinking_delta")?
         .thinking
         .push_str(delta.clone());
-    state.sync();
     Ok(AssistantMessageEvent::ThinkingDelta {
         content_index,
         delta,
@@ -580,10 +569,9 @@ fn process_thinking_end(
     content_index: usize,
     content_signature: Option<String>,
 ) -> Result<AssistantMessageEvent, String> {
-    let thinking = thinking_mut(&mut state.content, content_index, "thinking_end")?;
+    let thinking = thinking_mut(&mut state.message.content, content_index, "thinking_end")?;
     thinking.thinking_signature = content_signature;
     let content = thinking.thinking.clone();
-    state.sync();
     Ok(AssistantMessageEvent::ThinkingEnd {
         content_index,
         content,
@@ -596,19 +584,18 @@ fn process_toolcall_start(
     content_index: usize,
     id: String,
     tool_name: String,
-) -> Result<AssistantMessageEvent, String> {
+) -> AssistantMessageEvent {
     let mut call = ToolCall::new(id, tool_name, JsObject::new());
     call.partial_json = Some(JsString::default());
     set_slot(
-        &mut state.content,
+        &mut state.message.content,
         content_index,
-        Some(AssistantContent::ToolCall(call)),
-    )?;
-    state.sync();
-    Ok(AssistantMessageEvent::ToolCallStart {
+        AssistantContent::ToolCall(call),
+    );
+    AssistantMessageEvent::ToolCallStart {
         content_index,
         partial: state.message.clone(),
-    })
+    }
 }
 
 fn process_toolcall_delta(
@@ -616,13 +603,12 @@ fn process_toolcall_delta(
     content_index: usize,
     delta: JsString,
 ) -> Result<AssistantMessageEvent, String> {
-    let call = tool_call_mut(&mut state.content, content_index, "toolcall_delta")?;
+    let call = tool_call_mut(&mut state.message.content, content_index, "toolcall_delta")?;
     // Frozen += coerces the deleted property to the literal string "undefined".
     let mut partial_json = call.partial_json.take().unwrap_or_else(|| "undefined".into());
     partial_json.push_str(delta.clone());
     call.arguments = streaming_arguments(&partial_json);
     call.partial_json = Some(partial_json);
-    state.sync();
     Ok(AssistantMessageEvent::ToolCallDelta {
         content_index,
         delta,
@@ -630,21 +616,16 @@ fn process_toolcall_delta(
     })
 }
 
-fn process_toolcall_end(
-    state: &mut PartialState,
-    content_index: usize,
-) -> Result<Option<AssistantMessageEvent>, String> {
-    let Some(Some(AssistantContent::ToolCall(tool_call))) = state.content.get_mut(content_index) else {
-        return Ok(None);
+fn process_toolcall_end(state: &mut PartialState, content_index: usize) -> Option<AssistantMessageEvent> {
+    let Some(AssistantContent::ToolCall(tool_call)) = state.message.content.get_mut(content_index) else {
+        return None;
     };
     tool_call.partial_json = None;
-    let tool_call = tool_call.clone();
-    state.sync();
-    Ok(Some(AssistantMessageEvent::ToolCallEnd {
+    Some(AssistantMessageEvent::ToolCallEnd {
         content_index,
-        tool_call: Box::new(tool_call),
+        tool_call: Box::new(tool_call.clone()),
         partial: state.message.clone(),
-    }))
+    })
 }
 
 fn process_done(state: &mut PartialState, reason: DoneReason, usage: Usage) -> Result<AssistantMessageEvent, String> {
@@ -677,48 +658,39 @@ fn streaming_arguments(partial_json: &JsString) -> JsObject {
         .unwrap_or_default()
 }
 
-fn set_slot(
-    content: &mut Vec<Option<AssistantContent>>,
-    index: usize,
-    value: Option<AssistantContent>,
-) -> Result<(), String> {
+fn set_slot(content: &mut Vec<AssistantContent>, index: usize, value: AssistantContent) {
     if index == content.len() {
         content.push(value);
     } else {
         content[index] = value;
     }
-    Ok(())
 }
 
-fn text_mut<'a>(
-    content: &'a mut [Option<AssistantContent>],
-    index: usize,
-    event: &str,
-) -> Result<&'a mut TextContent, String> {
+fn text_mut<'a>(content: &'a mut [AssistantContent], index: usize, event: &str) -> Result<&'a mut TextContent, String> {
     match content.get_mut(index) {
-        Some(Some(AssistantContent::Text(text))) => Ok(text),
+        Some(AssistantContent::Text(text)) => Ok(text),
         _ => Err(format!("Received {event} for non-text content")),
     }
 }
 
 fn thinking_mut<'a>(
-    content: &'a mut [Option<AssistantContent>],
+    content: &'a mut [AssistantContent],
     index: usize,
     event: &str,
 ) -> Result<&'a mut ThinkingContent, String> {
     match content.get_mut(index) {
-        Some(Some(AssistantContent::Thinking(thinking))) => Ok(thinking),
+        Some(AssistantContent::Thinking(thinking)) => Ok(thinking),
         _ => Err(format!("Received {event} for non-thinking content")),
     }
 }
 
 fn tool_call_mut<'a>(
-    content: &'a mut [Option<AssistantContent>],
+    content: &'a mut [AssistantContent],
     index: usize,
     event: &str,
 ) -> Result<&'a mut ToolCall, String> {
     match content.get_mut(index) {
-        Some(Some(AssistantContent::ToolCall(tool_call))) => Ok(tool_call),
+        Some(AssistantContent::ToolCall(tool_call)) => Ok(tool_call),
         _ => Err(format!("Received {event} for non-toolCall content")),
     }
 }

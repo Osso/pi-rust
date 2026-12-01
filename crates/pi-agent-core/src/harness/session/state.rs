@@ -3,7 +3,9 @@
 use indexmap::IndexMap;
 use pi_js_compat::js_json::JsString;
 
-use super::types::{IdGenerator, KnownSessionEntry, SessionError, SessionErrorCode, SessionTreeEntry};
+use super::types::{
+    Clock, IdGenerator, KnownSessionEntry, SessionError, SessionErrorCode, SessionTreeEntry, SessionTreeEntryBase,
+};
 
 #[derive(Default)]
 pub(crate) struct TreeState {
@@ -51,13 +53,25 @@ impl TreeState {
         Ok(self.leaf_id.clone())
     }
 
-    pub fn validate_target(&self, target: Option<&JsString>) -> Result<(), SessionError> {
+    pub fn create_leaf_entry(
+        &self,
+        target: Option<&JsString>,
+        ids: &IdGenerator,
+        clock: &Clock,
+    ) -> Result<SessionTreeEntry, SessionError> {
         if let Some(target) = target
             && !self.by_id.contains_key(target)
         {
             return Err(SessionError::missing(SessionErrorCode::NotFound, target));
         }
-        Ok(())
+        Ok(SessionTreeEntry::from_known(KnownSessionEntry::Leaf {
+            base: SessionTreeEntryBase {
+                id: self.create_entry_id(ids),
+                parent_id: self.leaf_id.clone(),
+                timestamp: clock(),
+            },
+            target_id: target.cloned(),
+        }))
     }
 
     pub fn create_entry_id(&self, generator: &IdGenerator) -> JsString {

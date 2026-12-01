@@ -76,15 +76,7 @@ impl<M: SessionMetadataValue> SessionStorage<M> for InMemorySessionStorage<M> {
     fn set_leaf_id<'a>(&'a self, leaf: Option<&'a JsString>) -> BoxFuture<'a, Result<(), SessionFailure>> {
         Box::pin(async move {
             let mut state = self.state.lock().await;
-            state.validate_target(leaf)?;
-            let entry = SessionTreeEntry::from_known(KnownSessionEntry::Leaf {
-                base: SessionTreeEntryBase {
-                    id: state.create_entry_id(&self.ids),
-                    parent_id: state.leaf_id.clone(),
-                    timestamp: (self.clock)(),
-                },
-                target_id: leaf.cloned(),
-            });
+            let entry = state.create_leaf_entry(leaf, &self.ids, &self.clock)?;
             state.append(entry);
             Ok(())
         })

@@ -846,7 +846,7 @@ async fn finish_assistant_message(
 }
 
 async fn prepare_assistant_tool_executions(
-    message: AssistantMessage,
+    mut message: AssistantMessage,
     tools: Option<&[Arc<dyn AgentTool>]>,
     signal: &Option<AbortSignal>,
 ) -> Result<AssistantMessage, AgentError> {
@@ -856,41 +856,25 @@ async fn prepare_assistant_tool_executions(
     if tools.is_empty() {
         return Ok(message);
     }
-    let mut changed = false;
-    let mut content = Vec::with_capacity(message.content.len());
-    for block in &message.content {
+    for block in &mut message.content {
         let AssistantContent::ToolCall(call) = block else {
-            content.push(block.clone());
             continue;
         };
         if call.execution.is_some() {
-            content.push(block.clone());
             continue;
         }
         let Some(tool) = tools.iter().rev().find(|tool| tool.name() == call.name) else {
-            content.push(block.clone());
             continue;
         };
         let Some(prepare_execution) = tool.prepare_execution() else {
-            content.push(block.clone());
             continue;
         };
         let execution = await_with_abort(prepare_execution(call.id.clone(), signal.clone()), signal).await?;
-        match execution? {
-            Some(execution) => {
-                changed = true;
-                let mut call = call.clone();
-                call.execution = Some(execution);
-                content.push(AssistantContent::ToolCall(call));
-            }
-            None => content.push(block.clone()),
+        if let Some(execution) = execution? {
+            call.execution = Some(execution);
         }
     }
-    if changed {
-        Ok(AssistantMessage { content, ..message })
-    } else {
-        Ok(message)
-    }
+    Ok(message)
 }
 
 fn llm_tool(tool: &Arc<dyn AgentTool>) -> Tool {

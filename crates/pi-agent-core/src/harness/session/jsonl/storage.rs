@@ -220,15 +220,7 @@ impl SessionStorage<JsonlSessionMetadata> for JsonlSessionStorage {
         Box::pin(async move {
             let entry = {
                 let state = self.state.lock().await;
-                state.validate_target(leaf)?;
-                SessionTreeEntry::from_known(KnownSessionEntry::Leaf {
-                    base: SessionTreeEntryBase {
-                        id: state.create_entry_id(&self.ids),
-                        parent_id: state.leaf_id.clone(),
-                        timestamp: (self.clock)(),
-                    },
-                    target_id: leaf.cloned(),
-                })
+                state.create_leaf_entry(leaf, &self.ids, &self.clock)?
             };
             self.persist_entry(entry, true).await
         })
