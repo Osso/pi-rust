@@ -21,8 +21,8 @@ use crate::core::permissions::presets::SandboxProfileName;
 use crate::core::tools::bash::{
     BashDataCallback, BashExecOptions, BashExecResult, BashOperationError, BashOperations, LocalBashOperations,
 };
-use crate::core::tools::path_utils::path_exists_sync;
 use crate::utils::child_process::node_spawn_error_message;
+use pi_js_compat::node_fs::exists_sync;
 
 pub const SANDBOX_HOME: &str = "/tmp/pi-home";
 const DEFAULT_LANG: &str = "C.UTF-8";
@@ -417,7 +417,7 @@ fn find_runner_executable(
         .unwrap_or_else(|| DEFAULT_PATH.into());
     for directory in search_path.split(':') {
         let candidate = node_join(directory, command);
-        if path_exists_sync(&candidate) {
+        if exists_sync(&candidate) {
             return resolve_runner_executable(&candidate);
         }
     }
@@ -425,7 +425,7 @@ fn find_runner_executable(
 }
 
 fn resolve_runner_executable(path: &JsString) -> Result<JsString, JsString> {
-    if path_exists_sync(path) {
+    if exists_sync(path) {
         read_canonical_path(path)
     } else {
         Ok(path.clone())
@@ -436,7 +436,7 @@ fn read_runner_runtime_paths(command: &JsString) -> Result<Vec<JsString>, JsStri
     let Some(interpreter) = read_absolute_shebang_interpreter(command) else {
         return Ok(Vec::new());
     };
-    if !path_exists_sync(&interpreter) {
+    if !exists_sync(&interpreter) {
         return Ok(Vec::new());
     }
     let interpreter_target = read_canonical_path(&interpreter)?;
@@ -447,7 +447,7 @@ fn read_runner_runtime_paths(command: &JsString) -> Result<Vec<JsString>, JsStri
     };
     let virtual_environment_root = node_dirname(node_dirname(&interpreter));
     let virtual_environment_config = node_join(&virtual_environment_root, "pyvenv.cfg");
-    if !path_exists_sync(&virtual_environment_config) {
+    if !exists_sync(&virtual_environment_config) {
         return Ok(vec![interpreter_mount_path, interpreter_target]);
     }
     let runtime_root = node_dirname(node_dirname(&interpreter_target));
@@ -523,7 +523,7 @@ fn resolve_sandbox_path(path: &JsString, workspace: &JsString) -> Result<JsStrin
 }
 
 fn is_sandbox_mount_unnecessary(path: &JsString, workspace: &JsString) -> bool {
-    if !path_exists_sync(path) {
+    if !exists_sync(path) {
         return true;
     }
     if path == workspace || path.starts_with(workspace.clone() + "/") {
@@ -535,7 +535,7 @@ fn is_sandbox_mount_unnecessary(path: &JsString, workspace: &JsString) -> bool {
 }
 
 fn build_resolved_read_only_mount_arguments(path: &JsString, workspace: &JsString) -> Result<Vec<JsString>, JsString> {
-    if !path_exists_sync(path) {
+    if !exists_sync(path) {
         return Ok(Vec::new());
     }
     let target = read_canonical_path(path)?;
@@ -547,7 +547,7 @@ fn build_resolved_read_only_mount_arguments(path: &JsString, workspace: &JsStrin
 
 fn build_read_only_mount_arguments(path: &JsString, workspace: &JsString) -> Result<Vec<JsString>, JsString> {
     let resolved_path = absolute_path(path)?;
-    if !path_exists_sync(&resolved_path) || resolved_path == *workspace {
+    if !exists_sync(&resolved_path) || resolved_path == *workspace {
         return Ok(Vec::new());
     }
     let mut arguments = create_parent_directory_arguments(&resolved_path);
@@ -556,7 +556,7 @@ fn build_read_only_mount_arguments(path: &JsString, workspace: &JsString) -> Res
 }
 
 fn build_workspace_mount_arguments(workspace: &JsString, profile: BwrapSandboxProfile) -> Vec<JsString> {
-    if !path_exists_sync(workspace) {
+    if !exists_sync(workspace) {
         return Vec::new();
     }
     let bind_mode = if profile.0 == SandboxProfileName::WorkspaceWrite {

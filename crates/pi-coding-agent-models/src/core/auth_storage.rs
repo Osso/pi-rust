@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 use pi_ai::auth::types::{AuthError, Credential};
 use pi_ai::request::BoxFuture;
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
+use pi_js_compat::node_fs::exists_sync;
 
 use crate::config::get_agent_dir;
 use crate::core::config_value::resolve_config_value;
@@ -169,7 +170,7 @@ impl FileAuthStorageBackend {
     }
 
     fn ensure_file_exists(&self) -> Result<(), StorageError> {
-        if Path::new(&js_json::encode_node_utf8(&self.auth_path)).exists() {
+        if exists_sync(&self.auth_path) {
             return Ok(());
         }
         write_auth_file(&self.auth_path, "{}")?;
@@ -177,7 +178,7 @@ impl FileAuthStorageBackend {
     }
 
     fn read_current(&self) -> Result<Option<String>, StorageError> {
-        if !Path::new(&js_json::encode_node_utf8(&self.auth_path)).exists() {
+        if !exists_sync(&self.auth_path) {
             return Ok(None);
         }
         std::fs::read(js_json::encode_node_utf8(&self.auth_path))

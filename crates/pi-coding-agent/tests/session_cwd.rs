@@ -1,5 +1,6 @@
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::encode_node_utf8;
+use pi_js_compat::node_fs::exists_sync;
 use std::fs;
 use std::path::PathBuf;
 
@@ -107,10 +108,7 @@ fn empty_session_file_reopen_rejects_before_io_like_frozen() {
         Err(error) => callback_error_wire(error.into()),
     };
     assert_eq!(actual, expected);
-    assert!(
-        !std::path::Path::new(&encode_node_utf8(&database)).exists(),
-        "rejection must precede metadata writes"
-    );
+    assert!(!exists_sync(&database), "rejection must precede metadata writes");
 }
 
 #[test]

@@ -8,7 +8,7 @@ use pi_js_compat::js_json::{JsString, JsValue};
 
 #[test]
 fn realpath_preserves_source_units_for_existing_encoded_names_and_symlinks() {
-    use pi_js_compat::js_json::encode_node_utf8;
+    use pi_js_compat::node_fs::exists_sync;
     use std::os::unix::fs::symlink;
     let directory = tempfile::tempdir().unwrap();
     let root = JsString::from(directory.path().to_str().unwrap());
@@ -22,7 +22,7 @@ fn realpath_preserves_source_units_for_existing_encoded_names_and_symlinks() {
     for name in ["target", "link"] {
         for unit in [0xd800, 0xdfff] {
             let path = root.clone() + "/" + name + "/" + JsString::from_utf16(vec![unit]);
-            assert!(std::path::Path::new(&encode_node_utf8(&path)).exists());
+            assert!(exists_sync(&path));
             let expected = oracle.request(
                 &pi_js_compat::js_json!({"id":1,"cases":[{"kind":"canonicalize","name":"existing","path":path}]}),
             );

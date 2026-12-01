@@ -7,6 +7,7 @@ use std::process::Stdio;
 
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::process_env;
 
 use crate::core::extensions::types::{BoxFuture, ExtensionApi, ExtensionContext, HandlerError, SessionShutdownEvent};
@@ -62,7 +63,7 @@ fn launch_index_if_transcript_exists(
     session_file: Option<JsString>,
     launch: impl FnOnce(&JsString) -> Result<(), HandlerError>,
 ) -> Result<(), HandlerError> {
-    let Some(session_file) = session_file.filter(|path| Path::new(&encode_node_utf8(path)).exists()) else {
+    let Some(session_file) = session_file.filter(exists_sync) else {
         return Ok(());
     };
     launch(&session_file)

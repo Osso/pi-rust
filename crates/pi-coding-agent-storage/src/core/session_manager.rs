@@ -6,11 +6,11 @@
 
 use pi_agent_core::agent::AgentMessageIdentity;
 use pi_js_compat::js_json::JsValueParts;
+use pi_js_compat::node_fs::exists_sync;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use pi_agent_core::agent::AgentMessage;
@@ -1593,7 +1593,7 @@ pub fn get_default_session_dir(cwd: &JsString, agent_dir: Option<&JsString>) -> 
         None => get_agent_dir()?,
     };
     let session_dir = get_default_session_dir_path(cwd, &agent_dir)?;
-    if !Path::new(&encode_node_utf8(&session_dir)).exists() {
+    if !exists_sync(&session_dir) {
         fs::create_dir_all(encode_node_utf8(&session_dir))
             .map_err(|cause| filesystem_error(cause, "mkdir", &session_dir))?;
     }
@@ -1731,7 +1731,7 @@ fn decode_utf8_lossy(bytes: &[u8]) -> String {
 /// Load every entry from a session file, skipping malformed lines.
 pub fn load_entries_from_file(file_path: &JsString) -> Result<Vec<FileEntry>, SessionManagerError> {
     let source = read_session_transcript_path(&normalize(file_path)?);
-    if !Path::new(&encode_node_utf8(&source)).exists() {
+    if !exists_sync(&source) {
         return Ok(Vec::new());
     }
     super::session_transcript_spool::with_seekable_session_transcript(&source, |plain| {
@@ -1761,7 +1761,7 @@ pub struct LoadedSessionContextEntries {
 /// Current context projection; source requires an existing actual filename here.
 pub fn load_session_context_entries(file_path: &JsString) -> Result<LoadedSessionContextEntries, SessionManagerError> {
     let source = read_session_transcript_path(&resolve(file_path)?);
-    if !Path::new(&encode_node_utf8(&source)).exists() {
+    if !exists_sync(&source) {
         return Err(error(JsString::from("Session file does not exist: ") + source));
     }
     let mut loaded = load_session_file_entries(&source)?.file_entries;
@@ -2817,7 +2817,7 @@ impl SessionManager {
             session_name: None,
             has_stored_session_name: false,
         };
-        if persist && !manager.session_dir.is_empty() && !Path::new(&encode_node_utf8(&manager.session_dir)).exists() {
+        if persist && !manager.session_dir.is_empty() && !exists_sync(&manager.session_dir) {
             fs::create_dir_all(encode_node_utf8(&manager.session_dir))
                 .map_err(|cause| filesystem_error(cause, "mkdir", &manager.session_dir))?;
         }
@@ -2975,7 +2975,7 @@ impl SessionManager {
         let Some(current) = self.session_file.clone() else {
             return Ok(());
         };
-        if Path::new(&encode_node_utf8(&current)).exists() {
+        if exists_sync(&current) {
             self.load_existing_session_file(&current)?;
         } else {
             let explicit_path = self.session_file.clone();
@@ -3633,7 +3633,7 @@ impl SessionManager {
         let should_copy = destination.is_some() && old_session_file.is_some() && destination != old_session_file;
         if should_copy
             && let Some(destination) = destination.as_ref()
-            && Path::new(&encode_node_utf8(destination)).exists()
+            && exists_sync(destination)
         {
             return Err(error(
                 JsString::from("Cannot relocate session: destination already exists: ") + destination,
@@ -3641,7 +3641,7 @@ impl SessionManager {
         }
         if should_copy
             && let (Some(old), Some(destination)) = (old_session_file.as_ref(), destination.as_ref())
-            && Path::new(&encode_node_utf8(old)).exists()
+            && exists_sync(old)
         {
             copy_session_file_exclusive(old, destination)?;
         }
@@ -3662,7 +3662,7 @@ impl SessionManager {
         }
         if should_copy
             && let Some(old) = old_session_file.as_ref()
-            && Path::new(&encode_node_utf8(old)).exists()
+            && exists_sync(old)
         {
             fs::remove_file(encode_node_utf8(old)).map_err(|cause| filesystem_error(cause, "unlink", old))?;
         }

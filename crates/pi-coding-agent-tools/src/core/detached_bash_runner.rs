@@ -4,11 +4,11 @@
 //! runtime mailbox, and commits exactly one terminal job revision.
 
 use pi_js_compat::js_json::JsValueParts;
+use pi_js_compat::node_fs::exists_sync;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -278,7 +278,7 @@ fn is_valid_detached_bash_activation(value: &JsValue) -> bool {
 pub fn read_detached_bash_activation(
     path: &JsString,
 ) -> Result<Option<DetachedJobOwnershipIdentity>, DetachedBashRunnerError> {
-    if !Path::new(&encode_node_utf8(path)).exists() {
+    if !exists_sync(path) {
         return Ok(None);
     }
     let value = JsValue::Object(parse_json_object_file(path, "detached Bash activation")?);
@@ -364,7 +364,7 @@ pub async fn run_detached_bash_runner(
     let manifest = wait_for_detached_bash_launch_manifest(manifest_path).await?;
     let mut payload = spawn_detached_bash_payload(&manifest)?;
     let cancellation_path = node_join(&manifest.data.artifacts.directory, FOREGROUND_BASH_CANCELLATION_MARKER);
-    if !Path::new(&encode_node_utf8(&cancellation_path)).exists() {
+    if !exists_sync(&cancellation_path) {
         payload.release()?;
     }
     let controlled = wait_for_detached_bash_exit(payload, &manifest, &cancellation_path).await?;
@@ -480,9 +480,10 @@ async fn publish_foreground_exit_and_wait_for_activation(
 
     let intent_path = bash_activation_intent_path(&manifest.data.activation_path);
     let intent_publisher = read_bash_activation_intent(&intent_path)?;
-    while intent_publisher.as_ref().is_some_and(|publisher| {
-        Path::new(&encode_node_utf8(&intent_path)).exists() && is_process_identity_alive(publisher)
-    }) {
+    while intent_publisher
+        .as_ref()
+        .is_some_and(|publisher| exists_sync(&intent_path) && is_process_identity_alive(publisher))
+    {
         tokio::time::sleep(Duration::from_millis(LAUNCH_MANIFEST_POLL_MS)).await;
     }
     read_detached_bash_activation(&manifest.data.activation_path)
@@ -518,7 +519,7 @@ fn cancel_foreground_bash_payload(
     pid: u32,
     cancellation_path: &JsString,
 ) -> Result<Option<JsString>, DetachedBashRunnerError> {
-    if !Path::new(&encode_node_utf8(cancellation_path)).exists() {
+    if !exists_sync(cancellation_path) {
         return Ok(None);
     }
     signal_payload_group(pid, Signal::KILL)?;
@@ -754,7 +755,7 @@ async fn wait_for_detached_bash_launch_manifest(
     path: &JsString,
 ) -> Result<DetachedBashLaunchManifest, DetachedBashRunnerError> {
     let deadline = Instant::now() + Duration::from_millis(LAUNCH_MANIFEST_TIMEOUT_MS);
-    while !Path::new(&encode_node_utf8(path)).exists() {
+    while !exists_sync(path) {
         if Instant::now() >= deadline {
             return Err(DetachedBashRunnerError::new(js_format!(
                 "Timed out waiting for detached Bash launch manifest: {}",
@@ -927,7 +928,7 @@ pub struct JsonLinesChunk {
 
 /// Reads newline-delimited JSON records after `offset` (`readJsonLines`).
 pub fn read_json_lines(path: &JsString, offset: u64) -> Result<JsonLinesChunk, std::io::Error> {
-    if !Path::new(&encode_node_utf8(path)).exists() {
+    if !exists_sync(path) {
         return Ok(JsonLinesChunk {
             offset,
             values: Vec::new(),

@@ -1,5 +1,6 @@
 //! Process-global signal handling stays in owned child processes.
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use pi_orchestrator::{config::Config, ipc::client::send_ipc_request};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -130,7 +131,7 @@ async fn cli_serve_signals_match_frozen() {
                 .unwrap()
                 .unwrap();
             assert!(status.success(), "frozen={frozen}, signal={signal:?}, status={status}");
-            assert!(!std::path::Path::new(&encode_node_utf8(&config.socket_path())).exists());
+            assert!(!exists_sync(&config.socket_path()));
             if let Some(expected) = &expected_logs {
                 assert_eq!(&logs, expected);
             } else {

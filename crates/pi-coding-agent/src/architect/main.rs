@@ -1,6 +1,7 @@
 //! Port of `packages/coding-agent/src/architect/main.ts`.
 //!
 
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::number::is_safe_integer;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -426,7 +427,7 @@ pub fn open_architect_session(
     let prepared = prepare_resident_session_file(agent_dir, ResidentRole::Architect, control_db_path)
         .map_err(|error| error.message())?;
     let session_dir = Some(&prepared.session_dir);
-    if std::path::Path::new(&pi_js_compat::js_json::encode_node_utf8(&prepared.session_path)).exists() {
+    if exists_sync(&prepared.session_path) {
         SessionManager::open(&prepared.session_path, session_dir, Some(cwd))
     } else {
         SessionManager::create(

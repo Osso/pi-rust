@@ -1,8 +1,9 @@
 //! Isolated enabled-Radius service lifecycle; no external network or providers.
 use pi_ai::request::{BoxFuture, CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse};
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::{
     js_json as json,
-    js_json::{JsString, JsValue, encode_node_utf8},
+    js_json::{JsString, JsValue},
 };
 use pi_orchestrator::{
     config::Config,
@@ -159,7 +160,7 @@ async fn enabled_radius_serve_registers_serves_ipc_and_disconnects_in_order() {
     runtime.shutdown().await.unwrap();
     runtime.shutdown().await.unwrap();
     assert!(storage.load_instances().unwrap().is_empty());
-    assert!(!std::path::Path::new(&encode_node_utf8(&fixture.config.socket_path())).exists());
+    assert!(!exists_sync(&fixture.config.socket_path()));
     let requests = fixture.fetch.requests.lock().unwrap();
     assert_eq!(
         requests.iter().map(|request| request.url.as_str()).collect::<Vec<_>>(),

@@ -4,8 +4,8 @@ use super::*;
 use pi_js_compat::abort::AbortReason;
 use pi_js_compat::js_json::JsObject;
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
+use pi_js_compat::node_fs::exists_sync;
 use serde::de::DeserializeOwned;
-use std::path::Path;
 
 fn type_error(message: impl Into<JsString>) -> CallbackError {
     NativeNodeError::from_constructor(NativeErrorClass::TypeError, message.into()).into()
@@ -473,7 +473,7 @@ async fn dispatch_switch_session(state: &Arc<RpcState>, command: &JsValue) -> Re
         return Err("sessionPath must be a non-empty string".into());
     };
     let transcript = crate::core::session_transcript::read_session_transcript_path(path);
-    if !Path::new(&encode_node_utf8(&transcript)).exists() {
+    if !exists_sync(&transcript) {
         return Err((JsString::from("Session not found: ") + path).into());
     }
     let result = state.runtime.switch_session(path, Default::default()).await?;

@@ -25,6 +25,7 @@ use pi_js_compat::abort::{AbortReason, AbortSignal, AbortSubscription};
 use pi_js_compat::date::js_now_millis;
 use pi_js_compat::js_format;
 use pi_js_compat::js_regex::JsRegex as Regex;
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::number::to_locale_string;
 use pi_tui::EditorComponent;
 use pi_tui::ProcessTerminal;
@@ -447,7 +448,7 @@ pub fn format_resume_command(
     let Some(session_file) = session_manager.get_session_file() else {
         return Ok(None);
     };
-    if !Path::new(&encode_node_utf8(session_file)).exists() {
+    if !exists_sync(session_file) {
         return Ok(None);
     }
 
@@ -3272,9 +3273,7 @@ fn find_readable_agent_file_path(agent: &AgentSnapshot, label: &JsString) -> Opt
         .and_then(|file_refs| {
             file_refs
                 .iter()
-                .find(|file_ref| {
-                    file_ref.label.as_ref() == Some(label) && Path::new(&encode_node_utf8(&file_ref.path)).exists()
-                })
+                .find(|file_ref| file_ref.label.as_ref() == Some(label) && exists_sync(&file_ref.path))
                 .map(|file_ref| file_ref.path.clone())
         })
 }
@@ -3297,7 +3296,7 @@ fn is_complete_jsonl_file(path: &JsString) -> std::io::Result<bool> {
 /// Reads a child agent transcript for the selected-agent view.
 pub fn read_child_transcript(path: &JsString, session_dir: &JsString) -> Option<Vec<AgentMessage>> {
     let path = read_session_transcript_path(path);
-    if !Path::new(&encode_node_utf8(&path)).exists() {
+    if !exists_sync(&path) {
         return None;
     }
     let manager = SessionManager::open_read_only(&path, Some(session_dir)).ok()?;
@@ -4450,7 +4449,7 @@ impl InteractiveMode {
             self.render_live_agent_placeholder(agent, None);
             return Ok(true);
         };
-        if !Path::new(&encode_node_utf8(path)).exists() {
+        if !exists_sync(path) {
             self.render_live_agent_placeholder(agent, Some(path));
             return Ok(true);
         }
@@ -4473,7 +4472,7 @@ impl InteractiveMode {
 
     /// `watchSelectedAgentTranscript`.
     fn watch_selected_agent_transcript(&self, transcript_path: &JsString) {
-        let watch_path = if Path::new(&encode_node_utf8(transcript_path)).exists() {
+        let watch_path = if exists_sync(transcript_path) {
             transcript_path.to_owned()
         } else {
             node_dirname(transcript_path)
@@ -4601,7 +4600,7 @@ impl InteractiveMode {
         }) else {
             return Ok(());
         };
-        if !Path::new(&encode_node_utf8(&path)).exists() {
+        if !exists_sync(&path) {
             let rewatch = self
                 .child_view
                 .borrow()
@@ -4828,8 +4827,7 @@ impl InteractiveMode {
                 file_refs
                     .iter()
                     .find(|file_ref| {
-                        file_ref.label.as_ref() != Some(&JsString::from("Pyrun script"))
-                            && Path::new(&encode_node_utf8(&file_ref.path)).exists()
+                        file_ref.label.as_ref() != Some(&JsString::from("Pyrun script")) && exists_sync(&file_ref.path)
                     })
                     .map(|file_ref| file_ref.path.clone())
             })
@@ -20662,7 +20660,7 @@ mod ui_tests {
                 target.persist_for_recovery().expect("persist target session");
                 let target_id = target.get_session_id().to_owned();
                 let target_file = target.get_session_file().expect("target file");
-                assert!(std::path::Path::new(&encode_node_utf8(target_file)).exists());
+                assert!(exists_sync(target_file));
 
                 terminal.borrow_mut().send_input("/resume");
                 mode.ui.process_events();

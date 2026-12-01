@@ -12,6 +12,7 @@ use pi_js_compat::js_json;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
+use pi_js_compat::node_fs::exists_sync;
 use pi_tui::{
     Component, Text,
     components::{
@@ -22,7 +23,6 @@ use pi_tui::{
 use serde::Deserialize;
 use serde_json::json;
 use std::{
-    path::Path,
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -205,7 +205,7 @@ fn register_preset_session_start(pi: &ExtensionApi, state: &Shared, logger: Logg
     Ok(())
 }
 fn load_file(path: &JsString, label: &str, logger: &Logger) -> Result<IndexMap<JsString, Preset>, HandlerError> {
-    if !Path::new(&encode_node_utf8(path)).exists() {
+    if !exists_sync(path) {
         return Ok(IndexMap::new());
     }
     let content = match std::fs::read(encode_node_utf8(path)) {

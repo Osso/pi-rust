@@ -23,6 +23,7 @@ use crate::utils::uncaught::ERROR;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue as Value, encode_node_utf8};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::string::is_js_whitespace_unit;
 
 const DEFAULT_PACKAGE_NAME: &str = "@earendil-works/pi-coding-agent";
@@ -1041,7 +1042,7 @@ fn get_entrypoint_package_dir(context: &InstallContext) -> Option<JsString> {
     let entrypoint = context.entrypoint.as_deref().filter(|value| !value.is_empty())?;
     let mut directory = node_dirname(entrypoint);
     while directory != node_dirname(&directory) {
-        if Path::new(&encode_node_utf8(&node_join(&directory, "package.json"))).exists() {
+        if exists_sync(&node_join(&directory, "package.json")) {
             return Some(directory);
         }
         directory = node_dirname(directory);

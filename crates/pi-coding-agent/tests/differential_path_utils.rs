@@ -4,11 +4,12 @@ use std::fs;
 use std::path::Path;
 
 use pi_coding_agent::core::tools::path_utils::{
-    expand_path, path_exists_sync, resolve_read_path, resolve_read_path_async, resolve_to_cwd,
+    expand_path, resolve_read_path, resolve_read_path_async, resolve_to_cwd,
 };
 use pi_coding_agent::utils::paths::PathError;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
+use pi_js_compat::node_fs::exists_sync;
 use tokio::runtime::Runtime;
 
 const FILES: [&str; 6] = [
@@ -119,7 +120,7 @@ fn cases(cwd: &str) -> Vec<Case> {
         Case::Read("~/missing.txt".to_owned()),
         Case::Read("@relative-missing.txt".to_owned()),
     ]);
-    assert!(path_exists_sync(&JsString::from(
+    assert!(exists_sync(&JsString::from(
         Path::new(cwd).join(FILES[0]).to_str().expect("utf-8 fixture path")
     )));
     cases

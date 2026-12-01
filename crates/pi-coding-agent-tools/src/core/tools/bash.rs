@@ -8,8 +8,8 @@ use crate::utils::paths::{node_is_absolute, node_join};
 use indexmap::IndexMap;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsValue;
+use pi_js_compat::node_fs::exists_sync;
 use std::cell::RefCell;
-use std::path::Path;
 use std::process::Stdio;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1421,7 +1421,7 @@ async fn wait_for_restored_bash_job(options: &RunnerOwnedOptions) -> Result<Opti
                 .map(|file_ref| file_ref.path.clone())
         });
     if let Some(output_path) = output_path.filter(|path| !path.is_empty())
-        && Path::new(&encode_node_utf8(&output_path)).exists()
+        && exists_sync(&output_path)
     {
         let output = std::fs::read(encode_node_utf8(&output_path))
             .map_err(|error| ToolError::new(pi_js_compat::node_fs::node_read_error(&error, &output_path)))?;
@@ -1606,7 +1606,7 @@ fn forward_bash_runner_output(
     on_data: &BashDataCallback,
 ) -> Result<(), CallbackError> {
     let path = &runner.artifacts.output_path;
-    if !Path::new(&encode_node_utf8(path)).exists() {
+    if !exists_sync(path) {
         return Ok(());
     }
     let output = read_bash_runner_file(path).map_err(|error| CallbackError::from(*error))?;
@@ -1675,7 +1675,7 @@ fn drain_and_settle_foreground_bash_runner(
         return Ok(None);
     }
     let runner_error_path = js_format!("{}.runner-error", runner.manifest_path);
-    if Path::new(&encode_node_utf8(&runner_error_path)).exists() {
+    if exists_sync(&runner_error_path) {
         let message = read_bash_runner_text(&runner_error_path).map_err(|error| ToolError::new(error.message))?;
         return Err(ToolError::new(message.trim()));
     }
@@ -1686,7 +1686,7 @@ fn drain_and_settle_foreground_bash_runner(
 }
 
 fn read_foreground_bash_completion(path: &JsString) -> Option<JsValue> {
-    if !Path::new(&encode_node_utf8(path)).exists() {
+    if !exists_sync(path) {
         return None;
     }
     let text = read_bash_runner_text(path).ok()?;

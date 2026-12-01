@@ -9,6 +9,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 
 use super::session_control_db::{
     read_session_metadata, relocate_and_archive_session, relocate_and_unarchive_session, unarchive_session,
@@ -34,9 +35,6 @@ fn archive_io_error(cause: io::Error) -> SessionManagerError {
     }
     error(cause)
 }
-fn exists(path: &JsString) -> bool {
-    Path::new(&encode_node_utf8(path)).exists()
-}
 fn with_archive_suffix(path: &JsString) -> JsString {
     path.clone() + ARCHIVED_SESSION_SUFFIX
 }
@@ -61,7 +59,7 @@ pub fn restore_archived_session(db: &JsString, path: &JsString) -> Result<JsStri
         with_archive_suffix(&path)
     };
     let restored = without_archive_suffix(&archived);
-    if exists(&restored) {
+    if exists_sync(&restored) {
         if read_session_metadata(db, &archived)
             .map_err(control_db_error)?
             .is_some()
@@ -79,7 +77,7 @@ pub fn restore_archived_session(db: &JsString, path: &JsString) -> Result<JsStri
     if !is_archived_session_file(&path) {
         return Ok(path);
     }
-    if !exists(&path) && read_session_metadata(db, &path).map_err(control_db_error)?.is_none() {
+    if !exists_sync(&path) && read_session_metadata(db, &path).map_err(control_db_error)?.is_none() {
         return Ok(restored);
     }
     restore_archived_session_file(&path)?;
@@ -95,12 +93,12 @@ pub fn archive_session_file(path: &JsString) -> Result<JsString, SessionManagerE
         return Ok(path.clone());
     }
     let archived = with_archive_suffix(path);
-    if !exists(path) {
+    if !exists_sync(path) {
         return Err(SessionManagerError::new(
             JsString::from("Session file does not exist: ") + path,
         ));
     }
-    if exists(&archived) {
+    if exists_sync(&archived) {
         return Err(SessionManagerError::new(
             JsString::from("Archived session file already exists: ") + &archived,
         ));
@@ -122,15 +120,15 @@ pub fn restore_archived_session_file(path: &JsString) -> Result<JsString, Sessio
         return Ok(path.clone());
     }
     let restored = without_archive_suffix(path);
-    if !exists(path) {
-        if exists(&restored) {
+    if !exists_sync(path) {
+        if exists_sync(&restored) {
             return Ok(restored);
         }
         return Err(SessionManagerError::new(
             JsString::from("Archived session file does not exist: ") + path,
         ));
     }
-    if exists(&restored) {
+    if exists_sync(&restored) {
         return Err(SessionManagerError::new(
             JsString::from("Restored session file already exists: ") + &restored,
         ));

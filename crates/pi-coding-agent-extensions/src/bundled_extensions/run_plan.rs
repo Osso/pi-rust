@@ -1,10 +1,10 @@
 //! Bundled `run-plan` extension (`extensions/run-plan/src/index.ts`).
 
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pi_js_compat::js_json::{JsString, JsValue as Value, encode_node_utf8};
 use pi_js_compat::js_regex::JsRegex;
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::process_env;
 
 use crate::core::extensions::types::{
@@ -74,7 +74,7 @@ fn register_agent_settled_handler(
                 let Some(plan) = plan else {
                     return Ok(None);
                 };
-                let plan_exists = Path::new(&encode_node_utf8(&plan.path)).exists();
+                let plan_exists = exists_sync(&plan.path);
                 if !plan_exists {
                     ctx.ui()?.notify(
                         &(JsString::from("Plan file not found: ") + &plan.file + "; stopped /run-plan"),
@@ -241,7 +241,7 @@ async fn submit_next_plan_item(
     pi: &ExtensionApi,
     follow_up: bool,
 ) -> Result<bool, HandlerError> {
-    if !Path::new(&encode_node_utf8(&plan.path)).exists() {
+    if !exists_sync(&plan.path) {
         return Err(HandlerError::new(JsString::from("Plan file not found: ") + &plan.file));
     }
 

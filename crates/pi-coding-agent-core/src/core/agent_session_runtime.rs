@@ -2,12 +2,12 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pi_ai::request::{BoxFuture, CallbackError};
 use pi_ai::types::Model;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 
 use crate::core::agent_session::{AgentSession, WorkingDirectoryRecoveryHandlers};
 pub use crate::core::agent_session_services::{
@@ -1148,11 +1148,11 @@ impl AgentSessionRuntime {
             &PathInputOptions::default(),
         )
         .map_err(CallbackError::from)?;
-        if !std::path::Path::new(&encode_node_utf8(&resolved)).exists() {
+        if !exists_sync(&resolved) {
             return Err(SessionImportFileNotFoundError::new(resolved).into_callback());
         }
         let session_dir = self.session().session_manager().get_session_dir().to_owned();
-        if !std::path::Path::new(&encode_node_utf8(&session_dir)).exists() {
+        if !exists_sync(&session_dir) {
             create_import_session_directory(&session_dir)?;
         }
         let destination_path = import_destination_path(&resolved, &session_dir)?;
@@ -1258,8 +1258,7 @@ fn import_destination_path(source: &JsString, session_dir: &JsString) -> Result<
 
     loop {
         let resolved_destination = node_resolve("", destination.clone()).map_err(CallbackError::from)?;
-        let encoded_destination = encode_node_utf8(&destination);
-        if resolved_destination == *source || !Path::new(&encoded_destination).exists() {
+        if resolved_destination == *source || !exists_sync(&destination) {
             return Ok(destination);
         }
         destination = node_join(

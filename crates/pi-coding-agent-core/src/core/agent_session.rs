@@ -31,6 +31,7 @@ use pi_ai::types::{
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -798,7 +799,7 @@ async fn wait_for_headless_session_start_release() -> Result<(), AgentSessionErr
         pi_js_compat::node_error::NativeNodeError::from(pi_js_compat::node_fs::node_file_write_error_record(&cause))
     })?;
     drop(file);
-    while !std::path::Path::new(&encode_node_utf8(&path)).exists() {
+    while !exists_sync(&path) {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     Ok(())

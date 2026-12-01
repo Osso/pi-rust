@@ -6,6 +6,7 @@ use pi_coding_agent::core::session_control_db::{
 };
 use pi_coding_agent::core::session_manager::SessionManager;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -131,7 +132,7 @@ fn remove_guards_and_filesystem_effects_match_the_pinned_module() {
             .same_target
             .then(|| JsString::from(native_root.join("./session.jsonl").to_str().unwrap()));
         remove_abandoned_empty_session(&manager, target.as_ref()).unwrap();
-        let actual = json!({"ok":true,"fileExists":file.as_ref().is_some_and(|file|Path::new(&encode_node_utf8(file)).exists()),"metadataExists":match (db.as_ref(),file.as_ref()){(Some(db),Some(file))=>read_session_metadata(db,file).unwrap().is_some(),_=>false}});
+        let actual = json!({"ok":true,"fileExists":file.as_ref().is_some_and(exists_sync),"metadataExists":match (db.as_ref(),file.as_ref()){(Some(db),Some(file))=>read_session_metadata(db,file).unwrap().is_some(),_=>false}});
         assert_eq!(actual, expected, "case {}", case.name);
     }
 }

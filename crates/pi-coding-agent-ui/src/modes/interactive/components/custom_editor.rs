@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsString, JsValue as Value, encode_node_utf8, parse_lossless};
+use pi_js_compat::node_fs::exists_sync;
 use pi_tui::components::editor::{AutocompleteConfirm, Editor, EditorHost, EditorOptions, EditorTheme};
 use pi_tui::editor_component::{EditorHistoryError, EditorInput};
 use pi_tui::tui::Component;
@@ -152,7 +153,7 @@ fn load_prompt_history(
 }
 
 fn read_legacy_prompt_history(path: Option<&JsString>) -> Vec<JsString> {
-    let Some(path) = path.filter(|path| std::path::Path::new(&encode_node_utf8(path)).exists()) else {
+    let Some(path) = path.filter(|path| exists_sync(path)) else {
         return Vec::new();
     };
     let Ok(bytes) = std::fs::read(encode_node_utf8(path)) else {

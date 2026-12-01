@@ -10,6 +10,7 @@ use crate::config::get_bin_dir;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::js_regex::JsRegex;
+use pi_js_compat::node_fs::exists_sync;
 
 /// How the shell receives the command text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +87,7 @@ fn find_bash_on_path() -> Option<JsString> {
     if first_match.is_empty() {
         return None;
     }
-    if cfg!(windows) && !Path::new(&encode_node_utf8(&first_match)).exists() {
+    if cfg!(windows) && !exists_sync(&first_match) {
         return None;
     }
     Some(first_match)
@@ -110,7 +111,7 @@ pub fn get_shell_config(custom_shell_path: Option<&JsString>) -> Result<ShellCon
 }
 
 fn custom_shell_config(custom: &JsString) -> Result<ShellConfig, ShellError> {
-    if Path::new(&encode_node_utf8(custom)).exists() {
+    if exists_sync(custom) {
         return Ok(get_bash_shell_config(custom));
     }
     Err(ShellError {
@@ -125,7 +126,7 @@ fn windows_shell_config() -> Result<ShellConfig, ShellError> {
             continue;
         };
         let path = JsString::from(program_files) + "\\Git\\bin\\bash.exe";
-        if Path::new(&encode_node_utf8(&path)).exists() {
+        if exists_sync(&path) {
             return Ok(get_bash_shell_config(&path));
         }
         searched.push(path);

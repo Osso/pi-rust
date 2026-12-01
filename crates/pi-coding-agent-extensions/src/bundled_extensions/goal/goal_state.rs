@@ -1,9 +1,9 @@
 //! Port of `packages/coding-agent/extensions/goal/src/goal-state.ts`.
 
-use std::path::Path;
 use std::process::Stdio;
 
 use pi_js_compat::js_json::{self, JsString, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::string::encode_uri_component;
 
 use crate::core::extensions::types::HandlerError;
@@ -70,7 +70,7 @@ fn old_project_goal_path(cwd: &JsString) -> JsString {
 }
 
 fn file_exists(file: &JsString) -> bool {
-    Path::new(&encode_node_utf8(file)).exists()
+    exists_sync(file)
 }
 
 fn remove_file(file: &JsString) -> Result<(), HandlerError> {

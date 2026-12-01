@@ -26,8 +26,8 @@ use crate::core::session_manager::{
 };
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use crate::core::tool_capabilities::{CHILD_DISABLED_AGENT_TOOL_NAMES, SUPERVISOR_ONLY_TOOL_NAMES};
-use crate::core::tools::path_utils::path_exists_sync;
 use crate::core::trust_manager::{ProjectTrustDecision, ProjectTrustStore, has_trust_requiring_project_resources};
+use pi_js_compat::node_fs::exists_sync;
 
 use super::shared::{
     AttachedSessionDispatchInput, AttachedSessionFactory, ChildAgentDispatchInput, ChildAgentSession,
@@ -1029,11 +1029,11 @@ fn open_attached_session_manager(
             .map_err(|error| error.message().clone())?,
         None => input.session_path.clone(),
     };
-    if !path_exists_sync(&session_path) {
+    if !exists_sync(&session_path) {
         return Err(js_format!("Child agent transcript does not exist: {}", session_path));
     }
     let ctx_cwd = input.ctx.cwd().map_err(|error| error.message)?;
-    if input.agent.cwd != ctx_cwd && !path_exists_sync(&input.agent.cwd) {
+    if input.agent.cwd != ctx_cwd && !exists_sync(&input.agent.cwd) {
         return Err(js_format!(
             "Agent {} working directory does not exist: {}",
             input.agent.id,

@@ -4,7 +4,7 @@ use crate::utils::paths::node_dirname;
 use pi_ai::request::CallbackError;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_error::NativeNodeError;
-use std::path::Path;
+use pi_js_compat::node_fs::exists_sync;
 
 use crate::core::session_manager::{SessionManager, SessionManagerError, SetMetadataControlDbPathOptions};
 
@@ -75,7 +75,7 @@ pub fn get_missing_session_cwd_issue(
         return Ok(None);
     };
     let session_cwd = session_manager.get_cwd();
-    if session_cwd.is_empty() || Path::new(&encode_node_utf8(session_cwd)).exists() {
+    if session_cwd.is_empty() || exists_sync(session_cwd) {
         return Ok(None);
     }
     Ok(Some(SessionCwdIssue {

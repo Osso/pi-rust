@@ -8,6 +8,7 @@
 use crate::utils::paths::{node_basename, node_dirname, node_join, node_resolve};
 use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -182,7 +183,7 @@ pub fn find_git_paths(cwd: &JsString) -> Option<GitPaths> {
     let mut dir = cwd.clone();
     loop {
         let git_path = node_join(&dir, ".git");
-        if Path::new(&encode_node_utf8(&git_path)).exists() {
+        if exists_sync(&git_path) {
             match std::fs::metadata(encode_node_utf8(&git_path)) {
                 Ok(metadata) if metadata.is_file() => {
                     let content = read_git_text(&git_path)?.trim();
@@ -192,7 +193,7 @@ pub fn find_git_paths(cwd: &JsString) -> Option<GitPaths> {
                 }
                 Ok(metadata) if metadata.is_dir() => {
                     let head_path = node_join(&git_path, "HEAD");
-                    if !Path::new(&encode_node_utf8(&head_path)).exists() {
+                    if !exists_sync(&head_path) {
                         return None;
                     }
                     return Some(GitPaths {
@@ -216,11 +217,11 @@ pub fn find_git_paths(cwd: &JsString) -> Option<GitPaths> {
 fn read_worktree_git_paths(dir: &JsString, git_dir_text: &JsString) -> Option<GitPaths> {
     let git_dir = node_resolve(dir, git_dir_text.trim()).ok()?;
     let head_path = node_join(&git_dir, "HEAD");
-    if !Path::new(&encode_node_utf8(&head_path)).exists() {
+    if !exists_sync(&head_path) {
         return None;
     }
     let common_dir_path = node_join(&git_dir, "commondir");
-    let common_git_dir = if Path::new(&encode_node_utf8(&common_dir_path)).exists() {
+    let common_git_dir = if exists_sync(&common_dir_path) {
         node_resolve(&git_dir, read_git_text(&common_dir_path)?.trim()).ok()?
     } else {
         git_dir
@@ -667,12 +668,12 @@ impl FooterDataProvider {
             directories.push(worktree_directory);
         }
         for directory in directories {
-            if !Path::new(&encode_node_utf8(&directory)).exists() {
+            if !exists_sync(&directory) {
                 continue;
             }
             let tables = node_join(&directory, "tables.list");
             let mut watch_paths = vec![directory];
-            if Path::new(&encode_node_utf8(&tables)).exists() {
+            if exists_sync(&tables) {
                 watch_paths.push(tables);
             }
             for path in watch_paths {

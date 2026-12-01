@@ -1,10 +1,9 @@
 //! Port of `core/empty-session-cleanup.ts`.
 
-use std::path::Path;
-
 use pi_ai::request::CallbackError;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::node_error::NativeNodeError;
+use pi_js_compat::node_fs::exists_sync;
 
 use super::runtime_process::is_pi_runtime_process_alive;
 use super::session_control_db::{
@@ -12,10 +11,6 @@ use super::session_control_db::{
 };
 use super::session_manager::SessionManager;
 use crate::utils::paths::node_resolve;
-
-fn exists(path: &JsString) -> bool {
-    Path::new(&encode_node_utf8(path)).exists()
-}
 
 fn has_message_entry(manager: &SessionManager) -> bool {
     manager
@@ -46,7 +41,7 @@ pub fn remove_abandoned_empty_session(
         return Ok(());
     }
     remove_session_metadata(db, file).map_err(CallbackError::from)?;
-    if exists(file) {
+    if exists_sync(file) {
         std::fs::remove_file(encode_node_utf8(file)).map_err(|error| {
             CallbackError::from(NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(
                 &error, "unlink", file,
@@ -58,7 +53,7 @@ pub fn remove_abandoned_empty_session(
 
 fn read_candidate_is_abandoned(db: &JsString, session: &EmptyMainSessionCandidate) -> Result<bool, CallbackError> {
     if crate::core::resident_session::is_resident_session_identity(&session.id, &session.session_path)
-        || exists(&session.session_path)
+        || exists_sync(&session.session_path)
     {
         return Ok(false);
     }

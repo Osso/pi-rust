@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::io::IsTerminal;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,6 +17,7 @@ use pi_ai::models::models_are_equal;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 
 use crate::cli::args::{
     Args, ExtensionFlag, ExtensionFlagDefault, ExtensionFlagType, ListModels, Mode, parse_args, print_help,
@@ -1190,7 +1191,7 @@ pub fn resolve_session_path(
         None
     };
     if let Some(resolved) = &resolved_session_arg_path
-        && (transcript || Path::new(&encode_node_utf8(resolved)).exists())
+        && (transcript || exists_sync(resolved))
     {
         return Ok(ResolvedSession::Path(resolved.clone()));
     }
@@ -1395,7 +1396,7 @@ fn open_session_or_exit(
     require_transcript: bool,
 ) -> MainResult<SessionManager> {
     let transcript_path = crate::core::session_transcript::read_session_transcript_path(path);
-    if require_transcript && !Path::new(&encode_node_utf8(&transcript_path)).exists() {
+    if require_transcript && !exists_sync(&transcript_path) {
         console_error(Chalk::stdout().red(js_format!("Error: Session transcript is missing: {}", path)));
         return Err(MainExit(1).into());
     }
@@ -1405,7 +1406,7 @@ fn open_session_or_exit(
         None => path.clone(),
     };
     let transcript_path = crate::core::session_transcript::read_session_transcript_path(&restored);
-    let cwd_override = (!Path::new(&encode_node_utf8(&transcript_path)).exists()).then_some(cwd);
+    let cwd_override = (!exists_sync(&transcript_path)).then_some(cwd);
     SessionManager::open(&restored, session_dir, cwd_override).map_err(|error| report_session_error(&error))
 }
 

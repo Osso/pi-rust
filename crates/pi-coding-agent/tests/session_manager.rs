@@ -1,6 +1,7 @@
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
+use pi_js_compat::node_fs::exists_sync;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -575,12 +576,12 @@ fn persists_after_the_first_user_message() {
         file_name.ends_with("_created-session-id.jsonl"),
         "unexpected file name {file_name}"
     );
-    assert!(!Path::new(&encode_node_utf8(&file)).exists());
+    assert!(!exists_sync(&file));
 
     session.append_message(user_message("hello", 1)).unwrap();
-    assert!(Path::new(&encode_node_utf8(&file)).exists());
+    assert!(exists_sync(&file));
     session.append_message(assistant_message("world", 2)).unwrap();
-    assert!(Path::new(&encode_node_utf8(&file)).exists());
+    assert!(exists_sync(&file));
 
     let reopened = SessionManager::open(&file, None, None).unwrap();
     assert_eq!(reopened.get_entries().len(), 2);
@@ -1261,7 +1262,7 @@ fn branched_session_does_not_duplicate_entries() {
     session.append_message(user_message("second question", 3)).unwrap();
     session.append_message(assistant_message("second answer", 4)).unwrap();
     let new_file = session.create_branched_session(&id1).unwrap().unwrap();
-    assert!(Path::new(&encode_node_utf8(&new_file)).exists());
+    assert!(exists_sync(&new_file));
     session
         .append_custom_entry(
             &JsString::from("preset-state"),
@@ -1269,7 +1270,7 @@ fn branched_session_does_not_duplicate_entries() {
         )
         .unwrap();
     session.append_message(assistant_message("new answer", 5)).unwrap();
-    assert!(Path::new(&encode_node_utf8(&new_file)).exists());
+    assert!(exists_sync(&new_file));
     let records: Vec<serde_json::Value> = fs::read_to_string(encode_node_utf8(&new_file))
         .unwrap()
         .lines()
@@ -1527,7 +1528,7 @@ fn default_session_dir_encodes_cwd() {
         Some(&JsString::from(&agent.display().to_string())),
     )
     .unwrap();
-    assert!(Path::new(&encode_node_utf8(&created)).exists());
+    assert!(exists_sync(&created));
 }
 
 #[test]
@@ -1757,10 +1758,7 @@ fn set_session_sandbox_profile_persists_and_clears() {
             .set_session_sandbox_profile(Some(SandboxProfileName::ReadOnly))
             .expect("write profile")
     );
-    assert!(
-        Path::new(&encode_node_utf8(&session_file)).exists(),
-        "profile write persists for recovery"
-    );
+    assert!(exists_sync(&session_file), "profile write persists for recovery");
     let settings = session.read_persisted_session_settings().unwrap().unwrap();
     assert_eq!(settings.sandbox_profile, Some(SandboxProfileName::ReadOnly));
 

@@ -5,9 +5,9 @@ use pi_coding_agent::core::session_manager::{
     get_default_session_dir_path,
 };
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::node_fs::exists_sync;
 use serde_json::{Value, json};
 use std::fs;
-use std::path::Path;
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -57,8 +57,8 @@ fn read_snapshot(manager: &SessionManager) -> Value {
     json!({
         "cwd":manager.get_cwd().units(),"dir":dir.units(),
         "fileDirectory":file.map(|file|pi_coding_agent::utils::paths::node_dirname(file).units().to_vec()),
-        "fileExists":file.is_some_and(|file|Path::new(&encode_node_utf8(file)).exists()),
-        "dirExists":Path::new(&encode_node_utf8(dir)).exists(),
+        "fileExists":file.is_some_and(exists_sync),
+        "dirExists":exists_sync(dir),
         "id":manager.get_session_id(),
         "entries":manager.get_entries().iter().map(|entry|entry.id().cloned()).collect::<Vec<_>>(),
     })
@@ -111,7 +111,7 @@ fn run_native(case: &str, fixture: &Fixture, dir: &JsString) -> Result<Value, Se
             let sessions = SessionManager::list(&fixture.cwd, Some(dir), None, database)?;
             let ids: Vec<_> = sessions.into_iter().map(|session| session.id).collect();
             if case == "list-missing-root" {
-                Ok(json!({"value":ids,"directoryExists":Path::new(&encode_node_utf8(&fixture.default_dir)).exists()}))
+                Ok(json!({"value":ids,"directoryExists":exists_sync(&fixture.default_dir)}))
             } else {
                 Ok(json!(ids))
             }

@@ -2,7 +2,6 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
 
 use pi_ai::utils::random_uuid::random_uuid;
 use pi_js_compat::callback_error::CallbackError;
@@ -10,7 +9,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue as Value, encode_node_utf8, stringify_lossless};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 use pi_js_compat::node_fs::{
-    node_file_write_error_record, node_fs_dest_error, node_fs_error, node_read_error, node_rm_error,
+    exists_sync, node_file_write_error_record, node_fs_dest_error, node_fs_error, node_read_error, node_rm_error,
 };
 
 use crate::core::session_manager::{
@@ -288,7 +287,7 @@ pub fn serialize_session_entry_for_persistence(entry: &FileEntry) -> Result<Stri
 }
 
 fn list_jsonl_files(root: &JsString) -> Vec<JsString> {
-    if !Path::new(&encode_node_utf8(root)).exists() {
+    if !exists_sync(root) {
         return Vec::new();
     }
     let mut files = Vec::new();

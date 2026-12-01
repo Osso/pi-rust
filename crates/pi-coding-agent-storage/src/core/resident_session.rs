@@ -1,17 +1,15 @@
 //! Frozen `core/resident-session.ts`: resident discovery and fresh-file preparation.
 
-use std::fmt;
 #[cfg(unix)]
-use std::fs;
-#[cfg(unix)]
-use std::path::Path;
-
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
-use pi_js_compat::node_fs::{NodeFsError, NodePathArgumentError};
+use pi_js_compat::node_fs::{NodeFsError, NodePathArgumentError, exists_sync};
 #[cfg(unix)]
 use pi_js_compat::node_fs::{node_fs_error_record, node_path_argument_error};
 use serde::Serialize;
+use std::fmt;
+#[cfg(unix)]
+use std::fs;
 
 #[cfg(unix)]
 use super::runtime_process::is_pi_runtime_process_alive;
@@ -147,7 +145,7 @@ pub fn prepare_resident_session_file(
             continue;
         }
         // Node existsSync follows symlinks and returns false for stat failures.
-        if !Path::new(&encode_node_utf8(&metadata.session_path)).exists() {
+        if !exists_sync(&metadata.session_path) {
             remove_session_metadata(control_db_path, &metadata.session_path)?;
         }
     }
@@ -210,7 +208,7 @@ fn find_live_resident_session_path(
         return Ok(None);
     }
     let listener_dir = node_dirname(session_path.clone());
-    if !Path::new(&encode_node_utf8(&listener_dir)).exists() {
+    if !exists_sync(&listener_dir) {
         return Ok(None);
     }
     let listener_real_dir = canonicalize_directory(&listener_dir)?;

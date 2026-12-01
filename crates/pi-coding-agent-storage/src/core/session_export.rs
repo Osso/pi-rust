@@ -4,7 +4,6 @@ use indexmap::IndexMap;
 use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::Path;
 
 use indexmap::map::Entry;
 use pi_coding_agent_base::utils::iso_time;
@@ -12,7 +11,7 @@ use pi_coding_agent_base::utils::paths::{PathError, PathInputOptions, resolve_pa
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, stringify_lossless};
 use pi_js_compat::node_error::NativeNodeError;
-use pi_js_compat::node_fs::{node_fs_error_record, node_path_argument_error};
+use pi_js_compat::node_fs::{exists_sync, node_fs_error_record, node_path_argument_error};
 
 use super::session_manager::{
     FileEntry, SessionEntry, SessionHeader, SessionManager, SessionManagerError, load_entries_from_file,
@@ -46,7 +45,7 @@ fn invalid_path(path: &JsString) -> Option<SessionManagerError> {
 fn read_full_branch(session: &SessionManager) -> Result<Vec<SessionEntry>, SessionManagerError> {
     let mut by_id = IndexMap::<JsString, SessionEntry>::new();
     if let Some(path) = session.get_session_file().filter(|path| !path.is_empty())
-        && Path::new(&encode_node_utf8(path)).exists()
+        && exists_sync(path)
     {
         for entry in load_entries_from_file(path)? {
             if let FileEntry::Entry(entry) = entry
@@ -83,7 +82,7 @@ fn read_full_branch(session: &SessionManager) -> Result<Vec<SessionEntry>, Sessi
 }
 
 fn ensure_export_directory(path: &JsString) -> Result<(), SessionManagerError> {
-    if Path::new(&encode_node_utf8(path)).exists() {
+    if exists_sync(path) {
         return Ok(());
     }
     if let Some(error) = invalid_path(path) {

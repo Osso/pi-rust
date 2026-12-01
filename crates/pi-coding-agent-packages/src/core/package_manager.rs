@@ -9,7 +9,6 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::future::Future;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,6 +16,7 @@ use futures_util::stream::{self, StreamExt};
 use pi_agent_core::prefix_ignore_pattern;
 use pi_ai::request::{BoxFuture, CallbackError};
 use pi_js_compat::minimatch::{MinimatchOptions, minimatch};
+use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::node_ignore::Ignore;
 use pi_js_compat::{
     js_format,
@@ -656,7 +656,7 @@ fn collect_files(
     root_dir: &JsString,
 ) -> Vec<JsString> {
     let mut files = Vec::new();
-    if !path_exists(dir) {
+    if !exists_sync(dir) {
         return files;
     }
     add_ignore_rules(ignore, dir, root_dir);
@@ -699,7 +699,7 @@ fn collect_skill_entries(
     root_dir: &JsString,
 ) -> Vec<JsString> {
     let mut entries = Vec::new();
-    if !path_exists(dir) {
+    if !exists_sync(dir) {
         return entries;
     }
     add_ignore_rules(ignore, dir, root_dir);
@@ -771,7 +771,7 @@ fn collect_ancestor_tool_skill_dirs(start_dir: &JsString) -> Result<Vec<JsString
 
 fn collect_flat_files(dir: &JsString, suffix: &str) -> Vec<JsString> {
     let mut entries = Vec::new();
-    if !path_exists(dir) {
+    if !exists_sync(dir) {
         return entries;
     }
     let mut ignore = IgnoreState::new(dir);
@@ -802,14 +802,14 @@ fn collect_auto_theme_entries(dir: &JsString) -> Vec<JsString> {
 
 fn resolve_extension_entries(dir: &JsString) -> Option<Vec<JsString>> {
     let package_json_path = node_join(dir, "package.json");
-    if path_exists(&package_json_path)
+    if exists_sync(&package_json_path)
         && let Some(manifest) = read_pi_manifest(&package_json_path)
         && let Some(extensions) = manifest.extensions.as_ref().filter(|entries| !entries.is_empty())
     {
         let mut entries = Vec::new();
         for extension in extensions {
             // `resolve(dir, extPath)`: absolute manifest entries stay absolute.
-            if let Some(resolved) = node_resolve(dir, extension).ok().filter(path_exists) {
+            if let Some(resolved) = node_resolve(dir, extension).ok().filter(exists_sync) {
                 entries.push(resolved);
             }
         }
@@ -819,11 +819,11 @@ fn resolve_extension_entries(dir: &JsString) -> Option<Vec<JsString>> {
     }
 
     let index_ts = node_join(dir, "index.ts");
-    if path_exists(&index_ts) {
+    if exists_sync(&index_ts) {
         return Some(vec![index_ts]);
     }
     let index_js = node_join(dir, "index.js");
-    if path_exists(&index_js) {
+    if exists_sync(&index_js) {
         return Some(vec![index_js]);
     }
     None
@@ -831,7 +831,7 @@ fn resolve_extension_entries(dir: &JsString) -> Option<Vec<JsString>> {
 
 fn collect_auto_extension_entries(dir: &JsString) -> Vec<JsString> {
     let mut entries = Vec::new();
-    if !path_exists(dir) {
+    if !exists_sync(dir) {
         return entries;
     }
     if let Some(root_entries) = resolve_extension_entries(dir) {
@@ -1062,7 +1062,7 @@ fn collect_glob_matches(
     matches: &mut Vec<JsString>,
 ) {
     let Some((part, rest)) = parts.split_first() else {
-        if path_exists(base) && seen.insert(base.clone()) {
+        if exists_sync(base) && seen.insert(base.clone()) {
             matches.push(base.clone());
         }
         return;
@@ -1321,7 +1321,7 @@ impl DefaultPackageManager {
                 resolve_input(&local.path, &base_dir)?
             }
         };
-        Ok(path_exists(&path).then_some(path))
+        Ok(exists_sync(&path).then_some(path))
     }
 
     pub fn list_configured_packages(&self) -> Result<Vec<ConfiguredPackage>, PackageManagerError> {
@@ -1435,7 +1435,7 @@ impl DefaultPackageManager {
                 ParsedSource::Git(git) => self.install_git(git, scope).await,
                 ParsedSource::Local(local_source) => {
                     let resolved = self.resolve_path(&local_source.path)?;
-                    if !path_exists(&resolved) {
+                    if !exists_sync(&resolved) {
                         return Err(PackageManagerError::new(js_format!(
                             "Path does not exist: {}",
                             resolved
@@ -1611,7 +1611,7 @@ impl DefaultPackageManager {
         scope: InstalledScope,
     ) -> Result<bool, PackageManagerError> {
         let installed_path = self.get_managed_npm_install_path(source, scope.into())?;
-        let installed_version = path_exists(&installed_path)
+        let installed_version = exists_sync(&installed_path)
             .then(|| self.get_installed_npm_version(&installed_path))
             .flatten();
         let Some(installed_version) = installed_version else {
@@ -1713,7 +1713,7 @@ impl DefaultPackageManager {
                     return Ok(None);
                 }
                 let installed_path = self.get_npm_install_path(&parsed, scope.into())?;
-                if !path_exists(&installed_path) {
+                if !exists_sync(&installed_path) {
                     return Ok(None);
                 }
                 self.npm_has_available_update(&parsed, &installed_path)
@@ -1730,7 +1730,7 @@ impl DefaultPackageManager {
                     return Ok(None);
                 }
                 let installed_path = self.get_git_install_path(&parsed, scope.into())?;
-                if !path_exists(&installed_path) {
+                if !exists_sync(&installed_path) {
                     return Ok(None);
                 }
                 self.git_has_available_update(&installed_path)
@@ -1788,7 +1788,7 @@ impl DefaultPackageManager {
             match parsed.clone() {
                 ParsedSource::Npm(npm) => {
                     let mut installed_path = self.get_npm_install_path(&npm, *scope)?;
-                    let needs_install = !path_exists(&installed_path)
+                    let needs_install = !exists_sync(&installed_path)
                         || !self.installed_npm_matches_configured_version(&npm, &installed_path);
                     if needs_install {
                         let installed = install_missing(source_str, parsed.clone(), *scope).await?;
@@ -1802,7 +1802,7 @@ impl DefaultPackageManager {
                 }
                 ParsedSource::Git(git) => {
                     let installed_path = self.get_git_install_path(&git, *scope)?;
-                    if !path_exists(&installed_path) {
+                    if !exists_sync(&installed_path) {
                         let installed = install_missing(source_str, parsed.clone(), *scope).await?;
                         if !installed {
                             continue;
@@ -2024,7 +2024,7 @@ impl DefaultPackageManager {
 
     fn get_installed_npm_version(&self, installed_path: &JsString) -> Option<JsString> {
         let package_json_path = node_join(installed_path, "package.json");
-        if !path_exists(&package_json_path) {
+        if !exists_sync(&package_json_path) {
             return None;
         }
         let content = std::fs::read(encode_node_utf8(&package_json_path)).ok()?;
@@ -2430,7 +2430,7 @@ impl DefaultPackageManager {
 
     async fn uninstall_npm(&self, source: &NpmSource, scope: SourceScope) -> Result<(), PackageManagerError> {
         let install_root = self.get_npm_install_root(scope, false)?;
-        if !path_exists(&install_root) {
+        if !exists_sync(&install_root) {
             return Ok(());
         }
         let package_manager_name = self.get_package_manager_name()?;
@@ -2458,7 +2458,7 @@ impl DefaultPackageManager {
 
     async fn install_git(&self, source: &GitSource, scope: SourceScope) -> Result<(), PackageManagerError> {
         let target_dir = self.get_git_install_path(source, scope)?;
-        if path_exists(&target_dir) {
+        if exists_sync(&target_dir) {
             if let Some(reference) = &source.reference {
                 return self
                     .ensure_git_ref(
@@ -2495,7 +2495,7 @@ impl DefaultPackageManager {
                 .await?;
             }
             let package_json_path = node_join(&target_dir, "package.json");
-            if path_exists(&package_json_path) {
+            if exists_sync(&package_json_path) {
                 let args = self.get_git_dependency_install_args();
                 self.run_npm_command(&args, Some(&target_dir)).await?;
             }
@@ -2513,7 +2513,7 @@ impl DefaultPackageManager {
 
     async fn update_git(&self, source: &GitSource, scope: SourceScope) -> Result<(), PackageManagerError> {
         let target_dir = self.get_git_install_path(source, scope)?;
-        if !path_exists(&target_dir) {
+        if !exists_sync(&target_dir) {
             return self.install_git(source, scope).await;
         }
         if let Some(reference) = &source.reference {
@@ -2532,7 +2532,7 @@ impl DefaultPackageManager {
 
     fn has_missing_git_dependencies(&self, target_dir: &JsString) -> Result<bool, PackageManagerError> {
         let package_json_path = node_join(target_dir, "package.json");
-        if !path_exists(&package_json_path) {
+        if !exists_sync(&package_json_path) {
             return Ok(false);
         }
         let Ok(content) = std::fs::read(encode_node_utf8(&package_json_path)) else {
@@ -2551,7 +2551,7 @@ impl DefaultPackageManager {
             if !dependency_path.starts_with(&node_modules_prefix) {
                 continue;
             }
-            if !path_exists(&dependency_path) {
+            if !exists_sync(&dependency_path) {
                 return Ok(true);
             }
         }
@@ -2604,7 +2604,7 @@ impl DefaultPackageManager {
             )
             .await?;
         }
-        if path_exists(&node_join(target_dir, "package.json")) {
+        if exists_sync(&node_join(target_dir, "package.json")) {
             let args = self.get_git_dependency_install_args();
             self.run_npm_command(&args, Some(target_dir)).await?;
         }
@@ -2626,7 +2626,7 @@ impl DefaultPackageManager {
     /// `removeGit`: a checkout that cannot be deleted fails the removal (`rmSync` with `force` ignores only absence).
     fn remove_git(&self, source: &GitSource, scope: SourceScope) -> Result<(), PackageManagerError> {
         let target_dir = self.get_git_install_path(source, scope)?;
-        if !path_exists(&target_dir) {
+        if !exists_sync(&target_dir) {
             return Ok(());
         }
         std::fs::remove_dir_all(encode_node_utf8(&target_dir)).map_err(|error| {
@@ -2646,7 +2646,7 @@ impl DefaultPackageManager {
         let resolved_root = resolve_input(install_root, install_root).unwrap_or_else(|_| install_root.to_owned());
         let mut current = node_dirname(target_dir);
         while current.starts_with(&resolved_root) && current != resolved_root {
-            if !path_exists(&current) {
+            if !exists_sync(&current) {
                 current = node_dirname(&current);
                 continue;
             }
@@ -2664,13 +2664,13 @@ impl DefaultPackageManager {
     }
 
     fn ensure_npm_project(&self, install_root: &JsString) -> Result<(), PackageManagerError> {
-        if !path_exists(install_root) {
+        if !exists_sync(install_root) {
             std::fs::create_dir_all(encode_node_utf8(install_root))?;
         }
         mark_path_ignored_by_cloud_sync(install_root).map_err(|error| PackageManagerError::from(*error))?;
         self.ensure_git_ignore(install_root)?;
         let package_json_path = node_join(install_root, "package.json");
-        if !path_exists(&package_json_path) {
+        if !exists_sync(&package_json_path) {
             let package_json = pi_js_compat::js_json!({"name": "pi-extensions", "private": true});
             std::fs::write(
                 encode_node_utf8(&package_json_path),
@@ -2681,11 +2681,11 @@ impl DefaultPackageManager {
     }
 
     fn ensure_git_ignore(&self, dir: &JsString) -> Result<(), PackageManagerError> {
-        if !path_exists(dir) {
+        if !exists_sync(dir) {
             std::fs::create_dir_all(encode_node_utf8(dir))?;
         }
         let ignore_path = node_join(dir, ".gitignore");
-        if !path_exists(&ignore_path) {
+        if !exists_sync(&ignore_path) {
             std::fs::write(encode_node_utf8(&ignore_path), "*\n!.gitignore\n")?;
         }
         Ok(())
@@ -2789,11 +2789,11 @@ impl DefaultPackageManager {
 
     fn get_npm_install_path(&self, source: &NpmSource, scope: SourceScope) -> Result<JsString, PackageManagerError> {
         let managed_path = self.get_managed_npm_install_path(source, scope)?;
-        if scope != SourceScope::User || path_exists(&managed_path) {
+        if scope != SourceScope::User || exists_sync(&managed_path) {
             return Ok(managed_path);
         }
         Ok(match self.get_legacy_global_npm_install_path(source) {
-            Some(legacy) if path_exists(&legacy) => legacy,
+            Some(legacy) if exists_sync(&legacy) => legacy,
             _ => managed_path,
         })
     }
@@ -2913,7 +2913,7 @@ impl DefaultPackageManager {
         let mut has_any_dir = false;
         for resource_type in ResourceType::ALL {
             let dir = node_join(package_root, resource_type.directory_name());
-            if path_exists(&dir) {
+            if exists_sync(&dir) {
                 for file in collect_resource_files(&dir, resource_type) {
                     add_resource(accumulator.target(resource_type), &file, metadata.clone(), true);
                 }
@@ -2941,7 +2941,7 @@ impl DefaultPackageManager {
             return Ok(());
         }
         let dir = node_join(package_root, resource_type.directory_name());
-        if path_exists(&dir) {
+        if exists_sync(&dir) {
             for file in collect_resource_files(&dir, resource_type) {
                 add_resource(accumulator.target(resource_type), &file, metadata.clone(), true);
             }
@@ -2994,7 +2994,7 @@ impl DefaultPackageManager {
         }
 
         let convention_dir = node_join(package_root, resource_type.directory_name());
-        if !path_exists(&convention_dir) {
+        if !exists_sync(&convention_dir) {
             return Ok(Vec::new());
         }
         Ok(collect_resource_files(&convention_dir, resource_type))
@@ -3755,9 +3755,6 @@ fn terminate_child(child: &mut Child) {
     let _ = child.start_kill();
 }
 
-fn path_exists(path: &JsString) -> bool {
-    Path::new(&encode_node_utf8(path)).exists()
-}
 fn read_text_file(path: &JsString) -> std::io::Result<JsString> {
     std::fs::read(encode_node_utf8(path)).map(|bytes| JsString::from(String::from_utf8_lossy(&bytes).as_ref()))
 }

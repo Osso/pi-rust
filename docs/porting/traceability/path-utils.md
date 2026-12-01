@@ -30,7 +30,7 @@ Rust: `pi_coding_agent::core::tools::path_utils`. Normalization and resolution d
 | `path-utils.ts:7-9` | `tryMacOSScreenshotPath` rewrites ` AM.`/`am.`/`PM.`/`pm.` after a space to `\u202F` | `replace_am_pm` with an ASCII-only `([AaPp][Mm])` class (JavaScript `i` without `u` folds ASCII only); focused AM/PM tests and differential fixtures |
 | `path-utils.ts:11-14` | `tryNFDVariant` applies `String.prototype.normalize("NFD")` | `to_nfd` delegates to `pi_agent_core::unicode::normalize_nfd` (ICU4X); focused NFD and NFD+curly tests and differential fixtures |
 | `path-utils.ts:16-21` | `tryCurlyQuoteVariant` maps every U+0027 to U+2019 | `replace_with_curly_quote`; focused curly-quote tests |
-| `path-utils.ts:22-29` | `fileExists` uses `accessSync(path, F_OK)` | `path_exists_sync` (`Path::exists`); used by the sync resolver |
+| `path-utils.ts:22-29` | `fileExists` uses `accessSync(path, F_OK)` | `pi_js_compat::node_fs::exists_sync` (`Path::exists`); used by the sync resolver |
 | `path-utils.ts:31-38` | `pathExists` uses async `access` | `path_exists` (`tokio::fs::metadata`); focused and differential async cases |
 | `path-utils.ts:40-46` | `expandPath` = `normalizePath` with Unicode spaces and `@` stripping | `expand_path`; focused tests plus differential `~`, `~/`, `~draft.md`, `@~draft.md`, NBSP, and untrimmed inputs |
 | `path-utils.ts:48-50` | `resolveToCwd` = `resolvePath` with the same options | `resolve_to_cwd`; focused and differential absolute/relative/tilde/`..` cases |
