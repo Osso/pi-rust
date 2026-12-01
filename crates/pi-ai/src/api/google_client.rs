@@ -13,7 +13,7 @@ use std::io::Write;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use pi_js_compat::abort::{AbortController, AbortSignal};
+use pi_js_compat::abort::AbortSignal;
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::DecodePrivateKey;
@@ -23,7 +23,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::api::google_shared::{GoogleRequestError, is_thinking_part, map_stop_reason, retain_thought_signature};
-use crate::http::default_fetch;
+use crate::http::{default_fetch, with_response_header_timeout};
 use crate::models::calculate_cost;
 use crate::request::{Fetch, HttpBody, HttpRequest, HttpResponse, header_value};
 use crate::types::{
@@ -1582,50 +1582,24 @@ pub(crate) async fn open_generate_stream(
             .await;
     };
 
-    let timeout_controller = AbortController::new();
-    let combined = crate::utils::abort_signals::combine_abort_signals(&[
+    let fetch = fetch.as_ref();
+    with_response_header_timeout(
+        timeout_ms,
         request.signal.clone(),
-        Some(timeout_controller.signal()),
-    ]);
-    let signal = combined.signal().cloned();
-    let future = client.generate_content_stream(params, fetch.as_ref(), signal.as_ref());
-    tokio::pin!(future);
-    let delay_ms = pi_js_compat::node_timers::normalize_timeout_delay(timeout_ms);
-    let result = tokio::select! {
-        result = &mut future => result,
-        _ = tokio::time::sleep(Duration::from_secs_f64(delay_ms / 1000.0)) => {
-            timeout_controller.abort(None);
-            future.await
-        }
-    };
-    if let Some(error) = header_timeout_error(&result, &timeout_controller, request.signal.as_ref(), timeout_ms) {
-        return Err(error);
-    }
-    result
-}
-
-fn header_timeout_error(
-    result: &Result<GoogleStream, GoogleRequestError>,
-    timeout_controller: &AbortController,
-    caller_signal: Option<&AbortSignal>,
-    timeout_ms: f64,
-) -> Option<GoogleRequestError> {
-    if result.is_ok() {
-        return None;
-    }
-    if !timeout_controller.signal().aborted() {
-        return None;
-    }
-    if caller_signal.is_some_and(AbortSignal::aborted) {
-        return None;
-    }
-    Some(GoogleRequestError::new(
-        format!(
-            "Google response headers timed out after {}ms",
-            pi_js_compat::number::js_number_to_string(timeout_ms)
-        ),
-        None,
-    ))
+        request.signal.as_ref(),
+        |signal| async move { client.generate_content_stream(params, fetch, signal.as_ref()).await },
+        std::convert::identity,
+        || {
+            GoogleRequestError::new(
+                format!(
+                    "Google response headers timed out after {}ms",
+                    pi_js_compat::number::js_number_to_string(timeout_ms)
+                ),
+                None,
+            )
+        },
+    )
+    .await
 }
 
 /// Shared Google stream lifecycle. The output timestamp is taken before `prepare`

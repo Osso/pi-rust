@@ -3,11 +3,14 @@
 //! Shared request conversion and stop-reason helpers for the Google
 //! Generative AI and Google Vertex adapters.
 
+use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::api::openai_sdk::format_callback_error;
 use crate::api::transform_messages::transform_messages_with;
+use crate::request::{StreamOptions, now_millis};
 use crate::types::{
     AssistantContent, AssistantMessage, Context, Message, Modality, Model, ModelThinkingLevel, StopReason, Tool,
     ToolResultMessage, UserContent,
@@ -571,6 +574,36 @@ pub(crate) fn thinking_effort_name(effort: ModelThinkingLevel) -> Option<&'stati
             None
         }
     }
+}
+
+pub(crate) async fn prepare_generate_content_params(
+    model: &Model,
+    context: &Context,
+    options: &StreamOptions,
+    tool_choice: Option<&str>,
+    resolve_thinking_config: impl FnOnce() -> Option<Value>,
+) -> Result<JsValue, JsString> {
+    let request = &options.request;
+    let request_aborted = request.signal.as_ref().is_some_and(AbortSignal::aborted);
+    let params = build_generate_content_params(GenerateContentParamsInput {
+        model,
+        context,
+        temperature: options.temperature,
+        max_tokens: options.max_tokens,
+        tool_choice,
+        thinking_config: resolve_thinking_config(),
+        request_aborted,
+        now: now_millis() as f64,
+    })
+    .map_err(|error| error.message)?;
+    let params = JsValue::Object(params);
+    let Some(on_payload) = &request.on_payload else {
+        return Ok(params);
+    };
+    on_payload(params.clone(), model.clone())
+        .await
+        .map_err(|error| format_callback_error(&error, None))
+        .map(|replacement| replacement.unwrap_or(params))
 }
 
 /// Build the shared `GenerateContentParameters` object both adapters send.

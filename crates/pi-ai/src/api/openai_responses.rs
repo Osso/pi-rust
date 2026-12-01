@@ -7,25 +7,19 @@ use std::sync::Arc;
 use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use crate::api::openai_responses_shared::{
-    OpenAIResponsesStreamOptions, append_reasoning_params, convert_responses_messages, convert_responses_tools,
-    process_responses_stream, push_responses_done,
+    OpenAIResponsesStreamOptions, ResponsesFailure, append_reasoning_params, convert_responses_messages,
+    convert_responses_tools, open_responses_stream, process_responses_stream, push_responses_done,
 };
-use crate::api::openai_sdk::{
-    SdkClient, SdkClientConfig, SdkError, format_request_error, format_sdk_error, overlay_request_headers,
-    seed_default_headers,
-};
+use crate::api::openai_sdk::{SdkClient, SdkClientConfig, overlay_request_headers, seed_default_headers};
 use crate::api::simple_options::{build_base_options, model_thinking_level, model_thinking_level_name};
 use crate::models::clamp_thinking_level;
 use crate::request::{BoxFuture, CallbackError, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis};
 use crate::types::{
-    AssistantMessage, CacheRetention, CompatFields, Context, ErrorReason, Model, ModelCompat, ModelThinkingLevel,
-    ProviderHeaders, ProviderResponse, Usage,
+    AssistantMessage, CacheRetention, CompatFields, Context, Model, ModelCompat, ModelThinkingLevel, ProviderHeaders,
+    Usage,
 };
 use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_message_event_stream};
-use crate::utils::headers::headers_to_record;
 use crate::utils::provider_env::resolve_cache_retention;
-use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
-use crate::utils::retry_after::{get_retry_after_ms_from_text, provider_request_retry_after_ms};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::number::js_number_value;
 use serde_json::{Map, Value};
@@ -215,34 +209,9 @@ fn create_client(
     })
 }
 
-enum Failure {
-    Sdk(SdkError),
-    Request(Box<ProviderRequestError<CallbackError>>),
-    Message(pi_js_compat::js_json::JsString),
-}
-
 fn provider_error_prefix(provider: &str) -> String {
     let provider_name = if provider == "openai" { "OpenAI" } else { provider };
     format!("{provider_name} API error")
-}
-
-impl Failure {
-    fn format(self, provider: &str) -> JsString {
-        let prefix = provider_error_prefix(provider);
-        match self {
-            Self::Sdk(error) => format_sdk_error(&error, Some(&prefix)),
-            Self::Request(error) => format_request_error(&error, Some(&prefix)),
-            Self::Message(message) => message,
-        }
-    }
-
-    fn retry_after_ms(&self) -> Option<f64> {
-        match self {
-            Self::Sdk(error) => error.retry_after_ms(),
-            Self::Message(message) => get_retry_after_ms_from_text(Some(message)),
-            Self::Request(error) => provider_request_retry_after_ms(error.as_ref()),
-        }
-    }
 }
 
 async fn run_stream(
@@ -252,60 +221,24 @@ async fn run_stream(
     options: &OpenAIResponsesOptions,
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
-) -> Result<(), Failure> {
+) -> Result<(), ResponsesFailure> {
     let api_key = get_client_api_key(
         &model.provider,
         stream_options.request.api_key.as_ref(),
         stream_options.request.headers.as_ref(),
     )
-    .map_err(|error| Failure::Message(error.into()))?;
+    .map_err(|error| ResponsesFailure::Message(error.into()))?;
     let cache_retention = resolve_cache_retention(stream_options.cache_retention, stream_options.request.env.as_ref());
     let cache_session_id = (cache_retention != CacheRetention::None)
         .then_some(stream_options.session_id.as_ref())
         .flatten();
     let compat = get_compat(model);
     let client = create_client(model, context, &api_key, stream_options, cache_session_id, &compat);
-    let params = build_params(model, context, options, stream_options, &compat).map_err(Failure::Message)?;
-
-    let mut params = params;
-    if let Some(on_payload) = &stream_options.request.on_payload
-        && let Some(next_params) = on_payload(params.clone(), model.clone()).await.map_err(|error| {
-            let prefix = provider_error_prefix(&model.provider);
-            Failure::Message(super::openai_sdk::format_callback_error(&error, Some(&prefix)))
-        })?
-    {
-        params = next_params;
-    }
-
-    let signal = stream_options.request.signal.clone();
-    let mut retry_count = 0;
-    let response = retry_provider_request(
-        || {
-            let client = client.for_retry(retry_count);
-            retry_count += 1;
-            let params = params.clone();
-            let signal = signal.clone();
-            async move { client.create_response_stream(params, signal).await }
-        },
-        ProviderRetryOptions::from_request(&stream_options.request),
-    )
-    .await
-    .map_err(|error| Failure::Request(Box::new(error)))?;
-
-    if let Some(on_response) = &stream_options.request.on_response {
-        on_response(
-            ProviderResponse {
-                status: f64::from(response.status),
-                headers: headers_to_record(response.headers.clone()),
-            },
-            model.clone(),
-        )
-        .await
-        .map_err(|error| {
-            let prefix = provider_error_prefix(&model.provider);
-            Failure::Message(super::openai_sdk::format_callback_error(&error, Some(&prefix)))
-        })?;
-    }
+    let params = build_params(model, context, options, stream_options, &compat).map_err(ResponsesFailure::Message)?;
+    let (params, response) = open_responses_stream(&client, params, model, &stream_options.request, || {
+        provider_error_prefix(&model.provider)
+    })
+    .await?;
     sender.push(crate::types::AssistantMessageEvent::Start {
         partial: output.clone(),
     });
@@ -325,28 +258,23 @@ async fn run_stream(
         })),
         ..Default::default()
     };
-    process_responses_stream(&mut stream, output, sender, model, Some(&stream_options_for_shared))
-        .await
-        .map_err(|failure| match failure {
-            crate::api::openai_responses_shared::ResponsesStreamFailure::Source(error) => Failure::Sdk(error),
-            crate::api::openai_responses_shared::ResponsesStreamFailure::Message(message) => Failure::Message(message),
-        })?;
+    process_responses_stream(&mut stream, output, sender, model, Some(&stream_options_for_shared)).await?;
 
     if stream_options.request.signal.as_ref().is_some_and(AbortSignal::aborted) {
-        return Err(Failure::Message("Request was aborted".to_owned().into()));
+        return Err(ResponsesFailure::Message("Request was aborted".to_owned().into()));
     }
     if matches!(
         output.stop_reason,
         crate::types::StopReason::Aborted | crate::types::StopReason::Error
     ) {
-        return Err(Failure::Message(
+        return Err(ResponsesFailure::Message(
             output
                 .error_message
                 .clone()
                 .unwrap_or_else(|| "An unknown error occurred".to_owned().into()),
         ));
     }
-    push_responses_done(sender, output).map_err(|error| Failure::Message(error.into()))?;
+    push_responses_done(sender, output).map_err(|error| ResponsesFailure::Message(error.into()))?;
     Ok(())
 }
 
@@ -363,34 +291,12 @@ fn run_and_emit(
         let mut output = AssistantMessage::empty(&model.api, &model.provider, &model.id, now_millis() as f64);
         let result = run_stream(&model, &context, &stream_options, &options, &mut output, &sender).await;
         if let Err(failure) = result {
-            for block in &mut output.content {
-                match block {
-                    crate::types::AssistantContent::Text(block) => block.index = None,
-                    crate::types::AssistantContent::Thinking(block) => block.index = None,
-                    crate::types::AssistantContent::ToolCall(block) => {
-                        block.index = None;
-                        block.partial_json = None;
-                    }
-                }
-            }
-            output.stop_reason = if stream_options.request.signal.as_ref().is_some_and(AbortSignal::aborted) {
-                crate::types::StopReason::Aborted
-            } else {
-                crate::types::StopReason::Error
-            };
-            let retry_after_ms = failure.retry_after_ms();
-            let error_message = failure.format(&model.provider);
-            output.retry_after_ms = retry_after_ms.or_else(|| get_retry_after_ms_from_text(Some(&error_message)));
-            output.error_message = Some(error_message);
-            sender.push(crate::types::AssistantMessageEvent::Error {
-                reason: if output.stop_reason == crate::types::StopReason::Aborted {
-                    ErrorReason::Aborted
-                } else {
-                    ErrorReason::Error
-                },
-                error: output.clone(),
-            });
-            sender.end(Some(output));
+            failure.emit(
+                || provider_error_prefix(&model.provider),
+                stream_options.request.signal.as_ref(),
+                output,
+                &sender,
+            );
         }
     });
     stream

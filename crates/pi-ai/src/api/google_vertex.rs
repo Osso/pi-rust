@@ -1,20 +1,19 @@
 //! Port of `packages/ai/src/api/google-vertex.ts`.
 
-use pi_js_compat::abort::AbortSignal;
-use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use pi_js_compat::js_json::JsString;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::api::google_client::{GoogleClient, spawn_generate_stream};
 use crate::api::google_generative_ai::GoogleThinkingOptions;
 use crate::api::google_shared::{
-    GenerateContentParamsInput, GoogleRequestError, GoogleThinkingLevel, build_generate_content_params,
-    is_gemini3_flash_id, is_gemini3_pro_id, map_google_thinking_level, model_thinking_level, thinking_effort_name,
+    GoogleThinkingLevel, is_gemini3_flash_id, is_gemini3_pro_id, map_google_thinking_level, model_thinking_level,
+    prepare_generate_content_params, thinking_effort_name,
 };
 use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::simple_options::build_base_options;
 use crate::models::clamp_thinking_level;
-use crate::request::{ProviderStreams, SimpleStreamOptions, StreamOptions, error_stream, now_millis};
+use crate::request::{ProviderStreams, SimpleStreamOptions, StreamOptions, error_stream};
 use crate::types::{Context, Model, ModelThinkingLevel, ProviderEnv, ThinkingBudgets};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::provider_env::get_provider_env_value;
@@ -157,7 +156,14 @@ fn run_stream(model: Model, context: Context, options: GoogleVertexOptions) -> A
     let prepare_model = model.clone();
     spawn_generate_stream("google-vertex", model, request, async move {
         let client = resolve_client(&prepare_model, &options)?;
-        let params = prepare_params(&prepare_model, &context, &options).await?;
+        let params = prepare_generate_content_params(
+            &prepare_model,
+            &context,
+            &options.stream,
+            options.tool_choice.as_deref(),
+            || thinking_config(&prepare_model, options.thinking.as_ref()),
+        )
+        .await?;
         Ok((client, params))
     })
 }
@@ -183,39 +189,6 @@ fn resolve_client(
         options.stream.request.env.as_ref(),
     )
     .map_err(|error| error.message)
-}
-
-async fn prepare_params(
-    model: &Model,
-    context: &Context,
-    options: &GoogleVertexOptions,
-) -> Result<JsValue, pi_js_compat::js_json::JsString> {
-    let params = JsValue::Object(build_params(model, context, options).map_err(|error| error.message)?);
-    let Some(on_payload) = &options.stream.request.on_payload else {
-        return Ok(params);
-    };
-    on_payload(params.clone(), model.clone())
-        .await
-        .map_err(|error| super::openai_sdk::format_callback_error(&error, None))
-        .map(|replacement| replacement.unwrap_or(params))
-}
-
-fn build_params(
-    model: &Model,
-    context: &Context,
-    options: &GoogleVertexOptions,
-) -> Result<JsObject, GoogleRequestError> {
-    let request_aborted = options.stream.request.signal.as_ref().is_some_and(AbortSignal::aborted);
-    build_generate_content_params(GenerateContentParamsInput {
-        model,
-        context,
-        temperature: options.stream.temperature,
-        max_tokens: options.stream.max_tokens,
-        tool_choice: options.tool_choice.as_deref(),
-        thinking_config: thinking_config(model, options.thinking.as_ref()),
-        request_aborted,
-        now: now_millis() as f64,
-    })
 }
 
 fn thinking_config(model: &Model, thinking: Option<&GoogleThinkingOptions>) -> Option<Value> {
