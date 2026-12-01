@@ -28,7 +28,7 @@ use super::edit_diff::{
 };
 use super::file_mutation_queue::with_file_mutation_queue;
 use super::path_utils::resolve_to_cwd;
-use super::render_utils::render_tool_path;
+use super::render_utils::{render_args_path, render_tool_path};
 use super::tool_definition_wrapper::{create_tool_definition_from_agent_tool, wrap_agent_tool};
 use crate::core::extensions::types::{
     HandlerError, RenderShell, ToolDefinition, ToolRenderContext, ToolRenderResultOptions,
@@ -65,14 +65,7 @@ pub struct LocalEditOperations;
 
 impl EditOperations for LocalEditOperations {
     fn read_file<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<Vec<u8>>> {
-        Box::pin(async move {
-            super::node_fs::validate_node_path(absolute_path)?;
-            tokio::fs::read(&encode_node_utf8(absolute_path))
-                .await
-                .map_err(|error| {
-                    super::node_fs::operation_error(super::node_fs::node_promises_read_error(&error, absolute_path))
-                })
-        })
+        Box::pin(super::read_local_file(absolute_path))
     }
 
     fn write_file<'a>(&'a self, absolute_path: &'a JsString, content: &'a JsString) -> BoxFuture<'a, io::Result<()>> {
@@ -379,12 +372,6 @@ fn preview_to_state(preview: &EditPreview) -> Value {
 
 fn preview_args_key_from_state(state: &Value) -> Option<JsString> {
     state.get(PREVIEW_ARGS_KEY).and_then(Value::as_string).cloned()
-}
-
-/// Frozen `str(args?.file_path ?? args?.path)`: a missing path renders as `...`, not invalid.
-fn render_args_path(args: &JsValue) -> Option<JsString> {
-    let value = args.get("file_path").filter(|value| !value.is_null());
-    super::render_utils::str_value(value.or_else(|| args.get("path")))
 }
 
 fn format_edit_call(args: &JsValue, theme: &Theme, cwd: &JsString) -> Result<JsString, PathError> {

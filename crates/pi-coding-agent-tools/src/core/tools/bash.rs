@@ -354,13 +354,13 @@ async fn exec_local(
                 }
                 break None;
             }
-            () = cancellation(options.signal.as_ref()) => {
+            () = super::wait_for_abort(options.signal.as_ref()) => {
                 if let Some(pid) = child_pid {
                     kill_process_tree(pid);
                 }
                 break Some((&mut wait).await);
             }
-            () = cancellation(detach_signal), if !detach_handled && detach_signal.is_some() => {
+            () = super::wait_for_abort(detach_signal), if !detach_handled && detach_signal.is_some() => {
                 detach_handled = true;
                 if let Err(error) = deactivate_local_bash_output(&mut poller, &stream_forwarder, &options.on_data, detach_initially_aborted) {
                     adoption_error = Some(error);
@@ -790,15 +790,6 @@ fn poll_durable_output(path: &JsString, offset: &AtomicU64, on_data: &BashDataCa
         {
             return on_data(&bytes[current as usize..]);
         }
-    }
-}
-
-async fn cancellation(signal: Option<&AbortSignal>) {
-    match signal {
-        Some(signal) => {
-            signal.wait().await;
-        }
-        None => std::future::pending().await,
     }
 }
 

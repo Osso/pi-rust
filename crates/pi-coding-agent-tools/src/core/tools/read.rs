@@ -25,7 +25,7 @@ use serde_json::Value as SchemaValue;
 
 use super::node_fs::node_fs_error;
 use super::path_utils::resolve_read_path_async;
-use super::render_utils::{get_text_output, render_tool_path, replace_tabs, str_value};
+use super::render_utils::{get_text_output, render_args_path, render_tool_path, replace_tabs};
 use super::truncate::{
     DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, TruncationOptions, TruncationResult, format_size, truncate_head,
 };
@@ -104,14 +104,7 @@ pub struct LocalReadOperations;
 
 impl ReadOperations for LocalReadOperations {
     fn read_file<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<Vec<u8>>> {
-        Box::pin(async move {
-            super::node_fs::validate_node_path(absolute_path)?;
-            tokio::fs::read(&encode_node_utf8(absolute_path))
-                .await
-                .map_err(|error| {
-                    super::node_fs::operation_error(super::node_fs::node_promises_read_error(&error, absolute_path))
-                })
-        })
+        Box::pin(super::read_local_file(absolute_path))
     }
 
     fn read_range(&self) -> Option<ReadRange<'_>> {
@@ -1061,12 +1054,6 @@ fn truncation_details(
 // ============================================================================
 // Renderers
 // ============================================================================
-
-fn render_args_path(args: &JsValue) -> Option<JsString> {
-    let value = args.get("file_path").filter(|value| !value.is_null());
-    let value = value.or_else(|| args.get("path"));
-    str_value(value)
-}
 
 fn format_read_line_range(args: &JsValue, theme: &Theme) -> JsString {
     let range = super::render_utils::format_read_line_range(args.get("offset"), args.get("limit"));

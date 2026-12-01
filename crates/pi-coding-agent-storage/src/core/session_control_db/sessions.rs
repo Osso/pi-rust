@@ -393,18 +393,18 @@ fn relocate_session_control_data_in_transaction(
     }
     let old_session_path = &encode_node_utf8(old_session_path);
     let new_session_path = &encode_node_utf8(new_session_path);
-    relocate_session_path_primary_key(db, "session_metadata", old_session_path, new_session_path, now)?;
-    relocate_session_path_primary_key(db, "session_sandbox_profiles", old_session_path, new_session_path, now)?;
-    relocate_multi_agent_session_rows(db, "multi_agent_agents", old_session_path, new_session_path, now)?;
+    relocate_rows_by_session_path(db, "session_metadata", old_session_path, new_session_path, now)?;
+    relocate_rows_by_session_path(db, "session_sandbox_profiles", old_session_path, new_session_path, now)?;
+    relocate_rows_by_session_path(db, "multi_agent_agents", old_session_path, new_session_path, now)?;
     relocate_multi_agent_runtime_owners(db, old_session_path, new_session_path)?;
-    relocate_multi_agent_session_rows(
+    relocate_rows_by_session_path(
         db,
         "multi_agent_terminal_outbox",
         old_session_path,
         new_session_path,
         now,
     )?;
-    relocate_multi_agent_session_rows(
+    relocate_rows_by_session_path(
         db,
         "multi_agent_mailbox_messages",
         old_session_path,
@@ -464,7 +464,7 @@ fn relocate_and_set_archive_state(
     })
 }
 
-fn relocate_session_path_primary_key(
+fn relocate_rows_by_session_path(
     db: &Connection,
     table: &str,
     old_session_path: &str,
@@ -537,24 +537,6 @@ fn relocate_multi_agent_runtime_owners(
     db.execute(
         "UPDATE multi_agent_runtime_owners SET session_path = ? WHERE session_path = ?",
         params![new_session_path, old_session_path],
-    )?;
-    Ok(())
-}
-
-fn relocate_multi_agent_session_rows(
-    db: &Connection,
-    table: &str,
-    old_session_path: &str,
-    new_session_path: &str,
-    now: &str,
-) -> Result<(), ControlDbError> {
-    db.execute(
-        &format!("DELETE FROM {table} WHERE session_path = ?"),
-        params![new_session_path],
-    )?;
-    db.execute(
-        &format!("UPDATE {table} SET session_path = ?, updated_at = ? WHERE session_path = ?"),
-        params![new_session_path, now, old_session_path],
     )?;
     Ok(())
 }

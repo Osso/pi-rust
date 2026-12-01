@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use super::file_mutation_queue::with_file_mutation_queue;
 use super::node_fs::node_fs_error;
 use super::path_utils::resolve_to_cwd;
-use super::render_utils::{normalize_display_text, render_tool_path, replace_tabs, str_value};
+use super::render_utils::{normalize_display_text, render_args_path, render_tool_path, replace_tabs, str_value};
 use super::tool_definition_wrapper::{create_tool_definition_from_agent_tool, wrap_agent_tool};
 use crate::core::extensions::types::{HandlerError, ToolDefinition, ToolRenderContext, ToolRenderResultOptions};
 use crate::modes::interactive::components::keybinding_hints::key_hint;
@@ -313,11 +313,6 @@ fn append_write_highlight_delta(cache: &mut WriteHighlightCache, delta: &JsStrin
             .push(highlight_single_line(&segment, &cache.lang)?);
     }
     refresh_write_highlight_prefix(cache)
-}
-
-fn render_args_path(args: &JsValue) -> Option<JsString> {
-    let value = args.get("file_path").filter(|value| !value.is_null());
-    str_value(value.or_else(|| args.get("path")))
 }
 
 fn trim_trailing_empty_lines(mut lines: Vec<JsString>) -> Vec<JsString> {
