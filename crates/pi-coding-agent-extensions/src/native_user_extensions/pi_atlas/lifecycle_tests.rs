@@ -1,6 +1,7 @@
 //! Exercise the actual custom-UI factory/worker/done boundary without a terminal or provider.
 use super::*;
 use crate::core::extensions::*;
+use crate::modes::interactive::theme::{ColorMode, ColorValue, Theme};
 use pi_ai::request::CallbackError;
 use std::sync::Mutex;
 
@@ -59,7 +60,6 @@ impl ExtensionUiTuiBackend for Terminal {
 }
 
 fn theme() -> Arc<Theme> {
-    use crate::modes::interactive::theme::{ColorMode, ColorValue};
     let colors: Vec<_> = [
         "accent",
         "muted",
