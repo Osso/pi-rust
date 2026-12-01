@@ -1,6 +1,6 @@
 //! Unix-socket server daemon mapped from `coding-agent/src/cli/server-daemon.ts`.
 
-use std::io;
+use std::io::{self, IsTerminal};
 use std::ops::ControlFlow;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -12,7 +12,7 @@ use std::time::Duration;
 use indexmap::{IndexMap, IndexSet};
 use nix::sys::select::{FD_SETSIZE, FdSet, select};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::fs::{FileType, OFlags, fcntl_getfl, fcntl_setfl, fstat};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
@@ -23,7 +23,7 @@ use crate::cli::server_command::{
     Client, ClientSend, PROTOCOL_VERSION, RevisionCounters, ServerClients, ServerState, SharedClient, SharedWorker,
     Subscription,
 };
-use crate::cli::server_command_handlers::{handle_command, release_client, restore_owned_sessions};
+use crate::cli::server_command_handlers::{dispatch_command, release_client, restore_owned_sessions};
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_hub_requests::{LinkRequestHandler, LinkRequester, create_local_hub_request};
 use crate::cli::server_launch::remove_stale_socket;
@@ -99,24 +99,38 @@ async fn run_stdio_connector(path: &Path) -> Result<(), JsString> {
 
 #[cfg(unix)]
 async fn relay_connector_stdio(socket: UnixStream) -> io::Result<()> {
+    let stdin = io::stdin();
+    let file_stdin = connector_stdin_is_file(&stdin)?;
     // Tokio's stdin cannot cancel an in-flight read. The reader below waits for
     // stdin readiness or closure of the cancellation socket instead.
     let (cancel_read, cancel_write) = BlockingUnixStream::pair()?;
     let (sender, receiver) = mpsc::channel(1);
     let stdin_task = tokio::task::spawn_blocking(move || {
-        let stdin = std::io::stdin();
         if let Err(error) = read_connector_stdin(stdin.as_fd(), cancel_read.as_fd(), &sender) {
             let _ = sender.blocking_send(Err(error));
         }
     });
-    let result = copy_connector_streams(socket, receiver).await;
+    let result = copy_connector_streams(socket, receiver, file_stdin).await;
     drop(cancel_write);
     let joined = stdin_task.await.map_err(io::Error::other);
     result.and(joined)
 }
 
 #[cfg(unix)]
-async fn copy_connector_streams(socket: UnixStream, stdin: mpsc::Receiver<io::Result<Vec<u8>>>) -> io::Result<()> {
+fn connector_stdin_is_file(stdin: &io::Stdin) -> io::Result<bool> {
+    let kind = FileType::from_raw_mode(fstat(stdin)?.st_mode);
+    Ok(matches!(
+        kind,
+        FileType::RegularFile | FileType::BlockDevice | FileType::CharacterDevice
+    ) && !stdin.is_terminal())
+}
+
+#[cfg(unix)]
+async fn copy_connector_streams(
+    socket: UnixStream,
+    stdin: mpsc::Receiver<io::Result<Vec<u8>>>,
+    file_stdin: bool,
+) -> io::Result<()> {
     let (mut reader, mut writer) = socket.into_split();
     let input_to_socket = copy_connector_input(stdin, &mut writer);
     let socket_to_output = async {
@@ -125,13 +139,21 @@ async fn copy_connector_streams(socket: UnixStream, stdin: mpsc::Receiver<io::Re
         stdout.flush().await
     };
     tokio::pin!(input_to_socket, socket_to_output);
-    tokio::select! {
-        result = &mut input_to_socket => result,
-        result = &mut socket_to_output => match result {
-            // A client that closed its stdout is a normal disconnect after socket connection.
-            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-            other => other,
-        },
+    let output_result = tokio::select! {
+        result = &mut input_to_socket => {
+            result?;
+            if !file_stdin {
+                return Ok(());
+            }
+            // Node's file-backed stdin ends without emitting `close`.
+            socket_to_output.await
+        }
+        result = &mut socket_to_output => result,
+    };
+    match output_result {
+        // A client that closed its stdout is a normal disconnect after socket connection.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
     }
 }
 
@@ -453,14 +475,9 @@ async fn serve_connection(
         }
     };
     log_connection_exit(&outcome);
-    let is_hub_link = link.token.is_some();
     release_connection(link, &client, &state, &clients);
-    if is_hub_link {
-        // The cached offline link retains a writer; ordinary protocol commands release theirs after responding.
-        output.finish();
-    }
-    drop(client);
-    drop(output);
+    // Drain output queued before close without keeping the socket open for suspended commands.
+    output.finish();
     finish_connection_writer(writer_task, outcome).await;
 }
 
@@ -600,11 +617,7 @@ fn dispatch_socket_frame(
     if is_hello {
         return accept_socket_link(&frame, output, client, state, clients, link);
     }
-    let state = Arc::clone(state);
-    let client = Arc::clone(client);
-    tokio::spawn(async move {
-        handle_command(frame.as_object().cloned().unwrap_or_default(), client, &state).await;
-    });
+    dispatch_command(frame.into_object().unwrap_or_default(), Arc::clone(client), state);
     ControlFlow::Continue(())
 }
 

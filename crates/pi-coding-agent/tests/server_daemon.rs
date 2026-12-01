@@ -116,12 +116,16 @@ async fn daemon_request(
         .write_all(format!("{request}\n").as_bytes())
         .await
         .unwrap();
+    daemon_response(client, &request["id"]).await
+}
+
+async fn daemon_response(client: &mut tokio::io::BufReader<UnixStream>, id: &serde_json::Value) -> serde_json::Value {
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let mut line = String::new();
             assert_ne!(client.read_line(&mut line).await.unwrap(), 0);
             let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
-            if frame["type"] == "response" && frame["id"] == request["id"] {
+            if frame["type"] == "response" && frame["id"] == *id {
                 return frame;
             }
         }
@@ -186,19 +190,26 @@ async fn daemon_event(
     .expect("daemon event arrives")
 }
 
+async fn start_daemon_session(
+    fixture: &RealDaemonFixture,
+    client: &mut tokio::io::BufReader<UnixStream>,
+) -> serde_json::Value {
+    daemon_data(
+        daemon_request(
+            client,
+            serde_json::json!({"id":"start","type":"start_session","cwd":fixture.path("work")}),
+        )
+        .await,
+    )["session"]
+        .clone()
+}
+
 async fn start_controlled_session(
     fixture: &RealDaemonFixture,
     client: &mut tokio::io::BufReader<UnixStream>,
 ) -> serde_json::Value {
     use serde_json::json;
-    let session = daemon_data(
-        daemon_request(
-            client,
-            json!({"id":"start","type":"start_session","cwd":fixture.path("work")}),
-        )
-        .await,
-    )["session"]
-        .clone();
+    let session = start_daemon_session(fixture, client).await;
     daemon_data(
         daemon_request(
             client,
@@ -1548,6 +1559,53 @@ fn spoke_reconnect_delay_matches_frozen_full_jitter_and_cap() {
 }
 
 #[tokio::test]
+async fn final_daemon_frames_dispatch_before_socket_eof_releases_control() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut controller) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut controller).await;
+    let socket = fixture.path("runtime/pi/server.sock");
+    let prompt = "Send the final controller prompt";
+    let frame = json!({
+        "id":"final-prompt", "type":"session_rpc", "sessionId":session["sessionId"],
+        "runtimeInstanceId":session["runtimeInstanceId"], "command":{"type":"prompt","message":prompt},
+    });
+    let replies = send_final_daemon_frame(&mut controller, &frame).await;
+    for line in replies.lines() {
+        let frame: serde_json::Value = serde_json::from_str(line).unwrap();
+        if frame["id"] == "final-prompt" {
+            assert_eq!(frame["success"], true, "{frame}");
+        }
+    }
+    let (_provider_stream, context) = provider.request().await;
+    assert_eq!(count_user_text(&context, prompt), 1);
+
+    let mut departing = tokio::io::BufReader::new(UnixStream::connect(&socket).await.unwrap());
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"});
+    send_final_daemon_frame(&mut departing, &attach).await;
+    let mut next = tokio::io::BufReader::new(UnixStream::connect(socket).await.unwrap());
+    let attached = daemon_data(daemon_request(&mut next, attach).await);
+    assert_eq!(attached["mode"], "control");
+    fixture.stop(&mut server).await;
+}
+
+async fn send_final_daemon_frame(client: &mut tokio::io::BufReader<UnixStream>, frame: &serde_json::Value) -> String {
+    client
+        .get_mut()
+        .write_all(format!("{frame}\n").as_bytes())
+        .await
+        .unwrap();
+    client.get_mut().shutdown().await.unwrap();
+    let mut replies = String::new();
+    tokio::time::timeout(Duration::from_secs(5), client.read_to_string(&mut replies))
+        .await
+        .expect("daemon closes the connection without waiting for command completion")
+        .unwrap();
+    replies
+}
+
+#[tokio::test]
 async fn daemon_socket_and_stdio_connector_match_frozen_hello_response() {
     let runtime = tempfile::tempdir().expect("runtime directory");
     let agent_dir = tempfile::tempdir().expect("agent directory");
@@ -1743,6 +1801,55 @@ async fn parity_daemon_ignores_an_empty_hub_setting() {
     assert_eq!(stringify_lossless(features), r#"["sessions","rpc","questions"]"#);
     drop(reader);
     stop_server(&mut server, &socket_path).await;
+}
+
+#[tokio::test]
+async fn stdio_connector_drains_the_socket_after_file_stdin_eof() {
+    let runtime = tempfile::tempdir().unwrap();
+    let listener = bind_test_daemon_socket(runtime.path());
+    let request = b"{\"id\":\"hello\",\"type\":\"hello\",\"version\":1}\n";
+    let response = b"{\"type\":\"response\",\"id\":\"hello\",\"command\":\"hello\",\"success\":true}\n";
+    let path = runtime.path().join("request.jsonl");
+    std::fs::write(&path, request).unwrap();
+    let connector = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(["server", "--stdio"])
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .stdin(std::fs::File::open(path).unwrap())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+
+    let mut peer = accept_test_daemon_socket(&listener).await;
+    let mut input = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), peer.read_to_end(&mut input))
+        .await
+        .expect("file EOF shuts down the connector's write side")
+        .unwrap();
+    assert_eq!(&input, request);
+    let sent = peer.write_all(response).await;
+    drop(peer);
+    let output = tokio::time::timeout(Duration::from_secs(5), connector.wait_with_output())
+        .await
+        .expect("connector exits after the daemon closes")
+        .unwrap();
+    assert_eq!(output.stdout, response, "daemon write result: {sent:?}");
+    assert!(output.status.success(), "connector failed: {:?}", output.stderr);
+}
+
+fn bind_test_daemon_socket(runtime: &Path) -> UnixListener {
+    let directory = runtime.join("pi");
+    std::fs::create_dir_all(&directory).unwrap();
+    UnixListener::bind(directory.join("server.sock")).unwrap()
+}
+
+async fn accept_test_daemon_socket(listener: &UnixListener) -> UnixStream {
+    let (peer, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .expect("connector reaches the socket")
+        .unwrap();
+    peer
 }
 
 #[tokio::test]
@@ -2091,6 +2198,56 @@ async fn assert_link_rejection(
         .expect(write_message);
     let rejected = read_socket_frame(&mut client).await;
     assert_eq!(stringify_lossless(&rejected), expected);
+}
+
+#[tokio::test]
+async fn spoke_dispatches_a_final_prompt_before_client_closed_in_the_same_read() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let hub_runtime = fixture.path("hub");
+    let listener = bind_test_daemon_socket(&hub_runtime);
+    let settings_path = fixture.path("agent/settings.json");
+    let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&settings_path).unwrap()).unwrap();
+    settings["server"] = json!({
+        "hub":"fake-hub", "hubCommand":[
+            "env", format!("XDG_RUNTIME_DIR={}", hub_runtime.display()), env!("CARGO_BIN_EXE_pi"), "server", "--link"
+        ]
+    });
+    std::fs::write(settings_path, settings.to_string()).unwrap();
+    let (mut server, mut local) = fixture.start().await;
+    let mut hub = tokio::io::BufReader::new(accept_test_daemon_socket(&listener).await);
+    assert_eq!(
+        read_socket_frame(&mut hub).await["type"].as_string().unwrap(),
+        "link_hello"
+    );
+    hub.get_mut()
+        .write_all(b"{\"type\":\"link_hello_ack\",\"version\":1,\"hostId\":\"fake-hub\"}\n")
+        .await
+        .unwrap();
+    let session = start_daemon_session(&fixture, &mut local).await;
+    let attached = daemon_request(
+        &mut hub,
+        json!({"client":"controller","id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"}),
+    )
+    .await;
+    assert_eq!(attached["client"], "controller");
+    assert_eq!(daemon_data(attached)["mode"], "control");
+
+    let prompt = json!({
+        "client":"controller", "id":"final-prompt", "type":"session_rpc", "sessionId":session["sessionId"],
+        "runtimeInstanceId":session["runtimeInstanceId"], "command":{"type":"prompt","message":"Spoke final prompt"},
+    });
+    let close = json!({"type":"client_closed","client":"controller"});
+    hub.get_mut()
+        .write_all(format!("{prompt}\n{close}\n").as_bytes())
+        .await
+        .unwrap();
+    let reply = daemon_response(&mut hub, &prompt["id"]).await;
+    assert_eq!(reply["client"], "controller");
+    let data = daemon_data(reply);
+    assert_eq!(data["response"]["command"], "prompt");
+    assert_eq!(data["response"]["success"], true, "{data}");
+    fixture.stop(&mut server).await;
 }
 
 #[tokio::test]

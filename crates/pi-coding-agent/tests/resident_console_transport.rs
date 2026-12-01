@@ -524,6 +524,49 @@ async fn reads_a_snapshot_when_utf8_is_split_between_socket_reads() {
 }
 
 #[tokio::test]
+async fn final_resident_prompt_is_acknowledged_before_socket_eof() {
+    let (_directory, path) = socket_path();
+    let host = TestHost::new();
+    let server = ResidentConsoleServer::new(options(&path, Arc::clone(&host)));
+    server.start().await.unwrap();
+
+    let mut stream = BufReader::new(UnixStream::connect(path).await.unwrap());
+    stream
+        .get_mut()
+        .write_all(b"{\"type\":\"attach\",\"version\":1,\"service\":\"architect\"}\n")
+        .await
+        .unwrap();
+    let mut line = String::new();
+    stream.read_line(&mut line).await.unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["type"], "attached");
+    stream
+        .get_mut()
+        .write_all(b"{\"type\":\"prompt\",\"id\":\"last\",\"text\":\"Finish the review\"}\n")
+        .await
+        .unwrap();
+    stream.get_mut().shutdown().await.unwrap();
+
+    line.clear();
+    let count = tokio::time::timeout(Duration::from_secs(5), stream.read_line(&mut line))
+        .await
+        .expect("resident console responds without keeping the socket open")
+        .unwrap();
+    assert_eq!(host.prompts(), vec![("last".into(), "Finish the review".into())]);
+    assert_ne!(count, 0, "socket closed before prompt_accepted");
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap(),
+        json!({"type":"prompt_accepted","id":"last"})
+    );
+    line.clear();
+    assert_eq!(
+        stream.read_line(&mut line).await.unwrap(),
+        0,
+        "socket closes after acknowledgement"
+    );
+    server.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn sends_a_prompt_when_utf8_is_split_between_socket_reads() {
     let (_directory, path) = socket_path();
     let host = TestHost::new();

@@ -7,6 +7,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use futures_util::FutureExt;
 use pi_js_compat::{
     js_format, js_json as json,
     js_json::{self, JsString, JsValue as Value, encode_node_utf8},
@@ -291,7 +292,7 @@ where
         if line.is_empty() {
             continue;
         }
-        handle_line(&state, connection_id, &sender, &line).await;
+        dispatch_line(&state, connection_id, &sender, &line);
     }
     let is_owner = state
         .owner()
@@ -323,7 +324,7 @@ fn spawn_writer(mut write_half: OwnedWriteHalf) -> LineSender {
     sender
 }
 
-async fn handle_line<Entry, Event>(
+fn dispatch_line<Entry, Event>(
     state: &Arc<ServerState<Entry, Event>>,
     connection_id: u64,
     sender: &LineSender,
@@ -351,7 +352,7 @@ async fn handle_line<Entry, Event>(
                 attach(state, connection_id, sender);
             }
         }
-        _ => handle_owned_message(state, connection_id, sender, &message).await,
+        _ => dispatch_owned_message(state, connection_id, sender, &message),
     }
 }
 
@@ -413,7 +414,7 @@ fn snapshot_message<Entry: Serialize>(kind: &str, snapshot: &ResidentConsoleSnap
     message
 }
 
-async fn handle_owned_message<Entry, Event>(
+fn dispatch_owned_message<Entry, Event>(
     state: &Arc<ServerState<Entry, Event>>,
     connection_id: u64,
     sender: &LineSender,
@@ -458,16 +459,19 @@ fn enqueue_prompt<Entry, Event>(
     Entry: Serialize + Send + Sync + 'static,
     Event: Serialize + Send + Sync + 'static,
 {
-    let host = Arc::clone(&state.host);
     let state = Arc::clone(state);
-    tokio::spawn(async move {
-        match host.enqueue_prompt(text, id.clone()).await {
+    let mut reply = Box::pin(async move {
+        match state.host.enqueue_prompt(text, id.clone()).await {
             Ok(()) => {
                 state.write(&sender, json!({"type": "prompt_accepted", "id": id}));
             }
-            Err(message) => state.send_error(&sender, "prompt_rejected", &message, Some(&id)),
+            Err(message) => state.send_error(&sender, "prompt_rejected", message, Some(&id)),
         }
     });
+    // Queue immediate host replies before EOF, without delaying close for pending work.
+    if reply.as_mut().now_or_never().is_none() {
+        tokio::spawn(reply);
+    }
 }
 
 fn assert_unix_socket_support() -> Result<(), JsString> {

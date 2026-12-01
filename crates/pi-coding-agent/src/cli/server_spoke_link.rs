@@ -13,7 +13,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::cli::server_command::{Client, ClientSend, ServerClients, ServerState, SharedClient, SharedWorker};
-use crate::cli::server_command_handlers::{handle_command, release_client};
+use crate::cli::server_command_handlers::{dispatch_command, release_client};
 use crate::cli::server_hub_requests::LinkRequester;
 use crate::cli::server_load::{LOAD_INTERVAL, MachineLoad, MachineLoadSampler, load_frame};
 use crate::cli::server_relay::{LinkRelay, start_link_relay};
@@ -310,10 +310,7 @@ fn dispatch_hub_client_command(
     state: &Arc<ServerState>,
 ) -> ControlFlow<()> {
     let client = client_for(id, &mut link.clients, clients, writer);
-    let state = Arc::clone(state);
-    tokio::spawn(async move {
-        handle_command(body, client, &state).await;
-    });
+    dispatch_command(body, client, state);
     ControlFlow::Continue(())
 }
 
