@@ -166,3 +166,9 @@ UNVERIFIED-host: the Node v26.11.1 source/native exec-in-place oracle still cann
 
 Bug hunt 2026-11-30: startup consumes the restart request from the process environment (`consume_process_self_restart_request`), deleting the five handoff keys like frozen `delete process.env[...]`; Rust deleted them only from a temporary map, so shell tools and child Pi processes inherited the handoff. Proof: `consuming_the_process_request_removes_it_from_the_child_environment`.
 - Bug-hunt fix (w27): systemd user-environment failures use Node `execFileSync` text (`Command failed: systemctl --user show-environment\n<stderr>`, `spawnSync systemctl <code>`, `spawnSync systemctl ETIMEDOUT`); test `failing_systemd_user_manager_reports_the_node_exec_error`.
+
+## Startup executable path (2026-12-01)
+
+Frozen `self-restart.ts:351,361` uses `process.execPath` for both replacement paths. The native launcher captures the absolute executable path at entry and both exec and spawn use that snapshot. Embedded runtimes initialize it at construction if their launcher has not already done so; direct users of the lower-level restart helpers initialize it at their entry point. There is no path lookup during restart.
+
+VERIFIED: `sighup_execs_the_replacement_at_the_launch_path` fails on the original source with `ENOENT` for `pi (deleted)`. With the fix it resumes the persisted session and `/proc/<original PID>/exe` points to the replacement. Logs: `/tmp/pi-rust-w110-session-lifecycle/{red,green}.log`.

@@ -2,7 +2,7 @@ use pi_ai::request::CallbackError;
 use pi_coding_agent::core::self_restart::{
     ENV_SELF_RESTART_INTERRUPTED_RUN, ENV_SELF_RESTART_OLD_PID, ENV_SELF_RESTART_PROMPT, ENV_SELF_RESTART_REQUEST,
     ENV_SELF_RESTART_SESSION, RestartEnvironment, SelfRestartDependencies, SelfRestartHandoff, SelfRestartRequest,
-    build_self_restart_env, consume_self_restart_request, restart_current_process,
+    build_self_restart_env, capture_process_executable, consume_self_restart_request, restart_current_process,
 };
 use pi_js_compat::{
     abort::AbortReason,
@@ -100,6 +100,7 @@ fn failure(request: &JsValue) -> CallbackError {
     )
 }
 async fn run_restart(request: &JsValue) -> JsValue {
+    capture_process_executable();
     let operation = string_field(request, "operation");
     let calls = Arc::new(Mutex::new(Vec::<JsValue>::new()));
     let error = failure(request);
@@ -282,6 +283,7 @@ fn handoff_wire(input: SelfRestartRequest) -> JsValue {
 }
 
 async fn run_helper(request: &JsValue) -> JsValue {
+    capture_process_executable();
     use pi_coding_agent::core::self_restart::{
         RestartChildProcess, RestartSpawn, RestartSpawnOptions, RestartUnref, spawn_self_restart,
     };
@@ -507,6 +509,7 @@ fn actual_default_validation_child() {
     let Some(input) = std::env::var_os(PRIVATE_VALIDATION) else {
         return;
     };
+    capture_process_executable();
     let input = std::path::PathBuf::from(input);
     let root = input.parent().unwrap();
     let request = pi_js_compat::js_json::parse_lossless(std::fs::read_to_string(&input).unwrap()).unwrap();
@@ -797,6 +800,7 @@ fn actual_default_stdio_child() {
     let Some(root) = std::env::var_os(PRIVATE_STDIO) else {
         return;
     };
+    capture_process_executable();
     let root = std::path::PathBuf::from(root);
     if std::env::var("PI_SELF_RESTART_REQUEST").as_deref() == Ok("1") {
         std::io::stdout().write_all(b"stdout preserved\n").unwrap();
@@ -982,6 +986,7 @@ fn actual_default_spawn_success_child() {
     let Some(root) = std::env::var_os(PRIVATE_SPAWN_SUCCESS) else {
         return;
     };
+    capture_process_executable();
     let root = std::path::PathBuf::from(root);
     if std::env::var("PI_SELF_RESTART_REQUEST").as_deref() == Ok("1") {
         let proof: serde_json::Value = serde_json::from_str(&std::env::var("PI_SELF_RESTART_PROMPT").unwrap()).unwrap();
@@ -1087,6 +1092,7 @@ fn actual_default_spawn_failure_child() {
     let Some(root) = std::env::var_os(PRIVATE_SPAWN_FAILURE) else {
         return;
     };
+    capture_process_executable();
     let root = std::path::PathBuf::from(root);
     let executable = std::env::current_exe().unwrap();
     std::fs::write(

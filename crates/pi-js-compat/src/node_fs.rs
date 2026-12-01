@@ -11,7 +11,7 @@ use std::io;
 use std::path::Path;
 
 use crate::js_format;
-use crate::js_json::{JsString, encode_node_utf8};
+use crate::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use crate::node_error::NativeNodeError;
 
 /// Node's `existsSync`: encode the path at the filesystem boundary and return false on lookup errors.
@@ -114,23 +114,14 @@ impl NodeFsError {
     /// Node's uncaught-error line and own properties, excluding JS stack frames.
     /// `spawnargs` is present only for a `spawnSync` failure.
     pub fn console_message(&self, spawnargs: Option<&[JsString]>) -> JsString {
-        let mut output = js_format!("{}: {}", self.name, self.message) + " {\n";
-        if let Some(errno) = self.errno {
-            output.push_str(js_format!("  errno: {},\n", errno));
-        }
-        output.push_str(js_format!(
-            "  code: {},\n  syscall: {}",
-            inspect_string(&self.code.as_str().into()),
-            inspect_string(&self.syscall)
-        ));
-        if let Some(path) = &self.path {
-            output.push_str(js_format!(",\n  path: {}", inspect_string(path)));
-        }
+        let mut error = NativeNodeError::from(self.clone());
         if let Some(args) = spawnargs {
-            output.push_str(js_format!(",\n  spawnargs: {}", inspect_spawnargs(args)));
+            error = error.with_property(
+                "spawnargs",
+                JsValue::Array(args.iter().cloned().map(JsValue::String).collect()),
+            );
         }
-        output.push_str("\n}");
-        output
+        error.console_message()
     }
 }
 
@@ -176,13 +167,6 @@ fn inspect_unit_escape(unit: u16, quote: u8) -> Option<String> {
         0..=31 | 127..=159 => format!("\\x{unit:02X}"),
         _ => return None,
     })
-}
-
-// The error is at depth zero: spawnargs has indentation 2, breakLength 80,
-// compact 3 and maxArrayLength 100 in Node's default uncaught-error inspector.
-fn inspect_spawnargs(args: &[JsString]) -> JsString {
-    let values: Vec<_> = args.iter().cloned().map(crate::js_json::JsValue::String).collect();
-    inspect_console_array(&values, 2, 1, "spawnargs".len())
 }
 
 // Port of util.inspect's compact string-array layout, with the fixed defaults
@@ -251,6 +235,25 @@ fn inspect_entry_width(entry: &JsString) -> usize {
 /// Shares quoting and compact-array layout with Node IO/argument diagnostics.
 pub fn inspect_console_value(value: &crate::js_json::JsValue) -> JsString {
     inspect_console_value_at(value, 0, 0)
+}
+
+/// Keep the multiline property block from Node's error inspector without the stack frames.
+pub(crate) fn inspect_console_error(headline: JsString, properties: &JsObject) -> JsString {
+    if properties.is_empty() {
+        return headline;
+    }
+    let rows: Vec<_> = properties
+        .iter()
+        .map(|(key, value)| {
+            let key = inspect_console_key(key);
+            let value = match value {
+                JsValue::Array(values) => inspect_console_array(values, 2, 1, key.len()),
+                _ => inspect_console_value_at(value, 2, 1),
+            };
+            js_format!("{}: {}", key, value)
+        })
+        .collect();
+    headline + " " + inspect_console_container(("{", "}"), &rows, 0, false)
 }
 
 fn inspect_console_value_at(value: &crate::js_json::JsValue, indentation: usize, depth: usize) -> JsString {
@@ -346,20 +349,23 @@ fn inspect_console_object(values: &crate::js_json::JsObject, indentation: usize,
     let entries: Vec<_> = values
         .iter()
         .map(|(key, value)| {
-            let key = if is_inspect_identifier(key) {
-                key.clone()
-            } else {
-                inspect_string(key)
-            };
             js_format!(
                 "{}: {}",
-                key,
+                inspect_console_key(key),
                 inspect_console_value_at(value, indentation + 2, depth + 1)
             )
         })
         .collect();
     let inline = can_inspect_inline(&entries, indentation, false);
     inspect_console_container(("{", "}"), &entries, indentation, inline)
+}
+
+fn inspect_console_key(key: &JsString) -> JsString {
+    if is_inspect_identifier(key) {
+        key.clone()
+    } else {
+        inspect_string(key)
+    }
 }
 
 fn is_inspect_identifier(value: &JsString) -> bool {

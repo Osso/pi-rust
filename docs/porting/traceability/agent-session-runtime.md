@@ -269,3 +269,5 @@ Proof: `agent_session_runtime::import_does_not_inherit_stale_metadata_or_histori
 `fork_does_not_inherit_the_parent_session_name`, existing lexical/symlink import test.
 
 Bug hunt 2026-11-30: session teardown (dispose, switch, quit) settles the queued settings writes after auth storage settles. The drain worker is a detached thread, so one-shot modes (print, json, rpc) could exit before a write queued just before shutdown (for example an extension model change) reached disk; Node waits for it. Proof: `dispose_settles_queued_settings_writes_before_returning`.
+
+VERIFIED (w110, 2026-12-01): an unavailable saved model is not a parity defect. On `0da55c1d3`, the SDK passes `undefined` to `Agent`, `agent.ts:87` substitutes `DEFAULT_MODEL`, and `agent-session-runtime.ts:438` writes the resulting `unknown/unknown` model. A frozen probe starts with `retired-provider/retired-model` and reads `unknown/unknown` and thinking `off` after restart preparation (`/tmp/pi-rust-w110-session-lifecycle/frozen-model-seeded.log`). Rust keeps this behavior; `no_auth_startup_and_restart_persistence_match_frozen` passes.

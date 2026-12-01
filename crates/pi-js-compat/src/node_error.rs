@@ -146,6 +146,18 @@ impl NativeNodeError {
         }
         crate::js_format!("{}: {}", self.name, self.message)
     }
+
+    /// `console.error(error)` with enumerable error properties but without V8 stack frames.
+    pub fn console_message(&self) -> JsString {
+        let properties = self
+            .details
+            .properties
+            .iter()
+            .map(|(key, value)| (key.clone(), value.value()))
+            .collect();
+        crate::node_fs::inspect_console_error(self.string_value(), &properties)
+    }
+
     pub fn value(&self) -> JsValue {
         let mut value = JsObject::from([
             ("name".into(), JsValue::String(self.name.clone())),
@@ -179,12 +191,13 @@ pub fn format_range_number(value: f64) -> String {
 
 impl From<crate::node_fs::NodeFsError> for NativeNodeError {
     fn from(error: crate::node_fs::NodeFsError) -> Self {
-        let mut value = Self::new(error.name, error.message)
-            .with_property("code", JsValue::String(error.code.into()))
-            .with_property("syscall", JsValue::String(error.syscall));
+        let mut value = Self::new(error.name, error.message);
         if let Some(errno) = error.errno {
             value = value.with_property("errno", JsValue::Number(f64::from(errno)));
         }
+        value = value
+            .with_property("code", JsValue::String(error.code.into()))
+            .with_property("syscall", JsValue::String(error.syscall));
         if let Some(path) = error.path {
             value = value.with_property("path", JsValue::String(path));
         }

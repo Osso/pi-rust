@@ -15,7 +15,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 ### Process replacement
 
 - [x] Replace the supplied old PID with the current PID before restart callbacks.
-- [x] Call an available execve with current executable, argv0, filtered restart arguments and restart environment; propagate its original native/raw rejection. A returned execve raises frozen's exact error.
+- [x] Call an available execve with the absolute executable path resolved at process startup, argv0, filtered restart arguments and restart environment. If an update replaced the file at that path, run the replacement. Propagate the original native/raw rejection; a returned execve raises frozen's exact error.
 - [x] Explicitly absent execve calls spawnSelfRestart with only `waitForExit:false`, forwards its exit code to exit, preserves either callback rejection, and raises frozen's exact error if exit returns.
 - [x] Exit/return callbacks retain the full JS number domain, including fractions, negative zero, non-finite and out-of-i32 values. Default process exit validates integer/safe-integer bounds with Node-exact errors and applies V8 Int32Value semantics.
 - [x] Preserve arbitrary UTF-16 argument/environment values and native/raw callback rejections until the actual OS boundary.
@@ -24,9 +24,10 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - [x] Start a consumed restart handoff with a `session_start` event whose reason is `restart` and whose `previous_session_file` is the handoff path; no handoff leaves the event unset.
 - [x] Real default exec/spawn validate NUL arguments/environment with exact native TypeError fields; oversized argv preserves each backend's exact errno/code/message/syscall/path/string.
 - [x] Real exec clears stdio FD_CLOEXEC before the syscall, restores saved flags on failure, and reports fcntl failures after restoring earlier streams.
-- [x] Spawn with current executable/cwd and inherited stdio; optional unref runs only for no-wait; waited null exits become zero. Preserve spawn/unref/awaited child errors.
+- [x] Spawn with the startup executable path, current working directory and inherited stdio; optional unref runs only for no-wait; waited null exits become zero. Preserve spawn/unref/awaited child errors.
 - [x] Built-in runtime restart defaults to actual exec-in-place, preserving kernel PID, without injected process hooks.
 - [x] On Linux, SIGHUP during a held turn restarts with the notice `Pi restarted on SIGHUP. Continue the session.`, records `interruptedRun: true`, and continues the same prompt after startup.
+- [x] In interactive `--no-session` mode, continue to handle SIGHUP after each in-memory restart. Each restart shows a notice without changing the process ID.
 - [x] No-wait default child launch errors remain uncaught after the zero return; preserve native code/errno/syscall/path/spawnargs and exit 1.
 - [x] Unobserved native Error events retain their constructor/properties; raw JSON events become Node's ERR_UNHANDLED_ERROR with original context.
 - [x] Actual successful default spawn runs without injected process hooks, creates another kernel PID and preserves env/cwd/session; deleted environment entries stay deleted.
@@ -50,7 +51,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - `crates/pi-coding-agent/tests/self_restart.rs`: argument/environment and actual process regression fixtures.
 - `crates/pi-coding-agent/tests/self_restart_exec_env.rs`: explicit-environment exec safety and non-Unicode environment spawn.
 - `crates/pi-coding-agent/tests/support/runtime_restart.rs`: actual constructor-default source/native process restart and isolated systemd command boundary.
-- `crates/pi-coding-agent/tests/self_restart_sighup_process.rs`: held-turn Linux SIGHUP process regression with a private local provider.
+- `crates/pi-coding-agent/tests/self_restart_sighup_process.rs`: held-turn continuation, restart after executable replacement, and repeated in-memory SIGHUP.
 - `crates/pi-coding-agent/tests/main_process.rs::self_restart_does_not_apply_a_cli_session_name_override`: source and native subprocesses preserve the persisted session name.
 - `crates/pi-coding-agent/src/main.rs`: restart lifecycle event mapping test.
 - `crates/pi-coding-agent-storage/src/core/self_restart.rs::process_tests`: real spawn backend failures.

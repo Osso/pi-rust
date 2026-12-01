@@ -66,6 +66,46 @@ fn native_options(agent: &JsString) -> IdleSessionArchiveOptions {
 #[path = "support/idle_archive_cases.rs"]
 mod cases;
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn idle_archive_logs_top_level_scandir_error_properties() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::process::Command;
+
+    const CHILD: &str = "PI_IDLE_ARCHIVE_SCANDIR_CHILD";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let (file, db, agent) = idle_fixture(Path::new(&root));
+        let unreadable = file.parent().unwrap();
+        let original_mode = unreadable.metadata().unwrap().permissions();
+        std::fs::set_permissions(unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let result = pi_coding_agent::core::session_archive_storage::run_idle_session_archive(&db, &agent, None).await;
+        std::fs::set_permissions(unreadable, original_mode).unwrap();
+        result.expect("the archive task logs the failure and returns normally");
+        return;
+    }
+
+    let root = tempfile::tempdir().expect("private archive fixture");
+    let output = Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--exact",
+            "idle_archive_logs_top_level_scandir_error_properties",
+            "--nocapture",
+        ])
+        .env(CHILD, root.path())
+        .output()
+        .expect("run the archive in a subprocess to capture stderr");
+    assert!(output.status.success(), "{output:?}");
+    let path = root.path().join("agent/sessions/project");
+    let path = path.display();
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        format!(
+            "Idle session archive failed: Error: EACCES: permission denied, scandir '{path}' {{\n  errno: -13,\n  code: 'EACCES',\n  syscall: 'scandir',\n  path: '{path}'\n}}\n"
+        )
+    );
+}
+
 #[tokio::test]
 async fn frozen_claim_blocks_native_pass_until_release() {
     let temp = tempfile::tempdir().unwrap();
