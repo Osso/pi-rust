@@ -4,6 +4,8 @@
 **Pinned source:** `258073c32`  
 **Status:** done
 
+Approved deviation (2026-12-01, pin `0da55c1d3`): native agent snapshots in session JSONL tool-result details use one fixed key order (`id` first), not separate spawn and attachment orders. Values remain exact. The enclosing details object and the order of TS-written snapshots are unchanged.
+
 The module was extracted from `multi-agent-store.ts` by `7c164d0f0`. Its behavior is implemented by the store's `AgentNode` copy/serde boundary and the shared file-reference validator.
 
 | Source operation | Rust mapping | Evidence |
