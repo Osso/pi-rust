@@ -9,10 +9,11 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::{TryRecvError, channel};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
 
 use pi_js_compat::js_json::JsString;
+use pi_tui::TUI;
 use pi_tui::terminal::Terminal;
 use pi_tui::tui::{Component, ComponentRef, Focusable, TuiExt};
 
@@ -201,25 +202,44 @@ pub async fn select_session(
     ui.set_focus(Some(host_ref));
     start_startup_tui(&ui, options.settings_manager, options.env)?;
 
-    let outcome = loop {
-        ui.process_events();
-        host.borrow_mut().component.poll(std::time::Instant::now());
-        ui.flush_pending()
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-        match receiver.try_recv() {
-            Ok(SelectEvent::Selected(path)) => break SelectSessionOutcome::Selected(path),
-            Ok(SelectEvent::Cancelled) => break SelectSessionOutcome::Cancelled,
-            Ok(SelectEvent::Exited) => break SelectSessionOutcome::Exited,
-            Ok(SelectEvent::ValidationError(message)) => {
-                host.borrow_mut().component.show_error(&message);
-                ui.request_render(false);
-            }
-            Err(TryRecvError::Empty) => std::thread::sleep(POLL_INTERVAL),
-            Err(TryRecvError::Disconnected) => break SelectSessionOutcome::Cancelled,
-        }
-    };
+    let outcome = wait_for_picker_outcome(&ui, &host, &receiver);
     ui.stop()?;
     Ok(outcome)
+}
+
+fn wait_for_picker_outcome(
+    ui: &TUI,
+    host: &RefCell<SelectorHost>,
+    receiver: &Receiver<SelectEvent>,
+) -> SelectSessionOutcome {
+    let poll_outcome = || match receiver.try_recv() {
+        Ok(SelectEvent::Selected(path)) => Some(SelectSessionOutcome::Selected(path)),
+        Ok(SelectEvent::Cancelled) | Err(TryRecvError::Disconnected) => Some(SelectSessionOutcome::Cancelled),
+        Ok(SelectEvent::Exited) => Some(SelectSessionOutcome::Exited),
+        Ok(SelectEvent::ValidationError(message)) => {
+            host.borrow_mut().component.show_error(&message);
+            None
+        }
+        Err(TryRecvError::Empty) => None,
+    };
+    loop {
+        let mut outcome = None;
+        ui.base().process_events_with(|| {
+            outcome = poll_outcome();
+            outcome.is_none()
+        });
+        if let Some(outcome) = outcome {
+            return outcome;
+        }
+        host.borrow_mut().component.poll(Instant::now());
+        if let Some(outcome) = poll_outcome() {
+            return outcome;
+        }
+        ui.base()
+            .flush_pending_renders()
+            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+        std::thread::sleep(POLL_INTERVAL);
+    }
 }
 
 fn session_list_loader(loader: Arc<dyn SessionLoader>, archived: bool) -> SessionListLoader {

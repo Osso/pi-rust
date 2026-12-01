@@ -1,6 +1,6 @@
 # session-picker traceability
 
-Frozen source: `packages/coding-agent/src/cli/session-picker.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d` (all 90 lines audited).
+Frozen source: `packages/coding-agent/src/cli/session-picker.ts` at `0da55c1d3a5d58f978f4f185bf70775ba9f84a61` (all 90 lines audited at `4f9e6f8a4`, unchanged at this pin).
 Rust: `crates/pi-coding-agent/src/cli/session_picker.rs`.
 
 | Symbol / branch | Rust | Proof |
@@ -35,3 +35,13 @@ GREEN: df6a73a6e: /tmp/settings-models-picker-green.log (7 loaders);9ad0f9f28: /
 - Recorded gap (w28): the loader runs the synchronous `SessionManager::list` on the UI thread, so a first-time scan (no metadata index) blocks Escape/progress until it returns; frozen async fs scans yield. Indexed listings are unaffected.
 - Bug-hunt fix (w46): the startup picker stops without a clearing frame, so its last screen stays (frozen `ui.stop()` only). Test `session_picker_validation_retry_and_cancel_reach_the_terminal_boundary`.
 - Bug-hunt fix (w52): the startup selector host delegates focus to the list and drains its callbacks per key, so an uncached scope clears its rows before the next queued key (frozen `session-selector.ts:563–569,1042–1064`); `queued_picker_keys_cannot_act_on_the_previous_scope` covers Tab+Enter and a three-Tab cycle in one input batch.
+
+## Cancellation with queued terminal input
+
+Frozen `session-picker.ts:47–52` calls `ui.stop()` in the cancel callback; `packages/tui/src/terminal.ts:338–339,471–482` prevents later sequences from reaching the stopped UI. Rust `3539b3a45` drained input before reading the picker outcome, so `Ctrl+C` followed by `Ctrl+A` could still archive the highlighted session. `wait_for_picker_outcome` now checks for closure after each dispatched event and flushes renders without polling input again.
+
+- `main_interactive::resume_picker_cancel_discards_later_archive_in_same_pty_write`: waits for the session row and sends `03 01` in one PTY write. RED: the control DB changed and `Session archived` appeared before `No session selected`. GREEN: exit 0, no archive notice or file, and byte-identical JSONL and control DB.
+- `main_interactive::resume_picker_keeps_archive_before_cancel_in_same_pty_write`: sends `01 03` instead; GREEN: the prior archive still moves the transcript and its control DB record. `resume_picker_reports_ordinary_archive_before_later_cancel` covers separately dispatched archive/cancel and the visible archive notice.
+- `pending_current_and_all_loads_do_not_block_picker_escape` waits for visible loader progress before Escape. `session_picker_validation_retry_and_cancel_reach_the_terminal_boundary` waits for the row and validation error, then checks that closing neither clears nor redraws the last frame. Both and the existing queued-scope test pass.
+
+Focused GREEN: 6/6 `main_interactive::resume*` PTY tests (including ordinary selection and archive), 2/2 picker concurrency tests and 6/6 startup UI tests. Clippy for the coding-agent library, `pi` binary and the three affected test targets passed with `-D warnings`. Formatting and source inventory passed; 901 rows / 210192 locked lines unchanged.
