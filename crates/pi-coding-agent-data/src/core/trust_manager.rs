@@ -5,7 +5,7 @@
 //! share an agent directory.
 
 use pi_js_compat::js_json::JsValueParts;
-use pi_js_compat::node_fs::exists_sync;
+use pi_js_compat::node_fs::{exists_sync, node_fs_error};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -251,13 +251,6 @@ fn read_trust_file(path: &JsString) -> Result<JsObject, TrustError> {
 }
 
 fn write_trust_file(path: &JsString, data: &JsObject) -> Result<(), TrustError> {
-    let write_error = |error: std::io::Error| {
-        TrustError::new(js_format!(
-            "Failed to write trust store {}: {}",
-            path,
-            error.to_string()
-        ))
-    };
     let mut keys: Vec<&JsString> = data.keys().collect();
     // `Object.keys(data).sort()` orders by UTF-16 code units.
     keys.sort_by(|left, right| left.units().cmp(right.units()));
@@ -268,12 +261,14 @@ fn write_trust_file(path: &JsString, data: &JsObject) -> Result<(), TrustError> 
             ProjectTrustDecision::from_value(value).map(|_| (key.clone(), value.clone()))
         })
         .collect();
-    std::fs::create_dir_all(encode_node_utf8(&node_dirname(path))).map_err(write_error)?;
+    let directory = node_dirname(path);
+    std::fs::create_dir_all(encode_node_utf8(&directory))
+        .map_err(|error| TrustError::new(node_fs_error(&error, "mkdir", &directory)))?;
     std::fs::write(
         encode_node_utf8(path),
         format!("{}\n", js_json::stringify_lossless_pretty(&JsValue::Object(sorted))),
     )
-    .map_err(write_error)
+    .map_err(|error| TrustError::new(node_fs_error(&error, "open", path)))
 }
 
 /// Acquires `<path>.lock` with ten attempts twenty milliseconds apart, like the TypeScript store.

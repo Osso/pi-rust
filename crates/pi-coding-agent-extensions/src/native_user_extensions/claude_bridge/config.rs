@@ -3,6 +3,7 @@ use std::path::Path;
 
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
+use pi_js_compat::node_fs::{NodeReadApi, decode_node_path, node_read_error_record};
 
 pub fn merge_config(global: &JsValue, project: &JsValue) -> JsValue {
     let mut merged = JsObject::new();
@@ -33,17 +34,23 @@ pub fn load_config(agent_dir: &Path, cwd: &Path, config_dir_name: &str) -> JsVal
 }
 
 fn read_config(path: &Path) -> JsValue {
-    match std::fs::read(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => JsValue::Object(JsObject::new()),
-        result => match result.map_err(|e| e.to_string()).and_then(|bytes| {
-            js_json::parse_lossless(String::from_utf8_lossy(&bytes).as_ref()).map_err(|e| e.to_string())
-        }) {
-            Ok(value) => value,
-            Err(error) => {
-                eprintln!("claude-bridge: failed to parse {}: {error}", path.display());
-                JsValue::Object(JsObject::new())
-            }
-        },
+    let result = match std::fs::read(path) {
+        Ok(bytes) => {
+            js_json::parse_lossless(String::from_utf8_lossy(&bytes).as_ref()).map_err(|error| error.to_string())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return JsValue::Object(JsObject::new()),
+        Err(error) => {
+            let path_text = decode_node_path(path.as_os_str());
+            let failure = node_read_error_record(&error, &path_text, NodeReadApi::ReadFileSync);
+            Err(format!("{}: {}", failure.name, failure.message))
+        }
+    };
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("claude-bridge: failed to parse {}: {error}", path.display());
+            JsValue::Object(JsObject::new())
+        }
     }
 }
 
@@ -97,6 +104,48 @@ mod tests {
         )
         .unwrap();
         assert_eq!(merge_config(&global, &project), expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_project_config_reports_node_fs_error() {
+        use std::fs::{self, Permissions};
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::PathBuf;
+        use std::process::Command;
+
+        const PROJECT_ENV: &str = "PI_TEST_CLAUDE_BRIDGE_UNREADABLE_PROJECT";
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        if let Some(project) = std::env::var_os(PROJECT_ENV) {
+            let cwd = PathBuf::from(project);
+            let config = load_config(&cwd.join("agent"), &cwd, ".pi");
+            assert_eq!(config, pi_js_compat::js_json!({"provider": {}}));
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let config_dir = root.path().join(".pi");
+        fs::create_dir(&config_dir).unwrap();
+        let path = config_dir.join("claude-bridge.json");
+        fs::write(&path, r#"{"provider":{"plan":"max"}}"#).unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
+
+        let test =
+            "native_user_extensions::claude_bridge::config::tests::unreadable_project_config_reports_node_fs_error";
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env(PROJECT_ENV, root.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            format!(
+                "claude-bridge: failed to parse {0}: Error: EACCES: permission denied, open '{0}'\n",
+                path.display()
+            )
+        );
     }
 
     #[test]

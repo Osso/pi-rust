@@ -65,6 +65,7 @@ The generic continuation now uses the shared pinned `GENERIC_GOAL_CONTINUATION` 
 
 ## Gaps / discrepancies
 
+- A legacy-goal deletion blocked by directory permissions still reports Rust I/O text. Frozen `clearGoal` (`0da55c1d3`) on Node 26.11.1 reports `EACCES, Permission denied: '<path>'` with syscall `rm`, not `unlink`.
 - The generic 55-minute wait-review deadline is exercised under paused Tokio time and matches the frozen scheduler. The mission-specific completion-wait handoff and resident Supervisor's 15-minute timeout are source-audited; neither has a dedicated long-deadline integration test.
 - `GoalExtensionOptions::review_goal` is the Rust seam replacing the TS optional `reviewGoal`; the resident Supervisor path calls the shared `supervisor::client`/`project_resolver` modules.
 - Rendering uses `pi_tui` components; component-factory overloads are not part of the goal source and were not added.

@@ -18,6 +18,7 @@ use crate::core::output_guard::{is_stdout_taken_over, write_raw_stdout};
 use crate::utils::chalk::Chalk;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, encode_node_utf8};
+use pi_js_compat::node_fs::{decode_node_path, node_fs_dest_error};
 
 pub const MIGRATION_GUIDE_URL: &str =
     "https://github.com/earendil-works/pi-mono/blob/main/packages/coding-agent/CHANGELOG.md#extensions-migration";
@@ -279,10 +280,13 @@ fn migrate_commands_to_prompts(base_dir: &Path, label: &str, output: &dyn Migrat
             true
         }
         Err(error) => {
+            let source = decode_node_path(commands_dir.as_os_str());
+            let destination = decode_node_path(prompts_dir.as_os_str());
+            let message = node_fs_dest_error(&error, "rename", &source, &destination);
             output.line(&chalk.yellow(js_format!(
                 "Warning: Could not migrate {} commands/ to prompts/: {}",
                 label,
-                error.to_string()
+                message
             )));
             false
         }

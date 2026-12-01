@@ -164,6 +164,42 @@ fn cleanup(fixture: &Fixture) -> pi_coding_agent::core::detached_job_cleanup::De
     .expect("cleanup")
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn unreadable_nested_artifact_directory_reports_node_fs_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let fixture = fixture();
+    let directory = fs::canonicalize(persist_artifact(
+        &fixture,
+        "demo",
+        "build",
+        "completed",
+        EXPIRED_AT,
+        Some(8),
+    ))
+    .unwrap();
+    let nested_output = directory.join("output");
+    fs::create_dir(&nested_output).unwrap();
+    fs::set_permissions(&nested_output, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let result = cleanup(&fixture);
+    fs::set_permissions(&nested_output, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let expected = format!(
+        "Could not measure detached artifact directory {}: EACCES: permission denied, scandir '{}'",
+        directory.display(),
+        nested_output.display()
+    );
+    assert_eq!(result.errors, [JsString::from(expected)]);
+    assert!(result.deleted_directories.is_empty());
+    assert_eq!(result.retained_bytes, 0);
+    assert!(directory.join("output.log").is_file());
+}
+
 #[test]
 fn exported_process_references_keep_open_and_deleted_files_like_frozen() {
     use pi_coding_agent::core::detached_job_cleanup::read_linux_process_references;

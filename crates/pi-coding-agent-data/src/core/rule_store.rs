@@ -6,7 +6,7 @@
 
 use crate::utils::paths::node_join;
 use pi_js_compat::js_json::encode_node_utf8;
-use pi_js_compat::node_fs::exists_sync;
+use pi_js_compat::node_fs::{exists_sync, node_fs_error};
 use std::path::Path;
 
 use pi_js_compat::js_json::{JsObject as Map, JsString, JsValue as Value};
@@ -273,9 +273,8 @@ pub fn write_permission_rules(options: &WritePermissionRulesOptions) -> Result<(
         })?;
     }
     let content = update_permission_rules_content(current_content.as_deref(), &permission_rules_value)?;
-    std::fs::write(encode_node_utf8(&settings_path), content).map_err(|error| RuleStoreError {
-        message: error.to_string().into(),
-    })
+    std::fs::write(encode_node_utf8(&settings_path), content)
+        .map_err(|error| RuleStoreError::new(node_fs_error(&error, "open", &settings_path)))
 }
 
 fn resolve_settings_path(options: &WritePermissionRulesOptions) -> JsString {
