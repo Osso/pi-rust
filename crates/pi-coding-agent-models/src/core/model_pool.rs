@@ -409,7 +409,20 @@ fn create_pool_model(name: &str, members: &[Model]) -> Model {
             .fold(f64::INFINITY, f64::min),
         headers: None,
         compat: None,
-        properties: Default::default(),
+        // Frozen `createPoolModel` object literal key order.
+        properties: pi_ai::types::ModelProperties::with_key_order(&[
+            "provider",
+            "id",
+            "name",
+            "api",
+            "baseUrl",
+            "contextWindow",
+            "maxTokens",
+            "input",
+            "reasoning",
+            "thinkingLevelMap",
+            "cost",
+        ]),
     }
 }
 

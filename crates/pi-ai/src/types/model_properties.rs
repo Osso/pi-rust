@@ -42,6 +42,14 @@ impl ModelProperties {
         self.runtime_pool_owner_id = Some(owner_id);
     }
 
+    /// Properties for a model built from an object literal: `keys` is the literal's key order.
+    pub fn with_key_order(keys: &[&str]) -> Self {
+        Self {
+            order: keys.iter().map(|key| JsString::from(*key)).collect(),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn split(object: JsObject, fields: &[&str]) -> (JsObject, Self) {
         let order = object.keys().cloned().collect();
         let (known, extra) = object

@@ -349,6 +349,24 @@ async fn configured_pool_uses_restrictive_metadata_and_member_auth() {
     .await;
 
     let pool = registry.find("pool", "flash").expect("configured pool model");
+    let wire = serde_json::to_value(&pool).unwrap();
+    let keys: Vec<&str> = wire.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        [
+            "provider",
+            "id",
+            "name",
+            "api",
+            "baseUrl",
+            "contextWindow",
+            "maxTokens",
+            "input",
+            "reasoning",
+            "thinkingLevelMap",
+            "cost"
+        ]
+    );
     assert_eq!(pool.name, "Pool flash");
     assert_eq!(pool.provider, "pool");
     assert_eq!(pool.api, "pool");
