@@ -169,7 +169,7 @@ pub fn run_idle_session_archive(
             }
             Err(error) => eprintln!(
                 "Idle session archive failed: {}",
-                encode_node_utf8(&crate::utils::uncaught::format_uncaught(&error))
+                encode_node_utf8(&crate::utils::uncaught::format_console_error(&error))
             ),
         }
     })

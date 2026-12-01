@@ -134,6 +134,18 @@ pub fn format_uncaught(payload: &(dyn Any + Send)) -> JsString {
     js_format!("{}: unknown panic payload", ERROR)
 }
 
+/// Formats an error passed as a separate Node console argument, retaining its properties.
+pub fn format_console_error(error: &pi_ai::request::CallbackError) -> JsString {
+    use pi_js_compat::abort::AbortReason;
+    match error.thrown_value() {
+        AbortReason::Error(native) | AbortReason::DomException(native) => native.console_message(),
+        AbortReason::Value(value) => value
+            .as_string()
+            .cloned()
+            .unwrap_or_else(|| pi_js_compat::node_fs::inspect_console_value(&value)),
+    }
+}
+
 /// Installs the process-level handler: print the error, exit 1 (not 101).
 pub fn install_uncaught_handler() {
     std::panic::set_hook(Box::new(|info| {

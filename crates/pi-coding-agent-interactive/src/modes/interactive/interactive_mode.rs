@@ -7476,8 +7476,9 @@ fn spawn_signal_handlers(mode: &Rc<InteractiveMode>) -> Vec<tokio::task::JoinHan
             let Ok(mut signals) = signal(SignalKind::hangup()) else {
                 return;
             };
-            if signals.recv().await.is_some() {
+            while signals.recv().await.is_some() {
                 kill_tracked_detached_children();
+                let mode = Rc::clone(&mode);
                 tokio::task::spawn_local(async move {
                     mode.restart_from_signal().await;
                 });

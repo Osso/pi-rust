@@ -9,7 +9,7 @@ mod native_execve;
 use std::collections::BTreeMap;
 use std::io;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 #[cfg(target_os = "linux")]
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -37,6 +37,7 @@ const SYSTEMD_USER_ENVIRONMENT_TIMEOUT_MS: u64 = 5_000;
 const LAUNCH_OWNED_ENVIRONMENT_VARIABLES: [&str; 5] = ["PATH", "HOME", "USER", "LOGNAME", "SHELL"];
 
 const BUN_VIRTUAL_ENTRYPOINT_PREFIXES: [&str; 3] = ["/$bunfs/root/", "/~BUN/root/", "/%7EBUN/root/"];
+static PROCESS_EXECUTABLE: OnceLock<Result<JsString, CallbackError>> = OnceLock::new();
 
 /// `SelfRestartRequest`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -635,10 +636,21 @@ fn read_current_environment() -> RestartEnvironment {
         .collect()
 }
 
-fn read_process_executable() -> Result<JsString, CallbackError> {
-    std::env::current_exe()
-        .map(|path| pi_js_compat::node_fs::decode_node_path(path.as_os_str()))
-        .map_err(restart_io_error)
+/// Snapshot Node's `process.execPath` equivalent at process entry, before updates can replace it.
+pub fn capture_process_executable() {
+    PROCESS_EXECUTABLE.get_or_init(|| {
+        std::env::current_exe()
+            .map(|path| pi_js_compat::node_fs::decode_node_path(path.as_os_str()))
+            .map_err(restart_io_error)
+    });
+}
+
+fn process_executable() -> Result<&'static JsString, CallbackError> {
+    PROCESS_EXECUTABLE
+        .get()
+        .ok_or_else(|| CallbackError::new("Process executable path was not captured at startup"))?
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 fn read_process_argv() -> Vec<JsString> {
@@ -663,11 +675,11 @@ async fn exec_self_restart(
     });
     let mut args = vec![argv0];
     args.extend(read_restart_args(dependencies));
-    let executable = read_process_executable()?;
+    let executable = process_executable()?;
     let base_environment = read_current_environment();
     let manager_environment = read_manager_environment(dependencies).await;
     let environment = build_self_restart_env(request, &base_environment, &manager_environment, std::process::id());
-    execve(&executable, &args, &environment)
+    execve(executable, &args, &environment)
 }
 
 /// `restartCurrentProcess` including injectable unexpected-return branches.
@@ -715,11 +727,11 @@ pub async fn spawn_self_restart(
         env: build_self_restart_env(request, &base_environment, &manager_environment, std::process::id()),
         stdio: "inherit",
     };
-    let executable = read_process_executable()?;
+    let executable = process_executable()?;
     let args = read_restart_args(dependencies);
     let child = match &dependencies.spawn {
-        Some(spawn) => spawn(&executable, &args, options)?,
-        None => default_spawn(&executable, &args, options)?,
+        Some(spawn) => spawn(executable, &args, options)?,
+        None => default_spawn(executable, &args, options)?,
     };
     if dependencies.wait_for_exit == Some(false) {
         spawn_unref_child_error_observer(child.exit);

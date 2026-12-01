@@ -13,6 +13,7 @@ use tokio::task::JoinHandle;
 use crate::shared_pty as pty;
 
 const PROMPT: &str = "Hold this turn open";
+const RESTART_NOTICE: &str = "Pi restarted on SIGHUP. Continue the session.";
 const EVENT_TIMEOUT: Duration = Duration::from_secs(20);
 
 struct Fixture {
@@ -387,4 +388,89 @@ async fn sighup_during_a_held_turn_restarts_and_continues_the_interrupted_prompt
     let code = child.wait(EVENT_TIMEOUT);
     assert_eq!(code, 0, "interactive process output:\n{}", child.output());
     provider.server.abort();
+}
+
+#[test]
+fn sighup_execs_the_replacement_at_the_launch_path() {
+    let root = tempfile::tempdir().expect("test root");
+    let fixture = Fixture::create(root.path(), "127.0.0.1:9".parse().unwrap());
+    let binary = Path::new(env!("CARGO_BIN_EXE_pi"));
+    let installed = root.path().join("pi");
+    let update = root.path().join("pi-next");
+    std::fs::copy(binary, &installed).expect("install a private copy of pi");
+    std::os::unix::fs::symlink(binary, &update).expect("stage a new executable at the installed path");
+    let session = seed_restart_session(&fixture);
+    let mut child = pty::spawn(
+        &installed,
+        &["--session", &session],
+        &fixture.environment(),
+        &fixture.work,
+    );
+    child.wait_for("before the executable update", EVENT_TIMEOUT);
+    std::fs::rename(&update, &installed).expect("atomically replace the installed executable");
+
+    let pid = signal_target(&child);
+    rustix::process::kill_process(pid, rustix::process::Signal::HUP).expect("send SIGHUP");
+    child.wait_for(RESTART_NOTICE, EVENT_TIMEOUT);
+    assert_eq!(
+        std::fs::read_link(format!("/proc/{}/exe", child.id())).expect("original PID must still be live"),
+        binary.canonicalize().expect("replacement path")
+    );
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("stop interactive process");
+    assert_eq!(child.wait(EVENT_TIMEOUT), 0, "{}", child.output());
+}
+
+fn seed_restart_session(fixture: &Fixture) -> String {
+    let session = fixture.sessions.join("update.jsonl");
+    let entries = [
+        json!({"type":"session","version":3,"id":"update","timestamp":"2026-11-01T00:00:00.000Z","cwd":fixture.work}),
+        json!({"type":"message","id":"m1","parentId":null,"timestamp":"2026-11-01T00:00:00.000Z",
+            "message":{"role":"user","content":"before the executable update","timestamp":1}}),
+    ];
+    let jsonl: String = entries.iter().map(|entry| format!("{entry}\n")).collect();
+    std::fs::write(&session, jsonl).expect("write the restart transcript");
+    path_string(&session)
+}
+
+fn signal_target(child: &pty::PtyChild) -> rustix::process::Pid {
+    let pid = i32::try_from(child.id()).expect("interactive PID fits i32");
+    rustix::process::Pid::from_raw(pid).expect("interactive process PID")
+}
+
+#[test]
+fn sighup_reloads_an_in_memory_session_twice() {
+    let root = tempfile::tempdir().expect("test root");
+    let fixture = Fixture::create(root.path(), "127.0.0.1:9".parse().unwrap());
+    let mut child = pty::spawn(
+        Path::new(env!("CARGO_BIN_EXE_pi")),
+        &[
+            "--no-session",
+            "--provider",
+            "sighup-fixture",
+            "--model",
+            "fixture-model",
+        ],
+        &fixture.environment(),
+        &fixture.work,
+    );
+    child.wait_for("fixture-model", EVENT_TIMEOUT);
+    let pid = signal_target(&child);
+    rustix::process::kill_process(pid, rustix::process::Signal::HUP).expect("send first SIGHUP");
+    child.wait_for(RESTART_NOTICE, EVENT_TIMEOUT);
+    child.write_input("/session\r");
+    child.wait_for("Session Info", EVENT_TIMEOUT);
+
+    let cursor = child.output().len();
+    rustix::process::kill_process(pid, rustix::process::Signal::HUP).expect("send second SIGHUP");
+    let deadline = std::time::Instant::now() + EVENT_TIMEOUT;
+    while !child.output()[cursor..].contains(RESTART_NOTICE) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "second SIGHUP did not render a new restart notice:\n{}",
+            child.output()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("stop interactive process");
+    assert_eq!(child.wait(EVENT_TIMEOUT), 0, "{}", child.output());
 }

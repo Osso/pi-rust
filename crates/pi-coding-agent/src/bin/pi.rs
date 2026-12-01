@@ -10,6 +10,7 @@ use pi_ai::request::BoxFuture;
 use pi_coding_agent::bundled_extensions::pyrun::detached_runner::run_detached_pyrun_runner;
 use pi_coding_agent::cli_entry::{CliMain, run_cli_entry};
 use pi_coding_agent::core::detached_bash_runner::run_detached_bash_runner;
+use pi_coding_agent::core::self_restart::capture_process_executable;
 use pi_coding_agent::internal_runner::{DetachedRunnerHost, PYRUN_SESSION_PROXY_MODE};
 use pi_coding_agent::main_runner::{MainOptions, console_error, run_main_or_report_error};
 use pi_coding_agent::utils::chalk::Chalk;
@@ -38,6 +39,7 @@ fn exit_code(code: i32) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    capture_process_executable();
     pi_coding_agent::utils::uncaught::install_uncaught_handler();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some(PYRUN_SESSION_PROXY_MODE) {

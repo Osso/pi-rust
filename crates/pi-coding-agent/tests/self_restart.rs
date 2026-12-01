@@ -15,8 +15,9 @@ use pi_coding_agent::core::self_restart::{
     ENV_SELF_RESTART_INTERRUPTED_RUN, ENV_SELF_RESTART_OLD_PID, ENV_SELF_RESTART_PROMPT, ENV_SELF_RESTART_REQUEST,
     ENV_SELF_RESTART_SESSION, RestartEnvironment, SelfRestartDependencies, SelfRestartHandoff, SelfRestartRequest,
     SelfRestartWaitDependencies, append_self_restart_notice, apply_self_restart_request, build_self_restart_env,
-    consume_process_self_restart_request, consume_self_restart_request, get_self_restart_args,
-    parse_systemd_environment, restart_current_process, spawn_self_restart, wait_for_self_restart_parent_exit,
+    capture_process_executable, consume_process_self_restart_request, consume_self_restart_request,
+    get_self_restart_args, parse_systemd_environment, restart_current_process, spawn_self_restart,
+    wait_for_self_restart_parent_exit,
 };
 use pi_coding_agent::core::session_manager::{SessionManager, load_entries_from_file};
 
@@ -427,6 +428,7 @@ fn self_restart_manager_environment_child() {
     let Ok(capture_path) = std::env::var(MANAGER_ENV_CAPTURE) else {
         return;
     };
+    capture_process_executable();
     let capture_path = std::path::PathBuf::from(capture_path);
     let manager_environment = RestartEnvironment::from([
         ("TMPDIR".into(), "/manager/tmp".into()),
@@ -540,6 +542,7 @@ fn self_restart_exec_entry() {
     let Ok(directory) = std::env::var(TEST_EXEC_MARKER) else {
         return;
     };
+    capture_process_executable();
     if std::env::var(ENV_SELF_RESTART_REQUEST).as_deref() == Ok("1") {
         fs::write(
             std::env::var("PI_TEST_ARGV_FILE").unwrap(),
@@ -645,6 +648,7 @@ fn self_restart_delayed_entry() {
 
 #[tokio::test]
 async fn spawns_a_replacement_process_and_waits_for_its_exit() {
+    capture_process_executable();
     let directory = tempfile::tempdir().expect("temp dir");
     let env_file = directory.path().join("spawn-env.txt");
     let dependencies = SelfRestartDependencies {
@@ -676,6 +680,7 @@ async fn spawns_a_replacement_process_and_waits_for_its_exit() {
 
 #[tokio::test]
 async fn can_return_immediately_after_spawning_the_restarted_child() {
+    capture_process_executable();
     let directory = tempfile::tempdir().expect("temp dir");
     let marker = directory.path().join("delayed-marker");
     let dependencies = SelfRestartDependencies {
@@ -792,6 +797,7 @@ fn systemd_environment_failure_probe_child() {
     if !env_probe::in_probe() {
         return;
     }
+    capture_process_executable();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

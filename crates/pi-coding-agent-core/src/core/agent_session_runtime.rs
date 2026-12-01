@@ -193,6 +193,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn default_process_restarter() -> ProcessRestarter {
+    // Embedders construct the runtime without going through the pi binary entry point.
+    crate::core::self_restart::capture_process_executable();
     Arc::new(|options| {
         Box::pin(async move {
             let request = crate::core::self_restart::SelfRestartRequest {

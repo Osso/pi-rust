@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use pi_coding_agent::core::self_restart::{
-    RestartEnvironment, SelfRestartDependencies, SelfRestartRequest, spawn_self_restart,
+    RestartEnvironment, SelfRestartDependencies, SelfRestartRequest, capture_process_executable, spawn_self_restart,
 };
 
 const NON_UNICODE_CHILD: &str = "PI_SELF_RESTART_NON_UNICODE_CHILD";
@@ -31,6 +31,7 @@ fn non_unicode_environment_child() {
     if std::env::var(NON_UNICODE_CHILD).is_err() {
         return;
     }
+    capture_process_executable();
     if std::env::var("PI_SELF_RESTART_REQUEST").as_deref() == Ok("1") {
         assert_eq!(std::env::var("PI_SELF_RESTART_NON_UNICODE_VALUE").unwrap(), "\u{fffd}");
         return;
