@@ -1,5 +1,7 @@
 //! Actual-source child-process boundaries for the private package-manager methods.
 
+use std::path::Path;
+
 use super::*;
 #[path = "../../../pi-coding-agent/tests/support/executable_script.rs"]
 mod executable_script;
