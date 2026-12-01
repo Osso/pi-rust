@@ -1633,6 +1633,80 @@ async fn package_progress_precedes_the_package_manager_output() {
     }
 }
 
+#[test]
+fn initial_git_install_keeps_the_checkout_after_bad_ref() {
+    let fixture = fixture(&source_lock());
+    let remote = fixture.work.join("remote");
+    std::fs::create_dir(&remote).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git").current_dir(&remote).args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "--initial-branch=main"]);
+    std::fs::write(remote.join("ext.ts"), "initial extension\n").unwrap();
+    git(&["add", "ext.ts"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        "initial",
+    ]);
+
+    let source = "https://github.com/acme/pi-demo";
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command
+        .args(["install", &format!("{source}@v10"), "--approve"])
+        .current_dir(&fixture.work)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", format!("url.file://{}.insteadOf", remote.display()))
+        .env("GIT_CONFIG_VALUE_0", source)
+        .env("GIT_ALLOW_PROTOCOL", "file");
+    let output = run(&mut command, &environment(&fixture, &fixture.package_dir));
+    assert_eq!(output.code, 1, "{}", output.stderr);
+    assert!(
+        output.stderr.ends_with("Error: git checkout v10 failed with code 1\n"),
+        "{}",
+        output.stderr
+    );
+
+    let checkout = fixture.agent_dir.join("git/github.com/acme/pi-demo");
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("ext.ts")).unwrap(),
+        "initial extension\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(checkout.join(".git/HEAD")).unwrap(),
+        "ref: refs/heads/main\n"
+    );
+    let list = run_rust(&fixture, &["list", "--approve"]);
+    assert_eq!(list.code, 0, "{}", list.stderr);
+    assert_eq!(list.stdout, "No packages installed.\n");
+}
+
+#[test]
+fn install_accepts_an_empty_trailing_argument() {
+    let fixture = fixture(&source_lock());
+    std::fs::create_dir(fixture.work.join("my-extension")).unwrap();
+
+    let output = run_rust(&fixture, &["install", "./my-extension", "", "--approve"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert!(output.stderr.is_empty(), "{}", output.stderr);
+    assert_eq!(
+        output.stdout,
+        "Installing ./my-extension...\nInstalled ./my-extension\n"
+    );
+    let settings = std::fs::read(fixture.agent_dir.join("settings.json")).unwrap();
+    let settings: Value = serde_json::from_slice(&settings).unwrap();
+    assert_eq!(settings["packages"], serde_json::json!(["../work/my-extension"]));
+}
+
 /// `pi install` records the package in settings.json before the process exits (frozen Node keeps
 /// running until the queued settings write finishes). The write used to race process exit and was
 /// lost in about a third of runs, so repeat the install.

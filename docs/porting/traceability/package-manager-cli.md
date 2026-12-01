@@ -48,3 +48,5 @@ Frozen `config` ignores non-trust arguments, including help/local tokens; this i
 Bug hunt 2026-11-30 (VERIFIED with the debug binary: 5 of 15 runs lost the write): `pi install`/`remove`/`update` queued the settings write on the detached drain worker, and the process could exit first, losing the package entry. Package commands now flush the settings queue before returning. Proof: `install_persists_the_package_before_exit`.
 
 Bug-hunt fix (w46/w47): package progress, warnings, extension-update completion, and self-update notes/announcements write to their frozen streams before subsequent operations; colored progress retains the newline inside `chalk.dim`. Proof: `main_process::package_progress_precedes_the_package_manager_output` and existing self-update boundary tests.
+
+Bug-hunt fix (w97, `0da55c1d3`): parsing retains the first extra argument, but validation reports it only when it is nonempty (TS :280–285, :606–611). Proof: `main_process::install_accepts_an_empty_trailing_argument` checks exit status, output and saved settings.

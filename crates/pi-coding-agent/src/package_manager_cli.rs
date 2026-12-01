@@ -476,7 +476,7 @@ pub fn handle_package_command(args: &[JsString]) -> Option<CommandOutcome> {
         outcome.exit_code = Some(1);
         return Some(outcome);
     }
-    if let Some(invalid_argument) = &options.invalid_argument {
+    if let Some(invalid_argument) = options.invalid_argument.as_ref().filter(|arg| !arg.is_empty()) {
         outcome
             .stderr
             .push(chalk_stderr.red(&pi_js_compat::js_format!("Unexpected argument {}.", invalid_argument)));

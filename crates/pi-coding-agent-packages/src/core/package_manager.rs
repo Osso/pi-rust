@@ -532,13 +532,20 @@ fn resolve_input(input: &JsString, base_dir: &JsString) -> Result<JsString, Pack
 
 /// `getExtensionTempFolder`.
 pub fn get_extension_temp_folder(agent_dir: &JsString) -> Result<JsString, PackageManagerError> {
-    let temp_folder = node_join(node_join(agent_dir, "tmp"), "extensions");
-    std::fs::create_dir_all(encode_node_utf8(&temp_folder))?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(encode_node_utf8(&temp_folder), std::fs::Permissions::from_mode(0o700))?;
-    }
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    #[cfg(unix)]
+    const PRIVATE_MODE: u32 = 0o700;
+
+    let temp_folder = node_join(node_join(agent_dir, "tmp"), "extensions");
+    let path = encode_node_utf8(&temp_folder);
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(PRIVATE_MODE);
+    builder.create(&path)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(PRIVATE_MODE))?;
     Ok(temp_folder)
 }
 
@@ -2474,40 +2481,29 @@ impl DefaultPackageManager {
                 .ensure_git_ref(&target_dir, &target.fetch_args, &target.reference)
                 .await;
         }
-        let git_root = self.get_git_install_root(scope)?;
-        if let Some(git_root) = &git_root {
-            self.ensure_git_ignore(git_root)?;
+        if let Some(git_root) = self.get_git_install_root(scope)? {
+            self.ensure_git_ignore(&git_root)?;
         }
         std::fs::create_dir_all(encode_node_utf8(&node_dirname(&target_dir)))?;
 
-        let result = async {
+        self.run_command(
+            &"git".into(),
+            &[JsString::from("clone"), source.repo.clone(), target_dir.clone()],
+            None,
+        )
+        .await?;
+        if let Some(reference) = &source.reference {
             self.run_command(
                 &"git".into(),
-                &[JsString::from("clone"), source.repo.clone(), target_dir.clone()],
-                None,
+                &[JsString::from("checkout"), reference.clone()],
+                Some(&target_dir),
             )
             .await?;
-            if let Some(reference) = &source.reference {
-                self.run_command(
-                    &"git".into(),
-                    &[JsString::from("checkout"), reference.clone()],
-                    Some(&target_dir),
-                )
-                .await?;
-            }
-            let package_json_path = node_join(&target_dir, "package.json");
-            if exists_sync(&package_json_path) {
-                let args = self.get_git_dependency_install_args();
-                self.run_npm_command(&args, Some(&target_dir)).await?;
-            }
-            Ok(())
         }
-        .await;
-
-        if let Err(error) = result {
-            remove_dir_all_if_exists(&target_dir);
-            self.prune_empty_git_parents(&target_dir, git_root.as_ref());
-            return Err(error);
+        let package_json_path = node_join(&target_dir, "package.json");
+        if exists_sync(&package_json_path) {
+            let args = self.get_git_dependency_install_args();
+            self.run_npm_command(&args, Some(&target_dir)).await?;
         }
         Ok(())
     }
@@ -2676,7 +2672,8 @@ impl DefaultPackageManager {
             std::fs::write(
                 encode_node_utf8(&package_json_path),
                 js_json::stringify_lossless_pretty(&package_json),
-            )?;
+            )
+            .map_err(|error| NativeNodeError::from(node_fs_error_record(&error, "open", &package_json_path)))?;
         }
         Ok(())
     }
@@ -2730,21 +2727,21 @@ impl DefaultPackageManager {
         Ok(root)
     }
 
-    fn get_pnpm_global_package_path(&self, package_name: &JsString) -> Option<JsString> {
-        if self.get_package_manager_name().ok()? != "pnpm" {
-            return None;
+    fn get_pnpm_global_package_path(&self, package_name: &JsString) -> Result<Option<JsString>, PackageManagerError> {
+        if self.get_package_manager_name()? != "pnpm" {
+            return Ok(None);
         }
-        let output = self
-            .run_npm_command_sync(&[
-                JsString::from("list"),
-                JsString::from("-g"),
-                JsString::from("--depth"),
-                JsString::from("0"),
-                JsString::from("--json"),
-            ])
-            .ok()?;
-        let entries: JsValue = js_json::parse_lossless(&output).ok()?;
-        for entry in entries.as_array()? {
+        let output = self.run_npm_command_sync(&[
+            JsString::from("list"),
+            JsString::from("-g"),
+            JsString::from("--depth"),
+            JsString::from("0"),
+            JsString::from("--json"),
+        ])?;
+        let Ok(JsValue::Array(ref entries)) = js_json::parse_lossless(&output) else {
+            return Ok(None);
+        };
+        for entry in entries {
             let path = entry
                 .get("dependencies")
                 .and_then(JsValue::as_object)
@@ -2752,10 +2749,10 @@ impl DefaultPackageManager {
                 .and_then(|dependency| dependency.get("path"))
                 .and_then(JsValue::as_string);
             if let Some(path) = path {
-                return Some(path.to_owned());
+                return Ok(Some(path.to_owned()));
             }
         }
-        None
+        Ok(None)
     }
 
     fn get_managed_npm_install_path(
@@ -2782,7 +2779,8 @@ impl DefaultPackageManager {
     }
 
     fn get_legacy_global_npm_install_path(&self, source: &NpmSource) -> Option<JsString> {
-        self.get_pnpm_global_package_path(&source.name).or_else(|| {
+        let pnpm_path = self.get_pnpm_global_package_path(&source.name).ok()?;
+        pnpm_path.or_else(|| {
             self.get_global_npm_root()
                 .ok()
                 .map(|root| node_join(&root, &source.name))
@@ -3413,10 +3411,6 @@ fn add_resource(map: &mut ResourceMap, path: &JsString, metadata: PathMetadata, 
         return;
     }
     map.push((path.to_owned(), ResourceEntry { metadata, enabled }));
-}
-
-fn remove_dir_all_if_exists(path: &JsString) {
-    let _ = std::fs::remove_dir_all(encode_node_utf8(path));
 }
 
 fn package_manager_basename(command: &JsString) -> JsString {

@@ -140,7 +140,9 @@ tests can use in-memory fakes.
 
 - Environment forwarding uses shared `process_env`, with capture overrides and frozen Linux empty-env restoration. Native environment names retain the established scalar domain.
 - `stdio` takeover duplicates fd2 on POSIX (including its shared offset) and ignores stdin; ordinary commands inherit all three descriptors. Non-POSIX behavior remains the approved platform gap. Async spawn failures use shared Node records with exact deferred executable/argv fields versus bare synchronous libuv syscall failures.
-- Manifest glob traversal now consumes path segments with the shared minimatch literal/brace/matcher authority: explicit hidden/parent/absolute paths, globstar/parent, escapes, duplicate brace matches, directory-only suffixes and one-symlink globstar behavior match actual source. Filesystem enumeration now follows the raw-byte Node readdir order described above.
+- Manifest glob traversal uses the shared minimatch literal, brace and matcher logic. The pinned-source tests cover explicit hidden, parent and absolute paths, escapes, duplicate brace matches, directory-only suffixes and some symlink patterns.
+- Gap (w97 #1): Manifest glob traversal uses sorted directory entries, not the pinned `glob`/`path-scurry` walk order. This can change which skill wins a same-name collision.
+- Gap (w97 #2): Rust can recurse into nested directories through a symlink with a non-leading `**`. The pinned TypeScript glob consumes `**` at that symlink and can omit those nested matches.
 - `minimatch` comes from `pi_js_compat` with default options, matching the
   TypeScript call sites.
 - Semver uses the native strict/default [node-semver7.8.0 port](package-manager-semver.md), not the Rust semver crate or a reduced supported-forms approximation.
@@ -236,3 +238,10 @@ VERIFIED (2026-11-26): source commit `ff3e14a9e` ignores direct Markdown files i
 Bug hunt 2026-11-29: `remove_git` propagates install-path and checkout deletion errors (frozen `rmSync(..., {force:true})` throws for anything but absence), so settings keep the package. Proof: `remove_fails_when_the_checkout_cannot_be_deleted`.
 
 Bug hunt 2026-11-29: manifest entries use Node `resolve(dir, entry)`. Absolute extension entries stay absolute, and `~` is a literal segment (no trim or home expansion). Proof: `manifest_entries_resolve_like_node_path_resolve`.
+
+## W97 — `0da55c1d3`
+
+- A failed pnpm global list stops legacy lookup before `root -g`; a successful list with no usable result still permits it (TS :1922–1947, :1960–1966). Proof: `failed_pnpm_global_list_does_not_use_the_global_root`.
+- Initial Git install errors leave any completed checkout on disk without registering the package (TS :1762–1786). Proof: `initial_git_install_keeps_the_checkout_after_bad_ref`.
+- A failed managed `package.json` write uses the same Node `open` error as `.gitignore`, with the manifest path (TS :1871–1881). Proof: `readonly_npm_directory_reports_the_manifest_open_error`.
+- Temporary extension setup requests mode `0700` for missing ancestors and sets the leaf to `0700` without changing an existing parent (TS :228–232). Proof: `temporary_extension_folders_use_private_creation_modes`.
