@@ -8,12 +8,15 @@
 use crate::modes::interactive::login_options::LoginAuthType;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::future::poll_fn;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
@@ -1857,8 +1860,7 @@ async fn drive_autocomplete(editor: Rc<RefCell<dyn EditorComponent>>) {
     std::future::poll_fn(|cx| editor.borrow_mut().poll_autocomplete_request(cx)).await;
 }
 
-/// Callback receiving submitted main-loop input.
-pub type InputCallback = Rc<dyn Fn(JsString)>;
+type EditorSubmitCallback = Pin<Box<dyn Future<Output = ()>>>;
 
 /// `InteractiveModeOptions`.
 pub type SteerMultiAgent =
@@ -3148,7 +3150,10 @@ pub struct InteractiveMode {
     keybindings: KeybindingsManager,
     version: JsString,
     is_initialized: Cell<bool>,
-    actions: RefCell<std::collections::VecDeque<ModeAction>>,
+    actions: RefCell<VecDeque<ModeAction>>,
+    editor_submit_callbacks: RefCell<Vec<EditorSubmitCallback>>,
+    pending_user_inputs: RefCell<VecDeque<JsString>>,
+    user_input_available: tokio::sync::Notify,
     events: RefCell<Option<tokio::sync::mpsc::UnboundedSender<AgentSessionEvent>>>,
     ui_requests: RefCell<Option<std::sync::mpsc::Receiver<UiRequest>>>,
     ui_sender: std::sync::mpsc::Sender<UiRequest>,
@@ -3163,7 +3168,6 @@ pub struct InteractiveMode {
     is_bash_mode: Cell<bool>,
     pending_tools: RefCell<PendingToolComponents>,
     extension_editor_dialogs: RefCell<Vec<ExtensionEditorDialog>>,
-    on_input_callback: RefCell<Option<InputCallback>>,
     loading_animation: RefCell<Option<ComponentRef>>,
     now_millis: RefCell<Rc<dyn Fn() -> f64>>,
     compaction_queued_messages: RefCell<Vec<CompactionQueuedMessage>>,
@@ -3442,7 +3446,10 @@ impl InteractiveMode {
             keybindings: view.keybindings,
             version: crate::config::package_config().version.clone(),
             is_initialized: Cell::new(false),
-            actions: RefCell::new(std::collections::VecDeque::new()),
+            actions: RefCell::new(VecDeque::new()),
+            editor_submit_callbacks: RefCell::default(),
+            pending_user_inputs: RefCell::default(),
+            user_input_available: tokio::sync::Notify::new(),
             events: RefCell::new(None),
             ui_requests: RefCell::new(Some(ui_receiver)),
             ui_sender,
@@ -3457,7 +3464,6 @@ impl InteractiveMode {
             is_bash_mode: Cell::new(false),
             pending_tools: RefCell::new(IndexMap::new()),
             extension_editor_dialogs: RefCell::new(Vec::new()),
-            on_input_callback: RefCell::new(None),
             loading_animation: RefCell::new(None),
             now_millis: RefCell::new(Rc::new(js_now_millis)),
             compaction_queued_messages: RefCell::new(Vec::new()),
@@ -8204,9 +8210,9 @@ impl InteractiveMode {
         self.schedule_anthropic_subscription_auth_warning(None);
         self.process_control_message().await?;
 
-        // Drive terminal events while one task awaits the startup prompts in order.
+        // The terminal can accept input while the single consumer awaits startup and later turns.
         let mode = Rc::clone(&self);
-        tokio::task::spawn_local(async move { mode.submit_startup_prompts().await });
+        let input_consumer = tokio::task::spawn_local(async move { mode.consume_user_inputs().await });
 
         loop {
             tokio::select! {
@@ -8214,6 +8220,7 @@ impl InteractiveMode {
                     self.handle_event(event).await;
                 }
                 _ = self.drive_editor_autocomplete() => {}
+                () = poll_fn(|cx| self.poll_editor_submit_callbacks(cx)) => {}
                 _ = tokio::time::sleep(self.next_timer_poll_delay()) => {}
             }
             self.ui
@@ -8238,8 +8245,31 @@ impl InteractiveMode {
             }
         }
 
+        self.editor_submit_callbacks.borrow_mut().clear();
         self.shutdown().await;
+        input_consumer.abort();
         Ok(())
+    }
+
+    async fn consume_user_inputs(&self) {
+        self.submit_startup_prompts().await;
+        loop {
+            let text = self.get_user_input().await;
+            if self.shutdown_requested.get() || self.is_shutting_down.load(Ordering::SeqCst) {
+                return;
+            }
+            self.submit_main_loop_input(&text).await;
+        }
+    }
+
+    /// Frozen `getUserInput`: take the oldest input or wait for the editor to submit one.
+    async fn get_user_input(&self) -> JsString {
+        loop {
+            if let Some(text) = self.pending_user_inputs.borrow_mut().pop_front() {
+                return text;
+            }
+            self.user_input_available.notified().await;
+        }
     }
 
     async fn submit_startup_prompts(&self) {
@@ -8313,22 +8343,42 @@ impl InteractiveMode {
             let Some(action) = action else {
                 return;
             };
-            if let Some(started) = self.dispatch_action(action) {
-                started.await.unwrap_or_else(|_| {
-                    crate::utils::uncaught::throw_callback_uncaught(CallbackError::new(
-                        "Queued mode action stopped before startup",
-                    ))
-                });
-            }
+            self.dispatch_action(action).await;
         }
     }
 
-    fn dispatch_action(self: &Rc<Self>, action: ModeAction) -> Option<tokio::sync::oneshot::Receiver<()>> {
+    async fn start_editor_submit_callback(self: &Rc<Self>, text: JsString) {
         let mode = Rc::clone(self);
-        match action {
-            ModeAction::Submit(text) => Some(spawn_mode_action(async move {
-                mode.report_async_action_failure(mode.submit(text).await);
-            })),
+        let mut callback: EditorSubmitCallback = Box::pin(async move {
+            let result = Box::pin(mode.submit(text)).await;
+            mode.report_async_action_failure(result);
+        });
+        // Run the synchronous part before the next key. Only immediate routes can suspend here;
+        // ordinary idle input has already been queued when its callback returns.
+        let first_poll = poll_fn(|cx| Poll::Ready(callback.as_mut().poll(cx))).await;
+        if first_poll.is_pending() {
+            self.editor_submit_callbacks.borrow_mut().push(callback);
+        }
+    }
+
+    fn poll_editor_submit_callbacks(&self, cx: &mut std::task::Context<'_>) -> Poll<()> {
+        let mut callbacks = self.editor_submit_callbacks.borrow_mut();
+        let before = callbacks.len();
+        callbacks.retain_mut(|callback| callback.as_mut().poll(cx).is_pending());
+        if callbacks.len() < before {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+
+    async fn dispatch_action(self: &Rc<Self>, action: ModeAction) {
+        let mode = Rc::clone(self);
+        let started = match action {
+            ModeAction::Submit(text) => {
+                self.start_editor_submit_callback(text).await;
+                None
+            }
             ModeAction::ExternalEditor => Some(spawn_mode_action(async move {
                 mode.report_async_action_failure(mode.handle_open_external_editor().await);
             })),
@@ -8357,6 +8407,13 @@ impl InteractiveMode {
                     .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
                 None
             }
+        };
+        if let Some(started) = started {
+            started.await.unwrap_or_else(|_| {
+                crate::utils::uncaught::throw_callback_uncaught(CallbackError::new(
+                    "Queued mode action stopped before startup",
+                ))
+            });
         }
     }
 
@@ -8457,11 +8514,8 @@ impl InteractiveMode {
         }
 
         self.flush_pending_bash_components();
-        if let Some(callback) = self.on_input_callback.borrow().clone() {
-            callback(text);
-            return Ok(());
-        }
-        self.submit_main_loop_input(&text).await;
+        self.pending_user_inputs.borrow_mut().push_back(text);
+        self.user_input_available.notify_one();
         Ok(())
     }
 
@@ -14233,6 +14287,7 @@ mod ui_tests {
     };
     use crate::core::agent_session_services::AgentSessionServices;
     use crate::core::auth_storage::AuthStorage;
+    use crate::core::extensions::InputEventResult;
     use crate::core::model_registry::ModelRegistry;
     use crate::core::resource_loader::StaticResourceLoader;
     use crate::core::session_manager::SessionManager;
@@ -15756,6 +15811,7 @@ mod ui_tests {
             }
             mode.handle_ui_requests().await;
             mode.drain_actions().await;
+            let _ = poll_fn(|cx| Poll::Ready(mode.poll_editor_submit_callbacks(cx))).await;
             tokio::time::sleep(Duration::from_millis(5)).await;
             let output = terminal.borrow().output();
             if predicate(&output) {
@@ -15779,6 +15835,23 @@ mod ui_tests {
     }
 
     async fn start(mode: &Rc<InteractiveMode>) -> tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent> {
+        let events = start_ui(mode).await;
+        let consumer = Rc::clone(mode);
+        tokio::task::spawn_local(async move { consumer.consume_user_inputs().await });
+        events
+    }
+
+    async fn take_test_user_input(mode: &InteractiveMode) -> JsString {
+        tokio::time::timeout(Duration::from_secs(5), mode.get_user_input())
+            .await
+            .expect("editor input is ready for the consumer")
+    }
+
+    fn take_test_user_inputs(mode: &InteractiveMode) -> Vec<JsString> {
+        mode.pending_user_inputs.borrow_mut().drain(..).collect()
+    }
+
+    async fn start_ui(mode: &Rc<InteractiveMode>) -> tokio::sync::mpsc::UnboundedReceiver<AgentSessionEvent> {
         mode.bind_callbacks();
         let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
         *mode.events.borrow_mut() = Some(sender);
@@ -18626,10 +18699,7 @@ mod ui_tests {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let (mode, _terminal, _faux, _temp) = build_mode().await;
-                let _events = start(&mode).await;
-                let prompts = Rc::new(RefCell::new(Vec::<JsString>::new()));
-                let observed = Rc::clone(&prompts);
-                *mode.on_input_callback.borrow_mut() = Some(Rc::new(move |text| observed.borrow_mut().push(text)));
+                let _events = start_ui(&mode).await;
 
                 mode.submit(JsString::from("/name\nRelease notes")).await.unwrap();
                 assert_eq!(
@@ -18655,7 +18725,7 @@ mod ui_tests {
                 );
 
                 mode.submit(JsString::from("/example\targs")).await.unwrap();
-                assert_eq!(*prompts.borrow(), vec![JsString::from("/example\targs")]);
+                assert_eq!(take_test_user_inputs(&mode), vec![JsString::from("/example\targs")]);
                 mode.stop().unwrap();
             })
             .await;
@@ -18698,7 +18768,7 @@ mod ui_tests {
                 let expected = source.request(&serde_json::json!({"inputs":inputs}));
                 assert_eq!(expected["ok"], true, "{expected}");
                 let (mode, _terminal, faux, _temp) = build_mode().await;
-                let _events = start(&mode).await;
+                let _events = start_ui(&mode).await;
                 let session_id = mode.session().session_manager().get_session_id().to_owned();
                 let mut frames = Vec::new();
                 for text in &inputs {
@@ -18708,6 +18778,8 @@ mod ui_tests {
                     mode.session().agent().wait_for_idle().await;
                     assert!(!mode.session().is_compacting());
                     mode.submit(text.into()).await.unwrap();
+                    let input = take_test_user_input(&mode).await;
+                    mode.submit_main_loop_input(&input).await;
                     mode.session().agent().wait_for_idle().await;
                     let accepted = mode
                         .session()
@@ -18785,11 +18857,8 @@ mod ui_tests {
                 ]);
                 for text in inputs {
                     let (mode, _terminal, _faux, _temp) = build_mode().await;
-                    let _events = start(&mode).await;
+                    let _events = start_ui(&mode).await;
                     let session_id = mode.session().session_manager().get_session_id().to_owned();
-                    let prompts = Rc::new(RefCell::new(Vec::<JsString>::new()));
-                    let observed = prompts.clone();
-                    *mode.on_input_callback.borrow_mut() = Some(Rc::new(move |text| observed.borrow_mut().push(text)));
                     let expected = source.request(&serde_json::json!({"text":text}));
                     assert_eq!(expected["ok"], true, "{expected}");
                     assert_eq!(
@@ -18798,7 +18867,11 @@ mod ui_tests {
                         "frozen must submit literal text"
                     );
                     mode.submit(JsString::from(&text)).await.unwrap();
-                    assert_eq!(serde_json::json!(*prompts.borrow()), expected["prompts"], "{text}");
+                    assert_eq!(
+                        serde_json::json!(take_test_user_inputs(&mode)),
+                        expected["prompts"],
+                        "{text}"
+                    );
                     assert_eq!(mode.session().session_manager().get_session_id(), &session_id, "{text}");
                     mode.stop().unwrap();
                 }
@@ -20978,28 +21051,34 @@ mod ui_tests {
             .await;
     }
 
-    async fn blocked_prompt_input_loader(
+    async fn gated_input_loader(
         prompt: &'static str,
-        started: Arc<tokio::sync::Notify>,
-        release: Arc<tokio::sync::Notify>,
+        started: &Arc<tokio::sync::Notify>,
+        release: &Arc<tokio::sync::Notify>,
+        input_result: InputEventResult,
     ) -> Arc<StaticResourceLoader> {
-        use crate::core::extensions::{ExtensionContext, ExtensionFactory, InputEvent, InputEventResult};
+        use crate::core::extensions::{ExtensionContext, ExtensionFactory, InputEvent};
 
+        let started = Arc::clone(started);
+        let release = Arc::clone(release);
         let factory: ExtensionFactory = Arc::new(move |api| {
             let started = Arc::clone(&started);
             let release = Arc::clone(&release);
+            let input_result = input_result.clone();
             api.on_input(
                 move |event: InputEvent,
                       _: ExtensionContext|
                       -> BoxFuture<'static, Result<Option<InputEventResult>, HandlerError>> {
                     let started = Arc::clone(&started);
                     let release = Arc::clone(&release);
+                    let input_result = input_result.clone();
                     Box::pin(async move {
-                        if event.text == prompt {
-                            started.notify_one();
-                            release.notified().await;
+                        if event.text != prompt {
+                            return Ok(Some(InputEventResult::Continue));
                         }
-                        Ok(Some(InputEventResult::Continue))
+                        started.notify_one();
+                        release.notified().await;
+                        Ok(Some(input_result))
                     })
                 },
             )
@@ -21033,8 +21112,8 @@ mod ui_tests {
                 const QUEUED_PROMPT: &str = "Queued during branch summary";
                 let input_started = Arc::new(tokio::sync::Notify::new());
                 let release_input = Arc::new(tokio::sync::Notify::new());
-                let loader =
-                    blocked_prompt_input_loader(QUEUED_PROMPT, input_started.clone(), release_input.clone()).await;
+                let input_result = InputEventResult::Continue;
+                let loader = gated_input_loader(QUEUED_PROMPT, &input_started, &release_input, input_result).await;
                 let (mode, terminal, faux, _temp) = build_mode_with_loader(loader, None).await;
                 let mut events = start(&mode).await;
                 let session = mode.session();
@@ -25690,6 +25769,8 @@ mod ui_tests {
                     crate::core::multi_agent_store::AgentViewSelectionResult::Ok(_)
                 ));
                 mode.submit("/madeup".into()).await.unwrap();
+                let input = take_test_user_input(&mode).await;
+                mode.submit_main_loop_input(&input).await;
                 assert!(steered.lock().unwrap().is_empty());
                 assert!(
                     chat_text(&mode).contains("Unknown slash command: /madeup"),
