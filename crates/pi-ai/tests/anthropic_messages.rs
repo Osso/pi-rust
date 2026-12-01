@@ -1,12 +1,16 @@
 use crate::shared_anthropic as support;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use pi_ai::api::anthropic_messages::stream;
+use pi_ai::request::{ProviderRequestOptions, StreamOptions};
 use pi_ai::types::{AssistantContent, Model, StopReason};
 use pi_js_compat::abort::AbortSignal;
 use serde_json::{Value, json};
 use support::*;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::net::TcpListener;
 
 fn model(provider: &str, id: &str, compat: Option<Value>) -> Value {
     let mut value = json!({
@@ -803,6 +807,47 @@ async fn retries_retryable_statuses_and_reports_final_http_error() {
     assert_eq!(
         result["errorMessage"],
         json!(r#"400 {"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: too large"}}"#)
+    );
+}
+
+#[tokio::test]
+async fn aborting_before_response_headers_emits_sdk_error_message() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    let mut model = model("anthropic", "claude-haiku-4-5", None);
+    model["baseUrl"] = json!(format!("http://{address}"));
+    let model = serde_json::from_value(model).expect("model");
+    let context = serde_json::from_value(context(json!([user(json!("hi"))]), None, None)).expect("context");
+    let controller = pi_js_compat::abort::AbortController::new();
+    let options = StreamOptions {
+        request: ProviderRequestOptions {
+            api_key: Some("test-key".into()),
+            signal: Some(controller.signal()),
+            ..ProviderRequestOptions::default()
+        },
+        ..StreamOptions::default()
+    };
+    let stream = stream(model, context, options);
+
+    let (events, result) = tokio::time::timeout(Duration::from_secs(5), async {
+        let (socket, _) = listener.accept().await.expect("accept request");
+        let mut request = BufReader::new(socket);
+        let mut request_line = String::new();
+        request.read_line(&mut request_line).await.expect("read request line");
+        assert_eq!(request_line, "POST /v1/messages HTTP/1.1\r\n");
+        // Hold the connection open without writing response headers.
+        controller.abort(None);
+        collect(stream).await
+    })
+    .await
+    .expect("request must reach the server and finish after abort");
+
+    let result = message_json(&result);
+    assert_eq!(result["stopReason"], json!("aborted"));
+    assert_eq!(result["errorMessage"], json!("Request was aborted."));
+    assert_eq!(
+        events_json(&events),
+        vec![json!({"type": "error", "reason": "aborted", "error": result})]
     );
 }
 
