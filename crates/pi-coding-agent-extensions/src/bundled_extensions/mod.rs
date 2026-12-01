@@ -296,8 +296,7 @@ pub fn agents_extension_factories(options: &MultiAgentExtensionOptions) -> Vec<(
 
     let core_options = shared.clone();
     let core: ExtensionFactory = Arc::new(move |pi| {
-        let options = core_options.clone();
-        let result = agents_core::registration::register_agents_core_tools(pi, &options);
+        let result = agents_core::agents_core_extension(pi, &core_options);
         Box::pin(async move { result })
     });
 

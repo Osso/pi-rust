@@ -844,6 +844,12 @@ async fn live_effective_results_and_effort_literals_match_frozen_session() {
         .await
         {
             Ok(result) => {
+                let details = result.details.as_ref().expect("successful tool result details");
+                assert_eq!(
+                    json::stringify_lossless(details),
+                    json::stringify_lossless(&expected["result"]["details"]),
+                    "serialized details for {params:?}"
+                );
                 json!({"result":result,"selected":fixture.store.get_selected_agent_id(), "model":fixture.store.get_agent(&JsString::from("child")).unwrap().model})
             }
             Err(error) => json!({"error":error.message,"selected":fixture.store.get_selected_agent_id()}),

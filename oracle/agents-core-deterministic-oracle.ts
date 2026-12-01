@@ -286,6 +286,18 @@ function loadFrozenModule<T>(file: string, privateExports: string[]): T {
 	return module.exports as T;
 }
 
+function loadFirstPartyRegistration(sourceRoot: string): Api["registerAllTools"] {
+	type FactoryModule = { default: Api["registerAllTools"] };
+	const core = loadFrozenModule<FactoryModule>(`${sourceRoot}/index.ts`, []);
+	const viewer = loadFrozenModule<FactoryModule>(resolve(sourceRoot, "../../agent-viewer/src/index.ts"), []);
+	const mailbox = loadFrozenModule<FactoryModule>(resolve(sourceRoot, "../../agents-mailbox/src/index.ts"), []);
+	return (pi, options) => {
+		core.default(pi, options);
+		viewer.default(pi, options);
+		mailbox.default(pi, options);
+	};
+}
+
 async function main(): Promise<void> {
 	const sourceRoot = resolve(readSourceModulePath());
 	const runtime = loadFrozenModule<{
@@ -293,7 +305,6 @@ async function main(): Promise<void> {
 		listAgents: Api["listAgents"];
 		registerAgentsCoreTools: Api["registerAgentsCoreTools"];
 		assertNoWaitAgentsParams: Api["assertNoWaitAgentsParams"];
-		default: Api["registerAllTools"];
 	}>(`${sourceRoot}/runtime.ts`, ["isInFlightLifecycle", "listAgents", "assertNoWaitAgentsParams"]);
 	const messaging = loadFrozenModule<{
 		emptyAgent: Api["emptyAgent"];
@@ -310,9 +321,6 @@ async function main(): Promise<void> {
 		`${sourceRoot}/session-factories.ts`,
 		[],
 	);
-	const renameTool = loadFrozenModule<{ registerRenameAgentTool(pi: unknown): void }>(
-		`${sourceRoot}/agent-name-tool.ts`, [],
-	);
 	const viewer = loadFrozenModule<Pick<Api, "agentViewer">>(
 		resolve(sourceRoot, "../../agent-viewer/src/runtime.ts"), ["agentViewer"],
 	);
@@ -327,10 +335,7 @@ async function main(): Promise<void> {
 		listAgents: runtime.listAgents,
 		agentViewer: viewer.agentViewer,
 		registerAgentsCoreTools: runtime.registerAgentsCoreTools,
-		registerAllTools: (pi, options) => {
-			runtime.default(pi, options);
-			renameTool.registerRenameAgentTool(pi);
-		},
+		registerAllTools: loadFirstPartyRegistration(sourceRoot),
 		assertNoWaitAgentsParams: runtime.assertNoWaitAgentsParams,
 	});
 }

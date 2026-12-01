@@ -1,5 +1,9 @@
 # agent-model-tool.ts
 
+## Common pin `0da55c1d3` — serialized result details
+
+`setAgentModel` emits `agentId`, optional `provider` and `modelId`, then `thinkingLevel`. The agent loop carries these ordered details into the session JSONL without reordering. `set_agent_model::live_effective_results_and_effort_literals_match_frozen_session` compares the exact serialized details from the Rust tool and the frozen TypeScript tool on live child sessions.
+
 Re-pin audit for `258073c32`: the delta from `4f9e6f8a4` changes formatting only. No source branch or runtime contract changed; the proof below remains applicable.
 
 ## Current lane closure — 2026-10-25
