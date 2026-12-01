@@ -4,13 +4,11 @@ use std::rc::Rc;
 
 use pi_js_compat::{js_format, js_json::JsString, number::to_fixed};
 use pi_tui::components::r#box::BoxComponent;
-use pi_tui::components::text::StyleFn;
-use pi_tui::tui::component;
-use pi_tui::{Component, Markdown, MarkdownOptions, MarkdownTheme, Spacer, Text};
+use pi_tui::{Component, MarkdownTheme};
 
+use super::branch_summary_message::{add_summary_contents, summary_box};
 use crate::core::messages::CompactionSummaryMessage;
-use crate::modes::interactive::components::keybinding_hints::key_text;
-use crate::modes::interactive::theme::{ThemeBg, ThemeColor, get_markdown_theme, with_theme};
+use crate::modes::interactive::theme::get_markdown_theme;
 
 /// Renders a compaction message, collapsed or expanded.
 pub struct CompactionSummaryMessageComponent {
@@ -22,13 +20,7 @@ pub struct CompactionSummaryMessageComponent {
 
 impl CompactionSummaryMessageComponent {
     pub fn new(message: CompactionSummaryMessage, markdown_theme: Option<Rc<dyn MarkdownTheme>>) -> Self {
-        let container = BoxComponent::new(
-            1,
-            1,
-            Some(Rc::new(|text: &JsString| {
-                with_theme(|theme| theme.bg(ThemeBg::CustomMessageBg, text))
-            })),
-        );
+        let container = summary_box();
         let mut component = Self {
             expanded: false,
             message,
@@ -56,35 +48,15 @@ impl CompactionSummaryMessageComponent {
             .map_or_else(JsString::default, |tokens| {
                 js_format!("; remote result {} tokens", format_token_count(tokens))
             });
-        let label = with_theme(|theme| theme.fg(ThemeColor::CustomMessageLabel, "\u{1b}[1m[compaction]\u{1b}[22m"));
-        self.container.add_child(component(Text::new(label, 0, 0)));
-        self.container.add_child(component(Spacer::new(1)));
-
-        if self.expanded {
-            let header = js_format!("**{}{}{}**\n\n", token_summary, remote_result_suffix, duration_suffix);
-            let color: StyleFn =
-                Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::CustomMessageText, text)));
-            self.container.add_child(component(Markdown::with_shared_theme(
-                header + &self.message.summary,
-                0,
-                0,
-                self.markdown_theme.clone(),
-                Some(pi_tui::DefaultTextStyle {
-                    color: Some(Box::new(move |text: &JsString| color(text))),
-                    ..Default::default()
-                }),
-                MarkdownOptions::default(),
-            )));
-        } else {
-            let text = with_theme(|theme| {
-                theme.fg(
-                    ThemeColor::CustomMessageText,
-                    &js_format!("{}{}{} (", token_summary, remote_result_suffix, duration_suffix),
-                ) + &theme.fg(ThemeColor::Dim, key_text("app.tools.expand"))
-                    + &theme.fg(ThemeColor::CustomMessageText, " to expand)")
-            });
-            self.container.add_child(component(Text::new(text, 0, 0)));
-        }
+        let lead = js_format!("{}{}{}", token_summary, remote_result_suffix, duration_suffix);
+        add_summary_contents(
+            &mut self.container,
+            "[compaction]",
+            lead,
+            &self.message.summary,
+            &self.markdown_theme,
+            self.expanded,
+        );
     }
 }
 

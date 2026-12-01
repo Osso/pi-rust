@@ -83,7 +83,7 @@ impl LoginDialogCore {
 /// Login dialog shown in place of the editor during an auth flow.
 pub struct LoginDialogComponent {
     core: Rc<RefCell<LoginDialogCore>>,
-    input: ComponentRef,
+    input: Rc<RefCell<Input>>,
     prefix_children: Vec<ComponentRef>,
     suffix_children: Vec<ComponentRef>,
     focused: bool,
@@ -125,10 +125,10 @@ impl LoginDialogComponent {
         ];
         let suffix_children = vec![component(dynamic_border())];
 
-        let input = component(Input::new(InputOptions::default()));
+        let input = Rc::new(RefCell::new(Input::new(InputOptions::default())));
         let core = Rc::new(RefCell::new(LoginDialogCore {
             content: Vec::new(),
-            input: Rc::clone(&input),
+            input: input.clone(),
             pending: None,
             cancellation: pi_js_compat::abort::AbortController::new(),
             on_complete,
@@ -139,27 +139,22 @@ impl LoginDialogComponent {
             // The core owns the input, so its callbacks hold weak references to avoid a leaked cycle.
             let submit_core = Rc::downgrade(&core);
             let escape_core = Rc::downgrade(&core);
-            if let Some(input_component) = input
-                .borrow_mut()
-                .as_any_mut()
-                .and_then(|any| any.downcast_mut::<Input>())
-            {
-                input_component.on_submit = Some(Rc::new(move |value: &JsString| {
-                    let Some(core) = submit_core.upgrade() else {
-                        return;
-                    };
-                    let mut core = core.borrow_mut();
-                    if let Some(sender) = core.pending.take() {
-                        core.replace_input_with_submitted_text(value);
-                        let _ = sender.send(Ok(value.to_owned()));
-                    }
-                }));
-                input_component.on_escape = Some(Rc::new(move || {
-                    if let Some(core) = escape_core.upgrade() {
-                        core.borrow_mut().cancel();
-                    }
-                }));
-            }
+            let mut input = input.borrow_mut();
+            input.on_submit = Some(Rc::new(move |value: &JsString| {
+                let Some(core) = submit_core.upgrade() else {
+                    return;
+                };
+                let mut core = core.borrow_mut();
+                if let Some(sender) = core.pending.take() {
+                    core.replace_input_with_submitted_text(value);
+                    let _ = sender.send(Ok(value.to_owned()));
+                }
+            }));
+            input.on_escape = Some(Rc::new(move || {
+                if let Some(core) = escape_core.upgrade() {
+                    core.borrow_mut().cancel();
+                }
+            }));
         }
 
         Self {
@@ -255,21 +250,14 @@ impl LoginDialogComponent {
 
     /// Show an input for manual code/URL entry.
     pub fn show_manual_input(&self, prompt: &JsString) -> PromptReceiver {
-        if let Some(input) = self
-            .input
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<Input>())
-        {
-            input.set_value("");
-        }
+        self.input.borrow_mut().set_value("");
         self.add_content(component(Spacer::new(1)));
         self.add_content(component(Text::new(
             with_theme(|theme| theme.fg(ThemeColor::Dim, prompt)),
             1,
             0,
         )));
-        self.add_content(Rc::clone(&self.input));
+        self.add_content(self.input.clone());
         self.add_content(component(Text::new(
             js_format!("({})", key_hint("tui.select.cancel", "to cancel")),
             1,
@@ -294,7 +282,7 @@ impl LoginDialogComponent {
                 0,
             )));
         }
-        self.add_content(Rc::clone(&self.input));
+        self.add_content(self.input.clone());
         self.add_content(component(Text::new(
             js_format!(
                 "({} {})",
@@ -304,14 +292,7 @@ impl LoginDialogComponent {
             1,
             0,
         )));
-        if let Some(input) = self
-            .input
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<Input>())
-        {
-            input.set_value("");
-        }
+        self.input.borrow_mut().set_value("");
         self.core.borrow().request_render();
         self.begin_prompt()
     }
@@ -359,7 +340,7 @@ impl LoginDialogComponent {
     }
 
     pub fn get_input(&self) -> ComponentRef {
-        Rc::clone(&self.input)
+        self.input.clone()
     }
 }
 
@@ -413,14 +394,7 @@ impl Focusable for LoginDialogComponent {
 
     fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
-        if let Some(input) = self
-            .input
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<Input>())
-        {
-            input.set_focused(focused);
-        }
+        self.input.borrow_mut().set_focused(focused);
     }
 }
 

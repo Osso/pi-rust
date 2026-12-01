@@ -1,19 +1,19 @@
 //! Ported from `packages/coding-agent/src/modes/interactive/components/extension-selector.ts`.
 
-use super::extension_input::set_text;
-use std::rc::Rc;
 use std::time::Instant;
+use std::{cell::RefCell, rc::Rc};
 
 use pi_js_compat::{js_format, js_json::JsString};
 
 use pi_tui::components::spacer::Spacer;
 use pi_tui::components::text::Text;
 use pi_tui::keybindings::get_keybindings;
-use pi_tui::tui::{Component, ComponentRef, Container, component};
+use pi_tui::tui::{Component, Container, component};
 
 use super::super::theme::{ThemeColor, with_theme};
 use super::countdown_timer::CountdownTimer;
 use super::dynamic_border::dynamic_border;
+use super::extension_input::create_timed_title;
 use super::keybinding_hints::{key_hint, raw_key_hint};
 
 const MAX_VISIBLE_OPTIONS: usize = 10;
@@ -31,14 +31,13 @@ pub struct ExtensionSelectorOptions {
 pub struct ExtensionSelectorComponent {
     options: Vec<JsString>,
     selected_index: usize,
-    list_container: Container,
+    container: Container,
+    list_container: Rc<RefCell<Container>>,
     on_select: Rc<dyn Fn(JsString)>,
     on_cancel: Rc<dyn Fn()>,
     base_title: JsString,
     countdown: Option<CountdownTimer>,
     on_toggle_tools_expanded: Option<Rc<dyn Fn()>>,
-    prefix_children: Vec<ComponentRef>,
-    suffix_children: Vec<ComponentRef>,
 }
 
 impl ExtensionSelectorComponent {
@@ -50,44 +49,21 @@ impl ExtensionSelectorComponent {
         options_config: ExtensionSelectorOptions,
     ) -> Self {
         let base_title = title.to_owned();
-        let title_text = component(Text::new(
-            with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold(title))),
-            1,
-            0,
-        ));
+        let (title_text, countdown) = create_timed_title(
+            title,
+            |text| with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold(text))),
+            options_config.timeout,
+            options_config.request_render.as_ref(),
+            &on_cancel,
+        );
 
-        let mut countdown = None;
-        if let Some(timeout) = options_config.timeout.filter(|timeout| *timeout > 0)
-            && let Some(request_render) = options_config.request_render.clone()
-        {
-            let tick_title = Rc::clone(&title_text);
-            let tick_base_title = base_title.clone();
-            let tick = Rc::new(move |seconds: f64| {
-                set_text(
-                    &tick_title,
-                    with_theme(|theme| {
-                        theme.fg(
-                            ThemeColor::Accent,
-                            theme.bold(js_format!(
-                                "{} ({}s)",
-                                tick_base_title,
-                                pi_js_compat::number::js_number_to_string(seconds)
-                            )),
-                        )
-                    }),
-                );
-            });
-            let expire = Rc::clone(&on_cancel);
-            countdown = Some(CountdownTimer::new(timeout as f64, Some(request_render), tick, expire));
-        }
-
-        let prefix_children = vec![
+        let list_container = Rc::new(RefCell::new(Container::new()));
+        let container = Container::with_children(vec![
             component(dynamic_border()),
             component(Spacer::new(1)),
-            Rc::clone(&title_text),
+            title_text,
             component(Spacer::new(1)),
-        ];
-        let suffix_children = vec![
+            list_container.clone(),
             component(Spacer::new(1)),
             component(Text::new(
                 raw_key_hint("↑↓", "navigate")
@@ -100,26 +76,26 @@ impl ExtensionSelectorComponent {
             )),
             component(Spacer::new(1)),
             component(dynamic_border()),
-        ];
+        ]);
 
         let mut selector = Self {
             options,
             selected_index: 0,
-            list_container: Container::new(),
+            container,
+            list_container,
             on_select,
             on_cancel,
             base_title,
             countdown,
             on_toggle_tools_expanded: options_config.on_toggle_tools_expanded,
-            prefix_children,
-            suffix_children,
         };
         selector.update_list();
         selector
     }
 
     fn update_list(&mut self) {
-        self.list_container.clear();
+        let mut list_container = self.list_container.borrow_mut();
+        list_container.clear();
         let start = self
             .selected_index
             .saturating_sub(MAX_VISIBLE_OPTIONS / 2)
@@ -133,12 +109,12 @@ impl ExtensionSelectorComponent {
             } else {
                 JsString::from("  ") + with_theme(|theme| theme.fg(ThemeColor::Text, option))
             };
-            self.list_container.add_child(component(Text::new(text, 1, 0)));
+            list_container.add_child(component(Text::new(text, 1, 0)));
         }
         if start > 0 || end < self.options.len() {
             let position = js_format!("  ({}/{})", self.selected_index + 1, self.options.len());
             let indicator = with_theme(|theme| theme.fg(ThemeColor::Muted, &position));
-            self.list_container.add_child(component(Text::new(indicator, 0, 0)));
+            list_container.add_child(component(Text::new(indicator, 0, 0)));
         }
     }
 
@@ -169,15 +145,7 @@ impl Component for ExtensionSelectorComponent {
     }
 
     fn render(&mut self, width: usize) -> Vec<JsString> {
-        let mut lines = Vec::new();
-        for child in &self.prefix_children {
-            lines.extend(child.borrow_mut().render(width));
-        }
-        lines.extend(self.list_container.render(width));
-        for child in &self.suffix_children {
-            lines.extend(child.borrow_mut().render(width));
-        }
-        lines
+        self.container.render(width)
     }
 
     fn handle_input(&mut self, key_data: &JsString) {
@@ -207,12 +175,6 @@ impl Component for ExtensionSelectorComponent {
     }
 
     fn invalidate(&mut self) {
-        for child in &self.prefix_children {
-            child.borrow_mut().invalidate();
-        }
-        self.list_container.invalidate();
-        for child in &self.suffix_children {
-            child.borrow_mut().invalidate();
-        }
+        self.container.invalidate();
     }
 }

@@ -9,14 +9,11 @@ use pi_js_compat::{js_format, js_json::JsString};
 use pi_tui::tui::ComponentRef;
 use pi_tui::{Component, Container, Markdown, MarkdownOptions, MarkdownTheme, Spacer, Text};
 
+use super::message_zones::mark_message_zones;
 use crate::core::settings_manager::MermaidRenderingMode;
 use crate::core::tools::render_utils::sanitize_tool_display_text;
 use crate::modes::interactive::theme::{ThemeColor, get_markdown_theme, with_theme};
 use pi_ai::is_server_narration_signature;
-
-const OSC133_ZONE_START: &str = "\x1b]133;A\x07";
-const OSC133_ZONE_END: &str = "\x1b]133;B\x07";
-const OSC133_ZONE_FINAL: &str = "\x1b]133;C\x07";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ContentType {
@@ -413,12 +410,9 @@ impl Component for AssistantMessageComponent {
             }
         }
         let mut lines = self.container.render(width);
-        if self.has_tool_calls || lines.is_empty() {
-            return lines;
+        if !self.has_tool_calls {
+            mark_message_zones(&mut lines);
         }
-        lines[0] = js_format!("{}{}", OSC133_ZONE_START, &lines[0]);
-        let last = lines.len() - 1;
-        lines[last] = js_format!("{}{}{}", OSC133_ZONE_END, OSC133_ZONE_FINAL, &lines[last]);
         lines
     }
     fn wants_input(&self) -> bool {

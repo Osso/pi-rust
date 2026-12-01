@@ -59,6 +59,12 @@ pub struct FlatNode {
     pub is_virtual_root_child: bool,
 }
 
+impl FlatNode {
+    fn entry_id(&self) -> JsString {
+        self.node.entry.id().cloned().unwrap_or_default()
+    }
+}
+
 /// Filter mode for tree display.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilterMode {
@@ -424,43 +430,30 @@ impl TreeList {
 
         let target_id = initial_selected_id.or_else(|| list.current_leaf_id.clone());
         list.selected_index = list.find_nearest_visible_index(target_id.as_ref()) as f64;
-        list.last_selected_id = list.selected_flat_index().map(|index| {
-            list.flat_nodes[*index]
-                .node
-                .entry
-                .id()
-                .cloned()
-                .unwrap_or_default()
-                .to_owned()
-        });
+        list.last_selected_id = list
+            .selected_flat_index()
+            .map(|index| list.flat_nodes[*index].entry_id());
         list
+    }
+
+    fn flat_indices_by_id(&self) -> HashMap<JsString, usize> {
+        self.flat_nodes
+            .iter()
+            .enumerate()
+            .map(|(index, flat)| (flat.entry_id(), index))
+            .collect()
     }
 
     fn find_nearest_visible_index(&self, entry_id: Option<&JsString>) -> usize {
         if self.filtered_indices.is_empty() {
             return 0;
         }
-        let entry_map: HashMap<JsString, usize> = self
-            .flat_nodes
-            .iter()
-            .enumerate()
-            .map(|(index, flat)| (flat.node.entry.id().cloned().unwrap_or_default(), index))
-            .collect();
+        let entry_map = self.flat_indices_by_id();
         let visible_id_to_index: HashMap<JsString, usize> = self
             .filtered_indices
             .iter()
             .enumerate()
-            .map(|(index, flat_index)| {
-                (
-                    self.flat_nodes[*flat_index]
-                        .node
-                        .entry
-                        .id()
-                        .cloned()
-                        .unwrap_or_default(),
-                    index,
-                )
-            })
+            .map(|(index, flat_index)| (self.flat_nodes[*flat_index].entry_id(), index))
             .collect();
 
         let mut current_id = entry_id;
@@ -482,12 +475,7 @@ impl TreeList {
         let Some(current_leaf_id) = self.current_leaf_id.as_ref().filter(|id| !id.is_empty()) else {
             return;
         };
-        let entry_map: HashMap<JsString, usize> = self
-            .flat_nodes
-            .iter()
-            .enumerate()
-            .map(|(index, flat)| (flat.node.entry.id().cloned().unwrap_or_default().to_owned(), index))
-            .collect();
+        let entry_map = self.flat_indices_by_id();
 
         let mut current_id = Some(current_leaf_id.clone());
         while let Some(id) = current_id.filter(|id| !id.is_empty()) {
@@ -689,12 +677,7 @@ impl TreeList {
             return ((0..self.flat_nodes.len()).collect(), false);
         }
 
-        let nodes_by_id: HashMap<JsString, usize> = self
-            .flat_nodes
-            .iter()
-            .enumerate()
-            .map(|(index, flat)| (flat.node.entry.id().cloned().unwrap_or_default().to_owned(), index))
-            .collect();
+        let nodes_by_id = self.flat_indices_by_id();
         let nodes = context_entries
             .iter()
             .filter_map(|entry| nodes_by_id.get(&entry.id().cloned().unwrap_or_default()).copied())
@@ -747,15 +730,7 @@ impl TreeList {
         if !self.filtered_indices.is_empty() {
             self.last_selected_id = self
                 .selected_flat_index()
-                .map(|index| {
-                    self.flat_nodes[*index]
-                        .node
-                        .entry
-                        .id()
-                        .cloned()
-                        .unwrap_or_default()
-                        .to_owned()
-                })
+                .map(|index| self.flat_nodes[*index].entry_id())
                 .or_else(|| self.last_selected_id.clone());
         }
 
@@ -778,7 +753,7 @@ impl TreeList {
         if !self.folded_nodes.is_empty() {
             let mut skip_set: HashSet<JsString> = HashSet::new();
             for flat in &self.flat_nodes {
-                let id = flat.node.entry.id().cloned().unwrap_or_default().to_owned();
+                let id = flat.entry_id();
                 let parent_id = flat.node.entry.parent_id();
                 if let Some(parent_id) = parent_id
                     && (self.folded_nodes.contains(parent_id) || skip_set.contains(parent_id))
@@ -786,9 +761,7 @@ impl TreeList {
                     skip_set.insert(id);
                 }
             }
-            filtered.retain(|index| {
-                !skip_set.contains(&self.flat_nodes[*index].node.entry.id().cloned().unwrap_or_default())
-            });
+            filtered.retain(|index| !skip_set.contains(&self.flat_nodes[*index].entry_id()));
         }
         self.filtered_indices = filtered;
 
@@ -803,15 +776,7 @@ impl TreeList {
         if !self.filtered_indices.is_empty() {
             self.last_selected_id = self
                 .selected_flat_index()
-                .map(|index| {
-                    self.flat_nodes[*index]
-                        .node
-                        .entry
-                        .id()
-                        .cloned()
-                        .unwrap_or_default()
-                        .to_owned()
-                })
+                .map(|index| self.flat_nodes[*index].entry_id())
                 .or_else(|| self.last_selected_id.clone());
         }
     }
@@ -831,35 +796,16 @@ impl TreeList {
         let visible_ids: HashSet<JsString> = self
             .filtered_indices
             .iter()
-            .map(|index| {
-                self.flat_nodes[*index]
-                    .node
-                    .entry
-                    .id()
-                    .cloned()
-                    .unwrap_or_default()
-                    .to_owned()
-            })
+            .map(|index| self.flat_nodes[*index].entry_id())
             .collect();
-        let entry_map: HashMap<JsString, usize> = self
-            .flat_nodes
-            .iter()
-            .enumerate()
-            .map(|(index, flat)| (flat.node.entry.id().cloned().unwrap_or_default().to_owned(), index))
-            .collect();
+        let entry_map = self.flat_indices_by_id();
 
         let mut visible_parent: HashMap<JsString, Option<JsString>> = HashMap::new();
         let mut visible_children: HashMap<Option<JsString>, Vec<JsString>> = HashMap::new();
         visible_children.insert(None, Vec::new());
 
         for index in &self.filtered_indices {
-            let node_id = self.flat_nodes[*index]
-                .node
-                .entry
-                .id()
-                .cloned()
-                .unwrap_or_default()
-                .to_owned();
+            let node_id = self.flat_nodes[*index].entry_id();
             let ancestor_id = self.find_visible_ancestor(&node_id, &entry_map, &visible_ids);
             visible_parent.insert(node_id.clone(), ancestor_id.clone());
             visible_children.entry(ancestor_id).or_default().push(node_id);
@@ -933,15 +879,7 @@ impl TreeList {
         let entry_ids: Vec<JsString> = self
             .filtered_indices
             .iter()
-            .map(|index| {
-                self.flat_nodes[*index]
-                    .node
-                    .entry
-                    .id()
-                    .cloned()
-                    .unwrap_or_default()
-                    .to_owned()
-            })
+            .map(|index| self.flat_nodes[*index].entry_id())
             .collect();
         let mut visible_children: HashMap<Option<JsString>, Vec<JsString>> = HashMap::new();
         visible_children.insert(None, entry_ids.clone());
@@ -955,10 +893,7 @@ impl TreeList {
             flat.is_last = true;
             flat.gutters = Vec::new();
             flat.is_virtual_root_child = false;
-            visible_children.insert(
-                Some(flat.node.entry.id().cloned().unwrap_or_default().to_owned()),
-                Vec::new(),
-            );
+            visible_children.insert(Some(flat.entry_id()), Vec::new());
         }
         self.visible_children_map = visible_children;
     }
@@ -1449,9 +1384,8 @@ impl TreeList {
     fn render_tree_row(&self, i: usize) -> HorizontalViewportRow {
         let flat_index = self.filtered_indices[i];
         let flat_node = &self.flat_nodes[flat_index];
-        let entry = &flat_node.node.entry;
         let is_selected = i as f64 == self.selected_index;
-        let entry_id = entry.id().cloned().unwrap_or_default();
+        let entry_id = flat_node.entry_id();
         let cursor = if is_selected {
             with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
         } else {
