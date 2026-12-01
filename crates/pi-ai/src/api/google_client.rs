@@ -7,7 +7,8 @@
 //! access-token exchange.
 
 use pi_js_compat::js_json::{
-    JsObject, JsString, JsValue, encode_node_utf8, is_truthy, object_entries_lossless, stringify_lossless, to_js_string,
+    JsObject, JsString, JsValue, encode_node_utf8, is_truthy, object_entries_lossless, parse_lossless,
+    stringify_lossless, to_js_string,
 };
 use std::io::Write;
 use std::sync::Mutex;
@@ -30,6 +31,7 @@ use crate::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, DoneReason, Model, ProviderEnv, ProviderHeaders,
     StopReason, TextContent, ThinkingContent, ToolCall, Usage, UsageCost,
 };
+use crate::utils::error_body::fold_ascii_error_text;
 use crate::utils::event_stream::AssistantMessageEventSender;
 use crate::utils::headers::provider_headers_to_record;
 use crate::utils::provider_env::get_provider_env_value;
@@ -494,24 +496,11 @@ impl GoogleClient {
             .map_err(|error| GoogleRequestError::new(error.message, None))?;
         let status = response.status;
         let text = read_body_text(response.body).await;
-        let parsed: Option<Value> = serde_json::from_str(&text).ok();
         if !(200..300).contains(&status) {
-            let message = parsed
-                .as_ref()
-                .and_then(|value| value.get("error"))
-                .and_then(Value::as_str)
-                .map(|error| {
-                    let description = parsed
-                        .as_ref()
-                        .and_then(|value| value.get("error_description"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("undefined");
-                    format!("{error}: {description}")
-                })
-                .unwrap_or_else(|| format!("Request failed with status code {status}"));
-            return Err(GoogleRequestError::new(message, Some(f64::from(status))));
+            return Err(token_exchange_error(status, &credentials.grant, &text));
         }
-        let value = parsed.ok_or_else(|| GoogleRequestError::new("invalid token response", Some(f64::from(status))))?;
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|_| GoogleRequestError::new("invalid token response", Some(f64::from(status))))?;
         let access_token = value
             .get("access_token")
             .and_then(Value::as_str)
@@ -1099,6 +1088,37 @@ fn token_request_body(grant: &CredentialGrant) -> Result<(String, &'static str),
             Ok((body, "*/*"))
         }
     }
+}
+
+fn token_exchange_error(status: u16, grant: &CredentialGrant, body: &str) -> GoogleRequestError {
+    let parsed = parse_lossless(body).ok();
+    let message = parsed
+        .as_ref()
+        .and_then(|response| token_grant_error_message(grant, response))
+        .unwrap_or_else(|| format!("Request failed with status code {status}").into());
+    GoogleRequestError::new(message, Some(f64::from(status)))
+}
+
+fn token_grant_error_message(grant: &CredentialGrant, response: &JsValue) -> Option<JsString> {
+    let error = response.get("error")?.as_string().filter(|error| !error.is_empty())?;
+    let description = response.get("error_description").and_then(JsValue::as_string);
+    let message = match grant {
+        // gtoken appends the description to the JWT grant error.
+        CredentialGrant::ServiceAccount { .. } => {
+            let description = description.cloned().unwrap_or_else(|| "undefined".into());
+            error.clone() + ": " + description
+        }
+        // OAuth2Client keeps Gaxios's error string unless refresh requires ReAuth.
+        CredentialGrant::AuthorizedUser { .. } => {
+            let requires_reauth = description.is_some_and(|text| fold_ascii_error_text(text).contains("reauth"));
+            if error == "invalid_grant" && requires_reauth {
+                stringify_lossless(response).into()
+            } else {
+                error.clone()
+            }
+        }
+    };
+    Some(message)
 }
 
 fn sign_service_account_jwt(client_email: &str, private_key: &str) -> Result<String, GoogleRequestError> {

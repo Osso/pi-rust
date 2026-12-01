@@ -434,21 +434,10 @@ fn format_mistral_empty_http_error(sdk_message: &str, status: u16, content_type:
     (JsString::from(message) + display).trim()
 }
 
-/// SDK `matchContentType(response, "text/event-stream")`: media type before any `;` parameter.
-fn is_event_stream(content_type: &str) -> bool {
-    let content_type = content_type.trim();
-    let content_type = if content_type.is_empty() {
-        "application/octet-stream"
-    } else {
-        content_type
-    };
-    let media_type = content_type
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_ascii_lowercase();
-    media_type == "text/event-stream"
+/// For SDK matchers with no required parameters, compare only the media type.
+fn matches_content_type(content_type: &str, expected: &str) -> bool {
+    let media_type = content_type.split(';').next().unwrap_or_default().trim();
+    media_type.eq_ignore_ascii_case(expected)
 }
 
 async fn request_mistral_stream(
@@ -482,31 +471,45 @@ async fn request_mistral_stream(
         body: Some(body),
     };
     let response = fetch_mistral_response(fetch.as_ref(), request, &signal, options).await?;
+    read_mistral_stream_response(response, signal).await
+}
+
+async fn read_mistral_stream_response(
+    response: HttpResponse,
+    signal: RequestSignal,
+) -> Result<MistralResponse, MistralError> {
+    let status = response.status;
     let content_type = response
         .headers
-        .iter()
+        .into_iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-        .map(|(_, value)| value.clone())
+        .map(|(_, value)| value)
         .unwrap_or_default();
-    // SDK matchers: `M.sse(200)` needs text/event-stream; `M.fail("4XX"|"5XX")`; anything else is unmatched.
-    let sdk_message = match response.status {
-        200 if is_event_stream(&content_type) => None,
-        400..=599 => Some("API error occurred"),
-        _ => Some("Unexpected Status or Content-Type"),
-    };
-    if let Some(sdk_message) = sdk_message {
-        let body = read_response_text(response.body, &signal).await?;
-        return Err(MistralError::Http {
-            status: response.status,
-            content_type,
-            body: body.into(),
-            sdk_message,
+    if status == 200 && matches_content_type(&content_type, "text/event-stream") {
+        return Ok(MistralResponse {
+            body: response.body,
+            signal,
         });
     }
 
-    Ok(MistralResponse {
-        body: response.body,
-        signal,
+    let body = read_response_text(response.body, &signal).await?;
+    // The SDK's JSON 422 matcher parses before constructing an HTTP error. On success
+    // both SDK validation error forms still supply the raw body to Pi's formatter.
+    if status == 422
+        && matches_content_type(&content_type, "application/json")
+        && let Err(error) = pi_js_compat::js_json::parse_lossless(body.as_str())
+    {
+        return Err(MistralError::message(error.into_message()));
+    }
+    let sdk_message = match status {
+        400..=599 => "API error occurred",
+        _ => "Unexpected Status or Content-Type",
+    };
+    Err(MistralError::Http {
+        status,
+        content_type,
+        body: body.into(),
+        sdk_message,
     })
 }
 
