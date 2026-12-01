@@ -1,9 +1,9 @@
-use pi_ai::api::openai_completions::{OpenAICompletionsOptions, build_params, convert_messages, get_compat};
-use pi_ai::request::StreamOptions;
-use pi_ai::types::{CacheRetention, Context, Model, ModelThinkingLevel};
+use pi_ai::api::openai_completions::{OpenAICompletionsOptions, build_params, convert_messages, get_compat, stream};
+use pi_ai::request::{ProviderRequestOptions, StreamOptions};
+use pi_ai::types::{AssistantMessageEvent, CacheRetention, Context, Model, ModelThinkingLevel};
+use pi_ai::utils::event_stream::AssistantMessageEventStream;
 use pi_js_compat::js_json::JsValue;
 use serde_json::{Value, json};
-use std::sync::Arc;
 
 use crate::shared_recording_fetch::{RecordingFetch, ScriptedResponse};
 
@@ -360,26 +360,93 @@ fn cache_control_skips_a_trailing_tool_result_for_the_last_conversation_message(
     );
 }
 
-#[tokio::test]
-async fn http_error_retry_after_header_reaches_the_error_message() {
-    let fetch = RecordingFetch::new(vec![
-        ScriptedResponse::json(429, r#"{"error":{"message":"rate limited"}}"#).with_header("retry-after", "7"),
-    ]);
-    let result = pi_ai::api::openai_completions::stream(
+fn stream_scripted_response(response: ScriptedResponse) -> AssistantMessageEventStream {
+    stream(
         model("openai", "gpt-4o", "https://api.openai.com/v1", false),
         context(json!({"messages": [{"role": "user", "content": "hi", "timestamp": 1}]})),
         StreamOptions {
-            request: pi_ai::request::ProviderRequestOptions {
+            request: ProviderRequestOptions {
                 api_key: Some("test-key".into()),
-                fetch: Some(fetch.clone() as Arc<dyn pi_ai::request::Fetch>),
+                fetch: Some(RecordingFetch::new(vec![response])),
                 max_retries: Some(0.0),
                 ..Default::default()
             },
             ..Default::default()
         },
     )
-    .result()
-    .await
-    .expect("stream result");
+}
+
+#[tokio::test]
+async fn http_error_retry_after_header_reaches_the_error_message() {
+    let response =
+        ScriptedResponse::json(429, r#"{"error":{"message":"rate limited"}}"#).with_header("retry-after", "7");
+    let result = stream_scripted_response(response)
+        .result()
+        .await
+        .expect("stream result");
     assert_eq!(result.retry_after_ms, Some(7000.0));
+}
+
+#[tokio::test]
+async fn sdk_http_error_message_matches_frozen() {
+    let response =
+        ScriptedResponse::sse(&["data: {\"error\":{\"message\":\"\",\"code\":\"rate_limit_exceeded\"}}\n\n"]);
+    let result = stream_scripted_response(response)
+        .result()
+        .await
+        .expect("stream result");
+    assert_eq!(
+        result.error_message,
+        Some(r#"{"message":"","code":"rate_limit_exceeded"}"#.into()),
+    );
+
+    let cases = [
+        ("Ellipsis", "429 Ellipsis"),
+        (r#"{"error":{"message":"Ellipsis"}}"#, r#"429: {"message":"Ellipsis"}"#),
+        (
+            r#"{"error":{"message":{"detail":"Ellipsis"}}}"#,
+            r#"429: {"message":{"detail":"Ellipsis"}}"#,
+        ),
+        (
+            r#"{"error":{"message":"","code":"rate_limit_exceeded"}}"#,
+            r#"429 {"message":"","code":"rate_limit_exceeded"}"#,
+        ),
+        ("", "429 status code (no body)"),
+        (r#"{"message":"Ellipsis"}"#, "429 status code (no body)"),
+        (r#"{"error":null}"#, "429 status code (no body)"),
+        (r#"{"error":false}"#, "429 status code (no body)"),
+        ("null", "429 null"),
+    ];
+    for (body, expected) in cases {
+        let response = ScriptedResponse {
+            status: 429,
+            headers: Vec::new(),
+            chunks: vec![body.as_bytes().to_vec()],
+        };
+        let result = stream_scripted_response(response)
+            .result()
+            .await
+            .expect("stream result");
+        assert_eq!(result.error_message, Some(expected.into()), "HTTP 429 body: {body:?}");
+    }
+}
+
+#[tokio::test]
+async fn sdk_no_content_response_has_no_body_message() {
+    let no_body = "Attempted to iterate over a response with no body";
+    for (status, expected) in [
+        (204, no_body),
+        (205, no_body),
+        (200, "Stream ended without finish_reason"),
+    ] {
+        let mut response = ScriptedResponse::sse(&[]);
+        response.status = status;
+        let mut stream = stream_scripted_response(response);
+        assert!(matches!(
+            stream.next().await,
+            Some(Ok(AssistantMessageEvent::Start { .. }))
+        ));
+        let result = stream.result().await.expect("stream result");
+        assert_eq!(result.error_message, Some(expected.into()), "HTTP {status}");
+    }
 }
