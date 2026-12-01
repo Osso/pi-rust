@@ -381,12 +381,10 @@ fn preview_args_key_from_state(state: &Value) -> Option<JsString> {
     state.get(PREVIEW_ARGS_KEY).and_then(Value::as_string).cloned()
 }
 
+/// Frozen `str(args?.file_path ?? args?.path)`: a missing path renders as `...`, not invalid.
 fn render_args_path(args: &JsValue) -> Option<JsString> {
-    match args.get("file_path") {
-        Some(Value::Null) | None => args.get("path").and_then(Value::as_string).cloned(),
-        Some(Value::String(path)) => Some(path.clone()),
-        Some(_) => None,
-    }
+    let value = args.get("file_path").filter(|value| !value.is_null());
+    super::render_utils::str_value(value.or_else(|| args.get("path")))
 }
 
 fn format_edit_call(args: &JsValue, theme: &Theme, cwd: &JsString) -> Result<JsString, PathError> {

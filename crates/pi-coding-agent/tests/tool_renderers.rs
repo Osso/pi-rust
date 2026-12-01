@@ -10,7 +10,9 @@ use pi_coding_agent::core::tools::code_index::{
     CodeIndexToolOptions, create_outline_tool_definition, create_references_tool_definition,
     create_symbol_tool_definition,
 };
-use pi_coding_agent::core::tools::edit::{EditToolOptions, create_edit_tool_definition};
+use pi_coding_agent::core::tools::edit::{
+    EditToolOptions, create_edit_tool_definition, render_call as edit_render_call,
+};
 use pi_coding_agent::core::tools::find::{FindToolOptions, create_find_tool_definition};
 use pi_coding_agent::core::tools::grep::{GrepToolOptions, create_grep_tool_definition};
 use pi_coding_agent::core::tools::ls::{LsToolOptions, create_ls_tool_definition};
@@ -129,4 +131,21 @@ fn tool_definitions_expose_renderers() {
         assert!(definition.render_call.is_some(), "{}", definition.name);
         assert!(definition.render_result.is_some(), "{}", definition.name);
     }
+}
+
+/// Frozen `formatEditCall`: an edit call without a path shows `...`, not `[invalid arg]`.
+#[test]
+fn edit_render_call_without_path_shows_placeholder() {
+    let theme = dark_theme();
+    let args = JsValue::from(json!({"edits": [{"oldText": "a", "newText": "b"}]}));
+    let component = edit_render_call(&args, &theme, &context()).expect("edit renderer");
+    let lines = component.borrow_mut().render(80);
+    let title = format!(" {} {} ", tool_title(&bold("edit")), tool_output("..."));
+    assert!(lines[0].to_utf8_lossy().contains(&title), "{:?}", lines[0]);
+
+    let args = JsValue::from(json!({"path": 42}));
+    let component = edit_render_call(&args, &theme, &context()).expect("edit renderer");
+    let lines = component.borrow_mut().render(80);
+    let title = format!(" {} {} ", tool_title(&bold("edit")), error("[invalid arg]"));
+    assert!(lines[0].to_utf8_lossy().contains(&title), "{:?}", lines[0]);
 }

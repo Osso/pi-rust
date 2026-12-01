@@ -52,3 +52,5 @@ Arbitrary result-block type strings are invalid TextContent|ImageContent, covere
 ## Inherited mutation / option completion
 
 Compile RED of the rendered-frame behavioral test was approved by main: native had no add_child/remove_child/clear API (`tool-container-api-red.log`), while actual frozen mutation frames succeeded (`tool-container-source.log`). The standard Container Deref/DerefMut bridge makes the same test GREEN (`tool-container-green.log`). The native differential adapter now passes all three constructor options rather than always using Default. The 162-case corpus includes null/false/true show/hide combinations and null/zero/negative/fractional/ordinary image widths; 96 additional real PNG cases expose image-width/showImages behavior under both default/self shells and both hide states (`tool-image-options-green.log`). Those earlier proofs did not require production render changes; the re-pin behavior and proof are listed above.
+
+- gap (wrong-typed JSON, w75-tool-renderers 1): numeric-string `timeout`/`limit` arguments in saved tool calls drop their labels on replay (TS coerces in the label template).
