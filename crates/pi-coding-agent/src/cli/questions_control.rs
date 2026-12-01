@@ -108,11 +108,14 @@ fn answer_question(
 ) -> Result<(), CallbackError> {
     let reference = JsString::from(args.first().map(String::as_str).unwrap_or_default());
     let entry = read_question_entry(center, &reference).map_err(CallbackError::from)?;
-    let QuestionEntry::Agent(entry) = entry else {
-        return Err(CallbackError::new(js_format!(
-            "{} is your question; agents answer it.",
-            reference
-        )));
+    let entry = match entry {
+        QuestionEntry::Agent(entry) => entry,
+        other => {
+            return Err(CallbackError::new(js_format!(
+                "{} is your question; agents answer it.",
+                other.ref_id()
+            )));
+        }
     };
     let answers = parse_answers(&entry, &args[1..])?;
     let outcome = answer_agent_question(center, &entry, &answers).map_err(CallbackError::from)?;
@@ -160,11 +163,14 @@ fn follow_up(
 ) -> Result<(), CallbackError> {
     let reference = JsString::from(args.first().map(String::as_str).unwrap_or_default());
     let entry = read_question_entry(center, &reference).map_err(CallbackError::from)?;
-    let QuestionEntry::User(entry) = entry else {
-        return Err(CallbackError::new(js_format!(
-            "{} is an agent question; answer it instead.",
-            reference
-        )));
+    let entry = match entry {
+        QuestionEntry::User(entry) => entry,
+        other => {
+            return Err(CallbackError::new(js_format!(
+                "{} is an agent question; answer it instead.",
+                other.ref_id()
+            )));
+        }
     };
     let question = JsString::join(args[1..].iter().map(|word| JsString::from(word.as_str())), " ");
     let followed_up = ask_agent(center, &entry.session, &question, Some(&entry)).map_err(CallbackError::from)?;
@@ -478,6 +484,16 @@ mod tests {
         )
         .unwrap();
         assert!(output.stdout.lock().unwrap().ends_with("asked u2\n"));
+        let wrong_side = run_question_action(center, &["answer".into(), "u001".into(), "yes".into()], output);
+        assert_eq!(
+            wrong_side.unwrap_err().message,
+            "u1 is your question; agents answer it."
+        );
+        let wrong_side = run_question_action(center, &["follow-up".into(), "a001".into(), "Why?".into()], output);
+        assert_eq!(
+            wrong_side.unwrap_err().message,
+            "a1 is an agent question; answer it instead."
+        );
         let messages = crate::core::session_control_db::list_runtime_mailbox_messages(&center.control_db_path).unwrap();
         let follow_up = messages
             .iter()
