@@ -2466,6 +2466,57 @@ impl RelayServerFixture {
     }
 }
 
+#[tokio::test]
+async fn sigterm_closes_half_closed_client_without_draining_reply() {
+    use serde_json::json;
+
+    let hub = RelayServerFixture::new();
+    let socket_path = hub.socket();
+    let mut server = hub.start("shutdown-hub", "shutdown-hub", None).await;
+    let mut spoke = tokio::io::BufReader::new(UnixStream::connect(&socket_path).await.unwrap());
+    let hello = json!({"type":"link_hello","version":1,"hostId":"shutdown-spoke","serverInstanceId":"spoke-1"});
+    spoke
+        .get_mut()
+        .write_all(format!("{hello}\n").as_bytes())
+        .await
+        .unwrap();
+    daemon_event(&mut spoke, |frame| frame["type"] == "link_hello_ack").await;
+
+    let mut client = UnixStream::connect(&socket_path).await.unwrap();
+    let request = json!({"type":"list_sessions","id":"large-list","hostId":"shutdown-spoke"});
+    client.write_all(format!("{request}\n").as_bytes()).await.unwrap();
+    let forwarded = daemon_event(&mut spoke, |frame| frame["type"] == "list_sessions").await;
+
+    // The reply is larger than the socket buffer and smaller than the 64 MiB frame limit.
+    let preview = "Session preview ".repeat(32);
+    let sessions: Vec<_> = (0..4096)
+        .map(|index| json!({"sessionId":format!("session-{index}"),"status":"idle","firstMessage":preview}))
+        .collect();
+    let reply = json!({
+        "type":"response","id":forwarded["id"],"command":"list_sessions","success":true,"data":{"sessions":sessions}
+    });
+    spoke
+        .get_mut()
+        .write_all(format!("{reply}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut first_byte = [0];
+    tokio::time::timeout(Duration::from_secs(5), client.read_exact(&mut first_byte))
+        .await
+        .expect("daemon starts writing the reply")
+        .unwrap();
+    assert_eq!(first_byte, [b'{']);
+
+    client.shutdown().await.unwrap();
+    // Wait until the daemon sees EOF on the read side, without draining the reply.
+    daemon_event(&mut spoke, |frame| {
+        frame["type"] == "client_closed" && frame["client"] == forwarded["client"]
+    })
+    .await;
+    stop_server(&mut server, &socket_path).await;
+    drop(client);
+}
+
 fn relay_mail(id: &str, destination: &str, body: &str) -> serde_json::Value {
     serde_json::json!({"kind":"reply","recipientHost":destination,"recipient":{"sessionId":"recipient","agentId":null},"sender":{"sessionId":"sender","agentId":null},"storeRef":{"sessionPath":"/sender.jsonl","messageId":id},"message":{"id":id,"kind":"reply","status":"pending","fromAgentId":"main","toAgentId":"main","body":body,"createdAt":pi_coding_agent::utils::iso_time::now_iso_string()}})
 }

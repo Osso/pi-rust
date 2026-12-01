@@ -476,9 +476,9 @@ async fn serve_connection(
     };
     log_connection_exit(&outcome);
     release_connection(link, &client, &state, &clients);
-    // Drain output queued before close without keeping the socket open for suspended commands.
+    // Drain queued output on EOF only while the daemon is still running.
     output.finish();
-    finish_connection_writer(writer_task, outcome).await;
+    finish_connection_writer(writer_task, outcome, &mut shutdown).await;
 }
 
 #[cfg(unix)]
@@ -514,19 +514,27 @@ fn release_connection(mut link: SocketLink, client: &SharedClient, state: &Serve
 }
 
 #[cfg(unix)]
-async fn finish_connection_writer(writer_task: JoinHandle<Result<(), FrameWriteFailure>>, outcome: ConnectionExit) {
+async fn finish_connection_writer(
+    mut writer_task: JoinHandle<Result<(), FrameWriteFailure>>,
+    outcome: ConnectionExit,
+    shutdown: &mut watch::Receiver<bool>,
+) {
     if writer_task.is_finished() {
         return;
     }
-    if !matches!(outcome, ConnectionExit::Read(Ok(()))) {
-        writer_task.abort();
-        return;
+    if matches!(outcome, ConnectionExit::Read(Ok(()))) {
+        tokio::select! {
+            result = &mut writer_task => {
+                if let Err(error) = result && !error.is_cancelled() {
+                    eprintln!("pi server connection: {error}");
+                }
+                return;
+            }
+            _ = wait_for_shutdown(shutdown) => {}
+        }
     }
-    if let Err(error) = writer_task.await
-        && !error.is_cancelled()
-    {
-        eprintln!("pi server connection: {error}");
-    }
+    writer_task.abort();
+    let _ = writer_task.await;
 }
 
 enum ConnectionExit {

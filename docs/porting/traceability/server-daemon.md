@@ -31,6 +31,8 @@ Source: `packages/coding-agent/src/cli/server-daemon.ts` at pin `0da55c1d3`.
 
 `dispatch_socket_frame` starts command dispatch inline, before `release_connection` clears attachments. Socket EOF drains frames already queued for output, but does not wait for suspended commands. `final_daemon_frames_dispatch_before_socket_eof_releases_control` observes the final prompt at the real worker's provider and checks that a subsequent client can take control after a final attach followed by EOF.
 
+Daemon shutdown interrupts that drain and waits for the cancelled writer to drop the socket, not for the client to read. `sigterm_closes_half_closed_client_without_draining_reply` verifies process exit and socket removal after the daemon sees a client's write-side EOF and while the client leaves a large `list_sessions` reply unread.
+
 ## Re-pin 293fea626 — server lane
 
 `66cd23341` throttles each published session update to 2 s, retaining the prior published snapshot until the next eligible call; removal is immediate. `84ef135ac` terminates a connector on piped stdin closure or stdout broken pipe as well as socket closure. `stdio_connector_exits_when_either_client_stream_closes_while_socket_stays_open` covers both client boundaries.

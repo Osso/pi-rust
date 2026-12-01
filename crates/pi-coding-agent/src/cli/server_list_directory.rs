@@ -1,10 +1,9 @@
 //! Directory listing command mapped from `coding-agent/src/cli/server-list-directory.ts`.
 
 use std::io;
-use std::path::PathBuf;
 
 use pi_coding_agent_base::server_wire::frame_object;
-use pi_coding_agent_base::utils::paths::node_is_absolute;
+use pi_coding_agent_base::utils::paths::{node_is_absolute, node_join};
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_fs::{decode_node_path, node_fs_error_record};
 use tokio::fs::{self, DirEntry};
@@ -16,7 +15,6 @@ pub const LIST_DIRECTORY_LIMIT: usize = 500;
 
 struct DirectoryEntry {
     name: JsString,
-    path: PathBuf,
     is_directory: bool,
     is_symlink: bool,
 }
@@ -61,7 +59,10 @@ async fn read_directory_response(path: &JsString) -> Result<JsValue, io::Error> 
         let is_directory = if entry.is_directory {
             true
         } else if entry.is_symlink {
-            fs::metadata(&entry.path).await.is_ok_and(|metadata| metadata.is_dir())
+            let joined = node_join(path, &entry.name);
+            fs::metadata(encode_node_utf8(&joined))
+                .await
+                .is_ok_and(|metadata| metadata.is_dir())
         } else {
             false
         };
@@ -85,11 +86,9 @@ async fn read_directory(path: &JsString) -> Result<Vec<DirectoryEntry>, io::Erro
 
 async fn directory_entry(entry: DirEntry) -> Result<DirectoryEntry, io::Error> {
     let file_type = entry.file_type().await?;
-    let path = entry.path();
     let name = decode_node_path(&entry.file_name());
     Ok(DirectoryEntry {
         name,
-        path,
         is_directory: file_type.is_dir(),
         is_symlink: file_type.is_symlink(),
     })
