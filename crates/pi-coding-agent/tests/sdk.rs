@@ -5,7 +5,7 @@ use crate::shared_extensions as extensions_support;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -28,7 +28,7 @@ use pi_coding_agent::core::agent_session_services::{
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::model_registry::{ModelRegistry, ProviderConfigInput, ProviderModelInput};
 use pi_coding_agent::core::resource_loader::StaticResourceLoader;
-use pi_coding_agent::core::sdk::CreateAgentSessionOptions;
+use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, CreateAgentSessionResult, create_agent_session};
 use pi_coding_agent::core::session_manager::SessionManager;
 use serde_json::json;
 
@@ -403,31 +403,26 @@ async fn no_auth_startup_and_restart_persistence_match_frozen() {
     );
 }
 
-#[tokio::test]
-async fn create_agent_session_keeps_running_without_models() {
-    let temp = tempfile::tempdir().expect("temp dir");
-    let runtime = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
-    let session_dir = temp.path().join("sessions").display().to_string();
-    let mut session_manager = SessionManager::create(
-        &JsString::from(&temp.path().display().to_string()),
-        Some(&JsString::from(&session_dir)),
-        None,
-    )
-    .expect("session manager");
-    let control_db = temp.path().join("control.db").display().to_string();
-    session_manager
-        .set_metadata_control_db_path(Some(&JsString::from(&control_db)), Default::default())
-        .expect("metadata control db");
-    let result = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
-        cwd: Some(JsString::from(temp.path().display().to_string())),
-        agent_dir: Some(JsString::from(temp.path().display().to_string())),
-        model_registry: Some(runtime),
+async fn create_session_without_model_credentials(root: &Path) -> CreateAgentSessionResult {
+    let cwd = JsString::from(root.to_str().expect("session directory"));
+    let model_registry = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
+    let session_manager = SessionManager::in_memory(Some(&cwd), None).expect("session manager");
+    create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd),
+        model_registry: Some(model_registry),
         resource_loader: Some(StaticResourceLoader::new()),
         session_manager: Some(session_manager),
         ..Default::default()
     })
     .await
-    .expect("session without a model");
+    .expect("session without model credentials")
+}
+
+#[tokio::test]
+async fn prompt_and_idle_steer_with_placeholder_model_report_auth_guidance() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let result = create_session_without_model_credentials(temp.path()).await;
     assert_eq!(
         result.model_fallback_message.as_ref(),
         Some(pi_coding_agent::core::auth_guidance::format_no_models_available_message().unwrap()).as_ref()
@@ -437,24 +432,29 @@ async fn create_agent_session_keeps_running_without_models() {
         result.session.thinking_level(),
         pi_agent_core::harness::types::ThinkingLevel::Off
     );
-    let error = result
+    let prompt = result
         .session
-        .prompt("hi", PromptOptions::default())
+        .prompt("hello", PromptOptions::default())
         .await
-        .expect_err("prompt requires a model");
-    assert_eq!(
-        error.message(),
-        &pi_coding_agent::core::auth_guidance::format_no_model_selected_message().unwrap()
-    );
-    let error = result
+        .expect_err("prompt requires auth");
+    let steer = result
         .session
-        .compact(None)
+        .steer_from("hello", &[], pi_ai::types::InputSource::Rpc)
         .await
-        .expect_err("compaction requires a model");
-    assert_eq!(
-        error.message(),
-        &pi_coding_agent::core::auth_guidance::format_no_model_selected_message().unwrap()
-    );
+        .expect_err("idle steer requires auth");
+    let expected = pi_coding_agent::core::auth_guidance::format_no_api_key_found_message("unknown").unwrap();
+    assert_eq!((prompt.message(), steer.message()), (&expected, &expected));
+    result.session.dispose();
+}
+
+#[tokio::test]
+async fn compact_with_placeholder_model_reports_empty_transcript() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let result = create_session_without_model_credentials(temp.path()).await;
+    assert_eq!(result.session.model().id, "unknown");
+    let error = result.session.compact(None).await.expect_err("nothing to compact");
+    assert_eq!(error.message(), "Nothing to compact (session too small)");
+    result.session.dispose();
 }
 
 #[tokio::test]
