@@ -119,7 +119,7 @@ async fn spawn_saved_compaction(
                 pi_agent_core::harness::messages::CustomMessageContent::Text("x".repeat(800).into()),
                 false,
                 None,
-                false,
+                Some(false),
                 None,
             )
             .await

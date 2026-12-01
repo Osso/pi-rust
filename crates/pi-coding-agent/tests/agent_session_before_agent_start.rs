@@ -143,7 +143,7 @@ async fn before_agent_start_applies_fresh_additions_to_custom_message_turns() {
             CustomMessageContent::Text("first".into()),
             true,
             None,
-            true,
+            Some(true),
             None,
         )
         .await
@@ -160,7 +160,7 @@ async fn before_agent_start_applies_fresh_additions_to_custom_message_turns() {
             CustomMessageContent::Text("second".into()),
             true,
             None,
-            true,
+            Some(true),
             None,
         )
         .await
@@ -201,7 +201,7 @@ async fn before_agent_start_applies_fresh_additions_to_continue_and_idle_steer()
     fixture.session.continue_run().await.expect("continue restored request");
     fixture
         .session
-        .steer("steer while idle", &[])
+        .steer("steer while idle", Some(&[]))
         .await
         .expect("start idle steering run");
     tokio::time::timeout(std::time::Duration::from_secs(5), idle_request_started.notified())
@@ -261,7 +261,7 @@ async fn before_agent_start_message_joins_one_at_a_time_idle_steering_request() 
         .expect("first request");
     fixture
         .session
-        .steer("Steer while idle", &[])
+        .steer("Steer while idle", Some(&[]))
         .await
         .expect("idle steering run");
     tokio::time::timeout(std::time::Duration::from_secs(5), idle_request_started.notified())
@@ -305,7 +305,7 @@ async fn before_agent_start_applies_fresh_additions_to_agent_end_follow_up() {
                 if !queued.swap(true, Ordering::SeqCst) {
                     let session = session_cell.lock().unwrap().clone().expect("session initialized");
                     session
-                        .follow_up("Queued correction", &[])
+                        .follow_up("Queued correction", Some(&[]))
                         .await
                         .map_err(|error| HandlerError::new(error.message().clone()))?;
                 }

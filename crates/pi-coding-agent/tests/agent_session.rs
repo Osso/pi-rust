@@ -1081,7 +1081,7 @@ async fn assert_idle_wait_spans_retry_and_queue(
     wait_for_idle_test_event(first_started).await;
     fixture
         .session
-        .follow_up("queued continuation", &[])
+        .follow_up("queued continuation", Some(&[]))
         .await
         .expect("queue follow-up during the initial request");
 
@@ -1295,13 +1295,13 @@ async fn unknown_slash_commands_are_rejected_before_steering_or_follow_up_queuei
 
     let steer_error = fixture
         .session
-        .steer("/does-not-exist steer", &[])
+        .steer("/does-not-exist steer", Some(&[]))
         .await
         .expect_err("unknown steering command must fail");
     assert_eq!(steer_error.message(), "Unknown slash command: /does-not-exist");
     let follow_up_error = fixture
         .session
-        .follow_up("/does-not-exist follow-up", &[])
+        .follow_up("/does-not-exist follow-up", Some(&[]))
         .await
         .expect_err("unknown follow-up command must fail");
     assert_eq!(follow_up_error.message(), "Unknown slash command: /does-not-exist");
@@ -1501,8 +1501,12 @@ async fn steering_and_follow_up_messages_are_tracked_and_queued() {
     while calls.load(Ordering::SeqCst) == 0 {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
-    fixture.session.steer("steer me", &[]).await.expect("steer");
-    fixture.session.follow_up("follow up", &[]).await.expect("follow up");
+    fixture.session.steer("steer me", Some(&[])).await.expect("steer");
+    fixture
+        .session
+        .follow_up("follow up", Some(&[]))
+        .await
+        .expect("follow up");
     assert_eq!(fixture.session.get_steering_messages(), vec!["steer me"]);
     assert_eq!(fixture.session.get_follow_up_messages(), vec!["follow up"]);
     gate.notify_one();
@@ -1553,7 +1557,7 @@ async fn queued_previews_keep_input_provenance_and_are_non_consuming_snapshots()
         )
         .await
         .unwrap();
-    fixture.session.follow_up("later", &[]).await.unwrap();
+    fixture.session.follow_up("later", Some(&[])).await.unwrap();
     let mut snapshot = fixture.session.get_queued_message_previews();
     let actual = pi_js_compat::js_json::to_value(&snapshot.steering).unwrap();
     let expected = pi_js_compat::js_json!([{"text":raw,"inputSource":"extension"}]);
@@ -1644,8 +1648,8 @@ async fn clear_queue_returns_pending_messages() {
     while !fixture.session.is_streaming() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
-    fixture.session.steer("one", &[]).await.expect("steer");
-    fixture.session.follow_up("two", &[]).await.expect("follow up");
+    fixture.session.steer("one", Some(&[])).await.expect("steer");
+    fixture.session.follow_up("two", Some(&[])).await.expect("follow up");
     let (steering, follow_up) = fixture.session.clear_queue();
     assert_eq!(steering, vec!["one"]);
     assert_eq!(follow_up, vec!["two"]);
@@ -1724,7 +1728,7 @@ async fn abort_clears_queues_and_reports_idle() {
     while !fixture.session.is_streaming() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
-    fixture.session.steer("queued", &[]).await.expect("steer");
+    fixture.session.steer("queued", Some(&[])).await.expect("steer");
     fixture.session.abort().await.expect("abort");
     assert!(!fixture.session.is_streaming());
     assert_eq!(fixture.session.pending_message_count(), 0);
@@ -1918,7 +1922,7 @@ async fn context_only_custom_message_while_streaming_is_appended_after_the_turn_
             pi_agent_core::harness::messages::CustomMessageContent::Text("context only".into()),
             true,
             None,
-            false,
+            Some(false),
             None,
         )
         .await
@@ -1969,10 +1973,14 @@ async fn delivered_image_only_queued_messages_leave_the_queue() {
     let prompt_task = tokio::spawn(async move { session.prompt("start", PromptOptions::default()).await });
     entered.notified().await;
     let image = pi_ai::types::ImageContent::new("aGVsbG8=".to_owned(), "image/png");
-    fixture.session.steer("", std::slice::from_ref(&image)).await.unwrap();
     fixture
         .session
-        .follow_up("", std::slice::from_ref(&image))
+        .steer("", Some(std::slice::from_ref(&image)))
+        .await
+        .unwrap();
+    fixture
+        .session
+        .follow_up("", Some(std::slice::from_ref(&image)))
         .await
         .unwrap();
     assert_eq!(fixture.session.pending_message_count(), 2);
@@ -2716,7 +2724,7 @@ async fn persists_completed_thinking_before_streaming_queued_steering() {
     let first_signal = requests.lock().unwrap()[0].1.clone().expect("provider signal");
     fixture
         .session
-        .steer("Steering message", &[])
+        .steer("Steering message", Some(&[]))
         .await
         .expect("queue steering message");
     assert!(!first_signal.aborted());
@@ -3817,6 +3825,95 @@ async fn idle_shared_channel_delivery_advances_the_cursor_once_its_turn_is_accep
 }
 
 #[tokio::test]
+async fn overlapping_shared_channel_drain_rechecks_after_the_active_delivery() {
+    use pi_coding_agent::core::session_control_db::{
+        PostSharedChannelMessageInput, RuntimeMailboxAddress, post_shared_channel_message, read_shared_channel_cursor,
+    };
+    use tokio::sync::Notify;
+
+    let fixture = fixture_with_multi_agent(
+        Default::default(),
+        Vec::new(),
+        None,
+        None,
+        FixtureOverrides {
+            persist_session: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let control_db_path = fixture.session.control_db_path().expect("control db");
+    let recipient = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: fixture.session.session_id(),
+    };
+    fixture.session.model_registry().refresh().unwrap();
+    fixture
+        .session
+        .drain_runtime_coordination()
+        .await
+        .expect("initialize cursor");
+    let post = |body: &str| {
+        post_shared_channel_message(
+            &control_db_path,
+            &PostSharedChannelMessageInput {
+                sender: RuntimeMailboxAddress {
+                    agent_id: None,
+                    session_id: "release-session".into(),
+                },
+                body: body.into(),
+            },
+        )
+        .expect("post channel message")
+    };
+    let first = post("Review the deployment plan");
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (provider_entered, provider_release) = (Arc::clone(&entered), Arc::clone(&release));
+    fixture.faux.set_responses(vec![
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+            let (entered, release) = (Arc::clone(&provider_entered), Arc::clone(&provider_release));
+            Box::pin(async move {
+                entered.notify_one();
+                release.notified().await;
+                Ok(visible_retry_completion_response())
+            })
+        })),
+        completed_text_response("Deployment held"),
+    ]);
+    let session = fixture.session.clone();
+    let drain = tokio::spawn(async move { session.drain_runtime_coordination().await });
+    wait_for_idle_test_event(&entered).await;
+
+    let second = post("Hold the deployment until approval");
+    tokio::time::timeout(WAIT_FOR_IDLE_TEST_TIMEOUT, fixture.session.drain_runtime_coordination())
+        .await
+        .expect("overlapping drain returns without waiting for the active turn")
+        .expect("overlapping drain succeeds");
+    assert_eq!(
+        read_shared_channel_cursor(&control_db_path, &recipient).unwrap(),
+        Some(first)
+    );
+    release.notify_one();
+    tokio::time::timeout(WAIT_FOR_IDLE_TEST_TIMEOUT, drain)
+        .await
+        .expect("active drain finishes")
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        read_shared_channel_cursor(&control_db_path, &recipient).unwrap(),
+        Some(second),
+        "the active drain must deliver the new post without another poll"
+    );
+    assert_eq!(
+        fixture.session.get_last_assistant_text(),
+        Some("Deployment held".into())
+    );
+    fixture.session.dispose();
+}
+
+#[tokio::test]
 async fn cycle_model_matches_frozen_for_unregistered_scope_and_changed_metadata() {
     use pi_coding_agent::core::model_resolver::ScopedModel;
 
@@ -4005,7 +4102,7 @@ async fn idle_steer_returns_before_the_provider_turn_finishes() {
             },
         ))]);
     let session = fixture.session.clone();
-    let mut steer = tokio::spawn(async move { session.steer("idle steer", &[]).await });
+    let mut steer = tokio::spawn(async move { session.steer("idle steer", Some(&[])).await });
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .expect("provider started");
@@ -7469,12 +7566,12 @@ async fn queue_rejects_an_extension_command_at_js_whitespace() {
     let source = pi_ai::types::InputSource::Rpc;
     let steer_error = fixture
         .session
-        .steer_from("/testcmd\nstatus", &[], source)
+        .steer_from("/testcmd\nstatus", Some(&[]), source)
         .await
         .expect_err("extension commands cannot be steered");
     let follow_up_error = fixture
         .session
-        .follow_up_from("/testcmd\tstatus", &[], source)
+        .follow_up_from("/testcmd\tstatus", Some(&[]), source)
         .await
         .expect_err("extension commands cannot be queued as follow-ups");
     assert_eq!(steer_error.message(), QUEUED_EXTENSION_COMMAND_ERROR);
@@ -7488,7 +7585,7 @@ async fn steer_rejects_a_registered_extension_command() {
     let (fixture, _) = fixture_with_test_command().await;
     let error = fixture
         .session
-        .steer("/testcmd queued", &[])
+        .steer("/testcmd queued", Some(&[]))
         .await
         .expect_err("extension commands cannot be steered");
     assert_eq!(error.message(), QUEUED_EXTENSION_COMMAND_ERROR);
@@ -7500,7 +7597,7 @@ async fn follow_up_rejects_a_registered_extension_command() {
     let (fixture, _) = fixture_with_test_command().await;
     let error = fixture
         .session
-        .follow_up("/testcmd", &[])
+        .follow_up("/testcmd", Some(&[]))
         .await
         .expect_err("extension commands cannot be queued as follow-ups");
     assert_eq!(error.message(), QUEUED_EXTENSION_COMMAND_ERROR);
@@ -8236,7 +8333,7 @@ fn timeout_correction_extension(
                         .is_some_and(|message| message.stop_reason == pi_ai::StopReason::Aborted)
                 }) {
                     session
-                        .follow_up("Queued correction", &[])
+                        .follow_up("Queued correction", Some(&[]))
                         .await
                         .map_err(|error| HandlerError::new(error.message().clone()))?;
                 }
@@ -8335,11 +8432,11 @@ async fn queued_follow_ups_run_input_handlers_and_record_their_source_like_froze
     });
     let fixture = fixture_with_timeout_extension(factory).await;
 
-    fixture.session.follow_up("use the old API", &[]).await.unwrap();
-    fixture.session.follow_up("drop me", &[]).await.unwrap();
+    fixture.session.follow_up("use the old API", Some(&[])).await.unwrap();
+    fixture.session.follow_up("drop me", Some(&[])).await.unwrap();
     fixture
         .session
-        .follow_up_from("old rpc text", &[], pi_ai::types::InputSource::Rpc)
+        .follow_up_from("old rpc text", Some(&[]), pi_ai::types::InputSource::Rpc)
         .await
         .unwrap();
 
@@ -8802,7 +8899,7 @@ async fn apply_restriction_advice_scenario(
                 pi_agent_core::harness::messages::CustomMessageContent::Text("Still inspecting".into()),
                 true,
                 None,
-                false,
+                Some(false),
                 None,
             )
             .await

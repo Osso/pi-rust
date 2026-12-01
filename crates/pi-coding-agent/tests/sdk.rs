@@ -439,7 +439,7 @@ async fn prompt_and_idle_steer_with_placeholder_model_report_auth_guidance() {
         .expect_err("prompt requires auth");
     let steer = result
         .session
-        .steer_from("hello", &[], pi_ai::types::InputSource::Rpc)
+        .steer_from("hello", Some(&[]), pi_ai::types::InputSource::Rpc)
         .await
         .expect_err("idle steer requires auth");
     let expected = pi_coding_agent::core::auth_guidance::format_no_api_key_found_message("unknown").unwrap();

@@ -157,7 +157,7 @@ async fn queue_subscription_rebinds_without_duplicate_or_stale_output() {
         .await
         .unwrap();
     assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 1);
-    first.0.steer("first", &[]).await.unwrap();
+    first.0.steer("first", Some(&[])).await.unwrap();
     let replacement_fixture = support::fixture().await;
     let replacement = example::create_runtime(replacement_fixture.options).await.unwrap();
     let old = first.0.clone();
@@ -177,8 +177,8 @@ async fn queue_subscription_rebinds_without_duplicate_or_stale_output() {
         "outgoing session still emits events before disposal"
     );
     assert_eq!(output.lock().unwrap().text(), before);
-    second.0.steer("second", &[]).await.unwrap();
-    second.0.follow_up("third", &[]).await.unwrap();
+    second.0.steer("second", Some(&[])).await.unwrap();
+    second.0.follow_up("third", Some(&[])).await.unwrap();
     assert!(output.lock().unwrap().text().ends_with("Queued: 1\nQueued: 2\n"));
     second.0.unsubscribe(second.1);
     let before = output.lock().unwrap().text();

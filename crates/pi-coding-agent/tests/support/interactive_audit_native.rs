@@ -804,7 +804,7 @@ async fn native_audit_interrupt_submits_combined_queued_input() {
         .run_until(async {
             let (mode, _, faux, _temp) = build_mode().await;
             faux.set_responses(vec![completed_fixture_response("finished")]);
-            mode.session().follow_up("Queued follow-up", &[]).await.unwrap();
+            mode.session().follow_up("Queued follow-up", Some(&[])).await.unwrap();
             mode.compaction_queued_messages
                 .borrow_mut()
                 .push(CompactionQueuedMessage {
@@ -869,6 +869,60 @@ async fn native_audit_compaction_flush_delivers_after_a_rejected_command() {
                 "the valid queued prompt must be submitted after the rejected command"
             );
             assert!(mode.compaction_queued_messages.borrow().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn compaction_queue_delivery_preserves_absent_images_in_input_hooks() {
+    use crate::core::extensions::types::{InputEvent, InputEventResult};
+    use crate::core::extensions::{
+        ExtensionFactory, LoadExtensionsResult, create_extension_runtime, load_extension_from_factory,
+    };
+
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&inputs);
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let captured = Arc::clone(&captured);
+        let registered = api.on_input(move |event: InputEvent, _| {
+            captured.lock().unwrap().push((event.text, event.images.is_none()));
+            Box::pin(async { Ok(Some(InputEventResult::Handled)) })
+                as BoxFuture<'static, Result<Option<InputEventResult>, HandlerError>>
+        });
+        Box::pin(async move { registered.map_err(HandlerError::new) })
+    });
+    let runtime = create_extension_runtime();
+    let extension = load_extension_from_factory(
+        factory,
+        &"/tmp".into(),
+        Arc::new(crate::core::event_bus::EventBusController::new()),
+        runtime.clone(),
+        &"<compaction-input>".into(),
+    )
+    .await
+    .unwrap();
+    let loader = Arc::new(StaticResourceLoader {
+        extensions: Some(LoadExtensionsResult {
+            extensions: vec![extension],
+            errors: Vec::new(),
+            runtime,
+        }),
+        ..Default::default()
+    });
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _, _, _temp) = build_mode_with_loader(loader, None).await;
+            let _events = start_ui(&mode).await;
+            mode.queue_compaction_message("Review the diff".into(), "steer").unwrap();
+            mode.queue_compaction_message("Update the summary".into(), "followUp").unwrap();
+            mode.flush_compaction_queue(true).await;
+
+            assert_eq!(
+                *inputs.lock().unwrap(),
+                vec![("Review the diff".into(), true), ("Update the summary".into(), true)],
+                "both text-only compaction deliveries must omit images"
+            );
+            assert_eq!(mode.session().pending_message_count(), 0);
         })
         .await;
 }

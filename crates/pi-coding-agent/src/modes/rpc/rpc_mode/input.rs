@@ -395,7 +395,7 @@ async fn dispatch_prompting(
             let field = format!("{tag}.message");
             let message: JsString = core_field(command, "message", &field, "a string")?;
             let images = core_images(command, &format!("{tag}.images"), true)?;
-            let images = images.as_deref().unwrap_or_default();
+            let images = images.as_deref();
             if tag == "steer" {
                 session
                     .steer_from(&message, images, pi_ai::types::InputSource::Rpc)
