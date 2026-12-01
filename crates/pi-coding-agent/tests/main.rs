@@ -707,6 +707,24 @@ fn diagnostics_are_serialized_with_the_ts_type_field() {
     );
 }
 
+fn expected_first_party_extension_names() -> Vec<JsString> {
+    use pi_coding_agent::bundled_extensions::{claude_bash_hook, pyrun};
+    use pi_coding_agent::utils::executable::is_executable_available;
+
+    let has_executable = |command: JsString| is_executable_available(&command, &Default::default()).unwrap();
+    let browser_cli = has_executable("browser-cli".into());
+    let claude_bash_hook = claude_bash_hook::resolve_claude_bash_hook_command(&Default::default())
+        .is_some_and(|command| has_executable(command.into()));
+    let pyrun = has_executable(pyrun::runner::resolve_pyrun_runner_command(None));
+    let available = FIRST_PARTY_EXTENSION_NAMES.iter().copied().filter(|&name| match name {
+        "browser-cli" => browser_cli,
+        "claude-bash-hook" => claude_bash_hook,
+        "pyrun" => pyrun,
+        _ => true,
+    });
+    available.map(JsString::from).collect()
+}
+
 #[test]
 fn first_party_factory_list_partitions_the_source_names() {
     let store = create_first_party_multi_agent_store();
@@ -721,7 +739,8 @@ fn first_party_factory_list_partitions_the_source_names() {
         fetch,
         JsString::from("/tmp/pi-test-agent"),
         std::sync::Arc::new(Vec::new),
-    );
+    )
+    .expect("first-party factories");
     let registered: Vec<JsString> = factories
         .iter()
         .map(|factory| match factory {
@@ -735,13 +754,7 @@ fn first_party_factory_list_partitions_the_source_names() {
             _ => panic!("first-party factories carry an extension path"),
         })
         .collect();
-    assert_eq!(
-        registered,
-        FIRST_PARTY_EXTENSION_NAMES
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(registered, expected_first_party_extension_names());
 }
 
 #[tokio::test]
@@ -763,7 +776,8 @@ async fn first_party_factories_load_and_register_agent_tools() {
         fetch,
         agent_dir.clone(),
         std::sync::Arc::new(Vec::new),
-    );
+    )
+    .expect("first-party factories");
     let loader = DefaultResourceLoader::new(DefaultResourceLoaderOptions {
         cwd: JsString::from(cwd),
         agent_dir,
@@ -783,9 +797,9 @@ async fn first_party_factories_load_and_register_agent_tools() {
         .iter()
         .map(|extension| extension.read().path.clone())
         .collect();
-    let expected: Vec<JsString> = FIRST_PARTY_EXTENSION_NAMES
-        .iter()
-        .map(|name| JsString::from(format!("<first-party:{name}>")))
+    let expected: Vec<JsString> = expected_first_party_extension_names()
+        .into_iter()
+        .map(|name| pi_js_compat::js_format!("<first-party:{}>", name))
         .collect();
     assert_eq!(paths, expected);
     let core = result

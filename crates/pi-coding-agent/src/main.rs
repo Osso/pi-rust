@@ -136,7 +136,7 @@ pub struct MainOptions {
     pub extension_factories: Vec<InlineExtension>,
 }
 
-/// Rust first-party factories in pinned-source order.
+/// Candidate first-party factories in pinned-source order.
 pub const FIRST_PARTY_EXTENSION_NAMES: &[&str] = &[
     "approval-controls",
     "ask-secret",
@@ -200,7 +200,7 @@ pub fn create_first_party_extension_factories(
     fetch: Arc<dyn pi_ai::request::Fetch>,
     agent_dir: JsString,
     runtime_extension_factories: Arc<dyn Fn() -> Vec<InlineExtension> + Send + Sync>,
-) -> Vec<InlineExtension> {
+) -> Result<Vec<InlineExtension>, CallbackError> {
     use crate::bundled_extensions::agents_core::session_factories::{
         AgentSessionChildSession, ChildExtensionFactories, CreateChildSession, CreateChildSessionManager,
         ProductionAttachedSessionFactoryOptions, ProductionChildAgentSessionFactoryOptions, UnboundChildAgentSession,
@@ -288,18 +288,44 @@ pub fn create_first_party_extension_factories(
     };
     registry.register("<first-party:pyrun>", pyrun_factory);
 
-    FIRST_PARTY_EXTENSION_NAMES
-        .iter()
-        .filter(|name| {
-            orchestration.is_some()
-                || !["agents-core", "agent-viewer", "agents-mailbox", "agents-status", "goal"].contains(name)
-        })
-        .filter_map(|name| {
-            registry
-                .get(&JsString::from(format!("<first-party:{name}>")))
-                .map(|factory| first_party_extension_factory(name, Arc::clone(factory)))
-        })
-        .collect()
+    select_first_party_extension_factories(&registry, orchestration.is_some())
+}
+
+fn select_first_party_extension_factories(
+    registry: &ExtensionRegistry,
+    orchestration_enabled: bool,
+) -> Result<Vec<InlineExtension>, CallbackError> {
+    let mut factories = Vec::new();
+    for name in FIRST_PARTY_EXTENSION_NAMES {
+        if !first_party_factory_is_enabled(name, orchestration_enabled)? {
+            continue;
+        }
+        if let Some(factory) = registry.get(&JsString::from(format!("<first-party:{name}>"))) {
+            factories.push(first_party_extension_factory(name, Arc::clone(factory)));
+        }
+    }
+    Ok(factories)
+}
+
+fn first_party_factory_is_enabled(name: &str, orchestration_enabled: bool) -> Result<bool, CallbackError> {
+    use crate::bundled_extensions::{claude_bash_hook, pyrun};
+
+    let command = match name {
+        "agents-core" | "agent-viewer" | "agents-mailbox" | "agents-status" | "goal" => {
+            return Ok(orchestration_enabled);
+        }
+        "browser-cli" => name.into(),
+        "claude-bash-hook" => {
+            let Some(command) = claude_bash_hook::resolve_claude_bash_hook_command(&Default::default()) else {
+                return Ok(false);
+            };
+            command.into()
+        }
+        "pyrun" => pyrun::runner::resolve_pyrun_runner_command(None),
+        _ => return Ok(true),
+    };
+    crate::utils::executable::is_executable_available(&command, &Default::default())
+        .map_err(|error| CallbackError::from(*error))
 }
 
 /// Native ports that user extension paths resolve to (see `docs/specs/native-user-extensions.md`).
@@ -2011,7 +2037,7 @@ async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<
         return Ok(code);
     }
     let (mut parsed, handoff) = prepare_restart_handoff(args).await?;
-    let (orchestration, extension_factories) = build_main_extensions(&parsed, &options, &agent_dir);
+    let (orchestration, extension_factories) = build_main_extensions(&parsed, &options, &agent_dir)?;
     if let Some(code) = handle_parsed_main_commands(&parsed, offline_mode, &fetch).await? {
         return Ok(Some(code));
     }
@@ -2215,7 +2241,7 @@ fn build_main_extensions(
     parsed: &Args,
     options: &MainOptions,
     agent_dir: &JsString,
-) -> (Option<FirstPartyOrchestration>, Vec<InlineExtension>) {
+) -> Result<(Option<FirstPartyOrchestration>, Vec<InlineExtension>), CallbackError> {
     let runtime_extension_factories: Arc<Mutex<Vec<InlineExtension>>> = Arc::new(Mutex::new(Vec::new()));
     let interactive_view_is_user_owned = Arc::new(AtomicBool::new(false));
     let orchestration = (parsed.no_supervisor != Some(true)).then(|| FirstPartyOrchestration {
@@ -2231,7 +2257,7 @@ fn build_main_extensions(
             let factories = Arc::clone(&runtime_extension_factories);
             move || factories.lock().expect("runtime extension factories").clone()
         }),
-    );
+    )?;
     let extension_factories = if parsed.no_extensions.is_some_and(|value| value) {
         options.extension_factories.clone()
     } else {
@@ -2241,7 +2267,7 @@ fn build_main_extensions(
     };
     *runtime_extension_factories.lock().expect("runtime extension factories") = extension_factories.clone();
 
-    (orchestration, extension_factories)
+    Ok((orchestration, extension_factories))
 }
 
 async fn handle_parsed_main_commands(

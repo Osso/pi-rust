@@ -106,7 +106,8 @@ async fn startup_orchestration_spawns_and_renames_a_child() {
         pi_ai::http::default_fetch(),
         agent_dir.as_str().into(),
         Arc::new(Vec::new),
-    );
+    )
+    .expect("first-party factories");
 
     let result = create_agent_session(CreateAgentSessionOptions {
         cwd: Some(cwd.into()),

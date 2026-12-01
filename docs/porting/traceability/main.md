@@ -41,6 +41,10 @@ The frozen startup path replaces the interactive view-selection callback with `i
 
 `create_session_manager` applies `Args.subagent_of` only to a new persisted session. A nonempty reference sets `NewSessionOptions.parent_session` and `is_subagent`; the parsed `--name` becomes `subagent_name`. Resume, in-memory sessions, and other startup paths keep their existing options. The `server_remote` mixed-engine tests exercise this through a real RPC worker process; reciprocal header and metadata proof is in [session storage](session-jsonl-storage.md) and [remote child](remote-child-session.md).
 
+## Common pin `0da55c1d3` — optional first-party factories
+
+`optionalFirstPartyExtensionFactory` excludes `browser-cli`, `claude-bash-hook`, and `pyrun` from the startup factory list when their executables are unavailable. Rust checks the same commands before adding a factory to the load list. Direct extension registration retains its own checks, as in the frozen extensions. `main_process::extensions_command_omits_each_unavailable_optional_factory` checks the `pi extensions` rows and count with each executable missing in turn; `extensions_command_lists_the_ported_first_party_extensions` checks the complete inventory when all three are available.
+
 ## Exports
 
 - `MainOptions` → `main_runner::MainOptions`: native inline extension factories; factory/load and runtime tests in `tests/main.rs`.

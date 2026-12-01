@@ -1358,30 +1358,67 @@ fn self_restart_does_not_apply_a_cli_session_name_override() {
     assert_eq!(native, source);
 }
 
-/// `pi extensions` loads the first-party factories registered by `main.ts`.
-/// The inventory is sorted by path, so this proves presence and the ported gap
-/// list, not registration order (covered by `tests/main.rs`).
+/// The inventory is sorted by path; factory order is covered by `tests/main.rs`.
 #[test]
 fn extensions_command_lists_the_ported_first_party_extensions() {
-    use pi_coding_agent::main_runner::FIRST_PARTY_EXTENSION_NAMES;
+    assert_extension_inventory(None);
+}
 
+#[test]
+fn extensions_command_omits_each_unavailable_optional_factory() {
+    for missing in ["browser-cli", "claude-bash-hook", "pyrun"] {
+        assert_extension_inventory(Some(missing));
+    }
+}
+
+fn assert_extension_inventory(missing: Option<&str>) {
     let fixture = fixture(&source_lock());
-    let output = run_rust(&fixture, &["extensions"]);
+    let output = run_extensions_with_optional_executables(&fixture, missing);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    assert!(
-        output.stdout.contains("session-autoname"),
-        "missing session-autoname: {}",
+
+    let actual: std::collections::BTreeSet<_> = output
+        .stdout
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("runtime")
+                .and_then(|row| row.split_whitespace().nth(1))
+        })
+        .collect();
+    let expected: std::collections::BTreeSet<_> = pi_coding_agent::main_runner::FIRST_PARTY_EXTENSION_NAMES
+        .iter()
+        .copied()
+        .filter(|name| Some(*name) != missing)
+        .collect();
+    assert_eq!(
+        actual, expected,
+        "inventory with {missing:?} missing:\n{}",
         output.stdout
     );
-    let expected: Vec<&str> = FIRST_PARTY_EXTENSION_NAMES.to_vec();
-    assert!(
-        output
-            .stdout
-            .contains(&format!("Loaded extensions ({})", expected.len()))
-    );
-    for name in expected {
-        assert!(output.stdout.contains(name), "missing {name}:\n{}", output.stdout);
+    let count = format!("Loaded extensions ({})", expected.len());
+    assert_eq!(output.stdout.lines().next(), Some(count.as_str()));
+}
+
+fn run_extensions_with_optional_executables(fixture: &Fixture, missing: Option<&str>) -> ProcessOutput {
+    let bin = fixture._temp.path().join("bin");
+    std::fs::create_dir(&bin).expect("private PATH");
+    if missing != Some("browser-cli") {
+        std::os::unix::fs::symlink("/bin/true", bin.join("browser-cli")).expect("browser-cli fixture");
     }
+    let configured_command = |name| {
+        if Some(name) == missing {
+            bin.join(name)
+        } else {
+            PathBuf::from("/bin/true")
+        }
+    };
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command
+        .arg("extensions")
+        .current_dir(&fixture.work)
+        .env("PATH", &bin)
+        .env("PI_CLAUDE_BASH_HOOK", configured_command("claude-bash-hook"))
+        .env("PI_PYRUN_RUNNER_COMMAND", configured_command("pyrun"));
+    run(&mut command, &environment(fixture, &fixture.package_dir))
 }
 
 #[test]
