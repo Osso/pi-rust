@@ -3,7 +3,7 @@
 use std::fs;
 
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
-use pi_js_compat::node_fs::exists_sync;
+use pi_js_compat::node_fs::{exists_sync, node_file_read_error_record, node_fs_error};
 use tokio::io::AsyncReadExt;
 
 use crate::cli::server_command::{CommandContext, ServerSessionSummary, SharedWorker};
@@ -234,7 +234,7 @@ fn moved_file(control_db: &JsString, path: &JsString) -> Result<Option<MovedFile
         return Ok(None);
     }
     let size = fs::metadata(encode_node_utf8(&source_path))
-        .map_err(|cause| error("move_failed", cause.to_string()))?
+        .map_err(|cause| error("server_error", node_fs_error(&cause, "stat", &source_path)))?
         .len();
     Ok(Some(MovedFile {
         source_path,
@@ -272,8 +272,19 @@ fn megabytes(bytes: f64) -> String {
     format!("{} MB", pi_js_compat::number::to_fixed(bytes / 1_000_000.0, 1))
 }
 
+async fn run_tail_io<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, JsString> + Send + 'static,
+) -> Result<T, MoveError> {
+    // The archive reader and the JSON scan both run off the command loop.
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|cause| error("server_error", cause.to_string()))?
+        .map_err(|cause| error("server_error", cause))
+}
+
 async fn require_tail(session_path: &JsString, bytes: u64) -> Result<CompactionTail, MoveError> {
-    if let Some(tail) = find_compaction_tail(session_path).map_err(|cause| error("move_failed", cause))? {
+    let path = session_path.clone();
+    if let Some(tail) = run_tail_io(move || find_compaction_tail(&path)).await? {
         return Ok(tail);
     }
     Err(error(
@@ -376,7 +387,7 @@ async fn send_file(
 ) -> Result<(), MoveError> {
     let mut input = tokio::fs::File::open(encode_node_utf8(&file.read_path))
         .await
-        .map_err(|cause| error("move_failed", cause.to_string()))?;
+        .map_err(|cause| error("server_error", node_fs_error(&cause, "open", &file.read_path)))?;
     let mut offset = 0_u64;
     let mut buffer = vec![0_u8; CHUNK_BYTES];
     while offset < file.moved.size {
@@ -384,7 +395,7 @@ async fn send_file(
         let bytes_read = input
             .read(&mut buffer[..count])
             .await
-            .map_err(|cause| error("move_failed", cause.to_string()))?;
+            .map_err(|cause| error("server_error", node_file_read_error_record(&cause).message))?;
         if bytes_read == 0 {
             return Err(error(
                 "move_failed",
@@ -485,24 +496,32 @@ async fn move_files(
         .to_string_lossy()
         .into_owned()
         .into();
-    if let Err(cause) = write_compaction_tail(&main.source_path, &tail, older_history, &temp_path) {
-        let _ = fs::remove_file(encode_node_utf8(&temp_path));
-        return Err(error("move_failed", cause));
+    let result = async {
+        let file = write_tail_transfer_file(main, tail, older_history.clone(), temp_path.clone()).await?;
+        transfer(request, to_host_id, &[file]).await
     }
-    let size = match fs::metadata(encode_node_utf8(&temp_path)) {
-        Ok(metadata) => metadata.len(),
-        Err(cause) => {
-            let _ = fs::remove_file(encode_node_utf8(&temp_path));
-            return Err(error("move_failed", cause.to_string()));
-        }
-    };
-    let file = TransferFile {
-        moved: MovedFile { size, ..main },
-        read_path: temp_path.clone(),
-    };
-    let result = transfer(request, to_host_id, &[file]).await;
-    let _ = fs::remove_file(encode_node_utf8(&temp_path));
+    .await;
+    let _ = tokio::fs::remove_file(encode_node_utf8(&temp_path)).await;
     result
+}
+
+async fn write_tail_transfer_file(
+    main: MovedFile,
+    tail: CompactionTail,
+    older_history: OlderHistory,
+    temp_path: JsString,
+) -> Result<TransferFile, MoveError> {
+    run_tail_io(move || {
+        write_compaction_tail(&main.source_path, &tail, &older_history, &temp_path)?;
+        let size = fs::metadata(encode_node_utf8(&temp_path))
+            .map_err(|cause| node_fs_error(&cause, "stat", &temp_path))?
+            .len();
+        Ok(TransferFile {
+            moved: MovedFile { size, ..main },
+            read_path: temp_path,
+        })
+    })
+    .await
 }
 
 async fn plan_move_request(context: &CommandContext<'_>) -> Result<MoveSetup, MoveError> {

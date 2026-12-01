@@ -731,6 +731,41 @@ async fn frozen_hub_moves_to_native_spoke_and_native_spoke_moves_back_to_frozen_
 }
 
 #[tokio::test]
+async fn move_unwritable_target_reports_node_open_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let provider = "127.0.0.1:0".parse().unwrap();
+    let home = Machine::new(Engine::Native, "home", provider, None);
+    let work = Machine::new(Engine::Native, "work", provider, Some(&home));
+    let id = "123e4567-e89b-12d3-a456-426614174008";
+    let transcript = seed_movable_session(&home, id, "A session to move");
+    let (hub, mut client) = home.start_daemon().await;
+    let (spoke, spoke_client) = work.start_daemon().await;
+    wait_online(&mut client, "work").await;
+
+    let directory = work.path("sessions");
+    let permissions = std::fs::metadata(&directory).unwrap().permissions();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let response = client
+        .request("move_session", json!({"sessionId":id,"toHostId":"work"}))
+        .await;
+    std::fs::set_permissions(&directory, permissions).unwrap();
+    drop(spoke_client);
+    spoke.stop().await;
+    hub.stop().await;
+
+    assert_eq!(response["success"], false, "{response}");
+    assert_eq!(response["error"]["code"], "server_error", "{response}");
+    let target = directory.join(transcript.file_name().unwrap());
+    let prefix = format!("work: EACCES: permission denied, open '{}.move-temp-", target.display());
+    let uuid = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+    let expected = regex::Regex::new(&format!(r"\A{}{uuid}'\z", regex::escape(&prefix))).unwrap();
+    let message = response["error"]["message"].as_str().unwrap();
+    assert!(expected.is_match(message), "unexpected error: {message}");
+    assert!(transcript.is_file());
+}
+
+#[tokio::test]
 async fn a_running_turn_is_not_moved() {
     for hub_engine in [Engine::Native, Engine::Frozen] {
         let mut model = Model::new().await;
@@ -895,6 +930,63 @@ async fn mixed_tail_move(hub_engine: Engine, spoke_engine: Engine) {
     spoke.stop().await;
     hub.stop().await;
     drop(model);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn dry_run_scans_large_transcript_without_blocking_machine_list() {
+    let provider = "127.0.0.1:0".parse().unwrap();
+    let mut home = Machine::new(Engine::Native, "home", provider, None);
+    home.set_move_limit("1");
+    let work = Machine::new(Engine::Native, "work", provider, Some(&home));
+    let id = "123e4567-e89b-12d3-a456-426614174009";
+    let path = seed_compacted_session(&home, id, "Old text placeholder");
+    // The child's size puts the move over the limit even though the FIFO reports zero bytes.
+    seed_movable_subagent(&home, "123e4567-e89b-12d3-a456-426614174010", &path);
+    let transcript = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("Old text placeholder", &"x".repeat(1024 * 1024));
+    std::fs::remove_file(&path).unwrap();
+    rustix::fs::mkfifoat(rustix::fs::CWD, &path, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR).unwrap();
+
+    let (hub, mut list_client) = home.start_daemon().await;
+    let (spoke, spoke_client) = work.start_daemon().await;
+    wait_online(&mut list_client, "work").await;
+    let mut move_client = Client::new(UnixStream::connect(home.socket_path()).await.unwrap());
+    let scan = tokio::spawn(async move {
+        move_client
+            .request("move_session", json!({"sessionId":id,"toHostId":"work","dryRun":true}))
+            .await
+    });
+    let mut writer = tokio::time::timeout(TIMEOUT, async {
+        let options = tokio::net::unix::pipe::OpenOptions::new();
+        loop {
+            match options.open_sender(&path) {
+                Err(error) if error.raw_os_error() == Some(rustix::io::Errno::NXIO.raw_os_error()) => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                result => break result.expect("open transcript FIFO for writing"),
+            }
+        }
+    })
+    .await
+    .expect("move opened the transcript for scanning");
+    tokio::time::timeout(TIMEOUT, writer.write_all(transcript.as_bytes()))
+        .await
+        .expect("move reads transcript data")
+        .unwrap();
+
+    let listed = tokio::time::timeout(Duration::from_secs(3), list_client.request("list_machines", json!({}))).await;
+    drop(writer); // Only now can the scan see EOF and finish.
+    let planned = scan.await.unwrap();
+    drop(spoke_client);
+    spoke.stop().await;
+    hub.stop().await;
+
+    assert_eq!(planned["success"], true, "{planned}");
+    assert_eq!(planned["data"]["mode"], "tail", "{planned}");
+    let machines = listed.expect("list_machines must respond before the transcript reaches EOF");
+    assert_eq!(machines["success"], true, "{machines}");
 }
 
 #[tokio::test]

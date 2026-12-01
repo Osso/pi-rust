@@ -2,12 +2,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Write};
 
 use indexmap::IndexMap;
-use pi_js_compat::js_json::{JsObject, JsString, JsValue, parse_lossless, stringify_lossless};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
+use pi_js_compat::node_fs::{node_file_write_error_record, node_fs_error};
+use pi_js_compat::string::js_trim;
 
-use crate::core::session_transcript::create_session_transcript_read_stream;
+use crate::core::session_transcript::{
+    create_session_transcript_read_stream, read_session_transcript_path, session_transcript_read_error,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompactionTail {
@@ -22,28 +26,38 @@ pub struct OlderHistory {
     pub session_path: JsString,
 }
 
-struct TranscriptEntry {
-    line: String,
-    entry: JsObject,
+fn scan_transcript_entries(path: &JsString, mut visit: impl FnMut(&str, JsObject)) -> Result<(), JsString> {
+    let source = read_session_transcript_path(path);
+    let reader = create_session_transcript_read_stream(&source).map_err(|error| error.message.clone())?;
+    let mut reader = BufReader::new(reader);
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        let size = reader
+            .read_until(b'\n', &mut bytes)
+            .map_err(|error| session_transcript_read_error(&source, error).message.clone())?;
+        if size == 0 {
+            return Ok(());
+        }
+        let line = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let line = String::from_utf8_lossy(line);
+        if js_trim(&line).is_empty() {
+            continue;
+        }
+        if let Ok(value) = parse_lossless(&line)
+            && let Some(entry) = value.into_object()
+        {
+            visit(&line, entry);
+        }
+    }
 }
 
-fn transcript_entries(path: &JsString) -> Result<Vec<TranscriptEntry>, JsString> {
-    let mut reader = create_session_transcript_read_stream(path.clone()).map_err(|error| error.message.clone())?;
-    let mut text = String::new();
-    reader
-        .read_to_string(&mut text)
-        .map_err(|error| JsString::from(error.to_string()))?;
-    Ok(text
-        .split('\n')
-        .filter(|line| !line.trim().is_empty())
-        .filter_map(|line| {
-            let entry = parse_lossless(line).ok()?.into_object()?;
-            Some(TranscriptEntry {
-                line: line.to_owned(),
-                entry,
-            })
-        })
-        .collect())
+fn entry_has_type(entry: &JsObject, kind: &str) -> bool {
+    entry
+        .get("type")
+        .and_then(JsValue::as_string)
+        .is_some_and(|entry_type| entry_type == kind)
 }
 
 fn branch_to_leaf(parents: &IndexMap<JsString, Option<JsString>>, leaf: Option<JsString>) -> Vec<JsString> {
@@ -66,30 +80,24 @@ pub fn find_compaction_tail(path: &JsString) -> Result<Option<CompactionTail>, J
     let mut parents = IndexMap::new();
     let mut first_kept = HashMap::new();
     let mut leaf = None;
-    for item in transcript_entries(path)? {
-        if item.entry.get("type").and_then(JsValue::as_string) == Some(&JsString::from("session")) {
-            continue;
+    scan_transcript_entries(path, |_, entry| {
+        if entry_has_type(&entry, "session") {
+            return;
         }
-        let Some(id) = item.entry.get("id").and_then(JsValue::as_string).cloned() else {
-            continue;
+        let Some(id) = entry.get("id").and_then(JsValue::as_string).cloned() else {
+            return;
         };
-        let parent = item.entry.get("parentId").and_then(JsValue::as_string).cloned();
+        let parent = entry.get("parentId").and_then(JsValue::as_string).cloned();
         parents.insert(id.clone(), parent);
-        if item.entry.get("type").and_then(JsValue::as_string) == Some(&JsString::from("compaction"))
-            && let Some(first) = item.entry.get("firstKeptEntryId").and_then(JsValue::as_string)
+        if entry_has_type(&entry, "compaction")
+            && let Some(first) = entry.get("firstKeptEntryId").and_then(JsValue::as_string)
         {
             first_kept.insert(id.clone(), first.clone());
         }
         leaf = Some(id);
-    }
+    })?;
     let branch = branch_to_leaf(&parents, leaf);
-    let compaction_index = branch
-        .iter()
-        .enumerate()
-        .filter(|(_, id)| first_kept.contains_key(*id))
-        .map(|(index, _)| index)
-        .next_back();
-    let Some(compaction_index) = compaction_index else {
+    let Some(compaction_index) = branch.iter().rposition(|id| first_kept.contains_key(id)) else {
         return Ok(None);
     };
     let compaction_id = &branch[compaction_index];
@@ -145,24 +153,32 @@ pub fn write_compaction_tail(
     output_path: &JsString,
 ) -> Result<(), JsString> {
     let root_id = new_root_id(tail)?;
-    let root_line = stringify_lossless(&root_entry(root_id.clone(), older_history));
-    let mut lines = Vec::new();
-    for item in transcript_entries(path)? {
-        if item.entry.get("type").and_then(JsValue::as_string) == Some(&JsString::from("session")) {
-            lines.push(item.line);
-            lines.push(root_line.clone());
-            continue;
-        }
-        let id = item.entry.get("id").and_then(JsValue::as_string);
-        if id == Some(&tail.first_entry_id) {
-            let mut entry = item.entry;
+    let mut content = String::new();
+    scan_transcript_entries(path, |line, mut entry| {
+        let id = entry.get("id").and_then(JsValue::as_string);
+        if entry_has_type(&entry, "session") {
+            append_line(&mut content, line);
+            let root = root_entry(root_id.clone(), older_history);
+            append_line(&mut content, &stringify_lossless(&root));
+        } else if id == Some(&tail.first_entry_id) {
             entry.insert("parentId".into(), JsValue::String(root_id.clone()));
-            lines.push(stringify_lossless(&JsValue::Object(entry)));
+            append_line(&mut content, &stringify_lossless(&JsValue::Object(entry)));
         } else if id.is_some_and(|id| tail.entry_ids.contains(id)) {
-            lines.push(item.line);
+            append_line(&mut content, line);
         }
+    })?;
+    if content.is_empty() {
+        content.push('\n');
     }
-    let content = format!("{}\n", lines.join("\n"));
+    write_tail_file(output_path, &content)
+}
+
+fn append_line(content: &mut String, line: &str) {
+    content.push_str(line);
+    content.push('\n');
+}
+
+fn write_tail_file(path: &JsString, content: &str) -> Result<(), JsString> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -171,8 +187,8 @@ pub fn write_compaction_tail(
         options.mode(0o600);
     }
     let mut file = options
-        .open(pi_js_compat::js_json::encode_node_utf8(output_path))
-        .map_err(|error| JsString::from(error.to_string()))?;
+        .open(encode_node_utf8(path))
+        .map_err(|error| node_fs_error(&error, "open", path))?;
     file.write_all(content.as_bytes())
-        .map_err(|error| JsString::from(error.to_string()))
+        .map_err(|error| node_file_write_error_record(&error).message)
 }
