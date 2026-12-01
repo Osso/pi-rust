@@ -824,21 +824,30 @@ fn render_cases() -> Vec<Value> {
     }
     let focused_cases = [
         (
+            "reference-link-backslash",
+            "[Regex search][q]\n\n[q]: https://example.com/search?q=\\\\.",
+            80,
+            true,
+        ),
+        ("loose-task-list", "- [x] Build\n\n- [ ] Test", 80, false),
+        (
+            "mixed-html-comments",
             "- <!-- start -->visible<!-- end -->\n\n<!-- a -->block text<!-- b -->",
             80,
             false,
         ),
-        ("<div>visible<!-- unclosed\nhidden", 80, false),
-        ("hello\x1b[1A\x1b[?25lworld", 80, false),
+        ("unclosed-html-comment", "<div>visible<!-- unclosed\nhidden", 80, false),
+        ("csi-controls", "hello\x1b[1A\x1b[?25lworld", 80, false),
         (
+            "wide-table-cell",
             "| File | 状 |\n| --- | --- |\n| very-long-fixture-filename.txt | 済 |",
             10,
             false,
         ),
     ];
-    for (index, (markdown, width, hyperlinks)) in focused_cases.iter().enumerate() {
+    for (name, markdown, width, hyperlinks) in focused_cases {
         cases.push(json!({
-            "name": format!("e731-focused-{index}"),
+            "name": name,
             "markdown": markdown,
             "width": width,
             "paddingX": 0,

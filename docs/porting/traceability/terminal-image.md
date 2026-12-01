@@ -39,3 +39,7 @@ Kitty image IDs fit a signed 32-bit integer. `terminal_image::allocate_image_id_
 ## Re-pin e731bb033 delta (2026-11-26)
 
 `calculateImageCellSize` now accepts `optimizeAspectRatio=false` by default. Kitty rendering enables the less-distorted adjacent cell count; iTerm2 keeps the prior ceiling-based reservation. `hyperlink` returns plain text when the URL exceeds 8192 UTF-16 code units. Rust adds the explicit option, chooses the same adjacent count, and applies the limit with `JsString::len`. `differential_terminal_image` covers optimized sizing directly and through Kitty/iTerm2 render cases, plus the long-URL source differential; `terminal_image.rs` covers the UTF-16 threshold. Proof: `terminal_image` passes 36 tests (1 ignored probe entry point), and `differential_terminal_image` passes 1 test. `pi-tui` check/Clippy, fmt check, and inventory pass.
+
+## W97 correction against 0da55c1d3
+
+The pin has no Rio branch, and neither `AGENTS.md` nor the [delta lock](../delta-lock.json) records the Rust-only branch from `d1fee3eca` as approved. `TERM_PROGRAM=rio` alone now uses the unknown-terminal result: no image protocol, no OSC 8, and true color only when `COLORTERM` provides a hint. `differential_terminal_image` compares all three fields for Rio directly against the pinned detector.

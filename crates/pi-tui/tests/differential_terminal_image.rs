@@ -388,6 +388,7 @@ fn assert_optimized_image_cell_size(oracle: &mut oracle::TsOracle) {
 fn assert_terminal_detection(oracle: &mut oracle::TsOracle) {
     let detect_cases: &[(&[(&str, &str)], bool)] = &[
         (&[], false),
+        (&[("TERM_PROGRAM", "rio")], false),
         (&[("TMUX", "x"), ("TERM_PROGRAM", "ghostty")], true),
         (&[("TMUX", "x"), ("TERM_PROGRAM", "ghostty")], false),
         (&[("TERM", "tmux-256color"), ("TERM_PROGRAM", "iterm.app")], true),

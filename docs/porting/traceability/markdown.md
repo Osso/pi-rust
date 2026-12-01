@@ -52,3 +52,10 @@ Proof: `cargo test -p pi-tui --test markdown` passes 92/92; `cargo clippy -p pi-
 
 HTML rendering now removes every `<!-- ... -->` comment while keeping visible text around comments. An unclosed comment is removed through the end of that HTML token. Table width allocation detects wide graphemes in each rendered column and uses a two-cell floor only for columns that contain one, when the floors fit. `markdown.rs` covers mixed/unclosed comments; `differential_markdown.rs` compares those cases, a 10-column wide-cell table, general CSI controls, and the long bare-URL case against the current source. Proof: `cargo test --offline -p pi-tui --test markdown --test differential_markdown` passes 93 native and 2 differential tests. The `pi-tui` check and Clippy (`--all-targets -- -D warnings`) pass; fmt check and source inventory pass.
 - Recorded gap (w33): pinned Marked's reverse inline-queue scan strips a task checkbox from the first `[x]`-prefixed table cell inside a task item instead of the item paragraph; Rust strips the paragraph prefix. Rare (task item containing a table whose cell starts with `[x]`).
+
+## W97 corrections against 0da55c1d3
+
+| Pinned behavior | Rust path | Frozen renderer regression (`differential_markdown`) |
+|---|---|---|
+| A loose task item keeps its checkbox and label on the same line | Block `text` creates the inline token array; `resolve_inline` appends the label tokens after the checkbox | `loose-task-list` compares the exact three rendered lines for two tasks separated by a blank line |
+| A reference uses the destination unescaped at its definition | `def` unescapes the definition; `output_link` uses it unchanged, and `link` unescapes inline destinations before calling `output_link` | `reference-link-backslash` compares exact OSC 8 output, including the backslash before the dot |

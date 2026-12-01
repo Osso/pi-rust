@@ -139,7 +139,6 @@ fn detects_known_terminals() {
         ("TERM_PROGRAM", "ghostty", Some(ImageProtocol::Kitty), true, true),
         ("TERM_PROGRAM", "kitty", Some(ImageProtocol::Kitty), true, true),
         ("TERM_PROGRAM", "wezterm", Some(ImageProtocol::Kitty), true, true),
-        ("TERM_PROGRAM", "rio", Some(ImageProtocol::Kitty), true, true),
         ("TERM_PROGRAM", "warpterminal", Some(ImageProtocol::Kitty), true, true),
         ("TERM_PROGRAM", "iterm.app", Some(ImageProtocol::Iterm2), true, true),
         ("TERM_PROGRAM", "vscode", None, true, true),
