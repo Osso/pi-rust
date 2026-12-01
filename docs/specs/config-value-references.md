@@ -26,6 +26,7 @@ Config values parse literals, environment templates, and shell commands, then re
 
 ### Resolved values and commands
 
+- [x] Start `/bin/sh` on POSIX even when the scoped `PATH` does not contain `sh`.
 - [x] Pass scoped environment values to command children, with scoped keys overriding inherited process values.
 - [x] Key command-cache entries by the command and explicit environment; cache success and failure until the cache is cleared.
 - [x] Let uncached command resolution bypass the cache while still receiving the scoped environment.
@@ -65,6 +66,7 @@ Config values parse literals, environment templates, and shell commands, then re
 
 - `crates/pi-coding-agent/tests/config_value_references.rs`
 - `crates/pi-coding-agent/tests/resolve_config_value.rs`
+- `crates/pi-coding-agent-models/src/core/auth_storage.rs::command_key_tests` — loads a stored key command that works with a scoped `PATH` containing no `sh`.
 - `crates/pi-coding-agent/tests/model_registry_lossless_config.rs`
 - `crates/pi-coding-agent/tests/config_value_status.rs`
 - `crates/pi-coding-agent/tests/differential_config_value_references.rs`
