@@ -1,6 +1,5 @@
 //! Opt-in native `confirm-destructive.ts`; embed and register explicitly.
 use pi_coding_agent::core::extensions::*;
-use pi_coding_agent::core::session_manager::{KnownSessionEntry, SessionEntry};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
 
@@ -50,7 +49,10 @@ async fn confirm_switch(
             "Clear cancelled",
         )
     } else {
-        let has_user = ctx.session_manager()?.get_entries().iter().any(|entry| matches!(entry, SessionEntry::Known(KnownSessionEntry::Message(message)) if message.message.role() == "user"));
+        let entries = ctx.session_manager()?.get_entries();
+        let has_user = entries
+            .iter()
+            .any(|entry| entry.message().is_some_and(|message| message.role() == "user"));
         if !has_user {
             return Ok(None);
         }

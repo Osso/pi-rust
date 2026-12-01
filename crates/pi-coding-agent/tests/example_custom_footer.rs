@@ -57,6 +57,21 @@ async fn footer_without_git_branch_omits_parentheses() {
     assert!(line.contains("faux-footer-1"));
 }
 
+#[tokio::test]
+async fn reopened_history_contributes_to_footer_usage() {
+    let actual = harness::run(
+        harness::factory(example::custom_footer_extension),
+        &json!({
+            "footer":true,
+            "savedMessages":[assistant(100.0, 20.0, 0.003)],
+            "steps":[{"op":"command","name":"footer"},{"op":"footer","width":80}]
+        }),
+    )
+    .await;
+    let rendered = actual["trace"][2][1][0].as_str().unwrap();
+    assert!(rendered.contains("↑100 ↓20 $0.003"), "footer: {rendered:?}");
+}
+
 // Shared support is compiled once per integration target.
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;

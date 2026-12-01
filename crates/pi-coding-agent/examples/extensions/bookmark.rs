@@ -3,7 +3,7 @@ use pi_js_compat::js_json::JsString;
 use std::sync::Arc;
 
 use pi_coding_agent::core::extensions::*;
-use pi_coding_agent::core::session_manager::{KnownSessionEntry, SessionEntry};
+use pi_coding_agent::core::session_manager::SessionEntry;
 use pi_js_compat::{date::js_now_millis, number::js_number_to_string};
 
 pub fn bookmark_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
@@ -67,12 +67,10 @@ pub fn bookmark_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
 }
 
 fn last_assistant_id(entry: &SessionEntry) -> Option<&JsString> {
-    match entry {
-        SessionEntry::Known(KnownSessionEntry::Message(entry)) if entry.message.role() == "assistant" => {
-            Some(&entry.id)
-        }
-        _ => None,
+    if entry.message()?.role() != "assistant" {
+        return None;
     }
+    entry.id()
 }
 
 fn find_last_label(ctx: &ExtensionContext) -> Result<Option<(JsString, JsString)>, HandlerError> {

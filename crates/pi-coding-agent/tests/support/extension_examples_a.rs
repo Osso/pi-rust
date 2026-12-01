@@ -9,7 +9,6 @@ use pi_coding_agent::core::extensions::*;
 use pi_coding_agent::core::footer_data_provider::FooterDataProvider;
 use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_coding_agent::core::session_manager::CustomEntry;
-use pi_coding_agent::core::session_manager::SessionManager;
 use pi_coding_agent::modes::interactive::theme::{ColorMode, ColorValue, Theme};
 use serde_json::{Map, Value, json};
 
@@ -234,9 +233,7 @@ pub async fn run(factory: impl FnOnce(Trace) -> ExtensionFactory, request: &Valu
     .await
     .unwrap();
     let (commands, tools) = example_registration_metadata(&extension, request);
-    let manager = Arc::new(Mutex::new(
-        SessionManager::in_memory(Some(&JsString::from("/fixture")), None).unwrap(),
-    ));
+    let (manager, _session_dir) = fixture::open_fixture_session("/fixture", request.get("savedMessages"));
     let model_registry = ModelRegistry::in_memory(AuthStorage::in_memory(Map::new())).unwrap();
     let observed: Trace = Arc::default();
     let mut extensions = vec![extension.clone()];
