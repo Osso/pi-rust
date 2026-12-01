@@ -562,8 +562,6 @@ fn consume_pending_terminal_notifications(
             .mark_mailbox_message_delivered(&message.id)
             .map_err(|error| HandlerError::new(error.message))?;
     }
-    let agents: Vec<AgentSnapshot> = pending.iter().map(|(agent, _)| agent.clone()).collect();
-    let messages: Vec<AgentMailboxMessage> = pending.iter().map(|(_, message)| message.clone()).collect();
     let text = pi_js_compat::js_json::JsString::join(
         pending
             .iter()
@@ -571,6 +569,7 @@ fn consume_pending_terminal_notifications(
             .collect::<Vec<_>>(),
         "\n",
     );
+    let (agents, messages): (Vec<_>, Vec<_>) = pending.into_iter().unzip();
     Ok(Some(tool_result(
         text,
         json!({

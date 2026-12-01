@@ -33,9 +33,7 @@ use super::dispatch_runtime::{
 };
 use super::lifecycle_runtime::{create_lifecycle_coordinator, publish_coordinator_snapshot, runtime_process_identity};
 use super::remote_child_session::{create_remote_attached_session_factory, create_remote_child_session_factory};
-use super::session_factories::{
-    is_production_child_session_factory, spawn_prompt_validation_message, validate_goal_objective,
-};
+use super::session_factories::{spawn_prompt_validation_message, validate_goal_objective};
 use super::shared::{
     AttachedSessionFactory, CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, ChildAgentDispatchInput, ChildAgentSession,
     ChildAgentSessionFactory, SpawnContext, empty_agent, is_child_agent_runtime, is_explore_consultation,
@@ -378,7 +376,7 @@ fn validate_spawn_availability(
     params: &SpawnAgentParams,
 ) -> Option<AgentToolResult> {
     if let Some(factory) = input.create_child_session.as_ref()
-        && is_production_child_session_factory(factory)
+        && factory.is_production()
     {
         let validation = validate_goal_objective(&params.prompt);
         if !validation.ok {
