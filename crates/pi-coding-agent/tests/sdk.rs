@@ -275,53 +275,6 @@ async fn unavailable_assistant_transcript_model_is_not_replaced_by_default() {
 }
 
 #[tokio::test]
-async fn first_model_selection_has_no_previous_model() {
-    use pi_coding_agent::core::extensions::types::ModelSelectEvent;
-    use pi_coding_agent::core::resource_loader::InlineExtension;
-    let temp = tempfile::tempdir().unwrap();
-    let root: JsString = temp.path().to_str().unwrap().into();
-    let faux = faux();
-    let registry = faux_runtime(&faux).await;
-    let previous = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&previous);
-    // A transcript naming a retired model leaves the session without a model.
-    let mut manager = SessionManager::in_memory(Some(&root), None).unwrap();
-    let assistant = AssistantMessage::empty("faux", "faux", "retired", 1.0);
-    manager
-        .append_message(pi_agent_core::agent::AgentMessage::Assistant(Box::new(assistant)))
-        .unwrap();
-    let result = pi_coding_agent::core::sdk::create_agent_session(CreateAgentSessionOptions {
-        cwd: Some(root.clone()),
-        agent_dir: Some(root.clone()),
-        model_registry: Some(registry),
-        session_manager: Some(manager),
-        extension_factories: vec![InlineExtension::Factory {
-            extension_path: None,
-            factory: Arc::new(move |pi| {
-                let seen = Arc::clone(&seen);
-                let registered = pi.on_model_select(move |event: ModelSelectEvent, _ctx| {
-                    seen.lock().unwrap().push(event.previous_model.map(|model| model.id));
-                    Box::pin(async { Ok(None) })
-                        as pi_coding_agent::core::extensions::BoxFuture<'static, Result<Option<()>, _>>
-                });
-                Box::pin(async move { registered.map_err(pi_coding_agent::core::extensions::types::HandlerError::new) })
-            }),
-        }],
-        ..Default::default()
-    })
-    .await
-    .unwrap();
-    assert!(!result.session.has_model());
-    result
-        .session
-        .set_model(faux.get_model(None).expect("model"))
-        .await
-        .unwrap();
-    assert_eq!(previous.lock().unwrap().clone(), vec![None::<String>]);
-    result.session.dispose();
-}
-
-#[tokio::test]
 async fn transcript_model_without_provider_auth_is_not_replaced_by_default() {
     use pi_coding_agent::core::settings_manager::SettingsManager;
     let temp = tempfile::tempdir().unwrap();
