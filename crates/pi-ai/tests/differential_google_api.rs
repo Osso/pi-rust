@@ -21,6 +21,7 @@ use pi_js_compat::abort::AbortSignal;
 use serde_json::{Value, json};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+const WELL_KNOWN_ADC: &str = ".config/gcloud/application_default_credentials.json";
 
 fn service_account_path() -> String {
     format!("{FIXTURES}/service-account.json")
@@ -1785,13 +1786,9 @@ fn google_sdk_global_endpoint_overrides_match_in_an_isolated_process() {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
     let home = std::env::temp_dir().join(format!("google-adc-home-{}", std::process::id()));
-    let cloud = home.join(".config/gcloud");
-    std::fs::create_dir_all(&cloud).unwrap();
-    std::fs::copy(
-        authorized_user_path(),
-        cloud.join("application_default_credentials.json"),
-    )
-    .unwrap();
+    let credentials = home.join(WELL_KNOWN_ADC);
+    std::fs::create_dir_all(credentials.parent().unwrap()).unwrap();
+    write_adc_quota_fixture(&authorized_user_path(), &credentials, "company-billing");
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -1801,6 +1798,8 @@ fn google_sdk_global_endpoint_overrides_match_in_an_isolated_process() {
         ])
         .env("HOME", &home)
         .env_remove("GOOGLE_APPLICATION_CREDENTIALS")
+        .env("GCLOUD_PROJECT", "fixture-project")
+        .env("GOOGLE_CLOUD_QUOTA_PROJECT", "process-billing")
         .env("PI_GOOGLE_ENV_CHILD", "1")
         .env("GOOGLE_GEMINI_BASE_URL", "https://studio-global.invalid/root")
         .env("GOOGLE_VERTEX_BASE_URL", "https://vertex-global.invalid/root")
@@ -1846,18 +1845,62 @@ async fn google_environment_child() {
         )
         .await;
         assert_eq!(actual["result"]["stopReason"], json!("stop"));
-        assert_eq!(actual["requests"].as_array().unwrap().len(), 1);
+        let requests = actual["requests"].as_array().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0]["headers"].get("x-goog-user-project").is_none());
     }
-    let actual = run_scenario(
-        &mut source,
-        Scenario::new(802, "google-vertex", vertex_model("gemini-2.5-flash"))
-            .stream(json!({"project":"fixture-project","location":"us-central1"}))
-            .token_responses(vec![token_response("well-known-token")])
-            .responses(vec![sse_events_response(&events)]),
-    )
-    .await;
-    assert_eq!(actual["result"]["stopReason"], json!("stop"));
-    assert_eq!(actual["requests"].as_array().unwrap().len(), 2);
+    compare_vertex_adc_quota_headers(&mut source, &events).await;
+}
+
+fn write_adc_quota_fixture(fixture: &str, path: &std::path::Path, quota: &str) {
+    let mut credentials: Value = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
+    credentials["quota_project_id"] = json!(quota);
+    std::fs::write(path, credentials.to_string()).unwrap();
+}
+
+async fn compare_vertex_adc_quota_headers(source: &mut TsOracle, events: &[Value]) {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("private ADC home"));
+    let user = home.join(WELL_KNOWN_ADC);
+    let service = home.join("service-account.json");
+    let empty = home.join("empty-quota.json");
+    write_adc_quota_fixture(&service_account_path(), &service, "service-billing");
+    write_adc_quota_fixture(&authorized_user_path(), &empty, "");
+    for (id, filename, headers, expected) in [
+        (803, Some(&user), json!({}), Some("company-billing")),
+        (
+            804,
+            Some(&user),
+            json!({"X-Goog-User-Project": "request-billing"}),
+            Some("request-billing"),
+        ),
+        (805, Some(&user), json!({"X-Goog-User-Project": ""}), Some("")),
+        (806, Some(&service), json!({}), Some("service-billing")),
+        (807, Some(&empty), json!({}), None),
+        (802, None, json!({}), Some("process-billing")),
+    ] {
+        let mut env = json!({"GOOGLE_CLOUD_QUOTA_PROJECT": "scoped-billing"});
+        if let Some(file) = filename {
+            env["GOOGLE_APPLICATION_CREDENTIALS"] = json!(file);
+        }
+        let actual = run_scenario(
+            source,
+            Scenario::new(id, "google-vertex", vertex_model("gemini-2.5-flash"))
+                .stream(json!({"project":"fixture-project", "location":"us-central1", "headers": headers, "env": env}))
+                .token_responses(vec![token_response("adc-test-token")])
+                .responses(vec![sse_events_response(events)]),
+        )
+        .await;
+        assert_eq!(actual["result"]["stopReason"], json!("stop"), "scenario {id}");
+        assert_eq!(actual["requests"].as_array().unwrap().len(), 2, "scenario {id}");
+        assert!(actual["requests"][0]["headers"].get("x-goog-user-project").is_none());
+        let api_headers = &actual["requests"][1]["headers"];
+        assert_eq!(api_headers["authorization"], "Bearer adc-test-token", "scenario {id}");
+        assert_eq!(
+            api_headers.get("x-goog-user-project"),
+            expected.map(Value::from).as_ref(),
+            "scenario {id}"
+        );
+    }
 }
 
 #[tokio::test]

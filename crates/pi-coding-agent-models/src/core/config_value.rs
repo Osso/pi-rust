@@ -369,7 +369,7 @@ fn execute_with_default_shell(command: &JsString, env: Option<&HashMap<String, J
     };
     #[cfg(not(windows))]
     let mut process = {
-        let mut process = std::process::Command::new("sh");
+        let mut process = std::process::Command::new("/bin/sh");
         process.arg("-c").arg(encode_node_utf8(command));
         process
     };

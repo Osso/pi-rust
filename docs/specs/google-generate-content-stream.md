@@ -9,6 +9,7 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 - [x] Mark the stream finished only for a truthy `finishReason`. Convert tool calls to `toolUse` only when the mapped reason is `stop`; preserve `length` and error reasons. If the stream ends first, close the current block and then fail with `Google stream ended without finishReason`.
 - [x] Apply chunk usage before reporting a truthy `promptFeedback.blockReason` as `Prompt blocked: ...`; retain usage and exact UTF-16 reason text in the error result. An empty block reason does not block the response.
 - [x] Merge model headers before caller headers. Caller values replace matching names case-insensitively, and a caller `null` value removes an earlier header.
+- [x] Use the authorized-user or service-account ADC quota project for the Vertex `x-goog-user-project` header. A nonempty process `GOOGLE_CLOUD_QUOTA_PROJECT` overrides the file during default discovery, not when Pi supplies a credential filename. An explicit request header wins, even if empty. API-key mode does not add an ADC quota header.
 - [x] Expose optional `GoogleChunk.prompt_feedback.block_reason` as `JsString` so the stream error preserves source string units.
 - [x] For Gemini 3 models and Studio Gemma 4, use a string `thinkingLevelMap` value as the case-insensitive Google thinking level; use the provider's normal level when no string mapping exists.
 - [x] Apply `timeoutMs` only while waiting for response headers. Do not cut off a response body that continues after headers arrive.
@@ -34,6 +35,7 @@ The Google Generative AI and Google Vertex adapters consume `GenerateContentResp
 - `crates/pi-ai/tests/differential_google_api.rs::google_prompt_block_reason_preserves_unpaired_utf16_for_both_adapters` — lossless actual-source comparison for unmatched UTF-16 block-reason text.
 - `crates/pi-ai/tests/differential_google_api.rs::google_thinking_level_maps_match_frozen_for_both_apis` — actual-source request comparison for Gemini 3 maps and Studio Gemma 4.
 - `crates/pi-ai/tests/differential_google_api.rs::google_retry_after_metadata_matches_frozen_for_both_apis` — actual-source retry metadata from RetryInfo details and prose.
+- `crates/pi-ai/tests/differential_google_api.rs::google_sdk_global_endpoint_overrides_match_in_an_isolated_process` — actual-source quota header comparison for Vertex ADC and API-key requests.
 - `crates/pi-ai/tests/google_api.rs::google_timeout_covers_response_headers_but_not_stream_body` — delayed fetch verifies header timeout, long body completion, and caller abort for both adapters.
 - `oracle/google-api-oracle.ts` — dispatches to the frozen provider modules.
 

@@ -52,6 +52,10 @@ VERIFIED: `suite_core_4 config_value` passes 13/13; `differential_config_value_r
 
 Frozen `resolveHeadersOrThrow` (`resolve-config-value.ts:255–270`) lowercases own override-map keys and header names before skipping, so a model header replaces a provider header even when their casing differs. Both Rust helper paths use that comparison; the `model-registry.test.ts` regression is ported by `model_registry_lossless_config::model_override_header_replaces_provider_header_case_insensitively`. VERIFIED (2026-11-26): the `suite_core_4` case-insensitive helper test and model-registry frozen-oracle test pass (1/1 each); Clippy passes for `pi-coding-agent-models` and `pi-coding-agent`.
 
+## POSIX key command shell (w101 finding 2)
+
+At [the current pin](../source-lock.json), `resolve-config-value.ts:183–206` calls Node `execSync` without a shell override. Node starts `/bin/sh` even when the scoped `PATH` does not contain `sh`; only the command inherits the scoped search path. `execute_with_default_shell` uses the absolute path. `auth_storage::command_key_tests::key_command_starts_with_a_scoped_path_that_has_no_shell` loads an `auth.json` key command, runs its absolute helper, and checks that the helper sees the scoped `PATH` and returns the key. The two configured-shell discovery paths still match the source's explicit `sh` fallback; the other literal `Command::new("sh")` sites are test helpers, not ports of Node `exec`.
+
 ## Q18 native credential/config flow
 
 Config literal/template values, native env values, command cache and resolver return text use `JsString`. Names are scalar only after ASCII env-name grammar validation; unmatched units are no-match at that single parser site. Command text and scoped env values encode only at the process boundary. Credential storage uses shared `JsValue` serde without scalar projection.

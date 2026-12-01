@@ -63,6 +63,12 @@ Both pinned adapters pass the hook's replacement to `Models.generateContentStrea
 
 `apiCall` reads `retryOptions` from the client, not the patched request options (`13309–13325`); neither adapter sets client retry options. SDK `httpOptions.timeout` and the separate `config.abortSignal` retain the recorded gaps below.
 
+## Vertex ADC quota project (w101 finding 1)
+
+At [the current pin](../source-lock.json), `google-auth-library` reads `quota_project_id` in both `refreshclient.js:115` and `jwtclient.js:241`. `googleauth.js:248–292,751–767` applies a nonempty process `GOOGLE_CLOUD_QUOTA_PROJECT` during default discovery, not for an explicit `keyFilename`. Pi passes `GOOGLE_APPLICATION_CREDENTIALS` (including a provider-scoped value) as `keyFilename`. `authclient.js:145–153` adds a nonempty quota project to the credential headers. SDK `NodeAuth` adds it only when that case-insensitive request header is absent (`@google/genai/dist/node/index.mjs:19469–19482`). API-key mode does not add an ADC quota header.
+
+`parse_credentials` reads the project for both supported grants, `load_credentials` applies the discovery override, and `GoogleClient::request_headers` uses the project returned with the access token without replacing an explicit value, including an empty one. `google_sdk_global_endpoint_overrides_match_in_an_isolated_process` compares the complete requests against the frozen SDK for both grants, explicit filenames and default discovery, empty quota, and explicit headers. It also checks that the credential exchange has no quota header and the Vertex resource project stays independent of the quota project.
+
 ## Gaps
 - GCE metadata credentials, external/impersonated credential types, and universe-domain token URLs.
 - gaxios retry config, proxy support, SDK `httpOptions.timeout`, and multipart/upload paths (not used by the adapters); the adapter's separate header-only `timeoutMs` behavior is covered above.

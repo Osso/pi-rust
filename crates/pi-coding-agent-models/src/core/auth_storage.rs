@@ -897,3 +897,36 @@ pub fn parse_auth_storage_data(content: &str) -> Result<AuthStorageData, Storage
 pub fn default_auth_path() -> Result<JsString, crate::config::ConfigError> {
     Ok(crate::utils::paths::node_join(get_agent_dir()?, "auth.json"))
 }
+
+#[cfg(all(test, unix))]
+mod command_key_tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::{AuthStorage, GetApiKeyOptions, JsString};
+
+    #[tokio::test]
+    async fn key_command_starts_with_a_scoped_path_that_has_no_shell() {
+        let directory = tempfile::tempdir().expect("test credential directory");
+        let helper = directory.path().join("get-openai-key");
+        fs::write(
+            &helper,
+            "#!/bin/sh\n[ \"$PATH\" = \"${0%/*}\" ] || exit 1\nprintf '  scoped-key\\n'\n",
+        )
+        .expect("write credential helper");
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).expect("make credential helper executable");
+        let auth_path = directory.path().join("auth.json");
+        let data = serde_json::json!({
+            "openai": {
+                "type": "api_key",
+                "key": "!\"$PI_TEST_AUTH_HELPER\"",
+                "env": {"PATH": directory.path(), "PI_TEST_AUTH_HELPER": helper},
+            },
+        });
+        fs::write(&auth_path, data.to_string()).expect("write auth.json");
+        let auth_path = JsString::from(auth_path.to_str().expect("UTF-8 auth path"));
+        let auth = AuthStorage::create(Some(&auth_path)).expect("open auth.json");
+        let key = auth.get_api_key("openai", GetApiKeyOptions::default()).await.unwrap();
+        assert_eq!(key, Some(JsString::from("scoped-key")));
+    }
+}
