@@ -27,3 +27,9 @@ Proof logs `/tmp/pi-rust-repin-delta-agent-core/{loaders-green,utility-loader-gr
 Skill files with a leading UTF-8 BOM now parse frontmatter. Whole-line `---` delimiters and shared BOM/newline handling are covered by `skill_loading::loads_a_skill_whose_file_starts_with_a_utf8_bom` and the [frontmatter trace](agent-core-frontmatter.md). `suite_core skill_loading::` (15 passed), `suite_core skill_formatting::` (8 retained), and `suite_core differential_harness_core::` (current-pin differential) pass.
 
 Bug hunt 2026-11-29: harness skill description blank check and prompt-template first-line fallback use JS `trim` (strips U+FEFF). Proof: `a_bom_only_description_is_blank_like_js_trim`.
+
+## Nested CRLF ignore rules (`0da55c1d3`)
+
+`add_ignore_rules` splits CRLF and LF before rebasing, as in `skills.ts:207–211`. A nested `drafts/` rule still matches at any depth below its ignore file. The [matcher](node-ignore.md) is unchanged. Proof: `skill_loading::skips_nested_draft_skills_for_crlf_gitignore_rules`.
+
+The coding-agent [skill loader](skills.md) and [package manager](package-manager.md) already remove CR from CRLF before rebasing. Both also strip a bare CR at EOF, unlike their TypeScript counterparts. That separate case is unchanged.

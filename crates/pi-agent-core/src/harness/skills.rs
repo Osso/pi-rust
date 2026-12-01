@@ -422,6 +422,7 @@ impl<'a> Loader<'a> {
                 }
             };
             let patterns: Vec<JsString> = content
+                .replace("\r\n", "\n")
                 .split('\n')
                 .filter_map(|line| prefix_ignore_pattern(line, &prefix))
                 .collect();
