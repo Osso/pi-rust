@@ -88,19 +88,20 @@ impl Terminal for ScriptedTerminal {
 
     fn poll_events(&mut self) -> Vec<TerminalEvent> {
         let mut keys = self.keys.lock().unwrap();
-        if keys.is_empty() {
+        let Some(key) = keys.first() else {
             return Vec::new();
-        }
-        if keys[0] == "WAIT_FOR_PICKER_ERROR" {
+        };
+        if let Some(marker) = key.strip_prefix("WAIT_FOR:") {
             let visible = JsString::join(self.output.iter(), "").to_utf8().unwrap();
-            if !visible.contains("Selection blocked once") {
+            if !visible.contains(marker) {
                 let started = self.wait_started.get_or_insert_with(std::time::Instant::now);
                 assert!(
                     started.elapsed() < std::time::Duration::from_secs(2),
-                    "picker error not rendered: {visible}"
+                    "picker text {marker:?} not rendered: {visible}"
                 );
                 return Vec::new();
             }
+            self.wait_started = None;
             keys.remove(0);
             return Vec::new();
         }
@@ -330,13 +331,14 @@ fn session_picker_ui_probe_child() {
         .enable_all()
         .build()
         .unwrap();
+    let wait_for_row = "WAIT_FOR:Selectable session";
     for (keys, expected) in [
         (
-            vec!["", "", "\r", "WAIT_FOR_PICKER_ERROR", "\r", "\u{1b}"],
+            vec![wait_for_row, "\r", "WAIT_FOR:Selection blocked once", "\r", "\u{1b}"],
             SelectSessionOutcome::Selected("/sessions/selected.jsonl".into()),
         ),
-        (vec!["\u{1b}"], SelectSessionOutcome::Cancelled),
-        (vec!["\u{3}"], SelectSessionOutcome::Cancelled),
+        (vec![wait_for_row, "\u{1b}"], SelectSessionOutcome::Cancelled),
+        (vec![wait_for_row, "\u{3}"], SelectSessionOutcome::Cancelled),
     ] {
         let mut settings = in_memory_settings();
         settings.set_theme(&JsString::from("dark"));
@@ -377,12 +379,18 @@ fn session_picker_ui_probe_child() {
         );
         assert!(!terminal.borrow().active);
         let output = JsString::join(terminal.borrow().output.iter(), "").to_utf8_lossy();
-        // Frozen picker stops without clearing: the last selector frame stays on screen.
-        let after_last_frame = &output[output.rfind("path (off)").expect("picker frame")..];
-        assert!(!after_last_frame.contains("\x1b[2K"), "{after_last_frame:?}");
-        if matches!(selected, SelectSessionOutcome::Selected(_)) {
-            let output = JsString::join(terminal.borrow().output.iter(), "");
-            assert!(output.to_utf8().unwrap().contains("Selection blocked once"));
+        // Frozen picker stops without clearing or drawing again after the last frame.
+        let has_selection = matches!(selected, SelectSessionOutcome::Selected(_));
+        let frame_text = if has_selection {
+            "Selection blocked once"
+        } else {
+            "Selectable session"
+        };
+        let (_, frame_tail) = output.rsplit_once(frame_text).expect("last visible picker frame");
+        let (_, stop_output) = frame_tail.split_once("\x1b[?2026l").expect("end of picker frame");
+        assert!(!stop_output.contains("\x1b[2K"), "{stop_output:?}");
+        assert!(!stop_output.contains("\x1b[?2026h"), "{stop_output:?}");
+        if has_selection {
             assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
         }
     }

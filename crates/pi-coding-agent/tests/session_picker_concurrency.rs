@@ -187,7 +187,7 @@ async fn picker_probe() {
                 keys: &["\t"],
             },
             KeyBatch {
-                after: None,
+                after: Some("Loading 1/9"),
                 keys: &["\u{1b}"],
             },
         ],
