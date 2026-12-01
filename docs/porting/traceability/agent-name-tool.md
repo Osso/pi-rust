@@ -1,4 +1,4 @@
-# Agents-core `rename_agent` — frozen 258073c32
+# Agents-core `rename_agent` — frozen 0da55c1d3
 
 Source: `packages/coding-agent/extensions/agents-core/src/agent-name-tool.ts`; store method: `packages/coding-agent/src/core/multi-agent-store.ts`; regression: `packages/coding-agent/test/suite/rename-agent.test.ts`.
 
@@ -6,7 +6,7 @@ Source: `packages/coding-agent/extensions/agents-core/src/agent-name-tool.ts`; s
 
 | Frozen behavior | Rust item | Proof |
 |---|---|---|
-| `registerRenameAgentTool` adds `rename_agent` after the runtime tools, with the pinned label, description, schema and no-approval metadata. | `agents_core::agent_name_tool::register_rename_agent_tool`, called by `runtime::multi_agent_extension` after mailbox registration. | `differential_agents_core_deterministic::registration_metadata_matches_the_pinned_typescript_registration`; `agents_core_runtime::registration_exposes_the_source_tools_and_commands`. |
+| `agents-core/src/index.ts` registers `rename_agent` after the other core tools, before the separate viewer and mailbox factories. | `agents_core::agents_core_extension` registers the tool for startup and for the aggregate helper. | `agents_core_end_to_end::startup_orchestration_spawns_and_renames_a_child` checks the active startup tool set, calls the tool on a real child, and reads the new name from the store and control DB. `differential_agents_core_deterministic::registration_metadata_matches_the_pinned_typescript_registration` compares exact tool metadata and order against the frozen first-party factories. |
 | `renameAgent` rejects child and agent-ID-required contexts before checking the store; a missing store and unknown ID use their exact errors. | `agents_core::agent_name_tool::rename_agent`. | `agents_core_runtime::rename_agent_tool_guards_child_context_and_store_presence`. |
 | The store rejects blank names and control or line-separator units before lookup, reports an unknown ID before requiring persistence, then trims the name and updates the persisted and in-memory snapshot. It samples the metadata-update clock before the write, notifies update listeners, and preserves other agent fields and the stored timestamp. | `MultiAgentStore::rename_agent` in `crates/pi-coding-agent-storage/src/core/multi_agent_store.rs`. | `agents_core_runtime::rename_agent_store_validates_before_lookup_and_requires_persistence`; `agents_core_runtime::rename_agent_propagates_clock_failure_before_persistence`; `agents_core_runtime::rename_agent_tool_trims_name_and_preserves_child_identity`. |
 | The tool returns `Renamed <id> to <JSON-stringified-name>.` and details with `agentId` and `displayName`. | `agents_core::agent_name_tool::rename_agent`. | `agents_core_runtime::rename_agent_tool_trims_name_and_preserves_child_identity`. |

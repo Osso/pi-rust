@@ -116,11 +116,12 @@ pub async fn set_agent_model(
         .map(|model| format!("{}/{}", model.provider, model.id))
         .unwrap_or_else(|| "no model".to_owned());
     let level = target.thinking_level();
-    let mut details = json!({"agentId": params.agent_id, "thinkingLevel": level});
+    let mut details = json!({"agentId": params.agent_id});
     if let Some(model) = model {
         details["provider"] = json!(model.provider);
         details["modelId"] = json!(model.id);
     }
+    details["thinkingLevel"] = json!(level);
     Ok(super::tool_results::tool_result(
         name + js_format!(
             " ({}) now uses {}, effort {}; applies from its next model request.",

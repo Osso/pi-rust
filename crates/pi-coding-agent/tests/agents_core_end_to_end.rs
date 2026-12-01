@@ -10,24 +10,18 @@ use pi_ai::providers::faux::{
     FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions,
     faux_assistant_message, faux_provider, faux_tool_call,
 };
-use pi_ai::types::StopReason;
-use pi_coding_agent::bundled_extensions::agents_core::runtime::{
-    MultiAgentExtensionOptions, create_multi_agent_runtime_handles, multi_agent_extension,
-};
-use pi_coding_agent::bundled_extensions::agents_core::session_factories::{
-    AgentSessionChildSession, ChildExtensionFactories, CreateChildSession, CreateChildSessionManager,
-    ProductionChildAgentSessionFactoryOptions, UnboundChildAgentSession, create_production_child_agent_session_factory,
-};
+use pi_ai::types::{StopReason, TextContent, TextOrImageContent};
+use pi_coding_agent::bundled_extensions::agents_core::runtime::create_multi_agent_runtime_handles;
+use pi_coding_agent::core::agent_session::{AgentSession, ExtensionBindings};
 use pi_coding_agent::core::auth_storage::AuthStorage;
-use pi_coding_agent::core::extensions::types::HandlerError;
 use pi_coding_agent::core::model_registry::ModelRegistry;
-use pi_coding_agent::core::multi_agent_store::{
-    AgentLifecycle, MultiAgentStore, MultiAgentStoreOptions, SessionPersistence,
-};
-use pi_coding_agent::core::resource_loader::InlineExtension;
+use pi_coding_agent::core::multi_agent_store::{AgentLifecycle, SessionPersistence};
 use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
 use pi_coding_agent::core::session_control_db::{get_control_db_path, read_multi_agent_agent};
 use pi_coding_agent::core::session_manager::{SessionManager, lock_session_manager};
+use pi_coding_agent::main_runner::{
+    FirstPartyOrchestration, create_first_party_extension_factories, create_first_party_multi_agent_store,
+};
 use pi_js_compat::js_json as json;
 
 struct TestPersistence {
@@ -66,7 +60,7 @@ async fn model_registry(faux: &FauxProviderHandle) -> ModelRegistry {
 }
 
 #[tokio::test]
-async fn production_factory_spawns_and_completes_a_real_child_session() {
+async fn startup_orchestration_spawns_and_renames_a_child() {
     let dir = tempfile::tempdir().expect("temp dir");
     let cwd = dir.path().join("repo").display().to_string();
     std::fs::create_dir_all(&cwd).expect("cwd");
@@ -97,29 +91,34 @@ async fn production_factory_spawns_and_completes_a_real_child_session() {
         .expect("metadata control db");
     let parent_session_path = parent_manager.get_session_file().expect("session file").to_owned();
 
-    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+    let store = create_first_party_multi_agent_store();
     store.set_persistence_session_manager(Some(&TestPersistence {
         control_db_path: control_db_path.clone(),
         session_path: parent_session_path.clone(),
     }));
     let handles = create_multi_agent_runtime_handles();
-
-    let factory = production_agents_extension_factory(&runtime, &agent_dir, &store, &handles);
+    let factories = create_first_party_extension_factories(
+        Some(FirstPartyOrchestration {
+            store: Arc::clone(&store),
+            runtime_handles: handles.clone(),
+            is_agent_view_user_owned: Arc::default(),
+        }),
+        pi_ai::http::default_fetch(),
+        agent_dir.as_str().into(),
+        Arc::new(Vec::new),
+    )
+    .expect("first-party factories");
 
     let result = create_agent_session(CreateAgentSessionOptions {
-        cwd: Some(cwd.clone().into()),
+        cwd: Some(cwd.into()),
         agent_dir: Some(agent_dir.into()),
         model_registry: Some(runtime),
         model: Some(model),
         thinking_level: Some(ThinkingLevel::Off),
-        tools: Some(vec!["spawn_agent".to_owned()]),
         session_manager: Some(parent_manager),
         control_db_path: Some(control_db_path.clone()),
         multi_agent_store: Some(Arc::clone(&store)),
-        extension_factories: vec![InlineExtension::Factory {
-            extension_path: Some("<first-party:agents-core>".to_owned().into()),
-            factory,
-        }],
+        extension_factories: factories,
         ..Default::default()
     })
     .await
@@ -131,9 +130,14 @@ async fn production_factory_spawns_and_completes_a_real_child_session() {
     );
     let parent = result.session;
     parent
-        .bind_extensions(pi_coding_agent::core::agent_session::ExtensionBindings::default())
+        .bind_extensions(ExtensionBindings::default())
         .await
         .expect("bind parent extensions");
+    let active_tools = parent.get_active_tool_names();
+    assert!(
+        active_tools.iter().any(|tool| tool == "rename_agent"),
+        "rename_agent is missing from the startup tool set: {active_tools:?}"
+    );
 
     faux.set_responses(vec![
         faux_assistant_message("child finished the task", FauxAssistantMessageOptions::default()).into(),
@@ -154,48 +158,34 @@ async fn production_factory_spawns_and_completes_a_real_child_session() {
     let agent_id = spawn_and_await_production_child(&parent, &handles).await;
 
     assert_production_child_persistence(&control_db_path, &parent_session_path, &agent_id, &parent);
+    assert_rename_agent_result(&parent, &agent_id, "Check tests").await;
+    assert_eq!(store.get_agent(&agent_id).expect("child").display_name, "Check tests");
+    let persisted = read_multi_agent_agent(&control_db_path, &parent_session_path, &agent_id)
+        .expect("read agent")
+        .expect("persisted agent");
+    assert_eq!(persisted.display_name, "Check tests");
 }
 
-fn production_agents_extension_factory(
-    runtime: &ModelRegistry,
-    agent_dir: &str,
-    store: &Arc<MultiAgentStore>,
-    handles: &pi_coding_agent::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles,
-) -> pi_coding_agent::core::extensions::ExtensionFactory {
-    let child_runtime = runtime.clone();
-    let create_session: CreateChildSession = Arc::new(move |mut options: CreateAgentSessionOptions| {
-        let runtime = child_runtime.clone();
-        Box::pin(async move {
-            options.model_registry = Some(runtime);
-            let result = create_agent_session(options).await.map_err(|error| error.message)?;
-            Ok(Arc::new(AgentSessionChildSession::new(result.session)) as Arc<dyn UnboundChildAgentSession>)
-        })
-    });
-    let create_session_manager: CreateChildSessionManager = Arc::new(|cwd, session_dir, options| {
-        SessionManager::create(cwd, session_dir, Some(options)).map_err(|error| error.message().clone())
-    });
-    let child_factory = create_production_child_agent_session_factory(ProductionChildAgentSessionFactoryOptions {
-        browser_agent_config_root: None,
-        agent_dir: Some(agent_dir.into()),
-        create_session,
-        create_session_manager,
-        extension_factories: Some(ChildExtensionFactories::Static(Vec::new())),
-        multi_agent_store: Some(Arc::clone(store)),
-        session_dir: None,
-    });
-
-    let options = MultiAgentExtensionOptions {
-        create_child_session: Some(child_factory),
-        runtime_handles: Some(handles.clone()),
-        store: Some(Arc::clone(store)),
-        ..Default::default()
-    };
-    Arc::new(move |api: &pi_coding_agent::core::extensions::ExtensionApi| {
-        let options = options.clone();
-        let registered = multi_agent_extension(api, &options);
-        Box::pin(async move { registered })
-            as pi_coding_agent::core::extensions::BoxFuture<'static, Result<(), HandlerError>>
-    })
+async fn assert_rename_agent_result(parent: &AgentSession, agent_id: &JsString, display_name: &str) {
+    let runner = parent.extension_runner();
+    let definition = runner
+        .get_tool_definition("rename_agent")
+        .expect("rename_agent definition");
+    let result = (definition.execute)(
+        "rename".to_owned(),
+        json!({"agentId": agent_id, "displayName": display_name}),
+        None,
+        None,
+        Some(runner.create_context()),
+    )
+    .await
+    .expect("rename_agent tool");
+    let text = pi_js_compat::js_format!("Renamed {} to \"{}\".", agent_id, display_name);
+    assert_eq!(result.content, [TextOrImageContent::Text(TextContent::new(text))]);
+    assert_eq!(
+        result.details,
+        Some(json!({"agentId": agent_id, "displayName": display_name}))
+    );
 }
 
 async fn spawn_and_await_production_child(

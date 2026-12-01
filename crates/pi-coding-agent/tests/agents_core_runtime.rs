@@ -3424,25 +3424,22 @@ async fn registration_exposes_the_source_tools_and_commands() {
     .expect("extension");
 
     let registration_order: Vec<String> = extension.read().tools.keys().cloned().collect();
-    assert_eq!(registration_order.last().map(String::as_str), Some("rename_agent"));
-    let mut tool_names = registration_order;
-    tool_names.sort_unstable();
     assert_eq!(
-        tool_names,
+        registration_order,
         [
-            "agent_viewer",
-            "answer_question",
-            "ask_questions",
-            "attach_session_agent",
-            "close_agent",
-            "contact_parent",
-            "list_agents",
-            "rename_agent",
-            "send_agent_message",
-            "set_agent_model",
             "spawn_agent",
-            "steer_agent",
+            "set_agent_model",
+            "list_agents",
+            "attach_session_agent",
             "wait_agent",
+            "close_agent",
+            "steer_agent",
+            "rename_agent",
+            "agent_viewer",
+            "send_agent_message",
+            "contact_parent",
+            "ask_questions",
+            "answer_question",
         ]
     );
     let spawn = extension

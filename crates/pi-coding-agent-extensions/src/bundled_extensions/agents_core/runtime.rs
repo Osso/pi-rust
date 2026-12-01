@@ -662,8 +662,7 @@ pub fn multi_agent_extension(pi: &ExtensionApi, options: &MultiAgentExtensionOpt
     let store = resolve_multi_agent_store(options);
     let mut shared_options = options.clone();
     shared_options.store = Some(store);
-    super::registration::register_agents_core_tools(pi, &shared_options)?;
+    super::agents_core_extension(pi, &shared_options)?;
     register_agent_viewer_tools(pi, &shared_options)?;
-    register_agents_mailbox_tools(pi, &shared_options)?;
-    super::agent_name_tool::register_rename_agent_tool(pi)
+    register_agents_mailbox_tools(pi, &shared_options)
 }

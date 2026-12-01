@@ -81,7 +81,7 @@ fn map_hook_output(hook_output: &Map) -> ClaudeBashHookReviewResult {
     }
 }
 
-fn read_claude_bash_hook_command(options: &ClaudeBashHookOptions) -> Option<String> {
+pub fn resolve_claude_bash_hook_command(options: &ClaudeBashHookOptions) -> Option<String> {
     if let Some(command) = &options.command {
         return Some(command.clone());
     }
@@ -188,7 +188,7 @@ pub async fn review_tool_with_claude_bash_hook(
     if !has_reviewable_input(hook_tool_name, &event.input) {
         return Ok(ClaudeBashHookReviewResult::Unavailable);
     }
-    let Some(hook_command) = read_claude_bash_hook_command(options) else {
+    let Some(hook_command) = resolve_claude_bash_hook_command(options) else {
         return Ok(ClaudeBashHookReviewResult::Unavailable);
     };
 
@@ -226,7 +226,7 @@ fn to_reviewer_result(result: ClaudeBashHookReviewResult) -> Option<ApprovalRevi
 
 /// Bundled `claude-bash-hook` extension.
 pub fn claude_bash_hook_extension(pi: &ExtensionApi, options: &ClaudeBashHookOptions) -> Result<(), HandlerError> {
-    let Some(command) = read_claude_bash_hook_command(options) else {
+    let Some(command) = resolve_claude_bash_hook_command(options) else {
         return Ok(());
     };
     let available = crate::utils::executable::is_executable_available(&command.into(), &Default::default())

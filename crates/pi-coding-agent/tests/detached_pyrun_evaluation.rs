@@ -398,9 +398,10 @@ async fn replays_a_complete_terminal_error_with_preceding_console_output() {
     .await
     .expect("replayed error");
 
+    let details = result.details.as_ref().expect("details");
     assert_eq!(
-        result.details.as_ref().expect("details"),
-        &json!({"console": ["before failure"], "error": "failed durably", "type": "error"})
+        json::stringify_lossless(details),
+        r#"{"error":"failed durably","type":"error","console":["before failure"]}"#
     );
     assert_eq!(result.is_error, Some(true));
     let text = content_text(&result);
@@ -435,15 +436,14 @@ async fn ignores_an_incomplete_trailing_record_when_reporting_a_lost_runtime() {
     .expect("lost runtime");
 
     let details = result.details.as_ref().expect("details");
-    assert_eq!(details["type"], json!("lost_runtime"));
-    assert_eq!(
-        details["outputPath"],
-        json!(artifact.output_path.to_str().expect("utf-8 test path"))
-    );
-    assert_eq!(
-        details["error"],
-        json!("Pyrun runner exited before producing a result.")
-    );
+    let expected = json!({
+        "error": "Pyrun runner exited before producing a result.",
+        "executed": "original code",
+        "type": "lost_runtime",
+        "console": ["preserved output"],
+        "outputPath": artifact.output_path.to_str().expect("utf-8 test path"),
+    });
+    assert_eq!(json::stringify_lossless(details), json::stringify_lossless(&expected));
     assert_eq!(result.is_error, Some(true));
     let text = content_text(&result);
     assert!(text.contains("preserved output"));
