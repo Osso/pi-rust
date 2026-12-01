@@ -146,7 +146,7 @@ async fn rust_results(cases: &[Value]) -> Vec<Value> {
             get_selected_agent: Some(Arc::new(move || selected_agent.clone())),
             get_pull_request: None,
             get_reply_speed: None,
-            theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+            theme: current_theme_if_initialized().expect("theme").into(),
         });
         let width = case.get("width").and_then(Value::as_u64).unwrap_or(160) as usize;
         results.push(json!({
@@ -350,7 +350,7 @@ async fn footer_render_keeps_raw_session_and_selected_agent_text() {
     let footer = create_default_footer_component(DefaultFooterComponentInput {
         ctx: harness.context(),
         footer_data: Arc::new(data),
-        theme: current_theme_if_initialized().unwrap(),
+        theme: current_theme_if_initialized().unwrap().into(),
         get_agent_counts: None,
         get_selected_agent: Some(Arc::new(move || {
             Some(DefaultFooterSelectedAgent {

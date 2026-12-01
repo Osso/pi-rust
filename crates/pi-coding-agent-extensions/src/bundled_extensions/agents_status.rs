@@ -1,5 +1,6 @@
 //! Frozen `extensions/agents-status/src/index.ts` tree and status rendering.
 
+use crate::core::extensions::types::ExtensionUiTheme;
 use crate::core::multi_agent_store::{AgentCurrentActivity, AgentLifecycle, AgentSnapshot, is_active_lifecycle};
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 use crate::utils::elapsed_time::format_elapsed_duration;
@@ -274,17 +275,18 @@ struct AgentsStatusResources {
 
 struct AgentsStatusComponent {
     state: std::sync::Arc<AgentsStatusState>,
-    theme: std::sync::Arc<Theme>,
+    theme: ExtensionUiTheme,
     resources: std::sync::Mutex<Option<AgentsStatusResources>>,
 }
 
 impl crate::core::extensions::types::ExtensionUiComponent for AgentsStatusComponent {
     fn render(&self, width: usize) -> Vec<JsString> {
+        let theme = self.theme.read();
         let lines = render_agents_status(
             &self.state.store.list_agents(),
             width,
             pi_js_compat::date::js_now_millis(),
-            &self.theme,
+            &theme,
         );
         self.state
             .had_rows
@@ -311,7 +313,7 @@ impl Drop for AgentsStatusComponent {
 pub fn create_agents_status_component(
     store: std::sync::Arc<crate::core::multi_agent_store::MultiAgentStore>,
     tui: crate::core::extensions::types::ExtensionUiTui,
-    theme: std::sync::Arc<Theme>,
+    theme: ExtensionUiTheme,
 ) -> Box<dyn crate::core::extensions::types::ExtensionUiComponent> {
     let state = std::sync::Arc::new(AgentsStatusState {
         store: std::sync::Arc::clone(&store),

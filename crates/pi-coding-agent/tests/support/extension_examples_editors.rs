@@ -89,7 +89,7 @@ impl ExtensionUiContext for Ui {
     fn set_footer(&self, factory: Option<ExtensionUiFooterFactory>) {
         let footer = factory.unwrap()(ExtensionUiFooterContext {
             tui: tui(),
-            theme: self.theme.clone(),
+            theme: self.theme.clone().into(),
             footer_data: pi_coding_agent::core::footer_data_provider::FooterDataProvider::new("/fixture"),
         });
         self.effects.lock().unwrap().push(json!(["footer", footer.render(80)]));
@@ -117,7 +117,7 @@ impl ExtensionUiContext for Ui {
             let component = factory(
                 ExtensionUiFactoryContext {
                     tui: tui(),
-                    theme: self.theme.clone(),
+                    theme: self.theme.clone().into(),
                     keybindings: KeybindingsManager::new(Vec::new(), None),
                 },
                 ExtensionUiDone::new(Rc::new(move |value| {

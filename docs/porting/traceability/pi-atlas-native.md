@@ -25,6 +25,10 @@ Source: `@mohndoe/pi-atlas` 0.2.1, commit `38d84cb549cce66dd76d45a5020d132f74780
 
 The repository's existing pathological-input, OS/runtime-fault, numeric-extreme, and scheduling-race exclusions apply. No additional user-observable deviation is introduced. JS stack frames remain under the existing repository-wide stack-text exclusion.
 
+## Live overlay palette
+
+Both Atlas overlays keep the [live factory theme handle](extensions-types.md#live-themes-for-component-factories-at-0da55c1d3). The host's existing theme-change invalidation clears the mounted dashboard's render cache. The next frame reads the new palette without reopening the overlay or replacing its state.
+
 ## Preserved source discrepancies
 
 - The README describes `~/.pi`; executable code uses `${XDG_CONFIG_HOME ?? ~/.config}/pi`. The native path follows executable code.

@@ -58,7 +58,9 @@ pub fn custom_header_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
                 if ctx.mode()? == ExtensionMode::Tui {
                     ctx.ui()?.set_header(Some(Arc::new(|context| {
                         Ok(ExtensionUiHeader {
-                            component: Box::new(CustomHeader { theme: context.theme }),
+                            component: Box::new(CustomHeader {
+                                theme: context.theme.read(),
+                            }),
                             set_expanded: None,
                         })
                     })))?;

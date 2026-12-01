@@ -19,7 +19,7 @@ pub struct FormEditor {
 impl FormEditor {
     pub fn new(context: &ExtensionUiFactoryContext) -> Self {
         let style = |color| {
-            let theme = context.theme.clone();
+            let theme = context.theme.read();
             Rc::new(move |text: &JsString| theme.fg(color, text)) as pi_tui::components::StyleFn
         };
         let theme = EditorTheme {

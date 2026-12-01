@@ -277,7 +277,7 @@ impl ExtensionUiContext for Ui {
                 let component = factory(
                     ExtensionUiFactoryContext {
                         tui: ExtensionUiTui::new(Arc::new(Terminal)),
-                        theme: theme(),
+                        theme: theme().into(),
                         keybindings: KeybindingsManager::new(Vec::new(), None),
                     },
                     done,
@@ -291,7 +291,7 @@ impl ExtensionUiContext for Ui {
                     let cloned = factory(
                         ExtensionUiFactoryContext {
                             tui: ExtensionUiTui::new(Arc::new(Terminal)),
-                            theme: theme(),
+                            theme: theme().into(),
                             keybindings: KeybindingsManager::new(Vec::new(), None),
                         },
                         ExtensionUiDone::new(Rc::new(|_| {})),
@@ -377,7 +377,7 @@ fn mount_stack_overlay(
     let component = factory(
         ExtensionUiFactoryContext {
             tui: ExtensionUiTui::new(Arc::new(Terminal)),
-            theme: theme(),
+            theme: theme().into(),
             keybindings: KeybindingsManager::new(Vec::new(), None),
         },
         ExtensionUiDone::new(Rc::new(move |result| *saved.borrow_mut() = result)),

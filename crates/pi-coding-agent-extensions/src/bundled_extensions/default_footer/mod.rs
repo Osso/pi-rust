@@ -9,7 +9,7 @@ use pi_tui::utils::{truncate_to_width_with, visible_width};
 
 use crate::core::extensions::types::{
     BoxFuture, ExtensionApi, ExtensionContext, ExtensionMode, ExtensionUiComponent, ExtensionUiFooterContext,
-    ExtensionUiFooterFactory, HandlerError, MessageEndEvent, MessageEndEventResult,
+    ExtensionUiFooterFactory, ExtensionUiTheme, HandlerError, MessageEndEvent, MessageEndEventResult,
 };
 use crate::core::footer_data_provider::{BranchChangeSubscription, FooterDataProvider, FooterSessionOverride};
 use crate::core::multi_agent_store::{
@@ -58,7 +58,7 @@ pub struct DefaultFooterComponentInput {
     pub get_selected_agent: Option<Arc<dyn Fn() -> Option<DefaultFooterSelectedAgent> + Send + Sync>>,
     pub get_pull_request: Option<Arc<dyn Fn() -> Option<PullRequest> + Send + Sync>>,
     pub get_reply_speed: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
-    pub theme: Arc<Theme>,
+    pub theme: ExtensionUiTheme,
 }
 
 fn format_cost(cost: f64) -> Option<String> {
@@ -243,7 +243,11 @@ fn session_usage(session: &FooterSessionOverride, cache: &mut SessionUsageCache)
     usage
 }
 
-fn format_stats(input: &DefaultFooterComponentInput, cache: &mut SessionUsageCache) -> Result<JsString, HandlerError> {
+fn format_stats(
+    input: &DefaultFooterComponentInput,
+    cache: &mut SessionUsageCache,
+    theme: &Theme,
+) -> Result<JsString, HandlerError> {
     let session = footer_session(input)?;
     let usage = session_usage(&session, cache);
     let executable_name = input.footer_data.get_executable_name();
@@ -254,15 +258,15 @@ fn format_stats(input: &DefaultFooterComponentInput, cache: &mut SessionUsageCac
         input.get_reply_speed.as_ref().and_then(|get| get())
     };
     let mut parts = vec![
-        executable_name.map(|name| input.theme.fg(ThemeColor::Dim, js_format!("[{}]", name))),
-        selected_agent.map(|agent| input.theme.fg(ThemeColor::Dim, &agent)),
+        executable_name.map(|name| theme.fg(ThemeColor::Dim, js_format!("[{}]", name))),
+        selected_agent.map(|agent| theme.fg(ThemeColor::Dim, &agent)),
         format_agent_counts(input.get_agent_counts.as_ref().and_then(|get| get())),
-        reply_speed.map(|speed| input.theme.fg(ThemeColor::Dim, format!("{} tok/s", speed.round()))),
+        reply_speed.map(|speed| theme.fg(ThemeColor::Dim, format!("{} tok/s", speed.round()))),
     ];
     if let Some(cost) = format_cost(usage.cost) {
-        parts.push(Some(input.theme.fg(ThemeColor::Dim, &cost)));
+        parts.push(Some(theme.fg(ThemeColor::Dim, &cost)));
     }
-    parts.push(Some(format_context_usage(&session, &input.theme)));
+    parts.push(Some(format_context_usage(&session, theme)));
     Ok(JsString::join(parts.into_iter().flatten(), " "))
 }
 
@@ -297,29 +301,29 @@ fn format_stats_line(
     input: &DefaultFooterComponentInput,
     width: usize,
     usage_cache: &Mutex<SessionUsageCache>,
+    theme: &Theme,
 ) -> Result<JsString, HandlerError> {
     let mut left = {
         let mut cache = usage_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        format_stats(input, &mut cache)?
+        format_stats(input, &mut cache, theme)?
     };
-    let mut right = input.theme.fg(ThemeColor::Dim, &format_right_side(input, true)?);
+    let mut right = theme.fg(ThemeColor::Dim, &format_right_side(input, true)?);
     if visible_width(&left) + 2 + visible_width(&right) > width {
-        right = input.theme.fg(ThemeColor::Dim, &format_right_side(input, false)?);
+        right = theme.fg(ThemeColor::Dim, &format_right_side(input, false)?);
     }
     if visible_width(&left) + 2 + visible_width(&right) > width {
         let max_left = width.saturating_sub(visible_width(&right) + 2);
-        left = truncate(&left, max_left, &input.theme.fg(ThemeColor::Dim, "..."));
+        left = truncate(&left, max_left, &theme.fg(ThemeColor::Dim, "..."));
     }
     let padding_width = width
         .saturating_sub(visible_width(&left) + visible_width(&right))
         .max(2);
     let line = js_format!("{}{}{}", left, " ".repeat(padding_width), right);
-    Ok(truncate(&line, width, &input.theme.fg(ThemeColor::Dim, "...")))
+    Ok(truncate(&line, width, &theme.fg(ThemeColor::Dim, "...")))
 }
 
-fn format_pwd_line(input: &DefaultFooterComponentInput, width: usize) -> Result<JsString, HandlerError> {
+fn format_pwd_line(input: &DefaultFooterComponentInput, width: usize, theme: &Theme) -> Result<JsString, HandlerError> {
     let session = footer_session(input)?;
-    let theme = &input.theme;
     let pwd = format_cwd_for_footer(&session.cwd, home_directory().as_ref());
     let branch = if input.footer_data.get_session_override().is_some() {
         None
@@ -371,11 +375,15 @@ fn selected_agent_for_footer(store: &MultiAgentStore) -> Option<DefaultFooterSel
     })
 }
 
-fn extension_status_lines(input: &DefaultFooterComponentInput, width: usize) -> Result<Vec<JsString>, CallbackError> {
+fn extension_status_lines(
+    input: &DefaultFooterComponentInput,
+    width: usize,
+    theme: &Theme,
+) -> Result<Vec<JsString>, CallbackError> {
     Ok(
         format_extension_status_text_lines(&input.footer_data.get_extension_statuses()?)
             .into_iter()
-            .map(|line| truncate(&line, width, &input.theme.fg(ThemeColor::Dim, "...")))
+            .map(|line| truncate(&line, width, &theme.fg(ThemeColor::Dim, "...")))
             .collect(),
     )
 }
@@ -415,11 +423,12 @@ impl DefaultFooterComponent {
     }
 
     pub fn render_checked(&self, width: usize) -> Result<Vec<JsString>, CallbackError> {
+        let theme = self.input.theme.read();
         let mut lines = vec![
-            format_pwd_line(&self.input, width)?,
-            format_stats_line(&self.input, width, &self.usage_cache)?,
+            format_pwd_line(&self.input, width, &theme)?,
+            format_stats_line(&self.input, width, &self.usage_cache, &theme)?,
         ];
-        lines.extend(extension_status_lines(&self.input, width)?);
+        lines.extend(extension_status_lines(&self.input, width, &theme)?);
         Ok(lines)
     }
 }
@@ -501,7 +510,7 @@ fn build_footer_factory(
                                 .get()
                         }))
                     },
-                    theme: Arc::clone(&footer.theme),
+                    theme: footer.theme,
                 },
                 Some(Arc::clone(&pull_request_status)),
             );

@@ -111,7 +111,7 @@ impl ExtensionUiContext for Ui {
         let captured = result.clone();
         let context = ExtensionUiFactoryContext {
             tui: ExtensionUiTui::new(Arc::new(Backend)),
-            theme: self.theme.clone(),
+            theme: self.theme.clone().into(),
             keybindings: pi_coding_agent::core::keybindings::KeybindingsManager::new(Vec::new(), None),
         };
         let component = factory(

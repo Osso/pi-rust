@@ -21,7 +21,8 @@ use crate::cli::questions_control::handle_questions_control;
 use crate::cli::questions_list::{QuestionListComponent, QuestionListOptions, format_age};
 use crate::cli::startup_ui::{create_startup_tui, start_startup_tui};
 use crate::core::extensions::types::{
-    ExtensionUiComponent, ExtensionUiDone, ExtensionUiFactoryContext, ExtensionUiTui, ExtensionUiTuiBackend,
+    ExtensionUiComponent, ExtensionUiDone, ExtensionUiFactoryContext, ExtensionUiTheme, ExtensionUiTui,
+    ExtensionUiTuiBackend,
 };
 use crate::core::keybindings::KeybindingsManager;
 use crate::core::session_control_db::{UserQuestionStatus, get_control_db_path};
@@ -29,7 +30,6 @@ use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOption
 use crate::core::tools::ask_questions_panel::QuestionPanel;
 use crate::modes::interactive::components::extension_input::{ExtensionInputComponent, ExtensionInputOptions};
 use crate::modes::interactive::components::extension_selector::{ExtensionSelectorComponent, ExtensionSelectorOptions};
-use crate::modes::interactive::theme::current_theme;
 use crate::questions::question_center::{
     AgentQuestionEntry, AgentQuestionState, AnswerOutcome, AskTarget, QuestionCenter, QuestionEntry, SessionAddress,
     UserQuestionEntry, answer_agent_question, ask_agent, list_ask_targets, list_question_entries, list_session_names,
@@ -363,7 +363,7 @@ impl QuestionsApp {
             tui: ExtensionUiTui::new(Arc::new(QuestionPanelBackend {
                 sender: self.event_sender.clone(),
             })),
-            theme: current_theme(),
+            theme: ExtensionUiTheme::Active,
             keybindings: self.keybindings.clone(),
         };
         let panel = QuestionPanel::new(questions, context, done);
@@ -1217,7 +1217,7 @@ mod tests {
             }],
             ExtensionUiFactoryContext {
                 tui: ExtensionUiTui::new(Arc::new(QuestionPanelBackend { sender })),
-                theme: current_theme(),
+                theme: ExtensionUiTheme::Active,
                 keybindings: KeybindingsManager::new(Default::default(), None),
             },
             done,

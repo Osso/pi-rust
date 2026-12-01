@@ -57,7 +57,7 @@ async fn execute(params: Value, ctx: ExtensionContext) -> Result<AgentToolResult
         .custom(
             Arc::new(move |context, done| {
                 pi_coding_agent::core::extensions::ready_custom_component(Box::new(Questionnaire {
-                    theme: context.theme.clone(),
+                    theme: context.theme.read(),
                     tui: context.tui.clone(),
                     done,
                     questions: source.clone(),

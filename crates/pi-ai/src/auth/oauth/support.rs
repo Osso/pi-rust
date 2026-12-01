@@ -10,7 +10,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use url::Url;
 
-use crate::http::default_fetch;
+use crate::http::global_fetch;
 use crate::request::{BoxFuture, CallbackError, Fetch, HttpBody, HttpRequest};
 
 /// `Date.now()` with injectable time.
@@ -54,7 +54,7 @@ pub struct OAuthRuntime {
 impl OAuthRuntime {
     pub fn system() -> Self {
         Self {
-            fetch: default_fetch(),
+            fetch: global_fetch(),
             clock: system_clock(),
             random: os_random(),
         }

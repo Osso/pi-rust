@@ -96,7 +96,7 @@ pub fn custom_footer_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
                         });
                         Box::new(CustomFooter {
                             ctx: ctx.clone(),
-                            theme: context.theme,
+                            theme: context.theme.read(),
                             data: context.footer_data,
                             subscription: Mutex::new(Some(subscription)),
                         })

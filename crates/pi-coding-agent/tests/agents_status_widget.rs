@@ -124,7 +124,7 @@ async fn rendered_terminal_row_is_cleared_when_it_expires_before_the_first_refre
     let component = create_agents_status_component(
         Arc::clone(&store),
         ExtensionUiTui::new(backend.clone()),
-        get_theme_by_name(&"dark".into()).unwrap(),
+        get_theme_by_name(&"dark".into()).unwrap().into(),
     );
 
     assert!(JsString::join(component.render(80), "\\n").contains("briefly-visible"));
@@ -144,7 +144,7 @@ async fn status_component_refreshes_only_while_visible_and_releases_timer_and_su
     let component = create_agents_status_component(
         Arc::clone(&store),
         ExtensionUiTui::new(backend.clone()),
-        get_theme_by_name(&"dark".into()).unwrap(),
+        get_theme_by_name(&"dark".into()).unwrap().into(),
     );
     assert!(component.render(80).is_empty());
     tokio::task::yield_now().await;

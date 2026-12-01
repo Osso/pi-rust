@@ -161,7 +161,7 @@ fn component(
         get_selected_agent: None,
         get_pull_request: None,
         get_reply_speed: None,
-        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+        theme: current_theme_if_initialized().expect("theme").into(),
     })
 }
 
@@ -296,7 +296,7 @@ async fn shows_pull_request_between_branch_and_session_name() {
         get_selected_agent: None,
         get_pull_request: Some(Arc::new(move || Some(pull_request.clone()))),
         get_reply_speed: None,
-        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+        theme: current_theme_if_initialized().expect("theme").into(),
     });
     let line = &footer.render(160)[0];
     assert!(line.contains(hyperlink("#41208", "https://github.com/earendil-works/pi/pull/41208")));
@@ -328,7 +328,7 @@ async fn pull_request_colors_states_and_omits_zero_check_groups() {
         get_selected_agent: None,
         get_pull_request: Some(Arc::new(move || Some(closed.clone()))),
         get_reply_speed: None,
-        theme: Arc::clone(&theme),
+        theme: Arc::clone(&theme).into(),
     });
     let line = &footer.render(160)[0];
     assert!(line.contains(theme.fg(ThemeColor::Error, hyperlink("#41208", url))));
@@ -353,7 +353,7 @@ async fn pull_request_colors_states_and_omits_zero_check_groups() {
         get_selected_agent: None,
         get_pull_request: Some(Arc::new(move || Some(merged.clone()))),
         get_reply_speed: None,
-        theme: Arc::clone(&theme),
+        theme: Arc::clone(&theme).into(),
     });
     let line = &footer.render(160)[0];
     assert!(line.contains(theme.fg(ThemeColor::Accent, hyperlink("#41208", url))));
@@ -396,7 +396,7 @@ async fn hides_pull_request_without_a_branch_or_on_detached_head() {
                 })
             })),
             get_reply_speed: None,
-            theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+            theme: current_theme_if_initialized().expect("theme").into(),
         });
         let line = strip_ansi(&footer.render(160)[0]);
         assert_eq!(line, JsString::from(expected));
@@ -424,7 +424,7 @@ async fn hides_pull_request_for_session_override() {
             })
         })),
         get_reply_speed: None,
-        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+        theme: current_theme_if_initialized().expect("theme").into(),
     });
     fixture.footer_data.set_session_override(FooterSessionOverride {
         cwd: JsString::from("/tmp/child"),
@@ -457,7 +457,7 @@ async fn reply_speed_is_shown_for_this_runtime_but_not_for_an_overridden_session
         get_selected_agent: None,
         get_pull_request: None,
         get_reply_speed: Some(Arc::new(|| Some(42.4))),
-        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+        theme: current_theme_if_initialized().expect("theme").into(),
     });
     let stats = strip_ansi(&footer.render(160)[1]);
     assert!(stats.contains("42 tok/s"), "{stats:?}");
@@ -558,7 +558,7 @@ async fn cached_cost_tracks_appends_and_branch_moves_in_a_large_session() {
         get_selected_agent: None,
         get_pull_request: None,
         get_reply_speed: None,
-        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+        theme: current_theme_if_initialized().expect("theme").into(),
     });
     let stats = || strip_ansi(&footer.render(200)[1]);
 
@@ -611,7 +611,7 @@ async fn cached_cost_matches_a_fresh_render_without_intermediate_frames() {
             get_selected_agent: None,
             get_pull_request: None,
             get_reply_speed: None,
-            theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+            theme: current_theme_if_initialized().expect("theme").into(),
         })
     };
     let append_reply = |cost| {
@@ -920,7 +920,7 @@ async fn selected_agent_shows_slot_and_state() {
         })),
         get_pull_request: None,
         get_reply_speed: None,
-        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+        theme: current_theme_if_initialized().expect("theme").into(),
     });
     let line = strip_ansi(&footer.render(160)[1]);
     assert!(line.contains("selected #2 Second waiting for input"), "{line:?}");
@@ -1007,7 +1007,7 @@ async fn default_footer_factory_numbers_unpinned_agents_by_active_order() {
         tui: ExtensionUiTui::new(Arc::new(StubTui {
             renders: Arc::new(Mutex::new(0)),
         })),
-        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+        theme: current_theme_if_initialized().expect("theme").into(),
         footer_data,
     });
     let line = strip_ansi(&component.render(160)[1]);
@@ -1170,7 +1170,7 @@ async fn footer_extension_harness(
         tui: ExtensionUiTui::new(Arc::new(StubTui {
             renders: Arc::clone(&renders),
         })),
-        theme: Arc::clone(&current_theme_if_initialized().expect("theme")),
+        theme: current_theme_if_initialized().expect("theme").into(),
         footer_data: FooterDataProvider::new(JsString::from("/tmp/no-repository")),
     });
     (harness, component, renders)

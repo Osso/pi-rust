@@ -8,9 +8,8 @@ use super::{
 };
 use crate::core::extensions::{
     ExtensionApi, ExtensionCommandContext, ExtensionUiComponent, ExtensionUiCustomOptions, ExtensionUiDone,
-    ExtensionUiOverlayOptions, ExtensionUiTui, HandlerError, NotifyType, ready_custom_component,
+    ExtensionUiOverlayOptions, ExtensionUiTheme, ExtensionUiTui, HandlerError, NotifyType, ready_custom_component,
 };
-use crate::modes::interactive::theme::Theme;
 use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::{
     js_format,
@@ -217,12 +216,13 @@ fn start_loading(
 
 struct Loading {
     progress: Rc<RefCell<cache::LoadingProgress>>,
-    theme: Arc<Theme>,
+    theme: ExtensionUiTheme,
     done: ExtensionUiDone,
 }
 impl ExtensionUiComponent for Loading {
     fn render(&self, width: usize) -> Vec<JsString> {
-        loading::render(&self.progress.borrow(), width, self.theme.as_ref())
+        let theme = self.theme.read();
+        loading::render(&self.progress.borrow(), width, theme.as_ref())
     }
     fn handle_input(&self, data: &JsString) {
         if close_key(data) {
@@ -234,7 +234,7 @@ impl ExtensionUiComponent for Loading {
 struct Dashboard {
     summaries: [StatsSummary; 4],
     update: Option<JsString>,
-    theme: Arc<Theme>,
+    theme: ExtensionUiTheme,
     tui: ExtensionUiTui,
     done: ExtensionUiDone,
     state: RefCell<DashboardState>,
@@ -279,6 +279,7 @@ impl ExtensionUiComponent for Dashboard {
             .marquee_start
             .get()
             .map_or(0, |started| (started.elapsed().as_millis() / 150) as usize);
+        let theme = self.theme.read();
         let lines = View {
             summary: &self.summaries[state.range],
             tab: state.tab,
@@ -290,7 +291,7 @@ impl ExtensionUiComponent for Dashboard {
             rows: state.rows,
             all_empty: self.summaries.iter().all(|summary| summary.session_count == 0.0),
             update: self.update.as_ref(),
-            paint: self.theme.as_ref(),
+            paint: theme.as_ref(),
         }
         .render(width);
         if marquee.get() {

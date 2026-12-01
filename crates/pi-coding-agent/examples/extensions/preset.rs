@@ -5,7 +5,7 @@ use pi_ai::types::Model;
 use pi_coding_agent::{
     config::{config_dir_name, get_agent_dir},
     core::extensions::*,
-    modes::interactive::theme::{Theme, ThemeColor},
+    modes::interactive::theme::ThemeColor,
 };
 use pi_js_compat::js_format;
 use pi_js_compat::js_json;
@@ -512,7 +512,7 @@ struct Selector {
 impl Selector {
     fn list(&self) -> SelectList {
         let fg = |color| {
-            let theme = self.context.theme.clone();
+            let theme = self.context.theme.read();
             Rc::new(move |text: &JsString| theme.fg(color, text)) as pi_tui::components::text::StyleFn
         };
         let mut list = SelectList::new(
@@ -535,13 +535,13 @@ impl Selector {
         list
     }
     fn border(&self, width: usize) -> Vec<JsString> {
-        let theme = self.context.theme.clone();
+        let theme = self.context.theme.read();
         DynamicBorder::new(Rc::new(move |s| theme.fg(ThemeColor::Accent, s))).render(width)
     }
 }
 impl ExtensionUiComponent for Selector {
     fn render(&self, width: usize) -> Vec<pi_js_compat::js_json::JsString> {
-        let theme: &Theme = &self.context.theme;
+        let theme = self.context.theme.read();
         let mut lines = self.border(width);
         lines.extend(Text::new(theme.fg(ThemeColor::Accent, theme.bold("Select Preset")), 1, 1).render(width));
         lines.extend(self.list().render(width));

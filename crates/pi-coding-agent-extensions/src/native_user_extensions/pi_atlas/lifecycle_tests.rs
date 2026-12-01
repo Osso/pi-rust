@@ -1,6 +1,7 @@
 //! Exercise the actual custom-UI factory/worker/done boundary without a terminal or provider.
 use super::*;
 use crate::core::extensions::*;
+use crate::modes::interactive::theme::{ColorMode, ColorValue, Theme};
 use pi_ai::request::CallbackError;
 use std::sync::Mutex;
 
@@ -59,7 +60,6 @@ impl ExtensionUiTuiBackend for Terminal {
 }
 
 fn theme() -> Arc<Theme> {
-    use crate::modes::interactive::theme::{ColorMode, ColorValue};
     let colors: Vec<_> = [
         "accent",
         "muted",
@@ -117,7 +117,7 @@ async fn mount(request: Request) -> Box<dyn ExtensionUiComponent> {
     (request.factory)(
         ExtensionUiFactoryContext {
             tui: ExtensionUiTui::new(Arc::new(Terminal(std::sync::atomic::AtomicUsize::new(50)))),
-            theme: theme(),
+            theme: theme().into(),
             keybindings: crate::core::keybindings::KeybindingsManager::new(Default::default(), None),
         },
         done,
@@ -234,7 +234,7 @@ async fn scroll_ranges_and_resize_match_source_frames() {
             let dashboard = Dashboard {
                 summaries,
                 update: None,
-                theme: theme(),
+                theme: theme().into(),
                 tui: ExtensionUiTui::new(backend.clone()),
                 done: ExtensionUiDone::new(Rc::new(|_| {})),
                 state: RefCell::new(DashboardState::new(15)),

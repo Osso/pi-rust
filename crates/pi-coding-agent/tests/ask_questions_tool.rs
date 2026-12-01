@@ -97,7 +97,7 @@ impl ExtensionUiContext for Ui {
             let component = factory(
                 ExtensionUiFactoryContext {
                     tui: ExtensionUiTui::new(Arc::new(Backend::default())),
-                    theme: self.theme().unwrap(),
+                    theme: self.theme().unwrap().into(),
                     keybindings: pi_coding_agent::core::keybindings::KeybindingsManager::new(Vec::new(), None),
                 },
                 ExtensionUiDone::new(Rc::new(move |value| *output.lock().unwrap() = value)),
@@ -539,7 +539,7 @@ fn check_panel_history(oracle: &mut oracle::TsOracle, request: Value) {
         js_json::from_value(questions).unwrap(),
         ExtensionUiFactoryContext {
             tui: ExtensionUiTui::new(backend.clone()),
-            theme: Ui::new(Vec::new()).theme().unwrap(),
+            theme: Ui::new(Vec::new()).theme().unwrap().into(),
             keybindings: pi_coding_agent::core::keybindings::KeybindingsManager::new(bindings, None),
         },
         ExtensionUiDone::new(Rc::new(move |value| {
