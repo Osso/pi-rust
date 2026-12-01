@@ -2,6 +2,8 @@ pub use crate::shared_provider_normalize as provider_normalize;
 
 #[path = "support/google_fetch.rs"]
 mod google_fetch;
+#[path = "differential_google_api/payload_http_options.rs"]
+mod payload_http_options;
 use crate::shared_json_compare as json_compare;
 use crate::shared_oracle as oracle;
 

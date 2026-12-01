@@ -49,6 +49,20 @@ VERIFIED: Studio and Vertex use the current pin's separate-source header merge, 
 
 VERIFIED: `suite_core_1 differential_google_api::` passed 19 tests with 2 isolated children ignored; `suite_core_2 google_api::` passed 10 native tests. The delayed-fetch matrix proves the 40 ms `timeoutMs` stops only header acquisition for both adapters, permits a 120 ms body, and keeps caller abort active after headers. RetryInfo and prose delays match frozen output. VERIFIED: source scenarios 35 and 119 omit `retryAfterMs` when the scripted HTTP response carries `Retry-After: 0.001`. INFERRED: the Google SDK error for these responses does not expose a `Headers` instance recognized by `getErrorRetryAfterMs`; Rust therefore parses the normalized error message instead of lifting raw response headers.
 
+## Per-request `config.httpOptions` (w84 finding 2)
+
+Both pinned adapters pass the hook's replacement to `Models.generateContentStreamInternal`. SDK 1.52.0 forwards `config.httpOptions` (`dist/node/index.mjs:15128–15189`); `ApiClient` patches the client options before constructing the URL, merging the body, and appending auth (`13041–13184`, `13335–13350`, `13512–13570`, `19448–19481`). The five regressions in `crates/pi-ai/tests/differential_google_api/payload_http_options.rs` compare the frozen SDK request with the method, target, headers, and body sent to a Rust loopback capture server.
+
+| Field | SDK behavior and wire proof |
+|---|---|
+| `headers` | SDK defaults → merged model/caller record → request record (exact-key overwrite at the SDK layers) → case-insensitive append → add only absent auth headers. ADC still resolves its token before skipping an existing `authorization` header. `headers_replace_exact_keys_then_append_case_variants_before_auth`. |
+| `apiVersion` | Replace the client version; an empty string omits the segment. `api_version_replaces_or_removes_the_client_version_segment`. |
+| `baseUrl` | Replace the origin and base path, strip one trailing slash, and preserve the chosen version rather than re-detecting it. `base_url_changes_the_origin_and_path_without_recomputing_api_version`. |
+| `baseUrlResourceScope` | `COLLECTION` suppresses the Vertex ADC project/location prefix without clearing the version. `base_url_resource_scope_omits_the_vertex_adc_project_prefix`. |
+| `extraBody` | Deep-merge non-array objects into the transformed body; replace arrays, scalar values, and nulls. Warn when overwriting two truthy values with different JS types. `extra_body_merges_objects_and_replaces_arrays_scalars_and_nulls` compares raw body text. |
+
+`apiCall` reads `retryOptions` from the client, not the patched request options (`13309–13325`); neither adapter sets client retry options. SDK `httpOptions.timeout` and the separate `config.abortSignal` retain the recorded gaps below.
+
 ## Gaps
 - GCE metadata credentials, external/impersonated credential types, and universe-domain token URLs.
 - gaxios retry config, proxy support, SDK `httpOptions.timeout`, and multipart/upload paths (not used by the adapters); the adapter's separate header-only `timeoutMs` behavior is covered above.
