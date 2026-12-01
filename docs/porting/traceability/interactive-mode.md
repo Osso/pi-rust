@@ -2,6 +2,12 @@
 
 Ported to `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`.
 
+## Pin 0da55c1d3: settings theme refresh
+
+Frozen `interactive-mode.ts:1066–1071,5151–5155` applies the theme on highlight or confirmation and refreshes the live TUI. Rust applies the theme and queues any settings write in the callback, but invalidates the live tree before rendering, after the selector's input borrow ends. The shared refresh also covers the extension theme setter and live file reload; the file watcher invokes it from a local task, not from input dispatch. The pin does not dispatch `/theme` as a built-in command.
+
+`settings_theme_preview_renders_and_confirm_persists` drives the mounted `/settings` selector. It checks the light accent in terminal output without a write, then confirms dark, checks the dark accent in the returned settings list, and reads `"theme": "dark"` from disk. RED reproduced both the dark preview and a `RefCell already borrowed` panic on confirmation. Logs: `/tmp/pi-rust-fix-settings-theme-w112-red.log`, `/tmp/pi-rust-fix-settings-theme-w112-green.log`.
+
 ## Pin 0da55c1d3: session transition errors and status cleanup
 
 VERIFIED: `session_transition_resume_failure_uses_frozen_catch_boundaries` restores a persisted interrupted transcript without the model's credentials. The normal selector, extension switch, and `resume_session` tool now reach the fatal handler (chat error `Failed to resume session: No API key found for faux.`, TUI stop, exit 1), rather than report `Resumed session`. Startup still catches the continuation failure without exiting; the confirmed missing-CWD retry returns switch and continuation rejections to its caller (selector displays the error; extension and tool reject without a success status). These are the separate catch boundaries in frozen `interactive-mode.ts:5862–5865, 5923–5985`; the initial `SessionOpenElsewhereError` also remains a rejection, covered by `resume_open_elsewhere_error_is_returned_before_current_session_teardown`.
