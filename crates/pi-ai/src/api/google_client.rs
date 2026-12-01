@@ -35,6 +35,7 @@ use crate::utils::headers::provider_headers_to_record;
 use crate::utils::provider_env::get_provider_env_value;
 
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const QUOTA_PROJECT_HEADER: &str = "x-goog-user-project";
 const JWT_LIFETIME_SECONDS: i64 = 3600;
 const VERTEX_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 // Preserve the frozen SDK language label; Rust has no host Node version.
@@ -204,8 +205,14 @@ impl<'a> RequestHttpOptions<'a> {
 }
 
 /// ADC credentials accepted by the adapter.
-#[derive(Debug, Clone, PartialEq)]
-enum Credentials {
+#[derive(Debug, PartialEq)]
+struct Credentials {
+    grant: CredentialGrant,
+    quota_project_id: Option<JsString>,
+}
+
+#[derive(Debug, PartialEq)]
+enum CredentialGrant {
     ServiceAccount {
         client_email: String,
         private_key: String,
@@ -217,13 +224,20 @@ enum Credentials {
     },
 }
 
+#[derive(Clone)]
+struct AccessToken {
+    value: String,
+    expires_at: f64,
+    quota_project_id: Option<JsString>,
+}
+
 /// HTTP client stand-in shared by both Google adapters.
 pub struct GoogleClient {
     api_key: Option<JsString>,
     key_filename: Option<JsString>,
     endpoint: Endpoint,
     headers: JsObject,
-    token: Mutex<Option<(String, f64)>>,
+    token: Mutex<Option<AccessToken>>,
 }
 
 /// Open streaming response; chunks are read with [`Self::next_chunk`].
@@ -429,10 +443,15 @@ impl GoogleClient {
                 headers.append("x-goog-api-key", api_key)?;
             }
         } else {
-            // NodeAuth resolves ADC before it checks for an existing authorization header.
+            // NodeAuth resolves ADC before checking for headers supplied by the caller.
             let token = self.fetch_access_token(fetch, signal).await?;
             if !headers.contains("authorization") {
-                headers.append("authorization", &JsString::from(format!("Bearer {token}")))?;
+                headers.append("authorization", &JsString::from(format!("Bearer {}", token.value)))?;
+            }
+            if let Some(quota_project_id) = &token.quota_project_id
+                && !headers.contains(QUOTA_PROJECT_HEADER)
+            {
+                headers.append(QUOTA_PROJECT_HEADER, quota_project_id)?;
             }
         }
         Ok(headers)
@@ -442,19 +461,19 @@ impl GoogleClient {
         &self,
         fetch: &dyn Fetch,
         _signal: Option<&AbortSignal>,
-    ) -> Result<String, GoogleRequestError> {
+    ) -> Result<AccessToken, GoogleRequestError> {
         let now = now_millis_f64();
-        if let Some((token, expires_at)) = self
+        if let Some(token) = self
             .token
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
-            && *expires_at > now
+            && token.expires_at > now
         {
             return Ok(token.clone());
         }
         let credentials = load_credentials(self.key_filename.as_ref())?;
-        let (body, accept) = token_request_body(&credentials)?;
+        let (body, accept) = token_request_body(&credentials.grant)?;
         let request = HttpRequest {
             method: "POST".to_owned(),
             url: GOOGLE_TOKEN_URL.to_owned(),
@@ -499,9 +518,13 @@ impl GoogleClient {
             .ok_or_else(|| GoogleRequestError::new("invalid token response", Some(f64::from(status))))?
             .to_owned();
         let expires_in = value.get("expires_in").and_then(Value::as_f64).unwrap_or(0.0);
-        *self.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
-            Some((access_token.clone(), now + expires_in * 1000.0));
-        Ok(access_token)
+        let token = AccessToken {
+            value: access_token,
+            expires_at: now + expires_in * 1000.0,
+            quota_project_id: credentials.quota_project_id,
+        };
+        *self.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(token.clone());
+        Ok(token)
     }
 }
 
@@ -1050,9 +1073,9 @@ fn now_seconds() -> i64 {
         .as_secs() as i64
 }
 
-fn token_request_body(credentials: &Credentials) -> Result<(String, &'static str), GoogleRequestError> {
-    match credentials {
-        Credentials::ServiceAccount {
+fn token_request_body(grant: &CredentialGrant) -> Result<(String, &'static str), GoogleRequestError> {
+    match grant {
+        CredentialGrant::ServiceAccount {
             client_email,
             private_key,
         } => {
@@ -1067,7 +1090,7 @@ fn token_request_body(credentials: &Credentials) -> Result<(String, &'static str
             .join("&");
             Ok((body, "application/json"))
         }
-        Credentials::AuthorizedUser {
+        CredentialGrant::AuthorizedUser {
             client_id,
             client_secret,
             refresh_token,
@@ -1172,7 +1195,14 @@ fn load_credentials(key_filename: Option<&JsString>) -> Result<Credentials, Goog
     // google-auth-library reads the credential stream with setEncoding("utf8").
     let bytes = std::fs::read(encode_node_utf8(&path))
         .map_err(|error| GoogleRequestError::new(format!("Unable to read the credential file: {error}"), None))?;
-    parse_credentials(&String::from_utf8_lossy(&bytes))
+    let mut credentials = parse_credentials(&String::from_utf8_lossy(&bytes))?;
+    // GoogleAuth applies the process override during ADC discovery, not for keyFilename.
+    if key_filename.is_none()
+        && let Some(quota_project_id) = get_provider_env_value("GOOGLE_CLOUD_QUOTA_PROJECT", None)
+    {
+        credentials.quota_project_id = Some(quota_project_id);
+    }
+    Ok(credentials)
 }
 
 fn well_known_adc_path() -> Option<JsString> {
@@ -1184,21 +1214,32 @@ fn well_known_adc_path() -> Option<JsString> {
 fn parse_credentials(contents: &str) -> Result<Credentials, GoogleRequestError> {
     let value: Value = pi_js_compat::js_json::parse(contents)
         .map_err(|error| GoogleRequestError::new(format!("Unable to parse the credential file: {error}"), None))?;
-    match value.get("type").and_then(Value::as_str) {
-        Some("authorized_user") => Ok(Credentials::AuthorizedUser {
+    let grant = match value.get("type").and_then(Value::as_str) {
+        Some("authorized_user") => CredentialGrant::AuthorizedUser {
             client_id: required_string(&value, "client_id")?,
             client_secret: required_string(&value, "client_secret")?,
             refresh_token: required_string(&value, "refresh_token")?,
-        }),
-        Some("service_account") | None => Ok(Credentials::ServiceAccount {
+        },
+        Some("service_account") | None => CredentialGrant::ServiceAccount {
             client_email: required_string(&value, "client_email")?,
             private_key: required_string(&value, "private_key")?,
-        }),
-        Some(other) => Err(GoogleRequestError::new(
-            format!("Unsupported application default credential type: {other}"),
-            None,
-        )),
-    }
+        },
+        Some(other) => {
+            return Err(GoogleRequestError::new(
+                format!("Unsupported application default credential type: {other}"),
+                None,
+            ));
+        }
+    };
+    let quota_project_id = value
+        .get("quota_project_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(JsString::from);
+    Ok(Credentials {
+        grant,
+        quota_project_id,
+    })
 }
 
 fn required_string(value: &Value, key: &str) -> Result<String, GoogleRequestError> {
@@ -1684,10 +1725,13 @@ mod utf8_tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(
             result.unwrap(),
-            Credentials::AuthorizedUser {
-                client_id: "before\u{fffd}after\u{fffd}".into(),
-                client_secret: "secret".into(),
-                refresh_token: "kept".into()
+            Credentials {
+                grant: CredentialGrant::AuthorizedUser {
+                    client_id: "before\u{fffd}after\u{fffd}".into(),
+                    client_secret: "secret".into(),
+                    refresh_token: "kept".into(),
+                },
+                quota_project_id: None,
             }
         );
     }

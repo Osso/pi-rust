@@ -23,6 +23,8 @@ VERIFIED: 12 current-source scenarios for Google Vertex pass within `cargo test 
 
 VERIFIED: the shared current-source API differential passed 19 tests with 2 isolated children ignored, including mapped thinking levels and retry-delay cases; `suite_core_2 google_api::` passed 10 native tests. The delayed-fetch test proves a 40 ms timeout rejects 300 ms response-header acquisition, allows the 120 ms stream body to complete, and preserves caller abort after headers. `cargo clippy -p pi-ai --all-targets -- -D warnings`, `cargo check -p pi-ai`, and `cargo fmt --all -- --check` pass.
 
+See [Vertex ADC quota project](google-client.md#vertex-adc-quota-project-w101-finding-1) for supported credential types, header precedence, and the frozen request comparison.
+
 ## Recorded SDK/runtime gaps (not full ADC acceptance)
 
 | Status | Source boundary / remaining capability |
