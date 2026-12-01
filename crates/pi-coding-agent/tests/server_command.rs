@@ -15,6 +15,7 @@ use pi_coding_agent::cli::server_command::{
 };
 use pi_coding_agent::cli::server_command_handlers::handle_command;
 use pi_coding_agent::cli::server_hub::ServerHub;
+use pi_coding_agent::cli::server_hub_requests::HubRequest;
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, RuntimeMailboxAddress, SupervisorReplyRoute, SupervisorRequestKind,
     WritableSessionMetadata, claim_next_supervisor_request, complete_supervisor_request, get_control_db_path,
@@ -1341,6 +1342,211 @@ fn parse_frame(value: Value) -> JsObject {
         .expect("frame parses")
         .into_object()
         .expect("frame is an object")
+}
+
+#[tokio::test]
+async fn move_folder_mkdir_failure_reports_node_server_error() {
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let target = tempfile::tempdir().unwrap();
+    let _environment =
+        EnvironmentGuard::new(&[("PI_SERVER_MOVE_TARGET_ROOT".into(), target.path().display().to_string())]);
+    let occupied = target.path().join("project");
+    std::fs::write(&occupied, "target file").unwrap();
+
+    let response = run_refused_move(
+        json!({"id":"move-test","type":"move_session_receive","step":"prepare_cwd","cwd":"/project","plan":{"action":"create"}}),
+        None,
+    )
+    .await;
+    assert_move_error(
+        response,
+        "move_session_receive",
+        "server_error",
+        &format!("EEXIST: file already exists, mkdir '{}'", occupied.display()),
+    );
+    assert_eq!(std::fs::read_to_string(occupied).unwrap(), "target file");
+}
+
+#[tokio::test]
+async fn move_worktree_fetches_when_main_repo_path_is_a_file() {
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let target = tempfile::tempdir().unwrap();
+    let _environment = EnvironmentGuard::new(&[
+        ("PI_SERVER_MOVE_TARGET_ROOT".into(), target.path().display().to_string()),
+        ("LC_ALL".into(), "C".into()),
+    ]);
+    let repo = target.path().join("project");
+    std::fs::write(&repo, "not a repository").unwrap();
+    let origin = target.path().join("origin.git");
+    let initialized = Command::new("git")
+        .args(["init", "--bare", "-b", "main"])
+        .arg(&origin)
+        .output()
+        .await
+        .unwrap();
+    assert!(initialized.status.success());
+
+    let response = run_refused_move(
+        json!({"id":"move-test","type":"move_session_receive","step":"prepare_cwd","cwd":"/project-feature","plan":{
+            "action":"worktree","origin":origin,"branch":"feature","repoPath":"/project","worktreePath":"/project-feature"
+        }}),
+        None,
+    )
+    .await;
+    assert_move_error(
+        response,
+        "move_session_receive",
+        "folder_failed",
+        &format!(
+            "git -C {repo} fetch origin failed: fatal: cannot change to '{repo}': Not a directory",
+            repo = repo.display()
+        ),
+    );
+    assert_eq!(std::fs::read_to_string(repo).unwrap(), "not a repository");
+    assert!(!target.path().join("project-feature").exists());
+}
+
+#[tokio::test]
+async fn move_unresponsive_worker_reports_server_error() {
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let _environment = EnvironmentGuard::new(&[
+        (
+            pi_coding_agent::config::env_state_dir(),
+            root.path().display().to_string(),
+        ),
+        (
+            pi_coding_agent::config::env_agent_dir(),
+            root.path().display().to_string(),
+        ),
+    ]);
+    seed_ended_session(root.path(), "s1");
+    let session_path = root.path().join("sessions/s1.jsonl");
+    let mut child = Command::new("cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut worker = worker_state(WorkerSetup::ManagedRunning);
+    worker.session_path = Some(session_path.display().to_string().into());
+    worker.cwd = root.path().display().to_string().into();
+    worker.stdin = Some(Arc::new(AsyncMutex::new(child.stdin.take().unwrap())));
+
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let response = run_refused_move(
+        json!({"id":"move-test","type":"move_session","sessionId":"s1","toHostId":"move-target"}),
+        Some(worker),
+    )
+    .await;
+    assert!(started.elapsed() >= Duration::from_secs(30));
+    tokio::time::resume();
+
+    // The child receives get_state but never sends a response frame.
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(2), stdout.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap(),
+        json!({"type":"get_state","id":"server-1"})
+    );
+    let status = tokio::time::timeout(Duration::from_secs(2), child.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(status.success());
+    assert_move_error(
+        response,
+        "move_session",
+        "server_error",
+        "RPC worker did not answer within 30 seconds",
+    );
+    assert!(session_path.is_file());
+}
+
+#[tokio::test]
+async fn move_large_uncompacted_session_rounds_megabytes_like_javascript() {
+    use std::io::Write;
+
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let _environment = EnvironmentGuard::new(&[
+        (
+            pi_coding_agent::config::env_state_dir(),
+            root.path().display().to_string(),
+        ),
+        (
+            pi_coding_agent::config::env_agent_dir(),
+            root.path().display().to_string(),
+        ),
+        ("PI_SERVER_MOVE_FULL_COPY_MAX_BYTES".into(), "50000000".into()),
+    ]);
+    let id = "large-uncompacted";
+    seed_ended_session(root.path(), id);
+    let session_path = root.path().join("sessions/large-uncompacted.jsonl");
+    let header = json!({"type":"session","version":3,"id":id,"timestamp":"2026-11-27T12:00:00.000Z","cwd":root.path()});
+    let message_prefix = r#"{"type":"message","id":"e1","parentId":null,"timestamp":"2026-11-27T12:00:00.000Z","message":{"role":"user","content":[{"type":"text","text":""#;
+    let prefix = format!("{header}\n{message_prefix}");
+    let suffix = "\"}],\"timestamp\":1795780800000}}\n";
+    let total_bytes = 50_250_000;
+    let mut file = std::fs::File::create(&session_path).unwrap();
+    file.write_all(prefix.as_bytes()).unwrap();
+    file.write_all(&vec![b'x'; total_bytes - prefix.len() - suffix.len()])
+        .unwrap();
+    file.write_all(suffix.as_bytes()).unwrap();
+    assert_eq!(file.metadata().unwrap().len(), total_bytes as u64);
+    drop(file);
+
+    let response = run_refused_move(
+        json!({"id":"move-test","type":"move_session","sessionId":id,"toHostId":"move-target"}),
+        None,
+    )
+    .await;
+    assert_move_error(
+        response,
+        "move_session",
+        "no_compaction",
+        "The session is 50.3 MB on disk, over the 50.0 MB limit for a full copy, and it has no compaction to move from. Compact it first.",
+    );
+    assert!(session_path.is_file());
+}
+
+async fn run_refused_move(frame: Value, worker: Option<Worker>) -> JsValue {
+    let responses = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&responses);
+    let client = Arc::new(Mutex::new(Client {
+        send: Arc::new(move |frame| sink.lock().unwrap().push(frame)),
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client: None,
+        via_hub_link: false,
+    }));
+    let workers = worker
+        .into_iter()
+        .map(|worker| (worker.session_id.clone(), Arc::new(Mutex::new(worker))))
+        .collect();
+    let state = ServerState {
+        workers: Arc::new(Mutex::new(workers)),
+        server_instance_id: "move-test-server".into(),
+        revisions: Arc::new(Mutex::new(RevisionCounters::default())),
+        publish_updates: Arc::new(|| {}),
+        hub: Mutex::new(None),
+        allow_remote_execution: true,
+        hub_request: Mutex::new(Some(HubRequest::new(|_| panic!("refused move contacted its target")))),
+    };
+    handle_command(parse_frame(frame), client, &state).await;
+    let mut responses = responses.lock().unwrap();
+    assert_eq!(responses.len(), 1);
+    responses.pop().unwrap()
+}
+
+fn assert_move_error(response: JsValue, command: &str, code: &str, message: &str) {
+    let expected = json!({"type":"response","id":"move-test","command":command,"success":false,"error":{"code":code,"message":message}});
+    assert_eq!(stringify_lossless(&response), expected.to_string());
 }
 
 async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
