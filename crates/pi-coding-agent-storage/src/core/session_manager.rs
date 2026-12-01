@@ -1878,7 +1878,8 @@ fn scan_most_recent_session(
                 continue;
             }
         }
-        let mtime = system_time_date(entry.metadata().ok()?.modified().ok()?);
+        // statSync follows symlinks; DirEntry::metadata does not.
+        let mtime = system_time_date(fs::metadata(entry.path()).ok()?.modified().ok()?);
         files.push((path, mtime));
     }
     files.sort_by(|left, right| right.1.total_cmp(&left.1));

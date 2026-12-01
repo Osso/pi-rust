@@ -502,6 +502,27 @@ fn reads_files_and_headers() {
 }
 
 #[test]
+fn most_recent_session_uses_the_symlink_target_mtime() {
+    let dir = temp_dir("session-recent-symlink");
+    let elsewhere = temp_dir("session-recent-symlink-target");
+    let target = elsewhere.join("linked.jsonl");
+    write_jsonl(&target, &[header_json("linked", "/tmp")]);
+    let target_time = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    fs::File::options().write(true).open(&target).unwrap().set_modified(target_time).unwrap();
+    let regular = dir.join("regular.jsonl");
+    write_jsonl(&regular, &[header_json("regular", "/tmp")]);
+    let regular_time = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    fs::File::options().write(true).open(&regular).unwrap().set_modified(regular_time).unwrap();
+    // The link itself is created now, so it is newer than both transcripts.
+    std::os::unix::fs::symlink(&target, dir.join("linked.jsonl")).unwrap();
+
+    assert_eq!(
+        find_most_recent_session(&JsString::from(&dir.display().to_string()), None, None).unwrap(),
+        Some(JsString::from(regular.display().to_string()))
+    );
+}
+
+#[test]
 fn finds_most_recent_session_by_mtime_and_cwd() {
     let dir = temp_dir("session-recent");
     assert_eq!(
