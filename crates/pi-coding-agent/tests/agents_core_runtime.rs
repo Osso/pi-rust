@@ -3399,7 +3399,7 @@ async fn registration_exposes_the_source_tools_and_commands() {
                 "displayName": {"type": "string", "description": "Short task slug shown in the agent status list, e.g. fix-footer-count (max ~24 chars)."},
                 "parentId": {"type": "string"},
                 "prompt": {"type": "string"},
-                "host": {"type":"string","description":"pi server host ID of another machine (e.g. aso); the child runs there as a fresh session, started through the server.hub."},
+                "host": {"type":"string","description":"pi server host ID of another machine (e.g. aso); the child runs there as a fresh session, started through the server.hub. This machine's host ID runs the child locally."},
                 "cwd": {"type":"string","description":"Working directory on host; requires host. Defaults to the current cwd."}
             }
         })

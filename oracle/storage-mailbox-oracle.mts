@@ -69,9 +69,9 @@ async function handle(request: Request): Promise<unknown> {
 				return request.handled?.includes(message.storeRef.messageId) ?? false;
 			},
 			onAccepted: () => {},
-			prompt: async (text: string, accept: (message: unknown) => void) => {
+			prompt: async (text: string, source: "interactive" | "extension", accept: (message: unknown) => void) => {
 				prompt = text;
-				accept(delivery.createRuntimeMailboxUserMessage(text, "extension"));
+				accept(delivery.createRuntimeMailboxUserMessage(text, source));
 			},
 		});
 		return {

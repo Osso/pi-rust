@@ -102,7 +102,11 @@ async fn failed_preaborted_detach_activation_returns_before_reading_completion()
             completion.exit_code, completion.detached
         ),
     };
-    assert!(error_message.contains("Not a directory"), "{error_message}");
+    assert!(
+        error_message.starts_with("ENOTDIR: not a directory, mkdir '")
+            && error_message.ends_with("artifact-root-file/detached-jobs/session/job'"),
+        "{error_message}"
+    );
     assert_eq!(
         std::fs::read(&completion_path).unwrap(),
         br#"{"timedOut":false,"exitCode":0,"signal":null}"#
