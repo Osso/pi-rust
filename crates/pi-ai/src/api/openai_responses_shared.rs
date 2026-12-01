@@ -4,8 +4,7 @@
 //! are built as JSON values to preserve the exact TypeScript wire shape.
 
 use crate::api::openai_sdk::{ingress_metadata_text, validate_metadata_fields};
-use pi_js_compat::js_json::JsString;
-use pi_js_compat::js_json::JsValueParts;
+use pi_js_compat::js_json::{JsObject, JsString};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
@@ -23,7 +22,7 @@ use crate::types::{
 };
 use crate::utils::event_stream::AssistantMessageEventSender;
 use crate::utils::hash::{sanitize_and_truncate_tool_call_id, short_hash};
-use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
+use crate::utils::json_parse::{parse_streaming_tool_arguments, parse_tool_call_argument_parts};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 
 const RAW_ANNOTATION_START: char = '\u{e200}';
@@ -773,28 +772,6 @@ fn push_tool_call_delta(
     });
 }
 
-fn parse_arguments(partial_json: Option<&JsString>) -> pi_js_compat::js_json::JsObject {
-    match parse_streaming_json(partial_json).into_parts() {
-        JsValueParts::Object(map) => map,
-        _ => Default::default(),
-    }
-}
-
-fn finalize_tool_call_arguments(block: &mut ToolCall, arguments: Option<&JsString>) -> Result<(), JsString> {
-    let parsed = parse_tool_call_arguments(arguments);
-    let Some(JsValue::Object(arguments)) = parsed.get("arguments") else {
-        return Err("parseToolCallArguments did not return object arguments".into());
-    };
-    block.arguments = arguments.clone();
-    block.arguments_error = parsed
-        .get("argumentsError")
-        .and_then(JsValue::as_string)
-        .cloned()
-        .map(Box::new);
-    block.partial_json = None;
-    Ok(())
-}
-
 fn settle_unfinished_tool_calls(output: &mut AssistantMessage) -> Result<(), JsString> {
     if output.stop_reason == StopReason::Length {
         output.content.retain(
@@ -1308,7 +1285,7 @@ fn append_responses_tool_arguments_delta(
         return;
     };
     partial_json.push_str(&delta);
-    block.arguments = parse_arguments(Some(partial_json));
+    block.arguments = parse_streaming_tool_arguments(Some(partial_json));
     push_tool_call_delta(sender, content_index, Some(delta.to_owned()), output);
 }
 
@@ -1335,7 +1312,7 @@ fn complete_responses_tool_arguments_delta(
     };
     let delta = arguments.strip_prefix(previous).filter(|delta| !delta.is_empty());
     block.partial_json = Some(arguments.clone());
-    block.arguments = parse_arguments(Some(&arguments));
+    block.arguments = parse_streaming_tool_arguments(Some(&arguments));
     push_tool_call_delta(sender, content_index, delta, output);
 }
 
@@ -1345,7 +1322,7 @@ fn finish_responses_output_item(
     output_index: Option<u64>,
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
-) -> Result<(), JsString> {
+) {
     let item = event.get("item").cloned().unwrap_or(JsValue::Null);
     get_or_create_slot(output_slots, output_index, &item, output, sender);
     let slot_kind = match output_slots.get(&output_index) {
@@ -1411,7 +1388,7 @@ fn finish_responses_output_item(
         {
             let content_index = content_index.expect("tool slot has an index");
             let AssistantContent::ToolCall(block) = &mut output.content[content_index] else {
-                return Ok(());
+                return;
             };
             let arguments = item
                 .get("arguments")
@@ -1419,7 +1396,10 @@ fn finish_responses_output_item(
                 .filter(|arguments| !arguments.is_empty())
                 .cloned()
                 .or_else(|| block.partial_json.clone());
-            finalize_tool_call_arguments(block, arguments.as_ref())?;
+            let (arguments, error) = parse_tool_call_argument_parts(arguments.as_ref());
+            block.arguments = arguments;
+            block.arguments_error = error.map(Box::new);
+            block.partial_json = None;
             let tool_call = block.clone();
             sender.push(AssistantMessageEvent::ToolCallEnd {
                 content_index,
@@ -1430,7 +1410,6 @@ fn finish_responses_output_item(
         }
         _ => {}
     }
-    Ok(())
 }
 
 fn finish_responses_text_item(
@@ -1574,8 +1553,7 @@ pub async fn process_responses_stream<S: ResponsesEventSource>(
                 ));
             }
             "response.output_item.done" => {
-                finish_responses_output_item(&event, &mut output_slots, output_index, output, sender)
-                    .map_err(ResponsesStreamFailure::Message)?;
+                finish_responses_output_item(&event, &mut output_slots, output_index, output, sender);
             }
             "response.completed" => {
                 saw_terminal_response_event = true;
@@ -1684,8 +1662,42 @@ pub fn cancelled(signal: Option<&AbortSignal>) -> bool {
     signal.is_some_and(AbortSignal::aborted)
 }
 
+pub(super) fn append_reasoning_params(
+    params: &mut JsObject,
+    model: &Model,
+    effort: Option<&str>,
+    summary: Option<&str>,
+    send_off_effort: bool,
+) {
+    if !model.reasoning {
+        return;
+    }
+    if effort.is_some() || summary.is_some() {
+        let effort = effort
+            .map(|effort| mapped_effort(model, effort))
+            .unwrap_or_else(|| "medium".into());
+        let summary = summary.unwrap_or("auto");
+        params.insert(
+            "reasoning".into(),
+            JsValue::object(vec![
+                ("effort", JsValue::String(effort)),
+                ("summary", JsValue::String(summary.into())),
+            ]),
+        );
+        params.insert(
+            "include".into(),
+            JsValue::Array(vec![JsValue::String("reasoning.encrypted_content".into())]),
+        );
+    } else if send_off_effort && let Some(effort) = off_effort(model) {
+        params.insert(
+            "reasoning".into(),
+            JsValue::object(vec![("effort", JsValue::String(effort))]),
+        );
+    }
+}
+
 /// Selected native effort string from the model's thinking-level map, else the requested effort.
-pub(crate) fn mapped_effort(model: &crate::types::Model, effort: &str) -> pi_js_compat::js_json::JsString {
+fn mapped_effort(model: &Model, effort: &str) -> JsString {
     crate::types::ModelThinkingLevel::parse(effort)
         .and_then(|level| {
             model
@@ -1699,7 +1711,7 @@ pub(crate) fn mapped_effort(model: &crate::types::Model, effort: &str) -> pi_js_
 }
 
 /// Responses `reasoning.effort` for thinking off: the model's `off` mapping, else `"none"`; an explicit null omits it.
-pub(crate) fn off_effort(model: &Model) -> Option<JsString> {
+fn off_effort(model: &Model) -> Option<JsString> {
     let Some(map) = model.thinking_level_map.as_ref() else {
         return Some("none".into());
     };

@@ -134,28 +134,30 @@ pub fn parse_json_with_repair(json: impl Into<JsString>) -> Result<JsValue, Json
 }
 
 pub fn parse_tool_call_arguments(json: Option<&JsString>) -> JsObject {
-    let json = json.filter(|json| !json.trim().is_empty());
-    let (arguments, error) = match json {
-        None => (JsObject::new(), None),
-        Some(json) => match parse_json_with_repair(json.clone()).map(JsValue::into_parts) {
-            Ok(JsValueParts::Object(arguments)) => (arguments, None),
-            Ok(_) => (JsObject::new(), Some("Tool arguments must be a JSON object".into())),
-            Err(error) => (JsObject::new(), Some(error.message().into())),
-        },
-    };
-
+    let (arguments, error) = parse_tool_call_argument_parts(json);
     let mut result = JsObject::new();
     result.insert("arguments".into(), JsValue::Object(arguments));
-    if let (Some(error), Some(json)) = (error, json) {
-        result.insert(
-            "argumentsError".into(),
-            JsValue::String(JsString::join(
-                [error, "\n\nReceived arguments:\n".into(), json.clone()],
-                "",
-            )),
-        );
+    if let Some(error) = error {
+        result.insert("argumentsError".into(), JsValue::String(error));
     }
     result
+}
+
+pub(crate) fn parse_tool_call_argument_parts(json: Option<&JsString>) -> (JsObject, Option<JsString>) {
+    let Some(json) = json.filter(|json| !json.trim().is_empty()) else {
+        return (JsObject::new(), None);
+    };
+    let error = match parse_json_with_repair(json).map(JsValue::into_parts) {
+        Ok(JsValueParts::Object(arguments)) => return (arguments, None),
+        Ok(_) => "Tool arguments must be a JSON object".into(),
+        Err(error) => error.message().into(),
+    };
+    let diagnostic = JsString::join([error, "\n\nReceived arguments:\n".into(), json.clone()], "");
+    (JsObject::new(), Some(diagnostic))
+}
+
+pub(crate) fn parse_streaming_tool_arguments(partial_json: Option<&JsString>) -> JsObject {
+    parse_streaming_json(partial_json).into_object().unwrap_or_default()
 }
 
 pub fn parse_streaming_json(partial_json: Option<&JsString>) -> JsValue {

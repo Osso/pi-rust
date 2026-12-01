@@ -27,7 +27,21 @@ pub mod simple_options;
 mod stainless_fetch;
 pub mod transform_messages;
 
+use std::ops::Range;
+
 use crate::types::{DoneReason, StopReason};
+
+fn find_sse_separator(buffer: &[u8]) -> Option<Range<usize>> {
+    for start in 0..buffer.len().saturating_sub(1) {
+        let length = match &buffer[start..] {
+            [b'\n', b'\n', ..] | [b'\r', b'\r', ..] => 2,
+            [b'\r', b'\n', b'\r', b'\n', ..] => 4,
+            _ => continue,
+        };
+        return Some(start..start + length);
+    }
+    None
+}
 
 /// `done` reason for a successful stop; `error`/`aborted` end through the error path.
 pub(crate) fn success_done_reason(stop_reason: StopReason) -> Option<DoneReason> {

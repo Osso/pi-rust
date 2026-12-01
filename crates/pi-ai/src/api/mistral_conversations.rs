@@ -35,7 +35,7 @@ use crate::utils::event_stream::{
 };
 use crate::utils::hash::short_hash;
 use crate::utils::headers::provider_headers_to_record;
-use crate::utils::json_parse::{parse_streaming_json, parse_tool_call_arguments};
+use crate::utils::json_parse::{parse_streaming_tool_arguments, parse_tool_call_argument_parts};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::number::{js_number_to_string, js_number_value};
 
@@ -1113,7 +1113,7 @@ async fn consume_chat_stream(
     // The SDK `EventStream` closes at EOF and drops an event without its blank-line delimiter.
 
     finish_current_block(output, sender, state.current_block.as_ref());
-    finalize_tool_blocks(output, sender, &state.tool_blocks)?;
+    finalize_tool_blocks(output, sender, &state.tool_blocks);
     Ok(state.has_completion)
 }
 
@@ -1443,7 +1443,7 @@ fn append_tool_call_arguments(
     if let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(block_index) {
         let buffer = block.partial_args.get_or_insert_default();
         buffer.push_str(&args_delta);
-        block.arguments = arguments_object(parse_streaming_json(Some(buffer.as_ref())));
+        block.arguments = parse_streaming_tool_arguments(Some(buffer.as_ref()));
     }
     sender.push(AssistantMessageEvent::ToolCallDelta {
         content_index: block_index,
@@ -1452,54 +1452,25 @@ fn append_tool_call_arguments(
     });
 }
 
-fn arguments_object(value: JsValue) -> pi_js_compat::js_json::JsObject {
-    match value.into_parts() {
-        JsValueParts::Object(object) => object,
-        _ => Default::default(),
-    }
-}
-
 fn finalize_tool_blocks(
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
     tool_blocks: &[(String, usize)],
-) -> Result<(), MistralError> {
-    for (_, index) in tool_blocks {
-        let index = *index;
-        if !matches!(output.content.get(index), Some(AssistantContent::ToolCall(_))) {
+) {
+    for &(_, index) in tool_blocks {
+        let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(index) else {
             continue;
-        }
-        if let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(index) {
-            finalize_tool_call_arguments(block)?;
-        }
-        let tool_call = match output.content.get(index) {
-            Some(AssistantContent::ToolCall(tool_call)) => tool_call.clone(),
-            _ => continue,
         };
+        let (arguments, error) = parse_tool_call_argument_parts(block.partial_args.as_deref());
+        block.arguments = arguments;
+        block.arguments_error = error.map(Box::new);
+        block.partial_args = None;
         sender.push(AssistantMessageEvent::ToolCallEnd {
             content_index: index,
-            tool_call: Box::new(tool_call),
+            tool_call: Box::new(block.clone()),
             partial: output.clone(),
         });
     }
-    Ok(())
-}
-
-fn finalize_tool_call_arguments(block: &mut ToolCall) -> Result<(), MistralError> {
-    let parsed = parse_tool_call_arguments(block.partial_args.as_deref());
-    let Some(JsValue::Object(arguments)) = parsed.get("arguments") else {
-        return Err(MistralError::message(
-            "parseToolCallArguments did not return object arguments",
-        ));
-    };
-    block.arguments = arguments.clone();
-    block.arguments_error = parsed
-        .get("argumentsError")
-        .and_then(JsValue::as_string)
-        .cloned()
-        .map(Box::new);
-    block.partial_args = None;
-    Ok(())
 }
 
 fn update_response_id(output: &mut AssistantMessage, chunk: &JsValue) {

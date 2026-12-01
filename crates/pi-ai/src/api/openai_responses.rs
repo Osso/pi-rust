@@ -4,18 +4,16 @@ use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::{JsObject, JsValue};
 use std::sync::Arc;
 
-use indexmap::IndexMap;
-use pi_js_compat::abort::AbortSignal;
-use serde_json::{Map, Value};
-
-use crate::api::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input};
 use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use crate::api::openai_responses_shared::{
-    OpenAIResponsesStreamOptions, convert_responses_messages, convert_responses_tools, process_responses_stream,
-    push_responses_done,
+    OpenAIResponsesStreamOptions, append_reasoning_params, convert_responses_messages, convert_responses_tools,
+    process_responses_stream, push_responses_done,
 };
-use crate::api::openai_sdk::{SdkClient, SdkClientConfig, SdkError, format_request_error, format_sdk_error};
+use crate::api::openai_sdk::{
+    SdkClient, SdkClientConfig, SdkError, format_request_error, format_sdk_error, overlay_request_headers,
+    seed_default_headers,
+};
 use crate::api::simple_options::{build_base_options, model_thinking_level, model_thinking_level_name};
 use crate::models::clamp_thinking_level;
 use crate::request::{BoxFuture, CallbackError, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis};
@@ -27,8 +25,10 @@ use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_m
 use crate::utils::headers::headers_to_record;
 use crate::utils::provider_env::resolve_cache_retention;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
-use crate::utils::retry_after::{get_error_retry_after_ms, get_retry_after_ms_from_text};
+use crate::utils::retry_after::{get_retry_after_ms_from_text, provider_request_retry_after_ms};
+use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::number::js_number_value;
+use serde_json::{Map, Value};
 
 const OPENAI_TOOL_CALL_PROVIDERS: [&str; 3] = ["openai", "openai-codex", "opencode"];
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS: f64 = 16.0;
@@ -100,7 +100,6 @@ fn get_prompt_cache_retention(compat: &ResolvedCompat, cache_retention: CacheRet
     (cache_retention == CacheRetention::Long && compat.supports_long_cache_retention).then_some("24h")
 }
 
-// Frozen260-262: explicit null disables; absent off defaults to "none".
 pub fn build_params(
     model: &Model,
     context: &Context,
@@ -158,34 +157,13 @@ pub fn build_params(
         params.insert("tools".into(), convert_responses_tools(tools, None));
     }
 
-    if model.reasoning {
-        if options.reasoning_effort.is_some() || options.reasoning_summary.is_some() {
-            let effort = options
-                .reasoning_effort
-                .as_deref()
-                .map(|effort| crate::api::openai_responses_shared::mapped_effort(model, effort))
-                .unwrap_or_else(|| "medium".into());
-            let summary = options.reasoning_summary.clone().unwrap_or_else(|| "auto".into());
-            params.insert(
-                "reasoning".into(),
-                JsValue::object(vec![
-                    ("effort", JsValue::String(effort)),
-                    ("summary", JsValue::String(summary.into())),
-                ]),
-            );
-            params.insert(
-                "include".into(),
-                JsValue::Array(vec![JsValue::String("reasoning.encrypted_content".into())]),
-            );
-        } else if model.provider != "github-copilot"
-            && let Some(effort) = super::openai_responses_shared::off_effort(model)
-        {
-            params.insert(
-                "reasoning".into(),
-                JsValue::object(vec![("effort", JsValue::String(effort))]),
-            );
-        }
-    }
+    append_reasoning_params(
+        &mut params,
+        model,
+        options.reasoning_effort.as_deref(),
+        options.reasoning_summary.as_deref(),
+        model.provider != "github-copilot",
+    );
 
     Ok(JsValue::Object(params))
 }
@@ -211,24 +189,6 @@ fn apply_service_tier_pricing(usage: &mut Usage, service_tier: Option<&str>, mod
     usage.cost.total = usage.cost.input + usage.cost.output + usage.cost.cache_read + usage.cost.cache_write;
 }
 
-fn merge_provider_headers(
-    base: Option<&IndexMap<String, JsString>>,
-    dynamic: Option<IndexMap<String, String>>,
-    options_headers: Option<&ProviderHeaders>,
-) -> IndexMap<String, Option<JsString>> {
-    let mut merged: IndexMap<String, Option<JsString>> = IndexMap::new();
-    for (name, value) in base.into_iter().flatten() {
-        merged.insert(name.clone(), Some(value.clone()));
-    }
-    for (name, value) in dynamic.into_iter().flatten() {
-        merged.insert(name, Some(value.into()));
-    }
-    for (name, value) in options_headers.into_iter().flatten() {
-        merged.insert(name.clone(), value.clone());
-    }
-    merged
-}
-
 fn create_client(
     model: &Model,
     context: &Context,
@@ -237,20 +197,14 @@ fn create_client(
     session_id: Option<&JsString>,
     compat: &ResolvedCompat,
 ) -> SdkClient {
-    let dynamic = (model.provider == "github-copilot").then(|| {
-        let has_images = has_copilot_vision_input(&context.messages);
-        build_copilot_dynamic_headers(&context.messages, has_images)
-    });
-    let mut headers = merge_provider_headers(model.headers.as_ref(), dynamic, None);
+    let mut headers = seed_default_headers(model, Some(context));
     if let Some(session_id) = session_id.filter(|session_id| !session_id.is_empty()) {
         if compat.send_session_id_header {
             headers.insert("session-id".to_owned(), Some(session_id.clone()));
         }
         headers.insert("x-client-request-id".to_owned(), Some(session_id.clone()));
     }
-    for (name, value) in options.request.headers.iter().flatten() {
-        headers.insert(name.clone(), value.clone());
-    }
+    overlay_request_headers(&mut headers, options.request.headers.as_ref());
     SdkClient::new(SdkClientConfig {
         api_key: api_key.to_owned(),
         base_url: model.base_url.clone(),
@@ -284,22 +238,9 @@ impl Failure {
 
     fn retry_after_ms(&self) -> Option<f64> {
         match self {
-            Self::Sdk(SdkError::Provider(error)) => {
-                get_error_retry_after_ms(Some(&error.headers), Some(&error.message))
-            }
-            Self::Sdk(SdkError::Message(message)) | Self::Message(message) => {
-                get_error_retry_after_ms(None, Some(message))
-            }
-            Self::Request(error) => match error.as_ref() {
-                ProviderRequestError::Provider(error) => {
-                    get_error_retry_after_ms(Some(&error.headers), Some(&error.message))
-                }
-                ProviderRequestError::RetryDelayLimit(error) => {
-                    let message = error.message();
-                    get_error_retry_after_ms(None, Some(&message))
-                }
-                ProviderRequestError::Other(_) | ProviderRequestError::Abort(_) => None,
-            },
+            Self::Sdk(error) => error.retry_after_ms(),
+            Self::Message(message) => get_retry_after_ms_from_text(Some(message)),
+            Self::Request(error) => provider_request_retry_after_ms(error.as_ref()),
         }
     }
 }

@@ -36,7 +36,7 @@ Tests: covered indirectly by `crates/pi-ai/tests/differential_openai_responses.r
 | JSON body encoding (`FallbackEncoder`) | `send` (`serde_json::to_vec`) | request body in all scenarios |
 | Non-streaming `create(..., { stream: false })` JSON response | `SdkClient::create_chat_completion` (`send_json`) | `differential_openrouter_images` |
 | `APIError.generate` status/body message | `error_message`, `api_error_detail` | responses 12-13, completions 22-23 |
-| SSE chunk splitting and line decoding | `find_double_newline_index`, `decode_sse_segment` | all stream scenarios (7-char chunk splits) |
+| SSE chunk splitting and line decoding | `find_sse_separator`, `SseDecoder::decode_segment` | all stream scenarios (7-char chunk splits) |
 | `[DONE]` handling | `SseJsonStream::next_event` | all stream scenarios |
 | `data.error` stream error | `next_event` | covered by error fixtures |
 | HTTP retry policy (SDK `maxRetries: 0`, provider retry wrapper) | `utils::provider_retry` | responses 14, completions 23 |

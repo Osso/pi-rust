@@ -9,8 +9,13 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use pi_js_compat::abort::AbortSignal;
 
+use super::find_sse_separator;
+use super::github_copilot_headers::{build_copilot_dynamic_headers, has_copilot_vision_input};
+use super::stainless_fetch;
 use crate::request::{BoxFuture, CallbackError, Fetch, HttpBody, HttpRequest, HttpResponse};
+use crate::types::{Context, Model, ProviderHeaders};
 use crate::utils::provider_retry::{ProviderError, ProviderErrorHeaders, ProviderRequestError};
+use crate::utils::retry_after::{get_error_retry_after_ms, get_retry_after_ms_from_text};
 
 /// Pinned SDK version whose headers and SSE behavior are reproduced.
 pub const OPENAI_JS_VERSION: &str = "6.26.0";
@@ -58,6 +63,38 @@ pub enum SdkError {
     Provider(Box<ProviderError>),
     /// Non-`Error` failure text (JSON syntax errors, connection text).
     Message(JsString),
+}
+
+impl SdkError {
+    pub(super) fn retry_after_ms(&self) -> Option<f64> {
+        match self {
+            Self::Provider(error) => get_error_retry_after_ms(Some(&error.headers), Some(&error.message)),
+            Self::Message(message) => get_retry_after_ms_from_text(Some(message)),
+        }
+    }
+}
+
+/// Seed the SDK map before route-specific affinity headers and request overrides.
+pub(super) fn seed_default_headers(model: &Model, copilot_context: Option<&Context>) -> ProviderHeaders {
+    let mut headers = ProviderHeaders::new();
+    for (name, value) in model.headers.iter().flatten() {
+        headers.insert(name.clone(), Some(value.clone()));
+    }
+    if let Some(context) = copilot_context
+        && model.provider == "github-copilot"
+    {
+        let messages = &context.messages;
+        for (name, value) in build_copilot_dynamic_headers(messages, has_copilot_vision_input(messages)) {
+            headers.insert(name, Some(value.into()));
+        }
+    }
+    headers
+}
+
+pub(super) fn overlay_request_headers(headers: &mut ProviderHeaders, options: Option<&ProviderHeaders>) {
+    for (name, value) in options.into_iter().flatten() {
+        headers.insert(name.clone(), value.clone());
+    }
 }
 
 impl SdkClient {
@@ -178,42 +215,10 @@ impl SdkClient {
             body: Some(body),
         };
         let fetch = self.config.fetch.clone().unwrap_or_else(crate::http::default_fetch);
-        let timeout = self
-            .config
-            .timeout_ms
-            .unwrap_or(super::stainless_fetch::DEFAULT_TIMEOUT_MS);
-        let response = match super::stainless_fetch::fetch_with_timeout(fetch, request, signal.as_ref(), timeout).await
-        {
-            Ok(response) => response,
-            Err(_) if signal.as_ref().is_some_and(AbortSignal::aborted) => {
-                return Err(ProviderRequestError::Abort(crate::utils::abort::AbortError::new()));
-            }
-            Err(error) => {
-                let timeout =
-                    super::stainless_fetch::is_connection_timeout(&error).map_err(ProviderRequestError::Other)?;
-                let cause = match error.thrown_value() {
-                    pi_js_compat::abort::AbortReason::Error(error)
-                    | pi_js_compat::abort::AbortReason::DomException(error) => error
-                        .cause()
-                        .and_then(crate::utils::error_body::provider_error_cause_from_abort_reason),
-                    pi_js_compat::abort::AbortReason::Value(_) => None,
-                };
-                let message = if timeout {
-                    "Request timed out."
-                } else {
-                    "Connection error."
-                }
-                .into();
-                let message = crate::utils::error_body::with_cause_detail(&message, cause.as_deref());
-                return Err(ProviderRequestError::Provider(ProviderError {
-                    message,
-                    status: None,
-                    headers: ProviderErrorHeaders::new(),
-                    body: None,
-                    inner_error: None,
-                }));
-            }
-        };
+        let timeout = self.config.timeout_ms.unwrap_or(stainless_fetch::DEFAULT_TIMEOUT_MS);
+        let response = stainless_fetch::fetch_with_timeout(fetch, request, signal.as_ref(), timeout)
+            .await
+            .map_err(|error| stainless_fetch::classify_fetch_error(&error, signal.as_ref()))?;
 
         if !(200..300).contains(&response.status) {
             return Err(ProviderRequestError::Provider(read_http_error(response, signal).await));
@@ -549,30 +554,10 @@ impl SseJsonStream {
 }
 
 fn take_sse_segment(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
-    let index = find_double_newline_index(buffer)?;
-    let segment = buffer[..index].to_vec();
-    buffer.drain(..index);
+    let end = find_sse_separator(buffer)?.end;
+    let segment = buffer[..end].to_vec();
+    buffer.drain(..end);
     Some(segment)
-}
-
-fn find_double_newline_index(buffer: &[u8]) -> Option<usize> {
-    for index in 0..buffer.len().saturating_sub(1) {
-        if buffer[index] == b'\n' && buffer[index + 1] == b'\n' {
-            return Some(index + 2);
-        }
-        if buffer[index] == b'\r' && buffer[index + 1] == b'\r' {
-            return Some(index + 2);
-        }
-        if buffer[index] == b'\r'
-            && buffer[index + 1] == b'\n'
-            && index + 3 < buffer.len()
-            && buffer[index + 2] == b'\r'
-            && buffer[index + 3] == b'\n'
-        {
-            return Some(index + 4);
-        }
-    }
-    None
 }
 
 impl SseDecoder {

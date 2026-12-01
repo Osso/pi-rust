@@ -19,6 +19,7 @@ use crate::api::github_copilot_headers::{build_copilot_dynamic_headers, has_copi
 use crate::api::simple_options::{
     adjust_max_tokens_for_thinking, build_base_options, clamp_max_tokens_to_context, model_thinking_level,
 };
+use crate::api::stainless_fetch::append_callback_cause;
 use crate::api::transform_messages::{
     GroupedMessage, group_tool_results, move_error_tool_result_images, transform_messages_with,
 };
@@ -36,10 +37,12 @@ use crate::utils::event_stream::{
 };
 use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::headers::headers_to_record;
-use crate::utils::json_parse::{parse_json_with_repair, parse_streaming_json, parse_tool_call_arguments};
+use crate::utils::json_parse::{
+    parse_json_with_repair, parse_streaming_tool_arguments, parse_tool_call_argument_parts,
+};
 use crate::utils::provider_env::resolve_cache_retention;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};
-use crate::utils::retry_after::{get_error_retry_after_ms, get_retry_after_ms_from_text};
+use crate::utils::retry_after::{get_retry_after_ms_from_text, provider_request_retry_after_ms};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::number::js_number_value;
 
@@ -937,12 +940,7 @@ async fn drive_stream(
         Some(on_payload) => match on_payload(params.clone(), model.clone()).await {
             Ok(Some(next)) => next,
             Ok(None) => params,
-            Err(error) => {
-                return Err(anthropic_sdk::append_callback_cause(
-                    &error.error_or_json_message(),
-                    &error,
-                ));
-            }
+            Err(error) => return Err(append_callback_cause(&error.error_or_json_message(), &error)),
         },
         None => params,
     };
@@ -952,7 +950,7 @@ async fn drive_stream(
     }
     let request: SdkRequest =
         anthropic_sdk::build_request(model, &params, client.auth, &client.headers, options.request.timeout_ms)
-            .map_err(|error| anthropic_sdk::append_callback_cause(&error.error_or_json_message(), &error))?;
+            .map_err(|error| append_callback_cause(&error.error_or_json_message(), &error))?;
     let fetch = options.request.fetch.clone().unwrap_or_else(default_fetch);
     let retry_options = ProviderRetryOptions {
         max_retries: max_retries(options.request.max_retries),
@@ -991,7 +989,7 @@ async fn drive_stream(
         };
         on_response(provider_response, model.clone())
             .await
-            .map_err(|error| anthropic_sdk::append_callback_cause(&error.error_or_json_message(), &error))?;
+            .map_err(|error| append_callback_cause(&error.error_or_json_message(), &error))?;
     }
 
     sender.push(AssistantMessageEvent::Start {
@@ -1049,23 +1047,10 @@ fn max_retries(value: Option<f64>) -> usize {
         .unwrap_or(0)
 }
 
-fn provider_request_retry_after_ms(error: &ProviderRequestError<CallbackError>) -> Option<f64> {
-    match error {
-        ProviderRequestError::Provider(error) => get_error_retry_after_ms(Some(&error.headers), Some(&error.message)),
-        ProviderRequestError::RetryDelayLimit(error) => {
-            let message = error.message();
-            get_error_retry_after_ms(None, Some(&message))
-        }
-        ProviderRequestError::Other(_) | ProviderRequestError::Abort(_) => None,
-    }
-}
-
 fn provider_request_error_message(error: ProviderRequestError<CallbackError>) -> pi_js_compat::js_json::JsString {
     match error {
         ProviderRequestError::Provider(error) => error.message,
-        ProviderRequestError::Other(error) => {
-            anthropic_sdk::append_callback_cause(&error.error_or_json_message(), &error)
-        }
+        ProviderRequestError::Other(error) => append_callback_cause(&error.error_or_json_message(), &error),
         ProviderRequestError::Abort(_) => "Request aborted".into(),
         ProviderRequestError::RetryDelayLimit(error) => error.message(),
     }
@@ -1226,10 +1211,7 @@ fn apply_content_block_delta(
             let partial_json = delta["partial_json"].as_string().cloned().unwrap_or_default();
             if let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(position) {
                 block.partial_json.get_or_insert_default().push_str(&partial_json);
-                block.arguments = parse_streaming_json(block.partial_json.as_ref())
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default();
+                block.arguments = parse_streaming_tool_arguments(block.partial_json.as_ref());
                 sender.push(AssistantMessageEvent::ToolCallDelta {
                     content_index: position,
                     delta: partial_json.to_owned(),
@@ -1276,17 +1258,9 @@ fn apply_content_block_stop(sender: &AssistantMessageEventSender, output: &mut A
         Some(AssistantContent::ToolCall(block)) => {
             block.index = None;
             if let Some(partial_json) = block.partial_json.take().filter(|json| !json.is_empty()) {
-                let parsed = parse_tool_call_arguments(Some(&partial_json));
-                block.arguments = parsed
-                    .get("arguments")
-                    .and_then(JsValue::as_object)
-                    .cloned()
-                    .unwrap_or_default();
-                block.arguments_error = parsed
-                    .get("argumentsError")
-                    .and_then(JsValue::as_string)
-                    .cloned()
-                    .map(Box::new);
+                let (arguments, error) = parse_tool_call_argument_parts(Some(&partial_json));
+                block.arguments = arguments;
+                block.arguments_error = error.map(Box::new);
             }
             let tool_call = block.clone();
             sender.push(AssistantMessageEvent::ToolCallEnd {
@@ -1438,10 +1412,7 @@ impl AnthropicEventReader {
                     if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
                         return Err("Request was aborted".to_owned().into());
                     }
-                    return Err(anthropic_sdk::append_callback_cause(
-                        &error.error_or_json_message(),
-                        &error,
-                    ));
+                    return Err(append_callback_cause(&error.error_or_json_message(), &error));
                 }
                 Some(Ok(bytes)) => {
                     self.pending.extend_from_slice(&bytes);

@@ -6,7 +6,7 @@ use pi_js_compat::js_regex::JsRegex;
 use pi_js_compat::number::parse_number;
 
 use crate::request::now_millis;
-use crate::utils::provider_retry::ProviderErrorHeaders;
+use crate::utils::provider_retry::{ProviderErrorHeaders, ProviderRequestError};
 
 pub use crate::utils::provider_retry::DEFAULT_MAX_RETRY_DELAY_MS;
 
@@ -81,4 +81,12 @@ fn capture_number(captures: &pi_js_compat::js_regex::JsCaptures, index: usize) -
 /// Read a retry delay from SDK headers, then fall back to a provider error message.
 pub fn get_error_retry_after_ms(headers: Option<&ProviderErrorHeaders>, message: Option<&JsString>) -> Option<f64> {
     get_retry_after_ms(headers).or_else(|| get_retry_after_ms_from_text(message))
+}
+
+pub(crate) fn provider_request_retry_after_ms<E>(error: &ProviderRequestError<E>) -> Option<f64> {
+    match error {
+        ProviderRequestError::Provider(error) => get_error_retry_after_ms(Some(&error.headers), Some(&error.message)),
+        ProviderRequestError::RetryDelayLimit(error) => get_retry_after_ms_from_text(Some(&error.message())),
+        ProviderRequestError::Other(_) | ProviderRequestError::Abort(_) => None,
+    }
 }
