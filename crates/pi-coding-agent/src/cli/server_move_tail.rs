@@ -41,14 +41,15 @@ fn scan_transcript_entries(path: &JsString, mut visit: impl FnMut(&str, JsObject
         }
         let line = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let line = String::from_utf8_lossy(line);
-        if js_trim(&line).is_empty() {
+        let decoded = String::from_utf8_lossy(line);
+        let line = decoded.as_ref();
+        if js_trim(line).is_empty() {
             continue;
         }
-        if let Ok(value) = parse_lossless(&line)
+        if let Ok(value) = parse_lossless(line)
             && let Some(entry) = value.into_object()
         {
-            visit(&line, entry);
+            visit(line, entry);
         }
     }
 }
