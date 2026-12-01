@@ -1,5 +1,6 @@
 //! Synchronous Node child-process capture. One runner for all sync consumers.
 
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command};
@@ -16,6 +17,8 @@ const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Clipboard supplies the frozen explicit timeout and buffer limits.
 pub struct SpawnSyncOptions<'a> {
     pub cwd: Option<&'a Path>,
+    /// Child-only overrides for the inherited `process.env` snapshot.
+    pub env_overrides: Option<&'a HashMap<String, JsString>>,
     pub timeout: Option<Duration>,
     pub max_buffer: Option<usize>,
     pub kill_signal: rustix::process::Signal,
@@ -27,6 +30,7 @@ impl Default for SpawnSyncOptions<'_> {
     fn default() -> Self {
         Self {
             cwd: None,
+            env_overrides: None,
             timeout: None,
             max_buffer: None,
             kill_signal: rustix::process::Signal::TERM,
@@ -83,6 +87,9 @@ pub fn spawn_sync(
         .stdin(options.stdio.stdin.into_stdio())
         .stdout(options.stdio.stdout.into_stdio())
         .stderr(options.stdio.stderr.into_stdio());
+    if let Some(env) = options.env_overrides {
+        command.envs(env.iter().map(|(name, value)| (name.as_str(), encode_node_utf8(value))));
+    }
     if let Some(cwd) = options.cwd {
         command.current_dir(cwd);
     }

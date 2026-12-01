@@ -28,6 +28,7 @@ Config values parse literals, environment templates, and shell commands, then re
 
 - [x] Start `/bin/sh` on POSIX even when the scoped `PATH` does not contain `sh`.
 - [x] Pass scoped environment values to command children, with scoped keys overriding inherited process values.
+- [x] Read stdout while the command runs and discard stderr. Keep the 10-second timeout and reject stdout over 1 MiB before trimming. Return a value only when the command succeeds and the trimmed stdout is not empty.
 - [x] Key command-cache entries by the command and explicit environment; cache success and failure until the cache is cleared.
 - [x] Let uncached command resolution bypass the cache while still receiving the scoped environment.
 - [x] Keep throwing resolution uncached and preserve source-specific command/environment errors.
@@ -67,6 +68,8 @@ Config values parse literals, environment templates, and shell commands, then re
 - `crates/pi-coding-agent/tests/config_value_references.rs`
 - `crates/pi-coding-agent/tests/resolve_config_value.rs`
 - `crates/pi-coding-agent-models/src/core/auth_storage.rs::command_key_tests` — loads a stored key command that works with a scoped `PATH` containing no `sh`.
+- `crates/pi-coding-agent-models/src/core/model_registry.rs::command_auth_tests` — resolves a complete 64 KiB `models.json` API key at request time.
+- `crates/pi-coding-agent-models/src/core/config_value.rs::default_shell_status_tests` — checks exit status, trimming, and the `execSync` buffer boundary.
 - `crates/pi-coding-agent/tests/model_registry_lossless_config.rs`
 - `crates/pi-coding-agent/tests/config_value_status.rs`
 - `crates/pi-coding-agent/tests/differential_config_value_references.rs`

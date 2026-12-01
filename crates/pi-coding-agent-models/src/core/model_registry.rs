@@ -1361,3 +1361,47 @@ impl OAuthProviderInterface for RegisteredOAuth {
         }
     }
 }
+
+#[cfg(all(test, unix))]
+mod command_auth_tests {
+    use std::time::{Duration, Instant};
+
+    use super::{AuthStorage, JsString, JsValue, ModelRegistry, ResolvedRequestAuth};
+
+    #[tokio::test]
+    async fn request_auth_resolves_large_command_api_key_without_waiting_for_timeout() {
+        const TOKEN_BLOCK: &str = "0123456789abcdef";
+        const TOKEN_REPETITIONS: usize = 4096;
+        let command = format!(
+            "!printf ' \\t'; awk 'BEGIN {{ for (i = 0; i < {TOKEN_REPETITIONS}; i++) \
+             printf \"{TOKEN_BLOCK}\" }}'; printf '\\r\\n'; printf '%131072s' '' >&2"
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("models.json");
+        let config = serde_json::json!({"providers":{"large-key-fixture":{
+            "api":"openai-completions",
+            "baseUrl":"https://fixture.invalid",
+            "apiKey":command,
+            "models":[{"id":"model"}]
+        }}});
+        std::fs::write(&path, config.to_string()).unwrap();
+        let registry = ModelRegistry::create(
+            AuthStorage::in_memory([] as [(&str, JsValue); 0]),
+            Some(path.to_str().unwrap().into()),
+        )
+        .unwrap();
+        let model = registry.find("large-key-fixture", "model").unwrap();
+
+        let started = Instant::now();
+        let auth = registry.get_api_key_and_headers(&model).await.unwrap();
+        let elapsed = started.elapsed();
+        let api_key = match auth {
+            ResolvedRequestAuth::Ok { api_key, .. } => api_key.expect("request API key"),
+            ResolvedRequestAuth::Err { error } => {
+                panic!("request auth failed after {elapsed:?}: {}", error.to_utf8_lossy())
+            }
+        };
+        assert_eq!(api_key, JsString::from(TOKEN_BLOCK.repeat(TOKEN_REPETITIONS)));
+        assert!(elapsed < Duration::from_secs(5), "request auth took {elapsed:?}");
+    }
+}

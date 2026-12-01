@@ -32,7 +32,7 @@ header requests against the pinned module.
 | TypeScript source | Observable contract | Rust proof |
 |---|---|---|
 | `resolve-config-value.ts:140-155` | Resolve literals, templates, and escapes; commands only when the value starts with `!` | `resolve_config_value`; focused `resolves_literals_templates_and_escapes`, differential resolve cases |
-| `resolve-config-value.ts:157-215` | `execSync` semantics: `/bin/sh -c`, 10 s timeout, stdout trimmed, empty/failed → `undefined`; scoped env overlays process env; Windows tries the configured shell first (stdin transport supported) | `execute_with_default_shell`, `execute_with_configured_shell`, `wait_with_timeout`; focused command tests + scoped-env differential |
+| Current pin `resolve-config-value.ts:147–206` | `execSync` semantics: `/bin/sh -c`, 10 s timeout, concurrent stdout capture, discarded stderr, 1 MiB stdout limit, trimmed output, empty/failed → `undefined`; scoped env overlays process env; Windows tries the configured shell first (stdin transport supported) | Shared `spawn_sync`; focused command tests + scoped-env differential |
 | `resolve-config-value.ts:217-232` | Command results cached per process for success/failure by command and explicit environment until cleared | `command_result_cache`, `command_cache_key`, `clear_config_value_cache`; cache tests + scoped-env differential |
 | `resolve-config-value.ts:235-243` | Uncached resolution re-executes commands with the same scoped environment | `resolve_config_value_uncached`; focused and differential scoped-env cases |
 | `resolve-config-value.ts:245-268` | Throw messages name the command or the missing environment variables | `resolve_config_value_or_throw`; `throws_name_the_failing_source` + differential throw cases |
@@ -65,3 +65,9 @@ Gap 2026-11-29: headers are a HashMap, so the first unresolved header reported c
 Gap 2026-11-29: the key-command cache key sorts the scoped env, so reordering the same env entries in auth.json inside one process reuses the cached key (frozen `JSON.stringify(env)` is order-sensitive).
 
 Bug hunt 2026-11-30: the public `resolve_headers_or_throw` took and returned `HashMap`, so with several unresolved headers the reported one was random (frozen reports the first configured). It now uses `IndexMap`, and the model registry calls it instead of its private order-preserving duplicate (registry behavior unchanged). Proof: `config_value_references_match_the_pinned_typescript_source` four-missing-headers case.
+
+## Command capture (w119 finding 1)
+
+At [the current pin](../source-lock.json), `resolve-config-value.ts:183–194` captures stdout as the command runs and discards stderr. Rust uses [the synchronous capture helper](../../specs/child-process-sync.md) with scoped environment overrides, the same 10-second timeout, Node's default `SIGTERM`, and a 1 MiB stdout limit. Capture failures still use the error at `resolve-config-value.ts:231–239`.
+
+VERIFIED: `request_auth_resolves_large_command_api_key_without_waiting_for_timeout` timed out on the original source, then returned all 65,536 trimmed bytes in under 5 seconds with the fix. `command_capture_accepts_the_exec_sync_limit_and_rejects_one_byte_more` checks the buffer boundary and the exact failure text. Pinned TS, RED, and GREEN logs: `/tmp/pi-rust-config-command-drain-{frozen,red,green}.log`.
