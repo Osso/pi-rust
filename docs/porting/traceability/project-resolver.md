@@ -33,3 +33,5 @@ Differential proof: request `27011` reads three real config files (populated, `{
 
 - **VERIFIED (Rust, 2026-11-26):** `cargo test -p pi-coding-agent --test suite_core_4 project_resolver` passes 13/13 (`/tmp/pi-rust-repin3/cli-ext3/project-resolver.log`).
 - Differential request: `27011` (10 resolutions, 9 URL identities, 3 config reads).
+
+- gap (pathological input, w74-split-sweep 2): a trailing U+FEFF in a Git root basename is not trimmed from the fallback projectId.

@@ -407,3 +407,5 @@ The existing `build_session_info` reader uses `BufRead::split(b'\n')` and strips
 
 Bug hunt 2026-11-30: `SessionTreeNode` clone, drop and serde are non-recursive (`session_tree_node.rs`; serde goes through the iterative `JsValue`). Serialized key order (`entry`, `children`, optional `label`, `labelTimestamp`) is unchanged. RPC `get_tree` on a linear session of 3,000+ entries aborted the debug process with a stack overflow (210k in release). Proof: `get_tree_round_trips_a_long_linear_session_through_the_real_rpc_server`.
 - Bug-hunt fix (w27): `loadEntriesFromFile` rejects a first `session` row without a string `id` (frozen session-file-reader check); test `reads_files_and_headers`.
+
+- gap (pathological input, w74-split-sweep 1): a BOM-only interior line in a session JSONL is parsed as JSON (TS `\s` skips it as blank).
