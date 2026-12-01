@@ -271,7 +271,7 @@ async fn drive_editor_display_fixture(
     request["editorText"] = serde_json::json!(text);
     request["followUp"] = serde_json::json!(follow_up);
     for text in follow_up {
-        mode.session().follow_up(&JsString::from(text), &[]).await.unwrap();
+        mode.session().follow_up(&JsString::from(text), Some(&[])).await.unwrap();
     }
     if case == "editor-dequeue-many" {
         mode.compaction_queued_messages.borrow_mut().extend([

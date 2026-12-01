@@ -1226,7 +1226,13 @@ struct Inner {
     runtime_mailbox: RuntimeMailboxState,
     session_mutation_target_resolver:
         Mutex<Option<crate::core::extensions::types::ViewedSessionMutationTargetResolver>>,
-    shared_channel_drain_in_progress: AtomicBool,
+    shared_channel_drain: SharedChannelDrainState,
+}
+
+#[derive(Default)]
+struct SharedChannelDrainState {
+    active: tokio::sync::Mutex<()>,
+    requested: Mutex<bool>,
 }
 
 #[derive(Default)]
@@ -1633,7 +1639,7 @@ fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<
         background_compaction_retry_at_ms: Mutex::new(0.0),
         runtime_mailbox: RuntimeMailboxState::default(),
         session_mutation_target_resolver: Mutex::new(None),
-        shared_channel_drain_in_progress: AtomicBool::new(false),
+        shared_channel_drain: SharedChannelDrainState::default(),
     }))
 }
 
@@ -3624,23 +3630,37 @@ impl AgentSession {
         {
             return Ok(false);
         }
-        if self.inner.shared_channel_drain_in_progress.swap(true, Ordering::SeqCst) {
-            return Ok(false);
+        let drain = &self.inner.shared_channel_drain;
+        let active = {
+            let mut requested = lock(&drain.requested);
+            let Ok(active) = drain.active.try_lock() else {
+                *requested = true;
+                return Ok(false);
+            };
+            *requested = false;
+            active
+        };
+        let mut queued = false;
+        loop {
+            let can_deliver = !options.trigger_if_idle || !self.is_streaming();
+            if can_deliver {
+                queued |= self.drain_shared_channel_messages_inner(options).await?;
+            }
+            let mut requested = lock(&drain.requested);
+            let recheck = std::mem::take(&mut *requested);
+            if can_deliver && recheck {
+                continue;
+            }
+            // Release ownership under the request lock so no caller can mark a finished drain.
+            drop(active);
+            return Ok(queued);
         }
-        let result = self.drain_shared_channel_messages_inner(options).await;
-        self.inner
-            .shared_channel_drain_in_progress
-            .store(false, Ordering::SeqCst);
-        result
     }
 
     async fn drain_shared_channel_messages_inner(
         &self,
         options: DrainCoordinationOptions,
     ) -> Result<bool, AgentSessionError> {
-        if options.trigger_if_idle && self.is_streaming() {
-            return Ok(false);
-        }
         let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
             return Ok(false);
         };
@@ -3700,8 +3720,13 @@ impl AgentSession {
                 None,
                 crate::utils::iso_time::now_iso_string(),
             );
-            Box::pin(self.deliver_custom_message(message, true, Some(StreamingBehavior::FollowUp), Some(on_accepted)))
-                .await?;
+            Box::pin(self.deliver_custom_message(
+                message,
+                Some(true),
+                Some(StreamingBehavior::FollowUp),
+                Some(on_accepted),
+            ))
+            .await?;
             return Ok(false);
         }
         lock(&self.inner.follow_up_messages).push(QueuedMessagePreview {
@@ -5291,7 +5316,7 @@ impl AgentSession {
     async fn prepare_queued_input(
         &self,
         text: &JsString,
-        images: &[ImageContent],
+        images: Option<&[ImageContent]>,
         behavior: StreamingBehavior,
         source: InputSource,
     ) -> Result<Option<(JsString, Vec<ImageContent>)>, AgentSessionError> {
@@ -5299,10 +5324,11 @@ impl AgentSession {
             self.throw_if_unqueueable_slash_command(text)?;
         }
         let streaming_behavior = self.is_streaming().then_some(behavior);
-        let (text, images) = match self
-            .emit_extension_input(text, Some(images), Some(source), streaming_behavior)
-            .await
-        {
+        let input = self
+            .emit_extension_input(text, images, Some(source), streaming_behavior)
+            .await;
+        let images = images.unwrap_or_default();
+        let (text, images) = match input {
             InputEventResult::Handled => return Ok(None),
             InputEventResult::Transform {
                 text,
@@ -5318,7 +5344,11 @@ impl AgentSession {
     }
 
     /// Queues a steering message while the agent is running (source `interactive`).
-    pub async fn steer(&self, text: impl Into<JsString>, images: &[ImageContent]) -> Result<(), AgentSessionError> {
+    pub async fn steer(
+        &self,
+        text: impl Into<JsString>,
+        images: Option<&[ImageContent]>,
+    ) -> Result<(), AgentSessionError> {
         self.steer_from(text, images, InputSource::Interactive).await
     }
 
@@ -5326,7 +5356,7 @@ impl AgentSession {
     pub async fn steer_from(
         &self,
         text: impl Into<JsString>,
-        images: &[ImageContent],
+        images: Option<&[ImageContent]>,
         source: InputSource,
     ) -> Result<(), AgentSessionError> {
         let Some((expanded, images)) = self
@@ -5355,7 +5385,11 @@ impl AgentSession {
     }
 
     /// Queues a follow-up message delivered after the agent finishes (source `interactive`).
-    pub async fn follow_up(&self, text: impl Into<JsString>, images: &[ImageContent]) -> Result<(), AgentSessionError> {
+    pub async fn follow_up(
+        &self,
+        text: impl Into<JsString>,
+        images: Option<&[ImageContent]>,
+    ) -> Result<(), AgentSessionError> {
         self.follow_up_from(text, images, InputSource::Interactive).await
     }
 
@@ -5363,7 +5397,7 @@ impl AgentSession {
     pub async fn follow_up_from(
         &self,
         text: impl Into<JsString>,
-        images: &[ImageContent],
+        images: Option<&[ImageContent]>,
         source: InputSource,
     ) -> Result<(), AgentSessionError> {
         if let Some((expanded, images)) = self
@@ -5423,7 +5457,7 @@ impl AgentSession {
         content: CustomMessageContent,
         display: bool,
         details: Option<JsValue>,
-        trigger_turn: bool,
+        trigger_turn: Option<bool>,
         deliver_as: Option<StreamingBehavior>,
     ) -> Result<(), AgentSessionError> {
         let app_message = create_custom_message(
@@ -5442,15 +5476,15 @@ impl AgentSession {
     async fn deliver_custom_message(
         &self,
         app_message: AgentMessage,
-        trigger_turn: bool,
+        trigger_turn: Option<bool>,
         deliver_as: Option<StreamingBehavior>,
         on_accepted: Option<&(dyn Fn() + Send + Sync)>,
     ) -> Result<(), AgentSessionError> {
-        if self.is_streaming() && trigger_turn {
+        if self.is_streaming() && trigger_turn != Some(false) {
             self.queue_streaming_custom_message(app_message, deliver_as);
             return Ok(());
         }
-        if trigger_turn {
+        if trigger_turn == Some(true) {
             return self
                 .trigger_custom_message_turn(app_message, deliver_as, on_accepted)
                 .await;
@@ -8879,10 +8913,7 @@ fn send_custom_message_from_extension(
         crate::core::extensions::types::CustomMessageContent::Text(text) => CustomMessageContent::Text(text),
         crate::core::extensions::types::CustomMessageContent::Blocks(blocks) => CustomMessageContent::Blocks(blocks),
     };
-    let trigger_turn = options
-        .as_ref()
-        .and_then(|options| options.trigger_turn)
-        .unwrap_or(false);
+    let trigger_turn = options.as_ref().and_then(|options| options.trigger_turn);
     let deliver_as = options.as_ref().and_then(|options| options.deliver_as);
     if deliver_as == Some(MessageDelivery::NextTurn) {
         session.send_custom_message_next_turn(&message.custom_type, content, message.display, message.details);

@@ -46,7 +46,7 @@ async fn manual_compaction_preserves_a_queued_follow_up_for_the_resumed_turn() {
         .expect("continuation request starts");
     fixture
         .session
-        .follow_up("Report the totals", &[])
+        .follow_up("Report the totals", Some(&[]))
         .await
         .expect("queue follow-up during the active request");
     assert_eq!(fixture.session.get_follow_up_messages(), vec!["Report the totals"]);

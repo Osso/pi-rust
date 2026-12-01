@@ -1,5 +1,9 @@
 # rpc-mode traceability
 
+## Queued input image presence (w105)
+
+At `0da55c1d3`, `rpc-mode.ts:450–459` forwards `command.images` as-is for `steer` and `follow_up`. The Rust dispatch now passes `images.as_deref()` without defaulting absent images to an empty slice. `rpc_input_images_preserve_absent_empty_and_populated_extension_input` sends all three values to the frozen and native RPC processes for `prompt`, `steer`, and `follow_up`; it compares the registered hook's output and the RPC responses. The wire format is unchanged.
+
 ## Re-pin 293fea626 — server lane
 
 `30241e444` adds `toolCallStarts` to `get_messages` ([trace](rpc-messages.md)). `29a53ec38` detaches all running tools before killing tracked detached children and disposing on the first POSIX shutdown signal. `293fea626` passes optional question review metadata in question UI requests; `rpc_supervisor_question_review_matches_frozen_dialog_wire` compares the exact request and answer flow.

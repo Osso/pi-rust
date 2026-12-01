@@ -283,7 +283,7 @@ async fn supervisor_interrupt_stops_a_blocked_bash_turn_and_keeps_queued_follow_
     })
     .await
     .expect("Bash shell starts");
-    fixture.session.follow_up("then summarize", &[]).await.unwrap();
+    fixture.session.follow_up("then summarize", Some(&[])).await.unwrap();
     enqueue_test_supervisor_interrupt(&fixture, "  skip the stuck build  ");
 
     assert_interrupt_and_follow_up_delivered(&captured_contexts, &fixture).await;
@@ -510,7 +510,7 @@ async fn interrupt_preserves_an_image_only_follow_up_when_text_is_empty() {
     let image = pi_ai::types::ImageContent::new("AQID", "image/png");
     fixture
         .session
-        .follow_up("", std::slice::from_ref(&image))
+        .follow_up("", Some(std::slice::from_ref(&image)))
         .await
         .expect("queue image follow-up");
 
@@ -567,7 +567,7 @@ async fn interrupt_releases_reservation_when_replacement_prompt_fails() {
     let initial_prompt = start_blocked_prompt(&fixture, &started).await;
     fixture
         .session
-        .follow_up("Queued before failure", &[])
+        .follow_up("Queued before failure", Some(&[]))
         .await
         .expect("queue follow-up");
     let mut model = fixture.session.model();
@@ -604,7 +604,7 @@ async fn interrupt_combines_queued_text_images_and_explicit_text_in_order() {
     ];
     fixture
         .session
-        .steer("  Describe both images  ", &images)
+        .steer("  Describe both images  ", Some(&images))
         .await
         .expect("queue steering text and images");
     fixture
@@ -616,12 +616,12 @@ async fn interrupt_combines_queued_text_images_and_explicit_text_in_order() {
         ))));
     fixture
         .session
-        .follow_up("Include their colors", &[])
+        .follow_up("Include their colors", Some(&[]))
         .await
         .expect("queue follow-up text");
     fixture
         .session
-        .follow_up("   ", &[])
+        .follow_up("   ", Some(&[]))
         .await
         .expect("queue whitespace-only follow-up");
 

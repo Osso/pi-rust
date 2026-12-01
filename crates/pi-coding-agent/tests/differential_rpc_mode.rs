@@ -373,16 +373,20 @@ fn repin5_rpc_name_reminder_persists_once_per_unnamed_prompt() {
 }
 
 #[test]
-fn rpc_prompt_images_preserve_absent_empty_and_populated_extension_input() {
+fn rpc_input_images_preserve_absent_empty_and_populated_extension_input() {
     let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"imagesProbe":true}"#)]);
     let image = json!({"type":"image","data":"AA==","mimeType":"image/png"});
-    for command in [
-        json!({"id":"absent","type":"prompt","message":"absent"}),
-        json!({"id":"empty","type":"prompt","message":"empty","images":[]}),
-        json!({"id":"image","type":"prompt","message":"image","images":[image.clone()]}),
-    ] {
-        let (source, native) = session.command(command);
-        session.assert_same(&source, &native);
+    let mut expected = Vec::new();
+    for kind in ["prompt", "steer", "follow_up"] {
+        for command in [
+            json!({"id":format!("{kind}-absent"),"type":kind,"message":"absent"}),
+            json!({"id":format!("{kind}-empty"),"type":kind,"message":"empty","images":[]}),
+            json!({"id":format!("{kind}-image"),"type":kind,"message":"image","images":[image.clone()]}),
+        ] {
+            let (source, native) = session.command(command);
+            session.assert_same(&source, &native);
+        }
+        expected.extend([json!("absent"), json!([]), json!([image.clone()])]);
     }
     let read =
         |runtime: &str| std::fs::read_to_string(root.path().join(runtime).join("state/images-report.jsonl")).unwrap();
@@ -390,7 +394,7 @@ fn rpc_prompt_images_preserve_absent_empty_and_populated_extension_input() {
     let native = read("rust");
     assert_eq!(source, native);
     let values: Vec<Value> = source.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-    assert_eq!(values, vec![json!("absent"), json!([]), json!([image])]);
+    assert_eq!(values, expected);
     let normalizer = session.normalizer;
     let (source, source_code, source_error) = session.ts.finish();
     let (native, native_code, native_error) = session.rust.finish();

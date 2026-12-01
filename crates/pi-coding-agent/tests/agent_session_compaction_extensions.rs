@@ -1062,7 +1062,7 @@ async fn token_threshold_counts_messages_after_the_usage_anchor_like_frozen() {
             pi_agent_core::harness::messages::CustomMessageContent::Text("x".repeat(800).into()),
             false,
             None,
-            false,
+            Some(false),
             None,
         )
         .await
@@ -1148,7 +1148,7 @@ async fn next_turn_refresh_compacts_token_threshold_context_before_returning_sna
             pi_agent_core::harness::messages::CustomMessageContent::Text("x".repeat(800).into()),
             false,
             None,
-            false,
+            Some(false),
             None,
         )
         .await
@@ -1801,7 +1801,7 @@ async fn ready_background_cache_installs_from_an_ancestor_and_preserves_new_tail
             pi_agent_core::harness::messages::CustomMessageContent::Text("status while pending".into()),
             false,
             None,
-            false,
+            Some(false),
             None,
         )
         .await
@@ -1904,7 +1904,7 @@ async fn assert_auto_compaction_hook_matches_frozen(operation: &str) {
             pi_agent_core::harness::messages::CustomMessageContent::Text("x".repeat(800).into()),
             false,
             None,
-            false,
+            Some(false),
             None,
         )
         .await

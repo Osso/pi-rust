@@ -1382,7 +1382,7 @@ async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
         .await
         .expect("initial request starts");
     session
-        .follow_up(follow_up, &[])
+        .follow_up(follow_up, Some(&[]))
         .await
         .expect("follow-up queues during the initial request");
     release_request.notify_one();

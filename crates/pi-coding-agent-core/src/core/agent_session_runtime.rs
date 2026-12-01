@@ -501,7 +501,7 @@ impl AgentSessionRuntime {
                     pi_agent_core::harness::messages::CustomMessageContent::Text(notice),
                     true,
                     None,
-                    false,
+                    Some(false),
                     None,
                 )
                 .await

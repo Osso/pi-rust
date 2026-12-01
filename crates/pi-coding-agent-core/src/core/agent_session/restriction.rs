@@ -232,7 +232,7 @@ impl AgentSession {
             CustomMessageContent::Text(content),
             true,
             None,
-            false,
+            Some(false),
             None,
         )
         .await?;
@@ -275,7 +275,7 @@ impl AgentSession {
             CustomMessageContent::Text(content),
             true,
             None,
-            false,
+            Some(false),
             None,
         )
         .await?;
@@ -329,7 +329,7 @@ impl AgentSession {
                     CustomMessageContent::Text(content),
                     true,
                     None,
-                    false,
+                    Some(false),
                     None,
                 )
                 .await?;

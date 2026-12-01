@@ -9735,9 +9735,9 @@ impl InteractiveMode {
         if self.is_extension_command(&message.text) {
             session.prompt(&message.text, PromptOptions::default()).await
         } else if message.mode == "followUp" {
-            session.follow_up(&message.text, &[]).await
+            session.follow_up(&message.text, None).await
         } else {
-            session.steer(&message.text, &[]).await
+            session.steer(&message.text, None).await
         }
     }
 
@@ -14821,7 +14821,7 @@ mod ui_tests {
                     )
                     .await
                     .unwrap();
-                mode.session().follow_up("visible user input", &[]).await.unwrap();
+                mode.session().follow_up("visible user input", Some(&[])).await.unwrap();
                 mode.update_pending_messages_display();
                 let output = pi_tui::utils::strip_terminal_sequences(JsString::join(
                     mode.pending_messages_container.borrow_mut().render(100),
@@ -26677,7 +26677,7 @@ mod ui_tests {
                     .expect("initial provider request starts");
                 let image = pi_ai::types::ImageContent::new("AQID", "image/png");
                 mode.session()
-                    .follow_up("", std::slice::from_ref(&image))
+                    .follow_up("", Some(std::slice::from_ref(&image)))
                     .await
                     .unwrap();
 

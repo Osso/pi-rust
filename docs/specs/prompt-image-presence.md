@@ -6,7 +6,8 @@ Agent-session prompt images follow frozen `agent-session.ts`: omission and an ex
 
 - [x] Preserve omitted, empty and populated images in input-extension events.
 - [x] Preserve absence, explicit empty images and an input transform to empty images through `before_agent_start`; preserve populated image content in user messages.
-- [x] Preserve optional images through real RPC stdin/stdout commands and registered input extensions.
+- [x] Preserve optional images through real RPC stdin/stdout `prompt`, `steer`, and `follow_up` commands and registered input extensions.
+- [x] Omit images in the input hook for text-only steering and follow-up messages delivered from the interactive compaction queue.
 - [ ] Preserve optional images at initial print/interactive prompt callers.
 
 ## How it works
@@ -24,6 +25,7 @@ Agent-session prompt images follow frozen `agent-session.ts`: omission and an ex
 - `crates/pi-coding-agent/tests/agent_session_prompt_images.rs`
 - `oracle/agent-session-input-images.ts`: actual frozen extension handlers.
 - `crates/pi-coding-agent/tests/differential_rpc_mode.rs`: real RPC image-presence differential.
+- `crates/pi-coding-agent/tests/support/interactive_audit_native.rs`: compaction-queue delivery to the input hook.
 
 ## Known gaps (current cycle)
 

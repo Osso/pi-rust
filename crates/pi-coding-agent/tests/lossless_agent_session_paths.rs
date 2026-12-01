@@ -310,7 +310,7 @@ async fn skill_commands_expand_across_ecmascript_whitespace() {
     );
     for separator in [" ", "\n", "\t", "\r\n", "\u{feff}", "\u{2028}"] {
         let command = format!("/skill:demo{separator}Check the result\nThen explain.\u{a0}\n");
-        session.follow_up(command, &[]).await.unwrap();
+        session.follow_up(command, Some(&[])).await.unwrap();
         assert_eq!(
             session.clear_queue().1,
             vec![expected.clone()],
@@ -332,7 +332,7 @@ async fn missing_skill_file_emits_frozen_read_error_and_keeps_original_command()
 
     std::fs::remove_file(encode_node_utf8(&skill.file_path)).unwrap();
     let command = "/skill:demo extra";
-    session.follow_up(command, &[]).await.unwrap();
+    session.follow_up(command, Some(&[])).await.unwrap();
     assert_eq!(session.get_follow_up_messages(), vec![JsString::from(command)]);
     let errors = seen.lock().unwrap();
     assert_eq!(errors.len(), 1);
@@ -383,7 +383,11 @@ async fn invalid_skill_frontmatter_emits_native_path_error_and_keeps_original_co
         .session
         .extension_runner()
         .on_error(Arc::new(move |error| captured.lock().unwrap().push(error.clone())));
-    created.session.follow_up("/skill:broken extra", &[]).await.unwrap();
+    created
+        .session
+        .follow_up("/skill:broken extra", Some(&[]))
+        .await
+        .unwrap();
     assert_eq!(
         created.session.get_follow_up_messages(),
         vec![JsString::from("/skill:broken extra")]

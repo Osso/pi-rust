@@ -36,7 +36,7 @@ async fn custom_and_bash_appends_preserve_existing_message_identity() {
             CustomMessageContent::Text("append".into()),
             true,
             None,
-            false,
+            Some(false),
             None,
         )
         .await

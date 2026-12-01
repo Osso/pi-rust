@@ -41,6 +41,77 @@ async fn extension_custom_send_commits_its_sync_prefix_before_returning() {
 }
 
 #[tokio::test]
+async fn extension_custom_send_without_trigger_turn_steers_the_active_request() {
+    use pi_coding_agent::core::extensions::types::{CustomMessageContent, CustomMessagePayload};
+    use tokio::sync::Notify;
+
+    let factory: ExtensionFactory = Arc::new(|api| {
+        let sending = api.clone();
+        api.register_command(
+            "status",
+            None,
+            None,
+            Arc::new(move |args, _| {
+                let sending = sending.clone();
+                Box::pin(async move {
+                    sending.send_message(
+                        CustomMessagePayload {
+                            custom_type: "status-update".into(),
+                            content: CustomMessageContent::Text(args),
+                            display: true,
+                            details: None,
+                        },
+                        None,
+                    )
+                })
+            }),
+        )
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    });
+    let fixture = fixture_with_timeout_extension(factory).await;
+    fixture.session.bind_extensions(Default::default()).await.unwrap();
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (provider_entered, provider_release) = (Arc::clone(&entered), Arc::clone(&release));
+    fixture.faux.set_responses(vec![
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+            let (entered, release) = (Arc::clone(&provider_entered), Arc::clone(&provider_release));
+            Box::pin(async move {
+                entered.notify_one();
+                release.notified().await;
+                Ok(visible_retry_completion_response())
+            })
+        })),
+        completed_text_response("Revised migration plan"),
+    ]);
+    let session = fixture.session.clone();
+    let turn = tokio::spawn(async move { session.prompt("Plan the migration", PromptOptions::default()).await });
+    wait_for_idle_test_event(&entered).await;
+    let signal = fixture.session.agent().signal().expect("active request");
+    assert!(!signal.aborted(), "the original request must still be active");
+    fixture
+        .session
+        .prompt("/status Review the migration first", PromptOptions::default())
+        .await
+        .expect("run status command while streaming");
+    let steered = signal.aborted();
+    release.notify_one();
+    tokio::time::timeout(WAIT_FOR_IDLE_TEST_TIMEOUT, turn)
+        .await
+        .expect("prompt finishes")
+        .unwrap()
+        .unwrap();
+    fixture.session.dispose();
+
+    assert!(steered, "the status update must interrupt the active model request");
+    assert_eq!(
+        fixture.session.get_last_assistant_text(),
+        Some("Revised migration plan".into())
+    );
+}
+
+#[tokio::test]
 async fn extension_user_send_failures_reach_the_runtime_error_listener() {
     let factory: ExtensionFactory = Arc::new(|api| {
         let sending = api.clone();
