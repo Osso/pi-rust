@@ -5400,7 +5400,8 @@ impl AgentSession {
     }
 
     fn throw_if_unqueueable_slash_command(&self, text: &JsString) -> Result<(), AgentSessionError> {
-        let (command_name, _) = split_prompt_command(text);
+        let name_with_slash = slash_command_name(text);
+        let command_name = name_with_slash.slice(1, name_with_slash.len());
         if self.runner().get_command(&command_name).is_some() {
             return Err(AgentSessionError::new(
                 JsString::from("Extension command \"/")
@@ -5410,7 +5411,7 @@ impl AgentSession {
         }
         if !self.is_known_slash_command(text) {
             return Err(AgentSessionError::new(
-                JsString::from("Unknown slash command: ") + slash_command_name(text),
+                JsString::from("Unknown slash command: ") + name_with_slash,
             ));
         }
         Ok(())
@@ -6299,32 +6300,24 @@ fn normalize_prompt_guidelines(guidelines: &[JsString]) -> Vec<JsString> {
         .collect()
 }
 
-fn split_at_first_space(text: &JsString) -> (JsString, JsString) {
-    let units = text.units();
-    let end = units.iter().position(|unit| *unit == 0x20).unwrap_or(units.len());
-    let rest_start = (end + 1).min(units.len());
-    (
-        JsString::from_utf16(units[..end].to_vec()),
-        JsString::from_utf16(units[rest_start..].to_vec()),
-    )
-}
-
 fn split_prompt_command(text: &JsString) -> (JsString, JsString) {
-    let (name, args) = split_at_first_space(text);
-    (name.strip_prefix("/").unwrap_or(name), args)
+    let name_end = slash_command_name_end(text);
+    // The optional separator consumes one unit, not a run of whitespace.
+    let args_start = (name_end + 1).min(text.len());
+    (text.slice(1, name_end), text.slice(args_start, text.len()))
 }
 
 fn slash_command_name(text: &JsString) -> JsString {
-    let units = text.units();
-    if units.first() != Some(&0x2f) {
+    if text.units().first() != Some(&u16::from(b'/')) {
         return JsString::from("/");
     }
-    let end = units
-        .iter()
-        .skip(1)
-        .position(|unit| pi_js_compat::string::is_js_whitespace_unit(*unit))
-        .map_or(units.len(), |index| index + 1);
-    JsString::from_utf16(units[..end].to_vec())
+    text.slice(0, slash_command_name_end(text))
+}
+
+fn slash_command_name_end(text: &JsString) -> usize {
+    text.encode_utf16()
+        .position(pi_js_compat::string::is_js_whitespace_unit)
+        .unwrap_or(text.len())
 }
 
 fn duplicate_fingerprint(message: &AssistantMessage) -> String {

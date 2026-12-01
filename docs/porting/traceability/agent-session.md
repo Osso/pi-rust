@@ -49,6 +49,17 @@ Pinned commits `fcbe2fa5a` and `c27598c33` make `/copy` use public prose and inc
 
 Pinned commit `103271854` rejects unknown slash commands passed to `steer` or `followUp` before input handlers or queue mutation, while preserving the extension-command rejection. Rust's `throw_if_unqueueable_slash_command` checks the existing extension-command and known-command predicates before either queue is changed. `unknown_slash_commands_are_rejected_before_steering_or_follow_up_queueing` asserts both exact errors, unchanged messages and queue, and an unused provider response. VERIFIED (2026-11-26): the test passes 1/1; log `/tmp/pi-rust-repin3/core-session/agent-session-queued-slash-green.log`.
 
+## Extension command separators (`0da55c1d3`)
+
+| Frozen site | Rust match | Native proof |
+| --- | --- | --- |
+| `agent-session.ts:2494–2500` extension dispatch | `split_prompt_command` stops at the first JavaScript whitespace code unit and removes only that unit. It passes the rest unchanged. | `prompt_dispatches_an_extension_command_at_js_whitespace` checks a newline, a tab followed by a space, and U+FEFF followed by a newline. |
+| `agent-session.ts:2478–2485,3078–3087` validation and queue rejection | Queue rejection uses `slash_command_name` for the same name as validation. It checks registered commands before known built-ins, skills, and templates. | `queue_rejects_an_extension_command_at_js_whitespace` checks the exact extension-command error from `steer_from` and `follow_up_from` with RPC input and verifies no queue entry or handler call. |
+| `interactive-mode.ts:1179,3473–3488,4938–4941` | No split change: the main-loop preview splits on literal U+0020; compaction checks JavaScript whitespace and passes the command to the session. | Source audit and existing `extension_command_name_ends_at_the_first_whitespace_like_frozen`. |
+| `rpc-mode.ts:446–459` | No split in RPC. Both modes pass the message unchanged to the session queue check. | Source audit of `dispatch_prompting`. |
+
+With the old Rust source, both new tests reported `Unknown slash command: /testcmd` instead of dispatch or the extension-command queue error. RED log: `/tmp/pi-rust-fix-command-whitespace/red-sandbox.log`.
+
 ## e731 restriction validation and timeout retry state
 
 Frozen `ThinkingTimeoutDispatch.recoveryUsed` distinguishes `false`, `"retry"`, and `"validation"`. Validation spends the dispatch allowance but is not a retry; only `"retry"` emits `auto_retry_start` and `auto_retry_end`. Rust now models `None`, `Retry`, and `Validation` explicitly. VERIFIED (2026-11-26): the 24-scenario actual-source restriction matrix passes, including the approved, blocked, already-used, and validation-error cases; the seven thinking-timeout tests pass.
