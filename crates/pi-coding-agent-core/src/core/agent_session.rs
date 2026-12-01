@@ -7908,17 +7908,13 @@ impl AgentSession {
                 "Wait for the current response to finish before navigating the session tree.",
             ));
         }
-        let (mut preparation, target_entry) = self.collect_tree_preparation(target_id, options);
-        if preparation.old_leaf_id.as_ref() == Some(target_id) {
+        let Some((mut preparation, target_entry)) = self.prepare_tree_navigation(target_id, options)? else {
             return Ok(NavigateTreeResult {
                 editor_text: None,
                 cancelled: false,
                 aborted: None,
                 summary_entry: None,
             });
-        }
-        let Some(target_entry) = target_entry else {
-            return Err(error(pi_js_compat::js_format!("Entry {} not found", target_id)));
         };
 
         let controller_abort = AbortController::new();
@@ -7981,37 +7977,43 @@ impl AgentSession {
         })
     }
 
-    fn collect_tree_preparation(
+    fn prepare_tree_navigation(
         &self,
         target_id: &JsString,
         options: NavigateTreeOptions,
-    ) -> (crate::core::extensions::types::TreePreparation, Option<SessionEntry>) {
-        let (old_leaf_id, target_entry, entries_to_summarize, common_ancestor_id) = {
+    ) -> Result<Option<(crate::core::extensions::types::TreePreparation, SessionEntry)>, AgentSessionError> {
+        let user_wants_summary = options.summarize.unwrap_or(false);
+        let (old_leaf_id, target_entry, collected) = {
             let manager = lock(&self.inner.session_manager);
             let old_leaf_id = manager.get_leaf_id().cloned();
+            if old_leaf_id.as_ref() == Some(target_id) {
+                return Ok(None);
+            }
+            if user_wants_summary && !self.has_model() {
+                return Err(error("No model available for summarization"));
+            }
+            let target_entry = manager
+                .get_entry(target_id)
+                .cloned()
+                .ok_or_else(|| error(pi_js_compat::js_format!("Entry {} not found", target_id)))?;
             let collected = crate::core::compaction::branch_summarization::collect_entries_for_branch_summary(
                 &manager,
                 old_leaf_id.as_ref(),
                 target_id,
             );
-            (
-                old_leaf_id,
-                manager.get_entry(target_id).cloned(),
-                collected.entries,
-                collected.common_ancestor_id,
-            )
+            (old_leaf_id, target_entry, collected)
         };
         let preparation = crate::core::extensions::types::TreePreparation {
             target_id: target_id.to_owned(),
             old_leaf_id,
-            common_ancestor_id,
-            entries_to_summarize,
-            user_wants_summary: options.summarize.unwrap_or(false),
-            custom_instructions: options.custom_instructions.clone(),
+            common_ancestor_id: collected.common_ancestor_id,
+            entries_to_summarize: collected.entries,
+            user_wants_summary,
+            custom_instructions: options.custom_instructions,
             replace_instructions: options.replace_instructions,
-            label: options.label.clone(),
+            label: options.label,
         };
-        (preparation, target_entry)
+        Ok(Some((preparation, target_entry)))
     }
 
     fn cancel_tree_navigation(&self, aborted: Option<bool>) -> NavigateTreeResult {

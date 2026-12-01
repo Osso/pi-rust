@@ -2289,6 +2289,100 @@ async fn navigate_tree_empty_extension_summary_and_label_match_frozen() {
 }
 
 #[tokio::test]
+async fn navigate_tree_summary_without_a_model_rejects_before_the_hook() {
+    use pi_coding_agent::core::extensions::types::{HandlerError, LoadExtensionsResult, SessionBeforeTreeResult};
+    use pi_coding_agent::core::resource_loader::StaticResourceLoader;
+    use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
+
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let temp_path = temp_dir.path().to_str().expect("UTF-8 temp path");
+    let cwd = JsString::from(temp_path);
+    let auth = AuthStorage::in_memory(serde_json::Map::new());
+    auth.set("anthropic", json!({"type": "api_key", "key": "fixture"}))
+        .expect("save provider credentials");
+    let model_registry = ModelRegistry::in_memory(auth.clone()).expect("model registry");
+    let model = model_registry
+        .find("anthropic", "claude-sonnet-4-5")
+        .expect("saved model");
+    let append_reply = |manager: &mut SessionManager, text: &str| {
+        let mut reply = pi_ai::AssistantMessage::empty(&model.api, &model.provider, &model.id, 1.0);
+        reply.content = vec![pi_ai::providers::faux::faux_text(text)];
+        manager
+            .append_message(AgentMessage::Assistant(Box::new(reply)))
+            .expect("save reply")
+    };
+    let mut manager = SessionManager::create(&cwd, Some(&cwd), None).expect("original session");
+    let target = append_context_user(&mut manager, "first request");
+    append_reply(&mut manager, "first reply");
+    append_context_user(&mut manager, "second request");
+    let old_leaf = append_reply(&mut manager, "second reply");
+    let session_file = manager.get_session_file().expect("saved session file").clone();
+    drop(manager);
+    auth.remove("anthropic").expect("remove saved key");
+
+    let before_tree_emitted = Arc::new(AtomicBool::new(false));
+    let hook_emitted = Arc::clone(&before_tree_emitted);
+    let runtime = extension_support::runtime();
+    let extension = extension_support::extension(&runtime, temp_path, "/tmp/observe-tree", move |api| {
+        api.on_session_before_tree(move |_, _| {
+            hook_emitted.store(true, Ordering::SeqCst);
+            Box::pin(async { Ok(None) })
+                as pi_ai::request::BoxFuture<'static, Result<Option<SessionBeforeTreeResult>, HandlerError>>
+        })
+        .expect("register tree hook");
+    })
+    .await;
+    let loader = Arc::new(StaticResourceLoader {
+        extensions: Some(LoadExtensionsResult {
+            extensions: vec![extension],
+            errors: Vec::new(),
+            runtime,
+        }),
+        ..Default::default()
+    });
+    let session = create_agent_session(CreateAgentSessionOptions {
+        agent_dir: Some(cwd.clone()),
+        model_registry: Some(model_registry),
+        resource_loader: Some(loader),
+        session_manager: Some(SessionManager::open(&session_file, Some(&cwd), None).expect("reopen saved session")),
+        control_db_path: Some(JsString::from(temp_dir.path().join("control.db").display().to_string())),
+        ..Default::default()
+    })
+    .await
+    .expect("restore session without credentials")
+    .session;
+    assert!(!session.has_model());
+
+    let summarize = NavigateTreeOptions {
+        summarize: Some(true),
+        ..Default::default()
+    };
+    let error = session
+        .navigate_tree(&target, summarize.clone())
+        .await
+        .expect_err("summarization without a model must fail");
+    assert_eq!(
+        (error.message().clone(), before_tree_emitted.load(Ordering::SeqCst)),
+        (JsString::from("No model available for summarization"), false)
+    );
+    assert_eq!(session.session_manager().get_leaf_id(), Some(&old_leaf));
+    let current_leaf = session
+        .navigate_tree(&old_leaf, summarize)
+        .await
+        .expect("current-leaf no-op");
+    assert!(!current_leaf.cancelled);
+    assert!(!before_tree_emitted.load(Ordering::SeqCst));
+
+    let navigation = session
+        .navigate_tree(&target, NavigateTreeOptions::default())
+        .await
+        .expect("navigate without summarizing");
+    assert!(!navigation.cancelled);
+    assert!(before_tree_emitted.load(Ordering::SeqCst));
+    session.dispose();
+}
+
+#[tokio::test]
 async fn navigate_tree_reports_abort_during_before_tree_and_keeps_branch_unchanged() {
     use pi_coding_agent::core::extensions::ExtensionFactory;
     use pi_coding_agent::core::extensions::types::{HandlerError, SessionBeforeTreeResult, SessionTreeSummary};
