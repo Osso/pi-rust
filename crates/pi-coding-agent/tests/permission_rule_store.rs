@@ -132,6 +132,37 @@ fn writes_allow_rules_without_dropping_existing_settings() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn readonly_user_settings_report_node_fs_error_when_approving_a_tool() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let settings_path = root.path().join("settings.json");
+    let original = r#"{"theme":"dark"}"#;
+    fs::write(&settings_path, original).unwrap();
+    fs::set_permissions(&settings_path, fs::Permissions::from_mode(0o444)).unwrap();
+
+    let root_path: JsString = root.path().to_str().unwrap().into();
+    let mut store = PermissionRuleStore::new(PermissionRuleStoreOptions {
+        cwd: Some(root_path.clone()),
+        agent_dir: Some(root_path),
+        ..Default::default()
+    })
+    .unwrap();
+    let update = PermissionRuleUpdate::new(
+        PermissionRuleDestination::UserSettings,
+        vec![r#"{"path":"demo.txt"}"#.into()],
+    );
+    let error = store.apply_updated_permissions("read", Some(&[update])).unwrap_err();
+    let expected = JsString::from(format!("EACCES: permission denied, open '{}'", settings_path.display()));
+    assert_eq!(error.message(), &expected);
+    assert_eq!(fs::read_to_string(&settings_path).unwrap(), original);
+}
+
 #[test]
 fn adding_rules_does_not_reformat_existing_settings() {
     let (cwd, agent_dir) = setup();

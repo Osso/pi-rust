@@ -297,6 +297,30 @@ fn process_test_manager(directory: &Path) -> DefaultPackageManager {
     .unwrap()
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn readonly_npm_directory_reports_node_fs_error() {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let manager = process_test_manager(directory.path());
+    let npm_dir = directory.path().join("agent/npm");
+    fs::create_dir_all(&npm_dir).unwrap();
+    fs::set_permissions(&npm_dir, Permissions::from_mode(0o555)).unwrap();
+
+    let result = manager.install_and_persist(&"npm:example-package".into(), false).await;
+    fs::set_permissions(&npm_dir, Permissions::from_mode(0o755)).unwrap();
+
+    let ignore_path = npm_dir.join(".gitignore");
+    let expected = JsString::from(format!("EACCES: permission denied, open '{}'", ignore_path.display()));
+    assert_eq!(result.unwrap_err().message(), &expected);
+    assert!(!ignore_path.exists());
+}
+
 #[test]
 fn npm_view_invalid_json_keeps_the_frozen_error_prefix() {
     let directory = tempfile::tempdir().unwrap();

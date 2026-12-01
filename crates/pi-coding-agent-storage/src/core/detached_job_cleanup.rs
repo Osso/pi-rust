@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
-use pi_js_compat::node_fs::exists_sync;
+use pi_js_compat::node_fs::{exists_sync, node_fs_error};
 use pi_js_compat::{
     js_format,
     js_json::{JsString, encode_node_utf8},
@@ -692,10 +692,12 @@ fn read_directory_byte_size(directory: &JsString, errors: &mut Vec<JsString>) ->
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
             Err(error) => {
+                let current_path = filesystem_path_text(&current);
+                let message = node_fs_error(&error, "scandir", &current_path);
                 errors.push(js_format!(
                     "Could not measure detached artifact directory {}: {}",
                     directory,
-                    error.to_string()
+                    message
                 ));
                 return None;
             }

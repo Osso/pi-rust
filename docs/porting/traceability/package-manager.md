@@ -129,6 +129,7 @@ tests can use in-memory fakes.
 | `.gitignore`/`.ignore`/`.fdignore` per directory; shared prefix rebasing preserves basename matching, anchoring, negation and escaped markers | `nested_skill_ignore_patterns_filter_package_manager_discovery` (five concrete rules) |
 | project trust gates project installs and project auto-discovery | `untrusted_project_*`, differential untrusted |
 | npm managed root/legacy pnpm/global root resolution, temporary hash dirs | installed-package test, temporary scope test |
+| npm install cannot create `.gitignore` in the managed root; the CLI's `Error: ` prefix wraps a Node `open` error for that file | `readonly_npm_directory_reports_node_fs_error` |
 | npm argv for npm/bun/pnpm, `npmCommand` prefixes, `--omit=dev` | bun/pnpm test, prefix test, probe tests |
 | npm view JSON string/array, `maxSatisfying`, `rcompare`, errors | update tests |
 | git clone/checkout, dependency install, marker file, reset+clean, pinned refs, prune | `package_manager_git.rs` tests |

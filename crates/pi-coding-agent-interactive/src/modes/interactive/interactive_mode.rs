@@ -16474,6 +16474,53 @@ mod ui_tests {
         }).await;
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reload_warns_with_node_fs_error_for_readonly_trust_store() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (initial, terminal, _faux, temp) = build_mode().await;
+                let mode = InteractiveMode::new(
+                    initial.runtime.clone(),
+                    InteractiveModeOptions {
+                        auto_trust_on_reload_cwd: Some(initial.cwd()),
+                        ..Default::default()
+                    },
+                    Some(terminal),
+                )
+                .await
+                .unwrap();
+                mode.settings_mut(|settings| settings.set_project_trusted(true));
+                mode.bind_extensions().await.unwrap();
+
+                fs::create_dir_all(temp.path().join(".pi/skills")).unwrap();
+                let trust_path = temp.path().join("trust.json");
+                fs::write(&trust_path, "{}\n").unwrap();
+                fs::set_permissions(&trust_path, fs::Permissions::from_mode(0o444)).unwrap();
+                mode.handle_reload_command().await;
+
+                let expected = JsString::from(format!(
+                    "Warning: Could not save project trust after reload: EACCES: permission denied, open '{}'",
+                    trust_path.display()
+                ));
+                let lines = mode.chat_container.borrow_mut().render(512);
+                let visible: Vec<_> = lines
+                    .iter()
+                    .map(|line| pi_tui::utils::strip_terminal_sequences(line).trim())
+                    .collect();
+                assert!(visible.contains(&expected), "{visible:?}");
+                assert_eq!(fs::read_to_string(&trust_path).unwrap(), "{}\n");
+                mode.stop().unwrap();
+            })
+            .await;
+    }
+
     #[tokio::test]
     async fn reload_while_compacting_matches_frozen_warning_without_reloading_resources() {
         mod oracle {

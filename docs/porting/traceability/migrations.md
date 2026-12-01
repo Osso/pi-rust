@@ -29,7 +29,7 @@ process environment. The no-argument wrappers (`run_migrations`,
 | `settings.json` `apiKeys` migrated and field removed, non-string keys skipped | settings test, differential |
 | auth file written only when providers migrated; mode `0600`; OAuth/settings sources are consumed only after the auth write succeeds; destination write errors propagate with Node filesystem details | auth tests; `auth_write_failure_preserves_legacy_credentials_for_retry` compares frozen/native failure, source preservation, and retry output/tree |
 | session header must be a record with `type: "session"` and a nonempty string `cwd`; encoded directory `--cwd--`, existing target skipped, malformed/blank/non-session skipped, nested files untouched | session tests, differential fixtures for non-string/empty cwd |
-| `commands/` → `prompts/` for agent and project, rename failure warning | commands test, differential |
+| `commands/` → `prompts/` for agent and project; the failure warning includes Node `rename` with both paths | commands test, differential; `blocked_project_commands_rename_warns_with_both_paths_in_node_fs_error` |
 | `keybindings.json` migrated only when changed, malformed/non-object untouched | keybindings tests, differential keybindings |
 | `tools/` binaries moved to `bin/`, duplicate target deletes the old file | tools test, differential |
 | deprecated `hooks/` warning; `tools/` warning only for non-fd/rg non-hidden entries | deprecation test, differential commands case |

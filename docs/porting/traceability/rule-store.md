@@ -16,6 +16,7 @@ Native: `crates/pi-coding-agent-data/src/core/rule_store.rs`.
 | Session updates vs persisted updates | `apply_updated_permissions` returns `Result` and invokes the writer only with both locations | Focused skip/persist/error tests; differential writer callbacks |
 | `buildPermissionRuleContent` | `build_permission_rule_content` | Five pinned content cases |
 | `writePermissionRules` merge/dedupe/paths | `write_permission_rules`, `resolve_settings_path` | 39 pinned write cases across 13 fixtures and 3 destinations |
+| Saving a tool approval to read-only user settings | `write_permission_rules` passes the Node `open` message and settings path through without a prefix | `readonly_user_settings_report_node_fs_error_when_approving_a_tool` |
 | `readSettings` missing/non-object/corrupt JSON | `read_settings`; corrupt JSON includes the exact settings path and parser message | Corrupt-local and corrupt-write tests; pinned error comparison |
 | In-place replace, trailing whitespace and property indent | `update_permission_rules_content`, `replace_property_value` | Compact/pretty/tab-indent/trailing-space fixtures compare exact bytes |
 | Append before final brace; no-brace replacement | `append_property_value`, `new_settings_content` | Empty/spaced/compact/no-brace fixtures compare exact bytes |

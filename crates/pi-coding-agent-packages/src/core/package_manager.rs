@@ -16,7 +16,8 @@ use futures_util::stream::{self, StreamExt};
 use pi_agent_core::prefix_ignore_pattern;
 use pi_ai::request::{BoxFuture, CallbackError};
 use pi_js_compat::minimatch::{MinimatchOptions, minimatch};
-use pi_js_compat::node_fs::exists_sync;
+use pi_js_compat::node_error::NativeNodeError;
+use pi_js_compat::node_fs::{exists_sync, node_fs_error_record};
 use pi_js_compat::node_ignore::Ignore;
 use pi_js_compat::{
     js_format,
@@ -2686,7 +2687,8 @@ impl DefaultPackageManager {
         }
         let ignore_path = node_join(dir, ".gitignore");
         if !exists_sync(&ignore_path) {
-            std::fs::write(encode_node_utf8(&ignore_path), "*\n!.gitignore\n")?;
+            std::fs::write(encode_node_utf8(&ignore_path), "*\n!.gitignore\n")
+                .map_err(|error| NativeNodeError::from(node_fs_error_record(&error, "open", &ignore_path)))?;
         }
         Ok(())
     }
