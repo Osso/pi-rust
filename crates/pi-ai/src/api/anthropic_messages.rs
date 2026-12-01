@@ -1051,7 +1051,7 @@ fn provider_request_error_message(error: ProviderRequestError<CallbackError>) ->
     match error {
         ProviderRequestError::Provider(error) => error.message,
         ProviderRequestError::Other(error) => append_callback_cause(&error.error_or_json_message(), &error),
-        ProviderRequestError::Abort(_) => "Request aborted".into(),
+        ProviderRequestError::Abort(_) => "Request was aborted.".into(),
         ProviderRequestError::RetryDelayLimit(error) => error.message(),
     }
 }

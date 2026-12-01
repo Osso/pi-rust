@@ -429,7 +429,7 @@ fn error_message(status: u16, inner_error: Option<&JsValue>, raw_text: &str, par
 }
 
 fn api_error_detail(error: &JsValue) -> JsString {
-    match error.get("message") {
+    match error.get("message").filter(|message| is_truthy_ingress(message)) {
         Some(JsValue::String(message)) => message.clone(),
         Some(message) => pi_js_compat::js_json::stringify_lossless(message).into(),
         None => pi_js_compat::js_json::stringify_lossless(error).into(),
