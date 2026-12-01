@@ -6542,10 +6542,9 @@ impl AgentSession {
     }
 
     fn active_tool_names_for_reload(&self) -> Vec<String> {
-        let previous_tool_names = self
-            .get_all_tools()
-            .into_iter()
-            .map(|tool| tool.name)
+        let previous_tool_names = lock(&self.inner.tool_definitions)
+            .iter()
+            .map(|(_, entry)| entry.definition.name.clone())
             .collect::<Vec<_>>();
         let active_tool_names = self.get_active_tool_names();
         crate::core::tools::get_reload_active_tool_names(
