@@ -85,6 +85,33 @@ fn returns_empty_object_for_empty_or_comment_only_frontmatter() {
 }
 
 #[test]
+fn prefers_a_later_delimiter_to_an_immediate_closer() {
+    let cases = [
+        (
+            "---\n---\n# Review\n---\nOutput findings.",
+            json!({}),
+            "Output findings.",
+        ),
+        (
+            "---\n---\nname: review\n---\nOutput findings.\n---\nKeep this.",
+            json!({"name": "review"}),
+            "Output findings.\n---\nKeep this.",
+        ),
+        (
+            "---\n--- \t\n\n  # Review\n----\nOutput findings.  \n",
+            json!({}),
+            "# Review\n----\nOutput findings.",
+        ),
+        ("---\n---", json!({}), ""),
+    ];
+    for (input, frontmatter, body) in cases {
+        let parsed = parse_frontmatter(input).expect("valid frontmatter");
+        assert_eq!(parsed.body, body, "{input:?}");
+        assert_eq!(parsed.frontmatter, frontmatter.into(), "{input:?}");
+    }
+}
+
+#[test]
 fn parses_nested_structures_and_scalars() {
     let input = "---\nlist:\n  - one\n  - two\nnested:\n  enabled: true\n  count: 3\n  empty: null\n---\nBody";
     let parsed = parse_frontmatter(input).expect("valid frontmatter");

@@ -73,6 +73,6 @@ is an approved parity gap, not pending interim behavior. Native body text outsid
 YAML remains lossless.
 
 
-## Verifier fix 2026-10-25
+## Unmatched quote at the common pin
 
-`expand_prompt_template` trimmed both ends of the argument tail; frozen `prompt-templates.ts:275-280` (`\s+([\s\S]*)`) drops only leading whitespace. `/greet "hello ` with `[$1]` now yields `[hello ]` like frozen. Native regression `prompt_templates::keeps_trailing_whitespace_inside_unclosed_quoted_argument` (RED `[hello]` → GREEN).
+At `0da55c1d3`, `/greet "hello ` with `[$1]` yields `["hello]`. The parser keeps the unmatched opening quote and reparses the tail, so the trailing space separates arguments. Verified with frozen `expandPromptTemplate`; the Rust regression is `prompt_templates::treats_unclosed_quotes_as_literal_arguments`.
