@@ -132,6 +132,28 @@ async fn runner_queues_requests_until_the_previous_result_and_uses_its_working_d
     runner.dispose();
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn runner_reports_sigxcpu_by_name() {
+    let runner = PyrunRunnerClient::new(PyrunRunnerOptions {
+        command: Some("/usr/bin/python3".into()),
+        args: Some(vec![
+            "-c".into(),
+            "import signal, sys; sys.stdin.readline(); signal.raise_signal(signal.SIGXCPU)".into(),
+        ]),
+        detached: Some(false),
+        ..Default::default()
+    });
+    let error = tokio::time::timeout(
+        Duration::from_secs(5),
+        runner.evaluate(params("cpu limit"), None, None, None),
+    )
+    .await
+    .expect("child should exit on SIGXCPU")
+    .expect_err("child exited without a result");
+    assert_eq!(error.to_string(), "Pyrun runner exited with signal SIGXCPU");
+}
+
 #[test]
 fn resolves_runner_options_from_environment() {
     let env = vec![
@@ -617,7 +639,7 @@ fn actions() -> ExtensionActions {
                 })
             })
         }),
-        call_command: Arc::new(|name, args| Box::pin(async move { Ok(json!({"name": name, "args": args})) })),
+        call_command: Arc::new(|name, args| Box::pin(async move { Ok(Some(json!({"name": name, "args": args}))) })),
         refresh_tools: Arc::new(|| Ok(())),
         get_commands: Arc::new(|| {
             Ok(vec![pi_coding_agent::core::slash_commands::SlashCommandInfo {

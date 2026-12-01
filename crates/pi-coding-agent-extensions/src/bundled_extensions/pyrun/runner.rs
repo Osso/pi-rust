@@ -20,7 +20,7 @@ use tokio::process::{ChildStdin, Command};
 use tokio::sync::{Mutex as AsyncMutex, oneshot};
 
 use crate::core::extensions::types::{BoxFuture, HandlerError};
-use crate::utils::child_process::node_spawn_error_message;
+use crate::utils::child_process::{exit_signal_name, node_spawn_error_message};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CanonicalPyrunEvalParams {
@@ -242,9 +242,6 @@ pub struct PyrunRunnerOptions {
     /// Optional executable; resolved from `PI_PYRUN_RUNNER_COMMAND` or `PI_PYRUN_RUNNER` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<JsString>,
-    /// Working directory of the Python process; evaluations resolve relative paths against it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<JsString>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detached: Option<bool>,
     #[serde(default, with = "runner_environment", skip_serializing_if = "Option::is_none")]
@@ -253,6 +250,9 @@ pub struct PyrunRunnerOptions {
     pub inherit_env: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inherited_process_group_id: Option<u32>,
+    /// Working directory of the Python process. A foreground launch appends `cwd` to its options.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<JsString>,
 }
 
 mod runner_environment {
@@ -734,9 +734,9 @@ fn spawn_runner_exit_observer(
             .trim()
             .to_owned();
         let reason = match status {
-            Ok(status) => match exit_signal(&status) {
-                Some(signal) => format!("signal {}", signal_name(signal)),
-                None => format!("exit code {}", status.code().unwrap_or(-1)),
+            Ok(status) => match status.code() {
+                Some(code) => format!("exit code {code}"),
+                None => format!("signal {}", exit_signal_name(&status)),
             },
             Err(error) => format!("exit code unknown ({error})"),
         };
@@ -751,32 +751,6 @@ fn spawn_runner_exit_observer(
             PyrunRunnerError::new(js_format!("Pyrun runner exited with {}{}", reason, suffix)),
         );
     });
-}
-
-fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        status.signal()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = status;
-        None
-    }
-}
-
-fn signal_name(signal: i32) -> String {
-    match signal {
-        1 => "SIGHUP".to_owned(),
-        2 => "SIGINT".to_owned(),
-        3 => "SIGQUIT".to_owned(),
-        6 => "SIGABRT".to_owned(),
-        9 => "SIGKILL".to_owned(),
-        13 => "SIGPIPE".to_owned(),
-        15 => "SIGTERM".to_owned(),
-        other => other.to_string(),
-    }
 }
 
 fn terminate_process(pid: Option<u32>, detached: bool, inherited_group: Option<u32>) {

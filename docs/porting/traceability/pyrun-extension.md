@@ -285,3 +285,17 @@ Bug hunt 2026-11-29: the session proxy treats an empty XDG_RUNTIME_DIR as unset 
 
 Bug hunt 2026-11-29: a failed or aborted session evaluation shuts down the socket write half, like frozen `fail` destroying the socket. A pending Pi reply no longer keeps the connection open, so the proxy cancels the Python evaluation. Proof: `abort_closes_the_connection_while_a_pi_request_is_pending`.
 Gap 2026-11-29: the canonical runner request carries only code/session_id/pi/pi_bridge/stream_console. The frozen `...params` spread also forwards host/cwd/detach fields. The pyrun-jsonl runner ignores them (it reads only code, session_id, pi, pi_bridge, stream_console).
+
+## W112 — frozen `0da55c1d3`
+
+| Finding | Frozen behavior | Regression |
+| --- | --- | --- |
+| 2 | `index.ts:658–662`: shutdown disposes the first-party multi-agent handler, which removes its lifecycle mirror subscription and clears its context. | `production_pyrun_handler_disposes_on_session_shutdown` reaches the real handler before shutdown and observes its disposed error after it. |
+| 3 | `detached-evaluation.ts:87–94`: an empty `session_id` bypasses the proxy; the canonical evaluation still receives the empty string. | `pyrun_detached_lifecycle` launches the blank ID as a separate evaluation with no socket in `launch.json`. |
+| 4 | `runner.ts:270–285`: child exit text uses Node's signal name. | `runner_reports_sigxcpu_by_name` exits a real child with `SIGXCPU`; Pyrun uses the shared Linux signal-name table. |
+| 5 | `index.ts:469–471`: a void command returns undefined; the bridge omits `result`, rather than writing JSON null. | `void_command_reply_omits_the_result` observes the command's effect and verifies the runner received `{}`. |
+| 6 | `detached-evaluation.ts:351–387`, `detached-runner.ts:68–80`: foreground paths come first, and `cwd` follows the base runner options. The hash uses the unsigned JSON in that order. | `manifests_and_activations_match_the_typescript_bytes` supplies order independently to the frozen writer and compares complete `launch.json` bytes, including the checksum, and read-back. |
+| 7 | `detached-evaluation.ts:607–621`: a foreground bridge error line writes `error` before `requestId`. | `foreground_bridge_error_matches_frozen_jsonl_bytes` compares the actual claim and error lines against bytes captured from the pinned foreground observer. |
+| 8 | `detached-evaluation.ts:439–465`: foreground completion and failure markers are created with mode `0600`. | `resumes_a_live_runner_and_reports_its_terminal_result` and the live/restored `.runner-error` tests assert marker text and permissions with umask `022`. |
+
+RED and GREEN logs: `/tmp/pi-rust-fix-pyrun-w112-logs/`. Finding 1 is a shared TypeScript behavior and was not changed.

@@ -12,7 +12,7 @@ use pi_coding_agent::core::extensions::{
 };
 use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_coding_agent::core::session_manager::{SessionManager, SharedSessionManager};
-use pi_js_compat::js_json::{self, JsString, JsValue};
+use pi_js_compat::js_json::{self, JsString};
 use serde_json::Value;
 
 pub fn event_bus() -> Arc<dyn EventBus> {
@@ -85,7 +85,7 @@ pub fn actions() -> ExtensionActions {
                 })
             })
         }),
-        call_command: Arc::new(|_, _| Box::pin(async { Ok(JsValue::Null) })),
+        call_command: Arc::new(|_, _| Box::pin(async { Ok(None) })),
         refresh_tools: Arc::new(|| Ok(())),
         get_commands: Arc::new(|| Ok(Vec::new())),
         set_model: Arc::new(|_| Box::pin(async { Ok(false) })),

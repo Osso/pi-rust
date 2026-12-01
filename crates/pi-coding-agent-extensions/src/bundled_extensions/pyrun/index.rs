@@ -686,10 +686,6 @@ async fn dispatch_builtin_pyrun_request(
             Ok(Some(js_json::to_value(&result).unwrap_or(Value::Null)))
         }
         Ok("commands.list") => Ok(Some(js_json::to_value(&pi.get_commands()?).unwrap_or(Value::Null))),
-        Ok("commands.run") => {
-            let (name, args) = normalize_command_run_params(Some(&request.params))?;
-            Ok(Some(pi.call_command(name, Some(args)).await?))
-        }
         Ok("compact") => {
             ctx.compact(Some(normalize_compact_params(Some(&request.params))?))?;
             Ok(Some(json!({"started": true})))
@@ -788,6 +784,10 @@ pub fn create_pyrun_pi_dispatcher(pi: &ExtensionApi, options: &PyrunExtensionOpt
                     .call_tool(tool.to_owned(), request.params.clone(), signal, active_tool_call_id)
                     .await?;
                 return agent_message_result(result);
+            }
+            if request.method == "commands.run" {
+                let (name, args) = normalize_command_run_params(Some(&request.params))?;
+                return pi.call_command(name, Some(args)).await;
             }
             if let Some(result) =
                 dispatch_builtin_pyrun_request(&request, &pi, &ctx, signal.clone(), active_tool_call_id.as_deref())

@@ -237,3 +237,150 @@ fn seed_active_child(
     .expect("register child session listener");
     agent
 }
+
+mod pyrun_bridge {
+    use super::*;
+    use crate::bundled_extensions::agents_core::runtime::MultiAgentExtensionOptions;
+    use crate::core::agent_session::{AgentSession, RPC_TOOL_CALL_ID_PREFIX};
+    use crate::core::extensions::{
+        ExtensionFactory, emit_session_shutdown_event,
+        types::{SessionShutdownEvent, SessionShutdownReason},
+    };
+    use crate::core::resource_loader::InlineExtension;
+    use crate::core::sdk::{CreateAgentSessionOptions, create_agent_session};
+    use pi_js_compat::{js_json as json, js_json::JsValue};
+
+    const PROBE_ENV: &str = "PI_RUST_PYRUN_BRIDGE_PROBE";
+    const RUNNER: &str = r#"
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    print(request['code'], flush=True)
+    reply = json.loads(sys.stdin.readline())
+    print(json.dumps({'type': 'completed', 'value': reply}), flush=True)
+"#;
+
+    fn run_bridge_probe(test_name: &str, test: impl Future<Output = ()>) {
+        if std::env::var_os(PROBE_ENV).is_some() {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async { tokio::time::timeout(std::time::Duration::from_secs(10), test).await })
+                .expect("Pyrun bridge probe timed out");
+            return;
+        }
+        let test_path = format!("main_runner::orchestration_controls_tests::pyrun_bridge::{test_name}");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test_path, "--nocapture"])
+            .env(PROBE_ENV, "1")
+            .env("PI_PYRUN_RUNNER_COMMAND", "/usr/bin/python3")
+            .env("PI_PYRUN_RUNNER_ARGS", serde_json::json!(["-c", RUNNER]).to_string())
+            .output()
+            .expect("launch bridge probe");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{stderr}"
+        );
+    }
+
+    async fn start_session(cwd: JsString, commands: Option<ExtensionFactory>) -> AgentSession {
+        let mut factories = vec![InlineExtension::Factory {
+            extension_path: Some("<first-party:pyrun>".into()),
+            factory: super::super::pyrun_extension_factory(MultiAgentExtensionOptions::default()),
+        }];
+        if let Some(factory) = commands {
+            factories.push(InlineExtension::Factory {
+                extension_path: Some("<test:command>".into()),
+                factory,
+            });
+        }
+        let result = create_agent_session(CreateAgentSessionOptions {
+            session_manager: Some(SessionManager::in_memory(Some(&cwd), None).unwrap()),
+            cwd: Some(cwd.clone()),
+            agent_dir: Some(cwd + "/agent"),
+            extension_factories: factories,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert!(result.extensions_result.errors.is_empty());
+        result.session
+    }
+
+    async fn bridge_reply(session: &AgentSession, method: &str, params: JsValue) -> JsValue {
+        let bridge_request = json!({"type": "pi_request", "method": method, "params": params});
+        let code = json::stringify_lossless(&bridge_request);
+        let result = session
+            .call_active_tool(
+                "pyrun_eval",
+                json!({"code": code}),
+                None,
+                Some(format!("{RPC_TOOL_CALL_ID_PREFIX}bridge")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(false), "{:?}", result.content);
+        result.details.expect("evaluation details")["value"].clone()
+    }
+
+    #[test]
+    fn production_pyrun_handler_disposes_on_session_shutdown() {
+        run_bridge_probe("production_pyrun_handler_disposes_on_session_shutdown", async {
+            let directory = tempfile::tempdir().unwrap();
+            let session = start_session(directory.path().display().to_string().into(), None).await;
+            let before = bridge_reply(&session, "messages.last", JsValue::Null).await;
+            assert!(
+                before.get("result").is_some(),
+                "first request must reach the handler: {before:?}"
+            );
+            let runner = session.extension_runner();
+            assert!(
+                emit_session_shutdown_event(
+                    &runner,
+                    SessionShutdownEvent {
+                        reason: SessionShutdownReason::Reload,
+                        target_session_file: None,
+                        close_transcript: None,
+                    }
+                )
+                .await
+            );
+            let after = bridge_reply(&session, "messages.last", JsValue::Null).await;
+            assert_eq!(after, json!({"error": "Multi-agent Pi request handler is disposed"}));
+        });
+    }
+
+    #[test]
+    fn void_command_reply_omits_the_result() {
+        run_bridge_probe("void_command_reply_omits_the_result", async {
+            let directory = tempfile::tempdir().unwrap();
+            let args_seen = Arc::new(Mutex::new(Vec::new()));
+            let recorded = args_seen.clone();
+            let commands: ExtensionFactory = Arc::new(move |api| {
+                let recorded = recorded.clone();
+                let registration = api.register_command(
+                    "record",
+                    None,
+                    None,
+                    Arc::new(move |args, _| {
+                        recorded.lock().unwrap().push(args);
+                        Box::pin(async { Ok(()) })
+                    }),
+                );
+                Box::pin(async { registration.map_err(Into::into) })
+            });
+            let session = start_session(directory.path().display().to_string().into(), Some(commands)).await;
+            let reply = bridge_reply(
+                &session,
+                "commands.run",
+                json!({"name": "record", "args": "a real effect"}),
+            )
+            .await;
+            assert_eq!(*args_seen.lock().unwrap(), [JsString::from("a real effect")]);
+            assert_eq!(reply, json!({}));
+        });
+    }
+}

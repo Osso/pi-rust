@@ -209,9 +209,11 @@ for line in sys.stdin:
         .file_stem()
         .unwrap()
         .to_owned();
+    let job_root = directory.path().join("detached-jobs").join(script_root);
     let mut named_pid = None;
     let mut unnamed_pid = None;
     for (agent_id, session_id, expected_calls) in [
+        ("pyrun_5", Some(""), 1),
         ("pyrun_1", Some("work"), 1),
         ("pyrun_2", None, 1),
         ("pyrun_3", Some("work"), 2),
@@ -246,24 +248,14 @@ for line in sys.stdin:
         let value = result.details.unwrap()["value"].clone();
         assert_eq!(value["calls"], json!(expected_calls));
         assert_eq!(value["cwd"], json!(cwd));
-        assert_eq!(value["session"], json!(session_id.unwrap_or("unnamed")));
+        let named_session = session_id.filter(|id| !id.is_empty());
+        assert_eq!(value["session"], json!(named_session.unwrap_or("unnamed")));
         if agent_id == "pyrun_4" {
             assert_eq!(value["bridge"], json!({"result": {"ok": true}}));
         }
-        let manifest_path = directory
-            .path()
-            .join("detached-jobs")
-            .join(&script_root)
-            .join(agent_id)
-            .join("launch.json");
-        let manifest =
-            pi_coding_agent::bundled_extensions::pyrun::detached_runner::read_detached_pyrun_launch_manifest(
-                &manifest_path.to_str().unwrap().into(),
-            )
-            .unwrap();
-        assert_eq!(manifest.data.session_socket_path.is_some(), session_id.is_some());
+        assert_session_manifest(&job_root.join(agent_id), session_id);
         let pid = value["pid"].as_u64().unwrap();
-        if session_id.is_some() {
+        if named_session.is_some() {
             if let Some(previous) = named_pid {
                 assert_eq!(pid, previous);
             }
@@ -274,6 +266,20 @@ for line in sys.stdin:
     }
     assert_ne!(named_pid, unnamed_pid);
     assert!(!registry.has_running());
+}
+
+fn assert_session_manifest(job_directory: &std::path::Path, session_id: Option<&str>) {
+    use pi_coding_agent::bundled_extensions::pyrun::detached_runner::read_detached_pyrun_launch_manifest;
+
+    let path = job_directory.join("launch.json");
+    let manifest = read_detached_pyrun_launch_manifest(&path.to_str().unwrap().into()).unwrap();
+    assert_eq!(manifest.data.params.session_id, session_id.map(JsString::from));
+    let expects_socket = session_id.is_some_and(|id| !id.is_empty());
+    assert_eq!(
+        manifest.data.session_socket_path.is_some(),
+        expects_socket,
+        "session {session_id:?}: the launch manifest must omit the proxy socket for unnamed calls"
+    );
 }
 
 async fn wait_for_completed_job(control: &JsString, session: &JsString) {

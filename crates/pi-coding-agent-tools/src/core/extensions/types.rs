@@ -3199,8 +3199,9 @@ pub type CallToolHandler = Arc<
         + Send
         + Sync,
 >;
+/// `None` is an omitted command result (`undefined`), distinct from an explicit JSON null.
 pub type CallCommandHandler =
-    Arc<dyn Fn(JsString, Option<JsString>) -> BoxFuture<'static, Result<JsValue, HandlerError>> + Send + Sync>;
+    Arc<dyn Fn(JsString, Option<JsString>) -> BoxFuture<'static, Result<Option<JsValue>, HandlerError>> + Send + Sync>;
 pub type GetCommandsHandler = Arc<dyn Fn() -> Result<Vec<SlashCommandInfo>, HandlerError> + Send + Sync>;
 pub type SetModelHandler = Arc<dyn Fn(Model) -> BoxFuture<'static, Result<bool, HandlerError>> + Send + Sync>;
 pub type GetThinkingLevelHandler = Arc<dyn Fn() -> Result<ThinkingLevel, HandlerError> + Send + Sync>;
@@ -3908,7 +3909,7 @@ impl ExtensionApi {
         &self,
         name: JsString,
         args: Option<JsString>,
-    ) -> BoxFuture<'static, Result<JsValue, HandlerError>> {
+    ) -> BoxFuture<'static, Result<Option<JsValue>, HandlerError>> {
         if let Err(error) = self.runtime.assert_active() {
             return Box::pin(async move { Err(error.into()) });
         }
