@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use indexmap::IndexMap;
 use pi_js_compat::abort::AbortSignal;
-use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -34,6 +34,9 @@ use crate::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, CacheRetention, Context, DoneReason, ErrorReason,
     JsonObject, Message, Model, ProviderEnv, StopReason, ThinkingBudgets, ThinkingContent, ThinkingLevel, Tool,
     ToolCall, ToolResultContent, ToolResultMessage, Usage,
+};
+use crate::utils::error_body::{
+    ErrorBody, ProviderError, ProviderErrorInput, format_provider_error, normalize_provider_error,
 };
 use crate::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
@@ -2147,7 +2150,38 @@ impl BedrockRetryBudget {
 }
 
 fn http_error(status: u16, headers: &[(String, String)], body: &[u8]) -> BedrockError {
-    let code = response_header(headers, "x-amzn-errortype").and_then(|value| {
+    let text = String::from_utf8_lossy(body);
+    BedrockError {
+        status: Some(f64::from(status)),
+        request_id: response_header(headers, "x-amzn-requestid").map(str::to_owned),
+        ..decode_bedrock_http_error(headers, &text)
+    }
+}
+
+fn decode_bedrock_http_error(headers: &[(String, String)], text: &str) -> BedrockError {
+    // Smithy parses before selecting an exception. For valid JSON or an empty body it
+    // retains the consumed response stream, not a body string for the formatter.
+    let parsed = if text.is_empty() {
+        Ok(JsValue::Object(JsObject::new()))
+    } else {
+        parse_lossless(text)
+    };
+    match parsed {
+        Ok(data) => BedrockError {
+            name: Some(bedrock_http_exception_name(headers, &data)),
+            service_exception: true,
+            ..BedrockError::other(bedrock_http_exception_message(&data))
+        },
+        // For a JSON SyntaxError the deserializer puts the raw text on $response.body.
+        Err(error) => BedrockError {
+            body: Some(text.into()),
+            ..BedrockError::other(error.into_message() + SMITHY_DESERIALIZATION_HINT)
+        },
+    }
+}
+
+fn bedrock_http_exception_name(headers: &[(String, String)], data: &JsValue) -> String {
+    let header_code = response_header(headers, "x-amzn-errortype").and_then(|value| {
         value
             .split(':')
             .next()
@@ -2155,52 +2189,33 @@ fn http_error(status: u16, headers: &[(String, String)], body: &[u8]) -> Bedrock
             .filter(|code| !code.is_empty())
             .map(str::to_owned)
     });
-    let request_id = response_header(headers, "x-amzn-requestid").map(str::to_owned);
-    let text = String::from_utf8_lossy(body).into_owned();
-    let parsed = serde_json::from_str::<Value>(&text).ok();
-    let code = code.or_else(|| parsed.as_ref().and_then(body_error_code));
-    let parsed_message = parsed.as_ref().and_then(|value| {
-        value
-            .get("message")
-            .or_else(|| value.get("Message"))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
+    header_code
+        .or_else(|| body_error_code(data))
+        .unwrap_or_else(|| "Unknown".to_owned())
+}
+
+fn bedrock_http_exception_message(data: &JsValue) -> JsString {
+    let message = ["message", "Message"].into_iter().find_map(|field| {
+        data.get(field)
+            .and_then(JsValue::as_string)
+            .filter(|text| !text.is_empty())
     });
-    let message = parsed_message.unwrap_or_else(|| code.clone().unwrap_or_else(|| "UnknownError".to_owned()));
-    let is_service_exception = code.is_some();
-    let body = if is_service_exception {
-        None
-    } else {
-        // A generic HTTP failure retains the consumed Node IncomingMessage representation.
-        Some(if parsed.is_some() {
-            "[object Object]".to_owned()
-        } else {
-            text
-        })
-    };
-    BedrockError {
-        name: code.clone(),
-        message: message.into(),
-        status: Some(f64::from(status)),
-        body,
-        request_id,
-        service_exception: is_service_exception,
-    }
+    message.cloned().unwrap_or_else(|| "UnknownError".into())
 }
 
 /// AWS SDK `loadRestJsonErrorCode` after the header: a `code` key (any case), then `__type`,
 /// sanitized like `sanitizeErrorCode` (first `,`/`:` segment, namespace after `#` removed).
-fn body_error_code(body: &Value) -> Option<String> {
+fn body_error_code(body: &JsValue) -> Option<String> {
     let object = body.as_object()?;
     let code = object
         .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("code"))
+        .find(|(key, _)| key.to_lowercase() == "code")
         .map(|(_, value)| value)
         .filter(|value| !value.is_null())
-        .or_else(|| object.get("__type"))?;
+        .or_else(|| body.get("__type"))?;
     let raw = match code {
-        Value::String(value) => value.clone(),
-        Value::Number(value) => value.to_string(),
+        JsValue::String(value) => value.to_utf8().ok()?,
+        JsValue::Number(value) => js_number_to_string(*value),
         _ => return None,
     };
     let raw = raw.split(',').next().unwrap_or_default();
@@ -2231,7 +2246,7 @@ struct BedrockError {
     name: Option<String>,
     message: pi_js_compat::js_json::JsString,
     status: Option<f64>,
-    body: Option<String>,
+    body: Option<JsString>,
     request_id: Option<String>,
     service_exception: bool,
 }
@@ -2272,12 +2287,14 @@ impl BedrockError {
     }
 }
 
-fn format_bedrock_error(error: &BedrockError) -> pi_js_compat::js_json::JsString {
-    let message_carries_body = error.body.as_ref().is_none_or(|body| error.message.contains(body));
-    let core = match (message_carries_body, error.status, error.body.as_deref()) {
-        (false, Some(status), Some(body)) => format!("{}: {body}", js_number_to_string(status)).into(),
-        _ => error.message.clone(),
-    };
+fn format_bedrock_error(error: &BedrockError) -> JsString {
+    let input = ProviderErrorInput::Error(Box::new(ProviderError {
+        message: error.message.clone(),
+        metadata_http_status_code: error.status,
+        response_body: error.body.clone().map(ErrorBody::Text),
+        ..Default::default()
+    }));
+    let core = format_provider_error(&normalize_provider_error(&input), None);
     let hint = if core.to_lowercase().contains("data retention mode") {
         format!(" See {BEDROCK_DATA_RETENTION_DOCS_URL} for supported data retention modes.")
     } else {

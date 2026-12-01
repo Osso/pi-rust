@@ -1,4 +1,6 @@
 mod bedrock_support;
+#[path = "support/sdk_error_http.rs"]
+mod sdk_error_http;
 
 use std::sync::{Arc, Mutex};
 
@@ -9,6 +11,7 @@ use pi_ai::types::{
     AssistantContent, AssistantMessage, AssistantMessageEvent, CacheRetention, Context, ProviderHeaders, StopReason,
     ThinkingLevel, Tool, UserContent, UserMessage,
 };
+use pi_js_compat::js_json::JsString;
 use serde_json::{Value, json};
 
 fn context() -> Context {
@@ -337,6 +340,63 @@ async fn retries_throttling_then_reports_validation_without_extra_diagnostics() 
         })
         .collect();
     assert_eq!(attempts, ["attempt=1; max=3", "attempt=2; max=3", "attempt=3; max=3"]);
+}
+
+async fn assert_bedrock_http_error(status: &str, headers: &[(&str, &str)], body: &str, expected: impl Into<JsString>) {
+    let (base_url, server) = sdk_error_http::serve_error_once(status, headers, body).await;
+    let mut model = model();
+    model.base_url = base_url.into();
+    let mut options = StreamOptions::default();
+    options.request.env = Some(env());
+    let (_, message) = drain(stream(model, context(), options)).await;
+    server.await.expect("Bedrock error server");
+    assert_eq!(message.stop_reason, StopReason::Error);
+    assert_eq!(message.error_message, Some(expected.into()));
+}
+
+#[tokio::test]
+async fn sdk_error_text_uses_unknown_for_bedrock_errors_without_a_code() {
+    let headers = [("content-type", "application/json")];
+    assert_bedrock_http_error(
+        "403 Forbidden",
+        &headers,
+        r#"{"message":"Blocked by gateway policy"}"#,
+        "Unknown: Blocked by gateway policy",
+    )
+    .await;
+    assert_bedrock_http_error("403 Forbidden", &headers, "", "Unknown: UnknownError").await;
+}
+
+#[tokio::test]
+async fn sdk_error_text_uses_unknown_error_when_a_bedrock_exception_has_no_message() {
+    assert_bedrock_http_error(
+        "400 Bad Request",
+        &[
+            ("content-type", "application/json"),
+            ("x-amzn-errortype", "ValidationException"),
+        ],
+        "",
+        "Validation error: UnknownError",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn sdk_error_text_trims_and_caps_bedrock_gateway_bodies() {
+    let headers = [("content-type", "text/plain")];
+    assert_bedrock_http_error(
+        "403 Forbidden",
+        &headers,
+        "Request blocked by the gateway firewall.\n",
+        "403: Request blocked by the gateway firewall.",
+    )
+    .await;
+
+    let prefix = "x".repeat(3999);
+    let mut expected = JsString::from(format!("403: {prefix}"));
+    expected.push_unit(0xd83d); // The UTF-16 cap keeps the first unit of 😀.
+    expected.push_str("... [truncated 4 chars]");
+    assert_bedrock_http_error("403 Forbidden", &headers, &format!("{prefix}😀end\n"), expected).await;
 }
 
 #[tokio::test]

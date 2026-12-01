@@ -2,6 +2,8 @@
 
 #[path = "support/google_fetch.rs"]
 mod google_fetch;
+#[path = "support/sdk_error_http.rs"]
+mod sdk_error_http;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -414,6 +416,57 @@ async fn authorized_user_tokens_use_the_refresh_token_grant() {
             )
         ]
     );
+}
+
+struct TokenLoopbackFetch(String);
+
+impl Fetch for TokenLoopbackFetch {
+    fn fetch(
+        &self,
+        mut request: HttpRequest,
+        signal: Option<AbortSignal>,
+    ) -> BoxFuture<'_, Result<HttpResponse, CallbackError>> {
+        assert_eq!(request.url, "https://oauth2.googleapis.com/token");
+        request.url = format!("{}/token", self.0);
+        Box::pin(async move { pi_ai::http::default_fetch().fetch(request, signal).await })
+    }
+}
+
+#[tokio::test]
+async fn sdk_error_text_vertex_refresh_uses_the_oauth_error_unless_reauth_is_required() {
+    let cases = [
+        (
+            r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#,
+            "invalid_grant",
+        ),
+        (
+            r#"{ "error":"invalid_grant", "error_description":"reauth required", "error_subtype":"invalid_rapt" }"#,
+            r#"{"error":"invalid_grant","error_description":"reauth required","error_subtype":"invalid_rapt"}"#,
+        ),
+        (
+            r#"{"error":"invalid_request","error_description":"reauth required"}"#,
+            "invalid_request",
+        ),
+    ];
+    let credentials = format!("{FIXTURES}/authorized-user.json");
+    for (body, expected) in cases {
+        let (base_url, server) =
+            sdk_error_http::serve_error_once("400 Bad Request", &[("content-type", "application/json")], body).await;
+        let options = vertex_options(
+            json!({"GOOGLE_APPLICATION_CREDENTIALS": credentials}),
+            None,
+            Arc::new(TokenLoopbackFetch(base_url)),
+        );
+        let message = collect(vertex_stream(
+            vertex_model("gemini-3-flash-preview"),
+            context(),
+            options,
+        ))
+        .await;
+        server.await.expect("OAuth error server");
+        assert_eq!(message.stop_reason, pi_ai::types::StopReason::Error);
+        assert_eq!(message.error_message, Some(expected.into()));
+    }
 }
 
 #[tokio::test]

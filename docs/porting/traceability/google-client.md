@@ -37,7 +37,7 @@ Frozen Generative90/Vertex105 await SDK generateContentStream directly; their pr
 | `getErrorRetryAfterMs` plus formatted-message fallback | `get_retry_after_ms_from_text` on the normalized Google error message | `google_retry_after_metadata_matches_frozen_for_both_apis` — RetryInfo, prose, and absent delays; existing source scenarios 35/119 keep `retryAfterMs` absent for `Retry-After: 0.001` response headers |
 | `JSON.stringify` wire formatting (integral numbers) | `js_json` | differential request bodies (e.g. `maxOutputTokens: 100`) |
 | `GoogleToken` JWT bearer exchange | `token_request_body`, `sign_service_account_jwt` | differential ids 103, 105-108, 120; `service_account_tokens_are_signed_rs256_with_the_google_claims` |
-| `OAuth2Client.refreshTokenNoCache` | `token_request_body` authorized-user branch | differential id 104; `authorized_user_tokens_use_the_refresh_token_grant` |
+| `OAuth2Client.refreshTokenNoCache` | `token_request_body`, `token_grant_error_message` authorized-user branches | differential id 104; `authorized_user_tokens_use_the_refresh_token_grant`; `sdk_error_text_vertex_refresh_uses_the_oauth_error_unless_reauth_is_required` |
 | token caching / expiry | `GoogleClient::fetch_access_token` | `vertex_retries_reuse_the_cached_access_token` |
 | `GoogleAuth` ADC file resolution and deferred I/O | captured keyFilename; request-time `load_credentials`, `well_known_adc_path`, `parse_credentials` | differential ids103-108; onPayload rejection wins over missing credential file; isolated HOME discovery loads authorized-user ADC and proves token + API requests |
 
@@ -68,6 +68,10 @@ Both pinned adapters pass the hook's replacement to `Models.generateContentStrea
 At [the current pin](../source-lock.json), `google-auth-library` reads `quota_project_id` in both `refreshclient.js:115` and `jwtclient.js:241`. `googleauth.js:248–292,751–767` applies a nonempty process `GOOGLE_CLOUD_QUOTA_PROJECT` during default discovery, not for an explicit `keyFilename`. Pi passes `GOOGLE_APPLICATION_CREDENTIALS` (including a provider-scoped value) as `keyFilename`. `authclient.js:145–153` adds a nonempty quota project to the credential headers. SDK `NodeAuth` adds it only when that case-insensitive request header is absent (`@google/genai/dist/node/index.mjs:19469–19482`). API-key mode does not add an ADC quota header.
 
 `parse_credentials` reads the project for both supported grants, `load_credentials` applies the discovery override, and `GoogleClient::request_headers` uses the project returned with the access token without replacing an explicit value, including an empty one. `google_sdk_global_endpoint_overrides_match_in_an_isolated_process` compares the complete requests against the frozen SDK for both grants, explicit filenames and default discovery, empty quota, and explicit headers. It also checks that the credential exchange has no quota header and the Vertex resource project stays independent of the quota project.
+
+## Vertex ADC refresh error text (w118 finding 2)
+
+For JSON with a string `error`, Gaxios makes that string the message (`gaxios/build/cjs/src/common.js:146–163`). `OAuth2Client.refreshTokenNoCache` replaces `invalid_grant` with compact JSON only when the description matches `/ReAuth/i` (`google-auth-library/build/src/auth/oauth2client.js:257–268`). The service-account JWT grant still adds the description (`google-auth-library/build/src/gtoken/getToken.js:54–64`). The authorized-user loopback regression checks the exact `errorMessage` for both `invalid_grant` paths and for a different code with a `ReAuth` description.
 
 ## Gaps
 - GCE metadata credentials, external/impersonated credential types, and universe-domain token URLs.

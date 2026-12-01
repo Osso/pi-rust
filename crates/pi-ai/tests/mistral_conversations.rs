@@ -1,3 +1,6 @@
+#[path = "support/sdk_error_http.rs"]
+mod sdk_error_http;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -839,6 +842,20 @@ async fn preserves_http_status_and_response_bodies_in_errors() {
             r#"Mistral API error (403): {"message":"blocked by gateway"}"#
         ))
     );
+}
+
+#[tokio::test]
+async fn sdk_error_text_mistral_empty_json_422_is_a_parse_error() {
+    let (base_url, server) =
+        sdk_error_http::serve_error_once("422 Unprocessable Entity", &[("content-type", "application/json")], "").await;
+    let mut model = model("mistral-large-latest", false);
+    model.base_url = base_url.into();
+    let mut options = MistralOptions::default();
+    options.stream.request.api_key = Some("fixture-key".into());
+    let (_, message) = collect(stream(model, context(), options)).await;
+    server.await.expect("Mistral error server");
+    assert_eq!(message.stop_reason, StopReason::Error);
+    assert_eq!(message.error_message, Some("Unexpected end of JSON input".into()));
 }
 
 #[tokio::test]

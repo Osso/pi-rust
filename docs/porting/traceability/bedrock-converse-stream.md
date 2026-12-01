@@ -44,6 +44,14 @@ VERIFIED: after commit `60114d859`, `cargo test -p pi-ai --test suite_core_1 bed
 
 Bug hunt 2026-11-29: an HTTP error without `x-amzn-errortype` takes its modeled name from the body `code` (any case) or `__type`, sanitized like AWS SDK `loadRestJsonErrorCode`. Proof: differential scenarios `body-type-error`, `body-code-error`.
 
+## HTTP error text (w118 findings 1, 3, 5)
+
+| Pinned SDK branch | Exact `errorMessage` loopback proof |
+|---|---|
+| AWS restJson1 uses the registered base exception named `Unknown` when JSON has no code; an empty body parses as an empty object. The consumed Node response stream is not a usable body (`@aws-sdk/core/dist-cjs/submodules/protocols/index.js:47–76,300–319,927–945`; `packages/ai/src/utils/error-body.ts:103–130`). | `sdk_error_text_uses_unknown_for_bedrock_errors_without_a_code` covers `Unknown: Blocked by gateway policy` and `Unknown: UnknownError`. |
+| A modeled `ValidationException` without `message` or `Message` uses `UnknownError`, not its own name (`@aws-sdk/core/dist-cjs/submodules/protocols/index.js:927–945`; `packages/ai/src/api/bedrock-converse-stream.ts:319–356`). | `sdk_error_text_uses_unknown_error_when_a_bedrock_exception_has_no_message` covers `Validation error: UnknownError`. |
+| Smithy sets `$response.body` to the raw text on a JSON parse error (`@aws-sdk/core/dist-cjs/submodules/protocols/index.js:300–313`; `@smithy/core/dist-cjs/submodules/schema/index.js:36–66`). Pi uses the shared error-body normalizer before adding the status. | `sdk_error_text_trims_and_caps_bedrock_gateway_bodies` covers a trailing newline and the 4,000-unit UTF-16 cap across a surrogate pair. |
+
 ## First-frame retries and protocol error frames (2026-12-01)
 
 | Pinned Smithy branch | Native proof |
