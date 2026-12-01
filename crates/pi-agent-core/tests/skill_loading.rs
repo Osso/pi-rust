@@ -486,6 +486,31 @@ async fn rebases_nested_ignore_patterns_without_changing_their_meaning() {
 }
 
 #[tokio::test]
+async fn skips_nested_draft_skills_for_crlf_gitignore_rules() {
+    let root = temp_dir();
+    let env = env_at(root.path());
+    write(root.path(), "skills/group/.gitignore", "drafts/\r\n");
+    write(
+        root.path(),
+        "skills/group/team/drafts/review/SKILL.md",
+        "---\ndescription: Draft review\n---\nDraft.",
+    );
+    write(
+        root.path(),
+        "skills/group/team/published/SKILL.md",
+        "---\ndescription: Published skill\n---\nPublished.",
+    );
+
+    let result = load_skills(&env, &[&JsString::from("skills")])
+        .await
+        .expect("load skills");
+
+    let names: Vec<_> = result.skills.iter().map(|skill| skill.name.clone()).collect();
+    assert_eq!(names, vec!["published"]);
+    assert!(result.diagnostics.is_empty());
+}
+
+#[tokio::test]
 async fn loads_a_skill_whose_file_starts_with_a_utf8_bom() {
     let root = temp_dir();
     let env = env_at(root.path());
