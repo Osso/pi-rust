@@ -664,6 +664,7 @@ struct TuiBaseInner {
     input_listener_handles: ListenerHandles<dyn Fn(&JsString) -> TuiInputListenerResult>,
     next_listener_id: Cell<usize>,
     on_debug: RefCell<Option<Rc<dyn Fn()>>>,
+    invalidate_requested: Cell<bool>,
     render_requested: Cell<bool>,
     force_render_requested: Cell<bool>,
     immediate_render_scheduled: Cell<bool>,
@@ -713,6 +714,7 @@ impl TuiBase {
             input_listener_handles: RefCell::new(HashMap::new()),
             next_listener_id: Cell::new(0),
             on_debug: RefCell::new(None),
+            invalidate_requested: Cell::new(false),
             render_requested: Cell::new(false),
             force_render_requested: Cell::new(false),
             immediate_render_scheduled: Cell::new(false),
@@ -1039,11 +1041,7 @@ impl TuiBase {
             self.inner.force_render_requested.set(false);
         }
         self.inner.render_requested.set(false);
-        if let Some(renderer) = self.renderer() {
-            renderer.do_render()?;
-        }
-        self.publish_terminal_restore();
-        Ok(())
+        self.render_frame()
     }
 
     pub fn render_now(&self, force: bool) -> Result<(), CallbackError> {
@@ -1052,6 +1050,13 @@ impl TuiBase {
         }
         self.inner.render_requested.set(false);
         self.cancel_render_timer();
+        self.render_frame()
+    }
+
+    fn render_frame(&self) -> Result<(), CallbackError> {
+        if self.inner.invalidate_requested.replace(false) {
+            self.invalidate_all();
+        }
         if let Some(renderer) = self.renderer() {
             renderer.do_render()?;
         }
@@ -1822,6 +1827,12 @@ impl TuiBase {
         self.get_focused_component()
             .as_ref()
             .is_some_and(|focused| same_component(focused, &component))
+    }
+
+    /// Invalidate the tree before the next render, outside component input borrows.
+    pub fn request_invalidation(&self) {
+        self.inner.invalidate_requested.set(true);
+        self.request_render(false);
     }
 
     pub fn invalidate_all(&self) {

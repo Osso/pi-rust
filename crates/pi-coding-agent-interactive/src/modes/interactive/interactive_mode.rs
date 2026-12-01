@@ -1400,9 +1400,10 @@ impl InteractiveTuiHandle {
         }
     }
 
+    /// Invalidate the live tree before the next render, not from an input callback.
     pub fn invalidate(&self) {
         match self.renderer() {
-            Renderer::Main(tui) => TuiExt::invalidate(tui.as_ref()),
+            Renderer::Main(tui) => tui.base().request_invalidation(),
         }
     }
 
@@ -6603,6 +6604,11 @@ impl InteractiveMode {
     }
 
     fn update_editor_border_color(&self) {
+        let editor = self.editor();
+        let Ok(mut editor) = editor.try_borrow_mut() else {
+            self.actions.borrow_mut().push_back(ModeAction::RefreshEditorBorder);
+            return;
+        };
         let color = if self.is_bash_mode.get() {
             ThemeColor::BashMode
         } else {
@@ -6610,7 +6616,7 @@ impl InteractiveMode {
         };
         let style: pi_tui::components::text::StyleFn =
             Rc::new(move |text: &JsString| with_theme(|theme| theme.fg(color, text)));
-        self.editor().borrow_mut().set_border_color(style);
+        editor.set_border_color(style);
         self.ui.request_render();
     }
 
@@ -19965,6 +19971,71 @@ mod ui_tests {
 
                 let value = settings_file(agent_dir.path());
                 assert_eq!(value.get("httpIdleTimeoutMs"), Some(&serde_json::json!(0)));
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn settings_theme_preview_renders_and_confirm_persists() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                init_dark_theme();
+                let agent_dir = tempfile::tempdir().expect("agent dir");
+                let cwd = tempfile::tempdir().expect("cwd");
+                std::fs::write(agent_dir.path().join("settings.json"), r#"{"quietStartup":true}"#).unwrap();
+                let settings = SettingsManager::create(
+                    &js_path(cwd.path()),
+                    Some(&js_path(agent_dir.path())),
+                    SettingsManagerCreateOptions::default(),
+                )
+                .expect("settings manager");
+                let (mode, terminal, _faux, _temp) =
+                    build_mode_with_settings(StaticResourceLoader::new(), None, settings).await;
+                let run = tokio::task::spawn_local(Rc::clone(&mode).run());
+                assert!(wait_for_terminal_text(&terminal, "faux-1").await, "startup");
+
+                terminal.borrow_mut().send_read(b"/settings\r");
+                assert!(wait_for_terminal_text(&terminal, "Auto-compact").await, "settings list");
+                terminal.borrow_mut().send_read(b"Theme\r");
+                assert!(wait_for_terminal_text(&terminal, "→ dark").await, "theme submenu");
+
+                terminal.borrow_mut().writes.clear();
+                terminal.borrow_mut().send_read(b"\x1b[B");
+                assert!(wait_for_terminal_text(&terminal, "→ light").await, "light highlighted");
+                let previewed_light = terminal
+                    .borrow()
+                    .writes
+                    .iter()
+                    .any(|write| write.contains("\x1b[38;2;90;128;128m→ light"));
+                assert!(
+                    settings_file(agent_dir.path()).get("theme").is_none(),
+                    "preview must not save"
+                );
+
+                terminal.borrow_mut().writes.clear();
+                terminal.borrow_mut().send_read(b"\x1b[A\r");
+                let returned_to_list =
+                    wait_for_terminal_text(&terminal, "Type to search · Enter/Space to change · Esc to cancel").await;
+                let applied_dark = terminal
+                    .borrow()
+                    .writes
+                    .iter()
+                    .any(|write| write.contains("\x1b[38;2;138;190;183mTheme "));
+                mode.shutdown_requested.set(true);
+                let confirmation = tokio::time::timeout(Duration::from_secs(5), run)
+                    .await
+                    .expect("interactive shutdown");
+
+                assert!(
+                    previewed_light,
+                    "highlight must render the light accent; after confirmation: {confirmation:?}"
+                );
+                confirmation
+                    .expect("confirmation must not panic")
+                    .expect("interactive result");
+                assert!(returned_to_list, "confirmation must return to the settings list");
+                assert!(applied_dark, "settings list must render the dark accent");
+                assert_eq!(settings_file(agent_dir.path())["theme"], "dark");
             })
             .await;
     }
